@@ -2,3 +2,6 @@
 **/*.rs.bk
 *.cbom.json
 /out
+
+# Local agent worktrees and session state
+/.claude/
