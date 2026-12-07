@@ -1,0 +1,4 @@
+# Built by build.sh
+/openssl35-kat
+/openssl35-kat-asan
+/*.tmp.*

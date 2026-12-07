@@ -69,6 +69,9 @@ jobs:
       # interop-openssl35).
       - name: OpenSSL build script tests
         run: python3 tools/interop/openssl/test_build_openssl.py
+      # The checker interop-openssl35 runs on the harness's full-set report.
+      - name: OpenSSL KAT harness report checker tests
+        run: python3 tools/providers/openssl35/test_check_report.py
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   test:
@@ -253,7 +256,10 @@ jobs:
   # a source build of OpenSSL pinned by version and tarball SHA-256
   # (tools/interop/PINS.toml), cached under a key of the pins and the build
   # script. With AEGISQ_REQUIRE_OPENSSL35=1 a missing build fails the tests
-  # instead of skipping them. The C KAT harness (04-09) adds its build here.
+  # instead of skipping them. The same job builds the OpenSSL 3.5 KAT harness
+  # (tools/providers/openssl35, 04-09) normally and with ASan/UBSan, runs its
+  # tests (embedded sets, negative control, malformed requests, both builds),
+  # and runs the full ACVP sets through it.
   interop-openssl35:
     name: OpenSSL 3.5 interop
     runs-on: ubuntu-latest
@@ -290,3 +296,25 @@ jobs:
           prefix=$(scripts/build_openssl.sh)
           echo "AEGISQ_OPENSSL35=$prefix/bin/openssl" >> "$GITHUB_ENV"
       - run: cargo test --locked -p aegisq-bench --test interop_openssl -- --nocapture
+      # ASan cannot map its shadow memory with the 32 bits of mmap randomness
+      # some runner kernels use; 28 is the long-standing default.
+      - name: Allow AddressSanitizer
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+      - name: Build the OpenSSL 3.5 KAT harness (normal, and ASan/UBSan)
+        run: |
+          prefix=$(dirname "$(dirname "$AEGISQ_OPENSSL35")")
+          tools/providers/openssl35/build.sh "$prefix"
+          tools/providers/openssl35/build.sh --sanitize "$prefix"
+      - run: cargo test --locked -p aegisq-bench --test openssl35_kat -- --nocapture
+      # The full sets go through the harness alone (with aws-lc-rs, which is
+      # quick); RustCrypto runs them in acvp-full. check_report.py fails the
+      # step unless the harness passed at least 1500 cases and skipped only
+      # pre-hash ones.
+      - name: Fetch the pinned ACVP vector sets
+        run: python3 scripts/acvp_vectors.py fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
+      - name: Full ACVP sets through the OpenSSL 3.5 KAT harness
+        run: |
+          cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$RUNNER_TEMP/acvp" \
+            --provider aws-lc-rs --provider-cmd tools/providers/openssl35/openssl35-kat --provider-timeout 120 \
+            --format json --output "$RUNNER_TEMP/openssl35-kat.json"
+          python3 -I tools/providers/openssl35/check_report.py "$RUNNER_TEMP/openssl35-kat.json" --min-pass 1500

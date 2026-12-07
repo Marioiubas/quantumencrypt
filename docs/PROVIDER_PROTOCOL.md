@@ -104,3 +104,7 @@ The same as for the built-in providers: the provider produced the expected outpu
 | decapsulation, decapsulationKeyCheck | skipped | Decapsulation keys are imported only from the 64-byte seed; ACVP vectors give the expanded form |
 | ML-KEM-512 | skipped | Not implemented by `crypto/mlkem` |
 | ML-DSA, SLH-DSA | skipped | Not in Go's standard library |
+
+## The OpenSSL 3.5 harness
+
+[tools/providers/openssl35](../tools/providers/openssl35/README.md) is a C program that answers with OpenSSL 3.5's EVP API, built against the pinned OpenSSL 3.5 by `tools/providers/openssl35/build.sh`. It runs every operation above for every parameter set, using the parameters OpenSSL provides for deterministic testing (key generation from seeds, `ikme` for ML-KEM encapsulation, `deterministic` and `test-entropy` for signing), except the pre-hash variants: HashML-DSA and HashSLH-DSA are answered *unsupported*, because OpenSSL 3.5 does not implement them. Its README records which OpenSSL parameter each operation uses.

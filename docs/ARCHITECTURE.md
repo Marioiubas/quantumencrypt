@@ -76,7 +76,7 @@ Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised 
 
 ## Build and supply chain
 
-Every crate root is `#![forbid(unsafe_code)]`; C code enters only through the optional `ast`, `probe` and `bench` features, and a CI job checks that the CLI without default features has no C dependencies. `deny.toml` sets the licence, advisory, source and ban policy (RustCrypto `ml-kem`, `ml-dsa` and `slh-dsa` are allowed only under `aegisq-bench`). CI is split into lint, test, pure-rust, msrv (Rust 1.90), deny, cbom and acvp-full jobs, plus interop-openssl35, which builds OpenSSL 3.5 from a tarball pinned by SHA-256 in `tools/interop/PINS.toml` (cached on the pins and the build script) and runs the rustls ↔ OpenSSL tests; `scripts/verify.sh` runs the same gates locally. CBOMs are validated offline against the CycloneDX schemas vendored in `schemas/cyclonedx/`, each pinned by SHA-256.
+Every crate root is `#![forbid(unsafe_code)]`; C code enters only through the optional `ast`, `probe` and `bench` features, and a CI job checks that the CLI without default features has no C dependencies. `deny.toml` sets the licence, advisory, source and ban policy (RustCrypto `ml-kem`, `ml-dsa` and `slh-dsa` are allowed only under `aegisq-bench`). CI is split into lint, test, pure-rust, msrv (Rust 1.90), deny, cbom and acvp-full jobs, plus interop-openssl35, which builds OpenSSL 3.5 from a tarball pinned by SHA-256 in `tools/interop/PINS.toml` (cached on the pins and the build script) and runs the rustls ↔ OpenSSL tests, and builds the OpenSSL 3.5 KAT harness (`tools/providers/openssl35`, normally and with ASan/UBSan) to run its tests and the full ACVP sets through it; `scripts/verify.sh` runs the same gates locally. CBOMs are validated offline against the CycloneDX schemas vendored in `schemas/cyclonedx/`, each pinned by SHA-256.
 
 ## Review gates
 
@@ -89,7 +89,7 @@ What AegisQ calls each algorithm is pinned by `crates/aegisq-core/tests/classifi
 - **A new library** is one entry in `KNOWN` (`crates/aegisq-discovery/src/deps.rs`).
 - **A new subcommand** is a module in `crates/aegisq-cli/src/cmd/` with its clap `Args` and a `run` function, plus one variant and one dispatch arm in `main.rs`.
 - **A new known-answer-test algorithm** is a module in `crates/aegisq-bench/src/kat/` that turns one ACVP test case into `Provider` calls, plus one arm in `kat::run_case`. Provider operations default to *unsupported* with a reason, so existing providers need no change. An operation that out-of-process providers should offer also needs a request in `providers/external.rs` and a row in [PROVIDER_PROTOCOL.md](PROVIDER_PROTOCOL.md).
-- **A provider in another language** is a program that speaks [PROVIDER_PROTOCOL.md](PROVIDER_PROTOCOL.md), run with `bench kat --provider-cmd`; it needs no Rust code (see `tools/providers/go-mlkem`).
+- **A provider in another language** is a program that speaks [PROVIDER_PROTOCOL.md](PROVIDER_PROTOCOL.md), run with `bench kat --provider-cmd`; it needs no Rust code (see `tools/providers/go-mlkem`, and `tools/providers/openssl35`, a C harness over OpenSSL 3.5's EVP API).
 - **A new output format** reads `aegisq_report::Report`. Keep its collections in a canonical order (no hash-map iteration, no discovery-order ties), take time only from `Report::generated`, and add it to the golden files in `crates/aegisq-cli/tests/golden/`, so `--reproducible` stays byte-identical.
 
 ## Where this goes next

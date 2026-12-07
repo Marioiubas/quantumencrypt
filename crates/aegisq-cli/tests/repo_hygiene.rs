@@ -241,6 +241,10 @@ fn verify_sh_mirrors_the_ci_gates() {
         "test_build_openssl.py",
         "build_openssl.sh",
         "interop_openssl",
+        "test_check_report.py",
+        "tools/providers/openssl35/build.sh --sanitize",
+        "openssl35_kat",
+        "check_report.py",
     ] {
         assert!(verify.contains(needle), "scripts/verify.sh lacks `{needle}`");
         assert!(ci.contains(needle), "ci.yml lacks `{needle}`");

@@ -100,12 +100,13 @@ python3 scripts/acvp_vectors.py fetch --out acvp --manifest crates/aegisq-bench/
 aegisq bench kat --vectors acvp --format json --output kat.json
 ```
 
-Exit status: 0 when every test that ran passed, 1 when any failed, 2 on an error (including when nothing could run). A provider is asked only for what its public API offers, and everything else is reported as skipped with the reason, never as passed. On the full sets both providers pass every test they can run (1636 passed, 0 failed, 2570 skipped):
+Exit status: 0 when every test that ran passed, 1 when any failed, 2 on an error (including when nothing could run). A provider is asked only for what its public API offers, and everything else is reported as skipped with the reason, never as passed. On the full sets both built-in providers pass every test they can run (1636 passed, 0 failed, 2570 skipped), and so does OpenSSL 3.5 through its out-of-process harness:
 
 | Provider | Runs | Skips, and why |
 |---|---|---|
 | aws-lc-rs 1.19 | ML-KEM decapsulation and both key checks; ML-DSA key generation; ML-DSA verification with an empty context | ML-KEM key generation and encapsulation (no seeded or deterministic interface); all ML-DSA signing (always hedged, so outputs cannot match a vector); verification with a context string, pre-hash, internal or external-μ; all SLH-DSA (not exposed by aws-lc-rs 1.19) |
 | RustCrypto ml-kem 0.3.4, ml-dsa 0.1.2, slh-dsa 0.2.0 | All ML-KEM tests; ML-DSA key generation, deterministic and hedged signing, verification (external, internal, external-μ); SLH-DSA key generation, deterministic and hedged signing, and verification (external and internal) for all 12 parameter sets | HashML-DSA and HashSLH-DSA (pre-hash, not implemented); hedged external-μ signing (no interface) |
+| OpenSSL 3.5.10, out of process ([tools/providers/openssl35](tools/providers/openssl35/README.md)) | All ML-KEM tests; ML-DSA key generation, deterministic and hedged signing and verification (external, internal, external-μ); SLH-DSA key generation, deterministic and hedged signing, and verification (external and internal) for all 12 parameter sets. On the full sets: 1512 passed, 0 failed | HashML-DSA and HashSLH-DSA (pre-hash: OpenSSL 3.5 has no pre-hash parameter), 591 cases |
 
 A test that alters every expected value and requires each previously passing case to fail guards against a harness that compares nothing. Passing known-answer tests shows correct outputs for these inputs; it is not FIPS 140-3 validation, and says nothing about side channels or randomness.
 
@@ -117,6 +118,13 @@ aegisq bench kat --provider-cmd tools/providers/go-mlkem/go-mlkem
 ```
 
 Go's public API holds decapsulation keys in seed form and has no deterministic encapsulation, so the helper runs key generation (reported as *keyGen (ek only)*: the encapsulation key is compared, the expanded decapsulation key cannot be) and the encapsulation-key check for ML-KEM-768 and ML-KEM-1024. Encapsulation, decapsulation and the decapsulation-key check are skipped with the reason (ACVP vectors give expanded decapsulation keys, which Go cannot import), as are ML-KEM-512, ML-DSA and SLH-DSA, which Go does not implement.
+
+[tools/providers/openssl35](tools/providers/openssl35/README.md) is a small C program that answers the same protocol with OpenSSL 3.5's EVP API, using the seed, `ikme`, `deterministic` and `test-entropy` parameters OpenSSL provides for deterministic testing. It is built against the pinned OpenSSL 3.5 (below) with `-Wall -Wextra -Werror`, and CI also builds and runs it with AddressSanitizer and UndefinedBehaviorSanitizer:
+
+```bash
+tools/providers/openssl35/build.sh "$(scripts/build_openssl.sh)"
+aegisq bench kat --provider-cmd tools/providers/openssl35/openssl35-kat
+```
 
 **Sizes and handshake bytes.** `aegisq bench sizes` prints the published public-key, secret-key, ciphertext, shared-secret and signature sizes of every ML-KEM, ML-DSA and SLH-DSA parameter set (FIPS 203 Table 3, FIPS 204 Table 2, FIPS 205 Table 2), checks each against the lengths aws-lc-rs and RustCrypto actually output (a difference fails; what a provider does not expose, such as SLH-DSA in aws-lc-rs 1.19, is skipped with the reason), and counts the bytes of a rustls TLS 1.3 handshake for X25519, P-256, X25519MLKEM768, SecP256r1MLKEM768, MLKEM768 and MLKEM1024. The handshakes run between a rustls client and server over in-memory pipes (no network), each side offering only the measured group, with a throwaway Ed25519 certificate:
 
@@ -291,6 +299,7 @@ scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 tools/interop/go-tls/      Go crypto/tls test peer for the hybrid TLS interoperability tests
 tools/interop/openssl/     notes and build-script tests for the OpenSSL 3.5 test peer
+tools/providers/           out-of-process KAT providers: Go crypto/mlkem (go-mlkem), OpenSSL 3.5 C harness (openssl35)
 docs/                      architecture, threat model, security assumptions, roadmap, research notes
 ```
 

@@ -64,6 +64,7 @@ python3 scripts/tests/test_acvp_vectors.py
 
 step "lint: OpenSSL build script tests (offline)"
 python3 tools/interop/openssl/test_build_openssl.py
+python3 tools/providers/openssl35/test_check_report.py
 
 step "lint: clippy (default features)"
 cargo clippy --locked --all-targets -- -D warnings
@@ -113,11 +114,20 @@ if [ "$full" = 1 ]; then
 
     step "interop-openssl35: pinned OpenSSL 3.5 build and rustls <-> OpenSSL interop"
     # Builds into ~/.cache/aegisq/openssl-3.5 (or AEGISQ_OPENSSL35_PREFIX) on
-    # first use and reuses it afterwards. The 04-09 KAT harness adds its
-    # steps here, mirroring the CI job.
+    # first use and reuses it afterwards.
     prefix=$(scripts/build_openssl.sh)
     AEGISQ_REQUIRE_OPENSSL35=1 AEGISQ_OPENSSL35="$prefix/bin/openssl" \
         cargo test --locked -p aegisq-bench --test interop_openssl -- --nocapture
+
+    step "interop-openssl35: OpenSSL 3.5 KAT harness (normal and ASan/UBSan builds)"
+    harness=$(tools/providers/openssl35/build.sh --out "$out/openssl35-kat" "$prefix")
+    tools/providers/openssl35/build.sh --sanitize --out "$out/openssl35-kat-asan" "$prefix" >/dev/null
+    AEGISQ_REQUIRE_OPENSSL35=1 AEGISQ_OPENSSL35="$prefix/bin/openssl" \
+        cargo test --locked -p aegisq-bench --test openssl35_kat -- --nocapture
+    cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$out/acvp" \
+        --provider aws-lc-rs --provider-cmd "$harness" --provider-timeout 120 \
+        --format json --output "$out/openssl35-kat.json"
+    python3 -I tools/providers/openssl35/check_report.py "$out/openssl35-kat.json" --min-pass 1500
 fi
 
 step "all gates passed"
