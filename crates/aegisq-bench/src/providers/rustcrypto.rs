@@ -88,7 +88,7 @@ fn dsa_keygen<P: MlDsaParams>(seed: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String>
 #[allow(deprecated)]
 fn dsa_sign<P: MlDsaParams>(i: &SignInput<'_>) -> Answer<Vec<u8>> {
     if i.pre_hash.is_some() {
-        return Answer::Unsupported("HashML-DSA (pre-hash) is not implemented");
+        return Answer::Unsupported("HashML-DSA (pre-hash) is not implemented".into());
     }
     let sk = match fixed("sk", i.sk) {
         Ok(b) => ExpandedSigningKey::<P>::from_expanded(&b),
@@ -116,14 +116,14 @@ fn dsa_sign<P: MlDsaParams>(i: &SignInput<'_>) -> Answer<Vec<u8>> {
             Ok(mu) => sk.sign_mu_deterministic(&mu),
             Err(e) => return Answer::Rejected(e),
         },
-        (DsaInterface::ExternalMu, Some(_)) => return Answer::Unsupported("no external-μ signing with caller-supplied randomness"),
+        (DsaInterface::ExternalMu, Some(_)) => return Answer::Unsupported("no external-μ signing with caller-supplied randomness".into()),
     };
     Answer::Value(sig.encode().to_vec())
 }
 
 fn dsa_verify<P: MlDsaParams>(i: &VerifyInput<'_>) -> Answer<bool> {
     if i.pre_hash.is_some() {
-        return Answer::Unsupported("HashML-DSA (pre-hash) is not implemented");
+        return Answer::Unsupported("HashML-DSA (pre-hash) is not implemented".into());
     }
     let Ok(pk) = fixed("pk", i.pk) else { return Answer::Value(false) };
     let vk = VerifyingKey::<P>::decode(&pk);
@@ -173,7 +173,7 @@ fn slh_keygen<P: SlhParameterSet>(n: usize, sk_seed: &[u8], sk_prf: &[u8], pk_se
 
 fn slh_sign<P: SlhParameterSet>(n: usize, i: &SlhSignInput<'_>) -> Answer<Vec<u8>> {
     if i.pre_hash.is_some() {
-        return Answer::Unsupported(NO_HASH_SLH_DSA);
+        return Answer::Unsupported(NO_HASH_SLH_DSA.into());
     }
     let Ok(sk) = SlhSigningKey::<P>::try_from(i.sk) else {
         return Answer::Rejected(format!("sk rejected ({} bytes)", i.sk.len()));
@@ -196,7 +196,7 @@ fn slh_sign<P: SlhParameterSet>(n: usize, i: &SlhSignInput<'_>) -> Answer<Vec<u8
 
 fn slh_verify<P: SlhParameterSet>(i: &SlhVerifyInput<'_>) -> Answer<bool> {
     if i.pre_hash.is_some() {
-        return Answer::Unsupported(NO_HASH_SLH_DSA);
+        return Answer::Unsupported(NO_HASH_SLH_DSA.into());
     }
     let Ok(vk) = SlhVerifyingKey::<P>::try_from(i.pk) else { return Answer::Value(false) };
     let Ok(sig) = SlhSignature::<P>::try_from(i.signature) else { return Answer::Value(false) };

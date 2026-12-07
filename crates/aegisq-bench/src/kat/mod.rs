@@ -149,7 +149,8 @@ fn judge<T>(a: Answer<T>, check: impl FnOnce(T) -> Result<(), String>) -> Verdic
             Err(e) => Verdict::Fail(e),
         },
         Answer::Rejected(e) => Verdict::Fail(format!("provider rejected a valid input: {e}")),
-        Answer::Unsupported(why) => Verdict::Skip(why.to_string()),
+        Answer::Unsupported(why) => Verdict::Skip(why.into_owned()),
+        Answer::Failed(e) => Verdict::Fail(format!("provider failed: {e}")),
     }
 }
 

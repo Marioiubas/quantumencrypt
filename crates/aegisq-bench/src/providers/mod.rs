@@ -1,6 +1,7 @@
 //! Built-in providers.
 
 pub mod aws_lc;
+pub mod external;
 pub mod rustcrypto;
 
 use crate::provider::Provider;

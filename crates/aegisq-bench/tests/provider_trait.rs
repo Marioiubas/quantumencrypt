@@ -53,6 +53,7 @@ fn unit<T>(a: Answer<T>) -> Answer<()> {
         Answer::Value(_) => Answer::Value(()),
         Answer::Rejected(e) => Answer::Rejected(e),
         Answer::Unsupported(why) => Answer::Unsupported(why),
+        Answer::Failed(e) => Answer::Failed(e),
     }
 }
 
@@ -70,7 +71,7 @@ fn aws_lc_rs_reports_slh_dsa_as_not_exposed() {
     let aws = providers::by_name("aws-lc-rs").expect("aws-lc-rs provider");
     for param in SlhParam::ALL {
         for answer in slh_answers(aws, param) {
-            assert_eq!(answer, Answer::Unsupported("not exposed by aws-lc-rs 1.19"), "{}", param.name());
+            assert_eq!(answer, Answer::Unsupported("not exposed by aws-lc-rs 1.19".into()), "{}", param.name());
         }
     }
 }

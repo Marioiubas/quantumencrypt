@@ -5,6 +5,8 @@
 //! are missing: an unsupported test is reported as skipped with that reason,
 //! never as passed.
 
+use std::borrow::Cow;
+
 /// What a provider returned for one operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer<T> {
@@ -12,7 +14,23 @@ pub enum Answer<T> {
     /// The provider refused the input (for example, it rejected a key).
     Rejected(String),
     /// The provider's API has no way to perform this operation.
-    Unsupported(&'static str),
+    Unsupported(Cow<'static, str>),
+    /// The provider could not answer at all: for example, an out-of-process
+    /// provider crashed, timed out or sent a malformed response. Always a
+    /// failure.
+    Failed(String),
+}
+
+impl<T> Answer<T> {
+    /// Transform the value, keeping any other answer as it is.
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Answer<U> {
+        match self {
+            Answer::Value(v) => Answer::Value(f(v)),
+            Answer::Rejected(e) => Answer::Rejected(e),
+            Answer::Unsupported(why) => Answer::Unsupported(why),
+            Answer::Failed(e) => Answer::Failed(e),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -186,50 +204,57 @@ pub struct SlhVerifyInput<'a> {
 
 pub trait Provider: Sync {
     /// Short identifier, e.g. `aws-lc-rs`.
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     /// One line on what this is and which version.
-    fn about(&self) -> &'static str;
+    fn about(&self) -> &str;
 
     /// ML-KEM.KeyGen_internal(d, z) → (ek, dk), dk in expanded form.
     fn ml_kem_keygen(&self, _p: KemParam, _d: &[u8], _z: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
+    }
+    /// The encapsulation key half of ML-KEM.KeyGen_internal(d, z), for a
+    /// provider that holds decapsulation keys only in seed form and so cannot
+    /// give the expanded dk. Asked only when [`Provider::ml_kem_keygen`] is
+    /// unsupported; the report labels such cases "keyGen (ek only)".
+    fn ml_kem_keygen_ek(&self, _p: KemParam, _d: &[u8], _z: &[u8]) -> Answer<Vec<u8>> {
+        Answer::Unsupported("not implemented by this provider".into())
     }
     /// ML-KEM.Encaps_internal(ek, m) → (c, K).
     fn ml_kem_encaps(&self, _p: KemParam, _ek: &[u8], _m: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     /// ML-KEM.Decaps(dk, c) → K, including implicit rejection.
     fn ml_kem_decaps(&self, _p: KemParam, _dk: &[u8], _c: &[u8]) -> Answer<Vec<u8>> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     /// FIPS 203 §7.2 encapsulation key check: does the provider accept `ek`?
     fn ml_kem_accepts_ek(&self, _p: KemParam, _ek: &[u8]) -> Answer<bool> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     /// FIPS 203 §7.3 decapsulation key check: does the provider accept `dk`?
     fn ml_kem_accepts_dk(&self, _p: KemParam, _dk: &[u8]) -> Answer<bool> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     /// ML-DSA.KeyGen_internal(ξ) → (pk, sk), sk in expanded form.
     fn ml_dsa_keygen(&self, _p: DsaParam, _seed: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     fn ml_dsa_sign(&self, _p: DsaParam, _input: &SignInput<'_>) -> Answer<Vec<u8>> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     /// `Value(false)` for any signature or key the provider rejects.
     fn ml_dsa_verify(&self, _p: DsaParam, _input: &VerifyInput<'_>) -> Answer<bool> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     /// SLH-DSA.keygen_internal(SK.seed, SK.prf, PK.seed) → (pk, sk).
     fn slh_dsa_keygen(&self, _p: SlhParam, _sk_seed: &[u8], _sk_prf: &[u8], _pk_seed: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     fn slh_dsa_sign(&self, _p: SlhParam, _input: &SlhSignInput<'_>) -> Answer<Vec<u8>> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
     /// `Value(false)` for any signature or key the provider rejects.
     fn slh_dsa_verify(&self, _p: SlhParam, _input: &SlhVerifyInput<'_>) -> Answer<bool> {
-        Answer::Unsupported("not implemented by this provider")
+        Answer::Unsupported("not implemented by this provider".into())
     }
 }

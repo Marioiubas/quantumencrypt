@@ -49,11 +49,11 @@ impl Provider for AwsLc {
     }
 
     fn ml_kem_keygen(&self, _: KemParam, _: &[u8], _: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
-        Answer::Unsupported("no seeded key generation in the public API")
+        Answer::Unsupported("no seeded key generation in the public API".into())
     }
 
     fn ml_kem_encaps(&self, _: KemParam, _: &[u8], _: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
-        Answer::Unsupported("encapsulation draws its own randomness; no deterministic interface")
+        Answer::Unsupported("encapsulation draws its own randomness; no deterministic interface".into())
     }
 
     fn ml_kem_decaps(&self, p: KemParam, dk: &[u8], c: &[u8]) -> Answer<Vec<u8>> {
@@ -96,33 +96,33 @@ impl Provider for AwsLc {
     }
 
     fn ml_dsa_sign(&self, _: DsaParam, _: &SignInput<'_>) -> Answer<Vec<u8>> {
-        Answer::Unsupported("signing draws its own randomness (hedged); no deterministic or caller-supplied rnd interface")
+        Answer::Unsupported("signing draws its own randomness (hedged); no deterministic or caller-supplied rnd interface".into())
     }
 
     fn ml_dsa_verify(&self, p: DsaParam, i: &VerifyInput<'_>) -> Answer<bool> {
         if i.pre_hash.is_some() {
-            return Answer::Unsupported("HashML-DSA (pre-hash) is not exposed");
+            return Answer::Unsupported("HashML-DSA (pre-hash) is not exposed".into());
         }
         match i.interface {
             DsaInterface::External if i.context.is_empty() => {}
-            DsaInterface::External => return Answer::Unsupported("verification uses an empty context string only"),
+            DsaInterface::External => return Answer::Unsupported("verification uses an empty context string only".into()),
             DsaInterface::Internal | DsaInterface::ExternalMu => {
-                return Answer::Unsupported("no internal or external-μ verification interface")
+                return Answer::Unsupported("no internal or external-μ verification interface".into())
             }
         }
         Answer::Value(UnparsedPublicKey::new(dsa_verifying(p), i.pk).verify(i.message, i.signature).is_ok())
     }
 
     fn slh_dsa_keygen(&self, _: SlhParam, _: &[u8], _: &[u8], _: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
-        Answer::Unsupported(NO_SLH_DSA)
+        Answer::Unsupported(NO_SLH_DSA.into())
     }
 
     fn slh_dsa_sign(&self, _: SlhParam, _: &SlhSignInput<'_>) -> Answer<Vec<u8>> {
-        Answer::Unsupported(NO_SLH_DSA)
+        Answer::Unsupported(NO_SLH_DSA.into())
     }
 
     fn slh_dsa_verify(&self, _: SlhParam, _: &SlhVerifyInput<'_>) -> Answer<bool> {
-        Answer::Unsupported(NO_SLH_DSA)
+        Answer::Unsupported(NO_SLH_DSA.into())
     }
 }
 

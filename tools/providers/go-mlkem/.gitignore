@@ -1,0 +1,2 @@
+# The helper binary built by `go build` in this directory.
+/go-mlkem

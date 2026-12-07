@@ -1,7 +1,6 @@
-//! `aegisq bench sizes` and `aegisq bench kat --provider-cmd` exist as
-//! placeholders until their workstreams land. Until then they must refuse
-//! cleanly: a usage error (exit 2) that says so, never a panic, never a
-//! silent pass, and never a known-answer run that ignores the flag.
+//! `aegisq bench sizes` exists as a placeholder until its workstream lands.
+//! Until then it must refuse cleanly: a usage error (exit 2) that says so,
+//! never a panic and never a silent pass.
 #![cfg(feature = "bench")]
 
 use std::process::{Command, Output};
@@ -22,23 +21,4 @@ fn refused_cleanly(out: &Output, what: &str) {
 fn bench_sizes_is_a_clean_usage_error() {
     refused_cleanly(&aegisq(&["bench", "sizes"]), "aegisq bench sizes");
     refused_cleanly(&aegisq(&["bench", "sizes", "--format", "json"]), "aegisq bench sizes");
-}
-
-#[test]
-fn provider_cmd_is_a_clean_usage_error_and_runs_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = dir.path().join("ran");
-    // If the stub ever started the helper, the helper would leave a marker.
-    let helper = dir.path().join("helper.sh");
-    std::fs::write(&helper, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
-    let out = aegisq(&["bench", "kat", "--provider-cmd", helper.to_str().unwrap(), "--provider-arg", "--flag"]);
-    refused_cleanly(&out, "--provider-cmd");
-    assert!(!marker.exists(), "the provider command was started");
-}
-
-#[test]
-fn provider_arg_needs_provider_cmd() {
-    let out = aegisq(&["bench", "kat", "--provider-arg", "x"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("--provider-cmd"));
 }

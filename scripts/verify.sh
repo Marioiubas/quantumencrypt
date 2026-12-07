@@ -37,7 +37,7 @@ step() { printf '\n==> %s\n' "$*"; }
 fail() { echo "error: $*" >&2; exit 1; }
 
 # Missing tools are errors, never skips: a gate that did not run did not pass.
-command -v go >/dev/null || fail "go not found (gofmt, go vet and the interop tests need Go 1.24+)"
+command -v go >/dev/null || fail "go not found (gofmt, go vet, and the interop and external provider tests need Go 1.24+)"
 command -v python3 >/dev/null || fail "python3 not found (the CBOM validator needs it)"
 cargo +1.90 --version >/dev/null 2>&1 || fail "Rust 1.90 not installed (rustup toolchain install 1.90)"
 cargo deny --version >/dev/null 2>&1 || fail "cargo-deny not installed (cargo install --locked cargo-deny@0.22.3)"
@@ -45,13 +45,15 @@ cargo deny --version >/dev/null 2>&1 || fail "cargo-deny not installed (cargo in
 step "lint: rustfmt"
 cargo fmt --all --check
 
-step "lint: Go helper format and vet"
-(
-    cd tools/interop/go-tls
-    unformatted=$(gofmt -l .)
-    [ -z "$unformatted" ] || fail "gofmt would change: $unformatted"
-    go vet .
-)
+step "lint: Go helpers format and vet"
+for dir in tools/interop/go-tls tools/providers/go-mlkem; do
+    (
+        cd "$dir"
+        unformatted=$(gofmt -l .)
+        [ -z "$unformatted" ] || fail "gofmt would change in $dir: $unformatted"
+        go vet .
+    )
+done
 
 step "lint: review gates (script tests; the check itself is advisory)"
 python3 scripts/tests/test_check_review_gates.py

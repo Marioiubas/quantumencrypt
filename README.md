@@ -109,6 +109,15 @@ Exit status: 0 when every test that ran passed, 1 when any failed, 2 on an error
 
 A test that alters every expected value and requires each previously passing case to fail guards against a harness that compares nothing. Passing known-answer tests shows correct outputs for these inputs; it is not FIPS 140-3 validation, and says nothing about side channels or randomness.
 
+**Out-of-process providers.** `--provider-cmd <program>` adds a provider that runs as a separate process and answers one JSON request per line on its stdin, as described in [docs/PROVIDER_PROTOCOL.md](docs/PROVIDER_PROTOCOL.md), so providers written in other languages need no linking and no FFI. A crash, a timeout (`--provider-timeout`, default 30 s), a response line over 1 MiB or a malformed response is a failure, never a pass, and after a crash, a timeout or a broken line every later case of that provider fails too. [tools/providers/go-mlkem](tools/providers/go-mlkem) is such a provider for Go 1.24's `crypto/mlkem`:
+
+```bash
+go build -C tools/providers/go-mlkem -o go-mlkem .
+aegisq bench kat --provider-cmd tools/providers/go-mlkem/go-mlkem
+```
+
+Go's public API holds decapsulation keys in seed form and has no deterministic encapsulation, so the helper runs key generation (reported as *keyGen (ek only)*: the encapsulation key is compared, the expanded decapsulation key cannot be) and the encapsulation-key check for ML-KEM-768 and ML-KEM-1024. Encapsulation, decapsulation and the decapsulation-key check are skipped with the reason (ACVP vectors give expanded decapsulation keys, which Go cannot import), as are ML-KEM-512, ML-DSA and SLH-DSA, which Go does not implement.
+
 **Hybrid TLS interoperability.** `crates/aegisq-bench/tests/interop_go.rs` runs rustls (aws-lc-rs) against Go 1.24 `crypto/tls` ([tools/interop/go-tls](tools/interop/go-tls)) in both directions on loopback, with certificate validation and an application-data echo, and runs `aegisq probe` against the Go server. It needs Go; CI sets `AEGISQ_REQUIRE_INTEROP=1` so a missing toolchain fails instead of skipping.
 
 | Client offers | Server accepts | Negotiated |
@@ -277,7 +286,7 @@ docs/                      architecture, threat model, security assumptions, roa
 scripts/verify.sh
 ```
 
-runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`) and CBOM validation. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later, `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
+runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`) and CBOM validation. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
 
 For a quicker loop, `cargo test --workspace` runs the tests; the Go interoperability test is skipped when `go` is not installed, and the OpenSSL one when `AEGISQ_OPENSSL35` is unset.
 

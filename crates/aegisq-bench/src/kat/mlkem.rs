@@ -2,7 +2,7 @@
 
 use super::{expect_flag, judge, not_supported, same, Verdict};
 use crate::acvp::{Case, Group, VectorSet};
-use crate::provider::{KemParam, Provider};
+use crate::provider::{Answer, KemParam, Provider};
 
 /// Run one ML-KEM test case; returns the operation label and the verdict.
 pub(super) fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provider) -> Result<(String, Verdict), String> {
@@ -10,7 +10,16 @@ pub(super) fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provide
         "keyGen" => {
             let param = KemParam::parse(&g.parameter_set).ok_or("unknown ML-KEM parameter set")?;
             let (d, z, ek, dk) = (c.hex("d")?, c.hex("z")?, c.hex("ek")?, c.hex("dk")?);
-            Ok(("keyGen".into(), judge(p.ml_kem_keygen(param, &d, &z), |(e, k)| same("ek", &ek, &e).and_then(|()| same("dk", &dk, &k)))))
+            match p.ml_kem_keygen(param, &d, &z) {
+                // A provider that keeps decapsulation keys in seed form can
+                // still show its ek. The operation label says that dk was not
+                // compared, so such a pass is never read as a full keyGen pass.
+                Answer::Unsupported(why) => match p.ml_kem_keygen_ek(param, &d, &z) {
+                    Answer::Unsupported(_) => Ok(("keyGen".into(), Verdict::Skip(why.into_owned()))),
+                    partial => Ok(("keyGen (ek only)".into(), judge(partial, |e| same("ek", &ek, &e)))),
+                },
+                full => Ok(("keyGen".into(), judge(full, |(e, k)| same("ek", &ek, &e).and_then(|()| same("dk", &dk, &k))))),
+            }
         }
         "encapDecap" => {
             let param = KemParam::parse(&g.parameter_set).ok_or("unknown ML-KEM parameter set")?;

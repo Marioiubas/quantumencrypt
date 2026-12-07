@@ -1,16 +1,19 @@
 //! `aegisq bench`: known-answer tests (`kat`) and, once implemented, size
 //! measurements (`sizes`).
 //!
-//! `bench sizes` and `bench kat --provider-cmd` are placeholders, hidden from
-//! `--help`, that refuse with a usage error (exit 2) until the size
-//! measurements and the out-of-process provider protocol are implemented.
+//! `bench sizes` is a placeholder, hidden from `--help`, that refuses with a
+//! usage error (exit 2) until the size measurements are implemented.
+//! `bench kat --provider-cmd` adds an out-of-process provider that speaks the
+//! provider protocol (docs/PROVIDER_PROTOCOL.md).
 
 use super::write_out;
-use aegisq_bench::providers;
+use aegisq_bench::provider::Provider;
+use aegisq_bench::providers::{self, external::External};
 use anyhow::{bail, Context, Result};
 use clap::{Subcommand, ValueEnum};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 #[derive(Subcommand)]
 pub enum BenchCommand {
@@ -35,16 +38,20 @@ pub struct KatArgs {
     /// Default: the trimmed subset embedded in the binary.
     #[arg(long, value_name = "DIR")]
     vectors: Option<PathBuf>,
-    /// Test only this provider (repeatable): aws-lc-rs, rustcrypto. Default: all.
+    /// Test only this built-in provider (repeatable): aws-lc-rs, rustcrypto. Default: all.
     #[arg(long = "provider", value_name = "NAME")]
     providers: Vec<String>,
     /// Also test an out-of-process provider: this program, speaking the
-    /// AegisQ provider protocol on its stdin and stdout (not implemented yet).
-    #[arg(long, value_name = "PATH", hide = true)]
+    /// AegisQ provider protocol (docs/PROVIDER_PROTOCOL.md) on its stdin and
+    /// stdout. A crash, a timeout or a malformed answer fails the case.
+    #[arg(long, value_name = "PATH")]
     provider_cmd: Option<PathBuf>,
     /// An argument for the --provider-cmd program (repeatable).
-    #[arg(long = "provider-arg", value_name = "ARG", requires = "provider_cmd", allow_hyphen_values = true, hide = true)]
+    #[arg(long = "provider-arg", value_name = "ARG", requires = "provider_cmd", allow_hyphen_values = true)]
     provider_args: Vec<String>,
+    /// Seconds to wait for each answer from the --provider-cmd program.
+    #[arg(long, value_name = "SECONDS", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=3600), requires = "provider_cmd")]
+    provider_timeout: u64,
     /// Output format.
     #[arg(long, short, value_enum, default_value = "text")]
     format: BenchFormat,
@@ -71,17 +78,11 @@ pub fn run(command: BenchCommand) -> Result<ExitCode> {
 }
 
 fn run_kat(a: KatArgs) -> Result<ExitCode> {
-    // Refuse before loading vectors or starting anything. The program and
-    // its arguments are read once the provider protocol exists.
-    if a.provider_cmd.is_some() {
-        let _ = &a.provider_args;
-        bail!("--provider-cmd is not available in this build yet: out-of-process providers are not implemented");
-    }
     let sets = match &a.vectors {
         Some(dir) => aegisq_bench::load_dir(dir).map_err(anyhow::Error::msg)?,
         None => aegisq_bench::embedded(),
     };
-    let chosen = if a.providers.is_empty() {
+    let builtin = if a.providers.is_empty() {
         providers::all()
     } else {
         let known = || providers::all().iter().map(|p| p.name()).collect::<Vec<_>>().join(", ");
@@ -90,6 +91,18 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
             .map(|n| providers::by_name(n).with_context(|| format!("unknown provider '{n}' (known: {})", known())))
             .collect::<Result<Vec<_>>>()?
     };
+    // Started last, so a usage error above never starts the program.
+    let external = match &a.provider_cmd {
+        Some(cmd) => Some(
+            External::spawn(cmd, &a.provider_args, Duration::from_secs(a.provider_timeout))
+                .with_context(|| format!("cannot start --provider-cmd {}", cmd.display()))?,
+        ),
+        None => None,
+    };
+    let mut chosen: Vec<&dyn Provider> = builtin;
+    if let Some(e) = &external {
+        chosen.push(e);
+    }
     let report = aegisq_bench::kat::run(&sets, &chosen);
     let body = match a.format {
         BenchFormat::Text => aegisq_bench::text::render(&report),
@@ -98,6 +111,9 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
     match &a.output {
         Some(p) => write_out(p, &body)?,
         None => print!("{body}"),
+    }
+    if let Some(why) = external.as_ref().and_then(External::stopped) {
+        eprintln!("aegisq: the --provider-cmd provider stopped: {why}");
     }
     let t = report.totals();
     if t.fail > 0 {

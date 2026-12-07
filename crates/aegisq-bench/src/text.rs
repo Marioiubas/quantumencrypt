@@ -6,8 +6,9 @@ use std::fmt::Write;
 pub fn render(r: &KatReport) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "AegisQ Bench: NIST ACVP known-answer tests\n");
+    let wn = r.providers.iter().map(|p| p.name.chars().count()).chain([11]).max().unwrap_or(11);
     for p in &r.providers {
-        let _ = writeln!(o, "  provider  {:<11} {}", p.name, p.about);
+        let _ = writeln!(o, "  provider  {:<wn$} {}", p.name, p.about);
     }
     for s in &r.vector_sets {
         let _ = writeln!(o, "  vectors   {:<26} {:>4} cases  {}", s.name, s.cases, s.source);
