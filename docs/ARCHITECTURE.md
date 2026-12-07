@@ -55,7 +55,13 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 
 **Protocol findings describe what is offered.** A TLS groups list `X25519MLKEM768:X25519` produces one protocol finding (`pq_offered`, `classical_offered`) and one algorithm finding per group. Classical groups listed after a hybrid are marked `fallback` and downgraded one priority level: they are negotiated only with peers that lack post-quantum support.
 
-**Probes measure negotiation, and look for the gap.** A configuration says `X25519MLKEM768` is offered; a probe asks whether a PQ-capable client gets it. Each group is first tried alone, which shows what the server accepts. A second handshake offers what a current browser offers (X25519MLKEM768 first, then X25519 and P-256). If the server accepts the hybrid alone but negotiates a classical group in the second handshake, the live protocol finding has `pq_offered = false` and a *silent downgrade* note: the usual causes are server-side preference order or a TLS-terminating middlebox. Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised PQ key exchange.
+**Probes measure negotiation, and look for the gap.** A configuration says `X25519MLKEM768` is offered; a probe asks whether a PQ-capable client gets it. Each group is first tried alone, which shows what the server accepts. A second handshake offers what a current browser offers (X25519MLKEM768 first, then X25519 and P-256), and its result sets `pq_offered`: the live protocol finding reports what mainstream clients get, not what some client could get. When that client does not get a hybrid, the finding says which of three cases applies, because each has a different fix:
+
+- *silent downgrade*: the server accepts a hybrid the client offered, alone, but chose a classical group (server preference order or a TLS-terminating middlebox);
+- *hybrid the client does not offer*: for example SecP256r1MLKEM768 without X25519MLKEM768 (enable X25519MLKEM768);
+- *the combined handshake failed* while single-group handshakes succeeded, which is what a large ML-KEM ClientHello tripping a middlebox looks like.
+
+Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised PQ key exchange, and a group negotiated only over TLS 1.2 is still listed.
 
 **Certificates use their validity window.** A leaf that expires in a year has an authentication horizon of one year. A 20-year root CA is bounded by the migration time instead.
 

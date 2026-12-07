@@ -32,6 +32,11 @@ fn modern_client_groups() -> Vec<&'static dyn SupportedKxGroup> {
     vec![X25519MLKEM768, X25519, SECP256R1]
 }
 
+/// Names of [`modern_client_groups`], in the order offered.
+pub fn modern_client_group_names() -> Vec<String> {
+    modern_client_groups().into_iter().map(group_name).collect()
+}
+
 /// rustls names some groups differently from the IANA registry.
 pub fn group_name(g: &dyn SupportedKxGroup) -> String {
     match format!("{:?}", g.name()).as_str() {

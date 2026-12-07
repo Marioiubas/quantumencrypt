@@ -140,8 +140,6 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
     if obs.successes() == 0 {
         return out;
     }
-    let accepted: Vec<String> = obs.groups.iter().filter(|(_, ok)| *ok).map(|(g, _)| g.clone()).collect();
-    let hybrid_accepted: Vec<&String> = accepted.iter().filter(|g| is_pq(g)).collect();
     let modern = match &obs.modern {
         Some(Ok(hs)) => Some(hs),
         _ => None,
@@ -150,31 +148,70 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
     let negotiated_pq = negotiated.as_deref().map(is_pq).unwrap_or(false);
     let tls12 = obs.tls12 == Some(true);
 
+    // Groups the server accepted: from the single-group TLS 1.3 handshakes,
+    // plus whatever the PQ-capable client negotiated (which may be over
+    // TLS 1.2, where the single-group handshakes cannot succeed).
+    let mut accepted: Vec<(String, String)> = obs
+        .groups
+        .iter()
+        .filter(|(_, ok)| *ok)
+        .map(|(g, _)| (g.clone(), format!("server completed a TLS 1.3 handshake offering only {g}")))
+        .collect();
+    if let (Some(g), Some(hs)) = (&negotiated, modern) {
+        if !accepted.iter().any(|(a, _)| a == g) {
+            let version = hs.version.as_deref().unwrap_or("unknown version");
+            accepted.push((g.clone(), format!("PQ-capable client negotiated {g} over {version}")));
+        }
+    }
+    let hybrid_accepted: Vec<&str> = accepted.iter().map(|(g, _)| g.as_str()).filter(|g| is_pq(g)).collect();
+
     // Per-group algorithm findings.
-    for g in &accepted {
+    for (g, why) in &accepted {
         for a in alg::identify_all(g) {
             if !matches!(a.primitive, Primitive::KeyAgree | Primitive::Kem) {
                 continue;
             }
             let safe = a.status.is_pq_safe();
-            let mut f = Finding::new(AssetKind::Algorithm, Some(a), Usage::KeyEstablishment, location(t), "probe.tls.group")
-                .with_evidence(&format!("server completed a TLS 1.3 handshake offering only {g}"));
+            let mut f =
+                Finding::new(AssetKind::Algorithm, Some(a), Usage::KeyEstablishment, location(t), "probe.tls.group").with_evidence(why);
             f.fallback = !safe && !hybrid_accepted.is_empty();
             out.push(f);
         }
     }
 
-    // The live key-exchange summary.
+    // The live key-exchange summary. `pq_offered` means what a mainstream
+    // PQ-capable client actually gets, not what some client could get.
     let mut notes = Vec::new();
-    let mut pq_offered = negotiated_pq;
-    if !hybrid_accepted.is_empty() && !negotiated_pq {
-        pq_offered = false;
-        notes.push(format!(
-            "silent downgrade: the server accepts {} but negotiated {} with a client that offered X25519MLKEM768 first; \
-             check the server's group preference order and any TLS-terminating middlebox",
-            hybrid_accepted.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "),
-            negotiated.as_deref().unwrap_or("no group"),
-        ));
+    let pq_offered = negotiated_pq;
+    let client_offer = tls::modern_client_group_names();
+    let offer_text = client_offer.join(", ");
+    match &obs.modern {
+        Some(Ok(_)) if !negotiated_pq => {
+            let mutual: Vec<&str> = hybrid_accepted.iter().copied().filter(|g| client_offer.iter().any(|c| c == g)).collect();
+            let other: Vec<&str> = hybrid_accepted.iter().copied().filter(|g| !client_offer.iter().any(|c| c == g)).collect();
+            if !mutual.is_empty() {
+                notes.push(format!(
+                    "silent downgrade: the server accepts {} but negotiated {} with a client that offered {offer_text}; \
+                     check the server's group preference order and any TLS-terminating middlebox",
+                    mutual.join(", "),
+                    negotiated.as_deref().unwrap_or("no group"),
+                ));
+            } else if !other.is_empty() {
+                notes.push(format!(
+                    "the server accepts {} but not {}, which current browsers and OpenSSL 3.5 offer by default; \
+                     those clients negotiate a classical group. Enable X25519MLKEM768 on the server",
+                    other.join(", "),
+                    client_offer[0],
+                ));
+            }
+        }
+        Some(Err(e)) => notes.push(format!(
+            "a handshake offering {offer_text} together failed ({}) although other handshakes succeeded; \
+             a large ClientHello carrying an ML-KEM key share is a known trigger for middlebox and server bugs, \
+             and clients that hit it may retry without post-quantum key exchange or fail outright",
+            aegisq_core::finding::redact(e),
+        )),
+        _ => {}
     }
     if tls12 {
         notes.push(
@@ -183,20 +220,21 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
                 .into(),
         );
     }
-    let classical_offered = tls12 || accepted.iter().any(|g| !is_pq(g));
-    let mut evidence = String::from("live probe");
-    if let Some(hs) = modern {
-        evidence = format!(
+    let classical_offered = tls12 || accepted.iter().any(|(g, _)| !is_pq(g));
+    let evidence = match &obs.modern {
+        Some(Ok(hs)) => format!(
             "PQ-capable client negotiated {} over {}",
             hs.group.as_deref().unwrap_or("no group"),
             hs.version.as_deref().unwrap_or("unknown version")
-        );
-    }
+        ),
+        Some(Err(_)) => "handshake as a PQ-capable client failed".to_string(),
+        None => "live probe".to_string(),
+    };
     let mut f = Finding::new(
         AssetKind::Protocol(ProtocolInfo {
             protocol: "tls".into(),
             directive: "live key exchange".into(),
-            offered: accepted.clone(),
+            offered: accepted.iter().map(|(g, _)| g.clone()).collect(),
             pq_offered,
             classical_offered,
             weak_versions: vec![],
@@ -321,6 +359,25 @@ mod tests {
         let f = fs.iter().find(|f| f.detector == "probe.tls").unwrap();
         assert!(f.notes.iter().any(|n| n.starts_with("silent downgrade")), "{:?}", f.notes);
         assert!(f.notes.iter().any(|n| n.contains("TLS 1.2 is accepted")));
+    }
+
+    #[test]
+    fn failed_combined_handshake_is_not_called_a_downgrade() {
+        // Regression: single-group handshakes succeeded but the PQ-capable
+        // client's failed, and the report said "silent downgrade ...
+        // negotiated no group".
+        let o = TlsObservation {
+            groups: vec![("X25519MLKEM768".into(), true), ("X25519".into(), true)],
+            modern: Some(Err("connection reset by peer".into())),
+            tls12: Some(false),
+        };
+        let fs = tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc());
+        let p = protocol(&fs);
+        assert!(!p.pq_offered);
+        let s = fs.iter().find(|f| f.detector == "probe.tls").unwrap();
+        assert_eq!(s.evidence, "handshake as a PQ-capable client failed");
+        assert!(!s.notes.iter().any(|n| n.starts_with("silent downgrade")), "{:?}", s.notes);
+        assert!(s.notes.iter().any(|n| n.contains("together failed (connection reset by peer)")), "{:?}", s.notes);
     }
 
     #[test]

@@ -128,3 +128,48 @@ fn closed_port_is_a_warning_not_a_finding() {
     assert_eq!(r.stats.reachable, 0);
     assert!(r.warnings[0].contains("could not connect"), "{:?}", r.warnings);
 }
+
+#[test]
+fn hybrid_the_client_never_offered_is_not_a_downgrade() {
+    // Regression: a server with SecP256r1MLKEM768 but not X25519MLKEM768 was
+    // reported as a "silent downgrade" and told to fix its preference order.
+    use aws_lc_rs::kx_group::SECP256R1MLKEM768;
+    let r = run(server(vec![SECP256R1MLKEM768, X25519, SECP256R1], &[&TLS13]));
+    let s = summary(&r.findings);
+    assert!(!info(s).pq_offered, "browsers would get X25519: {s:?}");
+    assert!(!s.notes.iter().any(|n| n.starts_with("silent downgrade")), "{:?}", s.notes);
+    assert!(
+        s.notes.iter().any(|n| n.contains("accepts SecP256r1MLKEM768 but not X25519MLKEM768") && n.contains("Enable X25519MLKEM768")),
+        "{:?}",
+        s.notes
+    );
+}
+
+#[test]
+fn tls12_only_server_reports_its_negotiated_group() {
+    // Regression: the single-group probes are TLS 1.3, so a TLS 1.2-only
+    // server was reported with an empty group list.
+    let r = run(server(vec![X25519, SECP256R1], &[&TLS12]));
+    let s = summary(&r.findings);
+    let p = info(s);
+    assert_eq!(p.offered, ["X25519"]);
+    assert!(!p.pq_offered && p.classical_offered);
+    let g = r.findings.iter().find(|f| f.detector == "probe.tls.group").expect("a group finding");
+    assert!(g.evidence.contains("negotiated X25519 over TLS 1.2"), "{}", g.evidence);
+}
+
+#[test]
+fn server_closing_every_connection_is_a_prompt_warning() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            drop(s);
+        }
+    });
+    let t0 = std::time::Instant::now();
+    let r = run(port);
+    assert!(t0.elapsed() < Duration::from_secs(3), "took {:?}", t0.elapsed());
+    assert!(r.findings.is_empty());
+    assert!(r.warnings[0].contains("no TLS 1.2 or 1.3 handshake succeeded"), "{:?}", r.warnings);
+}
