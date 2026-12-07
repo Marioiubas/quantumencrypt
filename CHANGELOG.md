@@ -26,6 +26,7 @@ Development towards 0.5.0. The workspace version is `0.5.0-dev`.
 
 ### Fixed
 
+- `aegisq probe` (SSH): a KEXINIT name-list holding any byte outside printable US-ASCII (RFC 4251), such as a newline, is now refused as malformed. Before, a hostile server could put a newline in an algorithm name and so add a line to the text the probe re-parses into findings.
 - `aegisq probe`: an allow-list entry with an IPv6 address written in upper-case hex (such as `2001:DB8::A`) could not be selected by name, because requests are compared in lower case; the address is now stored in lower case, like host names. Found with the `allow_list` fuzz target's invariant. The set of allowed addresses is unchanged.
 
 ## [0.4.0] - 2026-12-07

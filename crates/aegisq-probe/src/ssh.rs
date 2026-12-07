@@ -58,6 +58,13 @@ fn name_list(p: &[u8], i: &mut usize) -> Result<Vec<String>, SshError> {
     let len = u32::from_be_bytes(len_bytes.try_into().unwrap()) as usize;
     let raw = p.get(*i + 4..*i + 4 + len).ok_or(SshError::Malformed("truncated name-list"))?;
     *i += 4 + len;
+    // RFC 4251 §5 and §6: algorithm names are printable US-ASCII with no
+    // whitespace or control characters, and commas only separate names.
+    // Anything else is refused, so a hostile server cannot smuggle a newline
+    // or another directive into the text that `ssh_findings` re-parses.
+    if !raw.iter().all(|b| (0x21..=0x7e).contains(b)) {
+        return Err(SshError::Malformed("name-list has a character outside printable US-ASCII"));
+    }
     let s = std::str::from_utf8(raw).map_err(|_| SshError::Malformed("name-list is not ASCII"))?;
     Ok(s.split(',').filter(|v| !v.is_empty()).map(str::to_string).collect())
 }
@@ -174,5 +181,20 @@ pub(crate) mod tests {
         assert!(read_banner(&mut BufReader::new(&mut r)).is_err());
         let mut r = &b"welcome\r\nSSH-2.0-OpenSSH_9.9\r\n"[..];
         assert_eq!(read_banner(&mut BufReader::new(&mut r)).unwrap(), "SSH-2.0-OpenSSH_9.9");
+    }
+
+    #[test]
+    fn names_outside_printable_ascii_are_refused() {
+        // A newline would let a server inject a directive line into the text
+        // that ssh_findings re-parses; spaces, tabs, DEL and non-ASCII are
+        // equally outside RFC 4251's alphabet.
+        for bad in ["curve25519-sha256\nCiphers 3des-cbc", "a b", "a\tb", "a\u{7f}", "kyber\u{e9}", "a\r"] {
+            let pkt = kexinit_packet(bad, "ssh-ed25519", "aes256-gcm@openssh.com", "hmac-sha2-256");
+            let payload = read_packet(&mut &pkt[..]).unwrap();
+            assert!(parse_kexinit(&payload).is_err(), "{bad:?} was accepted");
+            let pkt = kexinit_packet("curve25519-sha256", "ssh-ed25519", bad, "hmac-sha2-256");
+            let payload = read_packet(&mut &pkt[..]).unwrap();
+            assert!(parse_kexinit(&payload).is_err(), "{bad:?} was accepted in the cipher list");
+        }
     }
 }
