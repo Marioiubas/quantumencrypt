@@ -100,7 +100,7 @@ What AegisQ calls each algorithm is pinned by `crates/aegisq-core/tests/classifi
 The target platform described in the vision (Gateway, Vault, Agility & Policy, Chain, Bench, Studio) builds on this inventory:
 
 - **Migration**: `aegisq diff` (in `aegisq-report/src/diff.rs`) already compares two scans by fingerprint, from JSON reports or CBOMs (other tools' best effort), and with `experimental-signing` can refuse unsigned inputs. Next the signing design needs its human review.
-- **Agility & Policy**: `aegisq policy check` already evaluates declarative rules with deadlines and waivers ([POLICY.md](POLICY.md)) over JSON reports or CBOMs. Next it needs example regulatory timeline packs.
+- **Agility & Policy**: `aegisq policy check` already evaluates declarative rules with deadlines and waivers ([POLICY.md](POLICY.md)) over JSON reports or CBOMs. Example regulatory timeline packs (NIST IR 8547, CNSA 2.0, the EU coordinated roadmap) live in `examples/policies/` as unverified, editable data that is never loaded by default; an owner must verify each entry before relying on it.
 - **Gateway** and **Vault** consume the inventory to decide what to wrap first.
 
 See [ROADMAP.md](ROADMAP.md).

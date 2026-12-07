@@ -129,6 +129,10 @@ cargo run --locked --release -q -p aegisq-cli -- policy check --policy crates/ae
 "$py" scripts/validate_report.py "$out/bank.json" "$out/bank.diff.json" "$out/bench-kat.json" "$out/bench-sizes.json" \
     "$out/bank.policy.json" tests/compat/v0.4.0/simulated-bank.json
 
+step "policy packs: the example timeline packs against the rule schema, with a source on every entry"
+"$py" scripts/tests/test_check_policy_packs.py
+"$py" scripts/check_policy_packs.py
+
 if [ "$full" = 1 ]; then
     step "acvp-full: known-answer tests on the full ACVP vector sets"
     python3 scripts/acvp_vectors.py fetch --out "$out/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json

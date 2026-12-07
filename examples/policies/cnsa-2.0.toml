@@ -1,0 +1,120 @@
+# Example timeline pack: NSA, "Commercial National Security Algorithm Suite
+# 2.0 and Quantum Computing Frequently Asked Questions" (CNSA 2.0 FAQ).
+#
+# Mapping, not legal advice; verify against source.
+#
+# UNREVIEWED. An agent wrote this pack from the source text; no person has
+# checked it yet. Each entry quotes the sentence it rests on, with a link and
+# the date the source was read. A person who has checked an entry against
+# the source writes their name and the date into its `verified_by`; tools and
+# agents never do. scripts/check_policy_packs.py --release fails while any
+# `verified_by` is empty.
+#
+# The source text was read through a PDF-to-text conversion, because the PDF
+# host refused a direct download; check each quote against the PDF itself.
+# The FAQ carries no version date, so `retrieved` records which text was read.
+#
+# CNSA 2.0 is set for US National Security Systems (NSS). In the source's
+# words: "NSA does not mandate requirements on any other entity outside of
+# NSS." Other organisations may use it as a stricter reference.
+#
+# This file is an example for `aegisq policy check --policy` (docs/POLICY.md).
+# AegisQ never loads it by default. Copy it, edit it to your estate and your
+# reading of the source, and pin your copy with --policy-sha256.
+#
+# How the source maps to rules:
+#   - "By December 31, 2030" and "By December 31, 2031" become deny rules with
+#     `after = 2030-12-31` and `after = 2031-12-31`: matches are pending until
+#     then and violations from the next day.
+#   - The 2030 date is about equipment and services that cannot support
+#     CNSA 2.0, which a scan cannot see. The rule for it is an interpretation:
+#     the source expects encryption to be broadly quantum-resistant by default
+#     from that date, so it flags quantum-vulnerable key establishment.
+#   - The parameter rules (AES-256, ML-KEM-1024, ML-DSA-87, SHA-384/512) take
+#     the 2031 date, and quote the date and the row of the CNSA 2.0 algorithm
+#     table they rest on, joined by "[...]".
+#   - The source sets no severity; the severities here are the pack author's.
+#   - Rules match AegisQ's effective status and algorithm names. The status
+#     comes from AegisQ's classification snapshot, which awaits its own human
+#     review (docs/REVIEW_STATUS.md).
+#
+# Left out on purpose (see docs/research/VISION_REVIEW.md):
+#   - January 1, 2027 for new acquisitions, and late 2027 for archiving
+#     product certificates: procurement dates a scan cannot see.
+#   - Hybrid solutions: the source accepts only hybrids NSA identifies for a
+#     protocol, case by case. Hybrids built on ML-KEM-768 are flagged by the
+#     ML-KEM parameter rule; others are not.
+#   - SHA-3 and SHAKE as general-purpose hashes, LMS and XMSS parameters: the
+#     conversion of that answer's text was not clean enough to quote.
+schema_version = 1
+name = "CNSA 2.0 transition timeline for NSS (example, UNREVIEWED)"
+description = """Example timeline pack: mapping, not legal advice; verify against source. \
+Maps the CNSA 2.0 dates of December 31, 2030 and December 31, 2031 in NSA's CNSA 2.0 FAQ \
+to rules. CNSA 2.0 is set for US National Security Systems. \
+No entry has been verified by a person yet."""
+
+[[rule]]
+id = "cnsa2-quantum-vulnerable-key-establishment"
+description = "CNSA 2.0 (interpretation): quantum-vulnerable key establishment after December 31, 2030, when NSA expects encryption to be broadly quantum-resistant by default"
+match = { status = ["quantum-vulnerable"], usage = ["key-establishment"] }
+after = 2030-12-31
+severity = "high"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-07
+quote = "By December 31, 2030, all NSS equipment and services that cannot support CNSA 2.0 must be phased out unless otherwise granted an exception. Because of how negotiation is performed in modern protocols, this is also the date at which NSA expects encryption to be broadly QR by default."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-quantum-vulnerable"
+description = "CNSA 2.0: no quantum-vulnerable cryptography after December 31, 2031, when CNSA 2.0 algorithms are mandated for NSS"
+match = { status = ["quantum-vulnerable"] }
+after = 2031-12-31
+severity = "critical"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-07
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-aes-256-only"
+description = "CNSA 2.0 algorithm table, AES row: AES with 128- or 192-bit keys after December 31, 2031"
+match = { family = ["aes"], algorithm = ["AES-128*", "AES-192*"] }
+after = 2031-12-31
+severity = "medium"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-07
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS. [...] Use 256-bit keys for all classification levels."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-ml-kem-1024-only"
+description = "CNSA 2.0 algorithm table, ML-KEM row: ML-KEM-512 or ML-KEM-768, alone or in a hybrid, after December 31, 2031"
+match = { family = ["ml-kem", "hybrid-kem"], algorithm = ["ML-KEM-512", "ML-KEM-768", "*MLKEM512*", "*MLKEM768*"] }
+after = 2031-12-31
+severity = "medium"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-07
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS. [...] ML-KEM-1024 for all classification levels."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-ml-dsa-87-only"
+description = "CNSA 2.0 algorithm table, ML-DSA row: ML-DSA-44 or ML-DSA-65 after December 31, 2031"
+match = { family = ["ml-dsa"], algorithm = ["ML-DSA-44", "ML-DSA-65"] }
+after = 2031-12-31
+severity = "medium"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-07
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS. [...] ML-DSA-87 for all classification levels."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-sha-384-or-512"
+description = "CNSA 2.0 algorithm table, SHA row: SHA-224, SHA-256 and the truncated SHA-512 variants after December 31, 2031"
+match = { family = ["sha2"], algorithm = ["SHA-224", "SHA-256", "SHA-512/224", "SHA-512/256"] }
+after = 2031-12-31
+severity = "medium"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-07
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS. [...] Use SHA-384 or SHA-512 for all classification levels."
+verified_by = ""

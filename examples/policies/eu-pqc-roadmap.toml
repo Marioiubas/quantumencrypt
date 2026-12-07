@@ -1,0 +1,83 @@
+# Example timeline pack: NIS Cooperation Group, EU PQC Workstream, "A
+# Coordinated Implementation Roadmap for the Transition to Post-Quantum
+# Cryptography", Part 1, Version 1.1, 11.06.2025.
+#
+# Mapping, not legal advice; verify against source.
+#
+# UNREVIEWED. An agent wrote this pack from the source text; no person has
+# checked it yet. Each entry quotes the sentence it rests on, with a link and
+# the date the source was read. A person who has checked an entry against
+# the source writes their name and the date into its `verified_by`; tools and
+# agents never do. scripts/check_policy_packs.py --release fails while any
+# `verified_by` is empty.
+#
+# The roadmap is a recommendation to EU Member States, not a regulation. It
+# sorts use cases into low, medium and high quantum risk; in its words, a use
+# case is high-risk "if compromising confidentiality after 10 years or more
+# would still cause significant damage".
+#
+# This file is an example for `aegisq policy check --policy` (docs/POLICY.md).
+# AegisQ never loads it by default. Copy it, edit it to your estate and your
+# reading of the source, and pin your copy with --policy-sha256.
+#
+# How the source maps to rules:
+#   - "after the end of 2030" and "By 31.12.2030" become `after = 2030-12-31`;
+#     "after the end of 2035" becomes `after = 2035-12-31`. Matches are pending
+#     until then and violations from the next day.
+#   - High-risk use cases: AegisQ cannot tell which these are. The rule
+#     applies to findings in `aegisq.toml` scopes whose names start with
+#     "High-risk"; edit its `scope` glob to name your own high-risk scopes.
+#   - Medium-risk use cases: the rule applies to every finding, treating the
+#     whole estate as at least medium risk. Narrow it with `scope` or `paths`
+#     if you classify parts of your estate as low risk.
+#   - "Stand-alone" use: the rules match AegisQ's effective status
+#     `quantum-vulnerable`, which excludes hybrids (status `hybrid`). The
+#     status comes from AegisQ's classification snapshot, which awaits its
+#     own human review (docs/REVIEW_STATUS.md).
+#   - The source sets no severity; the severities here are the pack author's.
+#
+# Left out on purpose (see docs/research/VISION_REVIEW.md):
+#   - The 31.12.2026 milestone (First Steps, national roadmaps, pilots):
+#     organisational steps a scan cannot see.
+#   - Low-risk use cases, which the roadmap asks to complete "as much as
+#     feasible" by 31.12.2035: no firm requirement to map.
+schema_version = 1
+name = "EU coordinated PQC roadmap timeline (example, UNREVIEWED)"
+description = """Example timeline pack: mapping, not legal advice; verify against source. \
+Maps the end-2030 (high-risk use cases, software and firmware upgrades) and end-2035 \
+(medium-risk use cases) milestones of the EU coordinated implementation roadmap \
+(Part 1, Version 1.1) to rules. No entry has been verified by a person yet."""
+
+[[rule]]
+id = "eu-roadmap-high-risk"
+description = "EU PQC roadmap Sec. 4.1: no stand-alone quantum-vulnerable public-key mechanisms in high-risk use cases after the end of 2030 (scopes named High-risk...; edit the glob)"
+scope = "High-risk*"
+match = { status = ["quantum-vulnerable"] }
+after = 2030-12-31
+severity = "high"
+source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+retrieved = 2026-12-07
+quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
+verified_by = ""
+
+[[rule]]
+id = "eu-roadmap-medium-risk"
+description = "EU PQC roadmap Sec. 4.1: no stand-alone quantum-vulnerable public-key mechanisms in medium-risk use cases after the end of 2035 (here: every finding)"
+match = { status = ["quantum-vulnerable"] }
+after = 2035-12-31
+severity = "high"
+source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+retrieved = 2026-12-07
+quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
+verified_by = ""
+
+[[rule]]
+id = "eu-roadmap-software-upgrades"
+description = "EU PQC roadmap Sec. 4.1, milestone 31.12.2030: software and firmware upgrades signed with quantum-resistant signatures by default; flags quantum-vulnerable code signing after the end of 2030"
+match = { status = ["quantum-vulnerable"], usage = ["code-or-document-signing"] }
+after = 2030-12-31
+severity = "high"
+source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+retrieved = 2026-12-07
+quote = "By 31.12.2030: [...] Quantum-safe software and firmware upgrades are enabled by default."
+verified_by = ""

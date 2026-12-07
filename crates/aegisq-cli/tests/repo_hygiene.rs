@@ -239,6 +239,8 @@ fn verify_sh_mirrors_the_ci_gates() {
         "test_validate_cbom.py",
         "validate_report.py",
         "test_validate_report.py",
+        "scripts/check_policy_packs.py",
+        "test_check_policy_packs.py",
         "policy check --policy crates/aegisq-cli/tests/policy/archive-key-transport.toml",
         "test_check_review_gates.py",
         "check_review_gates.py",
@@ -286,7 +288,7 @@ fn vendored_cyclonedx_schemas_are_listed_in_sha256sums() {
 
 #[test]
 fn validators_never_fetch() {
-    for rel in ["scripts/validate_cbom.py", "scripts/validate_report.py"] {
+    for rel in ["scripts/validate_cbom.py", "scripts/validate_report.py", "scripts/check_policy_packs.py"] {
         let script = read(rel);
         for banned in ["urllib", "urlopen", "requests", "http.client", "socket", "/master/"] {
             assert!(!script.contains(banned), "{rel} mentions `{banned}`");

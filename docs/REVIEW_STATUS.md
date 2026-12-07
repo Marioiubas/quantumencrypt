@@ -26,6 +26,12 @@ This file is kept by the lead. A row moves to a reviewed state only when the led
 
 Finding fingerprints (`aegisq_core::fingerprint`) use FNV-1a, which is not cryptography and makes no tamper-resistance claim.
 
+## Human-verified data
+
+| Data | Where | What a person checks | On by default | State |
+|---|---|---|---|---|
+| Example timeline packs (NIST IR 8547, CNSA 2.0, EU coordinated PQC roadmap) | `examples/policies/` | Each entry's date, quote and mapping against its source, then writes their name and the date into its `verified_by` (`scripts/check_policy_packs.py --release` fails until every entry has one) | No: examples, never loaded by default; every output labelled `UNREVIEWED` | no entry verified (15 entries); written by an agent from sources read on 2026-12-07 |
+
 ## Known gaps before a G-SEC review can be recorded
 
 - No fuzz targets exist yet (the scaffold is workstream 05-06), so no G-SEC path meets its gate.

@@ -31,7 +31,7 @@ The order follows the vision document's recommendation: get the inventory right 
 - [x] Diff directly from CBOMs, AegisQ's own (exactly, by per-occurrence identity) and other tools' (best effort); done in v0.5
 - [x] Signed scan reports, so a diff can serve as tamper-evident evidence for auditors: in-toto statements and verification of SSHSIG signatures made outside AegisQ (`attest`, `verify`, `diff --require-signed`), behind the non-default `experimental-signing` feature and UNREVIEWED until a human review is recorded; done in v0.5
 - [x] **Policy as code**: declarative rules (for example "no RSA key transport in scope *Archive* after 2027-06-30") evaluated against a report or a CBOM; done in v0.5
-- [ ] Mapping to regulatory timelines (configurable; nothing hard-coded)
+- [x] Mapping to regulatory timelines (configurable; nothing hard-coded): example packs in v0.5, unverified
 
 ## v0.4 Bench
 
@@ -52,6 +52,7 @@ Deferred to after 1.0, with reasons: **BoringSSL** (unversioned, no SecP256r1MLK
 - [x] **Published schemas and CLI contract tests**: JSON Schemas of the report, diff and bench formats generated from the types into `schemas/` with a drift test, validated in CI; a test that pins every subcommand's flags and the exit codes; the v0.4.0 report and CBOM in `tests/compat/v0.4.0/`, diffed against the current output by test
 - [x] **Policy as code over native JSON** (`aegisq policy check`): declarative TOML rules with scope and path globs, matches on asset, family, algorithm, status and usage, `after` deadlines and expiring waivers, as text, JSON, SARIF or Markdown, with the rule file's SHA-256 in every output and `--policy-sha256` to pin it. Private-key findings are always a violation and cannot be waived ([POLICY.md](POLICY.md))
 - [x] **CBOM ingest**: every CBOM occurrence carries the finding's fingerprint (`aegisq:fingerprint`) and assessment (`aegisq:occurrenceIdentity`), so `aegisq diff` and `aegisq policy check` read AegisQ's CBOMs exactly like its JSON; other tools' CBOMs are read best effort (identity from `bom-ref`, algorithm and location) and labelled so. Input is detected by content, capped at 32 MiB, and key-material `value` fields are never read or echoed
+- [x] **Example regulatory timeline packs** (`examples/policies/`): NIST IR 8547, CNSA 2.0 and the EU coordinated PQC roadmap as editable `policy check` rule files, never loaded by default. Every entry has a source link, a retrieved date and a quoted sentence; all are labelled UNREVIEWED until a person fills in `verified_by`, and `scripts/check_policy_packs.py --release` fails until then
 
 ## Later: components that *implement* cryptography
 

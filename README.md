@@ -297,6 +297,8 @@ aegisq policy check --policy rules.toml scan.json --as-of 2027-07-01 --policy-sh
 
 Matches before a rule's deadline are listed as *pending*; after it they are violations and the command exits 1. Waive rules exempt matching findings, optionally until a date, and stay visible in the output. Private-key findings are always a violation: no rule can waive them, and a rule that tries is rejected. Every output (text, JSON, SARIF, Markdown) names the rule file's SHA-256, and `--policy-sha256` refuses a rule file that differs (exit 2). AegisQ ships no rules of its own; see [docs/POLICY.md](docs/POLICY.md).
 
+`examples/policies/` holds example timeline packs for NIST IR 8547, CNSA 2.0 and the EU coordinated PQC roadmap. Each is a mapping, not legal advice: every entry quotes its source sentence with a link and the date it was read, and stays UNREVIEWED until a person fills in its `verified_by`. AegisQ never loads them by default; copy one, check it against the source, and edit it to your estate.
+
 ## Suppressing a finding
 
 Put `aegisq:ignore` and a reason on the finding's line, or in a comment on the line directly above it:

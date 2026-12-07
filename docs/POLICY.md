@@ -7,7 +7,7 @@ aegisq scan . --json scan.json
 aegisq policy check --policy rules.toml scan.json --as-of 2027-07-01
 ```
 
-The rules are the organisation's. AegisQ evaluates them as written and ships no rules of its own except one built-in invariant (private keys, below). A passing check covers what the scan found; it says nothing about cryptography the scan could not see, and it is not a legal or regulatory assessment. Example timeline packs (workstream 05-04) are mappings to verify against their sources, never defaults.
+The rules are the organisation's. AegisQ evaluates them as written and ships no rules of its own except one built-in invariant (private keys, below). A passing check covers what the scan found; it says nothing about cryptography the scan could not see, and it is not a legal or regulatory assessment. Example timeline packs ([below](#example-timeline-packs)) are mappings to verify against their sources, never defaults.
 
 ## Command
 
@@ -130,6 +130,28 @@ Rules cannot use `aegisq.*` ids, so none can pose as the built-in rule.
 Findings are named by path, line, asset name, algorithm and fingerprint. The report's evidence excerpts and notes are never copied into policy output. Text and Markdown replace control characters, and Markdown escapes table cells.
 
 The JSON output (`--format json`) carries `tool`, `schema_version` "1" and `format` "aegisq-policy-check", the rule file's path, SHA-256 and rules, the report's subject and date, `as_of`, `fail_on`, `passed`, counts, and every entry. Its schema is `schemas/aegisq-policy-check.v1.schema.json`; `scripts/validate_report.py` validates it offline.
+
+## Example timeline packs
+
+`examples/policies/` holds three example rule files that map published post-quantum transition timelines to rules:
+
+| Pack | Source | Dates mapped |
+|---|---|---|
+| `nist-ir-8547.toml` | NIST IR 8547, *Transition to Post-Quantum Cryptography Standards* (final, October 2026) | Quantum-vulnerable signatures, key establishment and other public-key uses deprecated after 2030 (`medium`) and disallowed after 2035 (`high`) |
+| `cnsa-2.0.toml` | NSA, *CNSA 2.0 and Quantum Computing FAQ* (for US National Security Systems) | Quantum-vulnerable key establishment after December 31, 2030 (an interpretation); all quantum-vulnerable cryptography, and AES, ML-KEM, ML-DSA and SHA-2 parameters outside CNSA 2.0, after December 31, 2031 |
+| `eu-pqc-roadmap.toml` | NIS Cooperation Group, *A Coordinated Implementation Roadmap for the Transition to Post-Quantum Cryptography*, Part 1, v1.1 | Stand-alone quantum-vulnerable public-key mechanisms after the end of 2030 in scopes named `High-risk*` (edit the glob) and after the end of 2035 everywhere; quantum-vulnerable code signing after the end of 2030 |
+
+```sh
+aegisq policy check --policy examples/policies/nist-ir-8547.toml scan.json --as-of 2031-01-01 --fail-on high
+```
+
+They are a starting point, not a ruling:
+
+- Each is a **mapping, not legal advice; verify against source**. Every entry carries the `source` link, the date the source was `retrieved`, the `quote` it rests on, and an empty `verified_by`. Severities, and the choice of AegisQ statuses and usages each date applies to, are the pack author's, explained in each file's header with the dates left out and why.
+- They are **UNREVIEWED**: an agent wrote them, and their `name` says so in every output. A person who has checked an entry against its source writes their name and the date into its `verified_by`; tools and agents never do.
+- AegisQ **never loads them by default**. Copy a pack, check it, edit its scopes, deadlines and severities to your estate, and pin your copy with `--policy-sha256`.
+
+`scripts/check_policy_packs.py` validates every pack against `schemas/aegisq-policy-rules.v1.schema.json` and checks that each entry is dated and has an https source, a retrieved date, a quote and a `verified_by` key, and that the header carries the disclaimer. CI runs it in normal mode; with `--release` it fails while any `verified_by` is empty. Nothing is fetched.
 
 ## Limits and threats
 
