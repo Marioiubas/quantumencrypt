@@ -18,6 +18,7 @@ Notes:
 - **AES-128 is not broken by Grover's algorithm.** NIST *defines* PQC security Category 1 by the cost of attacking AES-128, partly because Grover search parallelises poorly under realistic circuit-depth limits. AegisQ reports it as `reduced-margin` with low priority. Its recommendation tells you to move only where policy or very long data lifetimes require it.
 - **HMAC-SHA-1 is not classically broken.** HMAC security rests on PRF properties, not collision resistance. AegisQ reports it as `reduced-margin` because most policies deprecate it.
 - **Using a FIPS algorithm is not the same as FIPS 140-3 validation.** The scanner does not assess implementations.
+- **This table has not had independent human cryptographic review.** It is pinned by a snapshot test (`crates/aegisq-core/tests/snapshots/classification.txt`), so it cannot change by accident, but its content is the judgement of the people and agents who wrote it. See [REVIEW_STATUS.md](REVIEW_STATUS.md) and [REVIEW_GATES.md](REVIEW_GATES.md).
 
 ## 2. The Mosca model
 

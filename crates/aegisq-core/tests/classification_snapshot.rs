@@ -1,0 +1,639 @@
+//! Classification snapshot: the full table of what AegisQ calls each
+//! algorithm, rendered from `aegisq_core::algorithm` and compared with
+//! `tests/snapshots/classification.txt`.
+//!
+//! The table is what a reviewer signs off (docs/REVIEW_GATES.md, gate
+//! G-CRYPTO), so any change to it must be deliberate:
+//!
+//! * the test fails on any drift, and prints what changed;
+//! * a change that moves an algorithm into `hybrid-pq` or `quantum-resistant`
+//!   is called out separately: its commit needs a `REVIEW-NEEDED:` line and
+//!   an entry in docs/REVIEW_STATUS.md;
+//! * to accept a change, regenerate the file explicitly with
+//!   `AEGISQ_UPDATE_SNAPSHOT=1 cargo test -p aegisq-core --test classification_snapshot`
+//!   and commit it with the code change. The test never creates or rewrites
+//!   the file on its own.
+//!
+//! `scripts/check_review_gates.py` hashes the snapshot file (not
+//! algorithm.rs), so refactoring algorithm.rs without changing any
+//! classification does not invalidate a human review.
+
+use aegisq_core::algorithm::{self as alg, Algorithm, Family, QuantumStatus};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
+
+const UPDATE_VAR: &str = "AEGISQ_UPDATE_SNAPSHOT";
+
+fn snapshot_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/classification.txt")
+}
+
+// ---------------------------------------------------------------------------
+// What the table covers
+// ---------------------------------------------------------------------------
+
+/// Every family. The exhaustive match below stops compiling when a variant is
+/// added, so this list cannot silently fall behind `Family`.
+const ALL_FAMILIES: [Family; 26] = [
+    Family::Rsa,
+    Family::Dsa,
+    Family::Dh,
+    Family::Ecdsa,
+    Family::Ecdh,
+    Family::EdDsa,
+    Family::Xdh,
+    Family::MlKem,
+    Family::MlDsa,
+    Family::SlhDsa,
+    Family::FnDsa,
+    Family::HybridKem,
+    Family::Aes,
+    Family::ChaCha20,
+    Family::Des,
+    Family::TripleDes,
+    Family::Rc4,
+    Family::Blowfish,
+    Family::Md5,
+    Family::Sha1,
+    Family::Sha2,
+    Family::Sha3,
+    Family::Blake,
+    Family::Hmac,
+    Family::Kdf,
+    Family::Other,
+];
+
+#[allow(dead_code)]
+fn every_family_is_listed(f: Family) {
+    // Adding a Family variant breaks this match: add it to ALL_FAMILIES too.
+    match f {
+        Family::Rsa
+        | Family::Dsa
+        | Family::Dh
+        | Family::Ecdsa
+        | Family::Ecdh
+        | Family::EdDsa
+        | Family::Xdh
+        | Family::MlKem
+        | Family::MlDsa
+        | Family::SlhDsa
+        | Family::FnDsa
+        | Family::HybridKem
+        | Family::Aes
+        | Family::ChaCha20
+        | Family::Des
+        | Family::TripleDes
+        | Family::Rc4
+        | Family::Blowfish
+        | Family::Md5
+        | Family::Sha1
+        | Family::Sha2
+        | Family::Sha3
+        | Family::Blake
+        | Family::Hmac
+        | Family::Kdf
+        | Family::Other => {}
+    }
+}
+
+#[allow(dead_code)]
+fn every_status_is_known(s: QuantumStatus) {
+    // Adding a QuantumStatus variant breaks this match: decide whether it
+    // counts as "safe" in `SAFE_LABELS` below.
+    match s {
+        QuantumStatus::ClassicallyBroken
+        | QuantumStatus::QuantumVulnerable
+        | QuantumStatus::ReducedMargin
+        | QuantumStatus::Hybrid
+        | QuantumStatus::QuantumResistant
+        | QuantumStatus::Unknown => {}
+    }
+}
+
+/// Status labels whose gain needs human cryptographic review.
+const SAFE_LABELS: [&str; 2] = ["hybrid-pq", "quantum-resistant"];
+
+const CURVES: [&str; 7] = ["P-224", "P-256", "P-384", "P-521", "secp256k1", "brainpoolP256r1", "brainpoolP384r1"];
+const AES_MODES: [&str; 12] = ["gcm-siv", "gcm", "ccm", "cbc", "ecb", "ctr", "cfb", "ofb", "ocb", "siv", "xts", "kw"];
+const SLH_SETS: [&str; 12] = [
+    "SHA2-128s",
+    "SHA2-128f",
+    "SHA2-192s",
+    "SHA2-192f",
+    "SHA2-256s",
+    "SHA2-256f",
+    "SHAKE-128s",
+    "SHAKE-128f",
+    "SHAKE-192s",
+    "SHAKE-192f",
+    "SHAKE-256s",
+    "SHAKE-256f",
+];
+
+/// Every constructor in algorithm.rs, over the parameter values that change
+/// its result.
+fn constructed() -> Vec<Algorithm> {
+    let mut out = Vec::new();
+    for bits in [None, Some(512), Some(1024), Some(1536), Some(2048), Some(3072), Some(4096), Some(7680), Some(8192), Some(15360)] {
+        out.push(alg::rsa(bits));
+        out.push(alg::dh(bits));
+    }
+    out.push(alg::dsa());
+    out.push(alg::ecdsa(None));
+    out.push(alg::ecdh(None));
+    for curve in CURVES {
+        out.push(alg::ecdsa(Some(curve)));
+        out.push(alg::ecdh(Some(curve)));
+    }
+    for oid in ["1.2.840.10045.3.1.7", "1.3.132.0.34", "1.3.132.0.35", "1.3.132.0.10", "1.3.132.0.33", "1.2.3.4"] {
+        out.push(alg::ec_public_key(oid));
+    }
+    out.extend([alg::ed25519(), alg::ed448(), alg::x25519(), alg::x448()]);
+    for set in [512, 768, 1024, 999] {
+        out.push(alg::ml_kem(set));
+    }
+    for set in [44, 65, 87, 99] {
+        out.push(alg::ml_dsa(set));
+    }
+    out.push(alg::slh_dsa(None));
+    for set in SLH_SETS {
+        out.push(alg::slh_dsa(Some(set)));
+    }
+    out.extend([alg::fn_dsa(512), alg::fn_dsa(1024)]);
+    for key in [None, Some(128), Some(192), Some(256)] {
+        out.push(alg::aes(key, None));
+        for mode in AES_MODES {
+            out.push(alg::aes(key, Some(mode)));
+        }
+    }
+    out.extend([alg::chacha20_poly1305(), alg::des(), alg::triple_des(), alg::rc4(), alg::blowfish()]);
+    let mut hashes = vec![alg::md5(), alg::md4(), alg::sha1()];
+    for bits in [224, 256, 384, 512] {
+        hashes.push(alg::sha2(bits));
+        hashes.push(alg::sha3(bits));
+    }
+    for h in &hashes {
+        out.push(alg::hmac(h));
+    }
+    out.extend(hashes);
+    out.extend([alg::shake(128), alg::shake(256)]);
+    out.push(alg::key_dependent_signature());
+    out
+}
+
+/// Spellings `identify_all` must keep classifying the same way: one or more
+/// per branch of the identifier, including every hybrid group name.
+const NAMES: &[&str] = &[
+    // Post-quantum and hybrid
+    "ML-KEM-512",
+    "ML-KEM-768",
+    "ML-KEM-1024",
+    "mlkem768",
+    "kyber512",
+    "kyber1024",
+    "X25519MLKEM768",
+    "SecP256r1MLKEM768",
+    "SecP384r1MLKEM1024",
+    "X25519Kyber768Draft00",
+    "mlkem768x25519-sha256",
+    "mlkem1024nistp384-sha384",
+    "x448mlkem1024",
+    "sntrup761x25519-sha512@openssh.com",
+    "ML-DSA-44",
+    "ML-DSA-65",
+    "ML-DSA-87",
+    "dilithium2",
+    "dilithium3",
+    "dilithium5",
+    "SLH-DSA",
+    "SLH-DSA-SHA2-128s",
+    "SLH-DSA-SHAKE-256f",
+    "sphincs+-sha256-192f",
+    "falcon-512",
+    "falcon-1024",
+    "FN-DSA-512",
+    // JCA strings
+    "SHA256withRSA",
+    "SHA1withRSA",
+    "MD5withRSA",
+    "SHA256withECDSA",
+    "SHA1withECDSA",
+    "SHA1withDSA",
+    "SHA256withDSA",
+    "Ed25519",
+    "AES/ECB/PKCS5Padding",
+    "AES/CBC/PKCS5Padding",
+    "AES/GCM/NoPadding",
+    "DESede/CBC/PKCS5Padding",
+    "DES/CBC/PKCS5Padding",
+    "RC4",
+    "Blowfish",
+    // JOSE
+    "RS256",
+    "PS512",
+    "ES256",
+    "ES384",
+    "ES512",
+    "ES256K",
+    "EdDSA",
+    "Ed448",
+    "HS256",
+    "HS384",
+    "HS512",
+    // SSH
+    "curve25519-sha256",
+    "curve25519-sha256@libssh.org",
+    "curve448-sha512",
+    "ecdh-sha2-nistp256",
+    "ecdh-sha2-nistp384",
+    "ecdh-sha2-nistp521",
+    "diffie-hellman-group1-sha1",
+    "diffie-hellman-group14-sha1",
+    "diffie-hellman-group14-sha256",
+    "diffie-hellman-group16-sha512",
+    "diffie-hellman-group18-sha512",
+    "diffie-hellman-group-exchange-sha256",
+    "ecdsa-sha2-nistp256",
+    "sk-ecdsa-sha2-nistp256@openssh.com",
+    "ssh-ed25519",
+    "sk-ssh-ed25519@openssh.com",
+    "ssh-ed448",
+    "ssh-rsa",
+    "rsa-sha2-256",
+    "rsa-sha2-512",
+    "ssh-dss",
+    "chacha20-poly1305@openssh.com",
+    "aes128-ctr",
+    "aes256-gcm@openssh.com",
+    "hmac-sha1",
+    "hmac-sha2-256-etm@openssh.com",
+    "hmac-md5",
+    "umac-64@openssh.com",
+    "umac-128-etm@openssh.com",
+    // TLS groups
+    "ffdhe2048",
+    "ffdhe3072",
+    "modp1536",
+    "X25519",
+    "X448",
+    "secp256r1",
+    "prime256v1",
+    "secp384r1",
+    "secp521r1",
+    "secp256k1",
+    "brainpoolP256r1",
+    // TLS cipher suites (OpenSSL and IANA spellings)
+    "ECDHE-RSA-AES128-GCM-SHA256",
+    "ECDHE-ECDSA-AES256-GCM-SHA384",
+    "ECDHE-RSA-CHACHA20-POLY1305",
+    "DHE-RSA-AES256-SHA",
+    "AES128-SHA",
+    "DES-CBC3-SHA",
+    "RC4-MD5",
+    "EDH-RSA-DES-CBC-SHA",
+    "TLS_AES_128_GCM_SHA256",
+    "TLS_AES_256_GCM_SHA384",
+    "TLS_CHACHA20_POLY1305_SHA256",
+    "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+    "TLS_RSA_WITH_3DES_EDE_CBC_SHA",
+    // Plain names
+    "RSA",
+    "RSA-1024",
+    "RSA-2048",
+    "rsa4096",
+    "rsaEncryption",
+    "DSA",
+    "DH",
+    "DHE",
+    "ECDSA",
+    "ECDH",
+    "P-256",
+    "AES",
+    "AES-128",
+    "aes-128-cbc",
+    "aes-192-gcm",
+    "aes-256-gcm",
+    "aes256",
+    "ChaCha20",
+    "3DES",
+    "DES",
+    "MD4",
+    "MD5",
+    "SHA-1",
+    "SHA-224",
+    "SHA-256",
+    "SHA-384",
+    "SHA-512",
+    "SHA3-224",
+    "SHA3-256",
+    "SHA3-512",
+    "SHAKE128",
+    "SHAKE256",
+    "BLAKE2b",
+    "BLAKE3",
+    "HMAC",
+    "HmacSHA256",
+    "PBKDF2",
+    "HKDF",
+    "scrypt",
+    "argon2id",
+    // Not classified
+    "banana",
+    "",
+];
+
+/// Every OID `from_oid` knows, plus one it must not.
+fn oids() -> Vec<String> {
+    let mut v: Vec<String> = [
+        "1.2.840.113549.1.1.1",
+        "1.2.840.113549.1.1.4",
+        "1.2.840.113549.1.1.5",
+        "1.2.840.113549.1.1.10",
+        "1.2.840.113549.1.1.11",
+        "1.2.840.113549.1.1.12",
+        "1.2.840.113549.1.1.13",
+        "1.2.840.113549.1.1.14",
+        "1.2.840.10045.4.1",
+        "1.2.840.10045.4.3.1",
+        "1.2.840.10045.4.3.2",
+        "1.2.840.10045.4.3.3",
+        "1.2.840.10045.4.3.4",
+        "1.2.840.10040.4.1",
+        "1.2.840.10040.4.3",
+        "2.16.840.1.101.3.4.3.1",
+        "2.16.840.1.101.3.4.3.2",
+        "1.3.101.110",
+        "1.3.101.111",
+        "1.3.101.112",
+        "1.3.101.113",
+        "2.16.840.1.101.3.4.3.17",
+        "2.16.840.1.101.3.4.3.18",
+        "2.16.840.1.101.3.4.3.19",
+        "2.16.840.1.101.3.4.4.1",
+        "2.16.840.1.101.3.4.4.2",
+        "2.16.840.1.101.3.4.4.3",
+        "1.2.3.4",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    // SLH-DSA arcs .20 to .31, and the arc after them (.19 is ML-DSA-87, above).
+    v.extend((20..=32).map(|n| format!("2.16.840.1.101.3.4.3.{n}")));
+    v
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+fn opt<T: ToString>(v: &Option<T>) -> String {
+    v.as_ref().map(|x| x.to_string()).unwrap_or_else(|| "-".to_string())
+}
+
+/// One table row. Columns are separated by " | " so the file diffs cleanly.
+fn row(a: &Algorithm) -> String {
+    format!(
+        "{} | {:?} | {} | {} | L{} | {} | {} | {} | {} | {}",
+        a.name,
+        a.family,
+        a.primitive.as_cdx(),
+        a.status.label(),
+        a.nist_quantum_level,
+        opt(&a.classical_bits),
+        opt(&a.parameter_set),
+        opt(&a.curve),
+        opt(&a.mode),
+        opt(&a.oid),
+    )
+}
+
+fn names_of(algs: &[Algorithm]) -> String {
+    if algs.is_empty() {
+        "(none)".to_string()
+    } else {
+        algs.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// The whole snapshot. Deterministic: every section is sorted or in a fixed
+/// order, and nothing depends on time or the environment.
+fn render() -> String {
+    let mut all: Vec<Algorithm> = constructed();
+    let mut identified = Vec::new();
+    for name in NAMES {
+        let found = alg::identify_all(name);
+        identified.push(format!("{:?} -> {}", name, names_of(&found)));
+        all.extend(found);
+    }
+    let mut by_oid = Vec::new();
+    for oid in oids() {
+        let found = alg::from_oid(&oid).unwrap_or_default();
+        by_oid.push(format!("{oid} -> {}", names_of(&found)));
+        all.extend(found);
+    }
+    let rows: BTreeSet<String> = all.iter().map(row).collect();
+
+    let mut out = String::new();
+    out.push_str(
+        "# AegisQ classification snapshot (generated; do not edit by hand).\n\
+         #\n\
+         # Rendered from crates/aegisq-core/src/algorithm.rs by\n\
+         # crates/aegisq-core/tests/classification_snapshot.rs. Regenerate with\n\
+         #   AEGISQ_UPDATE_SNAPSHOT=1 cargo test -p aegisq-core --test classification_snapshot\n\
+         # A change that moves an algorithm into hybrid-pq or quantum-resistant\n\
+         # needs a REVIEW-NEEDED line in its commit message and an entry in\n\
+         # docs/REVIEW_STATUS.md (gate G-CRYPTO, docs/REVIEW_GATES.md).\n\
+         #\n\
+         # Columns: name | family | primitive | status | NIST PQ level |\n\
+         #          classical bits | parameter set | curve | mode | OID\n\n",
+    );
+    out.push_str("## Algorithms\n\n");
+    for r in &rows {
+        out.push_str(r);
+        out.push('\n');
+    }
+    out.push_str("\n## identify_all: input -> algorithms\n\n");
+    for l in &identified {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str("\n## from_oid: OID -> algorithms\n\n");
+    for l in &by_oid {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Comparing
+// ---------------------------------------------------------------------------
+
+/// Status of every row in the "Algorithms" section, by name. A name that
+/// appears with several statuses keeps all of them.
+fn statuses(snapshot: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut in_table = false;
+    for line in snapshot.lines() {
+        if line.starts_with("## ") {
+            in_table = line == "## Algorithms";
+            continue;
+        }
+        if !in_table || line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.split(" | ").collect();
+        if cols.len() >= 4 {
+            map.entry(cols[0].to_string()).or_default().insert(cols[3].to_string());
+        }
+    }
+    map
+}
+
+/// Names that gain a `hybrid-pq` or `quantum-resistant` status between two
+/// snapshots, including names that are new and already have one.
+fn newly_safe(before: &str, after: &str) -> Vec<String> {
+    let old = statuses(before);
+    let mut out = Vec::new();
+    for (name, now) in statuses(after) {
+        let was = old.get(&name).cloned().unwrap_or_default();
+        for s in now.iter().filter(|s| SAFE_LABELS.contains(&s.as_str())) {
+            if !was.contains(s) {
+                out.push(format!("{name}: {} -> {s}", if was.is_empty() { "(new)".to_string() } else { join(&was) }));
+            }
+        }
+    }
+    out
+}
+
+fn join(set: &BTreeSet<String>) -> String {
+    set.iter().cloned().collect::<Vec<_>>().join("/")
+}
+
+/// Lines only in `before` (prefixed "-") and only in `after` ("+").
+fn changed_lines(before: &str, after: &str) -> Vec<String> {
+    let a: BTreeSet<&str> = before.lines().collect();
+    let b: BTreeSet<&str> = after.lines().collect();
+    let mut out: Vec<String> = a.difference(&b).map(|l| format!("- {l}")).collect();
+    out.extend(b.difference(&a).map(|l| format!("+ {l}")));
+    out
+}
+
+fn drift_message(expected: &str, actual: &str) -> String {
+    let mut msg = String::from("the classification table differs from tests/snapshots/classification.txt:\n\n");
+    for l in changed_lines(expected, actual) {
+        msg.push_str(&l);
+        msg.push('\n');
+    }
+    let safe = newly_safe(expected, actual);
+    if !safe.is_empty() {
+        msg.push_str(
+            "\nREVIEW NEEDED: this change makes AegisQ call these algorithms hybrid-pq or quantum-resistant.\n\
+             The commit must carry a `REVIEW-NEEDED:` line and add an entry to docs/REVIEW_STATUS.md\n\
+             (gate G-CRYPTO in docs/REVIEW_GATES.md):\n",
+        );
+        for s in &safe {
+            msg.push_str("  ");
+            msg.push_str(s);
+            msg.push('\n');
+        }
+    }
+    msg.push_str(&format!(
+        "\nIf the change is intended, regenerate the snapshot explicitly and commit it with the code:\n  \
+         {UPDATE_VAR}=1 cargo test -p aegisq-core --test classification_snapshot\n"
+    ));
+    msg
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn classification_matches_the_snapshot() {
+    let actual = render();
+    let path = snapshot_path();
+    if std::env::var_os(UPDATE_VAR).is_some_and(|v| v == "1") {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, &actual).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
+        eprintln!("updated {}", path.display());
+        return;
+    }
+    let expected = fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!("read {}: {e}\nThe snapshot is committed, never created by this test; see the module docs.", path.display())
+    });
+    // Normalise line endings so a CRLF checkout does not count as drift.
+    let expected = expected.replace("\r\n", "\n");
+    assert!(expected == actual, "{}", drift_message(&expected, &actual));
+}
+
+#[test]
+fn rendering_is_deterministic() {
+    assert_eq!(render(), render());
+}
+
+#[test]
+fn table_covers_every_family_and_status() {
+    let all: Vec<Algorithm> = constructed()
+        .into_iter()
+        .chain(NAMES.iter().flat_map(|n| alg::identify_all(n)))
+        .chain(oids().iter().flat_map(|o| alg::from_oid(o).unwrap_or_default()))
+        .collect();
+    for f in ALL_FAMILIES {
+        assert!(all.iter().any(|a| a.family == f), "no algorithm of family {f:?} in the snapshot inputs");
+    }
+    for s in [
+        QuantumStatus::ClassicallyBroken,
+        QuantumStatus::QuantumVulnerable,
+        QuantumStatus::ReducedMargin,
+        QuantumStatus::Hybrid,
+        QuantumStatus::QuantumResistant,
+        QuantumStatus::Unknown,
+    ] {
+        assert!(all.iter().any(|a| a.status == s), "no algorithm with status {} in the snapshot inputs", s.label());
+    }
+    let labels: Vec<&str> = [QuantumStatus::Hybrid, QuantumStatus::QuantumResistant].iter().map(|s| s.label()).collect();
+    assert_eq!(labels, SAFE_LABELS, "SAFE_LABELS must name exactly the statuses is_pq_safe() accepts");
+    assert!(QuantumStatus::Hybrid.is_pq_safe() && QuantumStatus::QuantumResistant.is_pq_safe());
+}
+
+const BEFORE: &str = "# header\n\n## Algorithms\n\nRSA-2048 | Rsa | pke | quantum-vulnerable | L0\n\
+                      AES-128 | Aes | block-cipher | reduced-margin | L1\n\
+                      ML-KEM-768 | MlKem | kem | quantum-resistant | L3\n\n## identify_all: input -> algorithms\n\n\
+                      \"x\" -> RSA-2048\n";
+
+#[test]
+fn a_status_raised_to_safe_is_flagged_for_review() {
+    // Positive: AES-128 moves from reduced-margin to quantum-resistant.
+    let after = BEFORE.replace("AES-128 | Aes | block-cipher | reduced-margin", "AES-128 | Aes | block-cipher | quantum-resistant");
+    assert_eq!(newly_safe(BEFORE, &after), ["AES-128: reduced-margin -> quantum-resistant"]);
+    let msg = drift_message(BEFORE, &after);
+    assert!(msg.contains("REVIEW NEEDED") && msg.contains("AES-128: reduced-margin -> quantum-resistant"), "{msg}");
+    assert!(msg.contains("- AES-128 | Aes | block-cipher | reduced-margin | L1"), "{msg}");
+    assert!(msg.contains("+ AES-128 | Aes | block-cipher | quantum-resistant | L1"), "{msg}");
+
+    // Positive: a new algorithm that arrives already safe.
+    let added = BEFORE.replace("\n\n## identify_all", "\nFOO-1 | HybridKem | kem | hybrid-pq | L3\n\n## identify_all");
+    assert_eq!(newly_safe(BEFORE, &added), ["FOO-1: (new) -> hybrid-pq"]);
+}
+
+#[test]
+fn other_changes_are_drift_but_not_flagged_for_review() {
+    // Negative: lowering a status is drift, but needs no REVIEW-NEEDED line.
+    let lowered = BEFORE.replace("ML-KEM-768 | MlKem | kem | quantum-resistant", "ML-KEM-768 | MlKem | kem | unknown");
+    assert!(newly_safe(BEFORE, &lowered).is_empty());
+    let msg = drift_message(BEFORE, &lowered);
+    assert!(!msg.contains("REVIEW NEEDED"), "{msg}");
+    assert!(msg.contains("+ ML-KEM-768 | MlKem | kem | unknown"), "{msg}");
+
+    // Negative: a status word outside the table (an identify_all line, a
+    // comment) is not read as a classification.
+    let elsewhere =
+        BEFORE.replace("\"x\" -> RSA-2048", "\"x\" -> RSA-2048 | Rsa | pke | quantum-resistant") + "# BAR | X | kem | hybrid-pq\n";
+    assert!(newly_safe(BEFORE, &elsewhere).is_empty());
+
+    // An unchanged table has no drift at all.
+    assert!(changed_lines(BEFORE, BEFORE).is_empty());
+    assert!(newly_safe(BEFORE, BEFORE).is_empty());
+}

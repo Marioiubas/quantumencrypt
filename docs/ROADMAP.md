@@ -40,6 +40,7 @@ The order follows the vision document's recommendation: get the inventory right 
 - [x] **Hybrid TLS 1.3 interoperability** between rustls (aws-lc-rs) and Go 1.24 `crypto/tls`, in both directions, with classical-only and `GODEBUG=tlsmlkem=0` controls, and `aegisq probe` against the Go server
 - [ ] Extend the matrix to OpenSSL ≥ 3.5 and BoringSSL, and to SecP256r1MLKEM768
 - [ ] Performance and size measurements (handshake bytes, signature sizes) to feed capacity planning
+- [x] **Review gates**: G0, G-SEC and G-CRYPTO with an owner-only human review ledger, a classification snapshot that fails on drift, and an advisory ledger check in CI. See [REVIEW_STATUS.md](REVIEW_STATUS.md)
 - [x] **Output contract**: `schema_version` in the JSON, diff and bench reports; `--reproducible` and `SOURCE_DATE_EPOCH` for byte-identical JSON, SARIF and CBOM; golden files for the examples; output files created 0600 and never written through a symlink; [CHANGELOG.md](../CHANGELOG.md)
 
 ## Later: components that *implement* cryptography

@@ -1,0 +1,36 @@
+# Review status
+
+Which parts of AegisQ use cryptography, which review gate covers each ([REVIEW_GATES.md](REVIEW_GATES.md)), and whether an independent human has reviewed it.
+
+**Today nothing in AegisQ has had independent human review.** AegisQ calls maintained cryptographic libraries and never implements cryptography itself, but how it uses them, what it concludes from them, and how it classifies algorithms have been checked only by tests, CI and agents. Agent reviews never count as review ([CONTRIBUTING.md](../CONTRIBUTING.md)). The record of human reviews is [`docs/reviews/LEDGER.toml`](reviews/LEDGER.toml), which only the owner edits; it has no entries.
+
+This file is kept by the lead. A row moves to a reviewed state only when the ledger has a matching entry, and its state names that entry (reviewer, date, scope).
+
+## Components that use cryptography
+
+| Component | Where | What AegisQ does with it | Gate | On by default | State |
+|---|---|---|---|---|---|
+| aws-lc-rs (AWS-LC, C) | `aegisq-bench` (`providers/aws_lc.rs`); `aegisq-probe` through rustls | Known-answer tests of ML-KEM and ML-DSA; the cryptography under every probe handshake | G-SEC (C code) | Yes (`bench` and `probe` features) | no independent human review |
+| rustls 0.23 | `aegisq-probe` (`tls.rs`); interop tests in `aegisq-bench` | TLS 1.3/1.2 handshakes with probed servers, one chosen group set per handshake; a certificate verifier that skips trust validation but checks handshake signatures | G-SEC (network) | Yes (`probe` feature) | no independent human review |
+| RustCrypto `ml-kem` 0.3.4 and `ml-dsa` 0.1.2 (pre-1.0, pure Rust) | `aegisq-bench` only (`providers/rustcrypto.rs`; `deny.toml` bans them elsewhere) | Known-answer tests only; never used outside `aegisq-bench` | G-SEC | Yes (`bench` feature) | no independent human review |
+| RustCrypto `slh-dsa` (planned, 04-05) | `aegisq-bench` only | SLH-DSA known-answer tests | G-SEC | Planned | no independent human review |
+| Go `crypto/tls` (Go 1.24) | `tools/interop/go-tls`, test-only | The other side of the hybrid TLS interop tests | G0 (test-only) | Not shipped | no independent human review |
+| Future external providers: Go `crypto/mlkem` helper (04-07), OpenSSL 3.5 KAT provider (04-09), OpenSSL 3.5 interop (04-06) | Out-of-process helpers spoken to over the external-provider protocol | Known-answer tests and interop against other implementations | G-SEC (C code, new protocol parser) | Planned | no independent human review |
+| `experimental-signing` (planned, 05-05) | Report signature verification, in-toto/DSSE statements | Verifies signatures made outside AegisQ | G-CRYPTO | No: off by default, output labelled `UNREVIEWED` | no independent human review |
+| Classification table | `crates/aegisq-core/src/algorithm.rs`, snapshot `crates/aegisq-core/tests/snapshots/classification.txt` | Decides what AegisQ calls `classically-broken`, `quantum-vulnerable`, `reduced-margin`, `hybrid-pq` or `quantum-resistant` | G-CRYPTO | Yes | no independent human review |
+| `x509-parser` 0.16 | `aegisq-discovery` (`material.rs`) | Parses certificates and public keys found in scanned files and sent by probed servers; never decodes private keys | G-SEC (untrusted input) | Yes | no independent human review |
+| `sha2` 0.11 | `aegisq-report` (`cbom.rs`) | Derives the `--reproducible` CBOM serial number from the content; an identifier, not a security control | G0 | Yes | no independent human review (none needed for G0) |
+| `rcgen` with aws-lc-rs | Dev-dependency of `aegisq-probe` and `aegisq-bench` | Generates throwaway test certificates for local TLS tests | G0 (test-only) | Not shipped | no independent human review (none needed for G0) |
+
+Finding fingerprints (`aegisq_core::fingerprint`) use FNV-1a, which is not cryptography and makes no tamper-resistance claim.
+
+## Known gaps before a G-SEC review can be recorded
+
+- No fuzz targets exist yet (the scaffold is workstream 05-06), so no G-SEC path meets its gate.
+- The threat model rows exist for every gated path (T1, T5, T5b, T8, T12 to T15, T19).
+
+## Pending classification changes
+
+Changes that moved an algorithm into `hybrid-pq` or `quantum-resistant` and still await human cryptographic review. Each entry names the commit (with its `REVIEW-NEEDED` line) and the algorithms.
+
+- The whole table as of v0.4 (the first snapshot): it has never had independent human review. That includes every `hybrid-pq` and `quantum-resistant` entry, for example X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, sntrup761x25519-sha512, ML-KEM, ML-DSA, SLH-DSA, FN-DSA, AES-192/256, ChaCha20-Poly1305, SHA-256 and longer, SHA-3, BLAKE2/3, the KDFs and UMAC-128.

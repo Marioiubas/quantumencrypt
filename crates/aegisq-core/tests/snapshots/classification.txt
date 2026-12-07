@@ -1,0 +1,368 @@
+# AegisQ classification snapshot (generated; do not edit by hand).
+#
+# Rendered from crates/aegisq-core/src/algorithm.rs by
+# crates/aegisq-core/tests/classification_snapshot.rs. Regenerate with
+#   AEGISQ_UPDATE_SNAPSHOT=1 cargo test -p aegisq-core --test classification_snapshot
+# A change that moves an algorithm into hybrid-pq or quantum-resistant
+# needs a REVIEW-NEEDED line in its commit message and an entry in
+# docs/REVIEW_STATUS.md (gate G-CRYPTO, docs/REVIEW_GATES.md).
+#
+# Columns: name | family | primitive | status | NIST PQ level |
+#          classical bits | parameter set | curve | mode | OID
+
+## Algorithms
+
+3DES | TripleDes | block-cipher | classically-broken | L0 | 112 | 168 | - | - | -
+AES | Aes | block-cipher | unknown | L0 | - | - | - | - | -
+AES-128 | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | - | -
+AES-128-CBC | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | cbc | -
+AES-128-CCM | Aes | ae | reduced-margin | L1 | 128 | 128 | - | ccm | -
+AES-128-CFB | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | cfb | -
+AES-128-CTR | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | ctr | -
+AES-128-ECB | Aes | block-cipher | classically-broken | L0 | 128 | 128 | - | ecb | -
+AES-128-GCM | Aes | ae | reduced-margin | L1 | 128 | 128 | - | gcm | -
+AES-128-GCM-SIV | Aes | ae | reduced-margin | L1 | 128 | 128 | - | other | -
+AES-128-KW | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | other | -
+AES-128-OCB | Aes | ae | reduced-margin | L1 | 128 | 128 | - | other | -
+AES-128-OFB | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | ofb | -
+AES-128-SIV | Aes | ae | reduced-margin | L1 | 128 | 128 | - | other | -
+AES-128-XTS | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | other | -
+AES-192 | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | - | -
+AES-192-CBC | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | cbc | -
+AES-192-CCM | Aes | ae | quantum-resistant | L3 | 192 | 192 | - | ccm | -
+AES-192-CFB | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | cfb | -
+AES-192-CTR | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | ctr | -
+AES-192-ECB | Aes | block-cipher | classically-broken | L0 | 192 | 192 | - | ecb | -
+AES-192-GCM | Aes | ae | quantum-resistant | L3 | 192 | 192 | - | gcm | -
+AES-192-GCM-SIV | Aes | ae | quantum-resistant | L3 | 192 | 192 | - | other | -
+AES-192-KW | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | other | -
+AES-192-OCB | Aes | ae | quantum-resistant | L3 | 192 | 192 | - | other | -
+AES-192-OFB | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | ofb | -
+AES-192-SIV | Aes | ae | quantum-resistant | L3 | 192 | 192 | - | other | -
+AES-192-XTS | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | other | -
+AES-256 | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | - | -
+AES-256-CBC | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | cbc | -
+AES-256-CCM | Aes | ae | quantum-resistant | L5 | 256 | 256 | - | ccm | -
+AES-256-CFB | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | cfb | -
+AES-256-CTR | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | ctr | -
+AES-256-ECB | Aes | block-cipher | classically-broken | L0 | 256 | 256 | - | ecb | -
+AES-256-GCM | Aes | ae | quantum-resistant | L5 | 256 | 256 | - | gcm | -
+AES-256-GCM-SIV | Aes | ae | quantum-resistant | L5 | 256 | 256 | - | other | -
+AES-256-KW | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | other | -
+AES-256-OCB | Aes | ae | quantum-resistant | L5 | 256 | 256 | - | other | -
+AES-256-OFB | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | ofb | -
+AES-256-SIV | Aes | ae | quantum-resistant | L5 | 256 | 256 | - | other | -
+AES-256-XTS | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | other | -
+AES-CBC | Aes | block-cipher | unknown | L0 | - | - | - | cbc | -
+AES-CCM | Aes | ae | unknown | L0 | - | - | - | ccm | -
+AES-CFB | Aes | block-cipher | unknown | L0 | - | - | - | cfb | -
+AES-CTR | Aes | block-cipher | unknown | L0 | - | - | - | ctr | -
+AES-ECB | Aes | block-cipher | classically-broken | L0 | - | - | - | ecb | -
+AES-GCM | Aes | ae | unknown | L0 | - | - | - | gcm | -
+AES-GCM-SIV | Aes | ae | unknown | L0 | - | - | - | other | -
+AES-KW | Aes | block-cipher | unknown | L0 | - | - | - | other | -
+AES-OCB | Aes | ae | unknown | L0 | - | - | - | other | -
+AES-OFB | Aes | block-cipher | unknown | L0 | - | - | - | ofb | -
+AES-SIV | Aes | ae | unknown | L0 | - | - | - | other | -
+AES-XTS | Aes | block-cipher | unknown | L0 | - | - | - | other | -
+ARGON2ID | Kdf | kdf | quantum-resistant | L0 | - | - | - | - | -
+BLAKE2 | Blake | hash | quantum-resistant | L0 | - | - | - | - | -
+BLAKE3 | Blake | hash | quantum-resistant | L0 | - | - | - | - | -
+Blowfish | Blowfish | block-cipher | classically-broken | L0 | - | - | - | - | -
+ChaCha20-Poly1305 | ChaCha20 | ae | quantum-resistant | L5 | 256 | 256 | - | - | -
+DES | Des | block-cipher | classically-broken | L0 | 56 | 56 | - | - | -
+DSA | Dsa | signature | classically-broken | L0 | - | - | - | - | 1.2.840.10040.4.1
+EC | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | 1.2.840.10045.2.1
+ECDH | Ecdh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
+ECDH-P224 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | nist/P-224 | - | -
+ECDH-P256 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | nist/P-256 | - | -
+ECDH-P384 | Ecdh | key-agree | quantum-vulnerable | L0 | 192 | - | nist/P-384 | - | -
+ECDH-P521 | Ecdh | key-agree | quantum-vulnerable | L0 | 256 | - | nist/P-521 | - | -
+ECDH-brainpoolP256r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP256r1 | - | -
+ECDH-brainpoolP384r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 192 | - | brainpool/brainpoolP384r1 | - | -
+ECDH-secp256k1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | secg/secp256k1 | - | -
+ECDSA | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | 1.2.840.10045.2.1
+ECDSA-P224 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | nist/P-224 | - | 1.2.840.10045.2.1
+ECDSA-P256 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | nist/P-256 | - | 1.2.840.10045.2.1
+ECDSA-P384 | Ecdsa | signature | quantum-vulnerable | L0 | 192 | - | nist/P-384 | - | 1.2.840.10045.2.1
+ECDSA-P521 | Ecdsa | signature | quantum-vulnerable | L0 | 256 | - | nist/P-521 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP256r1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP256r1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP384r1 | Ecdsa | signature | quantum-vulnerable | L0 | 192 | - | brainpool/brainpoolP384r1 | - | 1.2.840.10045.2.1
+ECDSA-secp256k1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | secg/secp256k1 | - | 1.2.840.10045.2.1
+Ed25519 | EdDsa | signature | quantum-vulnerable | L0 | 128 | - | other/Ed25519 | - | 1.3.101.112
+Ed448 | EdDsa | signature | quantum-vulnerable | L0 | 224 | - | other/Ed448 | - | 1.3.101.113
+FFDH | Dh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
+FFDH-1024 | Dh | key-agree | classically-broken | L0 | 80 | 1024 | - | - | -
+FFDH-1536 | Dh | key-agree | classically-broken | L0 | 80 | 1536 | - | - | -
+FFDH-15360 | Dh | key-agree | quantum-vulnerable | L0 | 256 | 15360 | - | - | -
+FFDH-2048 | Dh | key-agree | quantum-vulnerable | L0 | 112 | 2048 | - | - | -
+FFDH-3072 | Dh | key-agree | quantum-vulnerable | L0 | 128 | 3072 | - | - | -
+FFDH-4096 | Dh | key-agree | quantum-vulnerable | L0 | 140 | 4096 | - | - | -
+FFDH-512 | Dh | key-agree | classically-broken | L0 | 0 | 512 | - | - | -
+FFDH-7680 | Dh | key-agree | quantum-vulnerable | L0 | 192 | 7680 | - | - | -
+FFDH-8192 | Dh | key-agree | quantum-vulnerable | L0 | 192 | 8192 | - | - | -
+FN-DSA-1024 | FnDsa | signature | quantum-resistant | L5 | - | 1024 | - | - | -
+FN-DSA-512 | FnDsa | signature | quantum-resistant | L1 | - | 512 | - | - | -
+HKDF | Kdf | kdf | quantum-resistant | L0 | - | - | - | - | -
+HMAC | Hmac | mac | unknown | L0 | - | - | - | - | -
+HMAC-MD4 | Hmac | mac | classically-broken | L0 | - | 128 | - | - | -
+HMAC-MD5 | Hmac | mac | classically-broken | L0 | - | 128 | - | - | -
+HMAC-SHA-1 | Hmac | mac | reduced-margin | L0 | - | 160 | - | - | -
+HMAC-SHA-224 | Hmac | mac | reduced-margin | L1 | - | 224 | - | - | -
+HMAC-SHA-256 | Hmac | mac | quantum-resistant | L2 | - | 256 | - | - | -
+HMAC-SHA-384 | Hmac | mac | quantum-resistant | L4 | - | 384 | - | - | -
+HMAC-SHA-512 | Hmac | mac | quantum-resistant | L5 | - | 512 | - | - | -
+HMAC-SHA3-224 | Hmac | mac | reduced-margin | L1 | - | 224 | - | - | -
+HMAC-SHA3-256 | Hmac | mac | quantum-resistant | L2 | - | 256 | - | - | -
+HMAC-SHA3-384 | Hmac | mac | quantum-resistant | L4 | - | 384 | - | - | -
+HMAC-SHA3-512 | Hmac | mac | quantum-resistant | L5 | - | 512 | - | - | -
+Hybrid-EC-MLKEM1024 | HybridKem | kem | hybrid-pq | L5 | - | - | - | - | -
+MD4 | Md5 | hash | classically-broken | L0 | - | 128 | - | - | -
+MD5 | Md5 | hash | classically-broken | L0 | - | 128 | - | - | 1.2.840.113549.2.5
+ML-DSA-44 | MlDsa | signature | quantum-resistant | L2 | 128 | 44 | - | - | 2.16.840.1.101.3.4.3.17
+ML-DSA-65 | MlDsa | signature | quantum-resistant | L3 | 192 | 65 | - | - | 2.16.840.1.101.3.4.3.18
+ML-DSA-87 | MlDsa | signature | quantum-resistant | L5 | 256 | 87 | - | - | 2.16.840.1.101.3.4.3.19
+ML-KEM-1024 | MlKem | kem | quantum-resistant | L5 | 256 | 1024 | - | - | 2.16.840.1.101.3.4.4.3
+ML-KEM-512 | MlKem | kem | quantum-resistant | L1 | 128 | 512 | - | - | 2.16.840.1.101.3.4.4.1
+ML-KEM-768 | MlKem | kem | quantum-resistant | L3 | 192 | 768 | - | - | 2.16.840.1.101.3.4.4.2
+PBKDF2 | Kdf | kdf | quantum-resistant | L0 | - | - | - | - | -
+RC4 | Rc4 | stream-cipher | classically-broken | L0 | - | - | - | - | -
+RSA | Rsa | pke | quantum-vulnerable | L0 | - | - | - | - | 1.2.840.113549.1.1.1
+RSA-1024 | Rsa | pke | classically-broken | L0 | 80 | 1024 | - | - | 1.2.840.113549.1.1.1
+RSA-1536 | Rsa | pke | classically-broken | L0 | 80 | 1536 | - | - | 1.2.840.113549.1.1.1
+RSA-15360 | Rsa | pke | quantum-vulnerable | L0 | 256 | 15360 | - | - | 1.2.840.113549.1.1.1
+RSA-2048 | Rsa | pke | quantum-vulnerable | L0 | 112 | 2048 | - | - | 1.2.840.113549.1.1.1
+RSA-3072 | Rsa | pke | quantum-vulnerable | L0 | 128 | 3072 | - | - | 1.2.840.113549.1.1.1
+RSA-4096 | Rsa | pke | quantum-vulnerable | L0 | 140 | 4096 | - | - | 1.2.840.113549.1.1.1
+RSA-512 | Rsa | pke | classically-broken | L0 | 0 | 512 | - | - | 1.2.840.113549.1.1.1
+RSA-7680 | Rsa | pke | quantum-vulnerable | L0 | 192 | 7680 | - | - | 1.2.840.113549.1.1.1
+RSA-8192 | Rsa | pke | quantum-vulnerable | L0 | 192 | 8192 | - | - | 1.2.840.113549.1.1.1
+SCRYPT | Kdf | kdf | quantum-resistant | L0 | - | - | - | - | -
+SHA-1 | Sha1 | hash | classically-broken | L0 | - | 160 | - | - | 1.3.14.3.2.26
+SHA-224 | Sha2 | hash | reduced-margin | L1 | 112 | 224 | - | - | 2.16.840.1.101.3.4.2.4
+SHA-256 | Sha2 | hash | quantum-resistant | L2 | 128 | 256 | - | - | 2.16.840.1.101.3.4.2.1
+SHA-384 | Sha2 | hash | quantum-resistant | L4 | 192 | 384 | - | - | 2.16.840.1.101.3.4.2.2
+SHA-512 | Sha2 | hash | quantum-resistant | L5 | 256 | 512 | - | - | 2.16.840.1.101.3.4.2.3
+SHA3-224 | Sha3 | hash | reduced-margin | L1 | 112 | 224 | - | - | -
+SHA3-256 | Sha3 | hash | quantum-resistant | L2 | 128 | 256 | - | - | -
+SHA3-384 | Sha3 | hash | quantum-resistant | L4 | 192 | 384 | - | - | -
+SHA3-512 | Sha3 | hash | quantum-resistant | L5 | 256 | 512 | - | - | -
+SHAKE128 | Sha3 | xof | quantum-resistant | L1 | 128 | 128 | - | - | -
+SHAKE256 | Sha3 | xof | quantum-resistant | L5 | 256 | 256 | - | - | -
+SLH-DSA | SlhDsa | signature | quantum-resistant | L0 | - | - | - | - | -
+SLH-DSA-SHA2-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128f | - | - | -
+SLH-DSA-SHA2-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128s | - | - | -
+SLH-DSA-SHA2-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192f | - | - | -
+SLH-DSA-SHA2-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192s | - | - | -
+SLH-DSA-SHA2-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256f | - | - | -
+SLH-DSA-SHA2-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256s | - | - | -
+SLH-DSA-SHAKE-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128f | - | - | -
+SLH-DSA-SHAKE-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128s | - | - | -
+SLH-DSA-SHAKE-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192f | - | - | -
+SLH-DSA-SHAKE-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192s | - | - | -
+SLH-DSA-SHAKE-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256f | - | - | -
+SLH-DSA-SHAKE-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256s | - | - | -
+SecP256r1MLKEM768 | HybridKem | kem | hybrid-pq | L3 | - | - | - | - | -
+SecP384r1MLKEM1024 | HybridKem | kem | hybrid-pq | L5 | - | - | - | - | -
+Signature (key-dependent) | Other | signature | unknown | L0 | - | - | - | - | -
+UMAC-128 | Other | mac | quantum-resistant | L0 | - | - | - | - | -
+UMAC-64 | Other | mac | reduced-margin | L0 | - | - | - | - | -
+X25519 | Xdh | key-agree | quantum-vulnerable | L0 | 128 | - | other/Curve25519 | - | 1.3.101.110
+X25519MLKEM768 | HybridKem | kem | hybrid-pq | L3 | - | - | - | - | -
+X448 | Xdh | key-agree | quantum-vulnerable | L0 | 224 | - | other/Curve448 | - | 1.3.101.111
+sntrup761x25519-sha512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
+
+## identify_all: input -> algorithms
+
+"ML-KEM-512" -> ML-KEM-512
+"ML-KEM-768" -> ML-KEM-768
+"ML-KEM-1024" -> ML-KEM-1024
+"mlkem768" -> ML-KEM-768
+"kyber512" -> ML-KEM-512
+"kyber1024" -> ML-KEM-1024
+"X25519MLKEM768" -> X25519MLKEM768
+"SecP256r1MLKEM768" -> SecP256r1MLKEM768
+"SecP384r1MLKEM1024" -> SecP384r1MLKEM1024
+"X25519Kyber768Draft00" -> X25519MLKEM768
+"mlkem768x25519-sha256" -> X25519MLKEM768
+"mlkem1024nistp384-sha384" -> SecP384r1MLKEM1024
+"x448mlkem1024" -> Hybrid-EC-MLKEM1024
+"sntrup761x25519-sha512@openssh.com" -> sntrup761x25519-sha512
+"ML-DSA-44" -> ML-DSA-44
+"ML-DSA-65" -> ML-DSA-65
+"ML-DSA-87" -> ML-DSA-87
+"dilithium2" -> ML-DSA-44
+"dilithium3" -> ML-DSA-65
+"dilithium5" -> ML-DSA-87
+"SLH-DSA" -> SLH-DSA
+"SLH-DSA-SHA2-128s" -> SLH-DSA-SHA2-128s
+"SLH-DSA-SHAKE-256f" -> SLH-DSA-SHAKE-256f
+"sphincs+-sha256-192f" -> SLH-DSA-SHA2-192f
+"falcon-512" -> FN-DSA-512
+"falcon-1024" -> FN-DSA-1024
+"FN-DSA-512" -> FN-DSA-512
+"SHA256withRSA" -> RSA
+"SHA1withRSA" -> RSA, SHA-1
+"MD5withRSA" -> RSA, MD5
+"SHA256withECDSA" -> ECDSA
+"SHA1withECDSA" -> ECDSA, SHA-1
+"SHA1withDSA" -> DSA, SHA-1
+"SHA256withDSA" -> DSA
+"Ed25519" -> Ed25519
+"AES/ECB/PKCS5Padding" -> AES-ECB
+"AES/CBC/PKCS5Padding" -> AES-CBC
+"AES/GCM/NoPadding" -> AES-GCM
+"DESede/CBC/PKCS5Padding" -> 3DES
+"DES/CBC/PKCS5Padding" -> DES
+"RC4" -> RC4
+"Blowfish" -> Blowfish
+"RS256" -> RSA
+"PS512" -> RSA
+"ES256" -> ECDSA-P256
+"ES384" -> ECDSA-P384
+"ES512" -> ECDSA-P521
+"ES256K" -> ECDSA-secp256k1
+"EdDSA" -> Ed25519
+"Ed448" -> Ed448
+"HS256" -> HMAC-SHA-256
+"HS384" -> HMAC-SHA-384
+"HS512" -> HMAC-SHA-512
+"curve25519-sha256" -> X25519
+"curve25519-sha256@libssh.org" -> X25519
+"curve448-sha512" -> X448
+"ecdh-sha2-nistp256" -> ECDH-P256
+"ecdh-sha2-nistp384" -> ECDH-P384
+"ecdh-sha2-nistp521" -> ECDH-P521
+"diffie-hellman-group1-sha1" -> FFDH-1024, SHA-1
+"diffie-hellman-group14-sha1" -> FFDH-2048, SHA-1
+"diffie-hellman-group14-sha256" -> FFDH-2048
+"diffie-hellman-group16-sha512" -> FFDH-4096
+"diffie-hellman-group18-sha512" -> FFDH-8192
+"diffie-hellman-group-exchange-sha256" -> FFDH
+"ecdsa-sha2-nistp256" -> ECDSA-P256
+"sk-ecdsa-sha2-nistp256@openssh.com" -> ECDSA-P256
+"ssh-ed25519" -> Ed25519
+"sk-ssh-ed25519@openssh.com" -> Ed25519
+"ssh-ed448" -> Ed448
+"ssh-rsa" -> RSA, SHA-1
+"rsa-sha2-256" -> RSA
+"rsa-sha2-512" -> RSA
+"ssh-dss" -> DSA
+"chacha20-poly1305@openssh.com" -> ChaCha20-Poly1305
+"aes128-ctr" -> AES-128-CTR
+"aes256-gcm@openssh.com" -> AES-256-GCM
+"hmac-sha1" -> HMAC-SHA-1
+"hmac-sha2-256-etm@openssh.com" -> HMAC-SHA-256
+"hmac-md5" -> HMAC-MD5
+"umac-64@openssh.com" -> UMAC-64
+"umac-128-etm@openssh.com" -> UMAC-128
+"ffdhe2048" -> FFDH-2048
+"ffdhe3072" -> FFDH-3072
+"modp1536" -> FFDH-1536
+"X25519" -> X25519
+"X448" -> X448
+"secp256r1" -> ECDH-P256
+"prime256v1" -> ECDH-P256
+"secp384r1" -> ECDH-P384
+"secp521r1" -> ECDH-P521
+"secp256k1" -> ECDH-secp256k1
+"brainpoolP256r1" -> ECDH-brainpoolP256r1
+"ECDHE-RSA-AES128-GCM-SHA256" -> ECDH, RSA, AES-128-GCM
+"ECDHE-ECDSA-AES256-GCM-SHA384" -> ECDH, ECDSA, AES-256-GCM
+"ECDHE-RSA-CHACHA20-POLY1305" -> ECDH, RSA, ChaCha20-Poly1305
+"DHE-RSA-AES256-SHA" -> FFDH, RSA, AES-256, SHA-1
+"AES128-SHA" -> AES-128
+"DES-CBC3-SHA" -> 3DES, SHA-1
+"RC4-MD5" -> RC4
+"EDH-RSA-DES-CBC-SHA" -> FFDH, RSA, SHA-1
+"TLS_AES_128_GCM_SHA256" -> AES-128-GCM
+"TLS_AES_256_GCM_SHA384" -> AES-256-GCM
+"TLS_CHACHA20_POLY1305_SHA256" -> ChaCha20-Poly1305
+"TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA" -> ECDH, RSA, AES-128-CBC, SHA-1
+"TLS_RSA_WITH_3DES_EDE_CBC_SHA" -> RSA, 3DES, SHA-1
+"RSA" -> RSA
+"RSA-1024" -> RSA-1024
+"RSA-2048" -> RSA-2048
+"rsa4096" -> RSA-4096
+"rsaEncryption" -> RSA
+"DSA" -> DSA
+"DH" -> FFDH
+"DHE" -> FFDH
+"ECDSA" -> ECDSA
+"ECDH" -> ECDH
+"P-256" -> ECDH-P256
+"AES" -> AES
+"AES-128" -> AES-128
+"aes-128-cbc" -> AES-128-CBC
+"aes-192-gcm" -> AES-192-GCM
+"aes-256-gcm" -> AES-256-GCM
+"aes256" -> AES-256
+"ChaCha20" -> ChaCha20-Poly1305
+"3DES" -> 3DES
+"DES" -> DES
+"MD4" -> MD4
+"MD5" -> MD5
+"SHA-1" -> SHA-1
+"SHA-224" -> SHA-224
+"SHA-256" -> SHA-256
+"SHA-384" -> SHA-384
+"SHA-512" -> SHA-512
+"SHA3-224" -> SHA3-224
+"SHA3-256" -> SHA3-256
+"SHA3-512" -> SHA3-512
+"SHAKE128" -> SHAKE128
+"SHAKE256" -> SHAKE256
+"BLAKE2b" -> BLAKE2
+"BLAKE3" -> BLAKE3
+"HMAC" -> HMAC
+"HmacSHA256" -> HMAC-SHA-256
+"PBKDF2" -> PBKDF2
+"HKDF" -> HKDF
+"scrypt" -> SCRYPT
+"argon2id" -> ARGON2ID
+"banana" -> (none)
+"" -> (none)
+
+## from_oid: OID -> algorithms
+
+1.2.840.113549.1.1.1 -> RSA
+1.2.840.113549.1.1.4 -> RSA, MD5
+1.2.840.113549.1.1.5 -> RSA, SHA-1
+1.2.840.113549.1.1.10 -> RSA
+1.2.840.113549.1.1.11 -> RSA
+1.2.840.113549.1.1.12 -> RSA
+1.2.840.113549.1.1.13 -> RSA
+1.2.840.113549.1.1.14 -> RSA
+1.2.840.10045.4.1 -> ECDSA, SHA-1
+1.2.840.10045.4.3.1 -> ECDSA
+1.2.840.10045.4.3.2 -> ECDSA
+1.2.840.10045.4.3.3 -> ECDSA
+1.2.840.10045.4.3.4 -> ECDSA
+1.2.840.10040.4.1 -> DSA
+1.2.840.10040.4.3 -> DSA, SHA-1
+2.16.840.1.101.3.4.3.1 -> DSA
+2.16.840.1.101.3.4.3.2 -> DSA
+1.3.101.110 -> X25519
+1.3.101.111 -> X448
+1.3.101.112 -> Ed25519
+1.3.101.113 -> Ed448
+2.16.840.1.101.3.4.3.17 -> ML-DSA-44
+2.16.840.1.101.3.4.3.18 -> ML-DSA-65
+2.16.840.1.101.3.4.3.19 -> ML-DSA-87
+2.16.840.1.101.3.4.4.1 -> ML-KEM-512
+2.16.840.1.101.3.4.4.2 -> ML-KEM-768
+2.16.840.1.101.3.4.4.3 -> ML-KEM-1024
+1.2.3.4 -> (none)
+2.16.840.1.101.3.4.3.20 -> SLH-DSA-SHA2-128s
+2.16.840.1.101.3.4.3.21 -> SLH-DSA-SHA2-128f
+2.16.840.1.101.3.4.3.22 -> SLH-DSA-SHA2-192s
+2.16.840.1.101.3.4.3.23 -> SLH-DSA-SHA2-192f
+2.16.840.1.101.3.4.3.24 -> SLH-DSA-SHA2-256s
+2.16.840.1.101.3.4.3.25 -> SLH-DSA-SHA2-256f
+2.16.840.1.101.3.4.3.26 -> SLH-DSA-SHAKE-128s
+2.16.840.1.101.3.4.3.27 -> SLH-DSA-SHAKE-128f
+2.16.840.1.101.3.4.3.28 -> SLH-DSA-SHAKE-192s
+2.16.840.1.101.3.4.3.29 -> SLH-DSA-SHAKE-192f
+2.16.840.1.101.3.4.3.30 -> SLH-DSA-SHAKE-256s
+2.16.840.1.101.3.4.3.31 -> SLH-DSA-SHAKE-256f
+2.16.840.1.101.3.4.3.32 -> (none)

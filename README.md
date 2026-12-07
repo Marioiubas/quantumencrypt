@@ -252,6 +252,7 @@ examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hyb
 examples/probe/            allow-list template for `aegisq probe`
 scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and verify them; trim them for embedding
 scripts/validate_cbom.py   validate a CBOM against the vendored CycloneDX schemas (offline)
+scripts/check_review_gates.py  compare gated paths with the human review ledger (advisory)
 scripts/verify.sh          run every CI gate locally
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 tools/interop/go-tls/      Go crypto/tls test peer for the hybrid TLS interoperability tests
@@ -281,6 +282,8 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model of the scanner](docs/THREAT_MODEL.md)
 - [Security assumptions and the risk model](docs/SECURITY_ASSUMPTIONS.md)
+- [Review status](docs/REVIEW_STATUS.md): which components use cryptography, and their human review state (none has had independent human review yet)
+- [Review gates](docs/REVIEW_GATES.md) and [contributing](CONTRIBUTING.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Changelog](CHANGELOG.md)
 - [Review of the mathematical foundations in the vision document](docs/research/VISION_REVIEW.md)

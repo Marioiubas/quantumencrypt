@@ -78,10 +78,14 @@ Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised 
 
 Every crate root is `#![forbid(unsafe_code)]`; C code enters only through the optional `ast`, `probe` and `bench` features, and a CI job checks that the CLI without default features has no C dependencies. `deny.toml` sets the licence, advisory, source and ban policy (RustCrypto `ml-kem`, `ml-dsa` and `slh-dsa` are allowed only under `aegisq-bench`). CI is split into lint, test, pure-rust, msrv (Rust 1.90), deny, cbom and acvp-full jobs; `scripts/verify.sh` runs the same gates locally. CBOMs are validated offline against the CycloneDX schemas vendored in `schemas/cyclonedx/`, each pinned by SHA-256.
 
+## Review gates
+
+What AegisQ calls each algorithm is pinned by `crates/aegisq-core/tests/classification_snapshot.rs`, which renders the whole classification (every constructor in `algorithm.rs`, the `identify_all` spellings and the `from_oid` mappings) into `tests/snapshots/classification.txt` and fails on drift; the file is only ever regenerated on purpose. That snapshot and the files behind untrusted-input parsing and network behaviour are the gated paths of [REVIEW_GATES.md](REVIEW_GATES.md). `scripts/check_review_gates.py` hashes them and compares the hashes with the owner-only ledger `docs/reviews/LEDGER.toml`; CI runs it as a warning. [REVIEW_STATUS.md](REVIEW_STATUS.md) lists the review state of every component that uses cryptography.
+
 ## Extending
 
 - **A new source rule** is one line in `RULES` (`crates/aegisq-discovery/src/source.rs`). Rules are ordered most-specific first. On each line, the first rule to report an algorithm family wins.
-- **A new algorithm name or OID** goes into `identify_all` or `from_oid` (`crates/aegisq-core/src/algorithm.rs`), with a unit test.
+- **A new algorithm name or OID** goes into `identify_all` or `from_oid` (`crates/aegisq-core/src/algorithm.rs`), with a unit test, and into the inputs of the classification snapshot. Regenerate the snapshot on purpose; if anything becomes `hybrid-pq` or `quantum-resistant`, follow [REVIEW_GATES.md](REVIEW_GATES.md).
 - **A new library** is one entry in `KNOWN` (`crates/aegisq-discovery/src/deps.rs`).
 - **A new output format** reads `aegisq_report::Report`. Keep its collections in a canonical order (no hash-map iteration, no discovery-order ties), take time only from `Report::generated`, and add it to the golden files in `crates/aegisq-cli/tests/golden/`, so `--reproducible` stays byte-identical.
 

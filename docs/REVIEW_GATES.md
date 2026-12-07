@@ -1,0 +1,75 @@
+# Review gates
+
+AegisQ is built largely by agents. Tests, CI and a second agent catch many mistakes, but they cannot replace an independent human who understands the security or the cryptography. This document says which changes need such a person before they are released, and how that review is recorded. [REVIEW_STATUS.md](REVIEW_STATUS.md) lists the current state of every component that uses cryptography.
+
+## The three gates
+
+| Gate | Applies to | Needs before release |
+|---|---|---|
+| **G0** | Everything that makes no security claim: documentation, output formatting, CLI plumbing, new detection rules that only *find* names, tests | The normal workflow: tests first, CI green, integration by the lead |
+| **G-SEC** | A new parser of untrusted input (scanned files, probed servers, vector files, reports, CBOMs), new or changed network behaviour (`aegisq probe`, the allow-list), FFI, or C code (in-process or out-of-process) | A fuzz target for the parser, a row in [THREAT_MODEL.md](THREAT_MODEL.md) in the same commit as the feature, and review by a named human security reviewer, recorded in the ledger |
+| **G-CRYPTO** | Anything that signs, encrypts or verifies signatures, or changes what AegisQ calls safe (moving an algorithm into `hybrid-pq` or `quantum-resistant`) | Independent human cryptographic review, recorded in the ledger. Until then the feature stays behind a non-default `experimental-*` feature (or in `examples/`), and its output is labelled `UNREVIEWED` |
+
+When a change could fall under two gates, the stricter one applies. A change that makes no security claim but touches a gated path below still changes that path's hash, so it needs the path re-reviewed before release.
+
+The fuzz scaffold arrives in v0.5 (workstream 05-06). Until then the existing G-SEC paths have threat-model rows and bounded designs, but no fuzz targets; that gap is listed in [REVIEW_STATUS.md](REVIEW_STATUS.md).
+
+## What counts as a review
+
+A review counts only when:
+
+- it was done by a named human, independent of the change's author;
+- the reviewer looked at the exact content recorded (one SHA-256 per path);
+- the owner recorded it in [`docs/reviews/LEDGER.toml`](reviews/LEDGER.toml).
+
+These never count as a review gate: a review written by an agent, including a second agent's QA before integration; a cargo-vet entry; a passing test suite; a passing known-answer test or interop run. They are useful evidence for the human reviewer, nothing more.
+
+The ledger, `.github/allowed_signers`, sign-off files (`docs/review/*-signoff.md`) and every `verified_by` field are owner-only files ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+
+## Gated paths
+
+The advisory check below hashes these files. Each row is one ledger entry when reviewed.
+
+| Gate | Path | Why it is gated |
+|---|---|---|
+| `G-CRYPTO` | `crates/aegisq-core/tests/snapshots/classification.txt` | The full classification table: what AegisQ calls `hybrid-pq` or `quantum-resistant` |
+| `G-SEC` | `crates/aegisq-discovery/src/material.rs` | Certificate and key parsing of scanned files; private keys recognised by header only (T1, T5) |
+| `G-SEC` | `crates/aegisq-discovery/src/ast.rs` | Untrusted source passed to the tree-sitter C parsers (T5b) |
+| `G-SEC` | `crates/aegisq-probe/src/allow.rs` | Allow-list semantics: which endpoints the probe may contact (T13) |
+| `G-SEC` | `crates/aegisq-probe/src/lib.rs` | Probe network behaviour: what is sent, to whom, how often (T8, T13) |
+| `G-SEC` | `crates/aegisq-probe/src/tls.rs` | TLS handshakes with untrusted servers, and the certificate verifier that skips trust validation (T14, T15) |
+| `G-SEC` | `crates/aegisq-probe/src/ssh.rs` | The SSH banner and KEXINIT parser (T14) |
+| `G-SEC` | `crates/aegisq-bench/src/acvp.rs` | The ACVP vector-set parser (T19) |
+| `G-SEC` | `crates/aegisq-report/src/diff.rs` | The report parser behind `aegisq diff` (T12) |
+
+The G-CRYPTO entry is the classification *snapshot*, not `algorithm.rs`: refactoring `algorithm.rs` without changing any classification leaves the snapshot, and so the review, intact. Later workstreams add their paths here and to `GATED` in `scripts/check_review_gates.py` in the same commit as the feature (for example the signing code of 05-05, the archive walkers of v0.7, the STARTTLS and SOCKS5 code of v0.8). A test keeps this table and the script in step.
+
+## The classification snapshot
+
+`crates/aegisq-core/tests/classification_snapshot.rs` renders every classification in `crates/aegisq-core/src/algorithm.rs` (name, family, primitive, status, NIST level, classical bits, parameters, OID), every `identify_all` spelling it covers, and every `from_oid` mapping, into `crates/aegisq-core/tests/snapshots/classification.txt`, and fails on any drift. The test never writes the file on its own. To accept a change:
+
+```sh
+AEGISQ_UPDATE_SNAPSHOT=1 cargo test -p aegisq-core --test classification_snapshot
+```
+
+and commit the regenerated file with the code change. When the change moves any algorithm into `hybrid-pq` or `quantum-resistant` (including a new algorithm that arrives with one of those statuses), the failing test says so, and:
+
+- the commit message carries a line `REVIEW-NEEDED: <algorithm>: <old status> -> <new status>`, one per algorithm or one summarising line;
+- [REVIEW_STATUS.md](REVIEW_STATUS.md) gets an entry under "Pending classification changes";
+- the snapshot's hash no longer matches the ledger, so the advisory check warns until a human reviews it.
+
+Lowering a status, or any other change, still needs the snapshot updated deliberately, but no `REVIEW-NEEDED` line.
+
+## The advisory check
+
+`scripts/check_review_gates.py` hashes every gated path and compares the result with the ledger:
+
+```sh
+python3 scripts/check_review_gates.py            # warnings, exit 0 (CI)
+python3 scripts/check_review_gates.py --release  # every problem is an error, exit 1
+python3 scripts/check_review_gates.py --list     # gate, SHA-256 and path, for a ledger entry
+```
+
+CI runs it in normal mode, so it warns but never fails the build. It is a signal for the lead and the owner. The enforcement is the owner's: repository rules that restrict who creates `v*` tags, and a `release` environment that needs the owner's approval. A release candidate is ready for the owner only when `--release` passes, which today it cannot: nothing has had human review.
+
+The script reads only the gated files and the ledger, caps the ledger at 1 MiB, compares paths named in the ledger as strings without opening them, and never touches the network. A malformed ledger is reported as a problem, not a crash.

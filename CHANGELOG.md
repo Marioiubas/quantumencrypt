@@ -17,6 +17,7 @@ Development towards 0.4.0. The workspace version is `0.4.0-dev`.
 - Golden JSON, SARIF and CBOM files for `examples/simulated-bank` and `examples/syntax-cases`, and a pre-0.4 report fixture that `aegisq diff` must keep reading.
 - This changelog.
 - CI hardening: CycloneDX schemas vendored in `schemas/cyclonedx/` and pinned by SHA-256 (CBOM validation never downloads), a cargo-deny policy (`deny.toml`), an MSRV 1.90 check, Dependabot, and `scripts/verify.sh`, which runs the CI gates locally.
+- Governance: review gates G0, G-SEC and G-CRYPTO (`docs/REVIEW_GATES.md`), the review state of every component that uses cryptography (`docs/REVIEW_STATUS.md`; none has had independent human review), `CONTRIBUTING.md` with the owner-only files, and an empty human review ledger (`docs/reviews/LEDGER.toml`) that only the owner fills. A classification snapshot test pins every algorithm's family, primitive and status and fails on drift, and `scripts/check_review_gates.py` compares the gated paths with the ledger (a warning in CI; `--release` makes it fatal).
 
 ### Changed
 

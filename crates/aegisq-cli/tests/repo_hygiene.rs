@@ -235,6 +235,8 @@ fn verify_sh_mirrors_the_ci_gates() {
         "cargo deny",
         "validate_cbom.py",
         "test_validate_cbom.py",
+        "test_check_review_gates.py",
+        "check_review_gates.py",
     ] {
         assert!(verify.contains(needle), "scripts/verify.sh lacks `{needle}`");
         assert!(ci.contains(needle), "ci.yml lacks `{needle}`");

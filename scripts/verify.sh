@@ -52,6 +52,10 @@ step "lint: Go helper format and vet"
     go vet .
 )
 
+step "lint: review gates (script tests; the check itself is advisory)"
+python3 scripts/tests/test_check_review_gates.py
+python3 scripts/check_review_gates.py
+
 step "lint: clippy (default features)"
 cargo clippy --locked --all-targets -- -D warnings
 
