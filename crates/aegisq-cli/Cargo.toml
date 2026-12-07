@@ -35,7 +35,7 @@ default = ["ast", "probe", "bench"]
 ast = ["aegisq-discovery/ast"]
 # `aegisq probe`: allow-listed live TLS/SSH probing (rustls with aws-lc-rs, needs CMake and a C compiler).
 probe = ["dep:aegisq-probe"]
-# `aegisq bench`: NIST ACVP known-answer tests for ML-KEM and ML-DSA providers (aws-lc-rs and RustCrypto).
+# `aegisq bench`: NIST ACVP known-answer tests for ML-KEM, ML-DSA and SLH-DSA providers (aws-lc-rs and RustCrypto).
 bench = ["dep:aegisq-bench"]
 
 [dev-dependencies]

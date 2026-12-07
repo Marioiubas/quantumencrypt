@@ -9,7 +9,10 @@ one file) for each vector set and checks its SHA-256 against the manifest
 when one is given. `trim` keeps a few test cases per test group, chosen
 deterministically (smallest first, keeping both valid and invalid cases where
 a group has them, and an empty-context case where it has one), and writes
-MANIFEST.json describing exactly what was kept.
+MANIFEST.json describing exactly what was kept. SLH-DSA's small ('s')
+parameter sets are slow to sign with, so each SLH-DSA vector set keeps only
+one 's' case per hash family (see `select`); its fast ('f') groups are
+trimmed like every other group.
 
 Run the full sets with: aegisq bench kat --vectors /tmp/acvp
 Standard library only.
@@ -33,7 +36,17 @@ SETS = {
     "ML-DSA-keyGen-FIPS204": 2,
     "ML-DSA-sigGen-FIPS204": 1,
     "ML-DSA-sigVer-FIPS204": 2,
+    "SLH-DSA-keyGen-FIPS205": 2,
+    "SLH-DSA-sigGen-FIPS205": 1,
+    "SLH-DSA-sigVer-FIPS205": 2,
 }
+
+SELECTION = (
+    "per test group: smallest cases first, keeping a valid and an invalid case where the group has both, "
+    "and an empty-context case where the group has one; for SLH-DSA, every fast ('f') group is trimmed that way, "
+    "and of the small ('s') groups only the first non-pre-hash group of each hash family (SHA2, SHAKE) is kept, "
+    "with one case (a valid one where the group has testPassed)"
+)
 
 
 def sha256(data: bytes) -> str:
@@ -84,6 +97,38 @@ def pick(tests, n):
     return sorted(chosen, key=lambda t: t["tcId"])
 
 
+def is_small_slh(group):
+    """An SLH-DSA small ('s') parameter set, e.g. SLH-DSA-SHA2-128s."""
+    return group["parameterSet"].startswith("SLH-DSA-") and group["parameterSet"].endswith("s")
+
+
+def pick_one_small(tests):
+    """The smallest case; a valid one where the group has testPassed."""
+    ranked = sorted(tests, key=lambda t: (len(json.dumps(t, sort_keys=True)), t["tcId"]))
+    if any("testPassed" in t for t in tests):
+        ranked = [t for t in ranked if t.get("testPassed") is True] or ranked
+    return ranked[:1]
+
+
+def select(name, doc, n):
+    """Trim the vector set `name` in place and return it. Groups left with no
+    case (SLH-DSA 's' groups beyond one per hash family) are dropped."""
+    families_done = set()
+    groups = []
+    for g in doc["testGroups"]:
+        if is_small_slh(g):
+            family = g["parameterSet"].split("-")[2]
+            if family in families_done or g.get("preHash") == "preHash":
+                continue
+            families_done.add(family)
+            g["tests"] = pick_one_small(g["tests"])
+        else:
+            g["tests"] = pick(g["tests"], n)
+        groups.append(g)
+    doc["testGroups"] = groups
+    return doc
+
+
 def trim(args):
     os.makedirs(args.out, exist_ok=True)
     manifest = {
@@ -93,18 +138,15 @@ def trim(args):
             "file": "gen-val/json-files/<set>/internalProjection.json",
         },
         "notice": "Trimmed by AegisQ: only the test cases listed here were kept; no values were changed. See NOTICE.md.",
-        "selection": "per test group: smallest cases first, keeping a valid and an invalid case where the group has both, and an empty-context case where the group has one",
+        "selection": SELECTION,
         "sets": {},
     }
     total = 0
     for name, n in SETS.items():
         with open(os.path.join(args.src, f"{name}.json"), "rb") as f:
             raw = f.read()
-        doc = json.loads(raw)
-        kept = {}
-        for g in doc["testGroups"]:
-            g["tests"] = pick(g["tests"], n)
-            kept[str(g["tgId"])] = [t["tcId"] for t in g["tests"]]
+        doc = select(name, json.loads(raw), n)
+        kept = {str(g["tgId"]): [t["tcId"] for t in g["tests"]] for g in doc["testGroups"]}
         out = json.dumps(doc, separators=(",", ":"), sort_keys=False).encode() + b"\n"
         with open(os.path.join(args.out, f"{name}.json"), "wb") as f:
             f.write(out)

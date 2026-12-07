@@ -44,3 +44,28 @@ tree-sitter-python = "0.25"
 tree-sitter-java = "0.23"
 tree-sitter-go = "0.25"
 x509-parser = "0.16"
+
+# SLH-DSA signing with the small ('s') parameter sets takes minutes in an
+# unoptimised build. Optimise, in dev and test builds too, the bench crate
+# (where slh-dsa's generic code is instantiated) and the hash code it runs,
+# so `cargo test` stays fast. Release builds are unaffected.
+[profile.dev.package.aegisq-bench]
+opt-level = 3
+[profile.dev.package.slh-dsa]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.shake]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3
+[profile.dev.package.sponge-cursor]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.digest]
+opt-level = 3
+[profile.dev.package.block-buffer]
+opt-level = 3
+[profile.dev.package.hybrid-array]
+opt-level = 3

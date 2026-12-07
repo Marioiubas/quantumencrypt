@@ -18,6 +18,8 @@ fn field(set: &VectorSet, function: Option<&str>) -> &'static str {
         ("ML-KEM", "encapDecap", Some("encapsulation" | "decapsulation")) => "k",
         ("ML-DSA", "keyGen", _) => "sk",
         ("ML-DSA", "sigGen", _) => "signature",
+        ("SLH-DSA", "keyGen", _) => "sk",
+        ("SLH-DSA", "sigGen", _) => "signature",
         _ => "testPassed",
     }
 }
@@ -75,6 +77,11 @@ fn altered_expected_values_fail_for_every_provider() {
     let failing_ops = ops(&after, |v| matches!(v, Verdict::Fail(_)));
     for op in ops(&before, |v| *v == Verdict::Pass) {
         assert!(failing_ops.contains(&op), "no altered case fails for {op:?}");
+    }
+    // The control covers SLH-DSA keyGen, sigGen and sigVer (RustCrypto).
+    for set in ["SLH-DSA keyGen", "SLH-DSA sigGen", "SLH-DSA sigVer"] {
+        let n = passed.iter().filter(|(p, s, _)| p == "rustcrypto" && s == set).count();
+        assert!(n > 0, "no passing {set} case to alter");
     }
 }
 

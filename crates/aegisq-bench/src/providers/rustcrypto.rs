@@ -1,12 +1,16 @@
-//! RustCrypto `ml-kem` and `ml-dsa`: pure-Rust implementations that expose
-//! the FIPS 203/204 internal functions, so most ACVP test types can run.
-//! Neither crate has had an independent security audit.
+//! RustCrypto `ml-kem`, `ml-dsa` and `slh-dsa`: pure-Rust implementations
+//! that expose the FIPS 203/204/205 internal functions, so most ACVP test
+//! types can run. None of the three crates has had an independent security
+//! audit.
 
-use crate::provider::{Answer, DsaInterface, DsaParam, KemParam, Provider, SignInput, VerifyInput};
+use crate::provider::{
+    Answer, DsaInterface, DsaParam, KemParam, Provider, SignInput, SlhInterface, SlhParam, SlhSignInput, SlhVerifyInput, VerifyInput,
+};
 use ml_dsa::{ExpandedSigningKey, MlDsa44, MlDsa65, MlDsa87, MlDsaParams, Signature, SigningKey, VerifyingKey};
 #[allow(deprecated)]
 use ml_kem::ExpandedKeyEncoding;
 use ml_kem::{Decapsulate, DecapsulationKey, EncapsulationKey, KeyExport, MlKem1024, MlKem512, MlKem768};
+use slh_dsa::{ParameterSet as SlhParameterSet, Signature as SlhSignature, SigningKey as SlhSigningKey, VerifyingKey as SlhVerifyingKey};
 
 pub struct RustCrypto;
 
@@ -133,13 +137,102 @@ fn dsa_verify<P: MlDsaParams>(i: &VerifyInput<'_>) -> Answer<bool> {
     })
 }
 
+// SLH-DSA (FIPS 205) through RustCrypto `slh-dsa`, which exposes
+// slh_keygen_internal, slh_sign_internal and slh_verify_internal (published
+// for known-answer tests), and the pure external interface with a context
+// string. It has no HashSLH-DSA. Several of its functions panic on a seed or
+// randomizer of the wrong length, so every length is checked first.
+
+const NO_HASH_SLH_DSA: &str = "HashSLH-DSA (pre-hash) is not implemented by slh-dsa 0.2";
+
+/// The security parameter n in bytes (FIPS 205, Table 2).
+fn slh_n(p: SlhParam) -> usize {
+    match p {
+        SlhParam::Sha2_128s | SlhParam::Sha2_128f | SlhParam::Shake128s | SlhParam::Shake128f => 16,
+        SlhParam::Sha2_192s | SlhParam::Sha2_192f | SlhParam::Shake192s | SlhParam::Shake192f => 24,
+        SlhParam::Sha2_256s | SlhParam::Sha2_256f | SlhParam::Shake256s | SlhParam::Shake256f => 32,
+    }
+}
+
+fn check_len(what: &str, b: &[u8], n: usize) -> Result<(), String> {
+    if b.len() == n {
+        Ok(())
+    } else {
+        Err(format!("{what} has the wrong length ({} bytes, expected {n})", b.len()))
+    }
+}
+
+fn slh_keygen<P: SlhParameterSet>(n: usize, sk_seed: &[u8], sk_prf: &[u8], pk_seed: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    check_len("SK.seed", sk_seed, n)?;
+    check_len("SK.prf", sk_prf, n)?;
+    check_len("PK.seed", pk_seed, n)?;
+    let sk = SlhSigningKey::<P>::slh_keygen_internal(sk_seed, sk_prf, pk_seed);
+    let pk: &SlhVerifyingKey<P> = sk.as_ref();
+    Ok((pk.to_vec(), sk.to_vec()))
+}
+
+fn slh_sign<P: SlhParameterSet>(n: usize, i: &SlhSignInput<'_>) -> Answer<Vec<u8>> {
+    if i.pre_hash.is_some() {
+        return Answer::Unsupported(NO_HASH_SLH_DSA);
+    }
+    let Ok(sk) = SlhSigningKey::<P>::try_from(i.sk) else {
+        return Answer::Rejected(format!("sk rejected ({} bytes)", i.sk.len()));
+    };
+    if let Some(r) = i.addrnd {
+        if let Err(e) = check_len("additional randomness", r, n) {
+            return Answer::Rejected(e);
+        }
+    }
+    let sig = match i.interface {
+        // FIPS 205 Algorithm 22 (slh_sign); opt_rand defaults to PK.seed.
+        SlhInterface::External => match sk.try_sign_with_context(i.message, i.context, i.addrnd) {
+            Ok(s) => s,
+            Err(_) => return Answer::Rejected("context string longer than 255 bytes".into()),
+        },
+        SlhInterface::Internal => sk.slh_sign_internal(&[i.message], i.addrnd),
+    };
+    Answer::Value(sig.to_vec())
+}
+
+fn slh_verify<P: SlhParameterSet>(i: &SlhVerifyInput<'_>) -> Answer<bool> {
+    if i.pre_hash.is_some() {
+        return Answer::Unsupported(NO_HASH_SLH_DSA);
+    }
+    let Ok(vk) = SlhVerifyingKey::<P>::try_from(i.pk) else { return Answer::Value(false) };
+    let Ok(sig) = SlhSignature::<P>::try_from(i.signature) else { return Answer::Value(false) };
+    Answer::Value(match i.interface {
+        SlhInterface::External => vk.try_verify_with_context(i.message, i.context, &sig).is_ok(),
+        SlhInterface::Internal => vk.slh_verify_internal(&[i.message], &sig).is_ok(),
+    })
+}
+
+/// Call `$f::<P>(args)` with `P` the `slh-dsa` type for an [`SlhParam`].
+macro_rules! slh_call {
+    ($p:expr, $f:ident($($arg:expr),*)) => {
+        match $p {
+            SlhParam::Sha2_128s => $f::<slh_dsa::Sha2_128s>($($arg),*),
+            SlhParam::Sha2_128f => $f::<slh_dsa::Sha2_128f>($($arg),*),
+            SlhParam::Sha2_192s => $f::<slh_dsa::Sha2_192s>($($arg),*),
+            SlhParam::Sha2_192f => $f::<slh_dsa::Sha2_192f>($($arg),*),
+            SlhParam::Sha2_256s => $f::<slh_dsa::Sha2_256s>($($arg),*),
+            SlhParam::Sha2_256f => $f::<slh_dsa::Sha2_256f>($($arg),*),
+            SlhParam::Shake128s => $f::<slh_dsa::Shake128s>($($arg),*),
+            SlhParam::Shake128f => $f::<slh_dsa::Shake128f>($($arg),*),
+            SlhParam::Shake192s => $f::<slh_dsa::Shake192s>($($arg),*),
+            SlhParam::Shake192f => $f::<slh_dsa::Shake192f>($($arg),*),
+            SlhParam::Shake256s => $f::<slh_dsa::Shake256s>($($arg),*),
+            SlhParam::Shake256f => $f::<slh_dsa::Shake256f>($($arg),*),
+        }
+    };
+}
+
 impl Provider for RustCrypto {
     fn name(&self) -> &'static str {
         "rustcrypto"
     }
 
     fn about(&self) -> &'static str {
-        "RustCrypto ml-kem 0.3.4 and ml-dsa 0.1.2 (pure Rust, unaudited)"
+        "RustCrypto ml-kem 0.3.4, ml-dsa 0.1.2 and slh-dsa 0.2.0 (pure Rust, unaudited)"
     }
 
     fn ml_kem_keygen(&self, p: KemParam, d: &[u8], z: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
@@ -184,5 +277,17 @@ impl Provider for RustCrypto {
             DsaParam::MlDsa65 => dsa_verify::<MlDsa65>(i),
             DsaParam::MlDsa87 => dsa_verify::<MlDsa87>(i),
         }
+    }
+
+    fn slh_dsa_keygen(&self, p: SlhParam, sk_seed: &[u8], sk_prf: &[u8], pk_seed: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
+        answer(slh_call!(p, slh_keygen(slh_n(p), sk_seed, sk_prf, pk_seed)))
+    }
+
+    fn slh_dsa_sign(&self, p: SlhParam, i: &SlhSignInput<'_>) -> Answer<Vec<u8>> {
+        slh_call!(p, slh_sign(slh_n(p), i))
+    }
+
+    fn slh_dsa_verify(&self, p: SlhParam, i: &SlhVerifyInput<'_>) -> Answer<bool> {
+        slh_call!(p, slh_verify(i))
     }
 }

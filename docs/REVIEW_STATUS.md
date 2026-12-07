@@ -10,10 +10,10 @@ This file is kept by the lead. A row moves to a reviewed state only when the led
 
 | Component | Where | What AegisQ does with it | Gate | On by default | State |
 |---|---|---|---|---|---|
-| aws-lc-rs (AWS-LC, C) | `aegisq-bench` (`providers/aws_lc.rs`); `aegisq-probe` through rustls | Known-answer tests of ML-KEM and ML-DSA; the cryptography under every probe handshake | G-SEC (C code) | Yes (`bench` and `probe` features) | no independent human review |
+| aws-lc-rs (AWS-LC, C) | `aegisq-bench` (`providers/aws_lc.rs`); `aegisq-probe` through rustls | Known-answer tests of ML-KEM and ML-DSA (it has no SLH-DSA); the cryptography under every probe handshake | G-SEC (C code) | Yes (`bench` and `probe` features) | no independent human review |
 | rustls 0.23 | `aegisq-probe` (`tls.rs`); interop tests in `aegisq-bench` | TLS 1.3/1.2 handshakes with probed servers, one chosen group set per handshake; a certificate verifier that skips trust validation but checks handshake signatures | G-SEC (network) | Yes (`probe` feature) | no independent human review |
 | RustCrypto `ml-kem` 0.3.4 and `ml-dsa` 0.1.2 (pre-1.0, pure Rust) | `aegisq-bench` only (`providers/rustcrypto.rs`; `deny.toml` bans them elsewhere) | Known-answer tests only; never used outside `aegisq-bench` | G-SEC | Yes (`bench` feature) | no independent human review |
-| RustCrypto `slh-dsa` (planned, 04-05) | `aegisq-bench` only | SLH-DSA known-answer tests | G-SEC | Planned | no independent human review |
+| RustCrypto `slh-dsa` 0.2.0 (pre-1.0, pure Rust) | `aegisq-bench` only (`providers/rustcrypto.rs`; `deny.toml` bans it elsewhere) | SLH-DSA known-answer tests only; never used outside `aegisq-bench` | G-SEC | Yes (`bench` feature) | no independent human review |
 | Go `crypto/tls` (Go 1.24) | `tools/interop/go-tls`, test-only | The other side of the hybrid TLS interop tests | G0 (test-only) | Not shipped | no independent human review |
 | Future external providers: Go `crypto/mlkem` helper (04-07), OpenSSL 3.5 KAT provider (04-09), OpenSSL 3.5 interop (04-06) | Out-of-process helpers spoken to over the external-provider protocol | Known-answer tests and interop against other implementations | G-SEC (C code, new protocol parser) | Planned | no independent human review |
 | `experimental-signing` (planned, 05-05) | Report signature verification, in-toto/DSSE statements | Verifies signatures made outside AegisQ | G-CRYPTO | No: off by default, output labelled `UNREVIEWED` | no independent human review |

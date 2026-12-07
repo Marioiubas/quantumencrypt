@@ -1,10 +1,11 @@
 //! AegisQ Bench: known-answer tests for post-quantum providers.
 //!
 //! Runs NIST ACVP vector sets (`internalProjection.json`) for ML-KEM
-//! (FIPS 203) and ML-DSA (FIPS 204) against cryptographic providers through
-//! the [`provider::Provider`] trait. A trimmed, provenance-pinned subset of
-//! the vectors is embedded (see `vectors/NOTICE.md` and `MANIFEST.json`);
-//! full sets can be loaded from a directory.
+//! (FIPS 203), ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) against
+//! cryptographic providers through the [`provider::Provider`] trait. A
+//! trimmed, provenance-pinned subset of the vectors is embedded (see
+//! `vectors/NOTICE.md` and `MANIFEST.json`); full sets can be loaded from a
+//! directory.
 //!
 //! Passing known-answer tests shows an implementation computes the right
 //! outputs for these inputs. It is not FIPS 140-3 validation, and says
@@ -29,6 +30,9 @@ pub const EMBEDDED: &[(&str, &str)] = &[
     ("ML-DSA-keyGen-FIPS204.json", include_str!("../vectors/ML-DSA-keyGen-FIPS204.json")),
     ("ML-DSA-sigGen-FIPS204.json", include_str!("../vectors/ML-DSA-sigGen-FIPS204.json")),
     ("ML-DSA-sigVer-FIPS204.json", include_str!("../vectors/ML-DSA-sigVer-FIPS204.json")),
+    ("SLH-DSA-keyGen-FIPS205.json", include_str!("../vectors/SLH-DSA-keyGen-FIPS205.json")),
+    ("SLH-DSA-sigGen-FIPS205.json", include_str!("../vectors/SLH-DSA-sigGen-FIPS205.json")),
+    ("SLH-DSA-sigVer-FIPS205.json", include_str!("../vectors/SLH-DSA-sigVer-FIPS205.json")),
 ];
 
 /// ACVP-Server commit the embedded vectors come from.

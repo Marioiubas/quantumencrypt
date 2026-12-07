@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 #[derive(Subcommand)]
 pub enum BenchCommand {
-    /// Run NIST ACVP known-answer tests (ML-KEM, ML-DSA) against the built-in providers.
+    /// Run NIST ACVP known-answer tests (ML-KEM, ML-DSA, SLH-DSA) against the built-in providers.
     Kat(KatArgs),
     /// Report the key, ciphertext and signature sizes and the TLS handshake
     /// bytes of post-quantum parameter sets (not implemented yet).

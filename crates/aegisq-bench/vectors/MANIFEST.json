@@ -5,7 +5,7 @@
   "file": "gen-val/json-files/<set>/internalProjection.json"
  },
  "notice": "Trimmed by AegisQ: only the test cases listed here were kept; no values were changed. See NOTICE.md.",
- "selection": "per test group: smallest cases first, keeping a valid and an invalid case where the group has both, and an empty-context case where the group has one",
+ "selection": "per test group: smallest cases first, keeping a valid and an invalid case where the group has both, and an empty-context case where the group has one; for SLH-DSA, every fast ('f') group is trimmed that way, and of the small ('s') groups only the first non-pre-hash group of each hash family (SHA2, SHAKE) is kept, with one case (a valid one where the group has testPassed)",
  "sets": {
   "ML-KEM-keyGen-FIPS203": {
    "source_sha256": "1708c2d54d17a53577cd56694c002ef7a6687baaf05d567a077fee770a56d713",
@@ -246,6 +246,249 @@
     "12": [
      174,
      179
+    ]
+   }
+  },
+  "SLH-DSA-keyGen-FIPS205": {
+   "source_sha256": "37e3005b8c9592ea602157e46eb7d9cd17d95455b9c5fc0c1a1a4726609c8592",
+   "trimmed_sha256": "f4a1aae0f6c2ca7762b7477ea603b0d193714da89d923414ecff0c80decb5df7",
+   "per_group": 2,
+   "kept_tcIds": {
+    "1": [
+     1
+    ],
+    "2": [
+     11
+    ],
+    "3": [
+     21,
+     22
+    ],
+    "4": [
+     31,
+     32
+    ],
+    "7": [
+     61,
+     62
+    ],
+    "8": [
+     71,
+     72
+    ],
+    "11": [
+     101,
+     102
+    ],
+    "12": [
+     111,
+     112
+    ]
+   }
+  },
+  "SLH-DSA-sigGen-FIPS205": {
+   "source_sha256": "88ebee9d9aa95a38cd4ecf6c0bb63668782c3af9a931acbcd6364f86e6693347",
+   "trimmed_sha256": "10f189637868d2c97fc0aa705a16fcf74dee3b6f8553dc2a72ed7cefae5d38b4",
+   "per_group": 1,
+   "kept_tcIds": {
+    "1": [
+     2
+    ],
+    "2": [
+     14
+    ],
+    "3": [
+     25
+    ],
+    "4": [
+     36
+    ],
+    "5": [
+     42
+    ],
+    "6": [
+     55
+    ],
+    "7": [
+     64
+    ],
+    "8": [
+     75
+    ],
+    "9": [
+     80
+    ],
+    "10": [
+     84
+    ],
+    "11": [
+     96
+    ],
+    "12": [
+     103
+    ],
+    "13": [
+     117
+    ],
+    "14": [
+     126
+    ],
+    "15": [
+     130
+    ],
+    "16": [
+     137
+    ],
+    "17": [
+     144
+    ],
+    "18": [
+     153
+    ],
+    "19": [
+     160
+    ],
+    "25": [
+     219
+    ],
+    "37": [
+     315
+    ],
+    "38": [
+     331
+    ],
+    "39": [
+     332
+    ],
+    "40": [
+     343
+    ],
+    "41": [
+     355
+    ],
+    "42": [
+     363
+    ],
+    "43": [
+     374
+    ],
+    "44": [
+     381
+    ],
+    "45": [
+     395
+    ],
+    "46": [
+     406
+    ],
+    "47": [
+     408
+    ],
+    "48": [
+     426
+    ],
+    "49": [
+     431
+    ],
+    "50": [
+     436
+    ],
+    "51": [
+     442
+    ],
+    "52": [
+     449
+    ],
+    "53": [
+     457
+    ],
+    "54": [
+     468
+    ]
+   }
+  },
+  "SLH-DSA-sigVer-FIPS205": {
+   "source_sha256": "fc63f0985992bad1e68d24a74b3eec2b82199b4a94b06ba7195b61c44ec092d0",
+   "trimmed_sha256": "506da1e0aa1a6067ab5f6b2330bc3dac665439c83e304bec6d5e54e134629479",
+   "per_group": 2,
+   "kept_tcIds": {
+    "1": [
+     1,
+     8
+    ],
+    "2": [
+     22,
+     23
+    ],
+    "3": [
+     33,
+     41
+    ],
+    "4": [
+     51,
+     52
+    ],
+    "5": [
+     65,
+     67
+    ],
+    "6": [
+     82,
+     83
+    ],
+    "7": [
+     85,
+     98
+    ],
+    "8": [
+     100,
+     111
+    ],
+    "9": [
+     119,
+     120
+    ],
+    "10": [
+     129,
+     136
+    ],
+    "11": [
+     145,
+     148
+    ],
+    "12": [
+     160,
+     168
+    ],
+    "13": [
+     178,
+     180
+    ],
+    "14": [
+     184,
+     195
+    ],
+    "15": [
+     204,
+     207
+    ],
+    "16": [
+     219,
+     222
+    ],
+    "17": [
+     226,
+     234
+    ],
+    "18": [
+     239,
+     242
+    ],
+    "19": [
+     258
+    ],
+    "25": [
+     337
     ]
    }
   }

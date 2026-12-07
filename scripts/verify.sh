@@ -56,6 +56,9 @@ step "lint: review gates (script tests; the check itself is advisory)"
 python3 scripts/tests/test_check_review_gates.py
 python3 scripts/check_review_gates.py
 
+step "lint: ACVP vector trimming tests"
+python3 scripts/tests/test_acvp_vectors.py
+
 step "lint: clippy (default features)"
 cargo clippy --locked --all-targets -- -D warnings
 

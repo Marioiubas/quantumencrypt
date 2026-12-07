@@ -1,11 +1,12 @@
 //! Runs ACVP vector sets against providers.
 //!
 //! This module holds the report types, the comparison helpers and the loop
-//! over sets, cases and providers; `mlkem` and `mldsa` turn one test case of
-//! their algorithm into provider calls.
+//! over sets, cases and providers; `mlkem`, `mldsa` and `slhdsa` turn one
+//! test case of their algorithm into provider calls.
 
 mod mldsa;
 mod mlkem;
+mod slhdsa;
 
 use crate::acvp::{Case, Group, VectorSet};
 use crate::hex;
@@ -173,6 +174,7 @@ fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provider) -> Resul
     match set.algorithm.as_str() {
         "ML-KEM" => mlkem::run_case(set, g, c, p),
         "ML-DSA" => mldsa::run_case(set, g, c, p),
+        "SLH-DSA" => slhdsa::run_case(set, g, c, p),
         _ => Ok(not_supported(set)),
     }
 }

@@ -84,13 +84,13 @@ Probe findings use the same model as scan findings, with locations such as `tls:
 
 ## Checking post-quantum providers
 
-`aegisq bench kat` runs NIST's ACVP known-answer tests for ML-KEM (FIPS 203) and ML-DSA (FIPS 204) against two built-in providers: **aws-lc-rs** (AWS-LC, the library rustls and `aegisq probe` use) and RustCrypto's pure-Rust **`ml-kem`** and **`ml-dsa`**.
+`aegisq bench kat` runs NIST's ACVP known-answer tests for ML-KEM (FIPS 203), ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) against two built-in providers: **aws-lc-rs** (AWS-LC, the library rustls and `aegisq probe` use) and RustCrypto's pure-Rust **`ml-kem`**, **`ml-dsa`** and **`slh-dsa`**.
 
 ```bash
 aegisq bench kat
 ```
 
-With no arguments it uses 99 cases embedded in the binary, trimmed from the [ACVP-Server](https://github.com/usnistgov/ACVP-Server) vectors at a pinned commit: per test group, the smallest cases, a valid and an invalid case where the group has both, and an empty-context case where it has one. [MANIFEST.json](crates/aegisq-bench/vectors/MANIFEST.json) lists every case kept and the SHA-256 of each source and trimmed file; NIST's notice is in [NOTICE.md](crates/aegisq-bench/vectors/NOTICE.md). To run the full sets (855 cases), download them; `--manifest` refuses any file whose SHA-256 differs from the pinned one:
+With no arguments it uses 189 cases embedded in the binary, trimmed from the [ACVP-Server](https://github.com/usnistgov/ACVP-Server) vectors at a pinned commit: per test group, the smallest cases, a valid and an invalid case where the group has both, and an empty-context case where it has one. SLH-DSA's small ('s') parameter sets are slow to sign with, so for SLH-DSA every fast ('f') parameter set is kept that way, plus one 's' case per hash family (SHA2 and SHAKE) per vector set. [MANIFEST.json](crates/aegisq-bench/vectors/MANIFEST.json) lists every case kept and the SHA-256 of each source and trimmed file; NIST's notice is in [NOTICE.md](crates/aegisq-bench/vectors/NOTICE.md). To run the full sets (2,103 cases; about three minutes in a release build, most of it SLH-DSA signing), download them; `--manifest` refuses any file whose SHA-256 differs from the pinned one:
 
 ```bash
 python3 scripts/acvp_vectors.py fetch --out acvp --manifest crates/aegisq-bench/vectors/MANIFEST.json
@@ -100,12 +100,12 @@ python3 scripts/acvp_vectors.py fetch --out acvp --manifest crates/aegisq-bench/
 aegisq bench kat --vectors acvp --format json --output kat.json
 ```
 
-Exit status: 0 when every test that ran passed, 1 when any failed, 2 on an error (including when nothing could run). A provider is asked only for what its public API offers, and everything else is reported as skipped with the reason, never as passed. On the full sets both providers pass every test they can run (844 passed, 0 failed, 866 skipped):
+Exit status: 0 when every test that ran passed, 1 when any failed, 2 on an error (including when nothing could run). A provider is asked only for what its public API offers, and everything else is reported as skipped with the reason, never as passed. On the full sets both providers pass every test they can run (1636 passed, 0 failed, 2570 skipped):
 
 | Provider | Runs | Skips, and why |
 |---|---|---|
-| aws-lc-rs 1.19 | ML-KEM decapsulation and both key checks; ML-DSA key generation; ML-DSA verification with an empty context | ML-KEM key generation and encapsulation (no seeded or deterministic interface); all ML-DSA signing (always hedged, so outputs cannot match a vector); verification with a context string, pre-hash, internal or external-μ |
-| RustCrypto ml-kem 0.3.4, ml-dsa 0.1.2 | All ML-KEM tests; ML-DSA key generation, deterministic and hedged signing, verification (external, internal, external-μ) | HashML-DSA (pre-hash, not implemented); hedged external-μ signing (no interface) |
+| aws-lc-rs 1.19 | ML-KEM decapsulation and both key checks; ML-DSA key generation; ML-DSA verification with an empty context | ML-KEM key generation and encapsulation (no seeded or deterministic interface); all ML-DSA signing (always hedged, so outputs cannot match a vector); verification with a context string, pre-hash, internal or external-μ; all SLH-DSA (not exposed by aws-lc-rs 1.19) |
+| RustCrypto ml-kem 0.3.4, ml-dsa 0.1.2, slh-dsa 0.2.0 | All ML-KEM tests; ML-DSA key generation, deterministic and hedged signing, verification (external, internal, external-μ); SLH-DSA key generation, deterministic and hedged signing, and verification (external and internal) for all 12 parameter sets | HashML-DSA and HashSLH-DSA (pre-hash, not implemented); hedged external-μ signing (no interface) |
 
 A test that alters every expected value and requires each previously passing case to fail guards against a harness that compares nothing. Passing known-answer tests shows correct outputs for these inputs; it is not FIPS 140-3 validation, and says nothing about side channels or randomness.
 
@@ -245,7 +245,7 @@ crates/
   aegisq-discovery/   scanners: source rules, TLS/SSH config, certificates & keys, manifests
   aegisq-policy/      Mosca model, aegisq.toml policy scopes, prioritisation and recommendations
   aegisq-probe/       allow-listed live TLS (rustls) and SSH (KEXINIT) probing
-  aegisq-bench/       NIST ACVP known-answer tests (ML-KEM, ML-DSA) for aws-lc-rs and RustCrypto; hybrid TLS interop tests
+  aegisq-bench/       NIST ACVP known-answer tests (ML-KEM, ML-DSA, SLH-DSA) for aws-lc-rs and RustCrypto; hybrid TLS interop tests
   aegisq-report/      CycloneDX 1.6 CBOM, SARIF, Markdown, text; scan-to-scan diff
   aegisq-cli/         the `aegisq` binary (scan, probe, bench, diff, classify, mosca) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
