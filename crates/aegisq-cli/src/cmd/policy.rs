@@ -1,30 +1,26 @@
 //! `aegisq policy check`: evaluate a declarative rule file (docs/POLICY.md)
-//! against an AegisQ JSON report.
+//! against an AegisQ JSON report or a CycloneDX 1.6 CBOM.
 //!
 //! The rule file is read (size-capped) and, with `--policy-sha256`, its
 //! digest is checked before anything else is parsed or evaluated. Every
 //! output names the rule file's SHA-256 and the evaluation date. Findings are
 //! named by location, asset and fingerprint only: no evidence or notes from
-//! the report reach the output.
+//! the report reach the output. A CBOM without AegisQ's per-occurrence
+//! identity is read best effort, and a note on stderr says so.
 
-use super::{now_utc, parse_priority, write_out};
+use super::{now_utc, parse_priority, read_snapshot, write_out};
 use aegisq_policy::rules::{self, Entry, PolicyCheck, ReportInfo, State, PRIVATE_KEY_RULE_ID};
 use aegisq_policy::Priority;
-use aegisq_report::diff::Snapshot;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use clap::ValueEnum;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
-
-/// Reports larger than this are refused rather than parsed.
-const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(clap::Subcommand)]
 pub enum PolicyCommand {
-    /// Evaluate a policy rule file against an AegisQ JSON report.
+    /// Evaluate a policy rule file against an AegisQ JSON report or a CycloneDX 1.6 CBOM.
     Check(CheckArgs),
 }
 
@@ -38,7 +34,7 @@ pub enum CheckFormat {
 
 #[derive(clap::Args)]
 pub struct CheckArgs {
-    /// AegisQ JSON report (from `scan --json` or `probe --json`).
+    /// AegisQ JSON report (from `scan --json` or `probe --json`) or CycloneDX 1.6 CBOM.
     report: PathBuf,
     /// Policy rule file (TOML, schema_version = 1; see docs/POLICY.md).
     #[arg(long)]
@@ -66,20 +62,6 @@ pub fn run(cmd: PolicyCommand) -> Result<ExitCode> {
     }
 }
 
-fn read_report(path: &Path) -> Result<Snapshot> {
-    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_REPORT_BYTES + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
-    if bytes.len() as u64 > MAX_REPORT_BYTES {
-        bail!("{} is larger than {MAX_REPORT_BYTES} bytes", path.display());
-    }
-    let text = String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8", path.display()))?;
-    if text.contains("\"bomFormat\"") {
-        bail!("{} is a CBOM; aegisq policy check needs an AegisQ JSON report (aegisq scan --json FILE)", path.display());
-    }
-    Snapshot::from_json(&text).with_context(|| format!("{} is not an AegisQ JSON report", path.display()))
-}
-
 fn check(a: CheckArgs) -> Result<ExitCode> {
     // Usage errors first, then the rule file (and its pin), and only then the
     // report: a pin mismatch stops the run before anything is evaluated.
@@ -90,7 +72,14 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
     };
     let ruleset =
         rules::read_file(&a.policy, a.policy_sha256.as_deref()).with_context(|| format!("policy rule file {}", a.policy.display()))?;
-    let snapshot = read_report(&a.report)?;
+    let snapshot = read_snapshot(&a.report)?;
+    if snapshot.best_effort {
+        eprintln!(
+            "aegisq: note: {} is a CBOM without AegisQ's per-occurrence identity; its findings were read best effort \
+             (classified by this AegisQ, assessed with the default assumptions, usage unknown)",
+            a.report.display()
+        );
+    }
 
     let evaluation = rules::evaluate(&ruleset, &snapshot.findings, as_of);
     let report = ReportInfo { subject: snapshot.subject, generated: snapshot.generated, version: snapshot.version };

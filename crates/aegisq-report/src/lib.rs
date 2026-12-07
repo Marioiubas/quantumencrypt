@@ -5,6 +5,8 @@
 //! * [`markdown`]: a prioritised migration report for people.
 //! * [`text`]: a terminal summary.
 //! * [`diff`]: compares two scans, as evidence of migration progress.
+//! * [`cbom_in`]: reads a CBOM back (AegisQ's own exactly, other tools' best
+//!   effort), so `diff` and `policy check` accept CBOM input.
 //! * [`Report`] itself serialises to AegisQ's native JSON.
 //!
 //! Every collection in a report is in a canonical order (findings by
@@ -16,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cbom;
+pub mod cbom_in;
 pub mod diff;
 pub mod markdown;
 pub mod sarif;

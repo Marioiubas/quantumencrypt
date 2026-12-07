@@ -373,6 +373,7 @@ Acceptance:
 
 CBOM writer:
 - Add `aegisq:fingerprint` to each `evidence.occurrences` entry in cbom.rs.
+- (Amended in 05-03: CycloneDX 1.6 occurrences allow no properties (`additionalProperties: false`), so each occurrence's `aegisq:fingerprint`, and an `aegisq:occurrenceIdentity` with its usage, assessment, scope, primary algorithm and suppression, are component properties, one pair per occurrence in occurrence order. The threat-model row for foreign CBOMs is T27, the next free number.)
 
 CBOM reader (report/src/cbom_in.rs):
 - Parses CycloneDX 1.6 JSON into the Snapshot model.

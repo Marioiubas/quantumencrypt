@@ -8,10 +8,19 @@
 //! | certificate | `cryptographic-asset` / `certificate` + `related-crypto-material` public key |
 //! | protocol configuration | `cryptographic-asset` / `protocol` |
 //! | key material | `cryptographic-asset` / `related-crypto-material` (never a `value`) |
-//! | library | `library` with a purl |
+//! | library (all manifests merged) | `library` with a purl |
 //!
 //! AegisQ's risk assessment travels in `properties` under the `aegisq:`
 //! namespace, so the document stays valid against the official schema.
+//!
+//! Every finding is one entry of some component's `evidence.occurrences`.
+//! CycloneDX occurrences cannot hold properties, so each occurrence's
+//! identity travels in its component's `properties`, one pair per
+//! occurrence and in the same order: [`FINGERPRINT_PROPERTY`] (the finding's
+//! fingerprint) and [`OCCURRENCE_PROPERTY`] (a compact JSON object with the
+//! fingerprint, usage, assessment, scope, primary algorithm and suppression
+//! reason). [`crate::cbom_in`] reads them back, so a CBOM can stand in for the
+//! native JSON in `aegisq diff` and `aegisq policy check`.
 //!
 //! Components are sorted by `bom-ref` and dependencies by `ref`. The serial
 //! number is random ([`to_cbom`] with a UUIDv4) unless the output must be
@@ -21,9 +30,57 @@
 use crate::Report;
 use aegisq_core::{Algorithm, AssetKind, KeyMaterialKind, Usage};
 use aegisq_policy::{AssessedFinding, Priority};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Component property holding one occurrence's fingerprint, one per entry of
+/// `evidence.occurrences` and in the same order.
+pub const FINGERPRINT_PROPERTY: &str = "aegisq:fingerprint";
+/// Component property holding one occurrence's identity and assessment as
+/// compact JSON ([`OccurrenceIdentity`]), one per entry of
+/// `evidence.occurrences` and in the same order.
+pub const OCCURRENCE_PROPERTY: &str = "aegisq:occurrenceIdentity";
+
+/// The value of an [`OCCURRENCE_PROPERTY`]: what `aegisq diff` and `aegisq
+/// policy check` need from a finding beyond its component and location.
+/// Labels are those of the native JSON report and the other `aegisq:*`
+/// properties. Unknown keys are ignored when read, so later versions can add
+/// some.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OccurrenceIdentity {
+    pub fingerprint: String,
+    pub usage: String,
+    pub priority: String,
+    pub score: u8,
+    /// Quantum status label (`quantum-vulnerable`, `hybrid-pq`, ...).
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// `bom-ref` of the finding's primary algorithm component.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<String>,
+    /// The `aegisq:ignore` reason (possibly empty) of a suppressed finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppressed: Option<String>,
+}
+
+impl OccurrenceIdentity {
+    fn of(f: &AssessedFinding) -> Self {
+        let a = &f.assessment;
+        OccurrenceIdentity {
+            fingerprint: f.fingerprint.clone(),
+            usage: f.finding.usage.label().to_string(),
+            priority: a.priority.label().to_string(),
+            score: a.score,
+            status: a.status.label().to_string(),
+            scope: a.scope.clone(),
+            algorithm: f.finding.algorithm.as_ref().map(algo_ref),
+            suppressed: f.finding.suppressed.clone(),
+        }
+    }
+}
 
 fn sanitize(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '/' | ':' | '#') { c } else { '_' }).collect()
@@ -126,6 +183,25 @@ fn assessment_props(fs: &[&AssessedFinding]) -> Vec<Value> {
     v
 }
 
+/// The per-occurrence identity properties of `fs`, in order: a
+/// [`FINGERPRINT_PROPERTY`] and an [`OCCURRENCE_PROPERTY`] for each.
+fn occurrence_props(fs: &[&AssessedFinding]) -> Vec<Value> {
+    let mut v = Vec::with_capacity(fs.len() * 2);
+    for f in fs {
+        v.push(json!({"name": FINGERPRINT_PROPERTY, "value": f.fingerprint}));
+        let identity = serde_json::to_string(&OccurrenceIdentity::of(f)).expect("occurrence identity serialises");
+        v.push(json!({"name": OCCURRENCE_PROPERTY, "value": identity}));
+    }
+    v
+}
+
+/// The assessment properties of `fs`, then their per-occurrence identities.
+fn component_props(fs: &[&AssessedFinding]) -> Vec<Value> {
+    let mut v = assessment_props(fs);
+    v.extend(occurrence_props(fs));
+    v
+}
+
 fn occurrence(f: &AssessedFinding) -> Value {
     let mut m = Map::new();
     m.insert("location".into(), json!(f.finding.location.path));
@@ -169,6 +245,9 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
 
     let mut components = Vec::new();
     let mut dependencies = Vec::new();
+    // One component per library, with an occurrence for each manifest entry
+    // that names it.
+    let mut libraries: BTreeMap<String, Vec<&AssessedFinding>> = BTreeMap::new();
 
     for (r, a) in &algorithms {
         let occ = algo_occ.get(r).cloned().unwrap_or_default();
@@ -188,7 +267,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         if occ.is_empty() {
             c["properties"] = json!([prop("quantumStatus", a.status.label()), prop("referencedOnly", "true")]);
         } else {
-            c["properties"] = json!(assessment_props(&occ));
+            c["properties"] = json!(component_props(&occ));
             c["evidence"] = json!({"occurrences": occ.iter().map(|f| occurrence(f)).collect::<Vec<_>>()});
         }
         components.push(c);
@@ -197,7 +276,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
     for f in &report.findings {
         let loc = &f.finding.location;
         let id = sanitize(&format!("{}#{}", loc.path, loc.line.unwrap_or(0)));
-        let props = assessment_props(&[f]);
+        let props = component_props(&[f]);
         match &f.finding.asset {
             AssetKind::Algorithm => {}
             AssetKind::Certificate(c) => {
@@ -300,29 +379,32 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
                 }
             }
             AssetKind::Library(l) => {
-                let r = format!("library/{}/{}", sanitize(&l.ecosystem), sanitize(&l.name));
-                if components.iter().any(|c| c["bom-ref"] == json!(r)) {
-                    continue;
-                }
-                let mut c = json!({
-                    "type": "library",
-                    "bom-ref": r,
-                    "name": l.name,
-                    "description": l.description,
-                    "evidence": {"occurrences": [occurrence(f)]},
-                    "properties": props,
-                });
-                if let Some(v) = &l.version {
-                    c["version"] = json!(v);
-                }
-                if let Some(p) = &l.purl {
-                    c["purl"] = json!(p);
-                }
-                components.push(c);
-                if let Some(a) = &f.finding.algorithm {
-                    dependencies.push(json!({"ref": r, "dependsOn": [algo_ref(a)]}));
-                }
+                libraries.entry(format!("library/{}/{}", sanitize(&l.ecosystem), sanitize(&l.name))).or_default().push(f);
             }
+        }
+    }
+
+    for (r, fs) in &libraries {
+        // The first occurrence names the library; every one is evidence.
+        let AssetKind::Library(l) = &fs[0].finding.asset else { unreachable!("only libraries are collected") };
+        let mut c = json!({
+            "type": "library",
+            "bom-ref": r,
+            "name": l.name,
+            "description": l.description,
+            "evidence": {"occurrences": fs.iter().map(|f| occurrence(f)).collect::<Vec<_>>()},
+            "properties": component_props(fs),
+        });
+        if let Some(v) = &l.version {
+            c["version"] = json!(v);
+        }
+        if let Some(p) = &l.purl {
+            c["purl"] = json!(p);
+        }
+        components.push(c);
+        let algos: BTreeSet<String> = fs.iter().filter_map(|f| f.finding.algorithm.as_ref()).map(algo_ref).collect();
+        if !algos.is_empty() {
+            dependencies.push(json!({"ref": r, "dependsOn": algos}));
         }
     }
 

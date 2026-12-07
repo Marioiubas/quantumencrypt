@@ -1,6 +1,6 @@
 # Policy as code: `aegisq policy check`
 
-`aegisq policy check` evaluates an organisation's own rules, written as data in a TOML file, against an AegisQ JSON report. It answers questions such as "do we still use RSA key transport in the archive after our 2027-06-30 deadline?" with a list of violations, upcoming deadlines, waivers and suppressions, and an exit code a CI pipeline can gate on.
+`aegisq policy check` evaluates an organisation's own rules, written as data in a TOML file, against an AegisQ JSON report or a CycloneDX 1.6 CBOM. It answers questions such as "do we still use RSA key transport in the archive after our 2027-06-30 deadline?" with a list of violations, upcoming deadlines, waivers and suppressions, and an exit code a CI pipeline can gate on.
 
 ```sh
 aegisq scan . --json scan.json
@@ -19,7 +19,7 @@ aegisq policy check --policy RULES.toml REPORT.json
 
 | Option | Meaning |
 |---|---|
-| `REPORT.json` | A native JSON report from `aegisq scan --json` or `aegisq probe --json`, of any release (reports without `schema_version` are read as schema 1; another major version is refused). At most 256 MiB. CBOM input is not accepted yet. |
+| `REPORT.json` | A native JSON report from `aegisq scan --json` or `aegisq probe --json`, of any release (reports without `schema_version` are read as schema 1; another major version is refused). At most 256 MiB. Or a CycloneDX 1.6 CBOM (at most 32 MiB), told apart by content: AegisQ's own CBOMs give the same findings, and so the same result, as the JSON of the same scan; other tools' CBOMs are read best effort (classified by AegisQ, default assumptions, usage unknown), with a note on stderr. A private-key component in any CBOM is a private-key finding. |
 | `--policy` | The rule file (required). At most 1 MiB. |
 | `--as-of` | The date deadlines are evaluated on. Defaults to today (UTC). Every output states it. |
 | `--fail-on` | Exit 1 only for violations at or above this severity (`critical`, `high`, `medium`, `low`, `info`). Without it, any violation exits 1. |

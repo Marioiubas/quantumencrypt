@@ -1,10 +1,10 @@
-//! `aegisq diff`: compare two AegisQ JSON reports.
+//! `aegisq diff`: compare two AegisQ JSON reports or CycloneDX CBOMs.
 
-use super::{parse_priority, write_out};
+use super::{parse_priority, read_snapshot, write_out};
 use aegisq_report::diff;
-use anyhow::{bail, Context, Result};
+use anyhow::Result;
 use clap::ValueEnum;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -16,9 +16,9 @@ pub enum DiffFormat {
 
 #[derive(clap::Args)]
 pub struct DiffArgs {
-    /// Earlier AegisQ JSON report.
+    /// Earlier AegisQ JSON report or CycloneDX 1.6 CBOM.
     before: PathBuf,
-    /// Later AegisQ JSON report.
+    /// Later AegisQ JSON report or CycloneDX 1.6 CBOM.
     after: PathBuf,
     /// Output format.
     #[arg(long, short, value_enum, default_value = "text")]
@@ -37,14 +37,6 @@ pub struct DiffArgs {
     /// two reports.
     #[arg(long)]
     reproducible: bool,
-}
-
-fn read_snapshot(path: &Path) -> Result<diff::Snapshot> {
-    let s = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    if s.contains("\"bomFormat\"") {
-        bail!("{} is a CBOM; aegisq diff needs AegisQ JSON reports (aegisq scan --json FILE)", path.display());
-    }
-    diff::Snapshot::from_json(&s).with_context(|| format!("{} is not an AegisQ JSON report", path.display()))
 }
 
 pub fn run(a: DiffArgs) -> Result<ExitCode> {

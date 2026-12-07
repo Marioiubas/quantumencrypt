@@ -5,10 +5,16 @@
 //! but not the line number. The result is evidence of migration progress:
 //! what was resolved, what is new, and what changed priority.
 //!
+//! Either side may also be a CycloneDX CBOM ([`crate::cbom_in`]). AegisQ's
+//! own CBOMs carry each finding's fingerprint, so they compare exactly like
+//! the native JSON of the same scan; other tools' CBOMs are matched best
+//! effort, and the diff says so.
+//!
 //! Two limits are worth stating in every report. "Resolved" means *no longer
 //! detected by static analysis*, not proven removed from production. And a
 //! renamed file shows up as one resolved and one new finding.
 
+use crate::cbom_in::{self, CbomError};
 use crate::{Summary, SCHEMA_VERSION};
 use aegisq_policy::{assign_fingerprints, AssessedFinding, Priority};
 use schemars::JsonSchema;
@@ -21,6 +27,9 @@ use std::fmt::Write;
 /// Reading is lenient: a report without `schema_version` was written before
 /// AegisQ 0.4 and is read as schema 1. A report with any other major version
 /// is refused, because its fields may have been renamed or removed.
+///
+/// A snapshot can also come from a CycloneDX 1.6 CBOM ([`crate::cbom_in`]);
+/// [`Snapshot::from_bytes`] tells the two apart by content.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Snapshot {
     #[serde(default)]
@@ -32,6 +41,54 @@ pub struct Snapshot {
     #[serde(default)]
     pub assumptions: serde_json::Value,
     pub findings: Vec<AssessedFinding>,
+    /// What the snapshot was read from.
+    #[serde(skip)]
+    pub format: InputFormat,
+    /// The findings' identities are best effort: a CBOM without AegisQ's
+    /// per-occurrence identity, matched by component and location.
+    #[serde(skip)]
+    pub best_effort: bool,
+    /// Things the reader left out or had to assume, for the diff's warnings.
+    #[serde(skip)]
+    pub notes: Vec<String>,
+}
+
+/// The input formats a [`Snapshot`] is read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InputFormat {
+    /// AegisQ's native JSON report.
+    #[default]
+    AegisqJson,
+    /// A CycloneDX 1.6 CBOM, from AegisQ or another tool.
+    Cbom,
+}
+
+/// Why a report or CBOM could not be read.
+#[derive(Debug)]
+pub enum SnapshotError {
+    /// Not JSON, or not an AegisQ report of a supported schema_version.
+    Json(serde_json::Error),
+    /// A CBOM that cannot be read.
+    Cbom(CbomError),
+}
+
+impl std::fmt::Display for SnapshotError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SnapshotError::Json(e) => write!(f, "not an AegisQ JSON report or a CycloneDX CBOM: {e}"),
+            SnapshotError::Cbom(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for SnapshotError {}
+
+/// Just enough of a JSON document to tell a CBOM from a native report: the
+/// presence of a top-level `bomFormat`. Everything else is skipped unread.
+#[derive(Deserialize)]
+struct Sniff {
+    #[serde(rename = "bomFormat", default)]
+    bom_format: Option<serde::de::IgnoredAny>,
 }
 
 impl Snapshot {
@@ -46,6 +103,19 @@ impl Snapshot {
         }
         assign_fingerprints(&mut snap.findings);
         Ok(snap)
+    }
+
+    /// Parse an AegisQ JSON report or a CycloneDX CBOM, whichever `bytes`
+    /// is: a document with a top-level `bomFormat` is a CBOM, read by
+    /// [`crate::cbom_in::read`] with its size cap; anything else must be a
+    /// native report ([`Snapshot::from_json`]).
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, SnapshotError> {
+        let sniff: Sniff = serde_json::from_slice(bytes).map_err(SnapshotError::Json)?;
+        if sniff.bom_format.is_some() {
+            return cbom_in::read(bytes).map_err(SnapshotError::Cbom);
+        }
+        let text = std::str::from_utf8(bytes).map_err(|e| SnapshotError::Json(serde::de::Error::custom(e)))?;
+        Snapshot::from_json(text).map_err(SnapshotError::Json)
     }
 }
 
@@ -131,6 +201,10 @@ pub struct Diff {
     pub counts: BTreeMap<String, usize>,
     pub entries: Vec<Entry>,
     pub warnings: Vec<String>,
+    /// At least one side is a CBOM without AegisQ's per-occurrence identity,
+    /// so findings were matched by component and location, best effort.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub best_effort: bool,
 }
 
 fn entry(change: Change, f: &AssessedFinding, before: Option<Priority>, after: Option<Priority>) -> Entry {
@@ -197,13 +271,28 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
     });
 
     let mut warnings = Vec::new();
-    if before.assumptions != after.assumptions {
+    let best_effort = before.best_effort || after.best_effort;
+    if best_effort {
+        warnings.push(
+            "This diff is best effort: at least one input is a CBOM without AegisQ's per-occurrence identity, so findings were matched by component bom-ref, algorithm and location, and were classified and assessed by this AegisQ with its default assumptions. A component whose bom-ref changes between the two CBOMs shows up as resolved and new."
+                .into(),
+        );
+    }
+    for note in before.notes.iter().chain(&after.notes) {
+        if !warnings.contains(note) {
+            warnings.push(note.clone());
+        }
+    }
+    // A CBOM carries only part of the assumptions, so they are compared only
+    // between native reports.
+    let native = before.format == InputFormat::AegisqJson && after.format == InputFormat::AegisqJson;
+    if native && before.assumptions != after.assumptions {
         warnings.push(
             "The two scans used different policy assumptions (lifetimes, scopes or CRQC curve). Priority changes may come from the policy, not the code."
                 .into(),
         );
     }
-    if !before.version.is_empty() && before.version != after.version {
+    if !before.version.is_empty() && !after.version.is_empty() && before.version != after.version {
         warnings.push(format!(
             "The scans were made with different AegisQ versions ({} and {}). New or resolved findings may come from changed detection rules.",
             before.version, after.version
@@ -219,6 +308,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         counts,
         entries,
         warnings,
+        best_effort,
     }
 }
 
@@ -384,6 +474,9 @@ mod tests {
             version: String::new(),
             assumptions: serde_json::Value::Null,
             findings: assess_all(findings, &Policy::default()),
+            format: InputFormat::AegisqJson,
+            best_effort: false,
+            notes: vec![],
         }
     }
 

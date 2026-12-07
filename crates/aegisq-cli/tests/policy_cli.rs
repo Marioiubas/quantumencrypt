@@ -295,13 +295,14 @@ fn usage_and_input_errors_exit_2() {
     expect(&["policy", "check", &f.bank], 2);
     expect(&["policy"], 2);
 
-    // A report from a future major version, a CBOM, and something that is
-    // not a report at all are refused.
+    // A report from a future major version, a CBOM of an unsupported
+    // CycloneDX version, and something that is not a report at all are
+    // refused. (CycloneDX 1.6 CBOMs are read: tests/cbom_ingest.rs.)
     let mut future: Value = serde_json::from_str(&std::fs::read_to_string(&f.bank).unwrap()).unwrap();
     future["schema_version"] = Value::String("2".into());
     std::fs::write(p("future.json"), future.to_string()).unwrap();
     run_check(&p("future.json"), &[], 2);
-    std::fs::write(p("cbom.json"), "{\"bomFormat\": \"CycloneDX\", \"specVersion\": \"1.6\"}").unwrap();
+    std::fs::write(p("cbom.json"), "{\"bomFormat\": \"CycloneDX\", \"specVersion\": \"1.5\"}").unwrap();
     run_check(&p("cbom.json"), &[], 2);
     std::fs::write(p("garbage.json"), "{\"findings\": 5}").unwrap();
     run_check(&p("garbage.json"), &[], 2);

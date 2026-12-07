@@ -28,9 +28,9 @@ The order follows the vision document's recommendation: get the inventory right 
 ## v0.3 Migration evidence
 
 - [x] **Scan diff**: `aegisq diff before.json after.json` reports resolved, new, worsened, improved and newly suppressed findings, as text, JSON or a Markdown progress report; `--fail-on-new` gates pull requests on regressions only
-- [ ] Diff directly from CBOMs produced by other tools (needs per-occurrence identity in the CBOM)
+- [x] Diff directly from CBOMs, AegisQ's own (exactly, by per-occurrence identity) and other tools' (best effort); done in v0.5
 - [ ] Signed scan reports, so a diff can serve as tamper-evident evidence for auditors
-- [ ] **Policy as code**: declarative rules (for example "no RSA key transport in scope *Archive* after 2027-06-30") evaluated against a CBOM
+- [x] **Policy as code**: declarative rules (for example "no RSA key transport in scope *Archive* after 2027-06-30") evaluated against a report or a CBOM; done in v0.5
 - [ ] Mapping to regulatory timelines (configurable; nothing hard-coded)
 
 ## v0.4 Bench
@@ -50,7 +50,8 @@ Deferred to after 1.0, with reasons: **BoringSSL** (unversioned, no SecP256r1MLK
 ## v0.5 Evidence and governance
 
 - [x] **Published schemas and CLI contract tests**: JSON Schemas of the report, diff and bench formats generated from the types into `schemas/` with a drift test, validated in CI; a test that pins every subcommand's flags and the exit codes; the v0.4.0 report and CBOM in `tests/compat/v0.4.0/`, diffed against the current output by test
-- [x] **Policy as code over native JSON** (`aegisq policy check`): declarative TOML rules with scope and path globs, matches on asset, family, algorithm, status and usage, `after` deadlines and expiring waivers, as text, JSON, SARIF or Markdown, with the rule file's SHA-256 in every output and `--policy-sha256` to pin it. Private-key findings are always a violation and cannot be waived ([POLICY.md](POLICY.md)). CBOM input follows in 05-03
+- [x] **Policy as code over native JSON** (`aegisq policy check`): declarative TOML rules with scope and path globs, matches on asset, family, algorithm, status and usage, `after` deadlines and expiring waivers, as text, JSON, SARIF or Markdown, with the rule file's SHA-256 in every output and `--policy-sha256` to pin it. Private-key findings are always a violation and cannot be waived ([POLICY.md](POLICY.md))
+- [x] **CBOM ingest**: every CBOM occurrence carries the finding's fingerprint (`aegisq:fingerprint`) and assessment (`aegisq:occurrenceIdentity`), so `aegisq diff` and `aegisq policy check` read AegisQ's CBOMs exactly like its JSON; other tools' CBOMs are read best effort (identity from `bom-ref`, algorithm and location) and labelled so. Input is detected by content, capped at 32 MiB, and key-material `value` fields are never read or echoed
 
 ## Later: components that *implement* cryptography
 

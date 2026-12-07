@@ -145,8 +145,14 @@ fn suppressed_findings_stay_visible() {
     let a: Value = serde_json::from_str(&audit).unwrap();
     assert_eq!(a["summary"]["suppressed"], 0);
 
-    // A CBOM is rejected as diff input with a clear error.
+    // The CBOM of the same scan carries the suppression too: diffed against
+    // the JSON it shows no change.
     let cbom = tmp.path().join("x.cbom.json");
-    aegisq(&["scan", root, "--cbom", cbom.to_str().unwrap()]);
-    assert_eq!(aegisq(&["diff", cbom.to_str().unwrap(), cbom.to_str().unwrap()]).0, 2);
+    let json = tmp.path().join("x.json");
+    aegisq(&["scan", root, "--cbom", cbom.to_str().unwrap(), "--json", json.to_str().unwrap()]);
+    let (code, out) = aegisq(&["diff", json.to_str().unwrap(), cbom.to_str().unwrap(), "-f", "json"]);
+    assert_eq!(code, 0);
+    let d: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(d["entries"], Value::Array(vec![]));
+    assert_eq!(d["after"]["summary"]["suppressed"], 1);
 }

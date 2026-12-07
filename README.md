@@ -261,9 +261,11 @@ aegisq diff before.json after.json --format markdown --output progress.md
 
 In a pull request, `aegisq diff main.json pr.json --fail-on-new high` fails only on findings the change introduces or makes worse. *Resolved* means no longer detected by static analysis. It is evidence of progress, not proof that the old cryptography is gone from production. The diff warns when the two scans used different policies or AegisQ versions.
 
+Either side can also be a CycloneDX 1.6 CBOM (detected by content, up to 32 MiB). AegisQ's own CBOMs carry each finding's fingerprint and assessment (`aegisq:fingerprint` and `aegisq:occurrenceIdentity` on every component, one per occurrence), so a CBOM compares exactly like the JSON of the same scan. A CBOM from another tool, or from AegisQ before 0.5, is read *best effort*: each occurrence of a cryptographic asset is identified by the component's `bom-ref`, its algorithm and its location, classified by AegisQ and assessed with the default assumptions, and the diff says so. Key-material `value` fields are never read, so they cannot reach any output. See [examples/cbom/](examples/cbom/).
+
 ## Policy as code
 
-`aegisq policy check` evaluates your own rules, written as data in a TOML file, against a JSON report:
+`aegisq policy check` evaluates your own rules, written as data in a TOML file, against a JSON report or a CBOM (read as by `aegisq diff`):
 
 ```toml
 schema_version = 1
@@ -309,10 +311,11 @@ crates/
   aegisq-policy/      Mosca model, aegisq.toml policy scopes, prioritisation and recommendations
   aegisq-probe/       allow-listed live TLS (rustls) and SSH (KEXINIT) probing
   aegisq-bench/       NIST ACVP known-answer tests (ML-KEM, ML-DSA, SLH-DSA) for aws-lc-rs and RustCrypto; size and handshake-byte measurements; hybrid TLS interop tests
-  aegisq-report/      CycloneDX 1.6 CBOM, SARIF, Markdown, text; scan-to-scan diff
+  aegisq-report/      CycloneDX 1.6 CBOM (written and read), SARIF, Markdown, text; scan-to-scan diff
   aegisq-cli/         the `aegisq` binary (scan, probe, bench, diff, classify, mosca) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
 examples/probe/            allow-list template for `aegisq probe`
+examples/cbom/             a CBOM as another tool might write it, for `diff` and `policy check` input
 scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and verify them; trim them for embedding
 scripts/validate_cbom.py   validate a CBOM against the vendored CycloneDX schemas (offline)
 scripts/validate_report.py validate AegisQ JSON (report, diff, bench) against schemas/aegisq-*.v1.schema.json (offline)

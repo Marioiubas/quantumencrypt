@@ -10,6 +10,10 @@
     "before": {
       "$ref": "#/$defs/Side"
     },
+    "best_effort": {
+      "description": "At least one side is a CBOM without AegisQ's per-occurrence identity,\nso findings were matched by component and location, best effort.",
+      "type": "boolean"
+    },
     "counts": {
       "type": "object",
       "additionalProperties": {

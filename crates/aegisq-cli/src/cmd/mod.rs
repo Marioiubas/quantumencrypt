@@ -140,6 +140,23 @@ pub fn resolve_policy(p: &PolicyArgs, root: Option<&Path>) -> Result<(Policy, Op
     Ok((policy, policy_path))
 }
 
+/// Native JSON reports larger than this are refused rather than parsed.
+/// CBOMs have their own, smaller cap ([`aegisq_report::cbom_in::MAX_CBOM_BYTES`]).
+pub const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Read the input of `diff` or `policy check`: an AegisQ JSON report or a
+/// CycloneDX 1.6 CBOM, told apart by content and read with a size cap.
+pub fn read_snapshot(path: &Path) -> Result<aegisq_report::diff::Snapshot> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_REPORT_BYTES + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
+    if bytes.len() as u64 > MAX_REPORT_BYTES {
+        bail!("{} is larger than {MAX_REPORT_BYTES} bytes", path.display());
+    }
+    aegisq_report::diff::Snapshot::from_bytes(&bytes).with_context(|| format!("{} cannot be read", path.display()))
+}
+
 pub fn now_utc() -> OffsetDateTime {
     OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond")
 }

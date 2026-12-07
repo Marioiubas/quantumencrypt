@@ -316,6 +316,9 @@ fn exit_0_when_nothing_trips() {
     expect_code(&["classify", "RSA-2048", "X25519MLKEM768"], 0);
     expect_code(&["mosca", "-x", "10", "-y", "5"], 0);
     expect_code(&["diff", COMPAT_BANK, COMPAT_BANK, "--fail-on-new", "info"], 0);
+    // A CBOM is accepted wherever a report is; one from before 0.5 (no
+    // per-occurrence identity) is read best effort.
+    expect_code(&["diff", COMPAT_CBOM, COMPAT_BANK], 0);
     // Before its deadline a rule's matches are pending, not violations. The
     // compat report's only private key (always a violation) is under
     // secrets/, which is left out here.
@@ -368,6 +371,7 @@ fn exit_1_when_a_gate_trips() {
     let no_secrets = report_without_secrets(&tmp);
     expect_code(&["policy", "check", "--policy", &rules, &no_secrets, "--as-of", "2027-07-01"], 1);
     expect_code(&["policy", "check", "--policy", &rules, COMPAT_BANK, "--as-of", "2027-06-01"], 1);
+    expect_code(&["policy", "check", "--policy", &rules, COMPAT_CBOM, "--as-of", "2027-06-01"], 1);
 }
 
 #[test]
@@ -387,7 +391,11 @@ fn exit_2_on_usage_and_config_errors() {
     expect_code(&["mosca", "-x", "500", "-y", "5"], 2);
     expect_code(&["diff", COMPAT_BANK], 2);
     expect_code(&["diff", COMPAT_BANK, missing], 2);
-    expect_code(&["diff", COMPAT_CBOM, COMPAT_BANK], 2);
+    // A CBOM of an unsupported CycloneDX version is refused, not misread.
+    let old_cbom = tmp.path().join("old.cdx.json");
+    std::fs::write(&old_cbom, r#"{"bomFormat": "CycloneDX", "specVersion": "1.4", "components": []}"#).unwrap();
+    let old_cbom = old_cbom.to_str().unwrap();
+    expect_code(&["diff", old_cbom, COMPAT_BANK], 2);
     expect_code(&["diff", COMPAT_BANK, COMPAT_BANK, "--fail-on-new", "urgent"], 2);
     let rules = policy_rules(&tmp);
     let zeros = "0".repeat(64);
@@ -395,7 +403,7 @@ fn exit_2_on_usage_and_config_errors() {
     expect_code(&["policy", "check", "--policy", &rules, COMPAT_BANK, "--as-of", "2027-02-30"], 2);
     expect_code(&["policy", "check", "--policy", &rules, COMPAT_BANK, "--fail-on", "urgent"], 2);
     expect_code(&["policy", "check", "--policy", missing, COMPAT_BANK], 2);
-    expect_code(&["policy", "check", "--policy", &rules, COMPAT_CBOM], 2);
+    expect_code(&["policy", "check", "--policy", &rules, old_cbom], 2);
     expect_code(&["policy", "check", COMPAT_BANK], 2);
 
     // A report from a future major version is refused, not misread.
