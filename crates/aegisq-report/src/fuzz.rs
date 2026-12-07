@@ -9,6 +9,11 @@
 use crate::cbom_in;
 use crate::diff::{self, Change, Snapshot};
 
+#[cfg(feature = "signing")]
+mod signing;
+#[cfg(feature = "signing")]
+pub use signing::{fuzz_allowed_signers, fuzz_attest_verify};
+
 /// What `aegisq diff` and `policy check` print about a snapshot: the diff of
 /// the snapshot with itself in every format, and its findings as JSON.
 fn rendered(s: &Snapshot) -> String {

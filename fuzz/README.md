@@ -1,6 +1,6 @@
 # Fuzzing
 
-Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrusted input: scanned files, SSH servers, the probe allow-list, ACVP vector files, reports, CBOMs and policy files. This directory is a cargo-fuzz project outside the AegisQ workspace, because cargo-fuzz needs a nightly toolchain; nothing in it is part of the `aegisq` binary.
+Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrusted input: scanned files, SSH servers, the probe allow-list, ACVP vector files, out-of-process provider responses, reports, CBOMs, policy files, and the allowed-signers files, statements and signatures of `experimental-signing`. This directory is a cargo-fuzz project outside the AegisQ workspace, because cargo-fuzz needs a nightly toolchain; nothing in it is part of the `aegisq` binary.
 
 ## How it fits together
 
@@ -23,12 +23,15 @@ Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrust
 | `probe_ssh` | `aegisq_probe::fuzz::fuzz_ssh_server` | An SSH server's banner and KEXINIT, as `aegisq probe` reads them | Only SSH-2.0/1.99 banners accepted; findings located at the endpoint; no control characters |
 | `allow_list` | `aegisq_probe::fuzz::fuzz_allow_list` | `AllowList::from_toml` | Every entry is one exact host (no wildcard, range, URL or path) and a non-zero port; selecting an entry by its own name gives exactly that entry |
 | `acvp_json` | `aegisq_bench::fuzz::fuzz_acvp` | `VectorSet::from_json`, the case accessors and the known-answer-test loop, against a provider that supports nothing | One result per case and never a pass |
+| `external_reply` | `aegisq_bench::fuzz::fuzz_external_reply` | The provider protocol of `bench kat --provider-cmd`: `read_line` (the first byte sets the line cap), `parse_reply`, and a whole `External` session (handshake and operations) answered by the lines | No line longer than the cap; a reply to another request id (or none) is never accepted and stops the provider; the name is `external:` and `[A-Za-z0-9._-]{1,40}`; every reason, error and the about line reaching a report has no control characters and is bounded |
 | `snapshot_json` | `aegisq_report::fuzz::fuzz_snapshot_json` | `Snapshot::from_json` and `Snapshot::from_bytes` | A snapshot diffed with itself shows no change; every diff format renders |
 | `cbom_in` | `aegisq_report::fuzz::fuzz_cbom_in` | `cbom_in::read` | As above, and no `relatedCryptoMaterialProperties.value` reaches any output |
+| `attest_allowed_signers` | `aegisq_report::fuzz::fuzz_allowed_signers` | `AllowedSigners::parse` (feature `signing`) | Every entry has principals, an Ed25519 or ECDSA P-256 key, and no options or one exact `namespaces` list naming `aegisq-report` (with case); errors name a line, never its content |
+| `attest_verify` | `aegisq_report::fuzz::fuzz_attest_verify` | `check_statement` and `verify_sshsig` (feature `signing`) against the TEST ONLY keys and reports of `crates/aegisq-cli/tests/fixtures/signing/` (the first byte picks a signature over either report, or a length-prefixed statement and its signature) | Nothing verifies but a committed valid signature over its own message; an accepted statement is UTF-8 and names the report's digest; errors are printable and bounded |
 | `policy_rules` | `aegisq_policy::fuzz::fuzz_rules` | `RuleSet::from_bytes` | On every date, a private key is a violation of `aegisq.private-key` and no rule waives or suppresses it |
 | `policy_config` | `aegisq_policy::fuzz::fuzz_config` | `Policy::from_toml` (`aegisq.toml`) | Exposure probabilities lie in [0, 1] over finite horizons; scores at most 100 |
 
-The tree-sitter path (`ast`) and the TLS handshake (rustls) are not fuzzed here.
+`fuzz/Cargo.toml` turns on `aegisq-report`'s `signing` feature, so the two `attest_*` targets build; `fuzz_corpus.rs` replays their corpora only with the CLI's `experimental-signing` feature (`cargo test -p aegisq-cli --features experimental-signing --test fuzz_corpus`). The tree-sitter path (`ast`) and the TLS handshake (rustls) are not fuzzed here.
 
 ## Running locally
 

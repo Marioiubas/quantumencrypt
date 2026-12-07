@@ -14,8 +14,9 @@
 //! in `fuzz/Cargo.toml`, and nothing exists that is not in [`targets`].
 //!
 //! Targets of `aegisq-probe` and `aegisq-bench` are replayed only with the
-//! `probe` and `bench` features (on by default); without them they are still
-//! checked for consistency.
+//! `probe` and `bench` features (on by default), and those of
+//! `experimental-signing` only with that feature (off by default); without
+//! them they are still checked for consistency.
 
 use std::fs;
 use std::panic;
@@ -48,13 +49,23 @@ fn probe_entries() -> [Option<Entry>; 2] {
 }
 
 #[cfg(feature = "bench")]
-fn bench_entries() -> [Option<Entry>; 1] {
-    [Some(aegisq_bench::fuzz::fuzz_acvp)]
+fn bench_entries() -> [Option<Entry>; 2] {
+    [Some(aegisq_bench::fuzz::fuzz_acvp), Some(aegisq_bench::fuzz::fuzz_external_reply)]
 }
 
 #[cfg(not(feature = "bench"))]
-fn bench_entries() -> [Option<Entry>; 1] {
-    [None]
+fn bench_entries() -> [Option<Entry>; 2] {
+    [None, None]
+}
+
+#[cfg(feature = "experimental-signing")]
+fn signing_entries() -> [Option<Entry>; 2] {
+    [Some(aegisq_report::fuzz::fuzz_allowed_signers), Some(aegisq_report::fuzz::fuzz_attest_verify)]
+}
+
+#[cfg(not(feature = "experimental-signing"))]
+fn signing_entries() -> [Option<Entry>; 2] {
+    [None, None]
 }
 
 /// Every fuzz target, in the order of fuzz/Cargo.toml.
@@ -63,7 +74,8 @@ fn targets() -> Vec<Target> {
     use aegisq_policy::fuzz as policy;
     use aegisq_report::fuzz as report;
     let [probe_ssh, allow_list] = probe_entries();
-    let [acvp] = bench_entries();
+    let [acvp, external_reply] = bench_entries();
+    let [allowed_signers, attest_verify] = signing_entries();
     vec![
         target("material_pem", "aegisq_discovery::fuzz::fuzz_pem", Some(discovery::fuzz_pem)),
         target("material_der", "aegisq_discovery::fuzz::fuzz_der", Some(discovery::fuzz_der)),
@@ -75,8 +87,11 @@ fn targets() -> Vec<Target> {
         target("probe_ssh", "aegisq_probe::fuzz::fuzz_ssh_server", probe_ssh),
         target("allow_list", "aegisq_probe::fuzz::fuzz_allow_list", allow_list),
         target("acvp_json", "aegisq_bench::fuzz::fuzz_acvp", acvp),
+        target("external_reply", "aegisq_bench::fuzz::fuzz_external_reply", external_reply),
         target("snapshot_json", "aegisq_report::fuzz::fuzz_snapshot_json", Some(report::fuzz_snapshot_json)),
         target("cbom_in", "aegisq_report::fuzz::fuzz_cbom_in", Some(report::fuzz_cbom_in)),
+        target("attest_allowed_signers", "aegisq_report::fuzz::fuzz_allowed_signers", allowed_signers),
+        target("attest_verify", "aegisq_report::fuzz::fuzz_attest_verify", attest_verify),
         target("policy_rules", "aegisq_policy::fuzz::fuzz_rules", Some(policy::fuzz_rules)),
         target("policy_config", "aegisq_policy::fuzz::fuzz_config", Some(policy::fuzz_config)),
     ]

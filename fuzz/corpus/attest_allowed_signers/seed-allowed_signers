@@ -1,0 +1,5 @@
+# TEST ONLY allowed signers for crates/aegisq-cli/tests/attest_cli.rs.
+# The private keys were deleted after signing the fixtures (README.md).
+# mallory and carol are deliberately not listed.
+alice@example.test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBRfLfVUEdcxzVkQdojy3bzvvNisYuB4ja/ml4Znzhr+ TEST ONLY alice
+bob@example.test namespaces="aegisq-report" ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEJiCJSRtiu5aAgyOc87aUMKX+4Oa9B2UuhS88fK9apfMoDw0UtX++UuEAZhJ/bXbRH7kd0qc9KXOJWuYlRCx1g= TEST ONLY bob

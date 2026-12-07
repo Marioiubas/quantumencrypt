@@ -9,8 +9,9 @@
 Prints a JSON list of target names. A target is picked when a changed path
 lies in the crate its entry point lives in (fuzz_targets/<target>.rs calls
 aegisq_<crate>::fuzz::...), in any workspace crate that crate depends on, in
-its own fuzz_targets/<target>.rs or fuzz/corpus/<target>/, or anywhere that
-affects every target (the root or fuzz Cargo.toml and Cargo.lock, other files
+its own fuzz_targets/<target>.rs or fuzz/corpus/<target>/, in a file outside
+its crate that its entry point embeds (EMBEDS), or anywhere that affects every
+target (the root or fuzz Cargo.toml and Cargo.lock, other files
 under fuzz/). With --all, or when the changed paths are unknown (an empty
 input), every target is picked.
 """
@@ -24,6 +25,9 @@ FUZZ = pathlib.Path(__file__).resolve().parent
 ROOT = FUZZ.parent
 ENTRY = re.compile(r"\b(aegisq_[a-z_]+)::fuzz::")
 EVERY_TARGET = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
+# Paths outside its crate whose files a target's entry point embeds
+# (include_bytes!): the TEST ONLY signing fixtures.
+EMBEDS = {"attest_verify": ["crates/aegisq-cli/tests/fixtures/signing/"]}
 
 
 def targets(fuzz_dir=FUZZ):
@@ -68,7 +72,7 @@ def select(changed, metadata, fuzz_dir=FUZZ, root=ROOT):
     crates = crate_dirs(metadata, root)
     picked = set()
     for t, pkg in all_targets.items():
-        dirs = [crates[p][0] + "/" for p in closure(pkg, crates)]
+        dirs = [crates[p][0] + "/" for p in closure(pkg, crates)] + EMBEDS.get(t, [])
         own = [f"fuzz/fuzz_targets/{t}.rs", f"fuzz/corpus/{t}/"]
         for c in changed:
             if c in EVERY_TARGET or c in {"fuzz/Cargo.toml", "fuzz/Cargo.lock"}:
@@ -127,6 +131,11 @@ def self_test():
         for changed, want in cases:
             got = select(changed, meta, fuzz, root)
             assert got == want, f"{changed}: got {got}, want {want}"
+        # A file a target embeds from outside its crate (EMBEDS).
+        (fuzz / "fuzz_targets" / "attest_verify.rs").write_text("fuzz_target!(|d: &[u8]| aegisq_report::fuzz::fuzz_attest_verify(d));")
+        meta["packages"].append(pkg("aegisq-report", ["aegisq-core"]))
+        got = select(["crates/aegisq-cli/tests/fixtures/signing/before.json"], meta, fuzz, root)
+        assert got == ["attest_verify"], got
     print("select_targets: self-test passed")
 
 

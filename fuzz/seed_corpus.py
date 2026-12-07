@@ -152,6 +152,69 @@ def main():
     for vec in sorted((ROOT / "crates" / "aegisq-bench" / "vectors").glob("*-FIPS*.json")):
         write("acvp_json", vec.name, trimmed_vector_set(vec.relative_to(ROOT)))
 
+    # Out-of-process provider responses: the first byte sets the line cap
+    # (16 * (byte + 1) bytes); the lines answer the handshake (request 0) and
+    # the requests after it in turn. Must match fuzz_external_reply in
+    # crates/aegisq-bench/src/fuzz.rs.
+    def reply_lines(*objs):
+        return b"".join(json.dumps(o, separators=(",", ":")).encode() + b"\n" for o in objs)
+
+    hello = {"id": 0, "ok": True, "outputs": {"name": "go-mlkem", "about": "Go crypto/mlkem"}}
+    write(
+        "external_reply",
+        "session",
+        b"\xff"
+        + reply_lines(
+            hello,
+            {"id": 1, "ok": True, "outputs": {"ek": "00ff", "dk": "0102"}},
+            {"id": 2, "unsupported": True, "reason": "ML-KEM-512 is not offered"},
+            {"id": 3, "error": "the key is rejected"},
+            {"id": 4, "ok": True, "outputs": {"valid": False}},
+            {"id": 5, "ok": True, "outputs": {"ek": "00", "dk": "01", "extra": "02"}},
+            {"id": 6, "ok": True, "outputs": {"accepted": "yes"}},
+        ),
+    )
+    write("external_reply", "wrong-id", b"\xff" + reply_lines(hello, {"id": 2, "ok": True, "outputs": {"ek": "00", "dk": "01"}}))
+    write("external_reply", "bad-name", b"\xff" + reply_lines({"id": 0, "ok": True, "outputs": {"name": "my helper\x1b[2J", "about": "x\ny"}}))
+    write("external_reply", "crlf-and-truncated", b"\x7f" + reply_lines(hello).replace(b"\n", b"\r\n") + b'{"id":1,"error":"cut')
+    write("external_reply", "over-cap", b"\x00" + reply_lines(hello))
+
+    # experimental-signing: allowed-signers files, signatures and statements,
+    # from the TEST ONLY fixtures (their README.md). For attest_verify the
+    # first byte picks the case (0 a signature over before.json, 1 over
+    # after.json, 2 a statement and its signature, the statement's length in
+    # two big-endian bytes). Must match crates/aegisq-report/src/fuzz/signing.rs.
+    signing = "crates/aegisq-cli/tests/fixtures/signing/"
+    keys = {k: read(signing + f"{k}.pub").decode().strip() for k in ["alice", "bob", "carol", "mallory"]}
+    write("attest_allowed_signers", "allowed_signers", read(signing + "allowed_signers"))
+    write(
+        "attest_allowed_signers",
+        "options",
+        (
+            f'"a@x, b@x" {keys["alice"]}\n'
+            f'c@x namespaces="git,aegisq-report" {keys["bob"]}\n'
+            f'd@x NAMESPACES="file" {keys["mallory"]}\n'
+            f"# a comment\n\n"
+            f'e@x {keys["carol"]}\n'
+            f"f@x ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ\n"
+        ).encode(),
+    )
+    write("attest_allowed_signers", "cert-authority", f'a@x cert-authority,namespaces="aegisq-report" {keys["alice"]}\n'.encode())
+    write("attest_allowed_signers", "validity", f'a@x valid-after="20260101" {keys["alice"]}\n'.encode())
+
+    write("attest_verify", "before.json.sig", b"\x00" + read(signing + "before.json.sig"))
+    write("attest_verify", "after.json.sig", b"\x01" + read(signing + "after.json.sig"))
+    for name in ["before.json.mallory.sig", "before.json.other-namespace.sig", "before.json.p384.sig"]:
+        write("attest_verify", name, b"\x00" + read(signing + name))
+    write("attest_verify", "swapped.sig", b"\x01" + read(signing + "before.json.sig"))
+    statement = read(signing + "before.statement.json")
+    statement_sig = read(signing + "before.statement.json.sig")
+    write("attest_verify", "before.statement.json", b"\x02" + struct.pack(">H", len(statement)) + statement + statement_sig)
+    envelope = json.dumps(
+        {"payloadType": "application/vnd.in-toto+json", "payload": base64.b64encode(statement).decode(), "signatures": []}, indent=2
+    ).encode()
+    write("attest_verify", "before.statement.dsse.json", b"\x02" + struct.pack(">H", len(envelope)) + envelope + statement_sig)
+
     # Reports and CBOMs.
     write("snapshot_json", "syntax-cases.json", read("crates/aegisq-cli/tests/golden/syntax-cases.json"))
     write("snapshot_json", "pre-0.4-syntax-cases.json", read("crates/aegisq-cli/tests/golden/pre-0.4/syntax-cases.json"))

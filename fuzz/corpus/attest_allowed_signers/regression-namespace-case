@@ -1,0 +1,3 @@
+"a@x, b@x" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBRfLfVUEdcxzVkQdojy3bzvvNisYuB4ja/ml4Znzhr+ TEST ONLY alice
+c@x namespaces="git,aEgisq-report" ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEJiCJSRtiu5aAgyOc87aUMKX+4Oa9B2UuhS88fK9apfMoDw0UtX++UuEAZhJ/bXbRH7kd0qc9KXOJWuYlRCx1g= TB TEST ONLY alice
+c@x namespaces="git,aegisq-report" ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEJiCJSRtiu5aAgyOc87aUMKX+4Oa9B2UuhS88fK9apfMoDw0UtX++UuEAZhJ/bXbRH7kd0qc9KXOJWuYlRCx1g= TBTZBccmWKXc+9T4mIHZVNpVaJ3yKFpuz9Vq2Xkbx/6/X3KpK3QaTa0I+AdxjXc+9T4mIHZVBAAABAQ

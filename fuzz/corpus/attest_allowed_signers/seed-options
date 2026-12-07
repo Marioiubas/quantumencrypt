@@ -1,0 +1,7 @@
+"a@x, b@x" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBRfLfVUEdcxzVkQdojy3bzvvNisYuB4ja/ml4Znzhr+ TEST ONLY alice
+c@x namespaces="git,aegisq-report" ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEJiCJSRtiu5aAgyOc87aUMKX+4Oa9B2UuhS88fK9apfMoDw0UtX++UuEAZhJ/bXbRH7kd0qc9KXOJWuYlRCx1g= TEST ONLY bob
+d@x NAMESPACES="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEm7MxwuMrfbBewOyvGaYeMwovBqmIi4xXLDpbIJ6gK4 TEST ONLY mallory
+# a comment
+
+e@x ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBCLSeoKl0WFBZi7jS4J+IB6BS7fhZIL8j6oDoCBR05cBTZBccmWKXc+9T4mIHZVNpVaJ3yKFpuz9Vq2Xkbx/6/X3KpK3QaTa0I+AdxjDfRvB1DmOtBwyThxe1e7B+0Qtkg== TEST ONLY carol
+f@x ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ

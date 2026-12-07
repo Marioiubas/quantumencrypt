@@ -21,7 +21,8 @@ libfuzzer-sys = "0.4"
 aegisq-discovery = { path = "../crates/aegisq-discovery", default-features = false }
 aegisq-probe = { path = "../crates/aegisq-probe" }
 aegisq-bench = { path = "../crates/aegisq-bench" }
-aegisq-report = { path = "../crates/aegisq-report" }
+# `signing`: the experimental-signing parsers (allowed signers, statements, SSHSIG).
+aegisq-report = { path = "../crates/aegisq-report", features = ["signing"] }
 aegisq-policy = { path = "../crates/aegisq-policy" }
 
 [workspace]
@@ -101,6 +102,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "external_reply"
+path = "fuzz_targets/external_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "snapshot_json"
 path = "fuzz_targets/snapshot_json.rs"
 test = false
@@ -110,6 +118,20 @@ bench = false
 [[bin]]
 name = "cbom_in"
 path = "fuzz_targets/cbom_in.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "attest_allowed_signers"
+path = "fuzz_targets/attest_allowed_signers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "attest_verify"
+path = "fuzz_targets/attest_verify.rs"
 test = false
 doc = false
 bench = false

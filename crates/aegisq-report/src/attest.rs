@@ -56,7 +56,7 @@ pub const MAX_POLICY_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Longest allowed-signers line, and most entries, accepted.
 const MAX_LINE: usize = 16 * 1024;
-const MAX_ENTRIES: usize = 10_000;
+pub(crate) const MAX_ENTRIES: usize = 10_000;
 /// Most subjects read from a statement.
 const MAX_SUBJECTS: usize = 1024;
 
@@ -246,10 +246,13 @@ pub fn check_statement(statement: &[u8], report_sha256: &str) -> Result<(), Stri
     let bad = |why: &str| format!("the statement is not an AegisQ report statement: {why}");
     // Typed parsing throughout, so a duplicated key is an error rather than
     // read one way here and another way by the tools of whoever signed it.
-    let s: StatementIn = match serde_json::from_slice::<StatementIn>(statement) {
+    // JSON is UTF-8 (RFC 8259); serde_json would skip invalid bytes in the
+    // fields it ignores unchecked, so check the whole text first.
+    let statement = std::str::from_utf8(statement).map_err(|_| bad("it is not UTF-8"))?;
+    let s: StatementIn = match serde_json::from_str::<StatementIn>(statement) {
         Ok(s) => s,
         Err(_) => {
-            let e: EnvelopeIn = serde_json::from_slice(statement)
+            let e: EnvelopeIn = serde_json::from_str(statement)
                 .map_err(|_| bad("neither a statement with _type, subject and predicateType nor a DSSE envelope"))?;
             if e.payload_type != DSSE_PAYLOAD_TYPE {
                 return Err(bad("the DSSE payload is not an in-toto statement"));
@@ -258,8 +261,8 @@ pub fn check_statement(statement: &[u8], report_sha256: &str) -> Result<(), Stri
             let decoded = base64::engine::general_purpose::STANDARD
                 .decode(e.payload.as_bytes())
                 .map_err(|_| bad("the DSSE payload is not base64"))?;
-            serde_json::from_slice(&decoded)
-                .map_err(|_| bad("the DSSE payload is not a statement with _type, subject and predicateType"))?
+            let decoded = String::from_utf8(decoded).map_err(|_| bad("the DSSE payload is not UTF-8"))?;
+            serde_json::from_str(&decoded).map_err(|_| bad("the DSSE payload is not a statement with _type, subject and predicateType"))?
         }
     };
     if s.type_ != STATEMENT_TYPE {
@@ -313,7 +316,7 @@ pub struct AllowedSigners {
 
 /// OpenSSH key type names, so a line's options can be told from its key
 /// type the way `ssh-keygen` does.
-fn is_key_type(token: &str) -> bool {
+pub(crate) fn is_key_type(token: &str) -> bool {
     let base = token.strip_suffix("-cert-v01@openssh.com").unwrap_or(token);
     matches!(
         base,
@@ -338,7 +341,7 @@ fn supported(algorithm: &Algorithm) -> bool {
 
 /// Split on whitespace, keeping double-quoted runs (which may hold spaces)
 /// inside their token. An unterminated quote is an error.
-fn tokens(line: &str) -> Result<Vec<&str>, &'static str> {
+pub(crate) fn tokens(line: &str) -> Result<Vec<&str>, &'static str> {
     let mut out = Vec::new();
     let mut start = None;
     let mut quoted = false;
@@ -364,7 +367,7 @@ fn tokens(line: &str) -> Result<Vec<&str>, &'static str> {
 }
 
 /// Split options on commas outside quotes.
-fn split_options(options: &str) -> Result<Vec<&str>, &'static str> {
+pub(crate) fn split_options(options: &str) -> Result<Vec<&str>, &'static str> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut quoted = false;
@@ -386,13 +389,18 @@ fn split_options(options: &str) -> Result<Vec<&str>, &'static str> {
 }
 
 /// Whether the entry's options allow [`NAMESPACE`]: true with no
-/// `namespaces` option, else whether the list names it exactly.
+/// `namespaces` option, else whether the list names it exactly. As in
+/// OpenSSH, option names compare without case and namespaces with case.
 fn namespace_allowed(options: &str) -> Result<bool, String> {
+    const NAMESPACES: &str = "namespaces=";
     let mut allowed = true;
     let mut seen = false;
     for opt in split_options(options)? {
         let lower = opt.to_ascii_lowercase();
-        if let Some(value) = lower.strip_prefix("namespaces=") {
+        if lower.starts_with(NAMESPACES) {
+            // The value as written: `lower` differs from `opt` only in the
+            // case of ASCII letters, so the prefix has the same length.
+            let value = &opt[NAMESPACES.len()..];
             if seen {
                 return Err("namespaces is given twice".into());
             }
@@ -617,6 +625,21 @@ mod tests {
         ] {
             assert!(check_statement(bad.as_bytes(), &digest).is_err(), "{bad}");
         }
+        // JSON is UTF-8 (RFC 8259): bytes that are not are refused even in a
+        // field AegisQ does not read, where serde_json would skip them
+        // unchecked and a stricter reader would refuse the statement (found
+        // by the attest_verify fuzz target:
+        // fuzz/corpus/attest_verify/regression-statement-not-utf8).
+        let mut not_utf8 = s.clone().into_bytes();
+        not_utf8.insert(s.find("UNREVIEWED").unwrap() + 2, 0xb6);
+        assert!(check_statement(&not_utf8, &digest).unwrap_err().contains("UTF-8"));
+        use base64::Engine;
+        let envelope = serde_json::json!({
+            "payloadType": DSSE_PAYLOAD_TYPE,
+            "payload": base64::engine::general_purpose::STANDARD.encode(&not_utf8),
+            "signatures": [],
+        });
+        assert!(check_statement(envelope.to_string().as_bytes(), &digest).unwrap_err().contains("UTF-8"));
         // Every truncation (short of the final newline) is an error, never a
         // panic.
         for i in 0..s.trim_end().len() {
@@ -675,6 +698,14 @@ mod tests {
             assert!(e.starts_with("allowed-signers line 1:"), "{bad}: {e}");
         }
         assert!(AllowedSigners::parse(b"\xff\xfe").is_err());
+        // Option names compare without case and namespaces with case, as in
+        // OpenSSH (found by the attest_allowed_signers fuzz target:
+        // fuzz/corpus/attest_allowed_signers/regression-namespace-case).
+        assert_eq!(ok(&format!("a@x NameSpaces=\"aegisq-report\" {alice}")).entries.len(), 1);
+        for other in ["AegisQ-Report", "git,aEgisq-report", "AEGISQ-REPORT"] {
+            let s = ok(&format!("a@x namespaces=\"{other}\" {alice}"));
+            assert_eq!((s.entries.len(), s.skipped_namespaces), (0, 1), "{other}");
+        }
         assert!(AllowedSigners::parse(b"-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap_err().contains("private key"));
     }
 }

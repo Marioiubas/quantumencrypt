@@ -1,0 +1,7 @@
+ÿ{"id":0,"ok":true,"outputs":{"name":"go-mlkem","about":"Go crypto/mlkem"}}
+{"id":1,"ok":true,"outputs":{"ek":"00ff","dk":"0102"}}
+{"id":2,"unsupported":true,"reason":"ML-KEM-512 is not offered"}
+{"id":3,"error":"the key is rejected"}
+{"id":4,"ok":true,"outputs":{"valid":false}}
+{"id":5,"ok":true,"outputs":{"ek":"00","dk":"01","extra":"02"}}
+{"id":6,"ok":true,"outputs":{"accepted":"yes"}}

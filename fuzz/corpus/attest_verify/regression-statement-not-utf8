@@ -1,0 +1,28 @@
+B{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "before.json",
+      "digest": {
+        "sha256": "2583a921273bb2ae5834e317691b97ea5360a59a43af78a482c4ebfd7facad4f"
+      }
+    }
+  ],
+  "predicateType": "https://github.com/marioiubas/quantumencrypt/attestation/report/v0",
+  "predicate": {
+    "tool": "aegisq",
+    "tool_version": "0.5.0-dev",
+    "report_format": "aegisq-json",
+    "report_schema_version": "1",
+    "report_tool_version": "0.5.0-dev",
+    "policy_sha256": null,
+    "reproducible": false,
+    "review": "U¶NREVIEWED"
+  }
+}
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgFF8t9VQR1zHNWRB2iPLdvO+82K
+xi4HiNr+aXhmfOGv4AAAANYWVnaXNxLXJlcG9ydAAAAAAAAAAGc2hhNTEyAAAAUwAAAAtz
+c2gtZWQyNTUxOQAAAED3iRokzfb0WjUe722GcFtHk6cLFQWoo+bdJxUmWzaIOpby4G9sJ/
+Wwhtfrqvcpr7SpAS9exfsOpOwCOYijogsC
+-----END SSH SIGNATURE-----

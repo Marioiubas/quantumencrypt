@@ -36,9 +36,9 @@ pub const MAX_RESPONSE_LINE: usize = 1 << 20;
 /// How long AegisQ waits for each response by default.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Cap on helper-supplied text (about line, skip reasons, errors), in characters.
-const MAX_TEXT: usize = 240;
+pub(crate) const MAX_TEXT: usize = 240;
 /// Cap on the helper's name, which must be `[A-Za-z0-9._-]`.
-const MAX_NAME: usize = 40;
+pub(crate) const MAX_NAME: usize = 40;
 /// How much of the helper's stderr is kept for diagnostics, in bytes.
 const STDERR_TAIL: usize = 2048;
 
@@ -184,14 +184,14 @@ struct Envelope {
     error: Option<String>,
 }
 
-enum Reply {
+pub(crate) enum Reply {
     Ok(BTreeMap<String, Value>),
     Unsupported(String),
     Error(String),
 }
 
 /// Parse one response line for request `id`.
-fn parse_reply(line: &str, id: u64) -> Result<Reply, String> {
+pub(crate) fn parse_reply(line: &str, id: u64) -> Result<Reply, String> {
     let e: Envelope = serde_json::from_str(line).map_err(|e| format!("malformed response: {e}"))?;
     if e.id != id {
         return Err(format!("malformed response: answered request {} while {id} was waiting", e.id));
@@ -534,7 +534,7 @@ impl Drop for Process {
 /// Read one `\n`-terminated line of at most `max` bytes (a trailing `\r` is
 /// dropped). `Ok(None)` at a clean end of input; an error for a longer line
 /// or input that ends in the middle of a line.
-fn read_line(r: &mut impl BufRead, max: usize) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_line(r: &mut impl BufRead, max: usize) -> Result<Option<Vec<u8>>, String> {
     let mut line = Vec::new();
     loop {
         let buf = match r.fill_buf() {

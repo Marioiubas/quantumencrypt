@@ -60,7 +60,7 @@ The namespace binds the purpose: a signature an allowed key made for a git commi
 2. Reads the allowed-signers file (1 MiB cap), refusing it before parsing if it holds a private-key header.
 3. Reads the report (256 MiB cap) and computes its SHA-256; with `--statement`, reads the statement (1 MiB cap).
 4. Reads the signature (`--sig`, default `<report>.sig` or `<statement>.sig`; 64 KiB cap; refused if it holds a private-key header).
-5. With `--statement`: checks the statement (or a DSSE envelope around one) is an in-toto Statement v1 with AegisQ's predicate type and names the report's SHA-256.
+5. With `--statement`: checks the statement (or a DSSE envelope around one) is UTF-8 JSON, an in-toto Statement v1 with AegisQ's predicate type, and names the report's SHA-256.
 6. Parses the SSHSIG armour with `ssh-key`, then requires: version 1 (the version is outside the signed data; `ssh-key` and OpenSSH accept lower versions, which would let a signature file be altered without failing); namespace `aegisq-report`; key type Ed25519 or ECDSA P-256; the signature's public key equal to a key in the allowed signers whose entry permits the namespace.
 7. Calls `PublicKey::verify("aegisq-report", message, &sig)` of that allowed key. `ssh-key` hashes the message with the signature's hash (SHA-256 or SHA-512), rebuilds the SSHSIG signed data (magic, namespace, reserved, hash algorithm, hash) and verifies the signature with `ed25519-dalek` or `p256`.
 
@@ -73,7 +73,7 @@ Exit codes: 0 verified; 1 any verification failure (altered report, altered or m
 The format is OpenSSH's (`ssh-keygen(1)`, ALLOWED SIGNERS): `principals [options] keytype base64-key [comment]`. AegisQ implements a strict subset:
 
 - Ed25519 and ECDSA P-256 keys are used. Lines with other OpenSSH key types (RSA, DSA, P-384, P-521, security keys, certificates) are skipped and counted on stderr; a signature by such a key fails (exit 1).
-- `namespaces="a,b"` with exact names is honoured: an entry whose list lacks `aegisq-report` does not authorise reports. Namespace patterns (`*`, `?`, `!`) are refused.
+- `namespaces="a,b"` with exact names is honoured: an entry whose list lacks `aegisq-report` does not authorise reports. As in OpenSSH, the option name is compared without case and the namespaces with case, so `AegisQ-Report` is another namespace. Namespace patterns (`*`, `?`, `!`) are refused.
 - `cert-authority`, `valid-after`, `valid-before` and unknown options are **errors** (exit 2): ignoring a restriction would widen trust. (An SSHSIG carries no signing time, so validity windows cannot be checked against it.)
 - Principals are displayed, not matched: any listed key that permits the namespace is accepted. There is no `-I identity` equivalent yet.
 - Errors name the line number, never the line, so a secret pasted by mistake is not echoed.
