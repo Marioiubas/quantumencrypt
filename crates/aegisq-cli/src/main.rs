@@ -1,5 +1,7 @@
 //! `aegisq`: command-line interface.
 
+#![forbid(unsafe_code)]
+
 use aegisq_discovery::{scan, ScanOptions};
 use aegisq_policy::mosca::{self, MoscaInputs};
 use aegisq_policy::{assess_all, Policy, Priority};

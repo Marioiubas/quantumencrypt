@@ -10,6 +10,8 @@
 //!
 //! Locations are `tls://host:port` or `ssh://host:port`, with no line.
 
+#![forbid(unsafe_code)]
+
 pub mod allow;
 pub mod ssh;
 pub mod tls;

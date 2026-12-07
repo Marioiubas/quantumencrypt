@@ -16,6 +16,7 @@ Development towards 0.4.0. The workspace version is `0.4.0-dev`.
 - `aegisq diff --reproducible`, accepted for symmetry: diff output was already deterministic.
 - Golden JSON, SARIF and CBOM files for `examples/simulated-bank` and `examples/syntax-cases`, and a pre-0.4 report fixture that `aegisq diff` must keep reading.
 - This changelog.
+- CI hardening: CycloneDX schemas vendored in `schemas/cyclonedx/` and pinned by SHA-256 (CBOM validation never downloads), a cargo-deny policy (`deny.toml`), an MSRV 1.90 check, Dependabot, and `scripts/verify.sh`, which runs the CI gates locally.
 
 ### Changed
 
@@ -23,6 +24,8 @@ Development towards 0.4.0. The workspace version is `0.4.0-dev`.
 - Output files are created with mode 0600 on Unix, and AegisQ refuses (exit 2) to write through a symbolic link at an output path. An existing regular file keeps its permissions. This applies to every file `scan`, `probe`, `diff` and `bench kat` write.
 - Findings that tie on priority, score and location are ordered by asset name and fingerprint, CBOM components by `bom-ref`, CBOM dependencies by `ref`, and diff entries that tie by asset and fingerprint, so output never depends on discovery order.
 - `aegisq diff` refuses a report whose `schema_version` is not `"1"`, instead of misreading fields that may have changed. Reports without `schema_version` (from before 0.4) are still read.
+- Every crate root is `#![forbid(unsafe_code)]`, and every crate is `publish = false`.
+- CI is split into lint, test, pure-rust, msrv, deny, cbom and acvp-full jobs; every cargo call passes `--locked`, and every third-party action is pinned by full commit SHA.
 
 ## 0.2 and 0.3 (developed together, never released separately)
 

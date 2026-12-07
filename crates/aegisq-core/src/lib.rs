@@ -7,6 +7,8 @@
 //!
 //! Nothing in this crate implements cryptography.
 
+#![forbid(unsafe_code)]
+
 pub mod algorithm;
 pub mod finding;
 

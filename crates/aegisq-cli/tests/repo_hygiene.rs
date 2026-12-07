@@ -1,0 +1,336 @@
+//! Repository hygiene checks that keep the supply-chain and safety rules from
+//! drifting: `#![forbid(unsafe_code)]` in every crate root, third-party
+//! GitHub Actions pinned by commit SHA, `--locked` on cargo calls in CI and
+//! scripts/verify.sh, vendored CycloneDX schemas listed in SHA256SUMS, and a
+//! single checkout script shared by the composite action and ci.yml.
+//!
+//! These read files only; they never touch the network.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("repository root")
+}
+
+fn read(rel: &str) -> String {
+    let path = repo_root().join(rel);
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// Workspace members, read from the `members = [...]` list of the root Cargo.toml.
+fn workspace_members() -> Vec<String> {
+    let manifest = read("Cargo.toml");
+    let start = manifest.find("members = [").expect("workspace members list");
+    let rest = &manifest[start..];
+    let end = rest.find(']').expect("end of members list");
+    let members: Vec<String> = rest[..end].split('"').enumerate().filter(|(i, _)| i % 2 == 1).map(|(_, s)| s.to_string()).collect();
+    assert!(!members.is_empty(), "no workspace members found");
+    members
+}
+
+/// src/lib.rs, src/main.rs and src/bin/*.rs of a package, whichever exist.
+fn crate_roots(member: &str) -> Vec<PathBuf> {
+    let src = repo_root().join(member).join("src");
+    let mut roots: Vec<PathBuf> = ["lib.rs", "main.rs"].iter().map(|f| src.join(f)).filter(|p| p.is_file()).collect();
+    if let Ok(entries) = fs::read_dir(src.join("bin")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                roots.push(path);
+            } else if path.join("main.rs").is_file() {
+                roots.push(path.join("main.rs"));
+            }
+        }
+    }
+    roots
+}
+
+fn forbids_unsafe(source: &str) -> bool {
+    source.lines().map(str::trim).any(|l| l == "#![forbid(unsafe_code)]")
+}
+
+#[test]
+fn forbid_unsafe_detector_sees_only_the_inner_attribute() {
+    assert!(forbids_unsafe("//! doc\n\n#![forbid(unsafe_code)]\n\npub mod a;\n"));
+    // A comment, a string or an outer attribute does not count.
+    assert!(!forbids_unsafe("// #![forbid(unsafe_code)] is missing\npub mod a;\n"));
+    assert!(!forbids_unsafe("const S: &str = \"#![forbid(unsafe_code)]\";\n"));
+    assert!(!forbids_unsafe("#[forbid(unsafe_code)]\nfn f() {}\n"));
+    assert!(!forbids_unsafe("#![deny(unsafe_code)]\n"));
+}
+
+#[test]
+fn every_crate_root_forbids_unsafe_code() {
+    let mut missing = Vec::new();
+    let mut checked = 0;
+    for member in workspace_members() {
+        let roots = crate_roots(&member);
+        assert!(!roots.is_empty(), "{member} has no crate root");
+        for root in roots {
+            checked += 1;
+            let source = fs::read_to_string(&root).expect("crate root");
+            if !forbids_unsafe(&source) {
+                missing.push(root.display().to_string());
+            }
+        }
+    }
+    assert!(checked >= 7, "expected at least 7 crate roots, found {checked}");
+    assert!(missing.is_empty(), "crate roots without #![forbid(unsafe_code)]: {missing:#?}");
+}
+
+/// The action reference of a `uses:` line, if the line is one.
+fn uses_ref(line: &str) -> Option<&str> {
+    let t = line.trim_start().trim_start_matches("- ").trim_start();
+    let value = t.strip_prefix("uses:")?.trim();
+    let value = value.split(" #").next().unwrap_or(value).trim();
+    Some(value.trim_matches(|c| c == '"' || c == '\''))
+}
+
+/// Local actions (`./...`) need no pin; anything else must name a full
+/// 40-hex (SHA-1) or 64-hex (SHA-256) commit.
+fn pinned(action: &str) -> bool {
+    if action.starts_with("./") {
+        return true;
+    }
+    match action.rsplit_once('@') {
+        Some((_, rev)) => (rev.len() == 40 || rev.len() == 64) && rev.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => false,
+    }
+}
+
+#[test]
+fn pin_detector_accepts_only_full_commit_shas() {
+    assert_eq!(uses_ref("      - uses: actions/setup-go@v5"), Some("actions/setup-go@v5"));
+    assert!(!pinned("actions/setup-go@v5"));
+    assert!(!pinned("dtolnay/rust-toolchain@stable"));
+    assert!(!pinned("actions/setup-go@40f1582b"));
+    assert!(!pinned("actions/setup-go"));
+    assert!(pinned("actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff"));
+    assert!(pinned(&format!("owner/repo/path@{}", "a".repeat(64))));
+    assert!(pinned("./.github/actions/checkout-sha256"));
+    assert_eq!(
+        uses_ref("        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0"),
+        Some("actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff")
+    );
+    assert_eq!(uses_ref("      # uses: something@v1"), None);
+}
+
+fn workflow_files() -> Vec<PathBuf> {
+    let root = repo_root();
+    let mut files = Vec::new();
+    for entry in fs::read_dir(root.join(".github/workflows")).expect("workflows dir").flatten() {
+        let p = entry.path();
+        if p.extension().is_some_and(|e| e == "yml" || e == "yaml") {
+            files.push(p);
+        }
+    }
+    for entry in fs::read_dir(root.join(".github/actions")).expect("actions dir").flatten() {
+        for name in ["action.yml", "action.yaml"] {
+            let p = entry.path().join(name);
+            if p.is_file() {
+                files.push(p);
+            }
+        }
+    }
+    files
+}
+
+#[test]
+fn every_third_party_action_is_pinned_by_commit_sha() {
+    let mut unpinned = Vec::new();
+    let mut seen = 0;
+    for file in workflow_files() {
+        let text = fs::read_to_string(&file).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            if line.trim_start().starts_with('#') {
+                continue;
+            }
+            if let Some(action) = uses_ref(line) {
+                seen += 1;
+                if !pinned(action) {
+                    unpinned.push(format!("{}:{}: {action}", file.display(), n + 1));
+                }
+            }
+        }
+    }
+    assert!(seen > 0, "no `uses:` lines found");
+    assert!(unpinned.is_empty(), "actions not pinned by a full commit SHA: {unpinned:#?}");
+}
+
+/// Logical command lines (with `\` continuations joined) that run cargo.
+fn cargo_calls(text: &str) -> Vec<String> {
+    let mut joined = Vec::new();
+    let mut current = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(body) = t.strip_suffix('\\') {
+            current.push_str(body);
+            current.push(' ');
+            continue;
+        }
+        current.push_str(t);
+        joined.push(std::mem::take(&mut current));
+    }
+    joined
+        .into_iter()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let i = l.find("cargo ")?;
+            // `cargo` as a word, not part of another word or a path.
+            let before = l[..i].chars().last();
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '/') {
+                return None;
+            }
+            Some(l[i..].to_string())
+        })
+        .collect()
+}
+
+/// cargo subcommands that resolve the dependency graph and so take `--locked`.
+fn needs_locked(call: &str) -> bool {
+    let mut words = call.split_whitespace().skip(1).skip_while(|w| w.starts_with('+'));
+    matches!(words.next(), Some("build" | "check" | "clippy" | "test" | "run" | "tree" | "deny" | "metadata" | "doc"))
+}
+
+#[test]
+fn locked_detector() {
+    let calls =
+        cargo_calls("  - run: cargo clippy --all-targets \\\n      --locked -- -D warnings\n  # cargo test\n  cargo fmt --all --check\n");
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(needs_locked(&calls[0]) && calls[0].contains("--locked"));
+    assert!(!needs_locked(&calls[1]));
+    assert!(needs_locked("cargo +1.90 check --workspace"));
+    assert!(!needs_locked("cargo-deny --version"));
+}
+
+#[test]
+fn every_cargo_call_in_ci_and_verify_is_locked() {
+    let mut unlocked = Vec::new();
+    for rel in [".github/workflows/ci.yml", "scripts/verify.sh"] {
+        let text = read(rel);
+        let calls = cargo_calls(&text);
+        assert!(!calls.is_empty(), "{rel}: no cargo calls found");
+        for call in calls {
+            if needs_locked(&call) && !call.split_whitespace().any(|w| w.trim_end_matches([')', ';', '"', '\'']) == "--locked") {
+                unlocked.push(format!("{rel}: {call}"));
+            }
+        }
+    }
+    assert!(unlocked.is_empty(), "cargo calls without --locked: {unlocked:#?}");
+}
+
+#[test]
+fn verify_sh_mirrors_the_ci_gates() {
+    let verify = read("scripts/verify.sh");
+    let ci = read(".github/workflows/ci.yml");
+    for needle in [
+        "cargo fmt --all --check",
+        "gofmt -l",
+        "go vet",
+        "--no-default-features",
+        "AEGISQ_REQUIRE_INTEROP",
+        "cargo tree -p aegisq-cli --no-default-features",
+        "+1.90",
+        "cargo deny",
+        "validate_cbom.py",
+        "test_validate_cbom.py",
+    ] {
+        assert!(verify.contains(needle), "scripts/verify.sh lacks `{needle}`");
+        assert!(ci.contains(needle), "ci.yml lacks `{needle}`");
+    }
+    for job in ["lint:", "test:", "pure-rust:", "msrv:", "deny:", "cbom:", "acvp-full:"] {
+        assert!(ci.lines().any(|l| l.trim_end() == format!("  {job}")), "ci.yml has no `{job}` job");
+    }
+}
+
+#[test]
+fn vendored_cyclonedx_schemas_are_listed_in_sha256sums() {
+    let dir = repo_root().join("schemas/cyclonedx");
+    let sums = read("schemas/cyclonedx/SHA256SUMS");
+    let mut listed: Vec<String> = sums
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let (hash, name) = l.split_once("  ").expect("`<sha256>  <file>` lines");
+            assert!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()), "bad hash in {l}");
+            name.to_string()
+        })
+        .collect();
+    listed.sort();
+    let mut present: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    present.sort();
+    assert_eq!(listed, ["bom-1.6.schema.json", "jsf-0.82.schema.json", "spdx.schema.json"]);
+    assert_eq!(present, listed, "every vendored schema must be listed in SHA256SUMS");
+}
+
+#[test]
+fn validate_cbom_never_fetches() {
+    let script = read("scripts/validate_cbom.py");
+    for banned in ["urllib", "urlopen", "requests", "http.client", "socket", "/master/"] {
+        assert!(!script.contains(banned), "scripts/validate_cbom.py mentions `{banned}`");
+    }
+}
+
+#[test]
+fn dependabot_covers_cargo_gomod_and_actions() {
+    let text = read(".github/dependabot.yml");
+    for eco in ["cargo", "gomod", "github-actions"] {
+        assert!(text.contains(&format!("package-ecosystem: \"{eco}\"")), "dependabot.yml lacks {eco}");
+    }
+}
+
+/// The bodies of the `run: |` blocks that follow each line containing
+/// `marker`, dedented.
+fn run_blocks(text: &str, marker: &str) -> Vec<Vec<String>> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut blocks = Vec::new();
+    for (i, _) in lines.iter().enumerate().filter(|(_, l)| l.contains(marker)) {
+        let Some(run_at) = lines[i + 1..].iter().position(|l| l.trim() == "run: |").map(|p| p + i + 1) else {
+            continue;
+        };
+        let run_indent = lines[run_at].len() - lines[run_at].trim_start().len();
+        let body: Vec<&str> = lines[run_at + 1..]
+            .iter()
+            .copied()
+            .take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() > run_indent)
+            .collect();
+        let indent = body.iter().filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
+        let mut out: Vec<String> = body.iter().map(|l| l.get(indent..).unwrap_or("").to_string()).collect();
+        while out.last().is_some_and(|l| l.is_empty()) {
+            out.pop();
+        }
+        blocks.push(out);
+    }
+    blocks
+}
+
+#[test]
+fn ci_checkout_matches_the_composite_action() {
+    const MARKER: &str = "- name: Check out (SHA-256 repository)";
+    let action = read(".github/actions/checkout-sha256/action.yml");
+    let ci = read(".github/workflows/ci.yml");
+    let canonical = run_blocks(&action, MARKER);
+    assert_eq!(canonical.len(), 1, "the composite action has one checkout step");
+    let canonical = &canonical[0];
+    assert!(canonical.iter().any(|l| l.contains("--object-format=sha256")), "{canonical:#?}");
+
+    let jobs = ci
+        .lines()
+        .skip_while(|l| l.trim_end() != "jobs:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .filter(|l| l.starts_with("  ") && !l.starts_with("   ") && l.trim_end().ends_with(':'))
+        .count();
+    assert!(jobs >= 7, "expected at least 7 jobs in ci.yml, found {jobs}");
+    let copies = run_blocks(&ci, MARKER);
+    assert_eq!(copies.len(), jobs, "every ci.yml job checks out with the SHA-256 checkout step");
+    for copy in &copies {
+        assert_eq!(copy, canonical, "ci.yml's checkout step must match the composite action");
+    }
+}

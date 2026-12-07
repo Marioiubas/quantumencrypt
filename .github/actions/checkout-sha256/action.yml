@@ -1,0 +1,36 @@
+name: Check out (SHA-256 repository)
+description: >
+  Check out the triggering commit of this repository, which uses Git's SHA-256
+  object format. actions/checkout initialises a SHA-1 repository and then
+  cannot fetch SHA-256 commits ("couldn't find remote ref <64 hex digits>"),
+  so this initialises a SHA-256 repository and fetches the commit explicitly.
+  The token is passed per command and never written to .git/config.
+
+  This file is the canonical copy of the script. A local action can only run
+  once the repository is on disk, so the checkout step of every job in
+  .github/workflows/ci.yml repeats it verbatim, and
+  crates/aegisq-cli/tests/repo_hygiene.rs fails if the copies differ. Calling
+  this action by reference (owner/repo/.github/actions/checkout-sha256@<commit>)
+  needs GitHub to resolve a 64-hex SHA-256 commit for an action, which has not
+  been tried yet.
+
+inputs:
+  token:
+    description: Token used to fetch the commit.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check out (SHA-256 repository)
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+      run: |
+        git init -q --object-format=sha256 .
+        git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+        auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+        git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+        git checkout -q --detach FETCH_HEAD
+        git log -1 --format='Checked out %H (%s)'

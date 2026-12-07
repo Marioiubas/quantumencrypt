@@ -5,6 +5,8 @@
 //! * [`config`] loads `aegisq.toml`: default and per-scope Mosca parameters.
 //! * [`risk`] turns findings into prioritised, explained migration actions.
 
+#![forbid(unsafe_code)]
+
 pub mod config;
 pub mod mosca;
 pub mod risk;

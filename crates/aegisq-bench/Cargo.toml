@@ -6,6 +6,7 @@ edition.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 license.workspace = true
+publish = false
 # The vendored ACVP vectors carry NIST's notice (vectors/NOTICE.md).
 include = ["src/**", "vectors/**", "tests/**", "Cargo.toml"]
 

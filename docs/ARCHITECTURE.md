@@ -74,6 +74,10 @@ Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised 
 
 **Merged components in the CBOM.** All occurrences of one algorithm become one `algorithm` component with `evidence.occurrences`. The component's `aegisq:priority` is that of its worst occurrence.
 
+## Build and supply chain
+
+Every crate root is `#![forbid(unsafe_code)]`; C code enters only through the optional `ast`, `probe` and `bench` features, and a CI job checks that the CLI without default features has no C dependencies. `deny.toml` sets the licence, advisory, source and ban policy (RustCrypto `ml-kem`, `ml-dsa` and `slh-dsa` are allowed only under `aegisq-bench`). CI is split into lint, test, pure-rust, msrv (Rust 1.90), deny, cbom and acvp-full jobs; `scripts/verify.sh` runs the same gates locally. CBOMs are validated offline against the CycloneDX schemas vendored in `schemas/cyclonedx/`, each pinned by SHA-256.
+
 ## Extending
 
 - **A new source rule** is one line in `RULES` (`crates/aegisq-discovery/src/source.rs`). Rules are ordered most-specific first. On each line, the first rule to report an algorithm family wins.

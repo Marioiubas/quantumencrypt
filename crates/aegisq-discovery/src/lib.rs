@@ -16,6 +16,8 @@
 //! Findings covered by an `aegisq:ignore` comment are marked as suppressed
 //! (see [`suppress`]), not removed.
 
+#![forbid(unsafe_code)]
+
 pub mod ast;
 pub mod deps;
 pub mod material;

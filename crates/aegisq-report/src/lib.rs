@@ -13,6 +13,8 @@
 //! CBOM serial number vary between runs, and `aegisq scan --reproducible`
 //! (or SOURCE_DATE_EPOCH) fixes both.
 
+#![forbid(unsafe_code)]
+
 pub mod cbom;
 pub mod diff;
 pub mod markdown;

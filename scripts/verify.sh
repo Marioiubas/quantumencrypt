@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Run the CI gates locally, in the same order and with the same flags as
+# .github/workflows/ci.yml. Every build agent runs this before handing back,
+# and the lead runs it again before integrating.
+#
+#   scripts/verify.sh          lint, test, pure-rust, msrv, deny, cbom
+#   scripts/verify.sh --full   also the acvp-full job (downloads the pinned
+#                              NIST ACVP vector sets) and, once they exist,
+#                              the OpenSSL 3.5 jobs
+#
+# Needs: a Rust stable toolchain with rustfmt and clippy, the 1.90 toolchain
+# (rustup toolchain install 1.90), Go 1.24 or later, cargo-deny 0.22.3
+# (cargo install --locked cargo-deny@0.22.3) and python3 with venv.
+# The CBOM validator's pinned Python dependencies (scripts/requirements.txt)
+# are installed into target/verify-venv on first use; set AEGISQ_PYTHON to a
+# python that already has them to skip that.
+#
+# Exit status: 0 when every gate passes, non-zero at the first failure.
+
+set -euo pipefail
+
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+
+full=0
+for arg in "$@"; do
+    case "$arg" in
+        --full) full=1 ;;
+        -h | --help) usage; exit 0 ;;
+        *) echo "error: unknown argument: $arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+cd "$(dirname "$0")/.."
+
+step() { printf '\n==> %s\n' "$*"; }
+fail() { echo "error: $*" >&2; exit 1; }
+
+# Missing tools are errors, never skips: a gate that did not run did not pass.
+command -v go >/dev/null || fail "go not found (gofmt, go vet and the interop tests need Go 1.24+)"
+command -v python3 >/dev/null || fail "python3 not found (the CBOM validator needs it)"
+cargo +1.90 --version >/dev/null 2>&1 || fail "Rust 1.90 not installed (rustup toolchain install 1.90)"
+cargo deny --version >/dev/null 2>&1 || fail "cargo-deny not installed (cargo install --locked cargo-deny@0.22.3)"
+
+step "lint: rustfmt"
+cargo fmt --all --check
+
+step "lint: Go helper format and vet"
+(
+    cd tools/interop/go-tls
+    unformatted=$(gofmt -l .)
+    [ -z "$unformatted" ] || fail "gofmt would change: $unformatted"
+    go vet .
+)
+
+step "lint: clippy (default features)"
+cargo clippy --locked --all-targets -- -D warnings
+
+step "test: workspace tests (Go interop required)"
+AEGISQ_REQUIRE_INTEROP=1 cargo test --locked --workspace
+
+step "pure-rust: clippy and tests without default features"
+cargo clippy --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --all-targets --no-default-features -- -D warnings
+cargo test --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --no-default-features
+
+step "pure-rust: no C dependencies in the CLI without default features"
+tree=$(cargo tree -p aegisq-cli --no-default-features -e normal --locked)
+if grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v' <<<"$tree"; then
+    fail "the pure-Rust CLI depends on C code (above)"
+fi
+
+step "msrv: cargo +1.90 check, with and without default features"
+cargo +1.90 check --locked --workspace --all-targets
+cargo +1.90 check --locked --workspace --all-targets --no-default-features
+
+step "deny: advisories, licences, bans, sources"
+cargo deny --all-features --locked check
+
+step "cbom: validator tests and the simulated bank's CBOM"
+py="${AEGISQ_PYTHON:-}"
+if [ -z "$py" ]; then
+    venv=target/verify-venv
+    if [ ! -x "$venv/bin/python" ] || ! cmp -s scripts/requirements.txt "$venv/requirements.txt"; then
+        rm -rf "$venv"
+        python3 -m venv "$venv"
+        "$venv/bin/pip" install -q -r scripts/requirements.txt
+        cp scripts/requirements.txt "$venv/requirements.txt"
+    fi
+    py="$venv/bin/python"
+fi
+"$py" scripts/tests/test_validate_cbom.py
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+cargo run --locked --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom "$out/bank.cbom.json" --sarif "$out/bank.sarif" >/dev/null
+"$py" scripts/validate_cbom.py "$out/bank.cbom.json"
+
+if [ "$full" = 1 ]; then
+    step "acvp-full: known-answer tests on the full ACVP vector sets"
+    python3 scripts/acvp_vectors.py fetch --out "$out/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
+    cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$out/acvp"
+
+    # The OpenSSL 3.5 interop and KAT jobs (workstreams 04-06 and 04-09) add
+    # their steps here, mirroring their CI jobs.
+fi
+
+step "all gates passed"

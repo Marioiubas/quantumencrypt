@@ -251,6 +251,9 @@ crates/
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
 examples/probe/            allow-list template for `aegisq probe`
 scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and verify them; trim them for embedding
+scripts/validate_cbom.py   validate a CBOM against the vendored CycloneDX schemas (offline)
+scripts/verify.sh          run every CI gate locally
+schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 tools/interop/go-tls/      Go crypto/tls test peer for the hybrid TLS interoperability tests
 docs/                      architecture, threat model, security assumptions, roadmap, research notes
 ```
@@ -258,18 +261,20 @@ docs/                      architecture, threat model, security assumptions, roa
 ## Development
 
 ```bash
-cargo test --workspace
+scripts/verify.sh
 ```
 
-The Go interoperability test runs when `go` (1.24 or later) is installed and is skipped otherwise.
+runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`) and CBOM validation. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets. It needs Rust stable and 1.90, Go 1.24 or later, `cargo-deny` and python3.
 
-```bash
-cargo clippy --all-targets -- -D warnings
-```
+For a quicker loop, `cargo test --workspace` runs the tests; the Go interoperability test is skipped when `go` is not installed.
 
 ```bash
 python3 scripts/validate_cbom.py bank.cbom.json
 ```
+
+validates a CBOM against the CycloneDX schemas in `schemas/cyclonedx/` (it needs `pip install -r scripts/requirements.txt`). It never downloads a schema, and refuses to run if a schema's SHA-256 differs from `schemas/cyclonedx/SHA256SUMS`.
+
+Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actions are pinned by commit SHA.
 
 ## Documentation
 

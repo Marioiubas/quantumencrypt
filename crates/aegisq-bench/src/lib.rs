@@ -10,6 +10,8 @@
 //! outputs for these inputs. It is not FIPS 140-3 validation, and says
 //! nothing about side channels or how the provider is used.
 
+#![forbid(unsafe_code)]
+
 pub mod acvp;
 pub mod hex;
 pub mod kat;

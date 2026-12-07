@@ -1,0 +1,32 @@
+# Dependency update pull requests. Every update still has to pass CI,
+# including `cargo deny` (advisories, licences, bans, sources) and the
+# SHA-pinning check on GitHub Actions (crates/aegisq-cli/tests/repo_hygiene.rs).
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  # The Go side of the hybrid TLS interoperability tests.
+  - package-ecosystem: "gomod"
+    directory: "/tools/interop/go-tls"
+    schedule:
+      interval: "weekly"
+
+  # Actions are pinned by commit SHA; Dependabot updates the SHA and the
+  # version comment together.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  # Pinned versions of the CBOM validator's Python dependencies.
+  - package-ecosystem: "pip"
+    directory: "/scripts"
+    schedule:
+      interval: "weekly"
