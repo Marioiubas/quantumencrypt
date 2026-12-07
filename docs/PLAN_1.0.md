@@ -485,6 +485,12 @@ Exit criteria:
 - REVIEW_STATUS.md lists experimental-signing (UNREVIEWED) and the example packs (dates unverified).
 - Version 0.5.0 and CHANGELOG; ready-to-tag note for the owner; then 0.6.0-dev.
 
+Amended at the v0.5 close (lead):
+- Threat rows: v0.5 added T26 (policy rule files), T27 (CBOM input) and T28 (experimental signing); T25 was already taken in v0.4. T12 now points to T27 and T28. The next free row is T30 (T29 is the external-provider protocol).
+- The scheduled fuzz run cannot happen until the owner makes `main` the default branch and merges into it. Until then the evidence is the push-triggered run of `fuzz.yml` (run 47933900724): all 14 targets ran their smoke time without a crash and the `fuzz-run-hours` artefact was uploaded. The scheduled-run criterion carries over to the first release after the default branch changes.
+- Added at the close: SSH KEXINIT names outside printable US-ASCII are refused (found by the 05-06 review), and three more fuzz targets (`attest_allowed_signers`, `attest_verify`, `external_reply`). The two signing targets found two flaws in the unreviewed experimental-signing code (namespace case, non-UTF-8 statements); both were fixed by narrowing what is accepted.
+- 05-04 was integrated by the lead: its build agent ran out of time before committing; the work was rebased onto the integrated head and passed verify.sh.
+
 ## v0.6
 
 Source depth: syntax-aware rules for TS/JS, C# and Rust, one-level in-file wrapper following, and recall and precision measured on a labelled corpus from pinned real-world repositories, gated on no regression.

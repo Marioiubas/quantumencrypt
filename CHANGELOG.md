@@ -6,7 +6,9 @@ No version has been tagged yet. The entries below name the commits each version 
 
 ## [Unreleased]
 
-Development towards 0.5.0. The workspace version is `0.5.0-dev`.
+## [0.5.0] - 2026-12-07
+
+Schemas and a CLI contract, policy as code, CBOM input, example timeline packs (unverified), experimental report signing (UNREVIEWED, off by default) and fuzzing. Human review of the gated paths listed in [docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md) is still outstanding.
 
 ### Added
 
