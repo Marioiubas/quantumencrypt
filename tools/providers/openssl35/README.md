@@ -97,3 +97,7 @@ missing algorithm can never pass a test that expects rejection.
 A pass means OpenSSL produced the expected outputs for these inputs. It is not
 FIPS 140-3 or CAVP validation and says nothing about side channels or the
 quality of OpenSSL's randomness.
+
+## Environment
+
+The harness inherits its caller's environment, so `OPENSSL_CONF` and `OPENSSL_MODULES` decide which OpenSSL providers it loads. That is deliberate: pointing `OPENSSL_CONF` at a configuration that activates the FIPS provider runs the known-answer tests against it. The `about` line reports the libcrypto version, not the provider set, so record the configuration alongside any result. CI and `scripts/verify.sh --full` set `OPENSSL_CONF` to the pinned build's own `ssl/openssl.cnf`.

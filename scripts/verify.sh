@@ -124,7 +124,7 @@ if [ "$full" = 1 ]; then
     tools/providers/openssl35/build.sh --sanitize --out "$out/openssl35-kat-asan" "$prefix" >/dev/null
     AEGISQ_REQUIRE_OPENSSL35=1 AEGISQ_OPENSSL35="$prefix/bin/openssl" \
         cargo test --locked -p aegisq-bench --test openssl35_kat -- --nocapture
-    cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$out/acvp" \
+    OPENSSL_CONF="$prefix/ssl/openssl.cnf" cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$out/acvp" \
         --provider aws-lc-rs --provider-cmd "$harness" --provider-timeout 120 \
         --format json --output "$out/openssl35-kat.json"
     python3 -I tools/providers/openssl35/check_report.py "$out/openssl35-kat.json" --min-pass 1500

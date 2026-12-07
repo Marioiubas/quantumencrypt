@@ -312,9 +312,12 @@ jobs:
       # pre-hash ones.
       - name: Fetch the pinned ACVP vector sets
         run: python3 scripts/acvp_vectors.py fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
+      # OPENSSL_CONF is pinned to the build's own configuration so the
+      # runner's environment cannot change which OpenSSL providers load.
       - name: Full ACVP sets through the OpenSSL 3.5 KAT harness
         run: |
-          cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$RUNNER_TEMP/acvp" \
+          prefix=$(dirname "$(dirname "$AEGISQ_OPENSSL35")")
+          OPENSSL_CONF="$prefix/ssl/openssl.cnf" cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$RUNNER_TEMP/acvp" \
             --provider aws-lc-rs --provider-cmd tools/providers/openssl35/openssl35-kat --provider-timeout 120 \
             --format json --output "$RUNNER_TEMP/openssl35-kat.json"
           python3 -I tools/providers/openssl35/check_report.py "$RUNNER_TEMP/openssl35-kat.json" --min-pass 1500

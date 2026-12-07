@@ -33,6 +33,7 @@ AegisQ 1.0 is a stable, read-only post-quantum migration assessment toolkit for 
 
 ## Development workflow
 
+- Threat-model row numbers named in workstream descriptions below are indicative. v0.4 used T20 to T25 and T29; each new row takes the next free number when it is integrated (T26 next), and the description of what it covers is what binds.
 - Roles. The lead integrates, verifies, commits and pushes to claude/serene-gauss-gga9t0. At most 2 build agents run at once, each in its own git worktree (`git worktree add ../aq-<id> claude/serene-gauss-gga9t0`). No pull requests.
 - Wave scaffold. At the start of each milestone wave, the lead alone lands a scaffold commit with all new dependencies and workspace members, the clap enum variants, module stubs and dispatch hooks, so Cargo.lock is final before worktrees are created. Build agents may not add dependencies; if one is missing they stop and report it.
 - Pairing. Within a milestone, run workstreams in the listed order and pair only those whose `owns` sets are disjoint. Pairs per milestone:
@@ -257,7 +258,7 @@ Shared edits: crates/aegisq-cli/src/cmd/bench.rs: wire --provider-cmd (the stub 
 Depends on: 04-04-refactor
 
 Acceptance:
-- `aegisq bench kat --provider-cmd tools/providers/go-mlkem/go-mlkem` passes the embedded ML-KEM keyGen and decap cases and reports encap as skipped with a reason.
+- `aegisq bench kat --provider-cmd tools/providers/go-mlkem/go-mlkem` passes what Go 1.24 `crypto/mlkem` can express: ML-KEM key generation (encapsulation key only) and the encapsulation-key check, and reports everything else as skipped with a reason. (Amended at v0.4 close: decapsulation vectors carry only the expanded decapsulation key, which `crypto/mlkem` cannot import.)
 - A negative control run through the external protocol fails every altered case.
 - A helper that crashes, hangs or returns oversized or malformed lines produces failures and exit 1, never a pass (tests use a scripted fake helper).
 - gofmt and go vet are clean; the pure-Rust guard is unaffected (aegisq-bench is still excluded).
