@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aegisq-bench"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "aegisq-core",
  "aegisq-probe",
@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-cli"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "aegisq-bench",
  "aegisq-core",
@@ -40,14 +40,14 @@ dependencies = [
 
 [[package]]
 name = "aegisq-core"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "aegisq-discovery"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "aegisq-core",
  "base64",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-policy"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "aegisq-core",
  "globset",
@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-probe"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "aegisq-core",
  "aegisq-discovery",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-report"
-version = "0.4.0-dev"
+version = "0.4.0"
 dependencies = [
  "aegisq-core",
  "aegisq-policy",

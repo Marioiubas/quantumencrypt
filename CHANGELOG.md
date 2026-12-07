@@ -4,9 +4,9 @@ All notable changes to AegisQ are recorded here. The format follows [Keep a Chan
 
 No version has been tagged yet. The entries below name the commits each version corresponds to.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-07
 
-Development towards 0.4.0. The workspace version is `0.4.0-dev`.
+Bench and the release foundations: SLH-DSA, OpenSSL 3.5 and out-of-process known-answer-test providers, OpenSSL 3.5 in the hybrid TLS interop matrix, size and handshake-byte measurements, the output contract (`schema_version`, reproducible output), supply-chain CI and review gates. Not tagged by the agents; see the commit that sets version 0.4.0.
 
 ### Added
 
@@ -26,7 +26,7 @@ Development towards 0.4.0. The workspace version is `0.4.0-dev`.
 
 ### Changed
 
-- The workspace version is `0.4.0-dev`. Every earlier commit reported `0.1.0`.
+- The workspace version is 0.4.0. Every commit before the 0.4 work reported `0.1.0`.
 - Output files are created with mode 0600 on Unix, and AegisQ refuses (exit 2) to write through a symbolic link at an output path. An existing regular file keeps its permissions. This applies to every file `scan`, `probe`, `diff` and `bench kat` write.
 - Findings that tie on priority, score and location are ordered by asset name and fingerprint, CBOM components by `bom-ref`, CBOM dependencies by `ref`, and diff entries that tie by asset and fingerprint, so output never depends on discovery order.
 - `aegisq diff` refuses a report whose `schema_version` is not `"1"`, instead of misreading fields that may have changed. Reports without `schema_version` (from before 0.4) are still read.

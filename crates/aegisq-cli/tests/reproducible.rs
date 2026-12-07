@@ -110,7 +110,6 @@ fn reports_carry_schema_version_and_tool_version() {
     let r: Value = serde_json::from_str(&scan("syntax-cases", "json", &["--reproducible"], None)).unwrap();
     assert_eq!(r["schema_version"], "1");
     assert_eq!(r["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(env!("CARGO_PKG_VERSION"), "0.4.0-dev");
 }
 
 #[test]
