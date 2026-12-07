@@ -495,6 +495,13 @@ Amended at the v0.5 close (lead):
 
 Source depth: syntax-aware rules for TS/JS, C# and Rust, one-level in-file wrapper following, and recall and precision measured on a labelled corpus from pinned real-world repositories, gated on no regression.
 
+Carried over from v0.5 (lead), binding on every v0.6+ workstream:
+- `crates/aegisq-cli/tests/cli_contract.rs` diffs every `tests/compat/<ver>/` report against current output. A workstream that legitimately changes detection on `examples/simulated-bank` lists the expected changes in that test in the same commit; the compat fixtures are never regenerated.
+- A new flag or subcommand is added to the pinned lists in `cli_contract.rs` in the same commit.
+- A new parser of untrusted input (including each new tree-sitter grammar path and artefact format) gets a `fuzz_*` entry point, a `fuzz/fuzz_targets/` file, a `[[bin]]`, a seeded corpus and a row in `fuzz_corpus.rs` `targets()` before it is integrated (see fuzz/README.md).
+- Native JSON output changes regenerate `schemas/*.schema.json` with `AEGISQ_UPDATE_SCHEMAS=1` and must stay additive (a minor change) within schema_version 1.
+- On a workspace version bump, refresh `fuzz/Cargo.lock` (`cargo metadata --manifest-path fuzz/Cargo.toml --format-version 1`).
+
 ### 06-00-ast-scaffold: Split ast.rs per grammar and add grammar dependencies (lead)
 
 The lead does this alone. Split crates/aegisq-discovery/src/ast.rs into ast/{mod.rs, python.rs, java.rs, go.rs} behind a per-grammar trait: language(), call-node kinds, a constant-assignment matcher and a rule table.
