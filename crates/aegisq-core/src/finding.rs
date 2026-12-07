@@ -1,6 +1,7 @@
 //! The discovery data model: what was found, where, and with what confidence.
 
 use crate::algorithm::Algorithm;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// What the cryptography is *used for*. This, not the algorithm alone,
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 ///   *harvest now, decrypt later*: traffic recorded today is broken later;
 /// * authentication uses (signatures) are exposed only while a vulnerable key
 ///   is still trusted after a CRQC exists.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Usage {
     /// Key agreement / key transport (TLS, SSH, VPN handshakes, key wrapping).
@@ -48,7 +49,7 @@ impl Usage {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Confidence {
     High,
@@ -56,7 +57,7 @@ pub enum Confidence {
     Low,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, JsonSchema)]
 pub struct Location {
     /// Path relative to the scan root, with `/` separators.
     pub path: String,
@@ -73,7 +74,7 @@ impl std::fmt::Display for Location {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CertificateInfo {
     pub subject: String,
     pub issuer: String,
@@ -92,7 +93,7 @@ pub struct CertificateInfo {
     pub format: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProtocolInfo {
     /// `tls` or `ssh`.
     pub protocol: String,
@@ -109,7 +110,7 @@ pub struct ProtocolInfo {
     pub weak_versions: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LibraryInfo {
     pub ecosystem: String,
     pub name: String,
@@ -121,14 +122,14 @@ pub struct LibraryInfo {
     pub experimental: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum KeyMaterialKind {
     PrivateKey,
     PublicKey,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum AssetKind {
     /// An algorithm used in code or configuration.
@@ -157,7 +158,7 @@ impl AssetKind {
 }
 
 /// A single discovered cryptographic asset occurrence.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Finding {
     pub asset: AssetKind,
     /// Primary algorithm, when one applies.

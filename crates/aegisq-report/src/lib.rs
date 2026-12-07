@@ -19,10 +19,12 @@ pub mod cbom;
 pub mod diff;
 pub mod markdown;
 pub mod sarif;
+pub mod schema;
 pub mod text;
 
 use aegisq_core::QuantumStatus;
 use aegisq_policy::{AssessedFinding, Policy, Priority};
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -32,7 +34,7 @@ use std::collections::BTreeMap;
 pub const SCHEMA_VERSION: &str = "1";
 
 /// Mosca assumptions as they applied to the scan, for transparency.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Assumptions {
     pub data_lifetime_years: f64,
     pub migration_years: f64,
@@ -43,7 +45,7 @@ pub struct Assumptions {
     pub scopes: Vec<ScopeSummary>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct ScopeSummary {
     pub name: String,
     pub paths: Vec<String>,
@@ -79,7 +81,7 @@ impl Assumptions {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 pub struct Summary {
     pub total: usize,
     pub by_priority: BTreeMap<String, usize>,
@@ -119,21 +121,28 @@ impl Summary {
 }
 
 /// Everything a report writer needs.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Report {
+    #[schemars(extend("const" = "aegisq"))]
     pub tool: &'static str,
     /// [`SCHEMA_VERSION`].
+    #[schemars(description = "Major version of the format: \"1\". Adding a field keeps it; renaming or removing one raises it.")]
+    #[schemars(extend("const" = "1"))]
     pub schema_version: &'static str,
+    /// Version of AegisQ that wrote the report.
     pub version: &'static str,
     /// RFC 3339.
     pub generated: String,
     /// Name of the scanned project (root directory name).
     pub subject: String,
-    /// Policy file the assumptions came from; `None` means built-in defaults.
+    /// Policy file the assumptions came from; null means built-in defaults.
     pub policy_source: Option<String>,
     pub assumptions: Assumptions,
     pub summary: Summary,
     pub findings: Vec<AssessedFinding>,
+    /// Counters from discovery or probing (files scanned, endpoints probed...),
+    /// as an object.
+    #[schemars(extend("type" = "object"))]
     pub stats: serde_json::Value,
     pub warnings: Vec<String>,
     /// The findings come from live network probes (`aegisq probe`), not files.

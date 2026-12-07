@@ -4,10 +4,11 @@
 //! This module never performs cryptography. It only classifies names that
 //! appear in code, configuration, certificates and manifests.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// CycloneDX 1.6 `algorithmProperties.primitive` values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Primitive {
     Drbg,
@@ -50,7 +51,7 @@ impl Primitive {
 }
 
 /// Algorithm family. Parameters (key size, curve, mode) live on [`Algorithm`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Family {
     Rsa,
@@ -84,7 +85,7 @@ pub enum Family {
 /// What a CRQC (or today's classical cryptanalysis) does to an algorithm.
 ///
 /// Ordered from most to least urgent so that sorting puts the worst first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum QuantumStatus {
     /// Broken or deprecated under *classical* attack today (MD5, SHA-1, DES,
@@ -124,7 +125,7 @@ impl QuantumStatus {
 }
 
 /// A classified algorithm instance.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct Algorithm {
     /// Display name, e.g. `RSA-2048`, `ECDSA-P256`, `ML-KEM-768`.
     pub name: String,

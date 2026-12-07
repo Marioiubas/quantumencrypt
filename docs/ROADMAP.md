@@ -47,6 +47,10 @@ Deferred to after 1.0, with reasons: **BoringSSL** (unversioned, no SecP256r1MLK
 - [x] **Review gates**: G0, G-SEC and G-CRYPTO with an owner-only human review ledger, a classification snapshot that fails on drift, and an advisory ledger check in CI. See [REVIEW_STATUS.md](REVIEW_STATUS.md)
 - [x] **Output contract**: `schema_version` in the JSON, diff and bench reports; `--reproducible` and `SOURCE_DATE_EPOCH` for byte-identical JSON, SARIF and CBOM; golden files for the examples; output files created 0600 and never written through a symlink; [CHANGELOG.md](../CHANGELOG.md)
 
+## v0.5 Evidence and governance
+
+- [x] **Published schemas and CLI contract tests**: JSON Schemas of the report, diff and bench formats generated from the types into `schemas/` with a drift test, validated in CI; a test that pins every subcommand's flags and the exit codes; the v0.4.0 report and CBOM in `tests/compat/v0.4.0/`, diffed against the current output by test
+
 ## Later: components that *implement* cryptography
 
 These depend on mature, validated providers, and each needs independent cryptographic review before release (see [SECURITY.md](../SECURITY.md)):

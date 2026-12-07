@@ -8,6 +8,16 @@ No version has been tagged yet. The entries below name the commits each version 
 
 Development towards 0.5.0. The workspace version is `0.5.0-dev`.
 
+### Added
+
+- JSON Schemas (draft 2020-12) of the native formats, generated from the Rust types with schemars: `schemas/aegisq-report.v1.schema.json` (`scan` and `probe` JSON), `schemas/aegisq-diff.v1.schema.json` and `schemas/aegisq-bench.v1.schema.json` (`bench kat` and `bench sizes` JSON). Drift tests regenerate them and fail when a field is renamed, removed or retyped without the schema changing (`AEGISQ_UPDATE_SCHEMAS=1` regenerates them). They pin `tool`, `schema_version` "1" and the bench `format`, and allow unknown properties, so adding a field stays compatible. `scripts/validate_report.py` validates AegisQ JSON against them offline; CI and `scripts/verify.sh` validate the simulated bank's report, a diff, both bench reports and the v0.4.0 report.
+- `crates/aegisq-cli/tests/cli_contract.rs`: pins every subcommand's flags, defaults and possible values as `--help` prints them, and exit codes 0, 1 and 2 for representative cases, including a known-answer-test negative control (an altered expected value exits 1).
+- `tests/compat/v0.4.0/`: the simulated bank's JSON report and CBOM as AegisQ 0.4.0 wrote them. A test diffs the report against the current output (exit 0, no change) and checks the current CBOM keeps its components and `aegisq:*` property names.
+
+### Changed
+
+- The `bench kat` and `bench sizes` JSON is written from typed documents (`KatDocument`, `SizesDocument`) instead of ad hoc JSON values, so the schema can be derived from them. The output bytes are unchanged.
+
 ## [0.4.0] - 2026-12-07
 
 Bench and the release foundations: SLH-DSA, OpenSSL 3.5 and out-of-process known-answer-test providers, OpenSSL 3.5 in the hybrid TLS interop matrix, size and handshake-byte measurements, the output contract (`schema_version`, reproducible output), supply-chain CI and review gates. Not tagged by the agents; see the commit that sets version 0.4.0.

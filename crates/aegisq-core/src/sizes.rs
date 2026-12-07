@@ -14,10 +14,11 @@
 //! Providers that store only a seed (32 bytes for ML-DSA, 64 for ML-KEM)
 //! keep fewer bytes at rest.
 
+use schemars::JsonSchema;
 use serde::Serialize;
 
 /// The post-quantum scheme a parameter set belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
 pub enum Scheme {
     /// Module-lattice key encapsulation (FIPS 203).
     #[serde(rename = "ML-KEM")]

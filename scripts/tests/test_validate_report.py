@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Tests for scripts/validate_report.py.
+
+Run: python3 scripts/tests/test_validate_report.py   (needs jsonschema and referencing)
+
+The validator must accept AegisQ's own output (the committed v0.4.0 compat
+report is the fixture), reject a report whose fields were renamed or whose
+schema_version is not "1", read only the schemas in schemas/, work with the
+network disabled, and fail cleanly (exit 2) on input it cannot read.
+"""
+
+import contextlib
+import copy
+import importlib.util
+import io
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+SCRIPT = os.path.join(REPO, "scripts", "validate_report.py")
+SCHEMAS = os.path.join(REPO, "schemas")
+COMPAT_REPORT = os.path.join(REPO, "tests", "compat", "v0.4.0", "simulated-bank.json")
+COMPAT_CBOM = os.path.join(REPO, "tests", "compat", "v0.4.0", "simulated-bank.cdx.json")
+
+# Import the script as a module without leaving __pycache__ in scripts/.
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("validate_report", SCRIPT)
+validate_report = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(validate_report)
+
+
+def compat_report():
+    with open(COMPAT_REPORT, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def minimal_diff(**extra):
+    side = {
+        "subject": "bank",
+        "generated": "2026-01-01T00:00:00Z",
+        "summary": {
+            "total": 0,
+            "by_priority": {},
+            "by_status": {},
+            "by_asset": {},
+            "action_required": 0,
+            "pq_safe": 0,
+            "suppressed": 0,
+        },
+    }
+    doc = {
+        "tool": "aegisq",
+        "schema_version": "1",
+        "version": "0.5.0",
+        "before": side,
+        "after": copy.deepcopy(side),
+        "counts": {"new": 1},
+        "entries": [
+            {
+                "change": "new",
+                "fingerprint": "0123456789abcdef",
+                "asset": "MD5",
+                "location": "a.py:1",
+                "status": "classically-broken",
+                "priority_before": None,
+                "priority_after": "high",
+            }
+        ],
+        "warnings": [],
+    }
+    doc.update(extra)
+    return doc
+
+
+def minimal_sizes(**extra):
+    doc = {
+        "format": "aegisq-bench-sizes/1",
+        "schema_version": "1",
+        "note": "capacity-planning data, not a security property",
+        "parameter_sets": [
+            {
+                "name": "ML-KEM-768",
+                "scheme": "ML-KEM",
+                "standard": "FIPS 203",
+                "public_key": 1184,
+                "secret_key": 2400,
+                "ciphertext": 1088,
+                "shared_secret": 32,
+                "signature": None,
+            }
+        ],
+        "provider_checks": [
+            {
+                "provider": "aws-lc-rs",
+                "parameter_set": "ML-KEM-768",
+                "quantity": "public_key",
+                "published": 1184,
+                "measured": 1184,
+                "verdict": "pass",
+            }
+        ],
+        "handshake": {"setup": "in-memory", "results": [{"group": "X25519", "verdict": "skip", "detail": "why"}]},
+        "totals": {"pass": 1, "fail": 0, "skip": 1},
+    }
+    doc.update(extra)
+    return doc
+
+
+def no_network(*_args, **_kwargs):
+    raise AssertionError("validate_report.py attempted network access")
+
+
+@contextlib.contextmanager
+def network_disabled():
+    with mock.patch.object(socket.socket, "connect", no_network), mock.patch.object(
+        socket, "create_connection", no_network
+    ), mock.patch.object(socket, "getaddrinfo", no_network):
+        yield
+
+
+class ValidateReportTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="aegisq-report-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def write(self, doc, name="doc.json"):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        return path
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with network_disabled(), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = validate_report.main(list(argv))
+        return code, out.getvalue() + err.getvalue()
+
+    def copy_schemas(self):
+        target = os.path.join(self.tmp, "schemas")
+        os.mkdir(target)
+        for name in validate_report.KINDS.values():
+            shutil.copy(os.path.join(SCHEMAS, name), target)
+        return target
+
+    def test_default_schema_dir_is_the_repository_copy(self):
+        self.assertEqual(os.path.realpath(validate_report.DEFAULT_SCHEMA_DIR), os.path.realpath(SCHEMAS))
+
+    def test_published_schemas_are_valid_and_self_contained(self):
+        import jsonschema
+
+        for kind in validate_report.KINDS:
+            with network_disabled():
+                schema = validate_report.load_schema(SCHEMAS, kind, jsonschema)
+            self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+
+    def test_v040_compat_report_validates_offline(self):
+        code, output = self.run_main(COMPAT_REPORT)
+        self.assertEqual(code, 0, output)
+        self.assertIn("valid AegisQ report", output)
+
+    def test_renamed_field_fails(self):
+        doc = compat_report()
+        doc["finding"] = doc.pop("findings")
+        code, output = self.run_main(self.write(doc), "--kind", "report")
+        self.assertEqual(code, 1, output)
+        self.assertIn("findings", output)
+
+    def test_renamed_nested_field_fails(self):
+        doc = compat_report()
+        assessment = doc["findings"][0]["assessment"]
+        assessment["prio"] = assessment.pop("priority")
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 1, output)
+        self.assertIn("priority", output)
+
+    def test_unknown_enum_value_fails(self):
+        doc = compat_report()
+        doc["findings"][0]["usage"] = "telepathy"
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 1, output)
+
+    def test_other_schema_version_fails(self):
+        doc = compat_report()
+        doc["schema_version"] = "2"
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 1, output)
+        self.assertIn("schema_version", output)
+
+    def test_added_field_is_accepted(self):
+        # Adding a field is a minor change: a 1.x consumer keeps validating.
+        doc = compat_report()
+        doc["a_future_field"] = {"anything": True}
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 0, output)
+
+    def test_diff_is_recognised_and_validated(self):
+        code, output = self.run_main(self.write(minimal_diff()))
+        self.assertEqual(code, 0, output)
+        self.assertIn("valid AegisQ diff", output)
+        bad = minimal_diff()
+        bad["entries"][0]["change"] = "teleported"
+        code, output = self.run_main(self.write(bad))
+        self.assertEqual(code, 1, output)
+
+    def test_bench_sizes_is_recognised_and_validated(self):
+        code, output = self.run_main(self.write(minimal_sizes()))
+        self.assertEqual(code, 0, output)
+        self.assertIn("aegisq-bench-sizes/1", output)
+        bad = minimal_sizes()
+        bad["provider_checks"][0]["verdict"] = "maybe"
+        code, output = self.run_main(self.write(bad))
+        self.assertEqual(code, 1, output)
+
+    def test_several_files_fail_if_any_fails(self):
+        good = self.write(minimal_diff(), "good.json")
+        bad = self.write(minimal_diff(schema_version="9"), "bad.json")
+        code, output = self.run_main(good, bad)
+        self.assertEqual(code, 1, output)
+        self.assertIn("OK:", output)
+        self.assertIn("INVALID", output)
+
+    def test_cbom_is_not_native_json(self):
+        code, output = self.run_main(COMPAT_CBOM)
+        self.assertEqual(code, 1, output)
+        self.assertIn("validate_cbom.py", output)
+
+    def test_non_object_fails_cleanly(self):
+        code, output = self.run_main(self.write([1, 2, 3]))
+        self.assertEqual(code, 1, output)
+        self.assertIn("INVALID", output)
+
+    def test_malformed_json_fails_cleanly(self):
+        path = os.path.join(self.tmp, "broken.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write('{"tool": "aegisq", ')
+        code, output = self.run_main(path)
+        self.assertEqual(code, 2, output)
+        self.assertIn("error:", output)
+
+    def test_missing_input_fails_cleanly(self):
+        code, output = self.run_main(os.path.join(self.tmp, "absent.json"))
+        self.assertEqual(code, 2, output)
+
+    def test_oversized_input_is_refused(self):
+        path = self.write(minimal_diff())
+        with mock.patch.object(validate_report, "MAX_REPORT_BYTES", 16):
+            code, output = self.run_main(path)
+        self.assertEqual(code, 2, output)
+        self.assertIn("larger than", output)
+
+    def test_missing_schema_is_refused(self):
+        schemas = self.copy_schemas()
+        os.remove(os.path.join(schemas, "aegisq-diff.v1.schema.json"))
+        code, output = self.run_main(self.write(minimal_diff()), "--schema-dir", schemas)
+        self.assertEqual(code, 2, output)
+        self.assertIn("aegisq-diff.v1.schema.json", output)
+
+    def test_schema_with_external_ref_is_refused(self):
+        schemas = self.copy_schemas()
+        path = os.path.join(schemas, "aegisq-diff.v1.schema.json")
+        with open(path, encoding="utf-8") as fh:
+            schema = json.load(fh)
+        schema["properties"]["tool"] = {"$ref": "https://example.invalid/tool.json"}
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(schema, fh)
+        code, output = self.run_main(self.write(minimal_diff()), "--schema-dir", schemas)
+        self.assertEqual(code, 2, output)
+        self.assertIn("self-contained", output)
+
+    def test_invalid_schema_is_refused(self):
+        schemas = self.copy_schemas()
+        path = os.path.join(schemas, "aegisq-diff.v1.schema.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"type": 12}, fh)
+        code, output = self.run_main(self.write(minimal_diff()), "--schema-dir", schemas)
+        self.assertEqual(code, 2, output)
+        self.assertIn("not a valid JSON Schema", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

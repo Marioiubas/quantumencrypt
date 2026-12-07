@@ -192,7 +192,7 @@ jobs:
       - run: cargo deny --all-features --locked check
 
   cbom:
-    name: CBOM validation against the vendored CycloneDX schemas
+    name: CBOM and native JSON validation against the vendored and published schemas
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -213,7 +213,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: stable
-      - run: cargo run --locked --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom bank.cbom.json --sarif bank.sarif
+      - run: cargo run --locked --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom bank.cbom.json --sarif bank.sarif --json bank.json
+      - run: cargo run --locked --release -q -p aegisq-cli -- diff tests/compat/v0.4.0/simulated-bank.json bank.json --include-unchanged --format json --output bank.diff.json
+      - run: cargo run --locked --release -q -p aegisq-cli -- bench kat --format json --output bench-kat.json
+      - run: cargo run --locked --release -q -p aegisq-cli -- bench sizes --format json --output bench-sizes.json
       - name: Validator dependencies (pinned)
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
@@ -223,6 +226,12 @@ jobs:
       # blocked.
       - run: '"$RUNNER_TEMP/venv/bin/python" scripts/tests/test_validate_cbom.py'
       - run: '"$RUNNER_TEMP/venv/bin/python" scripts/validate_cbom.py bank.cbom.json'
+      # The native JSON formats against schemas/aegisq-*.v1.schema.json, which
+      # are generated from the Rust types (the schema_drift tests keep them
+      # current): the bank's report, a diff from the v0.4.0 compat report,
+      # both bench reports, and the v0.4.0 report itself.
+      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/tests/test_validate_report.py'
+      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/validate_report.py bank.json bank.diff.json bench-kat.json bench-sizes.json tests/compat/v0.4.0/simulated-bank.json'
 
   acvp-full:
     name: Known-answer tests on the full ACVP vector sets

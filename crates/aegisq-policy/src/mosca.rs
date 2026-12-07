@@ -25,6 +25,7 @@
 //! `F_Z` is an *input*, not a fact. The default curve shipped here is
 //! illustrative only; organisations should supply their own estimate.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A piecewise-linear cumulative distribution over "years from now".
@@ -99,7 +100,7 @@ pub struct MoscaInputs {
 }
 
 /// Which formula applied, for transparent reporting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Horizon {
     /// `X + Y`
@@ -110,7 +111,7 @@ pub enum Horizon {
     NonRepudiation,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Exposure {
     pub horizon: Horizon,
     /// Years over which a CRQC would cause harm.

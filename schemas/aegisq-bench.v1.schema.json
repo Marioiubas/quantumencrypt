@@ -1,0 +1,568 @@
+{
+  "$defs": {
+    "CaseResult": {
+      "oneOf": [
+        {
+          "properties": {
+            "verdict": {
+              "const": "pass",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "verdict": {
+              "const": "fail",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "verdict": {
+              "const": "skip",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict",
+            "detail"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "operation": {
+          "description": "e.g. `decapsulation`, `sigVer external pure`.",
+          "type": "string"
+        },
+        "parameter_set": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "tc_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tg_id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vector_set": {
+          "description": "e.g. `ML-KEM encapDecap`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "vector_set",
+        "operation",
+        "parameter_set",
+        "tg_id",
+        "tc_id"
+      ],
+      "type": "object"
+    },
+    "HandshakeResult": {
+      "description": "Byte counts of one handshake. Hello sizes are whole TLS records,\nincluding the 5-byte record header.",
+      "oneOf": [
+        {
+          "properties": {
+            "verdict": {
+              "const": "pass",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "verdict": {
+              "const": "fail",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "verdict": {
+              "const": "skip",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict",
+            "detail"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "client_hello": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "client_key_share": {
+          "description": "Expected key-share sizes for the group (see [`groups`]).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "client_to_server": {
+          "description": "Every byte the client sent until the handshake completed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "group": {
+          "type": "string"
+        },
+        "negotiated": {
+          "description": "The group both sides report as negotiated.",
+          "type": "string"
+        },
+        "server_hello": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "server_key_share": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "server_to_client": {
+          "description": "Every byte the server sent until the handshake completed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "group"
+      ],
+      "type": "object"
+    },
+    "Handshakes": {
+      "description": "The handshake measurements and how they were set up.",
+      "properties": {
+        "results": {
+          "items": {
+            "$ref": "#/$defs/HandshakeResult"
+          },
+          "type": "array"
+        },
+        "setup": {
+          "description": "Always [`HANDSHAKE_SETUP`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "setup",
+        "results"
+      ],
+      "type": "object"
+    },
+    "KatDocument": {
+      "description": "The JSON document of `aegisq bench kat --format json`, as written by\n[`KatReport::to_json`] and described by `schemas/aegisq-bench.v1.schema.json`.",
+      "properties": {
+        "format": {
+          "const": "aegisq-bench-kat/1",
+          "type": "string"
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/ProviderInfo"
+          },
+          "type": "array"
+        },
+        "results": {
+          "items": {
+            "$ref": "#/$defs/CaseResult"
+          },
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1",
+          "description": "Major version of the format: \"1\", shared with AegisQ's other native JSON formats.",
+          "type": "string"
+        },
+        "totals": {
+          "$ref": "#/$defs/Totals"
+        },
+        "vector_sets": {
+          "items": {
+            "$ref": "#/$defs/SetInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "format",
+        "schema_version",
+        "providers",
+        "vector_sets",
+        "totals",
+        "results"
+      ],
+      "type": "object"
+    },
+    "LengthCheck": {
+      "description": "One provider output length compared with the published table.",
+      "oneOf": [
+        {
+          "properties": {
+            "verdict": {
+              "const": "pass",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "verdict": {
+              "const": "fail",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict",
+            "detail"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "verdict": {
+              "const": "skip",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verdict",
+            "detail"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "measured": {
+          "description": "The provider's output length, when it produced one.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "parameter_set": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "published": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "quantity": {
+          "$ref": "#/$defs/Quantity"
+        }
+      },
+      "required": [
+        "provider",
+        "parameter_set",
+        "quantity",
+        "published"
+      ],
+      "type": "object"
+    },
+    "ProviderInfo": {
+      "properties": {
+        "about": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "about"
+      ],
+      "type": "object"
+    },
+    "PublishedSizes": {
+      "description": "One parameter set's published sizes in bytes. Sizes a scheme does not\nhave are null.",
+      "properties": {
+        "ciphertext": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "public_key": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scheme": {
+          "$ref": "#/$defs/Scheme"
+        },
+        "secret_key": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shared_secret": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "signature": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "standard": {
+          "description": "The standard that defines the scheme, e.g. `FIPS 203`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "scheme",
+        "standard",
+        "public_key",
+        "secret_key",
+        "ciphertext",
+        "shared_secret",
+        "signature"
+      ],
+      "type": "object"
+    },
+    "Quantity": {
+      "description": "What a size check measures.",
+      "enum": [
+        "public_key",
+        "secret_key",
+        "ciphertext",
+        "shared_secret",
+        "signature"
+      ],
+      "type": "string"
+    },
+    "Scheme": {
+      "description": "The post-quantum scheme a parameter set belongs to.",
+      "oneOf": [
+        {
+          "const": "ML-KEM",
+          "description": "Module-lattice key encapsulation (FIPS 203).",
+          "type": "string"
+        },
+        {
+          "const": "ML-DSA",
+          "description": "Module-lattice signatures (FIPS 204).",
+          "type": "string"
+        },
+        {
+          "const": "SLH-DSA",
+          "description": "Stateless hash-based signatures (FIPS 205).",
+          "type": "string"
+        }
+      ]
+    },
+    "SetInfo": {
+      "properties": {
+        "cases": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "cases"
+      ],
+      "type": "object"
+    },
+    "SizesDocument": {
+      "description": "The JSON document of `aegisq bench sizes --format json`, as written by\n[`SizesReport::to_json`] and described by `schemas/aegisq-bench.v1.schema.json`.",
+      "properties": {
+        "format": {
+          "const": "aegisq-bench-sizes/1",
+          "type": "string"
+        },
+        "handshake": {
+          "$ref": "#/$defs/Handshakes"
+        },
+        "note": {
+          "description": "Always [`NOTE`]: the data is for capacity planning, not a security property.",
+          "type": "string"
+        },
+        "parameter_sets": {
+          "items": {
+            "$ref": "#/$defs/PublishedSizes"
+          },
+          "type": "array"
+        },
+        "provider_checks": {
+          "items": {
+            "$ref": "#/$defs/LengthCheck"
+          },
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "1",
+          "description": "Major version of the format: \"1\", shared with AegisQ's other native JSON formats.",
+          "type": "string"
+        },
+        "totals": {
+          "$ref": "#/$defs/SizesTotals"
+        }
+      },
+      "required": [
+        "format",
+        "schema_version",
+        "note",
+        "parameter_sets",
+        "provider_checks",
+        "handshake",
+        "totals"
+      ],
+      "type": "object"
+    },
+    "SizesTotals": {
+      "description": "Counts over a whole sizes report.",
+      "properties": {
+        "fail": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pass": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skip": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pass",
+        "fail",
+        "skip"
+      ],
+      "type": "object"
+    },
+    "Totals": {
+      "description": "Case counts over a whole report.",
+      "properties": {
+        "fail": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pass": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "skip": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pass",
+        "fail",
+        "skip"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/KatDocument"
+    },
+    {
+      "$ref": "#/$defs/SizesDocument"
+    }
+  ],
+  "description": "The JSON written by `aegisq bench kat --format json` (format aegisq-bench-kat/1) and `aegisq bench sizes --format json` (format aegisq-bench-sizes/1). Generated from the Rust types; adding a field keeps schema_version 1, renaming or removing one raises it.",
+  "title": "AegisQ bench reports, schema_version 1"
+}

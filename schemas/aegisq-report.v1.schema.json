@@ -1,0 +1,888 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AegisQ scan report, schema_version 1",
+  "description": "The native JSON report written by `aegisq scan --format json` and `aegisq probe --format json`. Generated from the Rust types; adding a field keeps schema_version 1, renaming or removing one raises it.",
+  "type": "object",
+  "properties": {
+    "assumptions": {
+      "$ref": "#/$defs/Assumptions"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AssessedFinding"
+      }
+    },
+    "generated": {
+      "description": "RFC 3339.",
+      "type": "string"
+    },
+    "live_probe": {
+      "description": "The findings come from live network probes (`aegisq probe`), not files.",
+      "type": "boolean"
+    },
+    "policy_source": {
+      "description": "Policy file the assumptions came from; null means built-in defaults.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "schema_version": {
+      "description": "Major version of the format: \"1\". Adding a field keeps it; renaming or removing one raises it.",
+      "type": "string",
+      "const": "1"
+    },
+    "stats": {
+      "description": "Counters from discovery or probing (files scanned, endpoints probed...),\nas an object.",
+      "type": "object"
+    },
+    "subject": {
+      "description": "Name of the scanned project (root directory name).",
+      "type": "string"
+    },
+    "summary": {
+      "$ref": "#/$defs/Summary"
+    },
+    "tool": {
+      "type": "string",
+      "const": "aegisq"
+    },
+    "version": {
+      "description": "Version of AegisQ that wrote the report.",
+      "type": "string"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "tool",
+    "schema_version",
+    "version",
+    "generated",
+    "subject",
+    "policy_source",
+    "assumptions",
+    "summary",
+    "findings",
+    "stats",
+    "warnings"
+  ],
+  "$defs": {
+    "Algorithm": {
+      "description": "A classified algorithm instance.",
+      "type": "object",
+      "properties": {
+        "classical_bits": {
+          "description": "Approximate classical security in bits (NIST SP 800-57 style).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "curve": {
+          "description": "Elliptic curve name, where relevant.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "family": {
+          "$ref": "#/$defs/Family"
+        },
+        "mode": {
+          "description": "Block-cipher mode (CycloneDX `mode`), where relevant.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Display name, e.g. `RSA-2048`, `ECDSA-P256`, `ML-KEM-768`.",
+          "type": "string"
+        },
+        "nist_quantum_level": {
+          "description": "NIST PQC security category 1-5; 0 means no quantum security.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "oid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parameter_set": {
+          "description": "Parameter set: key size, digest size, or FIPS parameter-set name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "primitive": {
+          "$ref": "#/$defs/Primitive"
+        },
+        "status": {
+          "$ref": "#/$defs/QuantumStatus"
+        }
+      },
+      "required": [
+        "name",
+        "family",
+        "primitive",
+        "parameter_set",
+        "curve",
+        "mode",
+        "classical_bits",
+        "nist_quantum_level",
+        "status",
+        "oid"
+      ]
+    },
+    "AssessedFinding": {
+      "description": "A single discovered cryptographic asset occurrence.",
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "description": "Primary algorithm, when one applies.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Algorithm"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assessment": {
+          "$ref": "#/$defs/Assessment"
+        },
+        "asset": {
+          "$ref": "#/$defs/AssetKind"
+        },
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "detector": {
+          "description": "Identifier of the rule or parser that produced the finding.",
+          "type": "string"
+        },
+        "evidence": {
+          "description": "Short, redacted excerpt of the evidence. Never contains key material.",
+          "type": "string"
+        },
+        "fallback": {
+          "description": "The asset is only a fallback, e.g. a classical group listed after a\nhybrid one in a TLS configuration.",
+          "type": "boolean"
+        },
+        "fingerprint": {
+          "description": "Stable identifier across scans (see [`aegisq_core::fingerprint`]).",
+          "type": "string",
+          "default": ""
+        },
+        "location": {
+          "$ref": "#/$defs/Location"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "suppressed": {
+          "description": "Set when the finding was suppressed with an `aegisq:ignore` comment.\nHolds the reason given (possibly empty). Suppressed findings stay in\nthe inventory but are excluded from priorities, summaries and CI gates.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        }
+      },
+      "required": [
+        "asset",
+        "algorithm",
+        "usage",
+        "location",
+        "evidence",
+        "detector",
+        "confidence",
+        "fallback",
+        "notes",
+        "assessment",
+        "fingerprint"
+      ]
+    },
+    "Assessment": {
+      "type": "object",
+      "properties": {
+        "exposure": {
+          "description": "Mosca exposure, when the asset is Shor-breakable.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Exposure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priority": {
+          "$ref": "#/$defs/Priority"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "recommendation": {
+          "type": "string"
+        },
+        "scope": {
+          "description": "Policy scope the asset fell into.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "score": {
+          "description": "0-100, for sorting and dashboards. Not a probability.",
+          "type": "integer",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0
+        },
+        "status": {
+          "description": "Effective status of the asset as a whole.",
+          "$ref": "#/$defs/QuantumStatus"
+        }
+      },
+      "required": [
+        "priority",
+        "score",
+        "status",
+        "exposure",
+        "scope",
+        "rationale",
+        "recommendation"
+      ]
+    },
+    "AssetKind": {
+      "oneOf": [
+        {
+          "description": "An algorithm used in code or configuration.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "algorithm"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "An X.509 certificate.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "certificate"
+            }
+          },
+          "$ref": "#/$defs/CertificateInfo",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "A protocol configuration (TLS groups, SSH key exchange...).",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "protocol"
+            }
+          },
+          "$ref": "#/$defs/ProtocolInfo",
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "Key material found on disk. Private key *contents* are never read\nbeyond the PEM/OpenSSH header line.",
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/KeyMaterialKind"
+            },
+            "type": {
+              "type": "string",
+              "const": "key-material"
+            }
+          },
+          "required": [
+            "type",
+            "kind",
+            "format"
+          ]
+        },
+        {
+          "description": "A cryptographic library dependency.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "library"
+            }
+          },
+          "$ref": "#/$defs/LibraryInfo",
+          "required": [
+            "type"
+          ]
+        }
+      ]
+    },
+    "Assumptions": {
+      "description": "Mosca assumptions as they applied to the scan, for transparency.",
+      "type": "object",
+      "properties": {
+        "crqc_cdf": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number",
+                "format": "double"
+              },
+              {
+                "type": "number",
+                "format": "double"
+              }
+            ]
+          }
+        },
+        "crqc_cdf_is_illustrative_default": {
+          "type": "boolean"
+        },
+        "data_lifetime_years": {
+          "type": "number",
+          "format": "double"
+        },
+        "migration_years": {
+          "type": "number",
+          "format": "double"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScopeSummary"
+          }
+        },
+        "signature_validity_years": {
+          "type": "number",
+          "format": "double"
+        },
+        "thresholds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "required": [
+        "data_lifetime_years",
+        "migration_years",
+        "signature_validity_years",
+        "crqc_cdf",
+        "crqc_cdf_is_illustrative_default",
+        "thresholds",
+        "scopes"
+      ]
+    },
+    "CertificateInfo": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string"
+        },
+        "is_ca": {
+          "type": "boolean"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "not_after": {
+          "description": "RFC 3339.",
+          "type": "string"
+        },
+        "not_before": {
+          "description": "RFC 3339.",
+          "type": "string"
+        },
+        "public_key_algorithm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Algorithm"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "public_key_bits": {
+          "description": "Public key size in bits, where meaningful.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "remaining_years": {
+          "description": "Years from scan time until expiry; negative when already expired.",
+          "type": "number",
+          "format": "double"
+        },
+        "self_signed": {
+          "type": "boolean"
+        },
+        "signature_algorithm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Algorithm"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject",
+        "issuer",
+        "not_before",
+        "not_after",
+        "remaining_years",
+        "is_ca",
+        "self_signed",
+        "signature_algorithm",
+        "public_key_algorithm",
+        "public_key_bits",
+        "format"
+      ]
+    },
+    "Confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "Exposure": {
+      "type": "object",
+      "properties": {
+        "horizon": {
+          "$ref": "#/$defs/Horizon"
+        },
+        "horizon_years": {
+          "description": "Years over which a CRQC would cause harm.",
+          "type": "number",
+          "format": "double"
+        },
+        "probability": {
+          "description": "`F_Z(horizon_years)`.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "horizon",
+        "horizon_years",
+        "probability"
+      ]
+    },
+    "Family": {
+      "description": "Algorithm family. Parameters (key size, curve, mode) live on [`Algorithm`].",
+      "type": "string",
+      "enum": [
+        "rsa",
+        "dsa",
+        "dh",
+        "ecdsa",
+        "ecdh",
+        "ed-dsa",
+        "xdh",
+        "ml-kem",
+        "ml-dsa",
+        "slh-dsa",
+        "fn-dsa",
+        "hybrid-kem",
+        "aes",
+        "cha-cha20",
+        "des",
+        "triple-des",
+        "rc4",
+        "blowfish",
+        "md5",
+        "sha1",
+        "sha2",
+        "sha3",
+        "blake",
+        "hmac",
+        "kdf",
+        "other"
+      ]
+    },
+    "Horizon": {
+      "description": "Which formula applied, for transparent reporting.",
+      "oneOf": [
+        {
+          "description": "`X + Y`",
+          "type": "string",
+          "const": "confidentiality"
+        },
+        {
+          "description": "`min(Y, L)`",
+          "type": "string",
+          "const": "authentication"
+        },
+        {
+          "description": "`Y + S`",
+          "type": "string",
+          "const": "non-repudiation"
+        }
+      ]
+    },
+    "KeyMaterialKind": {
+      "type": "string",
+      "enum": [
+        "private-key",
+        "public-key"
+      ]
+    },
+    "LibraryInfo": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "ecosystem": {
+          "type": "string"
+        },
+        "experimental": {
+          "description": "The library is explicitly not intended to protect production data.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "purl": {
+          "description": "Package URL, when derivable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ecosystem",
+        "name",
+        "version",
+        "purl",
+        "description",
+        "experimental"
+      ]
+    },
+    "Location": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "description": "1-based line number, when applicable.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "path": {
+          "description": "Path relative to the scan root, with `/` separators.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line"
+      ]
+    },
+    "Primitive": {
+      "description": "CycloneDX 1.6 `algorithmProperties.primitive` values.",
+      "type": "string",
+      "enum": [
+        "drbg",
+        "mac",
+        "block-cipher",
+        "stream-cipher",
+        "signature",
+        "hash",
+        "pke",
+        "xof",
+        "kdf",
+        "key-agree",
+        "kem",
+        "ae",
+        "combiner",
+        "other",
+        "unknown"
+      ]
+    },
+    "Priority": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ]
+    },
+    "ProtocolInfo": {
+      "type": "object",
+      "properties": {
+        "classical_offered": {
+          "description": "Whether any quantum-vulnerable option is still offered.",
+          "type": "boolean"
+        },
+        "directive": {
+          "description": "The directive the evidence came from, e.g. `ssl_ecdh_curve`, `KexAlgorithms`.",
+          "type": "string"
+        },
+        "offered": {
+          "description": "Raw values offered by the configuration, in order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pq_offered": {
+          "description": "Whether any post-quantum or hybrid option is offered.",
+          "type": "boolean"
+        },
+        "protocol": {
+          "description": "`tls` or `ssh`.",
+          "type": "string"
+        },
+        "weak_versions": {
+          "description": "Protocol versions offered that are deprecated today (SSLv3, TLS 1.0/1.1).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "protocol",
+        "directive",
+        "offered",
+        "pq_offered",
+        "classical_offered"
+      ]
+    },
+    "QuantumStatus": {
+      "description": "What a CRQC (or today's classical cryptanalysis) does to an algorithm.\n\nOrdered from most to least urgent so that sorting puts the worst first.",
+      "oneOf": [
+        {
+          "description": "Broken or deprecated under *classical* attack today (MD5, SHA-1, DES,\nRC4, RSA-1024, AES-ECB...). Fix regardless of quantum timelines.",
+          "type": "string",
+          "const": "classically-broken"
+        },
+        {
+          "description": "Broken in polynomial time by Shor's algorithm on a CRQC\n(RSA, finite-field DH/DSA, all elliptic-curve schemes).",
+          "type": "string",
+          "const": "quantum-vulnerable"
+        },
+        {
+          "description": "Survives known quantum attacks but with a reduced margin; review\nagainst policy (e.g. AES-128 where CNSA 2.0-style AES-256 is required).",
+          "type": "string",
+          "const": "reduced-margin"
+        },
+        {
+          "description": "Classical + post-quantum hybrid (e.g. X25519MLKEM768).",
+          "type": "string",
+          "const": "hybrid"
+        },
+        {
+          "description": "Standardised post-quantum algorithm, or symmetric/hash primitive with\nadequate margin against Grover-type attacks.",
+          "type": "string",
+          "const": "quantum-resistant"
+        },
+        {
+          "description": "Not enough information to classify.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "ScopeSummary": {
+      "type": "object",
+      "properties": {
+        "data_lifetime_years": {
+          "type": "number",
+          "format": "double"
+        },
+        "migration_years": {
+          "type": "number",
+          "format": "double"
+        },
+        "name": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "signature_validity_years": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "name",
+        "paths",
+        "data_lifetime_years",
+        "migration_years",
+        "signature_validity_years"
+      ]
+    },
+    "Summary": {
+      "type": "object",
+      "properties": {
+        "action_required": {
+          "description": "Findings broken by a CRQC (Shor) or already broken classically.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "by_asset": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "by_priority": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "by_status": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "pq_safe": {
+          "description": "Hybrid or post-quantum, or symmetric/hash with adequate margin.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "suppressed": {
+          "description": "Findings suppressed with `aegisq:ignore`; not counted above.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "by_priority",
+        "by_status",
+        "by_asset",
+        "action_required",
+        "pq_safe",
+        "suppressed"
+      ]
+    },
+    "Usage": {
+      "description": "What the cryptography is *used for*. This, not the algorithm alone,\ndecides which quantum threat applies:\n\n* confidentiality uses (key establishment, encryption) are exposed to\n  *harvest now, decrypt later*: traffic recorded today is broken later;\n* authentication uses (signatures) are exposed only while a vulnerable key\n  is still trusted after a CRQC exists.",
+      "oneOf": [
+        {
+          "description": "Key agreement / key transport (TLS, SSH, VPN handshakes, key wrapping).",
+          "type": "string",
+          "const": "key-establishment"
+        },
+        {
+          "description": "Encryption of data at rest or in transit.",
+          "type": "string",
+          "const": "data-encryption"
+        },
+        {
+          "description": "Digital signatures for authentication (certificates, tokens, mTLS).",
+          "type": "string",
+          "const": "authentication"
+        },
+        {
+          "description": "Signatures that authorise value transfer (payments, blockchain transactions).",
+          "type": "string",
+          "const": "transaction-signing"
+        },
+        {
+          "description": "Code, firmware or document signing with long-lived verification needs.",
+          "type": "string",
+          "const": "code-or-document-signing"
+        },
+        {
+          "description": "Hashing / integrity.",
+          "type": "string",
+          "const": "integrity"
+        },
+        {
+          "description": "Not determinable from the evidence.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    }
+  }
+}

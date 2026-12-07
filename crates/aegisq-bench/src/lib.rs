@@ -23,6 +23,7 @@ pub mod kat;
 pub mod measure;
 pub mod provider;
 pub mod providers;
+pub mod schema;
 pub mod text;
 
 use acvp::VectorSet;

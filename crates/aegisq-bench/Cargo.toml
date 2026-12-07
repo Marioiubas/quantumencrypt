@@ -23,6 +23,7 @@ slh-dsa = "0.2"
 # self-signed certificate for the server.
 rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs"] }
 rustls.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

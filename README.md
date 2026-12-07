@@ -223,7 +223,7 @@ See [docs/SECURITY_ASSUMPTIONS.md](docs/SECURITY_ASSUMPTIONS.md) for the full mo
 
 To gate CI on the scan, add `--fail-on high`: the command exits with status 1 when any finding is at or above that priority. Status 2 means the scan itself failed.
 
-The JSON report, the `aegisq diff` JSON and the `aegisq bench kat` and `aegisq bench sizes` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed.
+The JSON report, the `aegisq diff` JSON and the `aegisq bench kat` and `aegisq bench sizes` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed, and a test diffs the 0.4.0 report in `tests/compat/v0.4.0/` against the current output. Their JSON Schemas (draft 2020-12, generated from the Rust types) are published in `schemas/`: `aegisq-report.v1.schema.json`, `aegisq-diff.v1.schema.json` and `aegisq-bench.v1.schema.json`. They allow unknown properties, so a 1.x consumer keeps validating newer 1.x reports.
 
 For byte-identical output from the same input (to commit reports, or to compare them as files), add `--reproducible`, or set [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/). The clock is fixed to `SOURCE_DATE_EPOCH`, or to 1970-01-01T00:00:00Z when it is unset. That clock also measures certificate lifetimes, so set it to the date you want to assess at. The CBOM serial number is then derived from the CBOM's content instead of being random.
 
@@ -293,10 +293,13 @@ examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hyb
 examples/probe/            allow-list template for `aegisq probe`
 scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and verify them; trim them for embedding
 scripts/validate_cbom.py   validate a CBOM against the vendored CycloneDX schemas (offline)
+scripts/validate_report.py validate AegisQ JSON (report, diff, bench) against schemas/aegisq-*.v1.schema.json (offline)
 scripts/check_review_gates.py  compare gated paths with the human review ledger (advisory)
 scripts/verify.sh          run every CI gate locally
 scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
+schemas/aegisq-*.v1.schema.json  JSON Schemas of the native report, diff and bench formats (generated, drift-tested)
+tests/compat/              output of earlier releases that `aegisq diff` must keep reading
 tools/interop/go-tls/      Go crypto/tls test peer for the hybrid TLS interoperability tests
 tools/interop/openssl/     notes and build-script tests for the OpenSSL 3.5 test peer
 tools/providers/           out-of-process KAT providers: Go crypto/mlkem (go-mlkem), OpenSSL 3.5 C harness (openssl35)
@@ -309,7 +312,7 @@ docs/                      architecture, threat model, security assumptions, roa
 scripts/verify.sh
 ```
 
-runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`) and CBOM validation. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
+runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
 
 For a quicker loop, `cargo test --workspace` runs the tests; the Go interoperability test is skipped when `go` is not installed, and the OpenSSL one when `AEGISQ_OPENSSL35` is unset.
 
@@ -317,7 +320,9 @@ For a quicker loop, `cargo test --workspace` runs the tests; the Go interoperabi
 python3 scripts/validate_cbom.py bank.cbom.json
 ```
 
-validates a CBOM against the CycloneDX schemas in `schemas/cyclonedx/` (it needs `pip install -r scripts/requirements.txt`). It never downloads a schema, and refuses to run if a schema's SHA-256 differs from `schemas/cyclonedx/SHA256SUMS`.
+validates a CBOM against the CycloneDX schemas in `schemas/cyclonedx/` (it needs `pip install -r scripts/requirements.txt`). It never downloads a schema, and refuses to run if a schema's SHA-256 differs from `schemas/cyclonedx/SHA256SUMS`. `python3 scripts/validate_report.py bank.json` does the same for AegisQ's native JSON (scan, diff and bench reports) against `schemas/aegisq-*.v1.schema.json`.
+
+The JSON Schemas are generated from the Rust types; after an intended format change, regenerate them with `AEGISQ_UPDATE_SCHEMAS=1 cargo test -p aegisq-report -p aegisq-bench --test schema_drift` and review the diff. `crates/aegisq-cli/tests/cli_contract.rs` pins each subcommand's flags and the exit codes; a new flag is added to its lists in the same commit.
 
 Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actions are pinned by commit SHA.
 

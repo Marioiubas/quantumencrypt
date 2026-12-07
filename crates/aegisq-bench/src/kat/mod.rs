@@ -11,10 +11,11 @@ mod slhdsa;
 use crate::acvp::{Case, Group, VectorSet};
 use crate::hex;
 use crate::provider::{Answer, Provider};
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(tag = "verdict", content = "detail", rename_all = "lowercase")]
 pub enum Verdict {
     Pass,
@@ -22,7 +23,7 @@ pub enum Verdict {
     Skip(String),
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct CaseResult {
     pub provider: String,
     /// e.g. `ML-KEM encapDecap`.
@@ -46,6 +47,25 @@ pub struct Tally {
     pub skip_reasons: Vec<String>,
 }
 
+/// The JSON document of `aegisq bench kat --format json`, as written by
+/// [`KatReport::to_json`] and described by `schemas/aegisq-bench.v1.schema.json`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct KatDocument<'a> {
+    #[schemars(extend("const" = "aegisq-bench-kat/1"))]
+    pub format: &'static str,
+    #[schemars(description = "Major version of the format: \"1\", shared with AegisQ's other native JSON formats.")]
+    #[schemars(extend("const" = "1"))]
+    pub schema_version: &'static str,
+    pub providers: &'a [ProviderInfo],
+    pub vector_sets: &'a [SetInfo],
+    pub totals: Totals,
+    pub results: &'a [CaseResult],
+}
+
+impl KatDocument<'_> {
+    pub const FORMAT: &'static str = "aegisq-bench-kat/1";
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct KatReport {
     pub providers: Vec<ProviderInfo>,
@@ -53,13 +73,13 @@ pub struct KatReport {
     pub results: Vec<CaseResult>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct ProviderInfo {
     pub name: String,
     pub about: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SetInfo {
     pub name: String,
     pub source: String,
@@ -67,7 +87,7 @@ pub struct SetInfo {
 }
 
 /// Case counts over a whole report.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Totals {
     pub pass: usize,
     pub fail: usize,
@@ -87,15 +107,15 @@ impl KatReport {
     /// every case result. `schema_version` is the major version shared with
     /// AegisQ's other native JSON formats (`aegisq_report::SCHEMA_VERSION`).
     pub fn to_json(&self) -> String {
-        let doc = serde_json::json!({
-            "format": "aegisq-bench-kat/1",
-            "schema_version": "1",
-            "providers": self.providers,
-            "vector_sets": self.vector_sets,
-            "totals": self.totals(),
-            "results": self.results,
-        });
-        serde_json::to_string_pretty(&doc).expect("report serialises") + "\n"
+        let doc = KatDocument {
+            format: KatDocument::FORMAT,
+            schema_version: "1",
+            providers: &self.providers,
+            vector_sets: &self.vector_sets,
+            totals: self.totals(),
+            results: &self.results,
+        };
+        crate::schema::to_pretty_json(&doc)
     }
 
     pub fn failures(&self) -> impl Iterator<Item = &CaseResult> {

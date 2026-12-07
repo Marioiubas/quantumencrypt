@@ -11,6 +11,7 @@
 
 use crate::{Summary, SCHEMA_VERSION};
 use aegisq_policy::{assign_fingerprints, AssessedFinding, Priority};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -48,7 +49,7 @@ impl Snapshot {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Change {
     /// Present now, absent before.
@@ -86,7 +87,7 @@ impl Change {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Entry {
     pub change: Change,
     pub fingerprint: String,
@@ -108,18 +109,22 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Side {
     pub subject: String,
     pub generated: String,
     pub summary: Summary,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Diff {
+    #[schemars(extend("const" = "aegisq"))]
     pub tool: &'static str,
     /// [`SCHEMA_VERSION`].
+    #[schemars(description = "Major version of the format: \"1\". Adding a field keeps it; renaming or removing one raises it.")]
+    #[schemars(extend("const" = "1"))]
     pub schema_version: &'static str,
+    /// Version of AegisQ that wrote the diff.
     pub version: &'static str,
     pub before: Side,
     pub after: Side,

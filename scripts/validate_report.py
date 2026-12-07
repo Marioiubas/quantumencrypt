@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Validate AegisQ native JSON against the published AegisQ JSON Schemas.
+
+Usage:
+    python3 scripts/validate_report.py REPORT.json [MORE.json ...] [--kind KIND] [--schema-dir DIR]
+
+Requires: pip install -r scripts/requirements.txt (jsonschema, referencing)
+
+Each file is one of AegisQ's native JSON formats, recognised by its content
+(or named with --kind):
+  report  `aegisq scan --format json`, `aegisq probe --format json`
+          -> schemas/aegisq-report.v1.schema.json
+  diff    `aegisq diff --format json`  -> schemas/aegisq-diff.v1.schema.json
+  bench   `aegisq bench kat|sizes --format json`
+          -> schemas/aegisq-bench.v1.schema.json
+
+The schemas are generated from the Rust types (a drift test keeps them
+current) and are read from --schema-dir, which defaults to schemas/ in this
+repository. They are self-contained: nothing is ever downloaded, and a schema
+that refers to another document is refused. Input and schema files are read
+with a size cap.
+
+Exit status: 0 every file is valid, 1 a file is invalid or is not AegisQ JSON,
+2 usage or setup error (unreadable file, input that is not JSON, a missing or
+malformed schema).
+"""
+
+import argparse
+import json
+import os
+import sys
+
+KINDS = {
+    "report": "aegisq-report.v1.schema.json",
+    "diff": "aegisq-diff.v1.schema.json",
+    "bench": "aegisq-bench.v1.schema.json",
+}
+DEFAULT_SCHEMA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "schemas")
+# Inputs larger than this are refused rather than parsed.
+MAX_REPORT_BYTES = 256 * 1024 * 1024
+MAX_SCHEMA_BYTES = 8 * 1024 * 1024
+
+
+class SetupError(Exception):
+    """A schema or an input cannot be used; exit status 2."""
+
+
+def read_bounded(path, limit):
+    with open(path, "rb") as fh:
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        raise SetupError(f"{path} is larger than {limit} bytes")
+    return data
+
+
+def detect_kind(doc):
+    """The format of a parsed document, or None when it is not AegisQ JSON."""
+    if not isinstance(doc, dict):
+        return None
+    fmt = doc.get("format")
+    if isinstance(fmt, str) and fmt.startswith("aegisq-bench-"):
+        return "bench"
+    if doc.get("tool") == "aegisq" and {"before", "after", "entries"} <= doc.keys():
+        return "diff"
+    if doc.get("tool") == "aegisq" and "findings" in doc:
+        return "report"
+    return None
+
+
+def external_refs(node):
+    """Every $ref in a schema that does not point inside the same document."""
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and not ref.startswith("#"):
+            yield ref
+        for value in node.values():
+            yield from external_refs(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from external_refs(value)
+
+
+def load_schema(schema_dir, kind, jsonschema):
+    path = os.path.join(schema_dir, KINDS[kind])
+    try:
+        schema = json.loads(read_bounded(path, MAX_SCHEMA_BYTES))
+    except OSError as err:
+        raise SetupError(f"cannot read schema {path}: {err}") from err
+    except ValueError as err:
+        raise SetupError(f"schema {path} is not JSON: {err}") from err
+    refs = sorted(set(external_refs(schema)))
+    if refs:
+        raise SetupError(f"schema {path} refers to other documents ({', '.join(refs)}); AegisQ schemas are self-contained")
+    try:
+        jsonschema.Draft202012Validator.check_schema(schema)
+    except jsonschema.exceptions.SchemaError as err:
+        raise SetupError(f"schema {path} is not a valid JSON Schema: {err.message}") from err
+    return schema
+
+
+def describe(kind, doc):
+    if kind == "report":
+        return f"AegisQ report ({len(doc.get('findings', []))} findings)"
+    if kind == "diff":
+        return f"AegisQ diff ({len(doc.get('entries', []))} entries)"
+    return f"AegisQ bench report ({doc.get('format')})"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("reports", nargs="+", metavar="REPORT")
+    parser.add_argument("--kind", choices=sorted(KINDS), help="format of every file (default: recognised from the content)")
+    parser.add_argument("--schema-dir", default=DEFAULT_SCHEMA_DIR, help="directory holding the aegisq-*.v1.schema.json files")
+    args = parser.parse_args(argv)
+
+    try:
+        import jsonschema
+        from referencing import Registry
+    except ImportError:
+        print("error: pip install -r scripts/requirements.txt (jsonschema, referencing)", file=sys.stderr)
+        return 2
+
+    schemas = {}
+    invalid = 0
+    for path in args.reports:
+        try:
+            doc = json.loads(read_bounded(path, MAX_REPORT_BYTES))
+        except (OSError, ValueError, SetupError) as err:
+            print(f"error: {path}: {err}", file=sys.stderr)
+            return 2
+        kind = args.kind or detect_kind(doc)
+        if kind is None:
+            hint = " (it looks like a CBOM: use scripts/validate_cbom.py)" if isinstance(doc, dict) and "bomFormat" in doc else ""
+            print(f"INVALID: {path} is not AegisQ native JSON (report, diff or bench){hint}")
+            invalid += 1
+            continue
+        try:
+            if kind not in schemas:
+                schemas[kind] = load_schema(args.schema_dir, kind, jsonschema)
+        except SetupError as err:
+            print(f"error: {err}", file=sys.stderr)
+            return 2
+        # An empty registry: a reference that is not inside the schema cannot
+        # be resolved, and is never fetched.
+        validator = jsonschema.Draft202012Validator(schemas[kind], registry=Registry())
+        problems = [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in validator.iter_errors(doc)]
+        if problems:
+            for p in problems:
+                print(f"schema: {p}")
+            print(f"INVALID: {len(problems)} problem(s) in {path} against {KINDS[kind]}")
+            invalid += 1
+            continue
+        print(f"OK: {path} is a valid {describe(kind, doc)} against {KINDS[kind]}")
+    return 1 if invalid else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

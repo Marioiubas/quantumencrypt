@@ -89,7 +89,7 @@ cargo +1.90 check --locked --workspace --all-targets --no-default-features
 step "deny: advisories, licences, bans, sources"
 cargo deny --all-features --locked check
 
-step "cbom: validator tests and the simulated bank's CBOM"
+step "cbom: validator tests, the simulated bank's CBOM, and native JSON against the published schemas"
 py="${AEGISQ_PYTHON:-}"
 if [ -z "$py" ]; then
     venv=target/verify-venv
@@ -102,10 +102,20 @@ if [ -z "$py" ]; then
     py="$venv/bin/python"
 fi
 "$py" scripts/tests/test_validate_cbom.py
+"$py" scripts/tests/test_validate_report.py
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-cargo run --locked --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom "$out/bank.cbom.json" --sarif "$out/bank.sarif" >/dev/null
+cargo run --locked --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom "$out/bank.cbom.json" --sarif "$out/bank.sarif" --json "$out/bank.json" >/dev/null
 "$py" scripts/validate_cbom.py "$out/bank.cbom.json"
+# The native JSON formats against schemas/aegisq-*.v1.schema.json: the bank's
+# report, a diff from the v0.4.0 compat report, both bench reports, and the
+# v0.4.0 report itself.
+cargo run --locked --release -q -p aegisq-cli -- diff tests/compat/v0.4.0/simulated-bank.json "$out/bank.json" \
+    --include-unchanged --format json --output "$out/bank.diff.json"
+cargo run --locked --release -q -p aegisq-cli -- bench kat --format json --output "$out/bench-kat.json"
+cargo run --locked --release -q -p aegisq-cli -- bench sizes --format json --output "$out/bench-sizes.json"
+"$py" scripts/validate_report.py "$out/bank.json" "$out/bank.diff.json" "$out/bench-kat.json" "$out/bench-sizes.json" \
+    tests/compat/v0.4.0/simulated-bank.json
 
 if [ "$full" = 1 ]; then
     step "acvp-full: known-answer tests on the full ACVP vector sets"

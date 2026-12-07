@@ -31,6 +31,7 @@ use rustls::crypto::{aws_lc_rs as rustls_aws, CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::version::TLS13;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
@@ -42,7 +43,7 @@ pub const NOTE: &str = "capacity-planning data, not a security property: sizes s
 handshakes take, not whether an algorithm, provider or configuration is secure";
 
 /// What a size check measures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Quantity {
     PublicKey,
@@ -79,7 +80,7 @@ impl Quantity {
 }
 
 /// One provider output length compared with the published table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct LengthCheck {
     pub provider: String,
     pub parameter_set: &'static str,
@@ -343,7 +344,7 @@ pub fn groups() -> Vec<(&'static dyn SupportedKxGroup, usize, usize)> {
 
 /// Byte counts of one handshake. Hello sizes are whole TLS records,
 /// including the 5-byte record header.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct HandshakeSizes {
     /// The group both sides report as negotiated.
     pub negotiated: String,
@@ -359,7 +360,7 @@ pub struct HandshakeSizes {
     pub total: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct HandshakeResult {
     pub group: String,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
@@ -525,11 +526,71 @@ pub fn handshakes() -> Vec<HandshakeResult> {
 }
 
 /// Counts over a whole sizes report.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[schemars(rename = "SizesTotals")]
 pub struct Totals {
     pub pass: usize,
     pub fail: usize,
     pub skip: usize,
+}
+
+/// The JSON document of `aegisq bench sizes --format json`, as written by
+/// [`SizesReport::to_json`] and described by `schemas/aegisq-bench.v1.schema.json`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SizesDocument<'a> {
+    #[schemars(extend("const" = "aegisq-bench-sizes/1"))]
+    pub format: &'static str,
+    #[schemars(description = "Major version of the format: \"1\", shared with AegisQ's other native JSON formats.")]
+    #[schemars(extend("const" = "1"))]
+    pub schema_version: &'static str,
+    /// Always [`NOTE`]: the data is for capacity planning, not a security property.
+    pub note: &'static str,
+    pub parameter_sets: Vec<PublishedSizes>,
+    pub provider_checks: &'a [LengthCheck],
+    pub handshake: Handshakes<'a>,
+    pub totals: Totals,
+}
+
+impl SizesDocument<'_> {
+    pub const FORMAT: &'static str = "aegisq-bench-sizes/1";
+}
+
+/// One parameter set's published sizes in bytes. Sizes a scheme does not
+/// have are null.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PublishedSizes {
+    pub name: &'static str,
+    pub scheme: sizes::Scheme,
+    /// The standard that defines the scheme, e.g. `FIPS 203`.
+    pub standard: &'static str,
+    pub public_key: usize,
+    pub secret_key: usize,
+    pub ciphertext: Option<usize>,
+    pub shared_secret: Option<usize>,
+    pub signature: Option<usize>,
+}
+
+impl PublishedSizes {
+    fn of(p: &ParamSizes) -> Self {
+        PublishedSizes {
+            name: p.name,
+            scheme: p.scheme,
+            standard: p.scheme.standard(),
+            public_key: p.public_key,
+            secret_key: p.secret_key,
+            ciphertext: p.ciphertext,
+            shared_secret: p.shared_secret,
+            signature: p.signature,
+        }
+    }
+}
+
+/// The handshake measurements and how they were set up.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Handshakes<'a> {
+    /// Always [`HANDSHAKE_SETUP`].
+    pub setup: &'static str,
+    pub results: &'a [HandshakeResult],
 }
 
 #[derive(Debug, Clone)]
@@ -564,25 +625,16 @@ impl SizesReport {
     /// The machine-readable report. `schema_version` is the major version
     /// shared with AegisQ's other native JSON formats.
     pub fn to_json(&self) -> String {
-        let doc = serde_json::json!({
-            "format": "aegisq-bench-sizes/1",
-            "schema_version": "1",
-            "note": NOTE,
-            "parameter_sets": sizes::all().map(|p| serde_json::json!({
-                "name": p.name,
-                "scheme": p.scheme,
-                "standard": p.scheme.standard(),
-                "public_key": p.public_key,
-                "secret_key": p.secret_key,
-                "ciphertext": p.ciphertext,
-                "shared_secret": p.shared_secret,
-                "signature": p.signature,
-            })).collect::<Vec<_>>(),
-            "provider_checks": self.provider_checks,
-            "handshake": { "setup": HANDSHAKE_SETUP, "results": self.handshakes },
-            "totals": self.totals(),
-        });
-        serde_json::to_string_pretty(&doc).expect("report serialises") + "\n"
+        let doc = SizesDocument {
+            format: SizesDocument::FORMAT,
+            schema_version: "1",
+            note: NOTE,
+            parameter_sets: sizes::all().map(PublishedSizes::of).collect(),
+            provider_checks: &self.provider_checks,
+            handshake: Handshakes { setup: HANDSHAKE_SETUP, results: &self.handshakes },
+            totals: self.totals(),
+        };
+        crate::schema::to_pretty_json(&doc)
     }
 }
 

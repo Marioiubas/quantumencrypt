@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 aegisq-core.workspace = true
 globset.workspace = true
+schemars.workspace = true
 serde.workspace = true
 thiserror = "2"
 toml.workspace = true

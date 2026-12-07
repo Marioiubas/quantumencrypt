@@ -3,9 +3,10 @@
 use crate::config::Policy;
 use crate::mosca::{self, Exposure, Horizon};
 use aegisq_core::{AssetKind, Confidence, Family, Finding, KeyMaterialKind, QuantumStatus, Usage};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Priority {
     Critical,
@@ -47,7 +48,7 @@ impl Priority {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Assessment {
     pub priority: Priority,
     /// 0-100, for sorting and dashboards. Not a probability.
@@ -62,7 +63,7 @@ pub struct Assessment {
     pub recommendation: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct AssessedFinding {
     #[serde(flatten)]
     pub finding: Finding,

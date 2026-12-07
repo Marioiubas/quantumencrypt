@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AegisQ diff report, schema_version 1",
+  "description": "The JSON written by `aegisq diff --format json`. Generated from the Rust types; adding a field keeps schema_version 1, renaming or removing one raises it.",
+  "type": "object",
+  "properties": {
+    "after": {
+      "$ref": "#/$defs/Side"
+    },
+    "before": {
+      "$ref": "#/$defs/Side"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0
+      }
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Entry"
+      }
+    },
+    "schema_version": {
+      "description": "Major version of the format: \"1\". Adding a field keeps it; renaming or removing one raises it.",
+      "type": "string",
+      "const": "1"
+    },
+    "tool": {
+      "type": "string",
+      "const": "aegisq"
+    },
+    "version": {
+      "description": "Version of AegisQ that wrote the diff.",
+      "type": "string"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "tool",
+    "schema_version",
+    "version",
+    "before",
+    "after",
+    "counts",
+    "entries",
+    "warnings"
+  ],
+  "$defs": {
+    "Change": {
+      "oneOf": [
+        {
+          "description": "Present now, absent before.",
+          "type": "string",
+          "const": "new"
+        },
+        {
+          "description": "Present in both, at a more urgent priority now.",
+          "type": "string",
+          "const": "worsened"
+        },
+        {
+          "description": "Suppressed before, active now.",
+          "type": "string",
+          "const": "unsuppressed"
+        },
+        {
+          "description": "Newly suppressed with `aegisq:ignore`, whether or not it existed before.",
+          "type": "string",
+          "const": "suppressed"
+        },
+        {
+          "description": "Present in both, at a less urgent priority now.",
+          "type": "string",
+          "const": "improved"
+        },
+        {
+          "description": "Present before, no longer detected.",
+          "type": "string",
+          "const": "resolved"
+        },
+        {
+          "description": "Present in both at the same priority.",
+          "type": "string",
+          "const": "unchanged"
+        }
+      ]
+    },
+    "Entry": {
+      "type": "object",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "change": {
+          "$ref": "#/$defs/Change"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "location": {
+          "description": "Location in the newer scan, or in the older one for resolved findings.",
+          "type": "string"
+        },
+        "priority_after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Priority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "priority_before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Priority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string"
+        },
+        "suppression_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "change",
+        "fingerprint",
+        "asset",
+        "location",
+        "status",
+        "priority_before",
+        "priority_after"
+      ]
+    },
+    "Priority": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ]
+    },
+    "Side": {
+      "type": "object",
+      "properties": {
+        "generated": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/$defs/Summary"
+        }
+      },
+      "required": [
+        "subject",
+        "generated",
+        "summary"
+      ]
+    },
+    "Summary": {
+      "type": "object",
+      "properties": {
+        "action_required": {
+          "description": "Findings broken by a CRQC (Shor) or already broken classically.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "by_asset": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "by_priority": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "by_status": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "pq_safe": {
+          "description": "Hybrid or post-quantum, or symmetric/hash with adequate margin.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "suppressed": {
+          "description": "Findings suppressed with `aegisq:ignore`; not counted above.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "total",
+        "by_priority",
+        "by_status",
+        "by_asset",
+        "action_required",
+        "pq_safe",
+        "suppressed"
+      ]
+    }
+  }
+}
