@@ -42,7 +42,8 @@ The order follows the vision document's recommendation: get the inventory right 
 - [x] **Hybrid TLS 1.3 interoperability** between rustls (aws-lc-rs) and Go 1.24 `crypto/tls`, in both directions, with classical-only and `GODEBUG=tlsmlkem=0` controls, and `aegisq probe` against the Go server
 - [x] **OpenSSL 3.5 in the interop matrix**: rustls against a SHA-256-pinned OpenSSL 3.5 source build (`s_server`/`s_client`) for X25519MLKEM768 and SecP256r1MLKEM768 in both directions, with classical and mismatched-group controls, and `aegisq probe` against `s_server -groups SecP256r1MLKEM768`
 - [ ] Extend the matrix to BoringSSL
-- [ ] Performance and size measurements (handshake bytes, signature sizes) to feed capacity planning
+- [x] **Size and handshake-byte measurements** (`aegisq bench sizes`): the published FIPS 203/204/205 key, ciphertext and signature sizes, cross-checked against aws-lc-rs and RustCrypto output, and TLS 1.3 ClientHello, ServerHello and whole-handshake bytes per group (X25519, P-256, X25519MLKEM768, SecP256r1MLKEM768, MLKEM768, MLKEM1024), deterministic and labelled as capacity-planning data
+- [ ] Informational speed measurements (`bench speed`, never gated)
 - [x] **Review gates**: G0, G-SEC and G-CRYPTO with an owner-only human review ledger, a classification snapshot that fails on drift, and an advisory ledger check in CI. See [REVIEW_STATUS.md](REVIEW_STATUS.md)
 - [x] **Output contract**: `schema_version` in the JSON, diff and bench reports; `--reproducible` and `SOURCE_DATE_EPOCH` for byte-identical JSON, SARIF and CBOM; golden files for the examples; output files created 0600 and never written through a symlink; [CHANGELOG.md](../CHANGELOG.md)
 

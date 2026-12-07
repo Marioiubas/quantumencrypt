@@ -7,6 +7,10 @@
 //! `vectors/NOTICE.md` and `MANIFEST.json`); full sets can be loaded from a
 //! directory.
 //!
+//! [`measure`] backs `aegisq bench sizes`: it cross-checks the published
+//! key, ciphertext and signature sizes against the providers' output and
+//! counts the bytes of TLS 1.3 handshakes per key-exchange group.
+//!
 //! Passing known-answer tests shows an implementation computes the right
 //! outputs for these inputs. It is not FIPS 140-3 validation, and says
 //! nothing about side channels or how the provider is used.
@@ -16,6 +20,7 @@
 pub mod acvp;
 pub mod hex;
 pub mod kat;
+pub mod measure;
 pub mod provider;
 pub mod providers;
 pub mod text;

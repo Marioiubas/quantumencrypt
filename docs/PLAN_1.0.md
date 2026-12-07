@@ -283,7 +283,7 @@ Depends on: 04-04-refactor
 Acceptance:
 - A unit test asserts the table values: for example ML-KEM-768 ek = 1184 B and ct = 1088 B, ML-DSA-65 sig = 3309 B, SLH-DSA-SHA2-128s sig = 7856 B, SLH-DSA-SHA2-128f sig = 17088 B.
 - A provider cross-check test agrees with the table for every parameter set a provider supports.
-- Invariant test: the X25519MLKEM768 ClientHello is at least 1184 B larger than the X25519 one; the MLKEM768 ServerHello is at least 1088 B larger than the X25519 one.
+- Invariant test: the X25519MLKEM768 ClientHello is at least 1184 B larger than the X25519 one; the MLKEM768 ServerHello is at least ct(ML-KEM-768) - 32 = 1056 B larger than the X25519 one (the 1088 B ciphertext replaces the 32 B X25519 share) and at least 1088 B in total. (Corrected at integration; the original wording said "at least 1088 B larger", which is off by the replaced share.)
 - No timing thresholds in CI.
 
 ### 04-09-openssl35-kat: OpenSSL 3.5 KAT provider (C harness over the external protocol)

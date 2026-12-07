@@ -10,7 +10,7 @@ This repository contains the first component, **AegisQ Discovery**. It is a read
 2. writes it out as a **CycloneDX 1.6 Cryptography Bill of Materials (CBOM)**,
 3. ranks every finding with an explicit **Mosca risk model**, so teams can see what to migrate first and why.
 
-A companion command, `aegisq probe`, checks what allow-listed TLS and SSH endpoints actually **negotiate**, not just what their configuration offers. `aegisq bench kat` checks post-quantum providers against NIST's known-answer test vectors.
+A companion command, `aegisq probe`, checks what allow-listed TLS and SSH endpoints actually **negotiate**, not just what their configuration offers. `aegisq bench kat` checks post-quantum providers against NIST's known-answer test vectors, and `aegisq bench sizes` reports key, signature and TLS handshake sizes for capacity planning.
 
 > **Status: prototype.** AegisQ v0.1 has not been externally reviewed. It analyses cryptography and never implements it. Treat its output as a starting inventory to verify, not as an audit.
 
@@ -118,6 +118,20 @@ aegisq bench kat --provider-cmd tools/providers/go-mlkem/go-mlkem
 
 Go's public API holds decapsulation keys in seed form and has no deterministic encapsulation, so the helper runs key generation (reported as *keyGen (ek only)*: the encapsulation key is compared, the expanded decapsulation key cannot be) and the encapsulation-key check for ML-KEM-768 and ML-KEM-1024. Encapsulation, decapsulation and the decapsulation-key check are skipped with the reason (ACVP vectors give expanded decapsulation keys, which Go cannot import), as are ML-KEM-512, ML-DSA and SLH-DSA, which Go does not implement.
 
+**Sizes and handshake bytes.** `aegisq bench sizes` prints the published public-key, secret-key, ciphertext, shared-secret and signature sizes of every ML-KEM, ML-DSA and SLH-DSA parameter set (FIPS 203 Table 3, FIPS 204 Table 2, FIPS 205 Table 2), checks each against the lengths aws-lc-rs and RustCrypto actually output (a difference fails; what a provider does not expose, such as SLH-DSA in aws-lc-rs 1.19, is skipped with the reason), and counts the bytes of a rustls TLS 1.3 handshake for X25519, P-256, X25519MLKEM768, SecP256r1MLKEM768, MLKEM768 and MLKEM1024. The handshakes run between a rustls client and server over in-memory pipes (no network), each side offering only the measured group, with a throwaway Ed25519 certificate:
+
+```bash
+aegisq bench sizes --format json --output sizes.json
+```
+
+| Group | ClientHello | ServerHello | Whole handshake |
+|---|---:|---:|---:|
+| X25519 | 232 | 127 | 884 |
+| X25519MLKEM768 | 1416 | 1215 | 3156 |
+| MLKEM1024 | 1768 | 1663 | 3956 |
+
+These are capacity-planning data (MTU and first-flight budgets, certificate and storage sizes), not a security property, and real deployments differ in certificate chains and extensions. The output has no timings, so it is the same on every run. Exit status: 0, or 1 when a provider's output length differs from the published size or a handshake fails.
+
 **Hybrid TLS interoperability.** `crates/aegisq-bench/tests/interop_go.rs` runs rustls (aws-lc-rs) against Go 1.24 `crypto/tls` ([tools/interop/go-tls](tools/interop/go-tls)) in both directions on loopback, with certificate validation and an application-data echo, and runs `aegisq probe` against the Go server. It needs Go; CI sets `AEGISQ_REQUIRE_INTEROP=1` so a missing toolchain fails instead of skipping.
 
 | Client offers | Server accepts | Negotiated |
@@ -201,7 +215,7 @@ See [docs/SECURITY_ASSUMPTIONS.md](docs/SECURITY_ASSUMPTIONS.md) for the full mo
 
 To gate CI on the scan, add `--fail-on high`: the command exits with status 1 when any finding is at or above that priority. Status 2 means the scan itself failed.
 
-The JSON report, the `aegisq diff` JSON and the `aegisq bench kat` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed.
+The JSON report, the `aegisq diff` JSON and the `aegisq bench kat` and `aegisq bench sizes` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed.
 
 For byte-identical output from the same input (to commit reports, or to compare them as files), add `--reproducible`, or set [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/). The clock is fixed to `SOURCE_DATE_EPOCH`, or to 1970-01-01T00:00:00Z when it is unset. That clock also measures certificate lifetimes, so set it to the date you want to assess at. The CBOM serial number is then derived from the CBOM's content instead of being random.
 
@@ -251,7 +265,7 @@ Suppressed findings are not deleted. They are excluded from the counts, prioriti
 
 ## Design principles
 
-- **Read-only, and offline unless asked.** `aegisq scan` makes no network connections, executes no project code and writes nothing except the outputs you ask for. Only `aegisq probe` touches the network, and only endpoints in its allow-list. `aegisq bench` reads test vectors from the binary or a directory you name and makes no connections.
+- **Read-only, and offline unless asked.** `aegisq scan` makes no network connections, executes no project code and writes nothing except the outputs you ask for. Only `aegisq probe` touches the network, and only endpoints in its allow-list. `aegisq bench` reads test vectors from the binary or a directory you name and makes no connections (`bench sizes` runs its TLS handshakes over in-memory pipes).
 - **Private keys are never read.** Detection works from the armour header. Evidence excerpts are redacted and stripped of control characters.
 - **Standards, not inventions.** Recommendations point to FIPS 203/204/205, hybrid TLS (RFC 10024), ML-KEM in CMS (RFC 9936), and validated providers.
 - **Explainable.** Every finding names the rule that produced it, and every priority comes with its rationale and its Mosca horizon.
@@ -264,7 +278,7 @@ crates/
   aegisq-discovery/   scanners: source rules, TLS/SSH config, certificates & keys, manifests
   aegisq-policy/      Mosca model, aegisq.toml policy scopes, prioritisation and recommendations
   aegisq-probe/       allow-listed live TLS (rustls) and SSH (KEXINIT) probing
-  aegisq-bench/       NIST ACVP known-answer tests (ML-KEM, ML-DSA, SLH-DSA) for aws-lc-rs and RustCrypto; hybrid TLS interop tests
+  aegisq-bench/       NIST ACVP known-answer tests (ML-KEM, ML-DSA, SLH-DSA) for aws-lc-rs and RustCrypto; size and handshake-byte measurements; hybrid TLS interop tests
   aegisq-report/      CycloneDX 1.6 CBOM, SARIF, Markdown, text; scan-to-scan diff
   aegisq-cli/         the `aegisq` binary (scan, probe, bench, diff, classify, mosca) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography

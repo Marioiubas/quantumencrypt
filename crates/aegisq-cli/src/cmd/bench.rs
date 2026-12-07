@@ -1,8 +1,6 @@
-//! `aegisq bench`: known-answer tests (`kat`) and, once implemented, size
-//! measurements (`sizes`).
+//! `aegisq bench`: known-answer tests (`kat`) and size measurements
+//! (`sizes`).
 //!
-//! `bench sizes` is a placeholder, hidden from `--help`, that refuses with a
-//! usage error (exit 2) until the size measurements are implemented.
 //! `bench kat --provider-cmd` adds an out-of-process provider that speaks the
 //! provider protocol (docs/PROVIDER_PROTOCOL.md).
 
@@ -19,9 +17,10 @@ use std::time::Duration;
 pub enum BenchCommand {
     /// Run NIST ACVP known-answer tests (ML-KEM, ML-DSA, SLH-DSA) against the built-in providers.
     Kat(KatArgs),
-    /// Report the key, ciphertext and signature sizes and the TLS handshake
-    /// bytes of post-quantum parameter sets (not implemented yet).
-    #[command(hide = true)]
+    /// Report the published key, ciphertext and signature sizes of ML-KEM,
+    /// ML-DSA and SLH-DSA, check them against the providers' output, and
+    /// count TLS 1.3 handshake bytes per key-exchange group (capacity-planning
+    /// data, not a security property).
     Sizes(SizesArgs),
 }
 
@@ -127,8 +126,19 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
 }
 
 fn run_sizes(a: SizesArgs) -> Result<ExitCode> {
-    // The flags are parsed (so the interface is fixed) but read only once
-    // the measurements exist.
-    let _ = (a.format, &a.output);
-    bail!("aegisq bench sizes is not available in this build yet: size measurements are not implemented")
+    let report = aegisq_bench::measure::run();
+    let body = match a.format {
+        BenchFormat::Text => aegisq_bench::measure::render_text(&report),
+        BenchFormat::Json => report.to_json(),
+    };
+    match &a.output {
+        Some(p) => write_out(p, &body)?,
+        None => print!("{body}"),
+    }
+    let t = report.totals();
+    if t.fail > 0 {
+        eprintln!("aegisq: {} size check(s) or handshake(s) failed", t.fail);
+        return Ok(ExitCode::from(1));
+    }
+    Ok(ExitCode::SUCCESS)
 }
