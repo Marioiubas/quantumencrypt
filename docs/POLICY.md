@@ -1,0 +1,138 @@
+# Policy as code: `aegisq policy check`
+
+`aegisq policy check` evaluates an organisation's own rules, written as data in a TOML file, against an AegisQ JSON report. It answers questions such as "do we still use RSA key transport in the archive after our 2027-06-30 deadline?" with a list of violations, upcoming deadlines, waivers and suppressions, and an exit code a CI pipeline can gate on.
+
+```sh
+aegisq scan . --json scan.json
+aegisq policy check --policy rules.toml scan.json --as-of 2027-07-01
+```
+
+The rules are the organisation's. AegisQ evaluates them as written and ships no rules of its own except one built-in invariant (private keys, below). A passing check covers what the scan found; it says nothing about cryptography the scan could not see, and it is not a legal or regulatory assessment. Example timeline packs (workstream 05-04) are mappings to verify against their sources, never defaults.
+
+## Command
+
+```
+aegisq policy check --policy RULES.toml REPORT.json
+    [--as-of YYYY-MM-DD] [--fail-on SEVERITY] [--policy-sha256 HEX]
+    [--format text|json|sarif|markdown] [--output FILE]
+```
+
+| Option | Meaning |
+|---|---|
+| `REPORT.json` | A native JSON report from `aegisq scan --json` or `aegisq probe --json`, of any release (reports without `schema_version` are read as schema 1; another major version is refused). At most 256 MiB. CBOM input is not accepted yet. |
+| `--policy` | The rule file (required). At most 1 MiB. |
+| `--as-of` | The date deadlines are evaluated on. Defaults to today (UTC). Every output states it. |
+| `--fail-on` | Exit 1 only for violations at or above this severity (`critical`, `high`, `medium`, `low`, `info`). Without it, any violation exits 1. |
+| `--policy-sha256` | The expected SHA-256 of the rule file (64 hex digits, either case). On a mismatch, AegisQ exits 2 before it reads the report or evaluates anything. |
+| `--format`, `--output` | Text (default), JSON, SARIF 2.1.0 or Markdown; to stdout or a file (created 0600, never through a symbolic link). |
+
+Every output names the rule file's SHA-256, so a reader can tell exactly which rules were evaluated. Pin it in CI with `--policy-sha256` so a pull request cannot loosen the rules it is checked against.
+
+Exit codes: **0** no violation at or above `--fail-on`; **1** at least one; **2** a usage error, an unreadable or invalid rule file or report, or a `--policy-sha256` mismatch.
+
+## Rule file
+
+```toml
+schema_version = 1
+name = "Example migration rules"           # optional, shown in every output
+description = "Owned by the security team" # optional
+
+[[rule]]
+id = "archive-rsa-key-transport"
+description = "No RSA key transport in scope Archive after 2027-06-30"
+scope = "Archive*"
+match = { family = ["rsa"], usage = ["key-establishment"] }
+after = 2027-06-30
+severity = "high"
+source = "https://example.org/our-standard#archive"
+
+[[rule]]
+id = "no-sha1"
+description = "No SHA-1, anywhere"
+match = { family = ["sha1"] }
+severity = "critical"
+
+[[rule]]
+id = "legacy-ssh-exception"
+description = "Approved exception: the legacy SSH estate is replaced in Q3 (ticket SEC-123)"
+action = "waive"
+paths = ["infra/ssh/**"]
+until = 2027-09-30
+```
+
+The format is data only. There are no includes, no URLs that are fetched, no file reads, no expressions and no code. Unknown keys are rejected at every level, so a misspelt key is an error, not a silently ignored rule. The published schema `schemas/aegisq-policy-rules.v1.schema.json` describes the same format as JSON (TOML dates as `YYYY-MM-DD` strings).
+
+### Top level
+
+| Key | Required | Meaning |
+|---|---|---|
+| `schema_version` | yes | Always `1`. |
+| `name`, `description` | no | Shown in the output. |
+| `[[rule]]` | no | Up to 4096 rules. An empty file still applies the built-in rule. |
+
+### `[[rule]]`
+
+| Key | Required | Meaning |
+|---|---|---|
+| `id` | yes | Unique; 1-64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit. `aegisq.*` is reserved. |
+| `description` | yes | What the rule requires, for people. |
+| `action` | no | `deny` (default): matching findings are violations. `waive`: matching findings are exempt from deny rules. |
+| `scope` | no | A glob over the name of the policy scope (`aegisq.toml` `[[scope]]`) the finding fell into during the scan, case-insensitive: `"Archive*"` matches *Archive protection*. A finding outside every scope never matches a rule with `scope`. |
+| `paths` | no | Globs over the finding's path relative to the scan root, as in `aegisq.toml` scopes; any may match. |
+| `match` | no | What the finding must be; see below. |
+| `after` | deny rules | The deadline. Matches are violations only on dates strictly **after** it; until then they are listed as *pending*. Without `after`, a deny rule always applies. |
+| `until` | waive rules | The last date the waiver applies. Without it, the waiver does not expire. |
+| `severity` | deny rules (required) | `critical`, `high`, `medium`, `low` or `info`. Waive rules have none. |
+| `source` | no | An `http` or `https` link to where the rule comes from. It is shown to people and never fetched. |
+| `retrieved`, `quote`, `verified_by` | no | Provenance for rules taken from external documents: when the source was read, the sentence the rule rests on, and who checked it (filled in by a person, never by a tool). |
+
+A rule must have at least one of `scope`, `paths` and `match`: a rule that would match every finding is rejected. Dates are TOML local dates (`2027-06-30`) or strings of the same form; a date with a time or offset, or one that is not on the calendar, is rejected.
+
+### `match`
+
+Every key given must match; within a key, any listed value may. Keys left out match anything, and an empty list is rejected.
+
+| Key | Values |
+|---|---|
+| `asset` | `algorithm`, `certificate`, `protocol`, `key-material` (private and public keys), `private-key`, `public-key`, `library` |
+| `family` | As in the JSON report: `rsa`, `dsa`, `dh`, `ecdsa`, `ecdh`, `ed-dsa`, `xdh`, `ml-kem`, `ml-dsa`, `slh-dsa`, `fn-dsa`, `hybrid-kem`, `aes`, `cha-cha20`, `des`, `triple-des`, `rc4`, `blowfish`, `md5`, `sha1`, `sha2`, `sha3`, `blake`, `hmac`, `kdf`, `other` |
+| `algorithm` | Globs over the algorithm name, case-insensitive: `RSA-2048`, `ECDSA-P256`, `RSA*` |
+| `status` | The effective status, as in the JSON report: `classically-broken`, `quantum-vulnerable`, `reduced-margin`, `hybrid`, `quantum-resistant`, `unknown` |
+| `usage` | `key-establishment`, `data-encryption`, `authentication`, `transaction-signing`, `code-or-document-signing`, `integrity`, `unknown` |
+
+`family` and `algorithm` look at a finding's primary algorithm and, for a certificate, at its signature and public-key algorithms too; both must hold for the same algorithm.
+
+## Evaluation
+
+For each finding and each deny rule that matches it:
+
+| State | When | Counts towards the exit code |
+|---|---|---|
+| `violation` | The deadline has passed (or there is none) and nothing exempts the finding | yes |
+| `pending` | The deadline has not passed yet | no |
+| `suppressed` | The finding carries an `aegisq:ignore` suppression | no |
+| `waived` | A waive rule in force on the evaluation date matches the finding | no |
+
+Every state is listed in the text, JSON and Markdown output, so exemptions stay visible. SARIF lists violations, and waived and suppressed matches as suppressed results (`external` and `inSource`); pending matches are not results until their deadline passes.
+
+### Private keys
+
+Private-key findings are always a violation of the built-in rule `aegisq.private-key` (severity critical), on any date and whatever the rules say:
+
+- a waive rule whose `match.asset` names `private-key` or `key-material` is rejected when the file is loaded (exit 2);
+- no waiver, and no `aegisq:ignore` suppression (even one edited into a report by hand), is applied to a private-key finding;
+- `--fail-on` cannot exclude it, because it is critical.
+
+Rules cannot use `aegisq.*` ids, so none can pose as the built-in rule.
+
+## Output
+
+Findings are named by path, line, asset name, algorithm and fingerprint. The report's evidence excerpts and notes are never copied into policy output. Text and Markdown replace control characters, and Markdown escapes table cells.
+
+The JSON output (`--format json`) carries `tool`, `schema_version` "1" and `format` "aegisq-policy-check", the rule file's path, SHA-256 and rules, the report's subject and date, `as_of`, `fail_on`, `passed`, counts, and every entry. Its schema is `schemas/aegisq-policy-check.v1.schema.json`; `scripts/validate_report.py` validates it offline.
+
+## Limits and threats
+
+- The rule file is capped at 1 MiB, 4096 rules and 256 values per list, with caps on every string; control characters are rejected in rule text. The report is capped at 256 MiB.
+- Whoever controls the rule file controls the gate. A waiver can hide any finding but a private key, so keep the rule file under review, and pin it with `--policy-sha256` where the rules must not change with the code under test. See T26 in [THREAT_MODEL.md](THREAT_MODEL.md).
+- `policy check` makes no network access and reads only the two files it is given.

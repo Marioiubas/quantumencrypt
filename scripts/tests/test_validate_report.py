@@ -113,6 +113,74 @@ def minimal_sizes(**extra):
     return doc
 
 
+def minimal_policy_check(**extra):
+    finding = {
+        "fingerprint": "0123456789abcdef",
+        "path": "services/archive/archive.py",
+        "line": 16,
+        "asset": "RSA",
+        "asset_type": "algorithm",
+        "algorithm": "RSA",
+        "family": "rsa",
+        "usage": "key-establishment",
+        "status": "quantum-vulnerable",
+        "priority": "high",
+        "scope": "Archive protection",
+    }
+    doc = {
+        "tool": "aegisq",
+        "schema_version": "1",
+        "format": "aegisq-policy-check",
+        "version": "0.5.0",
+        "policy": {
+            "path": "rules.toml",
+            "sha256": "0" * 64,
+            "name": None,
+            "description": None,
+            "schema_version": 1,
+            "rules": [
+                {
+                    "id": "archive-rsa-key-transport",
+                    "action": "deny",
+                    "severity": "high",
+                    "description": "No RSA key transport in scope Archive after 2027-06-30",
+                    "scope": "Archive*",
+                    "paths": [],
+                    "after": "2027-06-30",
+                    "until": None,
+                    "source": None,
+                }
+            ],
+        },
+        "report": {"subject": "bank", "generated": "2026-01-01T00:00:00Z", "version": "0.5.0"},
+        "as_of": "2027-07-01",
+        "fail_on": None,
+        "passed": False,
+        "summary": {
+            "violations": 1,
+            "by_severity": {"critical": 0, "high": 1, "medium": 0, "low": 0, "info": 0},
+            "pending": 0,
+            "waived": 0,
+            "suppressed": 0,
+        },
+        "entries": [
+            {
+                "state": "violation",
+                "rule_id": "archive-rsa-key-transport",
+                "severity": "high",
+                "description": "No RSA key transport in scope Archive after 2027-06-30",
+                "source": None,
+                "deadline": "2027-06-30",
+                "waived_by": None,
+                "suppression_reason": None,
+                "finding": finding,
+            }
+        ],
+    }
+    doc.update(extra)
+    return doc
+
+
 def no_network(*_args, **_kwargs):
     raise AssertionError("validate_report.py attempted network access")
 
@@ -218,6 +286,17 @@ class ValidateReportTest(unittest.TestCase):
         bad = minimal_sizes()
         bad["provider_checks"][0]["verdict"] = "maybe"
         code, output = self.run_main(self.write(bad))
+        self.assertEqual(code, 1, output)
+
+    def test_policy_check_is_recognised_and_validated(self):
+        code, output = self.run_main(self.write(minimal_policy_check()))
+        self.assertEqual(code, 0, output)
+        self.assertIn("valid AegisQ policy check", output)
+        bad = minimal_policy_check()
+        bad["entries"][0]["state"] = "forgiven"
+        code, output = self.run_main(self.write(bad))
+        self.assertEqual(code, 1, output)
+        code, output = self.run_main(self.write(minimal_policy_check(schema_version="2")))
         self.assertEqual(code, 1, output)
 
     def test_several_files_fail_if_any_fails(self):

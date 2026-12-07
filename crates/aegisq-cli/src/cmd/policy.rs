@@ -1,0 +1,361 @@
+//! `aegisq policy check`: evaluate a declarative rule file (docs/POLICY.md)
+//! against an AegisQ JSON report.
+//!
+//! The rule file is read (size-capped) and, with `--policy-sha256`, its
+//! digest is checked before anything else is parsed or evaluated. Every
+//! output names the rule file's SHA-256 and the evaluation date. Findings are
+//! named by location, asset and fingerprint only: no evidence or notes from
+//! the report reach the output.
+
+use super::{now_utc, parse_priority, write_out};
+use aegisq_policy::rules::{self, Entry, PolicyCheck, ReportInfo, State, PRIVATE_KEY_RULE_ID};
+use aegisq_policy::Priority;
+use aegisq_report::diff::Snapshot;
+use anyhow::{bail, Context, Result};
+use clap::ValueEnum;
+use serde_json::{json, Value};
+use std::fmt::Write as _;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// Reports larger than this are refused rather than parsed.
+const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
+
+#[derive(clap::Subcommand)]
+pub enum PolicyCommand {
+    /// Evaluate a policy rule file against an AegisQ JSON report.
+    Check(CheckArgs),
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum CheckFormat {
+    Text,
+    Json,
+    Sarif,
+    Markdown,
+}
+
+#[derive(clap::Args)]
+pub struct CheckArgs {
+    /// AegisQ JSON report (from `scan --json` or `probe --json`).
+    report: PathBuf,
+    /// Policy rule file (TOML, schema_version = 1; see docs/POLICY.md).
+    #[arg(long)]
+    policy: PathBuf,
+    /// Evaluate deadlines as of this date (YYYY-MM-DD). Defaults to today (UTC).
+    #[arg(long)]
+    as_of: Option<String>,
+    /// Exit with status 1 only for violations at or above this severity. Without it, any violation fails.
+    #[arg(long)]
+    fail_on: Option<String>,
+    /// Refuse to run (exit 2) unless the rule file's SHA-256 is this (64 hex digits).
+    #[arg(long)]
+    policy_sha256: Option<String>,
+    /// Output format.
+    #[arg(long, short, value_enum, default_value = "text")]
+    format: CheckFormat,
+    /// Write the output to this file instead of stdout.
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+}
+
+pub fn run(cmd: PolicyCommand) -> Result<ExitCode> {
+    match cmd {
+        PolicyCommand::Check(a) => check(a),
+    }
+}
+
+fn read_report(path: &Path) -> Result<Snapshot> {
+    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_REPORT_BYTES + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
+    if bytes.len() as u64 > MAX_REPORT_BYTES {
+        bail!("{} is larger than {MAX_REPORT_BYTES} bytes", path.display());
+    }
+    let text = String::from_utf8(bytes).with_context(|| format!("{} is not UTF-8", path.display()))?;
+    if text.contains("\"bomFormat\"") {
+        bail!("{} is a CBOM; aegisq policy check needs an AegisQ JSON report (aegisq scan --json FILE)", path.display());
+    }
+    Snapshot::from_json(&text).with_context(|| format!("{} is not an AegisQ JSON report", path.display()))
+}
+
+fn check(a: CheckArgs) -> Result<ExitCode> {
+    // Usage errors first, then the rule file (and its pin), and only then the
+    // report: a pin mismatch stops the run before anything is evaluated.
+    let fail_on = a.fail_on.as_deref().map(parse_priority).transpose()?;
+    let as_of = match &a.as_of {
+        Some(s) => rules::parse_date(s).map_err(|e| anyhow::anyhow!("--as-of: {e}"))?,
+        None => now_utc().date(),
+    };
+    let ruleset =
+        rules::read_file(&a.policy, a.policy_sha256.as_deref()).with_context(|| format!("policy rule file {}", a.policy.display()))?;
+    let snapshot = read_report(&a.report)?;
+
+    let evaluation = rules::evaluate(&ruleset, &snapshot.findings, as_of);
+    let report = ReportInfo { subject: snapshot.subject, generated: snapshot.generated, version: snapshot.version };
+    let doc = PolicyCheck::new(&ruleset, Some(a.policy.display().to_string()), report, evaluation, fail_on);
+
+    let out = match a.format {
+        CheckFormat::Text => to_text(&doc),
+        CheckFormat::Json => doc.to_json(),
+        CheckFormat::Sarif => serde_json::to_string_pretty(&to_sarif(&doc)).expect("SARIF serialises"),
+        CheckFormat::Markdown => to_markdown(&doc),
+    };
+    match &a.output {
+        Some(p) => write_out(p, &out)?,
+        None => print!("{out}"),
+    }
+
+    let hits = doc.gate_hits();
+    if hits > 0 {
+        let at = fail_on.map(|p| format!(" at or above '{}'", p.label())).unwrap_or_default();
+        eprintln!("aegisq: {hits} policy violation(s){at}");
+        return Ok(ExitCode::from(1));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+
+/// Control characters replaced, so report or rule text cannot drive a
+/// terminal.
+fn plain(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
+/// A Markdown table cell.
+fn cell(s: &str) -> String {
+    plain(s).replace('|', "\\|")
+}
+
+fn location(e: &Entry) -> String {
+    match e.finding.line {
+        Some(l) => format!("{}:{l}", e.finding.path),
+        None => e.finding.path.clone(),
+    }
+}
+
+fn title(doc: &PolicyCheck) -> String {
+    doc.policy.name.clone().or_else(|| doc.policy.path.clone()).unwrap_or_else(|| "policy".into())
+}
+
+fn result_line(doc: &PolicyCheck) -> String {
+    let s = &doc.summary;
+    let counts: Vec<String> = ["critical", "high", "medium", "low", "info"]
+        .iter()
+        .map(|k| format!("{k} {}", s.by_severity.get(*k).copied().unwrap_or(0)))
+        .collect();
+    let verdict = if doc.passed { "passed" } else { "FAILED" };
+    let gate = doc.fail_on.map(|p| format!(" (--fail-on {})", p.label())).unwrap_or_default();
+    format!("{verdict}{gate}: {} violation(s) ({})", s.violations, counts.join(", "))
+}
+
+const SECTIONS: [(State, &str); 4] = [
+    (State::Violation, "Violations"),
+    (State::Pending, "Pending (deadline not reached)"),
+    (State::Waived, "Waived"),
+    (State::Suppressed, "Suppressed (aegisq:ignore)"),
+];
+
+fn note(e: &Entry) -> String {
+    match e.state {
+        State::Pending => format!("after {}", e.deadline.as_deref().unwrap_or("?")),
+        State::Waived => format!("waived by {}", e.waived_by.as_deref().unwrap_or("?")),
+        State::Suppressed => match e.suppression_reason.as_deref() {
+            Some(r) if !r.is_empty() => format!("reason: {r}"),
+            _ => "no reason given".into(),
+        },
+        State::Violation => e.deadline.as_deref().map(|d| format!("deadline {d} passed")).unwrap_or_default(),
+    }
+}
+
+fn to_text(doc: &PolicyCheck) -> String {
+    let mut o = String::new();
+    let _ = writeln!(o, "AegisQ {} policy check: {}", doc.version, plain(&title(doc)));
+    let _ = writeln!(o);
+    let _ = writeln!(o, "  policy    {}", plain(doc.policy.path.as_deref().unwrap_or("-")));
+    let _ = writeln!(o, "  sha256    {}", doc.policy.sha256);
+    let _ = writeln!(o, "  rules     {} (and the built-in {PRIVATE_KEY_RULE_ID})", doc.policy.rules.len());
+    let _ = writeln!(o, "  report    {} ({})", plain(&doc.report.subject), plain(&doc.report.generated));
+    let _ = writeln!(o, "  as of     {}", doc.as_of);
+    let _ = writeln!(o, "  result    {}", result_line(doc));
+    let s = &doc.summary;
+    let _ = writeln!(o, "\n  violations {}   pending {}   waived {}   suppressed {}", s.violations, s.pending, s.waived, s.suppressed);
+    for (state, heading) in SECTIONS {
+        let items: Vec<&Entry> = doc.entries.iter().filter(|e| e.state == state).collect();
+        if items.is_empty() {
+            continue;
+        }
+        let _ = writeln!(o, "\n  {} ({})", heading.to_uppercase(), items.len());
+        let _ = writeln!(o, "  {:<9} {:<32} {:<24} LOCATION", "SEVERITY", "RULE", "ASSET");
+        for e in items {
+            let asset = plain(&e.finding.asset);
+            let asset = if asset.chars().count() > 24 { asset.chars().take(23).collect::<String>() + "…" } else { asset };
+            let n = note(e);
+            let n = if n.is_empty() { String::new() } else { format!("  [{}]", plain(&n)) };
+            let _ = writeln!(o, "  {:<9} {:<32} {:<24} {}{n}", e.severity.label(), e.rule_id, asset, plain(&location(e)));
+        }
+    }
+    o
+}
+
+fn to_markdown(doc: &PolicyCheck) -> String {
+    let mut o = String::new();
+    let _ = writeln!(o, "# Policy check: {}\n", cell(&doc.report.subject));
+    let _ = writeln!(o, "| | |\n|---|---|");
+    let _ = writeln!(o, "| Rule set | {} |", cell(&title(doc)));
+    let _ = writeln!(o, "| Rule file | `{}` |", cell(doc.policy.path.as_deref().unwrap_or("-")));
+    let _ = writeln!(o, "| Rule file SHA-256 | `{}` |", doc.policy.sha256);
+    let _ = writeln!(o, "| Report | {} ({}) |", cell(&doc.report.subject), cell(&doc.report.generated));
+    let _ = writeln!(o, "| As of | {} |", doc.as_of);
+    let _ = writeln!(o, "| Result | {} |", cell(&result_line(doc)));
+    let s = &doc.summary;
+    let _ = writeln!(o, "\n{} violation(s), {} pending, {} waived, {} suppressed.\n", s.violations, s.pending, s.waived, s.suppressed);
+    for (state, heading) in SECTIONS {
+        let items: Vec<&Entry> = doc.entries.iter().filter(|e| e.state == state).collect();
+        if items.is_empty() {
+            continue;
+        }
+        let _ = writeln!(o, "## {heading} ({})\n", items.len());
+        let _ = writeln!(o, "| Severity | Rule | Asset | Location | Note |\n|---|---|---|---|---|");
+        for e in items {
+            let _ = writeln!(
+                o,
+                "| {} | `{}` | {} | `{}` | {} |",
+                e.severity.label(),
+                e.rule_id,
+                cell(&e.finding.asset),
+                cell(&location(e)),
+                cell(&note(e))
+            );
+        }
+        let _ = writeln!(o);
+    }
+    let _ = writeln!(o, "## Rules\n");
+    let _ = writeln!(o, "| Rule | Action | Severity | Date | Description | Source |\n|---|---|---|---|---|---|");
+    let _ =
+        writeln!(o, "| `{PRIVATE_KEY_RULE_ID}` | deny | critical | | {} | built in |", cell(PolicyCheck::private_key_rule_description()));
+    for r in &doc.policy.rules {
+        let action = match r.action {
+            rules::Action::Deny => "deny",
+            rules::Action::Waive => "waive",
+        };
+        let date = match (&r.after, &r.until) {
+            (Some(a), _) => format!("after {a}"),
+            (None, Some(u)) => format!("until {u}"),
+            _ => String::new(),
+        };
+        let source = r.source.as_deref().map(|u| format!("<{u}>")).unwrap_or_default();
+        let _ = writeln!(
+            o,
+            "| `{}` | {action} | {} | {date} | {} | {source} |",
+            r.id,
+            r.severity.map(|p| p.label()).unwrap_or(""),
+            cell(&r.description),
+        );
+    }
+    let _ = writeln!(o, "\n## How to read this\n");
+    let _ = writeln!(
+        o,
+        "- A *violation* is a finding a deny rule matches after the rule's deadline. *Pending* matches become violations once the deadline passes.\n\
+         - Rules are the organisation's own; AegisQ only evaluates them. A passing check covers what the scan found, not cryptography it could not see, and is not a legal or regulatory assessment.\n\
+         - Private-key findings are always a violation of `{PRIVATE_KEY_RULE_ID}`; no rule, date or suppression waives them.\n\
+         - The rule file SHA-256 identifies the exact rules evaluated; pin it with `--policy-sha256`."
+    );
+    o
+}
+
+fn sarif_level(p: Priority) -> &'static str {
+    match p {
+        Priority::Critical | Priority::High => "error",
+        Priority::Medium => "warning",
+        _ => "note",
+    }
+}
+
+/// SARIF 2.1.0: one result per violation, waived match (as an `external`
+/// suppression) and suppressed match (`inSource`). Pending matches are not
+/// results until their deadline passes.
+fn to_sarif(doc: &PolicyCheck) -> Value {
+    let mut rules: Vec<Value> = vec![json!({
+        "id": PRIVATE_KEY_RULE_ID,
+        "shortDescription": {"text": PolicyCheck::private_key_rule_description()},
+        "properties": {"severity": "critical"},
+    })];
+    for r in doc.policy.rules.iter().filter(|r| r.action == rules::Action::Deny) {
+        let mut rule = json!({
+            "id": r.id,
+            "shortDescription": {"text": plain(&r.description)},
+            "properties": {"severity": r.severity.map(|p| p.label())},
+        });
+        if let Some(u) = &r.source {
+            rule["helpUri"] = Value::String(u.clone());
+        }
+        if let Some(a) = &r.after {
+            rule["properties"]["after"] = Value::String(a.clone());
+        }
+        rules.push(rule);
+    }
+    let index = |id: &str| rules.iter().position(|r| r["id"] == id);
+
+    let results: Vec<Value> = doc
+        .entries
+        .iter()
+        .filter(|e| e.state != State::Pending)
+        .filter_map(|e| {
+            let rule_index = index(&e.rule_id)?;
+            let mut physical = json!({"artifactLocation": {"uri": e.finding.path}});
+            if let Some(l) = e.finding.line {
+                physical["region"] = json!({"startLine": l});
+            }
+            let mut text = format!("{}: {} ({})", plain(&e.description), plain(&e.finding.asset), e.finding.status.label());
+            if let Some(d) = &e.deadline {
+                let _ = write!(text, "; deadline {d}");
+            }
+            text.push('.');
+            let mut result = json!({
+                "ruleId": e.rule_id,
+                "ruleIndex": rule_index,
+                "level": sarif_level(e.severity),
+                "message": {"text": text},
+                "locations": [{"physicalLocation": physical}],
+                "partialFingerprints": {"aegisqFindingHash/v1": e.finding.fingerprint},
+                "properties": {"severity": e.severity.label(), "state": e.state.label()},
+            });
+            match e.state {
+                State::Waived => {
+                    let by = e.waived_by.as_deref().unwrap_or("");
+                    result["suppressions"] = json!([{"kind": "external", "justification": format!("waived by policy rule {by}")}]);
+                }
+                State::Suppressed => {
+                    let reason = e.suppression_reason.as_deref().unwrap_or("");
+                    result["suppressions"] = json!([{"kind": "inSource", "justification": reason}]);
+                }
+                _ => {}
+            }
+            Some(result)
+        })
+        .collect();
+
+    json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {
+                "name": "AegisQ policy check",
+                "version": doc.version,
+                "informationUri": "https://github.com/marioiubas/quantumencrypt",
+                "rules": rules,
+            }},
+            "properties": {
+                "policySha256": doc.policy.sha256,
+                "policyName": doc.policy.name,
+                "asOf": doc.as_of,
+                "passed": doc.passed,
+            },
+            "results": results,
+        }],
+    })
+}

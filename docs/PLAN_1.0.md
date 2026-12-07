@@ -363,7 +363,7 @@ Shared edits: crates/aegisq-policy/src/lib.rs: `pub mod rules;`.; crates/aegisq-
 Depends on: 05-01-schema-contract
 
 Acceptance:
-- The rule 'no RSA key transport in scope Archive after 2027-06-30' fires on the examples/simulated-bank report with --as-of 2027-07-01 and not with --as-of 2027-06-01; exit codes are 1 and 0.
+- The rule 'no RSA key transport in scope Archive after 2027-06-30' fires on the examples/simulated-bank report with --as-of 2027-07-01 and not with --as-of 2027-06-01; exit codes are 1 and 0. (Amended at integration: the exit codes are checked on the bank scanned with `--exclude 'secrets/**'`, because the bank's private-key fixture is always a violation and so trips the gate on any date. On the whole bank the rule is a violation on 2027-07-01 and pending on 2027-06-01.)
 - A rule trying to waive private-key findings is rejected at load (exit 2).
 - A --policy-sha256 mismatch exits 2 before evaluation.
 - SARIF output validates; JSON output carries schema_version.

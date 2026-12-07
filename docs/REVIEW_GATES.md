@@ -42,6 +42,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-bench/src/acvp.rs` | The ACVP vector-set parser (T19) |
 | `G-SEC` | `crates/aegisq-report/src/diff.rs` | The report parser behind `aegisq diff` (T12) |
 | `G-SEC` | `crates/aegisq-bench/src/providers/external.rs` | The out-of-process provider protocol: the child process started by `bench kat --provider-cmd` and the parser of its responses (T29) |
+| `G-SEC` | `crates/aegisq-policy/src/rules.rs` | The policy rule parser behind `aegisq policy check`, and the invariant that no rule can waive a private-key finding (T26) |
 
 The G-CRYPTO entry is the classification *snapshot*, not `algorithm.rs`: refactoring `algorithm.rs` without changing any classification leaves the snapshot, and so the review, intact. Later workstreams add their paths here and to `GATED` in `scripts/check_review_gates.py` in the same commit as the feature (for example the signing code of 05-05, the archive walkers of v0.7, the STARTTLS and SOCKS5 code of v0.8). A test keeps this table and the script in step.
 

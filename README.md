@@ -223,7 +223,7 @@ See [docs/SECURITY_ASSUMPTIONS.md](docs/SECURITY_ASSUMPTIONS.md) for the full mo
 
 To gate CI on the scan, add `--fail-on high`: the command exits with status 1 when any finding is at or above that priority. Status 2 means the scan itself failed.
 
-The JSON report, the `aegisq diff` JSON and the `aegisq bench kat` and `aegisq bench sizes` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed, and a test diffs the 0.4.0 report in `tests/compat/v0.4.0/` against the current output. Their JSON Schemas (draft 2020-12, generated from the Rust types) are published in `schemas/`: `aegisq-report.v1.schema.json`, `aegisq-diff.v1.schema.json` and `aegisq-bench.v1.schema.json`. They allow unknown properties, so a 1.x consumer keeps validating newer 1.x reports.
+The JSON report, the `aegisq diff` JSON, the `aegisq policy check` JSON and the `aegisq bench kat` and `aegisq bench sizes` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed, and a test diffs the 0.4.0 report in `tests/compat/v0.4.0/` against the current output. Their JSON Schemas (draft 2020-12, generated from the Rust types) are published in `schemas/`: `aegisq-report.v1.schema.json`, `aegisq-diff.v1.schema.json`, `aegisq-bench.v1.schema.json` and `aegisq-policy-check.v1.schema.json` (and `aegisq-policy-rules.v1.schema.json` for rule files). They allow unknown properties, so a 1.x consumer keeps validating newer 1.x reports.
 
 For byte-identical output from the same input (to commit reports, or to compare them as files), add `--reproducible`, or set [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/). The clock is fixed to `SOURCE_DATE_EPOCH`, or to 1970-01-01T00:00:00Z when it is unset. That clock also measures certificate lifetimes, so set it to the date you want to assess at. The CBOM serial number is then derived from the CBOM's content instead of being random.
 
@@ -260,6 +260,28 @@ aegisq diff before.json after.json --format markdown --output progress.md
 ```
 
 In a pull request, `aegisq diff main.json pr.json --fail-on-new high` fails only on findings the change introduces or makes worse. *Resolved* means no longer detected by static analysis. It is evidence of progress, not proof that the old cryptography is gone from production. The diff warns when the two scans used different policies or AegisQ versions.
+
+## Policy as code
+
+`aegisq policy check` evaluates your own rules, written as data in a TOML file, against a JSON report:
+
+```toml
+schema_version = 1
+
+[[rule]]
+id = "archive-rsa-key-transport"
+description = "No RSA key transport in scope Archive after 2027-06-30"
+scope = "Archive*"
+match = { family = ["rsa"], usage = ["key-establishment"] }
+after = 2027-06-30
+severity = "high"
+```
+
+```bash
+aegisq policy check --policy rules.toml scan.json --as-of 2027-07-01 --policy-sha256 <sha256 of rules.toml>
+```
+
+Matches before a rule's deadline are listed as *pending*; after it they are violations and the command exits 1. Waive rules exempt matching findings, optionally until a date, and stay visible in the output. Private-key findings are always a violation: no rule can waive them, and a rule that tries is rejected. Every output (text, JSON, SARIF, Markdown) names the rule file's SHA-256, and `--policy-sha256` refuses a rule file that differs (exit 2). AegisQ ships no rules of its own; see [docs/POLICY.md](docs/POLICY.md).
 
 ## Suppressing a finding
 
@@ -330,6 +352,7 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model of the scanner](docs/THREAT_MODEL.md)
+- [Policy as code](docs/POLICY.md): the rule file format of `aegisq policy check`
 - [Security assumptions and the risk model](docs/SECURITY_ASSUMPTIONS.md)
 - [Review status](docs/REVIEW_STATUS.md): which components use cryptography, and their human review state (none has had independent human review yet)
 - [Review gates](docs/REVIEW_GATES.md) and [contributing](CONTRIBUTING.md)

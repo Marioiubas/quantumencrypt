@@ -60,6 +60,7 @@ GATED = (
     GatedPath("G-SEC", "crates/aegisq-bench/src/acvp.rs", "ACVP vector parser"),
     GatedPath("G-SEC", "crates/aegisq-report/src/diff.rs", "report parser for aegisq diff"),
     GatedPath("G-SEC", "crates/aegisq-bench/src/providers/external.rs", "out-of-process provider protocol and child process"),
+    GatedPath("G-SEC", "crates/aegisq-policy/src/rules.rs", "policy rule parser and the private-key waiver invariant"),
 )
 
 GATES = ("G-SEC", "G-CRYPTO")

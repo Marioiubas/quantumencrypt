@@ -1,6 +1,6 @@
 [package]
 name = "aegisq-policy"
-description = "AegisQ risk engine: Mosca-model exposure, policy scopes and prioritisation"
+description = "AegisQ risk engine: Mosca-model exposure, policy scopes, prioritisation and policy rules"
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
@@ -13,5 +13,14 @@ aegisq-core.workspace = true
 globset.workspace = true
 schemars.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+# SHA-256 of policy rule files (`policy check --policy-sha256`).
+sha2.workspace = true
 thiserror = "2"
+time.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+time.workspace = true

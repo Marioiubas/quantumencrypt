@@ -108,14 +108,17 @@ trap 'rm -rf "$out"' EXIT
 cargo run --locked --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom "$out/bank.cbom.json" --sarif "$out/bank.sarif" --json "$out/bank.json" >/dev/null
 "$py" scripts/validate_cbom.py "$out/bank.cbom.json"
 # The native JSON formats against schemas/aegisq-*.v1.schema.json: the bank's
-# report, a diff from the v0.4.0 compat report, both bench reports, and the
-# v0.4.0 report itself.
+# report, a diff from the v0.4.0 compat report, both bench reports, a policy
+# check, and the v0.4.0 report itself.
 cargo run --locked --release -q -p aegisq-cli -- diff tests/compat/v0.4.0/simulated-bank.json "$out/bank.json" \
     --include-unchanged --format json --output "$out/bank.diff.json"
 cargo run --locked --release -q -p aegisq-cli -- bench kat --format json --output "$out/bench-kat.json"
 cargo run --locked --release -q -p aegisq-cli -- bench sizes --format json --output "$out/bench-sizes.json"
+# Exit 1 is expected: the bank's private-key fixture is always a policy violation.
+cargo run --locked --release -q -p aegisq-cli -- policy check --policy crates/aegisq-cli/tests/policy/archive-key-transport.toml \
+    "$out/bank.json" --as-of 2027-07-01 --format json --output "$out/bank.policy.json" || [ $? -eq 1 ]
 "$py" scripts/validate_report.py "$out/bank.json" "$out/bank.diff.json" "$out/bench-kat.json" "$out/bench-sizes.json" \
-    tests/compat/v0.4.0/simulated-bank.json
+    "$out/bank.policy.json" tests/compat/v0.4.0/simulated-bank.json
 
 if [ "$full" = 1 ]; then
     step "acvp-full: known-answer tests on the full ACVP vector sets"

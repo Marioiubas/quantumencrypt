@@ -50,6 +50,7 @@ Deferred to after 1.0, with reasons: **BoringSSL** (unversioned, no SecP256r1MLK
 ## v0.5 Evidence and governance
 
 - [x] **Published schemas and CLI contract tests**: JSON Schemas of the report, diff and bench formats generated from the types into `schemas/` with a drift test, validated in CI; a test that pins every subcommand's flags and the exit codes; the v0.4.0 report and CBOM in `tests/compat/v0.4.0/`, diffed against the current output by test
+- [x] **Policy as code over native JSON** (`aegisq policy check`): declarative TOML rules with scope and path globs, matches on asset, family, algorithm, status and usage, `after` deadlines and expiring waivers, as text, JSON, SARIF or Markdown, with the rule file's SHA-256 in every output and `--policy-sha256` to pin it. Private-key findings are always a violation and cannot be waived ([POLICY.md](POLICY.md)). CBOM input follows in 05-03
 
 ## Later: components that *implement* cryptography
 

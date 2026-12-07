@@ -13,6 +13,8 @@ Each file is one of AegisQ's native JSON formats, recognised by its content
   diff    `aegisq diff --format json`  -> schemas/aegisq-diff.v1.schema.json
   bench   `aegisq bench kat|sizes --format json`
           -> schemas/aegisq-bench.v1.schema.json
+  policy  `aegisq policy check --format json`
+          -> schemas/aegisq-policy-check.v1.schema.json
 
 The schemas are generated from the Rust types (a drift test keeps them
 current) and are read from --schema-dir, which defaults to schemas/ in this
@@ -34,6 +36,7 @@ KINDS = {
     "report": "aegisq-report.v1.schema.json",
     "diff": "aegisq-diff.v1.schema.json",
     "bench": "aegisq-bench.v1.schema.json",
+    "policy": "aegisq-policy-check.v1.schema.json",
 }
 DEFAULT_SCHEMA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "schemas")
 # Inputs larger than this are refused rather than parsed.
@@ -60,6 +63,8 @@ def detect_kind(doc):
     fmt = doc.get("format")
     if isinstance(fmt, str) and fmt.startswith("aegisq-bench-"):
         return "bench"
+    if doc.get("tool") == "aegisq" and fmt == "aegisq-policy-check":
+        return "policy"
     if doc.get("tool") == "aegisq" and {"before", "after", "entries"} <= doc.keys():
         return "diff"
     if doc.get("tool") == "aegisq" and "findings" in doc:
@@ -103,6 +108,8 @@ def describe(kind, doc):
         return f"AegisQ report ({len(doc.get('findings', []))} findings)"
     if kind == "diff":
         return f"AegisQ diff ({len(doc.get('entries', []))} entries)"
+    if kind == "policy":
+        return f"AegisQ policy check ({len(doc.get('entries', []))} entries)"
     return f"AegisQ bench report ({doc.get('format')})"
 
 
@@ -131,7 +138,7 @@ def main(argv=None):
         kind = args.kind or detect_kind(doc)
         if kind is None:
             hint = " (it looks like a CBOM: use scripts/validate_cbom.py)" if isinstance(doc, dict) and "bomFormat" in doc else ""
-            print(f"INVALID: {path} is not AegisQ native JSON (report, diff or bench){hint}")
+            print(f"INVALID: {path} is not AegisQ native JSON (report, diff, bench or policy check){hint}")
             invalid += 1
             continue
         try:

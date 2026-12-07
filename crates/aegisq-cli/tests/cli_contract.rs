@@ -4,8 +4,8 @@
 //!   names, whether a flag takes a value, its default and its possible
 //!   values, and the positional arguments in order;
 //! * exit codes: 0 means OK, 1 means a gate tripped (`--fail-on`,
-//!   `--fail-on-new`, a KAT failure), 2 means a usage, config or allow-list
-//!   error;
+//!   `--fail-on-new`, a policy violation, a KAT failure), 2 means a usage,
+//!   config or allow-list error;
 //! * `aegisq diff` reads the reports of every earlier release: each native
 //!   JSON report under `tests/compat/<version>/` is compared with the current
 //!   output for the same input and must show no change, and each CBOM there
@@ -218,7 +218,7 @@ fn top_level_commands_are_pinned() {
     if cfg!(feature = "bench") {
         expected.push("cmd bench");
     }
-    expected.extend(["cmd diff", "cmd classify", "cmd mosca", "cmd help", HELP, "-V, --version"]);
+    expected.extend(["cmd diff", "cmd policy", "cmd classify", "cmd mosca", "cmd help", HELP, "-V, --version"]);
     assert_interface(&[], &expected);
 }
 
@@ -277,6 +277,24 @@ fn diff_flags_are_pinned() {
 }
 
 #[test]
+fn policy_flags_are_pinned() {
+    assert_interface(&["policy"], &["cmd check", "cmd help", HELP]);
+    assert_interface(
+        &["policy", "check"],
+        &[
+            "arg <REPORT>",
+            "--policy <value>",
+            "--as-of <value>",
+            "--fail-on <value>",
+            "--policy-sha256 <value>",
+            "-f, --format <value> default=text values=text|json|sarif|markdown",
+            "-o, --output <value>",
+            HELP,
+        ],
+    );
+}
+
+#[test]
 fn classify_and_mosca_flags_are_pinned() {
     assert_interface(&["classify"], &["arg [NAMES]...", HELP]);
     assert_interface(&["mosca"], &["-x, --data-lifetime <value>", "-y, --migration-years <value>", "--config <value>", HELP]);
@@ -298,6 +316,38 @@ fn exit_0_when_nothing_trips() {
     expect_code(&["classify", "RSA-2048", "X25519MLKEM768"], 0);
     expect_code(&["mosca", "-x", "10", "-y", "5"], 0);
     expect_code(&["diff", COMPAT_BANK, COMPAT_BANK, "--fail-on-new", "info"], 0);
+    // Before its deadline a rule's matches are pending, not violations. The
+    // compat report's only private key (always a violation) is under
+    // secrets/, which is left out here.
+    let tmp = tempfile::tempdir().unwrap();
+    let rules = policy_rules(&tmp);
+    let no_secrets = report_without_secrets(&tmp);
+    expect_code(&["policy", "check", "--policy", &rules, &no_secrets, "--as-of", "2027-06-01"], 0);
+}
+
+/// The acceptance rule of 05-02-policy, written into `dir`.
+fn policy_rules(dir: &tempfile::TempDir) -> String {
+    let path = dir.path().join("rules.toml");
+    let rules = r#"schema_version = 1
+[[rule]]
+id = "archive-rsa-key-transport"
+description = "No RSA key transport in scope Archive after 2027-06-30"
+scope = "Archive*"
+match = { family = ["rsa"], usage = ["key-establishment"] }
+after = 2027-06-30
+severity = "high"
+"#;
+    std::fs::write(&path, rules).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+/// The v0.4.0 compat report without its findings under secrets/, written into `dir`.
+fn report_without_secrets(dir: &tempfile::TempDir) -> String {
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(repo().join(COMPAT_BANK)).unwrap()).unwrap();
+    doc["findings"].as_array_mut().unwrap().retain(|f| !f["location"]["path"].as_str().unwrap().starts_with("secrets/"));
+    let path = dir.path().join("no-secrets.json");
+    std::fs::write(&path, doc.to_string()).unwrap();
+    path.to_str().unwrap().to_string()
 }
 
 #[test]
@@ -313,6 +363,11 @@ fn exit_1_when_a_gate_trips() {
     expect_code(&["diff", before.to_str().unwrap(), COMPAT_BANK, "--fail-on-new", "info"], 1);
     // Without the gate the same diff is OK.
     expect_code(&["diff", before.to_str().unwrap(), COMPAT_BANK], 0);
+    // A policy violation: a deadline that has passed, or a private key.
+    let rules = policy_rules(&tmp);
+    let no_secrets = report_without_secrets(&tmp);
+    expect_code(&["policy", "check", "--policy", &rules, &no_secrets, "--as-of", "2027-07-01"], 1);
+    expect_code(&["policy", "check", "--policy", &rules, COMPAT_BANK, "--as-of", "2027-06-01"], 1);
 }
 
 #[test]
@@ -334,6 +389,14 @@ fn exit_2_on_usage_and_config_errors() {
     expect_code(&["diff", COMPAT_BANK, missing], 2);
     expect_code(&["diff", COMPAT_CBOM, COMPAT_BANK], 2);
     expect_code(&["diff", COMPAT_BANK, COMPAT_BANK, "--fail-on-new", "urgent"], 2);
+    let rules = policy_rules(&tmp);
+    let zeros = "0".repeat(64);
+    expect_code(&["policy", "check", "--policy", &rules, COMPAT_BANK, "--policy-sha256", &zeros], 2);
+    expect_code(&["policy", "check", "--policy", &rules, COMPAT_BANK, "--as-of", "2027-02-30"], 2);
+    expect_code(&["policy", "check", "--policy", &rules, COMPAT_BANK, "--fail-on", "urgent"], 2);
+    expect_code(&["policy", "check", "--policy", missing, COMPAT_BANK], 2);
+    expect_code(&["policy", "check", "--policy", &rules, COMPAT_CBOM], 2);
+    expect_code(&["policy", "check", COMPAT_BANK], 2);
 
     // A report from a future major version is refused, not misread.
     let mut future: Value = serde_json::from_str(&std::fs::read_to_string(repo().join(COMPAT_BANK)).unwrap()).unwrap();

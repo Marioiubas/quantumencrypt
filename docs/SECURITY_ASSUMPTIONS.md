@@ -86,3 +86,10 @@ They assume a maintained, preferably validated provider. They are not a substitu
 - interoperability testing with every counterparty.
 
 Experimental libraries are flagged. The Open Quantum Safe maintainers explicitly advise against relying on liboqs to protect sensitive production data.
+
+## 6. What `aegisq policy check` shows
+
+- **The rules are the organisation's, not AegisQ's.** `policy check` evaluates the rule file it is given and ships no rules except the built-in private-key rule. A passing check means no finding in the report matched a deny rule past its deadline without being waived or suppressed. It says nothing about cryptography the scan did not see (section 3), and it is not a legal or regulatory assessment. Example timeline packs are mappings to verify against their sources.
+- **Deadlines are evaluated on one date.** `--as-of` defaults to today (UTC); every output states the date used. A rule with `after = 2027-06-30` is a violation from 2027-07-01.
+- **Scope rules depend on the scan's policy.** `scope` matches the policy scope a finding fell into when the report was written, so the same rule can match differently when `aegisq.toml` scopes change between scans.
+- **Waivers are trusted.** A waive rule can exempt any finding except a private key. Review waivers like code, give them an expiry with `until`, and pin the rule file with `--policy-sha256` where the code under test must not change its own gate.

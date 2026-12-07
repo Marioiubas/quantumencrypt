@@ -1,0 +1,405 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AegisQ policy rule file, schema_version 1",
+  "description": "The TOML rule file read by `aegisq policy check --policy`, described as JSON (TOML dates as YYYY-MM-DD strings). Unknown keys are rejected. Generated from the Rust types.",
+  "type": "object",
+  "properties": {
+    "description": {
+      "description": "What the rule set is for.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "name": {
+      "description": "A name for the rule set, shown in every output.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "rule": {
+      "description": "The rules, in any order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Rule"
+      },
+      "maxItems": 4096
+    },
+    "schema_version": {
+      "description": "Version of the rule file format. Always 1.",
+      "type": "integer",
+      "format": "uint32",
+      "const": 1,
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version"
+  ],
+  "$defs": {
+    "Action": {
+      "description": "What a rule does with the findings it matches.",
+      "oneOf": [
+        {
+          "description": "Matching findings are violations (after the deadline, if any).",
+          "type": "string",
+          "const": "deny"
+        },
+        {
+          "description": "Matching findings are exempt from deny rules (until the expiry, if any).",
+          "type": "string",
+          "const": "waive"
+        }
+      ]
+    },
+    "AssetSelector": {
+      "description": "Kinds of asset a rule can match.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "algorithm",
+            "certificate",
+            "protocol",
+            "private-key",
+            "public-key",
+            "library"
+          ]
+        },
+        {
+          "description": "Private and public keys.",
+          "type": "string",
+          "const": "key-material"
+        }
+      ]
+    },
+    "Date": {
+      "description": "A calendar date, YYYY-MM-DD. In TOML, a local date (2027-06-30) or a string (\"2027-06-30\").",
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "Family": {
+      "description": "Algorithm family. Parameters (key size, curve, mode) live on [`Algorithm`].",
+      "type": "string",
+      "enum": [
+        "rsa",
+        "dsa",
+        "dh",
+        "ecdsa",
+        "ecdh",
+        "ed-dsa",
+        "xdh",
+        "ml-kem",
+        "ml-dsa",
+        "slh-dsa",
+        "fn-dsa",
+        "hybrid-kem",
+        "aes",
+        "cha-cha20",
+        "des",
+        "triple-des",
+        "rc4",
+        "blowfish",
+        "md5",
+        "sha1",
+        "sha2",
+        "sha3",
+        "blake",
+        "hmac",
+        "kdf",
+        "other"
+      ]
+    },
+    "Match": {
+      "description": "What a rule matches. Keys left out match anything.",
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "description": "Globs over the algorithm name (`RSA-2048`, `ECDSA-P256`, `RSA*`), case-insensitive.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "asset": {
+          "description": "Kind of asset. `key-material` means private and public keys.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/AssetSelector"
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "family": {
+          "description": "Algorithm family, as in the JSON report (`rsa`, `ecdh`, `ml-kem`, ...). Certificates match on their signature and key algorithms.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/Family"
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "status": {
+          "description": "Effective quantum status, as in the JSON report (`quantum-vulnerable`, `hybrid`, ...).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/QuantumStatus"
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "usage": {
+          "description": "What the cryptography is used for (`key-establishment`, `authentication`, ...).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/Usage"
+          },
+          "maxItems": 256,
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "Priority": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ]
+    },
+    "QuantumStatus": {
+      "description": "What a CRQC (or today's classical cryptanalysis) does to an algorithm.\n\nOrdered from most to least urgent so that sorting puts the worst first.",
+      "oneOf": [
+        {
+          "description": "Broken or deprecated under *classical* attack today (MD5, SHA-1, DES,\nRC4, RSA-1024, AES-ECB...). Fix regardless of quantum timelines.",
+          "type": "string",
+          "const": "classically-broken"
+        },
+        {
+          "description": "Broken in polynomial time by Shor's algorithm on a CRQC\n(RSA, finite-field DH/DSA, all elliptic-curve schemes).",
+          "type": "string",
+          "const": "quantum-vulnerable"
+        },
+        {
+          "description": "Survives known quantum attacks but with a reduced margin; review\nagainst policy (e.g. AES-128 where CNSA 2.0-style AES-256 is required).",
+          "type": "string",
+          "const": "reduced-margin"
+        },
+        {
+          "description": "Classical + post-quantum hybrid (e.g. X25519MLKEM768).",
+          "type": "string",
+          "const": "hybrid"
+        },
+        {
+          "description": "Standardised post-quantum algorithm, or symmetric/hash primitive with\nadequate margin against Grover-type attacks.",
+          "type": "string",
+          "const": "quantum-resistant"
+        },
+        {
+          "description": "Not enough information to classify.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "Rule": {
+      "description": "One rule. `id` and `description` are required; a deny rule also needs a\n`severity`, and every rule needs at least one of `scope`, `paths` and\n`match`.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "description": "`deny` (default): matching findings are violations. `waive`: matching findings are exempt from deny rules.",
+          "$ref": "#/$defs/Action",
+          "default": "deny"
+        },
+        "after": {
+          "description": "Deny rules: the deadline. Matches are violations only on dates after it, and pending until then.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "description": "What the rule requires, for people.",
+          "type": "string",
+          "minLength": 1
+        },
+        "id": {
+          "description": "Unique identifier: 1-64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit. `aegisq.*` is reserved.",
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+        },
+        "match": {
+          "description": "What the finding must be. Every key given must match; within a key, any value may.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Match"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paths": {
+          "description": "Globs over the finding's path relative to the scan root; any may match.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1
+        },
+        "quote": {
+          "description": "The sentence of the source the rule is based on.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "retrieved": {
+          "description": "When the source was read.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "description": "Glob over the name of the policy scope (`aegisq.toml` `[[scope]]`) a finding fell into, case-insensitive. A finding outside every scope never matches.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "severity": {
+          "description": "Deny rules: the severity of a violation (required).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Priority"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "description": "A link to the source of the rule, for people (http or https). Never fetched.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "until": {
+          "description": "Waive rules: the last date on which the waiver applies.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verified_by": {
+          "description": "Who checked the rule against its source. Filled in by a person, never by a tool.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "description"
+      ]
+    },
+    "Usage": {
+      "description": "What the cryptography is *used for*. This, not the algorithm alone,\ndecides which quantum threat applies:\n\n* confidentiality uses (key establishment, encryption) are exposed to\n  *harvest now, decrypt later*: traffic recorded today is broken later;\n* authentication uses (signatures) are exposed only while a vulnerable key\n  is still trusted after a CRQC exists.",
+      "oneOf": [
+        {
+          "description": "Key agreement / key transport (TLS, SSH, VPN handshakes, key wrapping).",
+          "type": "string",
+          "const": "key-establishment"
+        },
+        {
+          "description": "Encryption of data at rest or in transit.",
+          "type": "string",
+          "const": "data-encryption"
+        },
+        {
+          "description": "Digital signatures for authentication (certificates, tokens, mTLS).",
+          "type": "string",
+          "const": "authentication"
+        },
+        {
+          "description": "Signatures that authorise value transfer (payments, blockchain transactions).",
+          "type": "string",
+          "const": "transaction-signing"
+        },
+        {
+          "description": "Code, firmware or document signing with long-lived verification needs.",
+          "type": "string",
+          "const": "code-or-document-signing"
+        },
+        {
+          "description": "Hashing / integrity.",
+          "type": "string",
+          "const": "integrity"
+        },
+        {
+          "description": "Not determinable from the evidence.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    }
+  }
+}

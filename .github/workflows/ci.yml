@@ -217,6 +217,8 @@ jobs:
       - run: cargo run --locked --release -q -p aegisq-cli -- diff tests/compat/v0.4.0/simulated-bank.json bank.json --include-unchanged --format json --output bank.diff.json
       - run: cargo run --locked --release -q -p aegisq-cli -- bench kat --format json --output bench-kat.json
       - run: cargo run --locked --release -q -p aegisq-cli -- bench sizes --format json --output bench-sizes.json
+      # Exit 1 is expected: the bank's private-key fixture is always a policy violation.
+      - run: cargo run --locked --release -q -p aegisq-cli -- policy check --policy crates/aegisq-cli/tests/policy/archive-key-transport.toml bank.json --as-of 2027-07-01 --format json --output bank.policy.json || test $? -eq 1
       - name: Validator dependencies (pinned)
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
@@ -229,9 +231,9 @@ jobs:
       # The native JSON formats against schemas/aegisq-*.v1.schema.json, which
       # are generated from the Rust types (the schema_drift tests keep them
       # current): the bank's report, a diff from the v0.4.0 compat report,
-      # both bench reports, and the v0.4.0 report itself.
+      # both bench reports, a policy check, and the v0.4.0 report itself.
       - run: '"$RUNNER_TEMP/venv/bin/python" scripts/tests/test_validate_report.py'
-      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/validate_report.py bank.json bank.diff.json bench-kat.json bench-sizes.json tests/compat/v0.4.0/simulated-bank.json'
+      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/validate_report.py bank.json bank.diff.json bench-kat.json bench-sizes.json bank.policy.json tests/compat/v0.4.0/simulated-bank.json'
 
   acvp-full:
     name: Known-answer tests on the full ACVP vector sets

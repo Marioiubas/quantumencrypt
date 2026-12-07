@@ -7,6 +7,7 @@ pub mod bench;
 pub mod classify;
 pub mod diff;
 pub mod mosca;
+pub mod policy;
 #[cfg(feature = "probe")]
 pub mod probe;
 pub mod scan;

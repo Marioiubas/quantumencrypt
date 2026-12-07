@@ -32,6 +32,11 @@ enum Command {
     },
     /// Compare two AegisQ JSON reports (from `scan --json`) to track migration progress.
     Diff(cmd::diff::DiffArgs),
+    /// Check AegisQ JSON reports against declarative policy rules (policy as code).
+    Policy {
+        #[command(subcommand)]
+        command: cmd::policy::PolicyCommand,
+    },
     /// Classify algorithm, cipher-suite, group or OID names.
     Classify(cmd::classify::ClassifyArgs),
     /// Evaluate Mosca's inequality for given lifetimes.
@@ -47,6 +52,7 @@ fn main() -> ExitCode {
         #[cfg(feature = "bench")]
         Command::Bench { command } => cmd::bench::run(command),
         Command::Diff(a) => cmd::diff::run(a),
+        Command::Policy { command } => cmd::policy::run(command),
         Command::Classify(a) => cmd::classify::run(a),
         Command::Mosca(a) => cmd::mosca::run(a),
     };
