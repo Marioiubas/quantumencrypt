@@ -263,6 +263,18 @@ In a pull request, `aegisq diff main.json pr.json --fail-on-new high` fails only
 
 Either side can also be a CycloneDX 1.6 CBOM (detected by content, up to 32 MiB). AegisQ's own CBOMs carry each finding's fingerprint and assessment (`aegisq:fingerprint` and `aegisq:occurrenceIdentity` on every component, one per occurrence), so a CBOM compares exactly like the JSON of the same scan. A CBOM from another tool, or from AegisQ before 0.5, is read *best effort*: each occurrence of a cryptographic asset is identified by the component's `bom-ref`, its algorithm and its location, classified by AegisQ and assessed with the default assumptions, and the diff says so. Key-material `value` fields are never read, so they cannot reach any output. See [examples/cbom/](examples/cbom/).
 
+### Signed reports (experimental, UNREVIEWED)
+
+Built with `--features experimental-signing` (off by default, outside the stability contract, and not yet reviewed by an independent human, so every output says `UNREVIEWED`), AegisQ can check that a report is exactly the one someone signed. AegisQ never signs and never holds a key: sign with `ssh-keygen` (a file key, a hardware token or an agent), `cosign` or an HSM.
+
+```bash
+ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n aegisq-report after.json     # writes after.json.sig
+aegisq verify after.json --allowed-signers allowed_signers             # exit 0 verified, 1 not
+aegisq diff before.json after.json --require-signed --allowed-signers allowed_signers
+```
+
+`--require-signed` refuses (exit 2) an input without a valid SSHSIG signature (Ed25519 or ECDSA P-256, namespace `aegisq-report`) at `<input>.sig` from a key in the OpenSSH allowed-signers file. `aegisq attest report.json` writes an in-toto statement naming the SHA-256 of the report's exact bytes (or an unsigned DSSE envelope, or the predicate alone for `cosign attest-blob`); sign the statement and check it with `aegisq verify report.json --statement report.statement.json --allowed-signers FILE`. Sigstore bundles are checked with `cosign verify-blob`. See [docs/design/signing.md](docs/design/signing.md).
+
 ## Policy as code
 
 `aegisq policy check` evaluates your own rules, written as data in a TOML file, against a JSON report or a CBOM (read as by `aegisq diff`):
@@ -311,8 +323,8 @@ crates/
   aegisq-policy/      Mosca model, aegisq.toml policy scopes, prioritisation and recommendations
   aegisq-probe/       allow-listed live TLS (rustls) and SSH (KEXINIT) probing
   aegisq-bench/       NIST ACVP known-answer tests (ML-KEM, ML-DSA, SLH-DSA) for aws-lc-rs and RustCrypto; size and handshake-byte measurements; hybrid TLS interop tests
-  aegisq-report/      CycloneDX 1.6 CBOM (written and read), SARIF, Markdown, text; scan-to-scan diff
-  aegisq-cli/         the `aegisq` binary (scan, probe, bench, diff, classify, mosca) and end-to-end tests
+  aegisq-report/      CycloneDX 1.6 CBOM (written and read), SARIF, Markdown, text; scan-to-scan diff; in-toto statements and SSHSIG verification (experimental-signing)
+  aegisq-cli/         the `aegisq` binary (scan, probe, bench, diff, policy, classify, mosca; attest and verify with experimental-signing) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
 examples/probe/            allow-list template for `aegisq probe`
 examples/cbom/             a CBOM as another tool might write it, for `diff` and `policy check` input
@@ -356,6 +368,7 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model of the scanner](docs/THREAT_MODEL.md)
 - [Policy as code](docs/POLICY.md): the rule file format of `aegisq policy check`
+- [Signed reports](docs/design/signing.md): design of `experimental-signing` (UNREVIEWED)
 - [Security assumptions and the risk model](docs/SECURITY_ASSUMPTIONS.md)
 - [Review status](docs/REVIEW_STATUS.md): which components use cryptography, and their human review state (none has had independent human review yet)
 - [Review gates](docs/REVIEW_GATES.md) and [contributing](CONTRIBUTING.md)

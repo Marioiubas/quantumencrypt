@@ -138,6 +138,13 @@ jobs:
       - name: No C dependencies in the pure-Rust CLI
         run: |
           ! cargo tree -p aegisq-cli --no-default-features -e normal --locked | grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v'
+      # experimental-signing (off by default, UNREVIEWED): attest, verify and
+      # diff --require-signed, pure Rust as well.
+      - run: cargo clippy --locked -p aegisq-report -p aegisq-cli --all-targets --no-default-features --features aegisq-cli/experimental-signing -- -D warnings
+      - run: cargo test --locked -p aegisq-report -p aegisq-cli --no-default-features --features aegisq-cli/experimental-signing
+      - name: No C dependencies with experimental-signing
+        run: |
+          ! cargo tree -p aegisq-cli --no-default-features --features experimental-signing -e normal --locked | grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v'
 
   msrv:
     name: Minimum supported Rust version (1.90)
@@ -163,6 +170,7 @@ jobs:
           toolchain: "1.90"
       - run: cargo +1.90 check --locked --workspace --all-targets
       - run: cargo +1.90 check --locked --workspace --all-targets --no-default-features
+      - run: cargo +1.90 check --locked -p aegisq-cli --all-targets --features experimental-signing
 
   deny:
     name: Advisories, licences, bans and sources (cargo-deny)

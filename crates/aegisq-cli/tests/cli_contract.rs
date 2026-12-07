@@ -218,7 +218,13 @@ fn top_level_commands_are_pinned() {
     if cfg!(feature = "bench") {
         expected.push("cmd bench");
     }
-    expected.extend(["cmd diff", "cmd policy", "cmd classify", "cmd mosca", "cmd help", HELP, "-V, --version"]);
+    expected.extend(["cmd diff", "cmd policy", "cmd classify", "cmd mosca"]);
+    // attest and verify are outside the contract while experimental-signing
+    // is off by default; they are listed so a change is still noticed.
+    if cfg!(feature = "experimental-signing") {
+        expected.extend(["cmd attest", "cmd verify"]);
+    }
+    expected.extend(["cmd help", HELP, "-V, --version"]);
     assert_interface(&[], &expected);
 }
 
@@ -261,19 +267,39 @@ fn bench_flags_are_pinned() {
 
 #[test]
 fn diff_flags_are_pinned() {
+    let mut expected = vec![
+        "arg <BEFORE>",
+        "arg <AFTER>",
+        "-f, --format <value> default=text values=text|json|markdown",
+        "-o, --output <value>",
+        "--include-unchanged",
+        "--fail-on-new <value>",
+        "--reproducible",
+    ];
+    // Outside the contract while experimental-signing is off by default.
+    if cfg!(feature = "experimental-signing") {
+        expected.extend(["--require-signed", "--allowed-signers <value>"]);
+    }
+    expected.push(HELP);
+    assert_interface(&["diff"], &expected);
+}
+
+#[cfg(feature = "experimental-signing")]
+#[test]
+fn attest_and_verify_flags_are_pinned() {
+    // Outside the contract while experimental-signing is off by default.
     assert_interface(
-        &["diff"],
+        &["attest"],
         &[
-            "arg <BEFORE>",
-            "arg <AFTER>",
-            "-f, --format <value> default=text values=text|json|markdown",
+            "arg <REPORT>",
+            "-f, --format <value> default=statement values=statement|dsse|predicate",
             "-o, --output <value>",
-            "--include-unchanged",
-            "--fail-on-new <value>",
+            "--policy <value>",
             "--reproducible",
             HELP,
         ],
     );
+    assert_interface(&["verify"], &["arg <REPORT>", "--sig <value>", "--allowed-signers <value>", "--statement <value>", HELP]);
 }
 
 #[test]

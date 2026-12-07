@@ -231,6 +231,8 @@ fn verify_sh_mirrors_the_ci_gates() {
         "--no-default-features",
         "AEGISQ_REQUIRE_INTEROP",
         "cargo tree -p aegisq-cli --no-default-features",
+        "--features aegisq-cli/experimental-signing",
+        "cargo tree -p aegisq-cli --no-default-features --features experimental-signing",
         "+1.90",
         "cargo deny",
         "validate_cbom.py",

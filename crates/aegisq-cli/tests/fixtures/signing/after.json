@@ -1,0 +1,167 @@
+{
+  "tool": "aegisq",
+  "schema_version": "1",
+  "version": "0.5.0-dev",
+  "generated": "2027-01-01T00:00:00Z",
+  "subject": "payments-service",
+  "policy_source": null,
+  "assumptions": {
+    "data_lifetime_years": 10.0,
+    "migration_years": 5.0,
+    "signature_validity_years": 0.0,
+    "crqc_cdf": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        5.0,
+        0.05
+      ],
+      [
+        10.0,
+        0.2
+      ],
+      [
+        15.0,
+        0.45
+      ],
+      [
+        20.0,
+        0.65
+      ],
+      [
+        25.0,
+        0.8
+      ],
+      [
+        30.0,
+        0.9
+      ],
+      [
+        40.0,
+        0.97
+      ]
+    ],
+    "crqc_cdf_is_illustrative_default": true,
+    "thresholds": {
+      "high": 0.3,
+      "medium": 0.1
+    },
+    "scopes": []
+  },
+  "summary": {
+    "total": 2,
+    "by_priority": {
+      "critical": 0,
+      "high": 1,
+      "info": 1,
+      "low": 0,
+      "medium": 0
+    },
+    "by_status": {
+      "quantum-resistant": 1,
+      "quantum-vulnerable": 1
+    },
+    "by_asset": {
+      "algorithm": 2
+    },
+    "action_required": 1,
+    "pq_safe": 1,
+    "suppressed": 0
+  },
+  "findings": [
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-2048",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "2048",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "payments.py",
+        "line": 8
+      },
+      "evidence": "return rsa.generate_private_key(public_exponent=65537, key_size=2048)",
+      "detector": "py.crypto.rsa.keygen.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "6914caf52d3e5d7b"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-256",
+        "family": "sha2",
+        "primitive": "hash",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "payments.py",
+        "line": 5
+      },
+      "evidence": "return hashlib.sha256(data).hexdigest()",
+      "detector": "py.hashlib",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "f30a706e83e86187"
+    }
+  ],
+  "stats": {
+    "by_kind": {
+      "python": 1
+    },
+    "files_scanned": 1,
+    "files_seen": 1,
+    "skipped_binary": 0,
+    "skipped_excluded": 0,
+    "skipped_too_large": 0,
+    "suppressed": 0,
+    "syntax_analysed": 0,
+    "syntax_fallbacks": 0
+  },
+  "warnings": []
+}

@@ -62,6 +62,8 @@ GATED = (
     GatedPath("G-SEC", "crates/aegisq-bench/src/providers/external.rs", "out-of-process provider protocol and child process"),
     GatedPath("G-SEC", "crates/aegisq-report/src/cbom_in.rs", "CBOM reader for diff and policy check; key-material values never read"),
     GatedPath("G-SEC", "crates/aegisq-policy/src/rules.rs", "policy rule parser and the private-key waiver invariant"),
+    GatedPath("G-CRYPTO", "crates/aegisq-report/src/attest.rs", "in-toto statements, SSHSIG verification and allowed signers"),
+    GatedPath("G-CRYPTO", "crates/aegisq-cli/src/cmd/attest.rs", "attest, verify and diff --require-signed"),
 )
 
 GATES = ("G-SEC", "G-CRYPTO")

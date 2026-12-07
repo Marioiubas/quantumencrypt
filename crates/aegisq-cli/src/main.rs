@@ -41,6 +41,12 @@ enum Command {
     Classify(cmd::classify::ClassifyArgs),
     /// Evaluate Mosca's inequality for given lifetimes.
     Mosca(cmd::mosca::MoscaArgs),
+    /// Write an in-toto statement over a report, for signing outside AegisQ (experimental, UNREVIEWED).
+    #[cfg(feature = "experimental-signing")]
+    Attest(cmd::attest::AttestArgs),
+    /// Verify an SSHSIG signature over a report against allowed signers (experimental, UNREVIEWED).
+    #[cfg(feature = "experimental-signing")]
+    Verify(cmd::attest::VerifyArgs),
 }
 
 fn main() -> ExitCode {
@@ -55,6 +61,10 @@ fn main() -> ExitCode {
         Command::Policy { command } => cmd::policy::run(command),
         Command::Classify(a) => cmd::classify::run(a),
         Command::Mosca(a) => cmd::mosca::run(a),
+        #[cfg(feature = "experimental-signing")]
+        Command::Attest(a) => cmd::attest::run_attest(a),
+        #[cfg(feature = "experimental-signing")]
+        Command::Verify(a) => cmd::attest::run_verify(a),
     };
     match r {
         Ok(code) => code,

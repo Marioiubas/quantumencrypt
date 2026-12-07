@@ -2,6 +2,8 @@
 //! output (`OutputArgs`, [`emit`], [`write_out`]) and policy loading
 //! (`PolicyArgs`, [`resolve_policy`]).
 
+#[cfg(feature = "experimental-signing")]
+pub mod attest;
 #[cfg(feature = "bench")]
 pub mod bench;
 pub mod classify;
@@ -144,17 +146,27 @@ pub fn resolve_policy(p: &PolicyArgs, root: Option<&Path>) -> Result<(Policy, Op
 /// CBOMs have their own, smaller cap ([`aegisq_report::cbom_in::MAX_CBOM_BYTES`]).
 pub const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Read the input of `diff` or `policy check`: an AegisQ JSON report or a
-/// CycloneDX 1.6 CBOM, told apart by content and read with a size cap.
-pub fn read_snapshot(path: &Path) -> Result<aegisq_report::diff::Snapshot> {
+/// Read a whole file, refusing (an error, exit 2) one larger than `cap` bytes.
+pub fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>> {
     use std::io::Read;
     let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
     let mut bytes = Vec::new();
-    file.take(MAX_REPORT_BYTES + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
-    if bytes.len() as u64 > MAX_REPORT_BYTES {
-        bail!("{} is larger than {MAX_REPORT_BYTES} bytes", path.display());
+    file.take(cap + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
+    if bytes.len() as u64 > cap {
+        bail!("{} is larger than {cap} bytes", path.display());
     }
-    aegisq_report::diff::Snapshot::from_bytes(&bytes).with_context(|| format!("{} cannot be read", path.display()))
+    Ok(bytes)
+}
+
+/// Parse the input of `diff` or `policy check`, already read from `path`: an
+/// AegisQ JSON report or a CycloneDX 1.6 CBOM, told apart by content.
+pub fn parse_snapshot(path: &Path, bytes: &[u8]) -> Result<aegisq_report::diff::Snapshot> {
+    aegisq_report::diff::Snapshot::from_bytes(bytes).with_context(|| format!("{} cannot be read", path.display()))
+}
+
+/// Read the input of `diff` or `policy check` with a size cap.
+pub fn read_snapshot(path: &Path) -> Result<aegisq_report::diff::Snapshot> {
+    parse_snapshot(path, &read_capped(path, MAX_REPORT_BYTES)?)
 }
 
 pub fn now_utc() -> OffsetDateTime {

@@ -44,8 +44,10 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-bench/src/providers/external.rs` | The out-of-process provider protocol: the child process started by `bench kat --provider-cmd` and the parser of its responses (T29) |
 | `G-SEC` | `crates/aegisq-report/src/cbom_in.rs` | The CBOM reader behind CBOM input to `aegisq diff` and `aegisq policy check`, including the rule that key-material values are never read (T27) |
 | `G-SEC` | `crates/aegisq-policy/src/rules.rs` | The policy rule parser behind `aegisq policy check`, and the invariant that no rule can waive a private-key finding (T26) |
+| `G-CRYPTO` | `crates/aegisq-report/src/attest.rs` | In-toto statements over reports, SSHSIG signature verification through `ssh-key`, and the allowed-signers parser (`experimental-signing`, T28) |
+| `G-CRYPTO` | `crates/aegisq-cli/src/cmd/attest.rs` | `aegisq attest`, `aegisq verify` and the check behind `diff --require-signed`: which bytes are verified and which failures exit 1 or 2 (`experimental-signing`, T28) |
 
-The G-CRYPTO entry is the classification *snapshot*, not `algorithm.rs`: refactoring `algorithm.rs` without changing any classification leaves the snapshot, and so the review, intact. Later workstreams add their paths here and to `GATED` in `scripts/check_review_gates.py` in the same commit as the feature (for example the signing code of 05-05, the archive walkers of v0.7, the STARTTLS and SOCKS5 code of v0.8). A test keeps this table and the script in step.
+The G-CRYPTO entry is the classification *snapshot*, not `algorithm.rs`: refactoring `algorithm.rs` without changing any classification leaves the snapshot, and so the review, intact. Later workstreams add their paths here and to `GATED` in `scripts/check_review_gates.py` in the same commit as the feature (for example the archive walkers of v0.7, the STARTTLS and SOCKS5 code of v0.8). A test keeps this table and the script in step.
 
 ## The classification snapshot
 

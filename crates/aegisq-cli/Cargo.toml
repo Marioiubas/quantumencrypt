@@ -37,7 +37,13 @@ ast = ["aegisq-discovery/ast"]
 probe = ["dep:aegisq-probe"]
 # `aegisq bench`: NIST ACVP known-answer tests for ML-KEM, ML-DSA and SLH-DSA providers (aws-lc-rs and RustCrypto).
 bench = ["dep:aegisq-bench"]
+# `aegisq attest`, `aegisq verify` and `diff --require-signed`: in-toto statements over
+# reports and verification of SSHSIG signatures made outside AegisQ. Off by default,
+# outside the stability contract, and UNREVIEWED until a human review is recorded.
+experimental-signing = ["aegisq-report/signing"]
 
 [dev-dependencies]
+base64.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tempfile.workspace = true

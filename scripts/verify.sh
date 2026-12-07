@@ -82,9 +82,18 @@ if grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v' <<<"$tree"; then
     fail "the pure-Rust CLI depends on C code (above)"
 fi
 
+step "pure-rust: experimental-signing (attest, verify, diff --require-signed)"
+cargo clippy --locked -p aegisq-report -p aegisq-cli --all-targets --no-default-features --features aegisq-cli/experimental-signing -- -D warnings
+cargo test --locked -p aegisq-report -p aegisq-cli --no-default-features --features aegisq-cli/experimental-signing
+tree=$(cargo tree -p aegisq-cli --no-default-features --features experimental-signing -e normal --locked)
+if grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v' <<<"$tree"; then
+    fail "experimental-signing depends on C code (above)"
+fi
+
 step "msrv: cargo +1.90 check, with and without default features"
 cargo +1.90 check --locked --workspace --all-targets
 cargo +1.90 check --locked --workspace --all-targets --no-default-features
+cargo +1.90 check --locked -p aegisq-cli --all-targets --features experimental-signing
 
 step "deny: advisories, licences, bans, sources"
 cargo deny --all-features --locked check

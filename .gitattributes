@@ -1,0 +1,2 @@
+# Signed and hashed test fixtures: their exact bytes matter.
+crates/aegisq-cli/tests/fixtures/signing/** -text

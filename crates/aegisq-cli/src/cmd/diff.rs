@@ -1,6 +1,6 @@
 //! `aegisq diff`: compare two AegisQ JSON reports or CycloneDX CBOMs.
 
-use super::{parse_priority, read_snapshot, write_out};
+use super::{parse_priority, parse_snapshot, read_capped, write_out, MAX_REPORT_BYTES};
 use aegisq_report::diff;
 use anyhow::Result;
 use clap::ValueEnum;
@@ -37,14 +37,33 @@ pub struct DiffArgs {
     /// two reports.
     #[arg(long)]
     reproducible: bool,
+    /// Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an
+    /// --allowed-signers key (experimental, UNREVIEWED).
+    #[cfg(feature = "experimental-signing")]
+    #[arg(long, requires = "allowed_signers")]
+    require_signed: bool,
+    /// OpenSSH allowed-signers file for --require-signed.
+    #[cfg(feature = "experimental-signing")]
+    #[arg(long, requires = "require_signed")]
+    allowed_signers: Option<PathBuf>,
 }
 
 pub fn run(a: DiffArgs) -> Result<ExitCode> {
     // Nothing to fix for --reproducible: see its help text.
     let _ = a.reproducible;
     let fail_on = a.fail_on_new.as_deref().map(parse_priority).transpose()?;
-    let before = read_snapshot(&a.before)?;
-    let after = read_snapshot(&a.after)?;
+    // Each input is read once; with --require-signed the signature is checked
+    // over the same bytes that are then compared.
+    let before_bytes = read_capped(&a.before, MAX_REPORT_BYTES)?;
+    let after_bytes = read_capped(&a.after, MAX_REPORT_BYTES)?;
+    #[cfg(feature = "experimental-signing")]
+    if let (true, Some(file)) = (a.require_signed, &a.allowed_signers) {
+        let signers = super::attest::signers_for_diff(file)?;
+        super::attest::require_signed(&a.before, &before_bytes, &signers)?;
+        super::attest::require_signed(&a.after, &after_bytes, &signers)?;
+    }
+    let before = parse_snapshot(&a.before, &before_bytes)?;
+    let after = parse_snapshot(&a.after, &after_bytes)?;
     let d = diff::diff(&before, &after, a.include_unchanged);
     let out = match a.format {
         DiffFormat::Text => diff::to_text(&d),
