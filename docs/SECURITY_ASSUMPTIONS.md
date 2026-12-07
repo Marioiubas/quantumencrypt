@@ -53,7 +53,7 @@ Exposure maps to priority through thresholds (defaults: **high ≥ 30%**, **medi
 ## 3. What discovery can and cannot see
 
 - **It sees configuration, not negotiation.** A TLS server configured with `X25519MLKEM768:X25519` still negotiates X25519 with clients that lack PQ support. When TLS groups are not configured at all, the effective set depends on the library version, and AegisQ reports this explicitly.
-- **Pattern rules work on single lines.** A call split across lines, or an algorithm chosen at runtime from configuration, can be missed. Dead code can be over-reported.
+- **Pattern rules work on single lines, except in Python, Java and Go.** There, syntax analysis joins calls split across lines, resolves constants defined in the same file, and ignores names inside strings and comments. In every language, a value computed at runtime, read from configuration, passed through a wrapper function, or defined in another file can be missed. Dead code can be over-reported.
 - **Vendored dependencies are skipped by default** (`--include-vendored` to include them). Transitive use through a library shows up only as the library dependency.
 - **Binaries, containers, HSM and KMS configuration, and databases are not scanned in v0.1.**
 

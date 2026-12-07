@@ -145,7 +145,7 @@ pub fn to_markdown(report: &Report) -> String {
     let _ = writeln!(
         o,
         "- Static, read-only analysis of files: source code (pattern rules), TLS/SSH configuration, certificates, public keys, private-key *headers* and dependency manifests. No network connections were made and no private key contents were read.\n\
-         - Pattern rules can miss indirect or multi-line usage and can over-report code that is never executed. Confirm findings before acting on them.\n\
+         - Pattern rules can miss indirect usage (values computed at runtime, read from configuration or defined in other files) and can over-report code that is never executed. Python, Java and Go are also parsed, so multi-line calls, same-file constants and names inside strings or comments are handled there; other languages use line rules only. Confirm findings before acting on them.\n\
          - Configuration shows what is *offered*, not what is negotiated. Confirm with authorised live probes.\n\
          - Recommendations name standardised algorithms (FIPS 203/204/205) and hybrid constructions. They are not a substitute for review by a cryptographer, or for FIPS 140-3 validated implementations where required."
     );

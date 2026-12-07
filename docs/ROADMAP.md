@@ -16,7 +16,8 @@ The order follows the vision document's recommendation: get the inventory right 
 
 ## v0.2 Discovery depth
 
-- [ ] **Syntax-aware source analysis** (tree-sitter) to follow multi-line calls, constants and simple data flow (`KEY_SIZE = 1024; ... key_size=KEY_SIZE`)
+- [x] **Syntax-aware source analysis** (tree-sitter) for Python, Java and Go: multi-line calls, intra-file constant propagation (`KEY_SIZE = 1024; ... key_size=KEY_SIZE`), and no matches inside strings or comments. See `examples/syntax-cases`
+- [ ] Extend syntax analysis to TypeScript/JavaScript, Rust and C#; follow constants across files and simple wrappers (`def make_key(bits): return rsa.generate_private_key(key_size=bits)`)
 - [ ] **Authorised live probes.** TLS handshakes that record negotiated groups and certificates, and SSH KEX offers. Probes run only against an explicit allow-list of targets, and the CLI refuses to scan targets that are not on it
 - [ ] **Binary and archive scanning**: JAR/WAR class constants, ELF/PE imports of libcrypto, container image layers
 - [ ] **Cloud KMS and HSM inventories** from exported configuration (key specs only, never key material)

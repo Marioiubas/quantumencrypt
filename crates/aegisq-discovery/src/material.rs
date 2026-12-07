@@ -259,7 +259,7 @@ mod tests {
         put(&[0x01, 0x00, 0x01]);
         let mut n = vec![0u8];
         n.push(0xC3);
-        n.extend(std::iter::repeat(0xAB).take(255));
+        n.extend(std::iter::repeat_n(0xAB, 255));
         put(&n);
         let b64 = base64::engine::general_purpose::STANDARD.encode(&blob);
         assert_eq!(ssh_rsa_bits(&b64), Some(2048));

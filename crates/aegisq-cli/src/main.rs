@@ -92,6 +92,9 @@ struct ScanArgs {
     /// Ignore `aegisq:ignore` comments, to audit what has been suppressed.
     #[arg(long)]
     no_suppressions: bool,
+    /// Use line rules only: no tree-sitter parsing of Python, Java or Go.
+    #[arg(long)]
+    no_syntax: bool,
     /// Hide findings below this priority in text output.
     #[arg(long, default_value = "low")]
     min_priority: String,
@@ -169,6 +172,7 @@ fn run_scan(a: ScanArgs) -> Result<ExitCode> {
         include_default_excluded: a.include_vendored,
         now,
         honor_suppressions: !a.no_suppressions,
+        syntax_analysis: !a.no_syntax,
         ..Default::default()
     };
     let result = scan(&a.path, &opts)?;

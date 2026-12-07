@@ -421,48 +421,100 @@ fn algorithms_for(c: &Compiled, caps: &regex::Captures) -> Vec<(Algorithm, bool)
     }
 }
 
-/// Scan one source file's contents.
+#[derive(Default)]
+struct LineState {
+    families: HashSet<Family>,
+    names: HashSet<String>,
+}
+
+struct Segment<'a> {
+    text: &'a str,
+    line: usize,
+    note: Option<String>,
+}
+
+/// Run the language's rules over one segment (a physical line, or a call
+/// rendered as a logical line). `accept` filters matches by start offset.
+fn scan_segment(lang: Lang, rel_path: &str, seg: &Segment, accept: &dyn Fn(usize) -> bool, st: &mut LineState, out: &mut Vec<Finding>) {
+    for c in COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)) {
+        let algos: Vec<(Algorithm, bool)> =
+            c.re.captures_iter(seg.text)
+                .filter(|caps| caps.get(0).is_some_and(|m| accept(m.start())))
+                .flat_map(|caps| algorithms_for(c, &caps))
+                .collect();
+        if algos.is_empty() {
+            continue;
+        }
+        let mut rule_families = HashSet::new();
+        for (a, fallback) in algos {
+            if st.families.contains(&a.family) && a.family != Family::Other && a.family != Family::HybridKem {
+                continue;
+            }
+            if !st.names.insert(a.name.clone()) {
+                continue;
+            }
+            rule_families.insert(a.family);
+            let usage = usage_from_algorithm(&a, c.rule.usage);
+            let mut f = Finding::new(
+                AssetKind::Algorithm,
+                Some(a),
+                usage,
+                Location { path: rel_path.to_string(), line: Some(seg.line + 1) },
+                c.rule.id,
+            )
+            .with_evidence(seg.text)
+            .with_confidence(c.rule.confidence);
+            f.fallback = fallback;
+            if let Some(n) = c.rule.note {
+                f = f.with_note(n);
+            }
+            if let Some(n) = &seg.note {
+                f = f.with_note(n.clone());
+            }
+            out.push(f);
+        }
+        st.families.extend(rule_families);
+    }
+}
+
+/// Scan one source file's contents with line rules only.
 pub fn scan_source(lang: Lang, rel_path: &str, text: &str) -> Vec<Finding> {
+    scan_source_with(lang, rel_path, text, None)
+}
+
+/// Scan one source file's contents. With a syntax [`Analysis`], calls that
+/// span lines or pass constants are also matched as logical lines (before
+/// the physical line, so their more precise result wins), and matches that
+/// start inside string literals or comments are discarded.
+///
+/// [`Analysis`]: crate::ast::Analysis
+pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::Analysis>) -> Vec<Finding> {
     let mut out = Vec::new();
-    for (idx, line) in text.lines().enumerate() {
+    let mut offset = 0;
+    for (idx, raw) in text.split_inclusive('\n').enumerate() {
+        let line_start = offset;
+        offset += raw.len();
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let mut st = LineState::default();
+
+        if let Some(calls) = syntax.and_then(|a| a.calls.get(&idx)) {
+            for call in calls {
+                let note = (!call.resolved.is_empty()).then(|| {
+                    let parts: Vec<String> = call.resolved.iter().map(|r| format!("{} = {} (line {})", r.name, r.value, r.line)).collect();
+                    format!("syntax analysis resolved {}", parts.join(", "))
+                });
+                let seg = Segment { text: &call.text, line: idx, note };
+                scan_segment(lang, rel_path, &seg, &|s| call.accepts(s), &mut st, &mut out);
+            }
+        }
+
         let trimmed = line.trim_start();
         if trimmed.is_empty() || lang.is_comment(trimmed) || line.len() > 2000 {
             continue;
         }
-        let mut seen_families: HashSet<Family> = HashSet::new();
-        let mut seen_names: HashSet<String> = HashSet::new();
-        for c in COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)) {
-            let algos: Vec<(Algorithm, bool)> = c.re.captures_iter(line).flat_map(|caps| algorithms_for(c, &caps)).collect();
-            if algos.is_empty() {
-                continue;
-            }
-            let mut rule_families = HashSet::new();
-            for (a, fallback) in algos {
-                if seen_families.contains(&a.family) && a.family != Family::Other && a.family != Family::HybridKem {
-                    continue;
-                }
-                if !seen_names.insert(a.name.clone()) {
-                    continue;
-                }
-                rule_families.insert(a.family);
-                let usage = usage_from_algorithm(&a, c.rule.usage);
-                let mut f = Finding::new(
-                    AssetKind::Algorithm,
-                    Some(a),
-                    usage,
-                    Location { path: rel_path.to_string(), line: Some(idx + 1) },
-                    c.rule.id,
-                )
-                .with_evidence(line)
-                .with_confidence(c.rule.confidence);
-                f.fallback = fallback;
-                if let Some(n) = c.rule.note {
-                    f = f.with_note(n);
-                }
-                out.push(f);
-            }
-            seen_families.extend(rule_families);
-        }
+        let seg = Segment { text: line, line: idx, note: None };
+        let accept = |s: usize| !syntax.is_some_and(|a| a.is_inert(line_start + s));
+        scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
     }
     out
 }

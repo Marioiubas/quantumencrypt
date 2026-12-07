@@ -38,12 +38,14 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 | Crate | Responsibility | Notes |
 |---|---|---|
 | `aegisq-core` | Algorithm taxonomy and finding model | `identify_all` parses plain names, JCA strings, OpenSSL/IANA cipher suites, TLS groups, SSH names, JOSE ids. `from_oid` maps PKIX OIDs, including ML-DSA, SLH-DSA and ML-KEM. No dependencies beyond `serde` |
-| `aegisq-discovery` | Scanners | Line-based regex rules, a small config parser per dialect, `x509-parser` for certificates. Never follows symlinks, skips binaries and files over 2 MiB, and excludes vendored and build directories by default |
+| `aegisq-discovery` | Scanners | Line-based regex rules, refined by tree-sitter syntax analysis for Python, Java and Go (`ast.rs`: multi-line calls, constant propagation, string/comment filtering), a small config parser per dialect, `x509-parser` for certificates. Never follows symlinks, skips binaries and files over 2 MiB, and excludes vendored and build directories by default |
 | `aegisq-policy` | Risk engine | `mosca`: piecewise-linear CRQC CDF and the three exposure horizons. `config`: `aegisq.toml` with glob scopes. `risk`: status → priority → recommendation |
 | `aegisq-report` | Output and comparison | The CBOM uses CycloneDX 1.6 `cryptographic-asset` components. AegisQ risk data lives in namespaced `properties`, so the document validates against the official schema. `diff` compares two JSON reports by finding fingerprint |
 | `aegisq-cli` | `aegisq` binary | `scan`, `diff`, `classify`, `mosca`. Exit codes: 0 ok, 1 gate hit (`scan --fail-on`, `diff --fail-on-new`), 2 error |
 
 ## Key modelling decisions
+
+**Syntax analysis refines the rules; it does not replace them.** For Python, Java and Go, `ast.rs` renders each multi-line call, and each call that passes a resolvable constant, as one logical line, which the same pattern rules scan before the physical line. A match in a rendered call must start in the callee, so nested calls are not reported twice. On physical lines, matches that start inside a string or comment are dropped. When parsing fails or exceeds its budget, the file gets line rules only and the scan records a warning. One rule set serves both paths, and every other language keeps working unchanged.
 
 **Usage is first-class.** The same RSA key is a harvest-now-decrypt-later problem when it wraps archive keys, and a much smaller one when it signs short-lived tokens. Rules record usage when the API reveals it (`Signature.getInstance` means authentication, `KeyAgreement` means key establishment). When usage is unknown, the risk engine assumes the worst case (confidentiality) and says so in the rationale.
 

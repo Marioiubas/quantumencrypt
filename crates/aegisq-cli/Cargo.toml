@@ -22,6 +22,11 @@ serde_json.workspace = true
 time.workspace = true
 uuid.workspace = true
 
+[features]
+default = ["ast"]
+# Syntax-aware analysis of Python, Java and Go (tree-sitter, needs a C compiler).
+ast = ["aegisq-discovery/ast"]
+
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true

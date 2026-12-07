@@ -16,6 +16,7 @@
 //! Findings covered by an `aegisq:ignore` comment are marked as suppressed
 //! (see [`suppress`]), not removed.
 
+pub mod ast;
 pub mod deps;
 pub mod material;
 pub mod protocols;
@@ -62,6 +63,9 @@ pub struct ScanOptions {
     pub now: OffsetDateTime,
     /// Honour `aegisq:ignore` comments. Turn off to audit what was suppressed.
     pub honor_suppressions: bool,
+    /// Parse Python, Java and Go with tree-sitter (see [`ast`]). Turn off to
+    /// use line rules only and run no C parser on scanned files.
+    pub syntax_analysis: bool,
 }
 
 impl Default for ScanOptions {
@@ -72,6 +76,7 @@ impl Default for ScanOptions {
             include_default_excluded: false,
             now: OffsetDateTime::now_utc(),
             honor_suppressions: true,
+            syntax_analysis: true,
         }
     }
 }
@@ -85,6 +90,10 @@ pub struct ScanStats {
     pub skipped_excluded: usize,
     /// Findings marked as suppressed by `aegisq:ignore`.
     pub suppressed: usize,
+    /// Files analysed with syntax-aware rules.
+    pub syntax_analysed: usize,
+    /// Files where syntax analysis failed or timed out (line rules only).
+    pub syntax_fallbacks: usize,
     /// Files scanned per detector kind (`python`, `config.tls`, `manifest`...).
     pub by_kind: BTreeMap<String, usize>,
 }
@@ -119,8 +128,14 @@ fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|b| *b == 0)
 }
 
-/// Scan a single file's bytes. `rel_path` is used for reporting only.
+/// Scan a single file's bytes with line rules only. `rel_path` is used for
+/// reporting only.
 pub fn scan_bytes(rel_path: &str, bytes: &[u8], now: OffsetDateTime, stats: &mut ScanStats) -> Vec<Finding> {
+    scan_bytes_with(rel_path, bytes, now, false, stats)
+}
+
+/// Scan a single file's bytes, optionally with syntax-aware source analysis.
+pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax: bool, stats: &mut ScanStats) -> Vec<Finding> {
     let file_name = rel_path.rsplit('/').next().unwrap_or(rel_path);
     let ext = Path::new(file_name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     let mut kinds: Vec<&'static str> = Vec::new();
@@ -147,7 +162,21 @@ pub fn scan_bytes(rel_path: &str, bytes: &[u8], now: OffsetDateTime, stats: &mut
     }
     if let Some(lang) = ext.as_deref().and_then(source::Lang::from_extension) {
         kinds.push(lang.label());
-        out.extend(source::scan_source(lang, rel_path, &text));
+        let analysis = match ext.as_deref().and_then(ast::Grammar::for_extension).filter(|_| syntax && cfg!(feature = "ast")) {
+            Some(g) => {
+                let a = ast::analyze(g, &text);
+                match a {
+                    Some(_) => {
+                        stats.syntax_analysed += 1;
+                        kinds.push(g.label());
+                    }
+                    None => stats.syntax_fallbacks += 1,
+                }
+                a
+            }
+            None => None,
+        };
+        out.extend(source::scan_source_with(lang, rel_path, &text, analysis.as_ref()));
     }
     match protocols::dialect_for(file_name, ext.as_deref()) {
         Some(protocols::Dialect::Ssh) => {
@@ -237,7 +266,11 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
         }
         match std::fs::read(entry.path()) {
             Ok(bytes) => {
-                let mut found = scan_bytes(&rel, &bytes, opts.now, &mut stats);
+                let fallbacks = stats.syntax_fallbacks;
+                let mut found = scan_bytes_with(&rel, &bytes, opts.now, opts.syntax_analysis, &mut stats);
+                if stats.syntax_fallbacks > fallbacks {
+                    warnings.push(format!("{rel}: syntax analysis failed or exceeded its time budget; line rules only"));
+                }
                 if opts.honor_suppressions && !found.is_empty() {
                     stats.suppressed += suppress::apply(&String::from_utf8_lossy(&bytes), &mut found);
                 }

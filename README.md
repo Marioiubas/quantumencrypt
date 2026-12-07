@@ -18,6 +18,8 @@ This repository contains the first component, **AegisQ Discovery (v0.1)**. It is
 cargo build --release
 ```
 
+This needs Rust 1.90 or later and a C compiler, for the tree-sitter grammars used to parse Python, Java and Go. `cargo build --release --no-default-features` builds a pure-Rust scanner that uses line rules only.
+
 ```bash
 ./target/release/aegisq scan examples/simulated-bank
 ```
@@ -63,7 +65,7 @@ aegisq diff before.json after.json
 
 | Source | Examples |
 |---|---|
-| **Source code** in Python, Java/Kotlin, Go, JS/TS, Rust, C/C++ (OpenSSL), C#, Solidity, Ruby, PHP | `rsa.generate_private_key(key_size=2048)`, `Signature.getInstance("SHA256withECDSA")`, `Cipher.getInstance("AES")` (silently ECB), `ecdh.P256()`, `mlkem.GenerateKey768()`, `ecrecover(...)` |
+| **Source code** in Python, Java/Kotlin, Go, JS/TS, Rust, C/C++ (OpenSSL), C#, Solidity, Ruby, PHP. Python, Java and Go are also parsed (tree-sitter), to follow calls split over several lines and key sizes held in constants, and to ignore names inside strings and comments | `rsa.generate_private_key(key_size=2048)`, `Signature.getInstance("SHA256withECDSA")`, `Cipher.getInstance("AES")` (silently ECB), `ecdh.P256()`, `mlkem.GenerateKey768()`, `ecrecover(...)` |
 | **TLS configuration** (nginx, Apache httpd, `openssl.cnf`) | protocol versions, cipher suites, key-exchange groups. It reports whether a hybrid group such as `X25519MLKEM768` is offered and whether a classical fallback remains |
 | **SSH configuration** (`sshd_config`, `ssh_config`) | `KexAlgorithms` (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`, classical), host-key, cipher and MAC lists |
 | **Certificates** (PEM/DER) | key algorithm and size, signature algorithm, validity window, CA flag. It recognises the ML-DSA and SLH-DSA OIDs |

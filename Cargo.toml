@@ -12,13 +12,13 @@ members = [
 version = "0.1.0"
 edition = "2021"
 repository = "https://github.com/marioiubas/quantumencrypt"
-rust-version = "1.80"
+rust-version = "1.90"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 aegisq-core = { path = "crates/aegisq-core" }
 aegisq-policy = { path = "crates/aegisq-policy" }
-aegisq-discovery = { path = "crates/aegisq-discovery" }
+aegisq-discovery = { path = "crates/aegisq-discovery", default-features = false }
 aegisq-report = { path = "crates/aegisq-report" }
 anyhow = "1"
 base64 = "0.22"
@@ -32,4 +32,8 @@ time = { version = "0.3", features = ["formatting", "macros"] }
 toml = "0.8"
 uuid = { version = "1", features = ["v4"] }
 walkdir = "2"
+tree-sitter = "0.27"
+tree-sitter-python = "0.25"
+tree-sitter-java = "0.23"
+tree-sitter-go = "0.25"
 x509-parser = "0.16"
