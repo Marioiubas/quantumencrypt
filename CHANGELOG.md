@@ -4,6 +4,10 @@ All notable changes to AegisQ are recorded here. The format follows [Keep a Chan
 
 No version has been tagged yet. The entries below name the commits each version corresponds to.
 
+## [Unreleased]
+
+Development towards 0.5.0. The workspace version is `0.5.0-dev`.
+
 ## [0.4.0] - 2026-12-07
 
 Bench and the release foundations: SLH-DSA, OpenSSL 3.5 and out-of-process known-answer-test providers, OpenSSL 3.5 in the hybrid TLS interop matrix, size and handshake-byte measurements, the output contract (`schema_version`, reproducible output), supply-chain CI and review gates. Not tagged by the agents; see the commit that sets version 0.4.0.
