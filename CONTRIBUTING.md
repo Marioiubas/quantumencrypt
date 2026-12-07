@@ -4,7 +4,7 @@ AegisQ is a read-only post-quantum migration assessment toolkit. It finds and cl
 
 ## Before you hand back or open a change
 
-- Start with a failing test that encodes what the change must do. Detection rules need a positive case, a negative case (the name inside a string or comment) and a fixture. Known-answer and interop work needs a negative control. A parser of untrusted input needs a bounded design, a test that malformed input fails cleanly, and a threat-model row in the same commit.
+- Start with a failing test that encodes what the change must do. Detection rules need a positive case, a negative case (the name inside a string or comment) and a fixture. Known-answer and interop work needs a negative control. A parser of untrusted input needs a bounded design, a test that malformed input fails cleanly, a fuzz target ([fuzz/README.md](fuzz/README.md)) and a threat-model row in the same commit. A crash a fuzzer finds becomes a `fuzz/corpus/<target>/regression-*` input and a unit test before it is fixed.
 - Run `scripts/verify.sh`. It runs the same gates as CI: rustfmt, gofmt and go vet, clippy with and without default features, the workspace tests with Go interop required, the pure-Rust dependency guard, the MSRV check, cargo-deny, CBOM validation, the review-gate script's tests and the advisory review-gate check.
 - Never relax `-D warnings`, add `#[ignore]`, or drop an `AEGISQ_REQUIRE_*` variable to get green.
 - Commit messages say what changed and why.

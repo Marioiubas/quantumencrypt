@@ -337,6 +337,7 @@ scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 schemas/aegisq-*.v1.schema.json  JSON Schemas of the native report, diff and bench formats (generated, drift-tested)
 tests/compat/              output of earlier releases that `aegisq diff` must keep reading
+fuzz/                      cargo-fuzz targets over the parsers of untrusted input, and their corpora (nightly toolchain)
 tools/interop/go-tls/      Go crypto/tls test peer for the hybrid TLS interoperability tests
 tools/interop/openssl/     notes and build-script tests for the OpenSSL 3.5 test peer
 tools/providers/           out-of-process KAT providers: Go crypto/mlkem (go-mlkem), OpenSSL 3.5 C harness (openssl35)
@@ -360,6 +361,8 @@ python3 scripts/validate_cbom.py bank.cbom.json
 validates a CBOM against the CycloneDX schemas in `schemas/cyclonedx/` (it needs `pip install -r scripts/requirements.txt`). It never downloads a schema, and refuses to run if a schema's SHA-256 differs from `schemas/cyclonedx/SHA256SUMS`. `python3 scripts/validate_report.py bank.json` does the same for AegisQ's native JSON (scan, diff and bench reports) against `schemas/aegisq-*.v1.schema.json`.
 
 The JSON Schemas are generated from the Rust types; after an intended format change, regenerate them with `AEGISQ_UPDATE_SCHEMAS=1 cargo test -p aegisq-report -p aegisq-bench --test schema_drift` and review the diff. `crates/aegisq-cli/tests/cli_contract.rs` pins each subcommand's flags and the exit codes; a new flag is added to its lists in the same commit.
+
+`fuzz/` holds cargo-fuzz targets for the parsers of untrusted input (`cargo +nightly fuzz run <target>`; see [fuzz/README.md](fuzz/README.md)). Their committed corpora are replayed on stable by `cargo test`, through `crates/aegisq-cli/tests/fuzz_corpus.rs`.
 
 Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actions are pinned by commit SHA.
 

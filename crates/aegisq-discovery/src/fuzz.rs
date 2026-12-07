@@ -1,0 +1,232 @@
+//! Fuzz entry points (not part of the library API).
+//!
+//! Each function takes arbitrary bytes, runs one parser of untrusted input
+//! and checks the invariants that must hold for every input; a violation
+//! panics, which libFuzzer reports as a crash. The cargo-fuzz targets in
+//! `fuzz/` call these, and `crates/aegisq-cli/tests/fuzz_corpus.rs` replays
+//! the committed corpora through them on stable Rust.
+//!
+//! Only line rules run here: the tree-sitter path (`ast`) is not fuzzed by
+//! these targets.
+
+use crate::{deps, material, protocols, suppress, ScanStats};
+use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
+use time::macros::datetime;
+use time::OffsetDateTime;
+
+/// A fixed "now", so certificate findings do not depend on the clock.
+const NOW: OffsetDateTime = datetime!(2026-01-01 0:00 UTC);
+
+/// Lines held to the suppression invariants; longer inputs are still parsed.
+const MAX_SYNTHETIC_LINES: usize = 256;
+
+/// A run of 24 or more base64 characters with letters and digits: what
+/// `aegisq_core::finding::redact` replaces with `[REDACTED]`.
+fn has_secret_like_run(s: &str) -> bool {
+    s.split(|c: char| !(c.is_ascii_alphanumeric() || "+/=".contains(c)))
+        .any(|run| run.len() >= 24 && run.bytes().any(|b| b.is_ascii_digit()) && run.bytes().any(|b| b.is_ascii_alphabetic()))
+}
+
+/// What every finding from untrusted text must satisfy: evidence is redacted
+/// (no control characters, at most 160 characters, no long base64-like run)
+/// and only private-key findings come from the private-key detector.
+fn check_findings(findings: &[Finding]) {
+    for f in findings {
+        let e = &f.evidence;
+        assert!(!e.chars().any(char::is_control), "control character in evidence: {e:?}");
+        assert!(e.chars().count() <= 160, "evidence longer than 160 characters: {e:?}");
+        assert!(!has_secret_like_run(e), "evidence is not redacted: {e:?}");
+        let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
+        assert_eq!(private, f.detector == "pem.private-key", "private-key finding from detector {}", f.detector);
+    }
+}
+
+/// Lines inside PEM private-key blocks that look like key material (24 or
+/// more base64 characters with both letters and digits) and occur nowhere
+/// else in the input, so that seeing one in the output means it was copied
+/// from the key body.
+fn private_key_body_lines(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.contains("-----BEGIN ") && line.contains("PRIVATE KEY-----") {
+            inside = true;
+            continue;
+        }
+        if line.contains("-----END ") {
+            inside = false;
+            continue;
+        }
+        let l = line.trim();
+        let base64 = l.len() >= 24 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
+        if inside
+            && base64
+            && l.bytes().any(|b| b.is_ascii_digit())
+            && l.bytes().any(|b| b.is_ascii_alphabetic())
+            && text.matches(l).count() == 1
+        {
+            out.push(l);
+        }
+    }
+    out
+}
+
+/// `material::scan_pem_text`: PEM certificates, public keys and private-key
+/// headers. Nothing from a private key's body may reach its finding.
+pub fn fuzz_pem(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    let findings = material::scan_pem_text("fuzz.pem", &text, NOW);
+    check_findings(&findings);
+    check_no_body_leak(&text, &findings);
+}
+
+/// No private-key finding carries a line of its key's body.
+fn check_no_body_leak(text: &str, findings: &[Finding]) {
+    let body = private_key_body_lines(text);
+    for f in findings.iter().filter(|f| f.detector == "pem.private-key") {
+        let rendered = format!("{} {} {:?} {:?}", f.name(), f.evidence, f.notes, f.algorithm);
+        for line in &body {
+            assert!(!rendered.contains(line), "private-key body line {line:?} reached a finding: {rendered}");
+        }
+    }
+}
+
+/// `material::scan_der`: DER certificates.
+pub fn fuzz_der(data: &[u8]) {
+    let findings = material::scan_der("fuzz.der", data, NOW);
+    assert!(findings.len() <= 1);
+    check_findings(&findings);
+}
+
+/// `material::scan_ssh_public_keys`: `authorized_keys`, `known_hosts`, `*.pub`.
+pub fn fuzz_ssh_public_keys(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    check_findings(&material::scan_ssh_public_keys("authorized_keys", &text));
+}
+
+/// `protocols::scan_tls`: nginx, Apache httpd and `openssl.cnf`.
+pub fn fuzz_config_tls(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    check_findings(&protocols::scan_tls("nginx.conf", &text));
+}
+
+/// `protocols::scan_ssh`: `sshd_config` and `ssh_config`.
+pub fn fuzz_config_ssh(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    check_findings(&protocols::scan_ssh("sshd_config", &text));
+}
+
+/// The manifest names `deps::scan_manifest` dispatches on.
+const MANIFESTS: &[&str] =
+    &["Cargo.toml", "package.json", "pyproject.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "requirements.txt"];
+
+/// `deps::scan_manifest`. The first byte picks the manifest kind; the rest
+/// is the file.
+pub fn fuzz_manifest(data: &[u8]) {
+    let Some((&pick, rest)) = data.split_first() else { return };
+    let name = MANIFESTS[pick as usize % MANIFESTS.len()];
+    let text = String::from_utf8_lossy(rest);
+    let findings = deps::scan_manifest(name, name, &text).expect("a known manifest name");
+    check_findings(&findings);
+    for f in &findings {
+        assert!(matches!(f.asset, AssetKind::Library(_)), "manifest finding that is not a library");
+    }
+}
+
+/// File names whose detectors run before suppression, for `fuzz_suppress`.
+const SUPPRESS_FILES: &[&str] = &["fuzz.py", "Fuzz.java", "fuzz.go", "fuzz.ts", "fuzz.pem", "sshd_config", "nginx.conf", "Cargo.toml"];
+
+/// `suppress::apply`. The first byte picks a file kind; the rest is the file.
+/// It is scanned with line rules, and every line also gets an algorithm
+/// finding and a private-key finding, so each `aegisq:ignore` meets both.
+/// Private-key findings are never suppressed, and the count returned is the
+/// number of findings marked.
+pub fn fuzz_suppress(data: &[u8]) {
+    let Some((&pick, rest)) = data.split_first() else { return };
+    let name = SUPPRESS_FILES[pick as usize % SUPPRESS_FILES.len()];
+    let text = String::from_utf8_lossy(rest);
+    let mut stats = ScanStats::default();
+    let mut findings = crate::scan_bytes(name, rest, NOW, &mut stats);
+    let lines = text.lines().count().min(MAX_SYNTHETIC_LINES);
+    for line in 0..=lines + 1 {
+        let at = Location { path: name.into(), line: Some(line) };
+        findings.push(Finding::new(AssetKind::Algorithm, Some(aegisq_core::algorithm::md5()), Usage::Integrity, at.clone(), "fuzz"));
+        findings.push(Finding::new(
+            AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format: "PKCS#8".into() },
+            None,
+            Usage::Unknown,
+            at,
+            "pem.private-key",
+        ));
+    }
+    let marked = suppress::apply(&text, &mut findings);
+    assert_eq!(marked, findings.iter().filter(|f| f.suppressed.is_some()).count());
+    for f in &findings {
+        if matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. }) {
+            assert!(f.suppressed.is_none(), "a private-key finding was suppressed at line {:?}", f.location.line);
+        }
+        if let Some(reason) = &f.suppressed {
+            assert!(!reason.chars().any(char::is_control), "control character in a suppression reason: {reason:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_lines_are_only_key_like_lines_inside_private_key_blocks() {
+        let text = "x\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v\nshort1\n-----END RSA PRIVATE KEY-----\nZZZZowIBAAKCAQEA7bq9x0aZ3kq2c4v1\n";
+        assert_eq!(private_key_body_lines(text), ["MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v"]);
+        // A line that also occurs outside the block is not attributed to the key.
+        let twice =
+            "-----BEGIN PRIVATE KEY-----\nMIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v\n-----END PRIVATE KEY-----\nMIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v\n";
+        assert!(private_key_body_lines(twice).is_empty());
+    }
+
+    /// Negative control: a finding that did copy a body line is caught.
+    #[test]
+    #[should_panic(expected = "reached a finding")]
+    fn the_body_check_catches_a_leak() {
+        let body = "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v";
+        let leaked = Finding::new(
+            AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format: body.into() },
+            None,
+            Usage::Unknown,
+            Location { path: "k".into(), line: Some(1) },
+            "pem.private-key",
+        );
+        check_no_body_leak(&format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n"), &[leaked]);
+    }
+
+    /// Negative control: unredacted evidence is caught.
+    #[test]
+    #[should_panic(expected = "not redacted")]
+    fn the_evidence_check_catches_unredacted_evidence() {
+        let mut f = Finding::new(AssetKind::Algorithm, None, Usage::Unknown, Location { path: "k".into(), line: Some(1) }, "fuzz");
+        f.evidence = "key = MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v".into();
+        check_findings(&[f]);
+    }
+
+    #[test]
+    fn entry_points_accept_empty_and_arbitrary_input() {
+        for data in [&b""[..], b"\0", b"\xff\xfe", b"-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----"] {
+            fuzz_pem(data);
+            fuzz_der(data);
+            fuzz_ssh_public_keys(data);
+            fuzz_config_tls(data);
+            fuzz_config_ssh(data);
+            fuzz_manifest(data);
+            fuzz_suppress(data);
+        }
+    }
+
+    #[test]
+    fn suppression_never_marks_a_private_key() {
+        // pick 4 = fuzz.pem: a real private-key header with an ignore on its line.
+        let mut data = vec![4u8];
+        data.extend_from_slice(b"-----BEGIN RSA PRIVATE KEY----- # aegisq:ignore test\nx\n-----END RSA PRIVATE KEY-----\n");
+        fuzz_suppress(&data);
+    }
+}

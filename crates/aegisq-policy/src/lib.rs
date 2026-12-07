@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 
 pub mod config;
+#[doc(hidden)]
+pub mod fuzz;
 pub mod mosca;
 pub mod risk;
 pub mod rules;

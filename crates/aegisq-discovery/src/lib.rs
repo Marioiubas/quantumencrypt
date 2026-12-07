@@ -20,6 +20,8 @@
 
 pub mod ast;
 pub mod deps;
+#[doc(hidden)]
+pub mod fuzz;
 pub mod material;
 pub mod protocols;
 pub mod source;

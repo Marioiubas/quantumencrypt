@@ -18,6 +18,8 @@
 #![forbid(unsafe_code)]
 
 pub mod acvp;
+#[doc(hidden)]
+pub mod fuzz;
 pub mod hex;
 pub mod kat;
 pub mod measure;

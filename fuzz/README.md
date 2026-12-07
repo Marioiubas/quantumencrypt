@@ -1,0 +1,60 @@
+# Fuzzing
+
+Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrusted input: scanned files, SSH servers, the probe allow-list, ACVP vector files, reports, CBOMs and policy files. This directory is a cargo-fuzz project outside the AegisQ workspace, because cargo-fuzz needs a nightly toolchain; nothing in it is part of the `aegisq` binary.
+
+## How it fits together
+
+- Each crate that owns a parser has a `#[doc(hidden)] pub mod fuzz` with one `pub fn fuzz_*(data: &[u8])` per parser. The function runs the parser and checks the invariants that must hold for every input; a violation panics, which libFuzzer reports as a crash. These are not part of the library API.
+- `fuzz_targets/<target>.rs` is a one-line libFuzzer wrapper around that function, with `#![forbid(unsafe_code)]` (the `fuzz_target!` macro supplies the entry point libFuzzer calls).
+- `corpus/<target>/` holds committed inputs: `seed-*` files written from the repository's examples by `seed_corpus.py`, and `regression-*` files for every crash found. `crates/aegisq-cli/tests/fuzz_corpus.rs` replays them through the same functions on stable Rust in every `cargo test` run, and checks that every target has a corpus, a `fuzz_targets/` file that calls its entry point and a `[[bin]]` in `Cargo.toml`.
+- `.github/workflows/fuzz.yml` runs every target for 10 minutes each night (and on demand), and a 30-second smoke run of the targets whose crates a push changed (`select_targets.py`). It uploads crash inputs and a run-hours ledger as artefacts.
+
+## Targets
+
+| Target | Entry point | Parser | Invariants checked besides "no panic" |
+|---|---|---|---|
+| `material_pem` | `aegisq_discovery::fuzz::fuzz_pem` | `material::scan_pem_text` | Evidence is redacted and bounded; no line of a private key's body reaches its finding |
+| `material_der` | `aegisq_discovery::fuzz::fuzz_der` | `material::scan_der` | At most one finding; evidence redacted |
+| `material_ssh_keys` | `aegisq_discovery::fuzz::fuzz_ssh_public_keys` | `material::scan_ssh_public_keys` | Evidence redacted |
+| `config_tls` | `aegisq_discovery::fuzz::fuzz_config_tls` | `protocols::scan_tls` (nginx, Apache httpd, `openssl.cnf`) | Evidence redacted |
+| `config_ssh` | `aegisq_discovery::fuzz::fuzz_config_ssh` | `protocols::scan_ssh` (`sshd_config`, `ssh_config`) | Evidence redacted |
+| `deps_manifest` | `aegisq_discovery::fuzz::fuzz_manifest` | `deps::scan_manifest` (the first byte picks the manifest kind) | Only library findings; evidence redacted |
+| `suppress_apply` | `aegisq_discovery::fuzz::fuzz_suppress` | `suppress::apply` (the first byte picks the file kind) | A private-key finding is never suppressed; the count returned matches; reasons have no control characters |
+| `probe_ssh` | `aegisq_probe::fuzz::fuzz_ssh_server` | An SSH server's banner and KEXINIT, as `aegisq probe` reads them | Only SSH-2.0/1.99 banners accepted; findings located at the endpoint; no control characters |
+| `allow_list` | `aegisq_probe::fuzz::fuzz_allow_list` | `AllowList::from_toml` | Every entry is one exact host (no wildcard, range, URL or path) and a non-zero port; selecting an entry by its own name gives exactly that entry |
+| `acvp_json` | `aegisq_bench::fuzz::fuzz_acvp` | `VectorSet::from_json`, the case accessors and the known-answer-test loop, against a provider that supports nothing | One result per case and never a pass |
+| `snapshot_json` | `aegisq_report::fuzz::fuzz_snapshot_json` | `Snapshot::from_json` and `Snapshot::from_bytes` | A snapshot diffed with itself shows no change; every diff format renders |
+| `cbom_in` | `aegisq_report::fuzz::fuzz_cbom_in` | `cbom_in::read` | As above, and no `relatedCryptoMaterialProperties.value` reaches any output |
+| `policy_rules` | `aegisq_policy::fuzz::fuzz_rules` | `RuleSet::from_bytes` | On every date, a private key is a violation of `aegisq.private-key` and no rule waives or suppresses it |
+| `policy_config` | `aegisq_policy::fuzz::fuzz_config` | `Policy::from_toml` (`aegisq.toml`) | Exposure probabilities lie in [0, 1] over finite horizons; scores at most 100 |
+
+The tree-sitter path (`ast`) and the TLS handshake (rustls) are not fuzzed here.
+
+## Running locally
+
+```sh
+rustup toolchain install nightly
+cargo install --locked cargo-fuzz@0.13.2
+cargo +nightly fuzz build                 # every target
+mkdir -p /tmp/aegisq-fuzz/material_pem    # new inputs go here, not into the committed corpus
+cargo +nightly fuzz run material_pem /tmp/aegisq-fuzz/material_pem fuzz/corpus/material_pem -- -max_total_time=60
+cargo test -p aegisq-cli --test fuzz_corpus   # replay the committed corpora on stable
+```
+
+Give a scratch directory as the first corpus, as above: libFuzzer writes the inputs it finds to the first directory it is given, and `fuzz/corpus/` should hold only seeds and regressions.
+
+## When a target crashes
+
+1. Reproduce it: `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/crash-<hash>`.
+2. Copy the input to `corpus/<target>/regression-<what>` and add a unit test in the owning crate that reproduces it; both fail before the fix.
+3. Fix the parser, not the check, unless the check was wrong.
+
+## Adding a target
+
+Add the entry point to the crate's `fuzz` module (with a unit test), `fuzz_targets/<target>.rs`, a `[[bin]]` in `Cargo.toml`, seeds in `corpus/<target>/` (through `seed_corpus.py` where they come from examples), and a row in `targets()` of `crates/aegisq-cli/tests/fuzz_corpus.rs`; that test fails until all of them exist.
+
+## Maintenance
+
+`fuzz/Cargo.lock` is separate from the workspace's and names the version of every AegisQ crate. After a version bump, refresh it with `cargo metadata --manifest-path fuzz/Cargo.toml --format-version 1 > /dev/null`; `fuzz_corpus.rs` fails until then, and the fuzz workflow refuses a stale lock.
+
+The ACVP seeds are cut from the vector sets in `crates/aegisq-bench/vectors/` (see its `NOTICE.md`).

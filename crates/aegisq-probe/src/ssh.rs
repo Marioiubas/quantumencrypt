@@ -94,15 +94,20 @@ fn read_packet(r: &mut impl Read) -> Result<Vec<u8>, SshError> {
     Ok(body[1..len - padding].to_vec())
 }
 
+/// Read what the server sends first: its banner, then its KEXINIT packet.
+pub(crate) fn read_kexinit(r: &mut impl BufRead) -> Result<KexInit, SshError> {
+    let banner = read_banner(r)?;
+    let payload = read_packet(r)?;
+    let mut k = parse_kexinit(&payload)?;
+    k.banner = banner;
+    Ok(k)
+}
+
 /// Probe one connected stream.
 pub fn probe_stream(stream: TcpStream) -> Result<KexInit, SshError> {
     let mut w = stream.try_clone()?;
     w.write_all(format!("{CLIENT_BANNER}\r\n").as_bytes())?;
-    let mut r = BufReader::new(stream);
-    let banner = read_banner(&mut r)?;
-    let payload = read_packet(&mut r)?;
-    let mut k = parse_kexinit(&payload)?;
-    k.banner = banner;
+    let k = read_kexinit(&mut BufReader::new(stream))?;
     let _ = w.shutdown(std::net::Shutdown::Both);
     Ok(k)
 }

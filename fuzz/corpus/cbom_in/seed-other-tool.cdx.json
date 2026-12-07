@@ -1,0 +1,258 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-30T09:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "example-cbom-generator",
+          "version": "1.0.0",
+          "description": "A hand-written stand-in for another tool's CBOM output"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "bom-ref": "payments-service",
+      "name": "payments-service"
+    }
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-rsa-2048",
+      "name": "RSA-2048",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "pke",
+          "parameterSetIdentifier": "2048",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["encrypt", "decrypt"]
+        },
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/com/example/Payments.java",
+            "line": 42,
+            "offset": 17,
+            "additionalContext": "Cipher.getInstance(\"RSA/ECB/OAEPWithSHA-256AndMGF1Padding\")"
+          },
+          {
+            "location": "src/main/java/com/example/Refunds.java",
+            "line": 88,
+            "additionalContext": "KeyPairGenerator.getInstance(\"RSA\")"
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-aes-128-gcm",
+      "name": "AES-128-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "parameterSetIdentifier": "128",
+          "mode": "gcm",
+          "cryptoFunctions": ["encrypt", "decrypt"]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/com/example/Vault.java",
+            "line": 12
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-sha-1",
+      "name": "SHA-1",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "cryptoFunctions": ["digest"]
+        },
+        "oid": "1.3.14.3.2.26"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/com/example/Legacy.java",
+            "line": 7
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-sha-256",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "cryptoFunctions": ["digest"]
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-certificate-payments",
+      "name": "payments.example",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "CN=payments.example",
+          "issuerName": "CN=Example Issuing CA",
+          "notValidBefore": "2026-01-01T00:00:00Z",
+          "notValidAfter": "2027-01-01T00:00:00Z",
+          "signatureAlgorithmRef": "crypto-asset-rsa-2048",
+          "subjectPublicKeyRef": "crypto-asset-public-key-payments",
+          "certificateFormat": "X.509",
+          "certificateExtension": "crt"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/resources/payments.crt",
+            "line": 1
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-public-key-payments",
+      "name": "payments.example public key",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "public-key",
+          "algorithmRef": "crypto-asset-rsa-2048",
+          "size": 2048,
+          "format": "SubjectPublicKeyInfo",
+          "value": "QUVHSVNRLVRFU1QtVkFMVUUtTUFSS0VSLW5vdC1hLWtleQ"
+        }
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-private-key-payments",
+      "name": "payments signing key",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "private-key",
+          "id": "payments-signing-2026",
+          "state": "active",
+          "algorithmRef": "crypto-asset-rsa-2048",
+          "size": 2048,
+          "format": "PEM",
+          "value": "QUVHSVNRLVRFU1QtVkFMVUUtTUFSS0VSLW5vdC1hLWtleQ",
+          "securedBy": {
+            "mechanism": "None"
+          }
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/resources/payments-key.pem",
+            "line": 1,
+            "additionalContext": "QUVHSVNRLVRFU1QtVkFMVUUtTUFSS0VSLW5vdC1hLWtleQ"
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-secret-key-session",
+      "name": "session key",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "secret-key",
+          "algorithmRef": "crypto-asset-aes-128-gcm",
+          "size": 128,
+          "value": "QUVHSVNRLVRFU1QtVkFMVUUtTUFSS0VSLW5vdC1hLWtleQ"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/com/example/Vault.java",
+            "line": 30
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-nonce",
+      "name": "GCM nonce",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "nonce",
+          "size": 96
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/java/com/example/Vault.java",
+            "line": 14
+          }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-asset-tls",
+      "name": "TLSv1.2",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2",
+          "cryptoRefArray": ["crypto-asset-rsa-2048", "crypto-asset-aes-128-gcm"]
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/main/resources/application.yml",
+            "line": 3
+          }
+        ]
+      }
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.78",
+      "name": "bcprov-jdk18on",
+      "version": "1.78",
+      "purl": "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.78"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "crypto-asset-certificate-payments",
+      "dependsOn": ["crypto-asset-rsa-2048", "crypto-asset-public-key-payments"]
+    }
+  ]
+}

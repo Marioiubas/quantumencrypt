@@ -1,0 +1,129 @@
+# Fuzz targets for AegisQ's parsers of untrusted input (cargo-fuzz, libFuzzer).
+#
+# Not a member of the AegisQ workspace: cargo-fuzz needs a nightly toolchain.
+# Each target is a one-line wrapper around a `#[doc(hidden)] pub fn fuzz_*` in
+# the crate that owns the parser; crates/aegisq-cli/tests/fuzz_corpus.rs
+# replays corpus/<target>/ through the same functions on stable. See README.md.
+
+[package]
+name = "aegisq-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# Line rules only: the tree-sitter path (`ast`) is not fuzzed here.
+aegisq-discovery = { path = "../crates/aegisq-discovery", default-features = false }
+aegisq-probe = { path = "../crates/aegisq-probe" }
+aegisq-bench = { path = "../crates/aegisq-bench" }
+aegisq-report = { path = "../crates/aegisq-report" }
+aegisq-policy = { path = "../crates/aegisq-policy" }
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "material_pem"
+path = "fuzz_targets/material_pem.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "material_der"
+path = "fuzz_targets/material_der.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "material_ssh_keys"
+path = "fuzz_targets/material_ssh_keys.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_tls"
+path = "fuzz_targets/config_tls.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_ssh"
+path = "fuzz_targets/config_ssh.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "deps_manifest"
+path = "fuzz_targets/deps_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "suppress_apply"
+path = "fuzz_targets/suppress_apply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "probe_ssh"
+path = "fuzz_targets/probe_ssh.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "allow_list"
+path = "fuzz_targets/allow_list.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "acvp_json"
+path = "fuzz_targets/acvp_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshot_json"
+path = "fuzz_targets/snapshot_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cbom_in"
+path = "fuzz_targets/cbom_in.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_rules"
+path = "fuzz_targets/policy_rules.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_config"
+path = "fuzz_targets/policy_config.rs"
+test = false
+doc = false
+bench = false

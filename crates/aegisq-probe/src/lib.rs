@@ -13,6 +13,8 @@
 #![forbid(unsafe_code)]
 
 pub mod allow;
+#[doc(hidden)]
+pub mod fuzz;
 pub mod ssh;
 pub mod tls;
 

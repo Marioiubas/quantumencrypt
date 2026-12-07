@@ -24,6 +24,8 @@ pub mod attest;
 pub mod cbom;
 pub mod cbom_in;
 pub mod diff;
+#[doc(hidden)]
+pub mod fuzz;
 pub mod markdown;
 pub mod sarif;
 pub mod schema;

@@ -1,0 +1,4 @@
+[[target]]
+host = "::A"
+port = 22
+protocol = "ssh"

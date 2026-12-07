@@ -1,0 +1,16 @@
+# The acceptance rule of workstream 05-02-policy (docs/PLAN_1.0.md), used by
+# crates/aegisq-cli/tests/policy_cli.rs and by the cbom job, which validates
+# the `policy check` JSON for the simulated bank against
+# schemas/aegisq-policy-check.v1.schema.json. A test fixture, not a policy
+# recommendation.
+schema_version = 1
+name = "Archive key transport"
+
+[[rule]]
+id = "archive-rsa-key-transport"
+description = "No RSA key transport in scope Archive after 2027-06-30"
+scope = "Archive*"
+match = { family = ["rsa"], usage = ["key-establishment"] }
+after = 2027-06-30
+severity = "high"
+source = "https://example.org/internal-standard#archive"

@@ -1,0 +1,15 @@
+schema_version = 1
+name = "Seed"
+
+[[rule]]
+id = "no-sha1"
+description = "No SHA-1"
+match = { family = ["sha1"], asset = ["algorithm"] }
+severity = "critical"
+
+[[rule]]
+id = "legacy-ssh"
+description = "Exception"
+action = "waive"
+paths = ["infra/ssh/**"]
+until = 2027-09-30

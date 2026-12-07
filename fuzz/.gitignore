@@ -1,0 +1,4 @@
+# cargo-fuzz build output, crash artefacts and coverage data.
+/target
+/artifacts
+/coverage

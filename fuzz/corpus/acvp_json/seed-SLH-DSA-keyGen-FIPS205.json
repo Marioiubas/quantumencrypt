@@ -1,0 +1,25 @@
+{
+ "algorithm": "SLH-DSA",
+ "isSample": true,
+ "mode": "keyGen",
+ "revision": "FIPS205",
+ "testGroups": [
+  {
+   "parameterSet": "SLH-DSA-SHA2-128s",
+   "testType": "AFT",
+   "tests": [
+    {
+     "deferred": false,
+     "pk": "50DB57E8F03F02B7C670E4611F07C8CF3C91E93CD3E8586312337465D64B2056",
+     "pkSeed": "50DB57E8F03F02B7C670E4611F07C8CF",
+     "sk": "1010A04FBDBBE331EF54E52B4E58BCB00A7334AC5998AF386CD155D989D6246C50DB57E8F03F02B7C670E4611F07C8CF3C91E93CD3E8586312337465D64B2056",
+     "skPrf": "0A7334AC5998AF386CD155D989D6246C",
+     "skSeed": "1010A04FBDBBE331EF54E52B4E58BCB0",
+     "tcId": 1
+    }
+   ],
+   "tgId": 1
+  }
+ ],
+ "vsId": 53
+}

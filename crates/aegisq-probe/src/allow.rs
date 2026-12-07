@@ -99,7 +99,10 @@ fn validate_host(host: &str) -> Result<String, String> {
     let h = host.trim();
     let bare = h.trim_start_matches('[').trim_end_matches(']');
     if bare.parse::<IpAddr>().is_ok() {
-        return Ok(bare.to_string());
+        // Lower case, like host names, so `select` (which compares in lower
+        // case) finds IPv6 entries written with upper-case hex. The address
+        // is the same; nothing else is normalised.
+        return Ok(bare.to_ascii_lowercase());
     }
     if h.is_empty() || h.len() > 253 {
         return Err("host must be 1 to 253 characters".into());
@@ -188,6 +191,22 @@ mod tests {
         assert_eq!(a.select(&[]).unwrap().len(), 3);
         assert_eq!(a.select(&["10.0.0.5:22".into()]).unwrap()[0].protocol, Protocol::Ssh);
         assert_eq!(a.select(&["tls://online.bank.example:443".into()]).unwrap().len(), 1);
+    }
+
+    /// Found by the allow_list fuzz target: an IPv6 entry written with
+    /// upper-case hex could not be selected, because requests are compared
+    /// in lower case. Lower-casing the stored literal names the same address.
+    #[test]
+    fn ipv6_entries_in_upper_case_can_be_selected() {
+        let a = AllowList::from_toml("[[target]]\nhost = \"2001:DB8::A\"\nport = 22\nprotocol = \"ssh\"\n").unwrap();
+        assert_eq!(a.targets[0].to_string(), "ssh://[2001:db8::a]:22");
+        for r in ["ssh://[2001:db8::a]:22", "SSH://[2001:DB8::A]:22", "[2001:db8::a]:22"] {
+            assert_eq!(a.select(&[r.into()]).unwrap(), a.targets, "{r}");
+        }
+        // Still exact: another address, or the same one in another spelling, is refused.
+        for r in ["ssh://[2001:db8::b]:22", "ssh://[2001:db8:0::a]:22", "ssh://[2001:db8::a]:2222"] {
+            assert!(matches!(a.select(&[r.into()]), Err(AllowListError::NotAllowed(_))), "{r}");
+        }
     }
 
     #[test]
