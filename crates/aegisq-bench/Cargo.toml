@@ -14,6 +14,10 @@ include = ["src/**", "vectors/**", "tests/**", "Cargo.toml"]
 aws-lc-rs = "1.19"
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
 ml-kem = { version = "0.3.4", default-features = false, features = ["alloc", "hazmat"] }
+# SLH-DSA (FIPS 205) known-answer-test provider; pre-1.0 and unreviewed, so
+# deny.toml allows it in aegisq-bench only. Default features: 0.2.0 does not
+# build with `alloc` alone (it needs `pkcs8/alloc` too).
+slh-dsa = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 

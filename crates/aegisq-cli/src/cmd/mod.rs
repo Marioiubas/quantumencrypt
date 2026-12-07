@@ -1,0 +1,186 @@
+//! The subcommands, one module each, and what several of them share: report
+//! output (`OutputArgs`, [`emit`], [`write_out`]) and policy loading
+//! (`PolicyArgs`, [`resolve_policy`]).
+
+#[cfg(feature = "bench")]
+pub mod bench;
+pub mod classify;
+pub mod diff;
+pub mod mosca;
+#[cfg(feature = "probe")]
+pub mod probe;
+pub mod scan;
+
+use aegisq_policy::{Policy, Priority};
+use aegisq_report::{cbom, markdown, sarif, text, Report};
+use anyhow::{bail, Context, Result};
+use clap::ValueEnum;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use time::OffsetDateTime;
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Format {
+    Text,
+    Json,
+    Cbom,
+    Sarif,
+    Markdown,
+}
+
+/// Report formats, destinations and the CI gate.
+#[derive(clap::Args)]
+pub struct OutputArgs {
+    /// Output format for stdout (or --output).
+    #[arg(long, short, value_enum, default_value = "text")]
+    pub format: Format,
+    /// Write the --format output to this file instead of stdout.
+    #[arg(long, short)]
+    pub output: Option<PathBuf>,
+    /// Also write a CycloneDX 1.6 CBOM to this file.
+    #[arg(long)]
+    pub cbom: Option<PathBuf>,
+    /// Also write SARIF 2.1.0 to this file.
+    #[arg(long)]
+    pub sarif: Option<PathBuf>,
+    /// Also write a Markdown migration report to this file.
+    #[arg(long)]
+    pub markdown: Option<PathBuf>,
+    /// Also write AegisQ JSON to this file.
+    #[arg(long)]
+    pub json: Option<PathBuf>,
+    /// Hide findings below this priority in text output.
+    #[arg(long, default_value = "low")]
+    pub min_priority: String,
+    /// Exit with status 1 if any finding is at or above this priority.
+    #[arg(long)]
+    pub fail_on: Option<String>,
+}
+
+/// Where the risk assumptions come from.
+#[derive(clap::Args)]
+pub struct PolicyArgs {
+    /// Policy file. `scan` defaults to <path>/aegisq.toml when present.
+    #[arg(long, short)]
+    pub config: Option<PathBuf>,
+    /// Override the default data confidentiality lifetime X (years).
+    #[arg(long)]
+    pub data_lifetime: Option<f64>,
+    /// Override the default migration time Y (years).
+    #[arg(long)]
+    pub migration_years: Option<f64>,
+}
+
+pub fn parse_priority(s: &str) -> Result<Priority> {
+    Priority::parse(s).with_context(|| format!("unknown priority '{s}' (critical, high, medium, low, info)"))
+}
+
+fn load_policy(explicit: Option<&Path>, root: &Path) -> Result<(Policy, Option<PathBuf>)> {
+    if let Some(p) = explicit {
+        return Ok((Policy::from_file(p)?, Some(p.to_path_buf())));
+    }
+    let candidate = if root.is_dir() { root.join("aegisq.toml") } else { root.with_file_name("aegisq.toml") };
+    if candidate.is_file() {
+        return Ok((Policy::from_file(&candidate)?, Some(candidate)));
+    }
+    Ok((Policy::default(), None))
+}
+
+/// Write an output file. Reports map an organisation's weaknesses, so on Unix
+/// a new file is created owner-only (0600). A symbolic link at `path` is
+/// never followed (O_NOFOLLOW), so a planted link cannot redirect a report or
+/// overwrite its target. An existing regular file keeps its permissions.
+pub fn write_out(path: &Path, content: &str) -> Result<()> {
+    use std::io::Write;
+    let is_link = || std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    let refuse = || anyhow::anyhow!("refusing to write {}: it is a symbolic link", path.display());
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    // Without O_NOFOLLOW the check can only come first (best effort).
+    #[cfg(not(unix))]
+    if is_link() {
+        return Err(refuse());
+    }
+    let mut file = match opts.open(path) {
+        Ok(f) => f,
+        Err(_) if is_link() => return Err(refuse()),
+        Err(e) => return Err(e).with_context(|| format!("writing {}", path.display())),
+    };
+    file.write_all(content.as_bytes()).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The policy for a run: `--config`, else (with a scan `root`) the
+/// `aegisq.toml` next to it, else the default; then the lifetime overrides.
+pub fn resolve_policy(p: &PolicyArgs, root: Option<&Path>) -> Result<(Policy, Option<PathBuf>)> {
+    let (mut policy, policy_path) = match root {
+        Some(root) => load_policy(p.config.as_deref(), root)?,
+        None => match &p.config {
+            Some(c) => (Policy::from_file(c)?, Some(c.clone())),
+            None => (Policy::default(), None),
+        },
+    };
+    if let Some(x) = p.data_lifetime {
+        if !(0.0..=200.0).contains(&x) {
+            bail!("--data-lifetime must be between 0 and 200");
+        }
+        policy.defaults.data_lifetime_years = x;
+    }
+    if let Some(y) = p.migration_years {
+        if !(0.0..=200.0).contains(&y) {
+            bail!("--migration-years must be between 0 and 200");
+        }
+        policy.defaults.migration_years = y;
+    }
+    Ok((policy, policy_path))
+}
+
+pub fn now_utc() -> OffsetDateTime {
+    OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond")
+}
+
+/// Write the report in every requested format and apply the --fail-on gate.
+/// With `reproducible`, the CBOM serial number is derived from its content
+/// instead of being random.
+pub fn emit(report: &Report, out: &OutputArgs, reproducible: bool) -> Result<ExitCode> {
+    let min = parse_priority(&out.min_priority)?;
+    let fail_on = out.fail_on.as_deref().map(parse_priority).transpose()?;
+    let serial = uuid::Uuid::new_v4().to_string();
+    let render = |f: Format| -> String {
+        match f {
+            Format::Text => text::to_text(report, min),
+            Format::Json => report.to_json(),
+            Format::Cbom if reproducible => serde_json::to_string_pretty(&cbom::to_cbom_reproducible(report)).unwrap(),
+            Format::Cbom => serde_json::to_string_pretty(&cbom::to_cbom(report, &serial)).unwrap(),
+            Format::Sarif => serde_json::to_string_pretty(&sarif::to_sarif(report)).unwrap(),
+            Format::Markdown => markdown::to_markdown(report),
+        }
+    };
+
+    let main = render(out.format);
+    match &out.output {
+        Some(p) => write_out(p, &main)?,
+        None => print!("{main}"),
+    }
+    for (path, fmt) in
+        [(&out.cbom, Format::Cbom), (&out.sarif, Format::Sarif), (&out.markdown, Format::Markdown), (&out.json, Format::Json)]
+    {
+        if let Some(p) = path {
+            write_out(p, &render(fmt))?;
+            eprintln!("wrote {}", p.display());
+        }
+    }
+
+    if let Some(threshold) = fail_on {
+        let hits = report.active().filter(|f| f.assessment.priority <= threshold).count();
+        if hits > 0 {
+            eprintln!("aegisq: {hits} finding(s) at or above '{}'", threshold.label());
+            return Ok(ExitCode::from(1));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}

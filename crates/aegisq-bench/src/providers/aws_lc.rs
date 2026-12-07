@@ -4,13 +4,16 @@
 //! Its public API is built for production use, so it deliberately exposes
 //! no seeded key generation for ML-KEM, no caller-chosen randomness, and only
 //! pure ML-DSA with an empty context. Those tests are reported as skipped.
+//! aws-lc-rs 1.19 has no SLH-DSA at all, so every SLH-DSA test is skipped.
 
-use crate::provider::{Answer, DsaInterface, DsaParam, KemParam, Provider, SignInput, VerifyInput};
+use crate::provider::{Answer, DsaInterface, DsaParam, KemParam, Provider, SignInput, SlhParam, SlhSignInput, SlhVerifyInput, VerifyInput};
 use aws_lc_rs::encoding::AsRawBytes;
 use aws_lc_rs::kem::{self, Ciphertext, DecapsulationKey, EncapsulationKey};
 use aws_lc_rs::signature::{self, KeyPair, PqdsaKeyPair, UnparsedPublicKey};
 
 pub struct AwsLc;
+
+const NO_SLH_DSA: &str = "not exposed by aws-lc-rs 1.19";
 
 fn kem_alg(p: KemParam) -> &'static kem::Algorithm<kem::AlgorithmId> {
     match p {
@@ -108,6 +111,18 @@ impl Provider for AwsLc {
             }
         }
         Answer::Value(UnparsedPublicKey::new(dsa_verifying(p), i.pk).verify(i.message, i.signature).is_ok())
+    }
+
+    fn slh_dsa_keygen(&self, _: SlhParam, _: &[u8], _: &[u8], _: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
+        Answer::Unsupported(NO_SLH_DSA)
+    }
+
+    fn slh_dsa_sign(&self, _: SlhParam, _: &SlhSignInput<'_>) -> Answer<Vec<u8>> {
+        Answer::Unsupported(NO_SLH_DSA)
+    }
+
+    fn slh_dsa_verify(&self, _: SlhParam, _: &SlhVerifyInput<'_>) -> Answer<bool> {
+        Answer::Unsupported(NO_SLH_DSA)
     }
 }
 

@@ -1,8 +1,15 @@
 //! Runs ACVP vector sets against providers.
+//!
+//! This module holds the report types, the comparison helpers and the loop
+//! over sets, cases and providers; `mlkem` and `mldsa` turn one test case of
+//! their algorithm into provider calls.
+
+mod mldsa;
+mod mlkem;
 
 use crate::acvp::{Case, Group, VectorSet};
 use crate::hex;
-use crate::provider::{Answer, DsaInterface, DsaParam, KemParam, Provider, SignInput, VerifyInput};
+use crate::provider::{Answer, Provider};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -155,80 +162,18 @@ fn expect_flag(expected: bool, got: bool, what: &str) -> Result<(), String> {
     }
 }
 
-/// Run one test case; returns the operation label and the verdict.
+/// The verdict for a vector set the harness has no runner for.
+fn not_supported(set: &VectorSet) -> (String, Verdict) {
+    (set.mode.clone(), Verdict::Skip(format!("{} is not supported by the harness", set.label())))
+}
+
+/// Run one test case; returns the operation label and the verdict. Each
+/// algorithm has its own module; a new one adds a module and an arm here.
 fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provider) -> Result<(String, Verdict), String> {
-    match (set.algorithm.as_str(), set.mode.as_str()) {
-        ("ML-KEM", "keyGen") => {
-            let param = KemParam::parse(&g.parameter_set).ok_or("unknown ML-KEM parameter set")?;
-            let (d, z, ek, dk) = (c.hex("d")?, c.hex("z")?, c.hex("ek")?, c.hex("dk")?);
-            Ok(("keyGen".into(), judge(p.ml_kem_keygen(param, &d, &z), |(e, k)| same("ek", &ek, &e).and_then(|()| same("dk", &dk, &k)))))
-        }
-        ("ML-KEM", "encapDecap") => {
-            let param = KemParam::parse(&g.parameter_set).ok_or("unknown ML-KEM parameter set")?;
-            let function = g.function.as_deref().unwrap_or("");
-            let v = match function {
-                "encapsulation" => {
-                    let (ek, m, c_exp, k_exp) = (c.hex("ek")?, c.hex("m")?, c.hex("c")?, c.hex("k")?);
-                    judge(p.ml_kem_encaps(param, &ek, &m), |(ct, k)| same("c", &c_exp, &ct).and_then(|()| same("k", &k_exp, &k)))
-                }
-                // Expected K covers implicit rejection: for a modified ciphertext
-                // it is the rejection value J(z || c), so it is compared either way.
-                "decapsulation" => {
-                    let (dk, ct, k_exp) = (c.hex("dk")?, c.hex("c")?, c.hex("k")?);
-                    judge(p.ml_kem_decaps(param, &dk, &ct), |k| same("k", &k_exp, &k))
-                }
-                "encapsulationKeyCheck" => {
-                    let (ek, ok) = (c.hex("ek")?, c.flag("testPassed")?);
-                    judge(p.ml_kem_accepts_ek(param, &ek), |got| expect_flag(ok, got, "encapsulation key"))
-                }
-                "decapsulationKeyCheck" => {
-                    let (dk, ok) = (c.hex("dk")?, c.flag("testPassed")?);
-                    judge(p.ml_kem_accepts_dk(param, &dk), |got| expect_flag(ok, got, "decapsulation key"))
-                }
-                other => Verdict::Skip(format!("ML-KEM function '{other}' is not supported by the harness")),
-            };
-            Ok((function.to_string(), v))
-        }
-        ("ML-DSA", "keyGen") => {
-            let param = DsaParam::parse(&g.parameter_set).ok_or("unknown ML-DSA parameter set")?;
-            let (seed, pk, sk) = (c.hex("seed")?, c.hex("pk")?, c.hex("sk")?);
-            Ok(("keyGen".into(), judge(p.ml_dsa_keygen(param, &seed), |(a, b)| same("pk", &pk, &a).and_then(|()| same("sk", &sk, &b)))))
-        }
-        ("ML-DSA", mode @ ("sigGen" | "sigVer")) => {
-            let param = DsaParam::parse(&g.parameter_set).ok_or("unknown ML-DSA parameter set")?;
-            let interface = match (g.signature_interface.as_deref(), g.external_mu) {
-                (_, Some(true)) => DsaInterface::ExternalMu,
-                (Some("internal"), _) => DsaInterface::Internal,
-                _ => DsaInterface::External,
-            };
-            let pre_hash = if g.pre_hash.as_deref() == Some("preHash") { c.text("hashAlg") } else { None };
-            let message = if interface == DsaInterface::ExternalMu { c.hex("mu")? } else { c.hex("message")? };
-            let context = c.hex_or_empty("context")?;
-            let mut op = format!(
-                "{mode} {}",
-                match interface {
-                    DsaInterface::External => "external",
-                    DsaInterface::Internal => "internal",
-                    DsaInterface::ExternalMu => "external-mu",
-                }
-            );
-            if pre_hash.is_some() {
-                op.push_str(" pre-hash");
-            }
-            if mode == "sigGen" {
-                let deterministic = g.deterministic.unwrap_or(false);
-                op.push_str(if deterministic { " deterministic" } else { " hedged" });
-                let rnd = if deterministic { None } else { Some(c.hex("rnd")?) };
-                let (sk, sig) = (c.hex("sk")?, c.hex("signature")?);
-                let input = SignInput { sk: &sk, interface, message: &message, context: &context, rnd: rnd.as_deref(), pre_hash };
-                Ok((op, judge(p.ml_dsa_sign(param, &input), |s| same("signature", &sig, &s))))
-            } else {
-                let (pk, sig, ok) = (c.hex("pk")?, c.hex("signature")?, c.flag("testPassed")?);
-                let input = VerifyInput { pk: &pk, interface, message: &message, context: &context, signature: &sig, pre_hash };
-                Ok((op, judge(p.ml_dsa_verify(param, &input), |got| expect_flag(ok, got, "signature"))))
-            }
-        }
-        _ => Ok((set.mode.clone(), Verdict::Skip(format!("{} is not supported by the harness", set.label())))),
+    match set.algorithm.as_str() {
+        "ML-KEM" => mlkem::run_case(set, g, c, p),
+        "ML-DSA" => mldsa::run_case(set, g, c, p),
+        _ => Ok(not_supported(set)),
     }
 }
 

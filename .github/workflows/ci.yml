@@ -234,3 +234,40 @@ jobs:
       - name: Fetch the pinned vector sets
         run: python3 scripts/acvp_vectors.py fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
       - run: cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$RUNNER_TEMP/acvp"
+
+  # Skeleton for the OpenSSL 3.5 jobs (docs/PLAN_1.0.md, workstreams 04-06 and
+  # 04-09). They add the cached, SHA-256-pinned build (scripts/build_openssl.sh,
+  # cache key hashFiles of tools/interop/PINS.toml and the script), the
+  # rustls <-> OpenSSL interop tests and the C KAT harness. With
+  # AEGISQ_REQUIRE_OPENSSL35=1 a missing OpenSSL 3.5 build fails those tests
+  # instead of skipping them.
+  interop-openssl35:
+    name: OpenSSL 3.5 interop (skeleton)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      AEGISQ_REQUIRE_OPENSSL35: "1"
+    steps:
+      # This repository uses Git's SHA-256 object format, which actions/checkout
+      # cannot fetch. The script is .github/actions/checkout-sha256/action.yml,
+      # repeated verbatim because a local action needs the repository on disk
+      # first (repo_hygiene.rs checks the copies are identical).
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='Checked out %H (%s)'
+      # Until the build lands there is nothing to run. Once the build script
+      # exists this step fails, so the job cannot stay a silent no-op.
+      - name: No OpenSSL 3.5 build yet
+        run: |
+          if [ -e scripts/build_openssl.sh ]; then
+            echo "scripts/build_openssl.sh exists: replace this step with the OpenSSL 3.5 build and tests" >&2
+            exit 1
+          fi
+          echo "interop-openssl35: the pinned OpenSSL 3.5 build is not in the repository yet; nothing to run"

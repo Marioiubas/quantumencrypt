@@ -93,6 +93,97 @@ pub struct VerifyInput<'a> {
     pub pre_hash: Option<&'a str>,
 }
 
+/// An SLH-DSA parameter set (FIPS 205, Table 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SlhParam {
+    Sha2_128s,
+    Sha2_128f,
+    Sha2_192s,
+    Sha2_192f,
+    Sha2_256s,
+    Sha2_256f,
+    Shake128s,
+    Shake128f,
+    Shake192s,
+    Shake192f,
+    Shake256s,
+    Shake256f,
+}
+
+impl SlhParam {
+    /// Every parameter set, SHA2 before SHAKE, each by security level with
+    /// the small ('s') variant before the fast ('f') one.
+    pub const ALL: [SlhParam; 12] = [
+        SlhParam::Sha2_128s,
+        SlhParam::Sha2_128f,
+        SlhParam::Sha2_192s,
+        SlhParam::Sha2_192f,
+        SlhParam::Sha2_256s,
+        SlhParam::Sha2_256f,
+        SlhParam::Shake128s,
+        SlhParam::Shake128f,
+        SlhParam::Shake192s,
+        SlhParam::Shake192f,
+        SlhParam::Shake256s,
+        SlhParam::Shake256f,
+    ];
+
+    /// The ACVP name, e.g. `SLH-DSA-SHA2-128s`.
+    pub fn name(self) -> &'static str {
+        match self {
+            SlhParam::Sha2_128s => "SLH-DSA-SHA2-128s",
+            SlhParam::Sha2_128f => "SLH-DSA-SHA2-128f",
+            SlhParam::Sha2_192s => "SLH-DSA-SHA2-192s",
+            SlhParam::Sha2_192f => "SLH-DSA-SHA2-192f",
+            SlhParam::Sha2_256s => "SLH-DSA-SHA2-256s",
+            SlhParam::Sha2_256f => "SLH-DSA-SHA2-256f",
+            SlhParam::Shake128s => "SLH-DSA-SHAKE-128s",
+            SlhParam::Shake128f => "SLH-DSA-SHAKE-128f",
+            SlhParam::Shake192s => "SLH-DSA-SHAKE-192s",
+            SlhParam::Shake192f => "SLH-DSA-SHAKE-192f",
+            SlhParam::Shake256s => "SLH-DSA-SHAKE-256s",
+            SlhParam::Shake256f => "SLH-DSA-SHAKE-256f",
+        }
+    }
+
+    /// Parse an ACVP parameter set name (exact match).
+    pub fn parse(s: &str) -> Option<Self> {
+        SlhParam::ALL.into_iter().find(|p| p.name() == s)
+    }
+}
+
+/// How the message reaches SLH-DSA (FIPS 205 §9 and §10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlhInterface {
+    /// slh_sign / slh_verify: message plus context string (pure mode), or
+    /// hash_slh_sign / hash_slh_verify when a pre-hash function is given.
+    External,
+    /// slh_sign_internal / slh_verify_internal: the formatted message M'.
+    Internal,
+}
+
+pub struct SlhSignInput<'a> {
+    /// Secret key (FIPS 205: SK.seed || SK.prf || PK.seed || PK.root).
+    pub sk: &'a [u8],
+    pub interface: SlhInterface,
+    pub message: &'a [u8],
+    pub context: &'a [u8],
+    /// `None` for deterministic signing (opt_rand = PK.seed); otherwise the
+    /// n-byte additional randomness.
+    pub addrnd: Option<&'a [u8]>,
+    /// HashSLH-DSA pre-hash function, when the test uses one.
+    pub pre_hash: Option<&'a str>,
+}
+
+pub struct SlhVerifyInput<'a> {
+    pub pk: &'a [u8],
+    pub interface: SlhInterface,
+    pub message: &'a [u8],
+    pub context: &'a [u8],
+    pub signature: &'a [u8],
+    pub pre_hash: Option<&'a str>,
+}
+
 pub trait Provider: Sync {
     /// Short identifier, e.g. `aws-lc-rs`.
     fn name(&self) -> &'static str;
@@ -128,6 +219,17 @@ pub trait Provider: Sync {
     }
     /// `Value(false)` for any signature or key the provider rejects.
     fn ml_dsa_verify(&self, _p: DsaParam, _input: &VerifyInput<'_>) -> Answer<bool> {
+        Answer::Unsupported("not implemented by this provider")
+    }
+    /// SLH-DSA.keygen_internal(SK.seed, SK.prf, PK.seed) → (pk, sk).
+    fn slh_dsa_keygen(&self, _p: SlhParam, _sk_seed: &[u8], _sk_prf: &[u8], _pk_seed: &[u8]) -> Answer<(Vec<u8>, Vec<u8>)> {
+        Answer::Unsupported("not implemented by this provider")
+    }
+    fn slh_dsa_sign(&self, _p: SlhParam, _input: &SlhSignInput<'_>) -> Answer<Vec<u8>> {
+        Answer::Unsupported("not implemented by this provider")
+    }
+    /// `Value(false)` for any signature or key the provider rejects.
+    fn slh_dsa_verify(&self, _p: SlhParam, _input: &SlhVerifyInput<'_>) -> Answer<bool> {
         Answer::Unsupported("not implemented by this provider")
     }
 }

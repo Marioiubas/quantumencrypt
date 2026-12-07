@@ -27,6 +27,7 @@ Development towards 0.4.0. The workspace version is `0.4.0-dev`.
 - `aegisq diff` refuses a report whose `schema_version` is not `"1"`, instead of misreading fields that may have changed. Reports without `schema_version` (from before 0.4) are still read.
 - Every crate root is `#![forbid(unsafe_code)]`, and every crate is `publish = false`.
 - CI is split into lint, test, pure-rust, msrv, deny, cbom and acvp-full jobs; every cargo call passes `--locked`, and every third-party action is pinned by full commit SHA.
+- Internal restructuring with no change in behaviour or output: the CLI is split into one module per subcommand (`crates/aegisq-cli/src/cmd/`), and the known-answer-test runner into one module per algorithm (`crates/aegisq-bench/src/kat/`). The bench `Provider` trait gains SLH-DSA (FIPS 205) operations, which default to unsupported with a reason; aws-lc-rs reports them as not exposed by aws-lc-rs 1.19. `slh-dsa` 0.2 is added to `aegisq-bench` for the SLH-DSA known-answer tests, and CI has an `interop-openssl35` job skeleton. `aegisq bench sizes` and `aegisq bench kat --provider-cmd` exist only as hidden placeholders that refuse with exit 2 until they are implemented.
 
 ## 0.2 and 0.3 (developed together, never released separately)
 
