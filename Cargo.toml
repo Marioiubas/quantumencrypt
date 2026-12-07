@@ -48,6 +48,12 @@ tree-sitter = "0.27"
 tree-sitter-python = "0.25"
 tree-sitter-java = "0.23"
 tree-sitter-go = "0.25"
+# TS/JS, C# and Rust grammars (v0.6). Each loads into tree-sitter 0.27 through
+# tree-sitter-language; ast::tests::every_grammar_loads checks the ABI.
+tree-sitter-typescript = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-c-sharp = "0.24"
+tree-sitter-rust = "0.24"
 x509-parser = "0.16"
 
 # SLH-DSA signing with the small ('s') parameter sets takes minutes in an

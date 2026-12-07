@@ -67,7 +67,7 @@ pub struct ScanOptions {
     pub now: OffsetDateTime,
     /// Honour `aegisq:ignore` comments. Turn off to audit what was suppressed.
     pub honor_suppressions: bool,
-    /// Parse Python, Java and Go with tree-sitter (see [`ast`]). Turn off to
+    /// Parse source with tree-sitter (see [`ast`] for the grammars). Turn off to
     /// use line rules only and run no C parser on scanned files.
     pub syntax_analysis: bool,
 }
@@ -166,7 +166,8 @@ pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax
     }
     if let Some(lang) = ext.as_deref().and_then(source::Lang::from_extension) {
         kinds.push(lang.label());
-        let analysis = match ext.as_deref().and_then(ast::Grammar::for_extension).filter(|_| syntax && cfg!(feature = "ast")) {
+        let grammar = ext.as_deref().and_then(ast::Grammar::for_extension).filter(|g| g.is_enabled());
+        let analysis = match grammar.filter(|_| syntax && cfg!(feature = "ast")) {
             Some(g) => {
                 let a = ast::analyze(g, &text);
                 match a {

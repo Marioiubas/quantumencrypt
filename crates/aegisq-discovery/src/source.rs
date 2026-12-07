@@ -2,8 +2,8 @@
 //! call sites in common languages.
 //!
 //! This is deliberately simple and explainable: every finding names the rule
-//! that produced it. Rules are line-based, so multi-line calls can be missed;
-//! syntax-aware analysis (tree-sitter) is on the roadmap.
+//! that produced it. Rules are line-based; for the grammars in [`crate::ast`]
+//! they also run on multi-line calls rendered as one logical line.
 
 use aegisq_core::algorithm::{self as alg, Algorithm, Family, Primitive};
 use aegisq_core::{AssetKind, Confidence, Finding, Location, Usage};
@@ -69,7 +69,7 @@ impl Lang {
 
 /// How a rule turns a match into an algorithm.
 #[derive(Clone, Copy)]
-enum Algo {
+pub(crate) enum Algo {
     /// A fixed algorithm.
     Fixed(fn() -> Algorithm),
     /// Identify the `alg` capture group.
@@ -86,14 +86,16 @@ enum Algo {
     KeyDependentSignature,
 }
 
-struct Rule {
-    id: &'static str,
-    langs: &'static [Lang],
-    pattern: &'static str,
-    algo: Algo,
-    usage: Usage,
-    confidence: Confidence,
-    note: Option<&'static str>,
+/// A pattern rule. Grammar modules in [`crate::ast`] may hold their own
+/// tables of these (see `rule_tables`), built with the `rule!` macro.
+pub(crate) struct Rule {
+    pub(crate) id: &'static str,
+    pub(crate) langs: &'static [Lang],
+    pub(crate) pattern: &'static str,
+    pub(crate) algo: Algo,
+    pub(crate) usage: Usage,
+    pub(crate) confidence: Confidence,
+    pub(crate) note: Option<&'static str>,
 }
 
 const PY: &[Lang] = &[Lang::Python];
@@ -120,6 +122,8 @@ macro_rules! rule {
         Rule { id: $id, langs: $langs, pattern: $pat, algo: $algo, usage: $usage, confidence: $conf, note: Some($note) }
     };
 }
+#[allow(unused_imports)] // For the grammar rule tables in crate::ast.
+pub(crate) use rule;
 
 fn rsa_unknown() -> Algorithm {
     alg::rsa(None)
@@ -363,8 +367,15 @@ struct Compiled {
     re: Regex,
 }
 
+/// The grammar modules' rule tables, then [`RULES`]: a grammar's own rules
+/// are more specific, so they come first.
 static COMPILED: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
-    RULES.iter().map(|rule| Compiled { rule, re: Regex::new(rule.pattern).unwrap_or_else(|e| panic!("rule {}: {e}", rule.id)) }).collect()
+    crate::ast::rule_tables()
+        .into_iter()
+        .flatten()
+        .chain(RULES)
+        .map(|rule| Compiled { rule, re: Regex::new(rule.pattern).unwrap_or_else(|e| panic!("rule {}: {e}", rule.id)) })
+        .collect()
 });
 
 /// Usage implied by the algorithm itself, used when the rule does not know.
@@ -534,7 +545,13 @@ mod tests {
 
     #[test]
     fn all_rules_compile() {
-        assert_eq!(COMPILED.len(), RULES.len());
+        let grammar_rules: usize = crate::ast::rule_tables().iter().map(|t| t.len()).sum();
+        assert_eq!(COMPILED.len(), grammar_rules + RULES.len());
+        let mut ids: Vec<&str> = COMPILED.iter().map(|c| c.rule.id).collect();
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "rule ids are unique across all tables");
     }
 
     #[test]

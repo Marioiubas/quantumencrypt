@@ -8,6 +8,11 @@ No version has been tagged yet. The entries below name the commits each version 
 
 Development towards 0.6.0. The workspace version is `0.6.0-dev`.
 
+### Changed
+
+- Syntax analysis is split per grammar: `crates/aegisq-discovery/src/ast/` holds the shared parse budget, size cap, iterative walks and call rendering in `mod.rs`, and one module per grammar (`python.rs`, `java.rs`, `go.rs`) behind a `Syntax` trait (tree-sitter language, call, string and comment node kinds, the constant-assignment matcher and a rule table that runs before the shared rules). Scan output is unchanged. The G-SEC gated path `ast.rs` becomes `ast/mod.rs`, `ast/python.rs`, `ast/java.rs` and `ast/go.rs`.
+- The tree-sitter TypeScript/TSX (0.23), JavaScript (0.25), C# (0.24) and Rust (0.24) grammars are added under the `ast` feature, with a test that each loads into tree-sitter 0.27 and parses a trivial file. Their modules and extension mappings are registered but not enabled, so `.ts`, `.js`, `.cs` and `.rs` files still get line rules only. Without default features the CLI still has no C dependencies.
+
 ## [0.5.0] - 2026-12-07
 
 Schemas and a CLI contract, policy as code, CBOM input, example timeline packs (unverified), experimental report signing (UNREVIEWED, off by default) and fuzzing. Commit 91390c4. Human review of the gated paths listed in [docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md) is still outstanding.

@@ -1,4 +1,4 @@
-//! Syntax-aware analysis for Python, Java and Go, built on tree-sitter.
+//! Syntax-aware analysis built on tree-sitter.
 //!
 //! The pattern rules in [`crate::source`] see one physical line at a time.
 //! This module parses the whole file and gives them three things a line
@@ -19,11 +19,42 @@
 //!    is discarded. In a rendered call, a match must also start in the callee,
 //!    not in the arguments.
 //!
+//! # Layout
+//!
+//! This file holds everything shared by the grammars: the [`Grammar`]
+//! dispatch by file extension, the parse budget, the iterative tree walks,
+//! call rendering and constant bookkeeping. Each grammar lives in its own
+//! module behind the [`Syntax`] trait, which supplies the tree-sitter
+//! language, the node kinds the walks look for (calls, strings, comments,
+//! integer literals), the constant-assignment matcher, and a rule table:
+//!
+//! | Module | Grammars | Enabled |
+//! |---|---|---|
+//! | `python.rs` | Python | yes |
+//! | `java.rs` | Java | yes |
+//! | `go.rs` | Go | yes |
+//! | `typescript.rs` | TypeScript, TSX, JavaScript | not yet |
+//! | `csharp.rs` | C# | not yet |
+//! | `rust.rs` | Rust | not yet |
+//!
+//! A grammar that is not enabled is linked in (the `ast` feature) and maps
+//! file extensions, but no scanned file is parsed with it: those files keep
+//! line rules only, exactly as before the grammar was added.
+//!
 //! Tree-sitter's runtime and grammars are C. Parsing therefore runs only on
-//! files under the scanner's size limit, has a time budget, and can be turned
-//! off (the `ast` cargo feature, or `ScanOptions::syntax_analysis`). When a
-//! parse fails or times out, the scanner falls back to line rules alone.
+//! files under the scanner's size limit (2 MiB, `ScanOptions::max_file_bytes`),
+//! has a time budget, and can be turned off (the `ast` cargo feature, or
+//! `ScanOptions::syntax_analysis`). When a parse fails or times out, the
+//! scanner falls back to line rules alone.
 
+mod csharp;
+mod go;
+mod java;
+mod python;
+mod rust;
+mod typescript;
+
+use crate::source::{Lang, Rule};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::time::Duration;
@@ -40,17 +71,38 @@ pub enum Grammar {
     Python,
     Java,
     Go,
+    TypeScript,
+    Tsx,
+    JavaScript,
+    CSharp,
+    Rust,
 }
 
-#[cfg_attr(not(feature = "ast"), allow(dead_code))]
 impl Grammar {
+    pub const ALL: [Grammar; 8] = [
+        Grammar::Python,
+        Grammar::Java,
+        Grammar::Go,
+        Grammar::TypeScript,
+        Grammar::Tsx,
+        Grammar::JavaScript,
+        Grammar::CSharp,
+        Grammar::Rust,
+    ];
+
     /// Grammar for a file extension. Kotlin, Scala and Groovy share the JVM
     /// pattern rules but not the Java grammar, so they stay line-based.
+    /// A grammar is used for scanning only if it [is enabled](Self::is_enabled).
     pub fn for_extension(ext: &str) -> Option<Grammar> {
         match ext.to_ascii_lowercase().as_str() {
             "py" | "pyw" => Some(Grammar::Python),
             "java" => Some(Grammar::Java),
             "go" => Some(Grammar::Go),
+            "ts" | "mts" | "cts" => Some(Grammar::TypeScript),
+            "tsx" => Some(Grammar::Tsx),
+            "js" | "jsx" | "mjs" | "cjs" => Some(Grammar::JavaScript),
+            "cs" => Some(Grammar::CSharp),
+            "rs" => Some(Grammar::Rust),
             _ => None,
         }
     }
@@ -60,39 +112,118 @@ impl Grammar {
             Grammar::Python => "ast.python",
             Grammar::Java => "ast.java",
             Grammar::Go => "ast.go",
+            Grammar::TypeScript => "ast.typescript",
+            Grammar::Tsx => "ast.tsx",
+            Grammar::JavaScript => "ast.javascript",
+            Grammar::CSharp => "ast.csharp",
+            Grammar::Rust => "ast.rust",
         }
     }
 
-    fn is_call(self, kind: &str) -> bool {
+    /// The source-rule language whose rules scan this grammar's files.
+    pub fn lang(self) -> Lang {
         match self {
-            Grammar::Python => kind == "call",
-            Grammar::Java => matches!(kind, "method_invocation" | "object_creation_expression"),
-            Grammar::Go => kind == "call_expression",
+            Grammar::Python => Lang::Python,
+            Grammar::Java => Lang::Jvm,
+            Grammar::Go => Lang::Go,
+            Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => Lang::Js,
+            Grammar::CSharp => Lang::CSharp,
+            Grammar::Rust => Lang::Rust,
         }
     }
 
-    fn is_string(self, kind: &str) -> bool {
-        match self {
-            Grammar::Python => matches!(kind, "string" | "concatenated_string"),
-            Grammar::Java => matches!(kind, "string_literal" | "text_block" | "character_literal"),
-            Grammar::Go => matches!(kind, "interpreted_string_literal" | "raw_string_literal" | "rune_literal"),
-        }
+    /// Whether files in this grammar are parsed when scanning. A grammar is
+    /// enabled by its own module once its rules and tests have landed.
+    pub fn is_enabled(self) -> bool {
+        self.spec().enabled()
     }
 
-    fn is_comment(self, kind: &str) -> bool {
+    fn spec(self) -> &'static dyn Syntax {
         match self {
-            Grammar::Python | Grammar::Go => kind == "comment",
-            Grammar::Java => matches!(kind, "line_comment" | "block_comment"),
+            Grammar::Python => &python::PYTHON,
+            Grammar::Java => &java::JAVA,
+            Grammar::Go => &go::GO,
+            Grammar::TypeScript => &typescript::TYPESCRIPT,
+            Grammar::Tsx => &typescript::TSX,
+            Grammar::JavaScript => &typescript::JAVASCRIPT,
+            Grammar::CSharp => &csharp::CSHARP,
+            Grammar::Rust => &rust::RUST,
         }
+    }
+}
+
+/// What one grammar module supplies to the shared analysis.
+///
+/// Node-kind predicates take tree-sitter node kinds (`"call"`,
+/// `"string_literal"`, …) as named in the grammar's `node-types.json`.
+#[cfg_attr(not(feature = "ast"), allow(dead_code))]
+trait Syntax: Sync {
+    /// Whether scanned files in this grammar are parsed. A module turns this
+    /// on in the same change that adds its rules, syntax cases and fuzz target.
+    fn enabled(&self) -> bool;
+
+    /// The tree-sitter language.
+    #[cfg(feature = "ast")]
+    fn language(&self) -> tree_sitter::Language;
+
+    /// Call-node kinds: calls and object creations that are rendered as one
+    /// logical line. Each must have an `arguments` field.
+    fn is_call(&self, kind: &str) -> bool;
+
+    /// Argument-list node kinds (the node in a call's `arguments` field).
+    fn is_argument_list(&self, kind: &str) -> bool;
+
+    /// String and character literal kinds. They are inert: rule matches that
+    /// start inside them are dropped.
+    fn is_string(&self, kind: &str) -> bool;
+
+    /// Comment kinds. Inert, and left out of rendered calls.
+    fn is_comment(&self, kind: &str) -> bool;
+
+    /// Integer literal kinds that can be bound to a constant.
+    fn is_integer(&self, kind: &str) -> bool;
+
+    /// String kinds that can be bound to a constant (excludes, say,
+    /// implicitly concatenated strings).
+    fn is_bindable_string(&self, kind: &str) -> bool {
+        self.is_string(kind)
     }
 
-    fn is_integer(self, kind: &str) -> bool {
-        match self {
-            Grammar::Python => kind == "integer",
-            Grammar::Java => matches!(kind, "decimal_integer_literal" | "hex_integer_literal"),
-            Grammar::Go => kind == "int_literal",
+    /// Child kinds that make a string non-constant (interpolation).
+    fn is_interpolation(&self, kind: &str) -> bool {
+        kind == "interpolation"
+    }
+
+    /// For a named argument (`key_size=bits`), the value node.
+    #[cfg(feature = "ast")]
+    fn named_argument_value<'t>(&self, _arg: tree_sitter::Node<'t>) -> Option<tree_sitter::Node<'t>> {
+        None
+    }
+
+    /// The constant-assignment matcher: record the bindings and shadowing
+    /// introduced by node `n` (see `Ctx::bind_or_poison` and
+    /// `Ctx::poison_identifiers`).
+    #[cfg(feature = "ast")]
+    fn collect_bindings(&self, cx: &Ctx<'_>, n: tree_sitter::Node<'_>, b: &mut Bindings);
+
+    /// Rules for this grammar's language that live with the grammar rather
+    /// than in [`crate::source`]. They are ordinary pattern rules: they run on
+    /// physical lines and rendered calls, before the shared rules (so a more
+    /// specific grammar rule wins), with or without the `ast` feature.
+    fn rules(&self) -> &'static [Rule];
+}
+
+/// The rule tables of every grammar module, each once, in [`Grammar::ALL`]
+/// order. [`crate::source`] runs them before its own rules.
+pub(crate) fn rule_tables() -> Vec<&'static [Rule]> {
+    let mut out: Vec<&'static [Rule]> = Vec::new();
+    for g in Grammar::ALL {
+        let table = g.spec().rules();
+        if !out.iter().any(|t| std::ptr::eq(*t, table)) {
+            out.push(table);
         }
     }
+    out
 }
 
 /// A call rendered as one logical line.
@@ -141,20 +272,15 @@ impl Analysis {
 }
 
 #[cfg(feature = "ast")]
-mod ts {
+use engine::{Bindings, Ctx};
+
+#[cfg(feature = "ast")]
+mod engine {
     use super::*;
     use std::collections::HashMap;
     use std::ops::ControlFlow;
     use std::time::Instant;
-    use tree_sitter::{Language, Node, ParseOptions, ParseState, Parser};
-
-    fn language(g: Grammar) -> Language {
-        match g {
-            Grammar::Python => tree_sitter_python::LANGUAGE.into(),
-            Grammar::Java => tree_sitter_java::LANGUAGE.into(),
-            Grammar::Go => tree_sitter_go::LANGUAGE.into(),
-        }
-    }
+    use tree_sitter::{Node, ParseOptions, ParseState, Parser};
 
     #[derive(Clone, Debug, PartialEq)]
     enum Binding {
@@ -162,8 +288,9 @@ mod ts {
         Ambiguous,
     }
 
+    /// Constant bindings found in one file.
     #[derive(Default)]
-    struct Bindings(HashMap<String, Binding>);
+    pub(in crate::ast) struct Bindings(HashMap<String, Binding>);
 
     impl Bindings {
         fn bind(&mut self, name: &str, value: String, line: usize) {
@@ -173,7 +300,8 @@ mod ts {
             }
         }
 
-        fn poison(&mut self, name: &str) {
+        /// Mark `name` as never resolvable (reassigned, a parameter, …).
+        pub(in crate::ast) fn poison(&mut self, name: &str) {
             self.0.insert(name.to_string(), Binding::Ambiguous);
         }
 
@@ -185,13 +313,14 @@ mod ts {
         }
     }
 
-    struct Ctx<'a> {
-        g: Grammar,
+    /// One file being analysed: its source and grammar.
+    pub(in crate::ast) struct Ctx<'a> {
+        spec: &'static dyn Syntax,
         src: &'a str,
     }
 
     impl<'a> Ctx<'a> {
-        fn text(&self, n: Node) -> &'a str {
+        pub(in crate::ast) fn text(&self, n: Node) -> &'a str {
             self.src.get(n.byte_range()).unwrap_or("")
         }
 
@@ -199,12 +328,12 @@ mod ts {
         /// literal (no interpolation).
         fn literal(&self, n: Node) -> Option<String> {
             let kind = n.kind();
-            if self.g.is_integer(kind) {
+            if self.spec.is_integer(kind) {
                 return Some(self.text(n).to_string());
             }
-            if self.g.is_string(kind) && kind != "concatenated_string" {
+            if self.spec.is_bindable_string(kind) {
                 let mut c = n.walk();
-                if n.children(&mut c).any(|ch| ch.kind() == "interpolation") {
+                if n.children(&mut c).any(|ch| self.spec.is_interpolation(ch.kind())) {
                     return None;
                 }
                 return Some(self.text(n).to_string());
@@ -212,7 +341,9 @@ mod ts {
             None
         }
 
-        fn bind_or_poison(&self, b: &mut Bindings, name: Node, value: Option<Node>) {
+        /// Bind identifier `name` to `value` if `value` is a literal, and
+        /// poison it otherwise. Ignores non-identifier names.
+        pub(in crate::ast) fn bind_or_poison(&self, b: &mut Bindings, name: Node, value: Option<Node>) {
             if name.kind() != "identifier" {
                 return;
             }
@@ -223,75 +354,8 @@ mod ts {
             }
         }
 
-        /// Record the bindings and shadowing introduced by `n`.
-        fn collect_bindings(&self, n: Node, b: &mut Bindings) {
-            let field = |f: &str| n.child_by_field_name(f);
-            match (self.g, n.kind()) {
-                (Grammar::Python, "assignment") => {
-                    if let Some(left) = field("left") {
-                        if left.kind() == "identifier" {
-                            self.bind_or_poison(b, left, field("right"));
-                        } else {
-                            self.poison_identifiers(left, b);
-                        }
-                    }
-                }
-                (Grammar::Python, "augmented_assignment") | (Grammar::Python, "for_statement") => {
-                    if let Some(left) = field("left") {
-                        self.poison_identifiers(left, b);
-                    }
-                }
-                (Grammar::Python, "parameters" | "lambda_parameters") => self.poison_identifiers(n, b),
-                (Grammar::Java, "variable_declarator") => {
-                    if let Some(name) = field("name") {
-                        self.bind_or_poison(b, name, field("value"));
-                    }
-                }
-                (Grammar::Java, "assignment_expression") => {
-                    if let Some(left) = field("left") {
-                        self.poison_identifiers(left, b);
-                    }
-                }
-                (Grammar::Java, "formal_parameter" | "catch_formal_parameter" | "enhanced_for_statement") => {
-                    if let Some(name) = field("name") {
-                        b.poison(self.text(name));
-                    }
-                }
-                (Grammar::Go, "const_spec" | "var_spec") => {
-                    let mut c = n.walk();
-                    let names: Vec<Node> = n.children_by_field_name("name", &mut c).collect();
-                    let values: Vec<Node> = field("value").map(|v| named_children(v)).unwrap_or_default();
-                    for (i, name) in names.iter().enumerate() {
-                        let v = if names.len() == values.len() { values.get(i).copied() } else { None };
-                        self.bind_or_poison(b, *name, v);
-                    }
-                }
-                (Grammar::Go, "short_var_declaration") => {
-                    let names = field("left").map(named_children).unwrap_or_default();
-                    let values = field("right").map(named_children).unwrap_or_default();
-                    for (i, name) in names.iter().enumerate() {
-                        let v = if names.len() == values.len() { values.get(i).copied() } else { None };
-                        self.bind_or_poison(b, *name, v);
-                    }
-                }
-                (Grammar::Go, "assignment_statement" | "inc_statement" | "dec_statement" | "range_clause") => {
-                    if let Some(left) = field("left") {
-                        self.poison_identifiers(left, b);
-                    } else {
-                        self.poison_identifiers(n, b);
-                    }
-                }
-                (Grammar::Go, "parameter_declaration" | "variadic_parameter_declaration") => {
-                    let mut c = n.walk();
-                    for name in n.children_by_field_name("name", &mut c) {
-                        b.poison(self.text(name));
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        fn poison_identifiers(&self, n: Node, b: &mut Bindings) {
+        /// Poison every identifier in the subtree of `n`. Iterative.
+        pub(in crate::ast) fn poison_identifiers(&self, n: Node, b: &mut Bindings) {
             let mut stack = vec![n];
             while let Some(x) = stack.pop() {
                 if x.kind() == "identifier" {
@@ -305,18 +369,15 @@ mod ts {
         /// Whether identifier `leaf` is passed directly as an argument of `call`.
         fn is_direct_argument(&self, leaf: Node, call: Node) -> bool {
             let Some(parent) = leaf.parent() else { return false };
-            let args = match parent.kind() {
-                "argument_list" => parent,
-                "keyword_argument" if self.g == Grammar::Python => {
-                    if parent.child_by_field_name("value") != Some(leaf) {
-                        return false;
-                    }
-                    match parent.parent() {
-                        Some(p) if p.kind() == "argument_list" => p,
-                        _ => return false,
-                    }
+            let args = if self.spec.is_argument_list(parent.kind()) {
+                parent
+            } else if self.spec.named_argument_value(parent) == Some(leaf) {
+                match parent.parent() {
+                    Some(p) if self.spec.is_argument_list(p.kind()) => p,
+                    _ => return false,
                 }
-                _ => return false,
+            } else {
+                return false;
             };
             args.parent() == Some(call)
         }
@@ -326,11 +387,8 @@ mod ts {
         fn has_resolvable_argument(&self, call: Node, bindings: &Bindings) -> bool {
             let Some(args) = call.child_by_field_name("arguments") else { return false };
             named_children(args).into_iter().any(|a| {
-                let ident = match a.kind() {
-                    "identifier" => Some(a),
-                    "keyword_argument" => a.child_by_field_name("value").filter(|v| v.kind() == "identifier"),
-                    _ => None,
-                };
+                let ident =
+                    if a.kind() == "identifier" { Some(a) } else { self.spec.named_argument_value(a).filter(|v| v.kind() == "identifier") };
                 ident.is_some_and(|i| bindings.get(self.text(i)).is_some())
             })
         }
@@ -343,10 +401,10 @@ mod ts {
             let mut stack = vec![call];
             while let Some(n) = stack.pop() {
                 let kind = n.kind();
-                if self.g.is_comment(kind) {
+                if self.spec.is_comment(kind) {
                     continue;
                 }
-                let atomic = self.g.is_string(kind) || n.child_count() == 0;
+                let atomic = self.spec.is_string(kind) || n.child_count() == 0;
                 if !atomic {
                     let mut c = n.walk();
                     let children: Vec<Node> = n.children(&mut c).collect();
@@ -371,7 +429,7 @@ mod ts {
                 };
                 let start = out.text.len();
                 out.text.push_str(piece);
-                if self.g.is_string(kind) || piece.starts_with(['"', '\'', '`']) {
+                if self.spec.is_string(kind) || piece.starts_with(['"', '\'', '`']) {
                     out.strings.push(start..out.text.len());
                 }
                 prev_end = Some(n.end_byte());
@@ -386,23 +444,30 @@ mod ts {
         }
     }
 
-    fn named_children(n: Node) -> Vec<Node> {
+    pub(in crate::ast) fn named_children(n: Node) -> Vec<Node> {
         let mut c = n.walk();
         n.named_children(&mut c).collect()
+    }
+
+    /// Parse `src` within [`PARSE_BUDGET`]. `None` if the language does not
+    /// load, the parse fails, or the budget runs out.
+    pub(super) fn parse(spec: &dyn Syntax, src: &str, started: Instant) -> Option<tree_sitter::Tree> {
+        let mut parser = Parser::new();
+        parser.set_language(&spec.language()).ok()?;
+        let bytes = src.as_bytes();
+        let mut progress =
+            |_: &ParseState| if started.elapsed() > PARSE_BUDGET { ControlFlow::Break(()) } else { ControlFlow::Continue(()) };
+        let mut read = |i: usize, _| bytes.get(i..).unwrap_or(&[]);
+        parser.parse_with_options(&mut read, None, Some(ParseOptions::new().progress_callback(&mut progress)))
     }
 
     /// Parse `src` and analyse it. Returns `None` if the parse fails or exceeds
     /// [`PARSE_BUDGET`]; callers then use line rules alone.
     pub(super) fn analyze(g: Grammar, src: &str) -> Option<Analysis> {
-        let mut parser = Parser::new();
-        parser.set_language(&language(g)).ok()?;
+        let spec = g.spec();
         let started = Instant::now();
-        let bytes = src.as_bytes();
-        let mut progress =
-            |_: &ParseState| if started.elapsed() > PARSE_BUDGET { ControlFlow::Break(()) } else { ControlFlow::Continue(()) };
-        let mut read = |i: usize, _| bytes.get(i..).unwrap_or(&[]);
-        let tree = parser.parse_with_options(&mut read, None, Some(ParseOptions::new().progress_callback(&mut progress)))?;
-        let ctx = Ctx { g, src };
+        let tree = parse(spec, src, started)?;
+        let ctx = Ctx { spec, src };
 
         // Pass 1: bindings and inert ranges. Iterative, so deeply nested input
         // cannot exhaust the stack.
@@ -412,12 +477,12 @@ mod ts {
         let mut stack = vec![tree.root_node()];
         while let Some(n) = stack.pop() {
             let kind = n.kind();
-            if g.is_string(kind) || g.is_comment(kind) {
+            if spec.is_string(kind) || spec.is_comment(kind) {
                 inert.push(n.byte_range());
                 continue;
             }
-            ctx.collect_bindings(n, &mut bindings);
-            if g.is_call(kind) {
+            spec.collect_bindings(&ctx, n, &mut bindings);
+            if spec.is_call(kind) {
                 calls.push(n);
             }
             let mut c = n.walk();
@@ -447,11 +512,11 @@ mod ts {
 
 /// Parse `src` and analyse it. Returns `None` if the parse fails, exceeds
 /// [`PARSE_BUDGET`], or the `ast` feature is off; callers then use line
-/// rules alone.
+/// rules alone. Callers check [`Grammar::is_enabled`] first.
 pub fn analyze(g: Grammar, src: &str) -> Option<Analysis> {
     #[cfg(feature = "ast")]
     {
-        ts::analyze(g, src)
+        engine::analyze(g, src)
     }
     #[cfg(not(feature = "ast"))]
     {
@@ -519,5 +584,90 @@ mod tests {
         assert!(!c.accepts(c.text.find("hashlib.md5").unwrap()));
         assert!(!c.accepts(c.text.find("hashlib.sha1").unwrap()));
         assert!(c.accepts(0));
+    }
+
+    /// Every grammar loads into the linked tree-sitter runtime (its ABI
+    /// version is one the runtime accepts) and parses a trivial file without
+    /// errors.
+    #[test]
+    fn every_grammar_loads_and_parses_a_trivial_file() {
+        let cases: [(Grammar, &str, &str); 8] = [
+            (Grammar::Python, "x = 1\n", "module"),
+            (Grammar::Java, "class A { int x = 1; }\n", "program"),
+            (Grammar::Go, "package a\nconst x = 1\n", "source_file"),
+            (Grammar::TypeScript, "const x: number = 1;\n", "program"),
+            (Grammar::Tsx, "const e = <div>{x as number}</div>;\n", "program"),
+            (Grammar::JavaScript, "const e = <div>{1}</div>;\n", "program"),
+            (Grammar::CSharp, "class A { const int X = 1; }\n", "compilation_unit"),
+            (Grammar::Rust, "const X: u32 = 1;\n", "source_file"),
+        ];
+        assert_eq!(cases.len(), Grammar::ALL.len());
+        for (g, src, root) in cases {
+            let mut parser = tree_sitter::Parser::new();
+            parser.set_language(&g.spec().language()).unwrap_or_else(|e| panic!("{g:?}: {e}"));
+            let tree = parser.parse(src, None).unwrap_or_else(|| panic!("{g:?}: no tree"));
+            let node = tree.root_node();
+            assert_eq!(node.kind(), root, "{g:?}");
+            assert!(!node.has_error(), "{g:?}: {}", node.to_sexp());
+            // The engine runs end to end on every grammar, enabled or not.
+            assert!(analyze(g, src).is_some(), "{g:?}");
+        }
+    }
+
+    #[test]
+    fn extension_dispatch() {
+        let cases = [
+            ("py", Grammar::Python),
+            ("java", Grammar::Java),
+            ("go", Grammar::Go),
+            ("ts", Grammar::TypeScript),
+            ("mts", Grammar::TypeScript),
+            ("tsx", Grammar::Tsx),
+            ("js", Grammar::JavaScript),
+            ("jsx", Grammar::JavaScript),
+            ("cs", Grammar::CSharp),
+            ("rs", Grammar::Rust),
+        ];
+        for (ext, g) in cases {
+            assert_eq!(Grammar::for_extension(ext), Some(g), "{ext}");
+            assert_eq!(Grammar::for_extension(&ext.to_uppercase()), Some(g), "{ext}");
+            assert_eq!(crate::source::Lang::from_extension(ext), Some(g.lang()), "{ext}");
+        }
+        assert_eq!(Grammar::for_extension("kt"), None);
+        assert_eq!(Grammar::for_extension("c"), None);
+        for g in [Grammar::Python, Grammar::Java, Grammar::Go] {
+            assert!(g.is_enabled(), "{g:?}");
+        }
+    }
+
+    /// A file in a grammar that is not enabled is not parsed: it gets the
+    /// same findings with and without syntax analysis, including the
+    /// line-rule match inside a string that an enabled grammar would drop.
+    /// Grammars that are enabled are skipped; their own workstreams add the
+    /// cases that hold once they are on.
+    #[test]
+    fn disabled_grammars_keep_line_rules() {
+        let now = time::OffsetDateTime::UNIX_EPOCH;
+        let files = [
+            ("a.ts", "const h = crypto.createHash('sha1');\nlog(\"crypto.createHash('md5')\");\n"),
+            ("a.js", "const h = crypto.createHash('sha1');\nlog(\"crypto.createHash('md5')\");\n"),
+            ("A.cs", "var rsa = RSA.Create(2048);\nLog(\"MD5.Create()\");\n"),
+            ("a.rs", "let k = RsaPrivateKey::new(&mut rng, 2048)?;\nlet s = \"use p256::ecdsa::SigningKey;\";\n"),
+        ];
+        for (path, src) in files {
+            let ext = path.rsplit('.').next().unwrap_or_default();
+            if Grammar::for_extension(ext).is_some_and(Grammar::is_enabled) {
+                continue;
+            }
+            let names = |syntax: bool| {
+                let mut stats = crate::ScanStats::default();
+                let f = crate::scan_bytes_with(path, src.as_bytes(), now, syntax, &mut stats);
+                assert_eq!((stats.syntax_analysed, stats.syntax_fallbacks), (0, 0), "{path}");
+                f.into_iter().map(|f| (f.location.line, f.algorithm.map(|a| a.name))).collect::<Vec<_>>()
+            };
+            let with = names(true);
+            assert_eq!(with, names(false), "{path}");
+            assert_eq!(with.len(), 2, "{path}: {with:?}");
+        }
     }
 }
