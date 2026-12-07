@@ -1,0 +1,3018 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "crypto/algorithm/3des",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 112,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "168",
+          "primitive": "block-cipher"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+            "line": 10,
+            "location": "infra/nginx/nginx.conf"
+          },
+          {
+            "additionalContext": "[config.ssh] Ciphers aes256-gcm@openssh.com,aes128-ctr,3des-cbc",
+            "line": 6,
+            "location": "infra/ssh/sshd_config"
+          }
+        ]
+      },
+      "name": "3DES",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "100"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Replace with AES-256-GCM or ChaCha20-Poly1305"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "broken or deprecated under classical attack today; fix regardless of quantum timelines"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "2"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "data-encryption"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/aes-128-ctr",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "mode": "ctr",
+          "nistQuantumSecurityLevel": 1,
+          "parameterSetIdentifier": "128",
+          "primitive": "block-cipher"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.ssh] Ciphers aes256-gcm@openssh.com,aes128-ctr,3des-cbc",
+            "line": 6,
+            "location": "infra/ssh/sshd_config"
+          }
+        ]
+      },
+      "name": "AES-128-CTR",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "10"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "reduced-margin"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Acceptable as NIST category 1; move to AES-256 where policy (e.g. CNSA 2.0) or long data lifetimes require it"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "survives known quantum attacks with reduced margin; review against policy"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "data-encryption"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/aes-128-gcm",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 1,
+          "parameterSetIdentifier": "128",
+          "primitive": "ae"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+            "line": 10,
+            "location": "infra/nginx/nginx.conf"
+          }
+        ]
+      },
+      "name": "AES-128-GCM",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "10"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "reduced-margin"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Acceptable as NIST category 1; move to AES-256 where policy (e.g. CNSA 2.0) or long data lifetimes require it"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "survives known quantum attacks with reduced margin; review against policy"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "data-encryption"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/aes-256-gcm",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 256,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 5,
+          "parameterSetIdentifier": "256",
+          "primitive": "ae"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+            "line": 10,
+            "location": "infra/nginx/nginx.conf"
+          },
+          {
+            "additionalContext": "[config.ssh] Ciphers aes256-gcm@openssh.com,aes128-ctr,3des-cbc",
+            "line": 6,
+            "location": "infra/ssh/sshd_config"
+          },
+          {
+            "additionalContext": "[py.crypto.aead.keygen] dek = AESGCM.generate_key(bit_length=256)",
+            "line": 12,
+            "location": "services/archive/archive.py"
+          }
+        ]
+      },
+      "name": "AES-256-GCM",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "no known efficient quantum attack at this parameter size"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "3"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "data-encryption"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/aes-ecb",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "mode": "ecb",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "block-cipher"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[jvm.cipher.default-aes] Cipher c = Cipher.getInstance(\"AES\");",
+            "line": 35,
+            "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java"
+          }
+        ]
+      },
+      "name": "AES-ECB",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "100"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Never use ECB; use AES-256-GCM (authenticated encryption)"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "broken or deprecated under classical attack today; fix regardless of quantum timelines"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "data-encryption"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Payment authorisation"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/aes-gcm",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "mode": "gcm",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "ae"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[py.crypto.aead] ciphertext = AESGCM(dek).encrypt(nonce, record, None)",
+            "line": 14,
+            "location": "services/archive/archive.py"
+          }
+        ]
+      },
+      "name": "AES-GCM",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "10"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "unknown"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Specify AES-256 with an authenticated mode (GCM) explicitly"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "could not be classified from the evidence; needs manual review"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "data-encryption"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Archive protection"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ecdh",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+            "line": 10,
+            "location": "infra/nginx/nginx.conf"
+          }
+        ]
+      },
+      "name": "ECDH",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ecdh-p256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "curve": "nist/P-256",
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.groups] ssl_ecdh_curve X25519:prime256v1;",
+            "line": 11,
+            "location": "infra/nginx/nginx.conf"
+          },
+          {
+            "additionalContext": "[config.ssh] KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+            "line": 4,
+            "location": "infra/ssh/sshd_config"
+          },
+          {
+            "additionalContext": "[go.ecdh] priv, err := ecdh.P256().GenerateKey(rand.Reader)",
+            "line": 14,
+            "location": "services/interbank/gateway.go"
+          },
+          {
+            "additionalContext": "[go.tls.curve] CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},",
+            "line": 30,
+            "location": "services/interbank/gateway.go"
+          }
+        ]
+      },
+      "name": "ECDH-P256",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "4"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ecdsa",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[jvm.signature] Signature s = Signature.getInstance(\"SHA256withECDSA\");",
+            "line": 19,
+            "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java"
+          }
+        ]
+      },
+      "name": "ECDSA",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; long-lived signature exposure F_Z(Y+S) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Payment authorisation"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ecdsa-p256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "curve": "nist/P-256",
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[jvm.ecspec] kpg.initialize(new ECGenParameterSpec(\"secp256r1\"));",
+            "line": 14,
+            "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java"
+          }
+        ]
+      },
+      "name": "ECDSA-P256",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; long-lived signature exposure F_Z(Y+S) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Payment authorisation"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ecdsa-secp256k1",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "curve": "secg/secp256k1",
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[sol.ecrecover] require(ecrecover(h, v, r, s) == custodian, \"bad signature\");",
+            "line": 11,
+            "location": "services/custody/contracts/Vault.sol"
+          },
+          {
+            "additionalContext": "[js.eth] const wallet = new Wallet(privateKey);",
+            "line": 5,
+            "location": "services/custody/src/signer.ts"
+          },
+          {
+            "additionalContext": "[js.eth] return wallet.signTransaction(tx);",
+            "line": 6,
+            "location": "services/custody/src/signer.ts"
+          }
+        ]
+      },
+      "name": "ECDSA-secp256k1",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "medium"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "39"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Wallet-side changes are not enough: migration needs protocol support (e.g. account abstraction or a PQ signature scheme recognised by the chain). Avoid address/public-key reuse meanwhile"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 14% over a 8.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "3"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.1400"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "8.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "transaction-signing"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Digital-asset custody"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ed25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "curve": "other/Ed25519",
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.112"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.ssh] HostKeyAlgorithms ssh-ed25519,rsa-sha2-512",
+            "line": 5,
+            "location": "infra/ssh/sshd_config"
+          }
+        ]
+      },
+      "name": "Ed25519",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "12"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 8% over a 6.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.0800"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "6.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ffdh-2048",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 112,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "2048",
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.ssh] KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+            "line": 4,
+            "location": "infra/ssh/sshd_config"
+          }
+        ]
+      },
+      "name": "FFDH-2048",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/hmac-sha-1",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "tag"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "160",
+          "primitive": "mac"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.ssh] MACs hmac-sha2-256-etm@openssh.com,hmac-sha1",
+            "line": 7,
+            "location": "infra/ssh/sshd_config"
+          }
+        ]
+      },
+      "name": "HMAC-SHA-1",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "10"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "reduced-margin"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Use HMAC-SHA-256 or stronger"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "survives known quantum attacks with reduced margin; review against policy"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "integrity"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/hmac-sha-256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "tag"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 2,
+          "parameterSetIdentifier": "256",
+          "primitive": "mac"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.ssh] MACs hmac-sha2-256-etm@openssh.com,hmac-sha1",
+            "line": 7,
+            "location": "infra/ssh/sshd_config"
+          }
+        ]
+      },
+      "name": "HMAC-SHA-256",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "no known efficient quantum attack at this parameter size"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "integrity"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/md5",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "128",
+          "primitive": "hash"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.2.5"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[py.hashlib] return hashlib.md5(customer_id.encode()).hexdigest()",
+            "line": 16,
+            "location": "services/identity/identity.py"
+          }
+        ]
+      },
+      "name": "MD5",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "100"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Replace with SHA-256 or SHA3-256"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "broken or deprecated under classical attack today; fix regardless of quantum timelines"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "integrity"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Customer identity"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ml-kem-768",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 192,
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 3,
+          "parameterSetIdentifier": "768",
+          "primitive": "kem"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[go.mlkem] return mlkem.GenerateKey768()",
+            "line": 10,
+            "location": "services/pq-pilot/kem.go"
+          }
+        ]
+      },
+      "name": "ML-KEM-768",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "no known efficient quantum attack at this parameter size"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt",
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[py.crypto.rsa.oaep] dek, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)",
+            "line": 16,
+            "location": "services/archive/archive.py"
+          },
+          {
+            "additionalContext": "[go.rsa.encrypt] return rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, fileKey, nil)",
+            "line": 23,
+            "location": "services/interbank/gateway.go"
+          },
+          {
+            "additionalContext": "[jvm.signature] Signature s = Signature.getInstance(\"SHA1withRSA\");",
+            "line": 27,
+            "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java"
+          },
+          {
+            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+            "line": 10,
+            "location": "infra/nginx/nginx.conf"
+          },
+          {
+            "additionalContext": "[config.ssh] HostKeyAlgorithms ssh-ed25519,rsa-sha2-512",
+            "line": 5,
+            "location": "infra/ssh/sshd_config"
+          },
+          {
+            "additionalContext": "[py.jwt] return jwt.encode(claims, SIGNING_KEY, algorithm=\"RS256\")",
+            "line": 11,
+            "location": "services/identity/identity.py"
+          }
+        ]
+      },
+      "name": "RSA",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "79"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 94% over a 35.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "6"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.9350"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "35.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication,key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Archive protection"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-1024",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 80,
+          "cryptoFunctions": [
+            "unknown"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "1024",
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "name": "RSA-1024",
+      "properties": [
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:referencedOnly",
+          "value": "true"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-2048",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 112,
+          "cryptoFunctions": [
+            "unknown"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "2048",
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[py.crypto.rsa.keygen.bits] SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)",
+            "line": 7,
+            "location": "services/identity/identity.py"
+          }
+        ]
+      },
+      "name": "RSA-2048",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "12"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 8% over a 6.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.0800"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "6.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Customer identity"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-3072",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "unknown"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "3072",
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[py.crypto.rsa.keygen.bits] ARCHIVE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=3072)",
+            "line": 8,
+            "location": "services/archive/archive.py"
+          }
+        ]
+      },
+      "name": "RSA-3072",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "88"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 94% over a 35.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.9350"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "35.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Archive protection"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-4096",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 140,
+          "cryptoFunctions": [
+            "unknown"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "4096",
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "name": "RSA-4096",
+      "properties": [
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:referencedOnly",
+          "value": "true"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-with-sha-1",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "unknown"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "name": "RSA-with-SHA-1",
+      "properties": [
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:referencedOnly",
+          "value": "true"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/sha-1",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "160",
+          "primitive": "hash"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.14.3.2.26"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+            "line": 10,
+            "location": "infra/nginx/nginx.conf"
+          },
+          {
+            "additionalContext": "[config.ssh] KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+            "line": 4,
+            "location": "infra/ssh/sshd_config"
+          },
+          {
+            "additionalContext": "[jvm.signature] Signature s = Signature.getInstance(\"SHA1withRSA\");",
+            "line": 27,
+            "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java"
+          }
+        ]
+      },
+      "name": "SHA-1",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "100"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Replace with SHA-256 or SHA3-256"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "broken or deprecated under classical attack today; fix regardless of quantum timelines"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "3"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "integrity"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/sha-256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 2,
+          "parameterSetIdentifier": "256",
+          "primitive": "hash"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[py.crypto.hashes] dek, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)",
+            "line": 16,
+            "location": "services/archive/archive.py"
+          },
+          {
+            "additionalContext": "[py.hashlib] return hashlib.sha256(pw).hexdigest()",
+            "line": 20,
+            "location": "services/identity/identity.py"
+          },
+          {
+            "additionalContext": "[go.hash] return rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, fileKey, nil)",
+            "line": 23,
+            "location": "services/interbank/gateway.go"
+          }
+        ]
+      },
+      "name": "SHA-256",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "no known efficient quantum attack at this parameter size"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "3"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "integrity"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Archive protection"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/x25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "curve": "other/Curve25519",
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.110"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.groups] ssl_ecdh_curve X25519:prime256v1;",
+            "line": 11,
+            "location": "infra/nginx/nginx.conf"
+          },
+          {
+            "additionalContext": "[config.ssh] KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+            "line": 4,
+            "location": "infra/ssh/sshd_config"
+          },
+          {
+            "additionalContext": "[go.tls.curve] CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},",
+            "line": 30,
+            "location": "services/interbank/gateway.go"
+          },
+          {
+            "additionalContext": "[config.tls.groups] Groups = X25519MLKEM768:X25519",
+            "line": 12,
+            "location": "infra/edge/openssl.cnf"
+          }
+        ]
+      },
+      "name": "X25519",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "4"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/x25519mlkem768",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 3,
+          "primitive": "kem"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.groups] Groups = X25519MLKEM768:X25519",
+            "line": 12,
+            "location": "infra/edge/openssl.cnf"
+          },
+          {
+            "additionalContext": "[go.tls.curve] CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},",
+            "line": 16,
+            "location": "services/pq-pilot/kem.go"
+          }
+        ]
+      },
+      "name": "X25519MLKEM768",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "hybrid-pq"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "hybrid classical + post-quantum; protected if either component holds"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "2"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/certificate/pki/legacy-partner.pem#1",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateExtension": "pem",
+          "certificateFormat": "X.509",
+          "issuerName": "C=EU, O=Correspondent Bank (simulated), CN=legacy-partner.example",
+          "notValidAfter": "2036-12-04T13:45:17Z",
+          "notValidBefore": "2026-12-07T13:45:17Z",
+          "signatureAlgorithmRef": "crypto/algorithm/rsa-with-sha-1",
+          "subjectName": "C=EU, O=Correspondent Bank (simulated), CN=legacy-partner.example",
+          "subjectPublicKeyRef": "crypto/key/pki/legacy-partner.pem#1/public"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[x509.certificate] subject: C=EU, O=Correspondent Bank (simulated), CN=legacy-partner.example",
+            "line": 1,
+            "location": "pki/legacy-partner.pem"
+          }
+        ]
+      },
+      "name": "legacy-partner.example",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "100"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Replace now: RSA-with-SHA-1 and RSA-1024 are weak against classical attack. Re-issue with at least RSA-3072/ECDSA-P256 and SHA-256, and plan the move to ML-DSA (FIPS 204)"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "broken or deprecated under classical attack today; fix regardless of quantum timelines"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Root of trust"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/certificate/pki/payments-signing.pem#1",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateExtension": "pem",
+          "certificateFormat": "X.509",
+          "issuerName": "C=EU, O=Example Bank (simulated), CN=Example Bank Root CA",
+          "notValidAfter": "2028-12-06T13:45:17Z",
+          "notValidBefore": "2026-12-07T13:45:17Z",
+          "signatureAlgorithmRef": "crypto/algorithm/rsa",
+          "subjectName": "C=EU, O=Example Bank (simulated), CN=payments-signing.bank.example",
+          "subjectPublicKeyRef": "crypto/key/pki/payments-signing.pem#1/public"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[x509.certificate] subject: C=EU, O=Example Bank (simulated), CN=payments-signing.bank.example",
+            "line": 1,
+            "location": "pki/payments-signing.pem"
+          }
+        ]
+      },
+      "name": "payments-signing.bank.example",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "11"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Re-issue under an ML-DSA (or composite) chain when the CA supports it; until then shorten validity. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 3% over a 2.9-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.0293"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "2.93"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Root of trust"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/certificate/pki/root-ca.pem#1",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "certificateExtension": "pem",
+          "certificateFormat": "X.509",
+          "issuerName": "C=EU, O=Example Bank (simulated), CN=Example Bank Root CA",
+          "notValidAfter": "2046-12-02T13:45:17Z",
+          "notValidBefore": "2026-12-07T13:45:17Z",
+          "signatureAlgorithmRef": "crypto/algorithm/rsa",
+          "subjectName": "C=EU, O=Example Bank (simulated), CN=Example Bank Root CA",
+          "subjectPublicKeyRef": "crypto/key/pki/root-ca.pem#1/public"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[x509.certificate] subject: C=EU, O=Example Bank (simulated), CN=Example Bank Root CA",
+            "line": 1,
+            "location": "pki/root-ca.pem"
+          }
+        ]
+      },
+      "name": "Example Bank Root CA",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "medium"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "39"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Plan a PQ PKI: issue ML-DSA (or composite ML-DSA + classical) roots/intermediates; consider SLH-DSA for long-lived roots"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 14% over a 8.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.1400"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "8.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Root of trust"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/key/infra/ssh/authorized_keys#1",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "algorithmRef": "crypto/algorithm/rsa-2048",
+          "format": "OpenSSH ssh-rsa",
+          "size": 2048,
+          "type": "public-key"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[ssh.public-key] ssh-rsa",
+            "line": 1,
+            "location": "infra/ssh/authorized_keys"
+          }
+        ]
+      },
+      "name": "public key (OpenSSH ssh-rsa)",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "12"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 8% over a 6.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.0800"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "6.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/key/infra/ssh/authorized_keys#2",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "algorithmRef": "crypto/algorithm/ed25519",
+          "format": "OpenSSH ssh-ed25519",
+          "type": "public-key"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[ssh.public-key] ssh-ed25519",
+            "line": 2,
+            "location": "infra/ssh/authorized_keys"
+          }
+        ]
+      },
+      "name": "public key (OpenSSH ssh-ed25519)",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "12"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 8% over a 6.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.0800"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "6.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/key/pki/legacy-partner.pem#1/public",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "algorithmRef": "crypto/algorithm/rsa-1024",
+          "size": 1024,
+          "type": "public-key"
+        }
+      },
+      "name": "RSA-1024 public key",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/key/pki/payments-signing.pem#1/public",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "algorithmRef": "crypto/algorithm/ecdsa-p256",
+          "size": 256,
+          "type": "public-key"
+        }
+      },
+      "name": "ECDSA-P256 public key",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/key/pki/root-ca.pem#1/public",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "algorithmRef": "crypto/algorithm/rsa-4096",
+          "size": 4096,
+          "type": "public-key"
+        }
+      },
+      "name": "RSA-4096 public key",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/key/secrets/legacy-hsm-export.pem#1",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "algorithmRef": "crypto/algorithm/rsa",
+          "format": "PKCS#1 RSA",
+          "type": "private-key"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[pem.private-key] -----BEGIN RSA PRIVATE KEY-----",
+            "line": 1,
+            "location": "secrets/legacy-hsm-export.pem"
+          }
+        ]
+      },
+      "name": "private key (PKCS#1 RSA)",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "95"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Remove the private key from the repository, rotate it, and move custody to an HSM/KMS (PKCS#11)"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed; private key material stored alongside code or configuration"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4500"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "15.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/protocol/infra/edge/openssl.cnf#12",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "cryptoRefArray": [
+            "crypto/algorithm/x25519mlkem768",
+            "crypto/algorithm/x25519"
+          ],
+          "type": "tls"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.groups] Groups = X25519MLKEM768:X25519",
+            "line": 12,
+            "location": "infra/edge/openssl.cnf"
+          }
+        ]
+      },
+      "name": "TLS groups",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "10"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "hybrid-pq"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Hybrid offered; remove classical-only groups once all peers support it"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "hybrid classical + post-quantum; protected if either component holds; classical fallback still permitted: peers without PQ support negotiate a quantum-vulnerable exchange"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/protocol/infra/nginx/nginx.conf#11",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "cryptoRefArray": [
+            "crypto/algorithm/x25519",
+            "crypto/algorithm/ecdh-p256"
+          ],
+          "type": "tls"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.groups] ssl_ecdh_curve X25519:prime256v1;",
+            "line": 11,
+            "location": "infra/nginx/nginx.conf"
+          }
+        ]
+      },
+      "name": "TLS ssl_ecdh_curve",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Offer X25519MLKEM768 (RFC 10024) first in the TLS groups list (OpenSSL >= 3.5, BoringSSL, rustls with aws-lc-rs)"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/protocol/infra/nginx/nginx.conf#9",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.tls.version] ssl_protocols TLSv1 TLSv1.1 TLSv1.2;",
+            "line": 9,
+            "location": "infra/nginx/nginx.conf"
+          }
+        ]
+      },
+      "name": "TLS ssl_protocols",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "100"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Disable TLSv1.0, TLSv1.1 and require TLS 1.2+ (prefer TLS 1.3 only)"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "broken or deprecated under classical attack today; fix regardless of quantum timelines"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/protocol/infra/ssh/sshd_config#4",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "cryptoRefArray": [
+            "crypto/algorithm/x25519",
+            "crypto/algorithm/ecdh-p256",
+            "crypto/algorithm/ffdh-2048",
+            "crypto/algorithm/sha-1"
+          ],
+          "type": "ssh"
+        }
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[config.ssh] KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+            "line": 4,
+            "location": "infra/ssh/sshd_config"
+          }
+        ]
+      },
+      "name": "SSH KexAlgorithms",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Offer mlkem768x25519-sha256 (OpenSSH >= 9.9) or sntrup761x25519-sha512 first in KexAlgorithms"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Interbank communications"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "library/go/github.com/cloudflare/circl",
+      "description": "Cloudflare CIRCL (includes ML-KEM, ML-DSA, hybrids)",
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[manifest.dependency] github.com/cloudflare/circl v1.5.0",
+            "line": 5,
+            "location": "services/pq-pilot/go.mod"
+          }
+        ]
+      },
+      "name": "github.com/cloudflare/circl",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "hybrid-pq"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action; confirm the version is maintained"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "library implements Cloudflare CIRCL (includes ML-KEM, ML-DSA, hybrids) (hybrid-pq)"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        }
+      ],
+      "purl": "pkg:golang/github.com/cloudflare/circl@1.5.0",
+      "type": "library",
+      "version": "v1.5.0"
+    },
+    {
+      "bom-ref": "library/npm/_noble/post-quantum",
+      "description": "ML-KEM / ML-DSA / SLH-DSA (pure JS)",
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[manifest.dependency] @noble/post-quantum ^0.2.1",
+            "line": 6,
+            "location": "services/custody/package.json"
+          }
+        ]
+      },
+      "name": "@noble/post-quantum",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action; confirm the version is maintained"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "library implements ML-KEM / ML-DSA / SLH-DSA (pure JS) (quantum-resistant)"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Digital-asset custody"
+        }
+      ],
+      "purl": "pkg:npm/%40noble/post-quantum@0.2.1",
+      "type": "library",
+      "version": "^0.2.1"
+    },
+    {
+      "bom-ref": "library/npm/ethers",
+      "description": "Ethereum client (secp256k1 transaction signing)",
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[manifest.dependency] ethers ^6.13.0",
+            "line": 5,
+            "location": "services/custody/package.json"
+          }
+        ]
+      },
+      "name": "ethers",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "9"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Track the call sites that use this library; see algorithm findings for the migration target"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "library implements Ethereum client (secp256k1 transaction signing) (quantum-vulnerable)"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "transaction-signing"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Digital-asset custody"
+        }
+      ],
+      "purl": "pkg:npm/ethers@6.13.0",
+      "type": "library",
+      "version": "^6.13.0"
+    },
+    {
+      "bom-ref": "library/pypi/PyJWT",
+      "description": "JWT",
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[manifest.dependency] PyJWT 2.9.0",
+            "line": 2,
+            "location": "requirements.txt"
+          }
+        ]
+      },
+      "name": "PyJWT",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "unknown"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Track the call sites that use this library; see algorithm findings for the migration target"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "general-purpose cryptographic library; see usage findings for what it is used for"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        }
+      ],
+      "purl": "pkg:pypi/PyJWT@2.9.0",
+      "type": "library",
+      "version": "2.9.0"
+    },
+    {
+      "bom-ref": "library/pypi/cryptography",
+      "description": "general-purpose (pyca)",
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[manifest.dependency] cryptography 43.0.3",
+            "line": 1,
+            "location": "requirements.txt"
+          }
+        ]
+      },
+      "name": "cryptography",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "unknown"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Track the call sites that use this library; see algorithm findings for the migration target"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "general-purpose cryptographic library; see usage findings for what it is used for"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        }
+      ],
+      "purl": "pkg:pypi/cryptography@43.0.3",
+      "type": "library",
+      "version": "43.0.3"
+    },
+    {
+      "bom-ref": "library/pypi/liboqs-python",
+      "description": "liboqs bindings (Open Quantum Safe)",
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[manifest.dependency] liboqs-python 0.10.0",
+            "line": 3,
+            "location": "requirements.txt"
+          }
+        ]
+      },
+      "name": "liboqs-python",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "medium"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "32"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Use for experimentation only; for production prefer a FIPS 140-3 validated provider (e.g. OpenSSL >= 3.5 FIPS provider, AWS-LC)"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "library is experimental and not intended to protect production data"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        }
+      ],
+      "purl": "pkg:pypi/liboqs-python@0.10.0",
+      "type": "library",
+      "version": "0.10.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "crypto/algorithm/rsa-with-sha-1",
+        "crypto/key/pki/legacy-partner.pem#1/public"
+      ],
+      "ref": "crypto/certificate/pki/legacy-partner.pem#1"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/rsa",
+        "crypto/key/pki/payments-signing.pem#1/public"
+      ],
+      "ref": "crypto/certificate/pki/payments-signing.pem#1"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/rsa",
+        "crypto/key/pki/root-ca.pem#1/public"
+      ],
+      "ref": "crypto/certificate/pki/root-ca.pem#1"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/rsa-2048"
+      ],
+      "ref": "crypto/key/infra/ssh/authorized_keys#1"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/ed25519"
+      ],
+      "ref": "crypto/key/infra/ssh/authorized_keys#2"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/rsa-1024"
+      ],
+      "ref": "crypto/key/pki/legacy-partner.pem#1/public"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/ecdsa-p256"
+      ],
+      "ref": "crypto/key/pki/payments-signing.pem#1/public"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/rsa-4096"
+      ],
+      "ref": "crypto/key/pki/root-ca.pem#1/public"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/rsa"
+      ],
+      "ref": "crypto/key/secrets/legacy-hsm-export.pem#1"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/x25519",
+        "crypto/algorithm/x25519mlkem768"
+      ],
+      "ref": "crypto/protocol/infra/edge/openssl.cnf#12"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/ecdh-p256",
+        "crypto/algorithm/x25519"
+      ],
+      "ref": "crypto/protocol/infra/nginx/nginx.conf#11"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/ecdh-p256",
+        "crypto/algorithm/ffdh-2048",
+        "crypto/algorithm/sha-1",
+        "crypto/algorithm/x25519"
+      ],
+      "ref": "crypto/protocol/infra/ssh/sshd_config#4"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/x25519mlkem768"
+      ],
+      "ref": "library/go/github.com/cloudflare/circl"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/ml-kem-768"
+      ],
+      "ref": "library/npm/_noble/post-quantum"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/ecdsa-secp256k1"
+      ],
+      "ref": "library/npm/ethers"
+    },
+    {
+      "dependsOn": [
+        "crypto/algorithm/ml-kem-768"
+      ],
+      "ref": "library/pypi/liboqs-python"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "subject",
+      "name": "simulated-bank",
+      "type": "application"
+    },
+    "properties": [
+      {
+        "name": "aegisq:mosca.dataLifetimeYears",
+        "value": "10"
+      },
+      {
+        "name": "aegisq:mosca.migrationYears",
+        "value": "5"
+      },
+      {
+        "name": "aegisq:mosca.signatureValidityYears",
+        "value": "0"
+      },
+      {
+        "name": "aegisq:mosca.crqcCdf",
+        "value": "[[0.0,0.0],[5.0,0.05],[10.0,0.2],[15.0,0.45],[20.0,0.65],[25.0,0.8],[30.0,0.9],[40.0,0.97]]"
+      },
+      {
+        "name": "aegisq:mosca.crqcCdfIsIllustrativeDefault",
+        "value": "true"
+      },
+      {
+        "name": "aegisq:summary.findings",
+        "value": "61"
+      },
+      {
+        "name": "aegisq:summary.critical",
+        "value": "10"
+      },
+      {
+        "name": "aegisq:summary.high",
+        "value": "17"
+      },
+      {
+        "name": "aegisq:summary.medium",
+        "value": "6"
+      },
+      {
+        "name": "aegisq:summary.low",
+        "value": "14"
+      },
+      {
+        "name": "aegisq:summary.actionRequired",
+        "value": "41"
+      },
+      {
+        "name": "aegisq:summary.pqSafe",
+        "value": "14"
+      },
+      {
+        "name": "aegisq:summary.suppressed",
+        "value": "0"
+      }
+    ],
+    "timestamp": "2026-01-01T00:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "description": "AegisQ Discovery: cryptographic inventory and post-quantum migration analysis",
+          "name": "aegisq",
+          "type": "application",
+          "version": "<AEGISQ_VERSION>"
+        }
+      ]
+    }
+  },
+  "serialNumber": "urn:uuid:<CONTENT_DERIVED>",
+  "specVersion": "1.6",
+  "version": 1
+}

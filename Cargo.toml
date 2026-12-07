@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.4.0-dev"
 edition = "2021"
 repository = "https://github.com/marioiubas/quantumencrypt"
 rust-version = "1.90"
@@ -28,13 +28,15 @@ anyhow = "1"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 globset = "0.4"
+libc = "0.2"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = { version = "0.11", default-features = false }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros"] }
 toml = "0.8"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v8"] }
 walkdir = "2"
 rustls = "0.23"
 tree-sitter = "0.27"

@@ -1,0 +1,2667 @@
+{
+  "tool": "aegisq",
+  "schema_version": "1",
+  "version": "<AEGISQ_VERSION>",
+  "generated": "2026-01-01T00:00:00Z",
+  "subject": "simulated-bank",
+  "policy_source": "examples/simulated-bank/aegisq.toml",
+  "assumptions": {
+    "data_lifetime_years": 10.0,
+    "migration_years": 5.0,
+    "signature_validity_years": 0.0,
+    "crqc_cdf": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        5.0,
+        0.05
+      ],
+      [
+        10.0,
+        0.2
+      ],
+      [
+        15.0,
+        0.45
+      ],
+      [
+        20.0,
+        0.65
+      ],
+      [
+        25.0,
+        0.8
+      ],
+      [
+        30.0,
+        0.9
+      ],
+      [
+        40.0,
+        0.97
+      ]
+    ],
+    "crqc_cdf_is_illustrative_default": true,
+    "thresholds": {
+      "high": 0.3,
+      "medium": 0.1
+    },
+    "scopes": [
+      {
+        "name": "Payment authorisation",
+        "paths": [
+          "services/payments/**"
+        ],
+        "data_lifetime_years": 7.0,
+        "migration_years": 6.0,
+        "signature_validity_years": 10.0
+      },
+      {
+        "name": "Interbank communications",
+        "paths": [
+          "services/interbank/**",
+          "infra/**"
+        ],
+        "data_lifetime_years": 10.0,
+        "migration_years": 6.0,
+        "signature_validity_years": 0.0
+      },
+      {
+        "name": "Customer identity",
+        "paths": [
+          "services/identity/**"
+        ],
+        "data_lifetime_years": 2.0,
+        "migration_years": 4.0,
+        "signature_validity_years": 0.0
+      },
+      {
+        "name": "Archive protection",
+        "paths": [
+          "services/archive/**"
+        ],
+        "data_lifetime_years": 30.0,
+        "migration_years": 5.0,
+        "signature_validity_years": 0.0
+      },
+      {
+        "name": "Digital-asset custody",
+        "paths": [
+          "services/custody/**"
+        ],
+        "data_lifetime_years": 10.0,
+        "migration_years": 8.0,
+        "signature_validity_years": 0.0
+      },
+      {
+        "name": "Root of trust",
+        "paths": [
+          "pki/**"
+        ],
+        "data_lifetime_years": 10.0,
+        "migration_years": 8.0,
+        "signature_validity_years": 0.0
+      }
+    ]
+  },
+  "summary": {
+    "total": 61,
+    "by_priority": {
+      "critical": 10,
+      "high": 17,
+      "info": 14,
+      "low": 14,
+      "medium": 6
+    },
+    "by_status": {
+      "classically-broken": 9,
+      "hybrid-pq": 4,
+      "quantum-resistant": 10,
+      "quantum-vulnerable": 32,
+      "reduced-margin": 3,
+      "unknown": 3
+    },
+    "by_asset": {
+      "algorithm": 45,
+      "certificate": 3,
+      "key-material": 3,
+      "library": 6,
+      "protocol": 4
+    },
+    "action_required": 41,
+    "pq_safe": 14,
+    "suppressed": 0
+  },
+  "findings": [
+    {
+      "asset": {
+        "type": "protocol",
+        "protocol": "tls",
+        "directive": "ssl_protocols",
+        "offered": [
+          "TLSv1",
+          "TLSv1.1",
+          "TLSv1.2"
+        ],
+        "pq_offered": false,
+        "classical_offered": false,
+        "weak_versions": [
+          "TLSv1.0",
+          "TLSv1.1"
+        ]
+      },
+      "algorithm": null,
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 9
+      },
+      "evidence": "ssl_protocols TLSv1 TLSv1.1 TLSv1.2;",
+      "detector": "config.tls.version",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Disable TLSv1.0, TLSv1.1 and require TLS 1.2+ (prefer TLS 1.3 only)"
+      },
+      "fingerprint": "0e034097cfd2321b"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "3DES",
+        "family": "triple-des",
+        "primitive": "block-cipher",
+        "parameter_set": "168",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 10
+      },
+      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+      "detector": "config.tls.ciphers",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with AES-256-GCM or ChaCha20-Poly1305"
+      },
+      "fingerprint": "6606bd72f0ca0841"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 10
+      },
+      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+      "detector": "config.tls.ciphers",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "cd51b3180dde9662"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 4
+      },
+      "evidence": "KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "fd2762329331ba34"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "3DES",
+        "family": "triple-des",
+        "primitive": "block-cipher",
+        "parameter_set": "168",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 6
+      },
+      "evidence": "Ciphers aes256-gcm@openssh.com,aes128-ctr,3des-cbc",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with AES-256-GCM or ChaCha20-Poly1305"
+      },
+      "fingerprint": "01c3254d33420643"
+    },
+    {
+      "asset": {
+        "type": "certificate",
+        "subject": "C=EU, O=Correspondent Bank (simulated), CN=legacy-partner.example",
+        "issuer": "C=EU, O=Correspondent Bank (simulated), CN=legacy-partner.example",
+        "not_before": "2026-12-07T13:45:17Z",
+        "not_after": "2036-12-04T13:45:17Z",
+        "remaining_years": 10.925593739701371,
+        "is_ca": true,
+        "self_signed": true,
+        "signature_algorithm": {
+          "name": "RSA-with-SHA-1",
+          "family": "rsa",
+          "primitive": "pke",
+          "parameter_set": null,
+          "curve": null,
+          "mode": null,
+          "classical_bits": null,
+          "nist_quantum_level": 0,
+          "status": "classically-broken",
+          "oid": "1.2.840.113549.1.1.1"
+        },
+        "public_key_algorithm": {
+          "name": "RSA-1024",
+          "family": "rsa",
+          "primitive": "pke",
+          "parameter_set": "1024",
+          "curve": null,
+          "mode": null,
+          "classical_bits": 80,
+          "nist_quantum_level": 0,
+          "status": "classically-broken",
+          "oid": "1.2.840.113549.1.1.1"
+        },
+        "public_key_bits": 1024,
+        "format": "X.509 (PEM)"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "pki/legacy-partner.pem",
+        "line": 1
+      },
+      "evidence": "subject: C=EU, O=Correspondent Bank (simulated), CN=legacy-partner.example",
+      "detector": "x509.certificate",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Root of trust",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace now: RSA-with-SHA-1 and RSA-1024 are weak against classical attack. Re-issue with at least RSA-3072/ECDSA-P256 and SHA-256, and plan the move to ML-DSA (FIPS 204)"
+      },
+      "fingerprint": "10879155e969ceff"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "MD5",
+        "family": "md5",
+        "primitive": "hash",
+        "parameter_set": "128",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.2.5"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "services/identity/identity.py",
+        "line": 16
+      },
+      "evidence": "return hashlib.md5(customer_id.encode()).hexdigest()",
+      "detector": "py.hashlib",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Customer identity",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "28a2e46bc04df6ea"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "services/payments/src/main/java/bank/payments/PaymentSigner.java",
+        "line": 27
+      },
+      "evidence": "Signature s = Signature.getInstance(\"SHA1withRSA\");",
+      "detector": "jvm.signature",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Payment authorisation",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "40838e6c8a25f082"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "AES-ECB",
+        "family": "aes",
+        "primitive": "block-cipher",
+        "parameter_set": null,
+        "curve": null,
+        "mode": "ecb",
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "services/payments/src/main/java/bank/payments/PaymentSigner.java",
+        "line": 35
+      },
+      "evidence": "Cipher c = Cipher.getInstance(\"AES\");",
+      "detector": "jvm.cipher.default-aes",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "\"AES\" without mode defaults to AES/ECB/PKCS5Padding in the SunJCE provider"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": "Payment authorisation",
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Never use ECB; use AES-256-GCM (authenticated encryption)"
+      },
+      "fingerprint": "22b0a46635f31483"
+    },
+    {
+      "asset": {
+        "type": "key-material",
+        "kind": "private-key",
+        "format": "PKCS#1 RSA"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "secrets/legacy-hsm-export.pem",
+        "line": 1
+      },
+      "evidence": "-----BEGIN RSA PRIVATE KEY-----",
+      "detector": "pem.private-key",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "contents not read: AegisQ never decodes private key material"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 95,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed; private key material stored alongside code or configuration",
+        "recommendation": "Remove the private key from the repository, rotate it, and move custody to an HSM/KMS (PKCS#11)"
+      },
+      "fingerprint": "c084947d9872d326"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-3072",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "3072",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "services/archive/archive.py",
+        "line": 8
+      },
+      "evidence": "ARCHIVE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=3072)",
+      "detector": "py.crypto.rsa.keygen.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 88,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 35.0,
+          "probability": 0.935
+        },
+        "scope": "Archive protection",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 94% over a 35.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "8548f07c637679e6"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "services/archive/archive.py",
+        "line": 16
+      },
+      "evidence": "dek, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)",
+      "detector": "py.crypto.rsa.oaep",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 79,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 35.0,
+          "probability": 0.935
+        },
+        "scope": "Archive protection",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 94% over a 35.0-year horizon",
+        "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
+      },
+      "fingerprint": "1a4ada3a743d2725"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 10
+      },
+      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+      "detector": "config.tls.ciphers",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "bd967889aac9f464"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH-P256",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 11
+      },
+      "evidence": "ssl_ecdh_curve X25519:prime256v1;",
+      "detector": "config.tls.groups",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "f9fd960194d1ec88"
+    },
+    {
+      "asset": {
+        "type": "protocol",
+        "protocol": "tls",
+        "directive": "ssl_ecdh_curve",
+        "offered": [
+          "X25519",
+          "prime256v1"
+        ],
+        "pq_offered": false,
+        "classical_offered": true
+      },
+      "algorithm": null,
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 11
+      },
+      "evidence": "ssl_ecdh_curve X25519:prime256v1;",
+      "detector": "config.tls.groups",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Offer X25519MLKEM768 (RFC 10024) first in the TLS groups list (OpenSSL >= 3.5, BoringSSL, rustls with aws-lc-rs)"
+      },
+      "fingerprint": "65481f499960bb10"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519",
+        "family": "xdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "other/Curve25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.110"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 11
+      },
+      "evidence": "ssl_ecdh_curve X25519:prime256v1;",
+      "detector": "config.tls.groups",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "d2620e8ea2886fc4"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH-P256",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 4
+      },
+      "evidence": "KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "423eac593fb8b51e"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "FFDH-2048",
+        "family": "dh",
+        "primitive": "key-agree",
+        "parameter_set": "2048",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 4
+      },
+      "evidence": "KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "52bb1cf84cbd0a4e"
+    },
+    {
+      "asset": {
+        "type": "protocol",
+        "protocol": "ssh",
+        "directive": "KexAlgorithms",
+        "offered": [
+          "curve25519-sha256",
+          "ecdh-sha2-nistp256",
+          "diffie-hellman-group14-sha1"
+        ],
+        "pq_offered": false,
+        "classical_offered": true
+      },
+      "algorithm": null,
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 4
+      },
+      "evidence": "KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Offer mlkem768x25519-sha256 (OpenSSH >= 9.9) or sntrup761x25519-sha512 first in KexAlgorithms"
+      },
+      "fingerprint": "2df7e83abe929aaa"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519",
+        "family": "xdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "other/Curve25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.110"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 4
+      },
+      "evidence": "KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "b498fa5571c3ab1a"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH-P256",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "services/interbank/gateway.go",
+        "line": 14
+      },
+      "evidence": "priv, err := ecdh.P256().GenerateKey(rand.Reader)",
+      "detector": "go.ecdh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "90275bfae9ebce77"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "services/interbank/gateway.go",
+        "line": 23
+      },
+      "evidence": "return rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, fileKey, nil)",
+      "detector": "go.rsa.encrypt",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
+      },
+      "fingerprint": "408adcded0aaab14"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH-P256",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "services/interbank/gateway.go",
+        "line": 30
+      },
+      "evidence": "CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},",
+      "detector": "go.tls.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "36d2be76ebc58651"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519",
+        "family": "xdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "other/Curve25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.110"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "services/interbank/gateway.go",
+        "line": 30
+      },
+      "evidence": "CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},",
+      "detector": "go.tls.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "a116146718809039"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-P256",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "services/payments/src/main/java/bank/payments/PaymentSigner.java",
+        "line": 14
+      },
+      "evidence": "kpg.initialize(new ECGenParameterSpec(\"secp256r1\"));",
+      "detector": "jvm.ecspec",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "non-repudiation",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Payment authorisation",
+        "rationale": "Shor-breakable; long-lived signature exposure F_Z(Y+S) = 49% over a 16.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "3926eb7c9a6a274e"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "services/payments/src/main/java/bank/payments/PaymentSigner.java",
+        "line": 19
+      },
+      "evidence": "Signature s = Signature.getInstance(\"SHA256withECDSA\");",
+      "detector": "jvm.signature",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "non-repudiation",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Payment authorisation",
+        "rationale": "Shor-breakable; long-lived signature exposure F_Z(Y+S) = 49% over a 16.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "0b79143af7ba3c6d"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "services/payments/src/main/java/bank/payments/PaymentSigner.java",
+        "line": 27
+      },
+      "evidence": "Signature s = Signature.getInstance(\"SHA1withRSA\");",
+      "detector": "jvm.signature",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "non-repudiation",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Payment authorisation",
+        "rationale": "Shor-breakable; long-lived signature exposure F_Z(Y+S) = 49% over a 16.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "9d0fbaf2cdd7d011"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519",
+        "family": "xdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "other/Curve25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.110"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/edge/openssl.cnf",
+        "line": 12
+      },
+      "evidence": "Groups = X25519MLKEM768:X25519",
+      "detector": "config.tls.groups",
+      "confidence": "high",
+      "fallback": true,
+      "notes": [],
+      "assessment": {
+        "priority": "medium",
+        "score": 47,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon; offered only as a fallback after a post-quantum option",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "9ba41ae702269376"
+    },
+    {
+      "asset": {
+        "type": "certificate",
+        "subject": "C=EU, O=Example Bank (simulated), CN=Example Bank Root CA",
+        "issuer": "C=EU, O=Example Bank (simulated), CN=Example Bank Root CA",
+        "not_before": "2026-12-07T13:45:17Z",
+        "not_after": "2046-12-02T13:45:17Z",
+        "remaining_years": 20.91874911273354,
+        "is_ca": true,
+        "self_signed": true,
+        "signature_algorithm": {
+          "name": "RSA",
+          "family": "rsa",
+          "primitive": "pke",
+          "parameter_set": null,
+          "curve": null,
+          "mode": null,
+          "classical_bits": null,
+          "nist_quantum_level": 0,
+          "status": "quantum-vulnerable",
+          "oid": "1.2.840.113549.1.1.1"
+        },
+        "public_key_algorithm": {
+          "name": "RSA-4096",
+          "family": "rsa",
+          "primitive": "pke",
+          "parameter_set": "4096",
+          "curve": null,
+          "mode": null,
+          "classical_bits": 140,
+          "nist_quantum_level": 0,
+          "status": "quantum-vulnerable",
+          "oid": "1.2.840.113549.1.1.1"
+        },
+        "public_key_bits": 4096,
+        "format": "X.509 (PEM)"
+      },
+      "algorithm": {
+        "name": "RSA-4096",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "4096",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 140,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "pki/root-ca.pem",
+        "line": 1
+      },
+      "evidence": "subject: C=EU, O=Example Bank (simulated), CN=Example Bank Root CA",
+      "detector": "x509.certificate",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "medium",
+        "score": 39,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 8.0,
+          "probability": 0.14
+        },
+        "scope": "Root of trust",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 14% over a 8.0-year horizon",
+        "recommendation": "Plan a PQ PKI: issue ML-DSA (or composite ML-DSA + classical) roots/intermediates; consider SLH-DSA for long-lived roots"
+      },
+      "fingerprint": "ceb0f5fe7f34ebd0"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-secp256k1",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "secg/secp256k1",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "transaction-signing",
+      "location": {
+        "path": "services/custody/contracts/Vault.sol",
+        "line": 11
+      },
+      "evidence": "require(ecrecover(h, v, r, s) == custodian, \"bad signature\");",
+      "detector": "sol.ecrecover",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "on-chain authorisation relies on secp256k1 ECDSA signatures"
+      ],
+      "assessment": {
+        "priority": "medium",
+        "score": 39,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 8.0,
+          "probability": 0.14
+        },
+        "scope": "Digital-asset custody",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 14% over a 8.0-year horizon",
+        "recommendation": "Wallet-side changes are not enough: migration needs protocol support (e.g. account abstraction or a PQ signature scheme recognised by the chain). Avoid address/public-key reuse meanwhile"
+      },
+      "fingerprint": "b35939c9b0bcab73"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-secp256k1",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "secg/secp256k1",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "transaction-signing",
+      "location": {
+        "path": "services/custody/src/signer.ts",
+        "line": 5
+      },
+      "evidence": "const wallet = new Wallet(privateKey);",
+      "detector": "js.eth",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "medium",
+        "score": 35,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 8.0,
+          "probability": 0.14
+        },
+        "scope": "Digital-asset custody",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 14% over a 8.0-year horizon",
+        "recommendation": "Wallet-side changes are not enough: migration needs protocol support (e.g. account abstraction or a PQ signature scheme recognised by the chain). Avoid address/public-key reuse meanwhile"
+      },
+      "fingerprint": "fb1dbeb81ebb9bfd"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-secp256k1",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "secg/secp256k1",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "transaction-signing",
+      "location": {
+        "path": "services/custody/src/signer.ts",
+        "line": 6
+      },
+      "evidence": "return wallet.signTransaction(tx);",
+      "detector": "js.eth",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "medium",
+        "score": 35,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 8.0,
+          "probability": 0.14
+        },
+        "scope": "Digital-asset custody",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 14% over a 8.0-year horizon",
+        "recommendation": "Wallet-side changes are not enough: migration needs protocol support (e.g. account abstraction or a PQ signature scheme recognised by the chain). Avoid address/public-key reuse meanwhile"
+      },
+      "fingerprint": "fb1dbdb81ebb9a4a"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "pypi",
+        "name": "liboqs-python",
+        "version": "0.10.0",
+        "purl": "pkg:pypi/liboqs-python@0.10.0",
+        "description": "liboqs bindings (Open Quantum Safe)",
+        "experimental": true
+      },
+      "algorithm": {
+        "name": "ML-KEM-768",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "768",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 3,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "requirements.txt",
+        "line": 3
+      },
+      "evidence": "liboqs-python 0.10.0",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [
+        "upstream advises against relying on it to protect production data"
+      ],
+      "assessment": {
+        "priority": "medium",
+        "score": 32,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "library is experimental and not intended to protect production data",
+        "recommendation": "Use for experimentation only; for production prefer a FIPS 140-3 validated provider (e.g. OpenSSL >= 3.5 FIPS provider, AWS-LC)"
+      },
+      "fingerprint": "a8d17f03b0f6c3b8"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 10
+      },
+      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+      "detector": "config.tls.ciphers",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 12,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 6.0,
+          "probability": 0.08000000000000002
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 8% over a 6.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "73a58e25698f4371"
+    },
+    {
+      "asset": {
+        "type": "key-material",
+        "kind": "public-key",
+        "format": "OpenSSH ssh-rsa"
+      },
+      "algorithm": {
+        "name": "RSA-2048",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "2048",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "infra/ssh/authorized_keys",
+        "line": 1
+      },
+      "evidence": "ssh-rsa",
+      "detector": "ssh.public-key",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 12,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 6.0,
+          "probability": 0.08000000000000002
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 8% over a 6.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "5dfc849d7170455e"
+    },
+    {
+      "asset": {
+        "type": "key-material",
+        "kind": "public-key",
+        "format": "OpenSSH ssh-ed25519"
+      },
+      "algorithm": {
+        "name": "Ed25519",
+        "family": "ed-dsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "other/Ed25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.112"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "infra/ssh/authorized_keys",
+        "line": 2
+      },
+      "evidence": "ssh-ed25519",
+      "detector": "ssh.public-key",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 12,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 6.0,
+          "probability": 0.08000000000000002
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 8% over a 6.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "349b604ae24d1ce7"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "Ed25519",
+        "family": "ed-dsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "other/Ed25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.112"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 5
+      },
+      "evidence": "HostKeyAlgorithms ssh-ed25519,rsa-sha2-512",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 12,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 6.0,
+          "probability": 0.08000000000000002
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 8% over a 6.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "f9e3ba741d20ac6f"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 5
+      },
+      "evidence": "HostKeyAlgorithms ssh-ed25519,rsa-sha2-512",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 12,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 6.0,
+          "probability": 0.08000000000000002
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 8% over a 6.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "1bf57a97c4dc1ffb"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-2048",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "2048",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "services/identity/identity.py",
+        "line": 7
+      },
+      "evidence": "SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)",
+      "detector": "py.crypto.rsa.keygen.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 12,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 6.0,
+          "probability": 0.08000000000000002
+        },
+        "scope": "Customer identity",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 8% over a 6.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "1c55ed99e2deafb4"
+    },
+    {
+      "asset": {
+        "type": "certificate",
+        "subject": "C=EU, O=Example Bank (simulated), CN=payments-signing.bank.example",
+        "issuer": "C=EU, O=Example Bank (simulated), CN=Example Bank Root CA",
+        "not_before": "2026-12-07T13:45:17Z",
+        "not_after": "2028-12-06T13:45:17Z",
+        "remaining_years": 2.9310694412756355,
+        "is_ca": false,
+        "self_signed": false,
+        "signature_algorithm": {
+          "name": "RSA",
+          "family": "rsa",
+          "primitive": "pke",
+          "parameter_set": null,
+          "curve": null,
+          "mode": null,
+          "classical_bits": null,
+          "nist_quantum_level": 0,
+          "status": "quantum-vulnerable",
+          "oid": "1.2.840.113549.1.1.1"
+        },
+        "public_key_algorithm": {
+          "name": "ECDSA-P256",
+          "family": "ecdsa",
+          "primitive": "signature",
+          "parameter_set": null,
+          "curve": "nist/P-256",
+          "mode": null,
+          "classical_bits": 128,
+          "nist_quantum_level": 0,
+          "status": "quantum-vulnerable",
+          "oid": "1.2.840.10045.2.1"
+        },
+        "public_key_bits": 256,
+        "format": "X.509 (PEM)"
+      },
+      "algorithm": {
+        "name": "ECDSA-P256",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "pki/payments-signing.pem",
+        "line": 1
+      },
+      "evidence": "subject: C=EU, O=Example Bank (simulated), CN=payments-signing.bank.example",
+      "detector": "x509.certificate",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 2.9310694412756355,
+          "probability": 0.029310694412756355
+        },
+        "scope": "Root of trust",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 3% over a 2.9-year horizon",
+        "recommendation": "Re-issue under an ML-DSA (or composite) chain when the CA supports it; until then shorten validity. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "0784bfecaf0fb353"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "services/identity/identity.py",
+        "line": 11
+      },
+      "evidence": "return jwt.encode(claims, SIGNING_KEY, algorithm=\"RS256\")",
+      "detector": "py.jwt",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 4.0,
+          "probability": 0.04
+        },
+        "scope": "Customer identity",
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 4% over a 4.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "5a58135de3835607"
+    },
+    {
+      "asset": {
+        "type": "protocol",
+        "protocol": "tls",
+        "directive": "groups",
+        "offered": [
+          "X25519MLKEM768",
+          "X25519"
+        ],
+        "pq_offered": true,
+        "classical_offered": true
+      },
+      "algorithm": null,
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/edge/openssl.cnf",
+        "line": 12
+      },
+      "evidence": "Groups = X25519MLKEM768:X25519",
+      "detector": "config.tls.groups",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "hybrid",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "hybrid classical + post-quantum; protected if either component holds; classical fallback still permitted: peers without PQ support negotiate a quantum-vulnerable exchange",
+        "recommendation": "Hybrid offered; remove classical-only groups once all peers support it"
+      },
+      "fingerprint": "4bfa8712f9d6e23f"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "AES-128-GCM",
+        "family": "aes",
+        "primitive": "ae",
+        "parameter_set": "128",
+        "curve": null,
+        "mode": "gcm",
+        "classical_bits": 128,
+        "nist_quantum_level": 1,
+        "status": "reduced-margin",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 10
+      },
+      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+      "detector": "config.tls.ciphers",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "reduced-margin",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "survives known quantum attacks with reduced margin; review against policy",
+        "recommendation": "Acceptable as NIST category 1; move to AES-256 where policy (e.g. CNSA 2.0) or long data lifetimes require it"
+      },
+      "fingerprint": "ef02b2ecb6a61977"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "AES-128-CTR",
+        "family": "aes",
+        "primitive": "block-cipher",
+        "parameter_set": "128",
+        "curve": null,
+        "mode": "ctr",
+        "classical_bits": 128,
+        "nist_quantum_level": 1,
+        "status": "reduced-margin",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 6
+      },
+      "evidence": "Ciphers aes256-gcm@openssh.com,aes128-ctr,3des-cbc",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "reduced-margin",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "survives known quantum attacks with reduced margin; review against policy",
+        "recommendation": "Acceptable as NIST category 1; move to AES-256 where policy (e.g. CNSA 2.0) or long data lifetimes require it"
+      },
+      "fingerprint": "dc7cdfdf8ae4fc3d"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "HMAC-SHA-1",
+        "family": "hmac",
+        "primitive": "mac",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "reduced-margin",
+        "oid": null
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 7
+      },
+      "evidence": "MACs hmac-sha2-256-etm@openssh.com,hmac-sha1",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "reduced-margin",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "survives known quantum attacks with reduced margin; review against policy",
+        "recommendation": "Use HMAC-SHA-256 or stronger"
+      },
+      "fingerprint": "22fd131ca4d0149c"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "AES-GCM",
+        "family": "aes",
+        "primitive": "ae",
+        "parameter_set": null,
+        "curve": null,
+        "mode": "gcm",
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "unknown",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "services/archive/archive.py",
+        "line": 14
+      },
+      "evidence": "ciphertext = AESGCM(dek).encrypt(nonce, record, None)",
+      "detector": "py.crypto.aead",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "unknown",
+        "exposure": null,
+        "scope": "Archive protection",
+        "rationale": "could not be classified from the evidence; needs manual review",
+        "recommendation": "Specify AES-256 with an authenticated mode (GCM) explicitly"
+      },
+      "fingerprint": "6435b295d12b3f3c"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "npm",
+        "name": "ethers",
+        "version": "^6.13.0",
+        "purl": "pkg:npm/ethers@6.13.0",
+        "description": "Ethereum client (secp256k1 transaction signing)",
+        "experimental": false
+      },
+      "algorithm": {
+        "name": "ECDSA-secp256k1",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "secg/secp256k1",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "transaction-signing",
+      "location": {
+        "path": "services/custody/package.json",
+        "line": 5
+      },
+      "evidence": "ethers ^6.13.0",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 9,
+        "status": "quantum-vulnerable",
+        "exposure": null,
+        "scope": "Digital-asset custody",
+        "rationale": "library implements Ethereum client (secp256k1 transaction signing) (quantum-vulnerable)",
+        "recommendation": "Track the call sites that use this library; see algorithm findings for the migration target"
+      },
+      "fingerprint": "3e51eea7158506a4"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519MLKEM768",
+        "family": "hybrid-kem",
+        "primitive": "kem",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 3,
+        "status": "hybrid",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/edge/openssl.cnf",
+        "line": 12
+      },
+      "evidence": "Groups = X25519MLKEM768:X25519",
+      "detector": "config.tls.groups",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "hybrid",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "hybrid classical + post-quantum; protected if either component holds",
+        "recommendation": "No action"
+      },
+      "fingerprint": "8c0e53968463346c"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "AES-256-GCM",
+        "family": "aes",
+        "primitive": "ae",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": "gcm",
+        "classical_bits": 256,
+        "nist_quantum_level": 5,
+        "status": "quantum-resistant",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 10
+      },
+      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+      "detector": "config.tls.ciphers",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "2c451674f1f00faf"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "AES-256-GCM",
+        "family": "aes",
+        "primitive": "ae",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": "gcm",
+        "classical_bits": 256,
+        "nist_quantum_level": 5,
+        "status": "quantum-resistant",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 6
+      },
+      "evidence": "Ciphers aes256-gcm@openssh.com,aes128-ctr,3des-cbc",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "fda6c08ca1043221"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "HMAC-SHA-256",
+        "family": "hmac",
+        "primitive": "mac",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": null
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "infra/ssh/sshd_config",
+        "line": 7
+      },
+      "evidence": "MACs hmac-sha2-256-etm@openssh.com,hmac-sha1",
+      "detector": "config.ssh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "6bcdf7208d59853c"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "pypi",
+        "name": "cryptography",
+        "version": "43.0.3",
+        "purl": "pkg:pypi/cryptography@43.0.3",
+        "description": "general-purpose (pyca)",
+        "experimental": false
+      },
+      "algorithm": null,
+      "usage": "unknown",
+      "location": {
+        "path": "requirements.txt",
+        "line": 1
+      },
+      "evidence": "cryptography 43.0.3",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "unknown",
+        "exposure": null,
+        "scope": null,
+        "rationale": "general-purpose cryptographic library; see usage findings for what it is used for",
+        "recommendation": "Track the call sites that use this library; see algorithm findings for the migration target"
+      },
+      "fingerprint": "1fb6756f0346c87e"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "pypi",
+        "name": "PyJWT",
+        "version": "2.9.0",
+        "purl": "pkg:pypi/PyJWT@2.9.0",
+        "description": "JWT",
+        "experimental": false
+      },
+      "algorithm": null,
+      "usage": "unknown",
+      "location": {
+        "path": "requirements.txt",
+        "line": 2
+      },
+      "evidence": "PyJWT 2.9.0",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "unknown",
+        "exposure": null,
+        "scope": null,
+        "rationale": "general-purpose cryptographic library; see usage findings for what it is used for",
+        "recommendation": "Track the call sites that use this library; see algorithm findings for the migration target"
+      },
+      "fingerprint": "92badf6316b8cbaa"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "AES-256-GCM",
+        "family": "aes",
+        "primitive": "ae",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": "gcm",
+        "classical_bits": 256,
+        "nist_quantum_level": 5,
+        "status": "quantum-resistant",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "services/archive/archive.py",
+        "line": 12
+      },
+      "evidence": "dek = AESGCM.generate_key(bit_length=256)",
+      "detector": "py.crypto.aead.keygen",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": "Archive protection",
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "a65c790c753a4eef"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-256",
+        "family": "sha2",
+        "primitive": "hash",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "services/archive/archive.py",
+        "line": 16
+      },
+      "evidence": "dek, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)",
+      "detector": "py.crypto.hashes",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": "Archive protection",
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "b850c60a071d8d22"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "npm",
+        "name": "@noble/post-quantum",
+        "version": "^0.2.1",
+        "purl": "pkg:npm/%40noble/post-quantum@0.2.1",
+        "description": "ML-KEM / ML-DSA / SLH-DSA (pure JS)",
+        "experimental": false
+      },
+      "algorithm": {
+        "name": "ML-KEM-768",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "768",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 3,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "services/custody/package.json",
+        "line": 6
+      },
+      "evidence": "@noble/post-quantum ^0.2.1",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": "Digital-asset custody",
+        "rationale": "library implements ML-KEM / ML-DSA / SLH-DSA (pure JS) (quantum-resistant)",
+        "recommendation": "No action; confirm the version is maintained"
+      },
+      "fingerprint": "42e032e25e08c990"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-256",
+        "family": "sha2",
+        "primitive": "hash",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "services/identity/identity.py",
+        "line": 20
+      },
+      "evidence": "return hashlib.sha256(pw).hexdigest()",
+      "detector": "py.hashlib",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": "Customer identity",
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "b52291f2211bfe72"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-256",
+        "family": "sha2",
+        "primitive": "hash",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "services/interbank/gateway.go",
+        "line": 23
+      },
+      "evidence": "return rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, fileKey, nil)",
+      "detector": "go.hash",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "fbbe76911ae28fc1"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "go",
+        "name": "github.com/cloudflare/circl",
+        "version": "v1.5.0",
+        "purl": "pkg:golang/github.com/cloudflare/circl@1.5.0",
+        "description": "Cloudflare CIRCL (includes ML-KEM, ML-DSA, hybrids)",
+        "experimental": false
+      },
+      "algorithm": {
+        "name": "X25519MLKEM768",
+        "family": "hybrid-kem",
+        "primitive": "kem",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 3,
+        "status": "hybrid",
+        "oid": null
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "services/pq-pilot/go.mod",
+        "line": 5
+      },
+      "evidence": "github.com/cloudflare/circl v1.5.0",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "hybrid",
+        "exposure": null,
+        "scope": null,
+        "rationale": "library implements Cloudflare CIRCL (includes ML-KEM, ML-DSA, hybrids) (hybrid-pq)",
+        "recommendation": "No action; confirm the version is maintained"
+      },
+      "fingerprint": "9be71f626bf63d81"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-KEM-768",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "768",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 3,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "services/pq-pilot/kem.go",
+        "line": 10
+      },
+      "evidence": "return mlkem.GenerateKey768()",
+      "detector": "go.mlkem",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "6a57872cb5b4bab2"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519MLKEM768",
+        "family": "hybrid-kem",
+        "primitive": "kem",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 3,
+        "status": "hybrid",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "services/pq-pilot/kem.go",
+        "line": 16
+      },
+      "evidence": "CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},",
+      "detector": "go.tls.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "hybrid",
+        "exposure": null,
+        "scope": null,
+        "rationale": "hybrid classical + post-quantum; protected if either component holds",
+        "recommendation": "No action"
+      },
+      "fingerprint": "3feae135344c9bca"
+    }
+  ],
+  "stats": {
+    "by_kind": {
+      "ast.go": 2,
+      "ast.java": 1,
+      "ast.python": 2,
+      "config.ssh": 1,
+      "config.tls": 2,
+      "go": 2,
+      "javascript": 1,
+      "jvm": 1,
+      "manifest": 3,
+      "pem": 4,
+      "python": 2,
+      "solidity": 1,
+      "ssh-keys": 1
+    },
+    "files_scanned": 18,
+    "files_seen": 20,
+    "skipped_binary": 0,
+    "skipped_excluded": 0,
+    "skipped_too_large": 0,
+    "suppressed": 0,
+    "syntax_analysed": 5,
+    "syntax_fallbacks": 0
+  },
+  "warnings": []
+}

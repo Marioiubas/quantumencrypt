@@ -76,10 +76,12 @@ impl KatReport {
     }
 
     /// The machine-readable report: providers, vector sets, totals and
-    /// every case result.
+    /// every case result. `schema_version` is the major version shared with
+    /// AegisQ's other native JSON formats (`aegisq_report::SCHEMA_VERSION`).
     pub fn to_json(&self) -> String {
         let doc = serde_json::json!({
             "format": "aegisq-bench-kat/1",
+            "schema_version": "1",
             "providers": self.providers,
             "vector_sets": self.vector_sets,
             "totals": self.totals(),

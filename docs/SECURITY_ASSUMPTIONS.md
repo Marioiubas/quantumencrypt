@@ -49,6 +49,7 @@ Exposure maps to priority through thresholds (defaults: **high ≥ 30%**, **medi
 3. **Authentication exposure assumes keys are revoked when migration completes.** If old keys stay trusted, `L` is longer than the certificate validity suggests.
 4. **Blockchain transaction signing uses `F_Z(Y)`.** Funds controlled by an exposed public key stay at risk until they move to a PQ-protected account. That move needs chain-level support, which is outside any single organisation's control, so `Y` should be set conservatively.
 5. **`Y` is per scope and is not inferred.** Discovery shortens `Y` by making the inventory cheap. That is the main lever an engineering team controls.
+6. **`L` is measured from the scan's clock.** Normally that is the current time. With `--reproducible` or `SOURCE_DATE_EPOCH` it is the fixed date, or 1970-01-01 when `SOURCE_DATE_EPOCH` is unset, which makes every certificate look decades longer-lived. Set `SOURCE_DATE_EPOCH` to the date you want to assess at.
 
 ## 3. What discovery can and cannot see
 

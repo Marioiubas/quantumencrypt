@@ -79,7 +79,7 @@ Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised 
 - **A new source rule** is one line in `RULES` (`crates/aegisq-discovery/src/source.rs`). Rules are ordered most-specific first. On each line, the first rule to report an algorithm family wins.
 - **A new algorithm name or OID** goes into `identify_all` or `from_oid` (`crates/aegisq-core/src/algorithm.rs`), with a unit test.
 - **A new library** is one entry in `KNOWN` (`crates/aegisq-discovery/src/deps.rs`).
-- **A new output format** reads `aegisq_report::Report`.
+- **A new output format** reads `aegisq_report::Report`. Keep its collections in a canonical order (no hash-map iteration, no discovery-order ties), take time only from `Report::generated`, and add it to the golden files in `crates/aegisq-cli/tests/golden/`, so `--reproducible` stays byte-identical.
 
 ## Where this goes next
 

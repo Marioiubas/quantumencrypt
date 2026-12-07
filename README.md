@@ -182,6 +182,12 @@ See [docs/SECURITY_ASSUMPTIONS.md](docs/SECURITY_ASSUMPTIONS.md) for the full mo
 
 To gate CI on the scan, add `--fail-on high`: the command exits with status 1 when any finding is at or above that priority. Status 2 means the scan itself failed.
 
+The JSON report, the `aegisq diff` JSON and the `aegisq bench kat` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed.
+
+For byte-identical output from the same input (to commit reports, or to compare them as files), add `--reproducible`, or set [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/). The clock is fixed to `SOURCE_DATE_EPOCH`, or to 1970-01-01T00:00:00Z when it is unset. That clock also measures certificate lifetimes, so set it to the date you want to assess at. The CBOM serial number is then derived from the CBOM's content instead of being random.
+
+Output files are created readable by their owner only (mode 0600 on Unix), and AegisQ refuses to write through a symbolic link at an output path.
+
 ## Tracking migration progress
 
 `aegisq diff` compares two JSON reports and shows what was resolved, what is new and what changed priority. Findings are matched by path, rule, asset, algorithm and usage, not by line number, so code that merely moved is not reported as changed.
@@ -271,6 +277,7 @@ python3 scripts/validate_cbom.py bank.cbom.json
 - [Threat model of the scanner](docs/THREAT_MODEL.md)
 - [Security assumptions and the risk model](docs/SECURITY_ASSUMPTIONS.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Changelog](CHANGELOG.md)
 - [Review of the mathematical foundations in the vision document](docs/research/VISION_REVIEW.md)
 - [Security policy](SECURITY.md)
 

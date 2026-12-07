@@ -12,11 +12,17 @@
 //!
 //! AegisQ's risk assessment travels in `properties` under the `aegisq:`
 //! namespace, so the document stays valid against the official schema.
+//!
+//! Components are sorted by `bom-ref` and dependencies by `ref`. The serial
+//! number is random ([`to_cbom`] with a UUIDv4) unless the output must be
+//! reproducible, in which case [`to_cbom_reproducible`] derives it from the
+//! document's content.
 
 use crate::Report;
 use aegisq_core::{Algorithm, AssetKind, KeyMaterialKind, Usage};
 use aegisq_policy::{AssessedFinding, Priority};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 fn sanitize(s: &str) -> String {
@@ -320,6 +326,17 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         }
     }
 
+    // Canonical order. Both sorts are stable, and every component already has
+    // a distinct bom-ref except where the input itself repeats one.
+    components.sort_by(|x, y| x["bom-ref"].as_str().cmp(&y["bom-ref"].as_str()));
+    for d in &mut dependencies {
+        if let Some(on) = d["dependsOn"].as_array_mut() {
+            on.sort_by(|x, y| x.as_str().cmp(&y.as_str()));
+            on.dedup();
+        }
+    }
+    dependencies.sort_by(|x, y| x["ref"].as_str().cmp(&y["ref"].as_str()));
+
     let a = &report.assumptions;
     let s = &report.summary;
     let meta_props = vec![
@@ -358,4 +375,81 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         "components": components,
         "dependencies": dependencies,
     })
+}
+
+/// The serial number a CBOM gets when output must be reproducible: a
+/// name-based UUIDv8 (RFC 9562, section 5.8 and appendix B.2) whose 122 free
+/// bits come from SHA-256 over the compact JSON of `doc` with its
+/// `serialNumber` set to the nil UUID. The same content always gets the same
+/// serial; any change to the content changes it. This is an identifier, not
+/// an integrity or authenticity mechanism.
+pub fn content_serial(doc: &Value) -> String {
+    let mut canonical = doc.clone();
+    canonical["serialNumber"] = json!(format!("urn:uuid:{}", uuid::Uuid::nil()));
+    let bytes = serde_json::to_vec(&canonical).expect("CBOM serialises");
+    let digest = Sha256::digest(&bytes);
+    let mut first = [0u8; 16];
+    first.copy_from_slice(&digest[..16]);
+    uuid::Uuid::new_v8(first).to_string()
+}
+
+/// [`to_cbom`] with a content-derived serial number ([`content_serial`]), for
+/// `--reproducible` output.
+pub fn to_cbom_reproducible(report: &Report) -> Value {
+    let mut doc = to_cbom(report, &uuid::Uuid::nil().to_string());
+    let serial = content_serial(&doc);
+    doc["serialNumber"] = json!(format!("urn:uuid:{serial}"));
+    doc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aegisq_core::{algorithm, Finding, Location};
+    use aegisq_policy::{assess_all, Policy};
+
+    fn report(findings: Vec<Finding>) -> Report {
+        let policy = Policy::default();
+        Report::new("s".into(), "t".into(), &policy, None, assess_all(findings, &policy), Value::Null, vec![])
+    }
+
+    fn at(a: Algorithm, path: &str) -> Finding {
+        Finding::new(AssetKind::Algorithm, Some(a), Usage::Integrity, Location { path: path.into(), line: Some(1) }, "t")
+    }
+
+    #[test]
+    fn content_serial_is_a_deterministic_v8_uuid() {
+        let r = report(vec![at(algorithm::md5(), "a.py")]);
+        let a = to_cbom_reproducible(&r);
+        let b = to_cbom_reproducible(&r);
+        assert_eq!(a, b);
+        let serial = a["serialNumber"].as_str().unwrap().strip_prefix("urn:uuid:").unwrap();
+        let u = uuid::Uuid::parse_str(serial).unwrap();
+        assert_eq!(u.get_version_num(), 8);
+        assert_eq!(u.get_variant(), uuid::Variant::RFC4122);
+        // The serial does not depend on the serial it replaces.
+        assert_eq!(content_serial(&a), serial);
+        assert_eq!(content_serial(&to_cbom(&r, "4f0e9c1e-0000-4000-8000-000000000000")), serial);
+    }
+
+    #[test]
+    fn content_serial_changes_with_content() {
+        let a = to_cbom_reproducible(&report(vec![at(algorithm::md5(), "a.py")]));
+        let b = to_cbom_reproducible(&report(vec![at(algorithm::md5(), "b.py")]));
+        assert_ne!(a["serialNumber"], b["serialNumber"]);
+        let mut late = report(vec![at(algorithm::md5(), "a.py")]);
+        late.generated = "u".into();
+        assert_ne!(to_cbom_reproducible(&late)["serialNumber"], a["serialNumber"]);
+    }
+
+    #[test]
+    fn components_and_dependencies_are_sorted() {
+        let r = report(vec![at(algorithm::sha1(), "b.py"), at(algorithm::md5(), "a.py"), at(algorithm::des(), "c.py")]);
+        let doc = to_cbom(&r, "x");
+        let refs: Vec<&str> = doc["components"].as_array().unwrap().iter().map(|c| c["bom-ref"].as_str().unwrap()).collect();
+        let mut sorted = refs.clone();
+        sorted.sort();
+        assert_eq!(refs, sorted);
+        assert_eq!(refs.len(), 3);
+    }
 }

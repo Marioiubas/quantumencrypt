@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "results": [
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "LegacyCrypto.java"
+                },
+                "region": {
+                  "startLine": 10
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "3DES (classically-broken, data-encryption): broken or deprecated under classical attack today; fix regardless of quantum timelines. Replace with AES-256-GCM or ChaCha20-Poly1305."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "60578074fee6f5e6"
+          },
+          "properties": {
+            "detector": "jvm.cipher",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "keys.py"
+                },
+                "region": {
+                  "startLine": 11
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA-1024 (classically-broken, unknown): broken or deprecated under classical attack today; fix regardless of quantum timelines. RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "591d3ac61bae35ec"
+          },
+          "properties": {
+            "detector": "py.crypto.rsa.keygen.bits",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "signer.go"
+                },
+                "region": {
+                  "startLine": 13
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA-1024 (classically-broken, unknown): broken or deprecated under classical attack today; fix regardless of quantum timelines. RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "b9086dabfd08d493"
+          },
+          "properties": {
+            "detector": "go.rsa.keygen",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "LegacyCrypto.java"
+                },
+                "region": {
+                  "startLine": 16
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA-1024 (classically-broken, unknown): broken or deprecated under classical attack today; fix regardless of quantum timelines. RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "d2115d1a58eda851"
+          },
+          "properties": {
+            "detector": "jvm.rsa.init",
+            "priority": "critical",
+            "score": 90
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "LegacyCrypto.java"
+                },
+                "region": {
+                  "startLine": 15
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA (quantum-vulnerable, unknown): Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed. Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "30c79a1cc414a3ac"
+          },
+          "properties": {
+            "detector": "jvm.keypairgen",
+            "priority": "high",
+            "score": 74
+          },
+          "ruleId": "AQ002"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "informationUri": "https://github.com/marioiubas/quantumencrypt",
+          "name": "AegisQ",
+          "rules": [
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ001",
+              "name": "classically-broken-cryptography",
+              "shortDescription": {
+                "text": "Cryptography that is broken or deprecated under classical attack today."
+              }
+            },
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ002",
+              "name": "quantum-vulnerable-cryptography",
+              "shortDescription": {
+                "text": "Public-key cryptography broken by Shor's algorithm on a cryptographically relevant quantum computer."
+              }
+            },
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ003",
+              "name": "reduced-quantum-margin",
+              "shortDescription": {
+                "text": "Symmetric or hash primitive with a reduced security margin; review against policy."
+              }
+            },
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ004",
+              "name": "unclassified-cryptography",
+              "shortDescription": {
+                "text": "Cryptography that could not be classified automatically."
+              }
+            }
+          ],
+          "version": "<AEGISQ_VERSION>"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

@@ -24,6 +24,10 @@ serde_json.workspace = true
 time.workspace = true
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# O_NOFOLLOW for output files (constants only; no unsafe code in AegisQ).
+libc.workspace = true
+
 [features]
 default = ["ast", "probe", "bench"]
 # Syntax-aware analysis of Python, Java and Go (tree-sitter, needs a C compiler).

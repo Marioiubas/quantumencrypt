@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to AegisQ are recorded here. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may change the CLI and the output formats; [docs/PLAN_1.0.md](docs/PLAN_1.0.md) describes the stability contract that 1.0 will promise.
+
+No version has been tagged yet. The entries below name the commits each version corresponds to.
+
+## [Unreleased]
+
+Development towards 0.4.0. The workspace version is `0.4.0-dev`.
+
+### Added
+
+- `aegisq bench kat`: NIST ACVP known-answer tests for ML-KEM (FIPS 203) and ML-DSA (FIPS 204) against aws-lc-rs and RustCrypto `ml-kem`/`ml-dsa`, with an embedded, provenance-pinned subset of the vectors, negative controls, and skipped (never passed) results for operations a provider cannot run. Hybrid TLS 1.3 interoperability tests between rustls (aws-lc-rs) and Go 1.24 `crypto/tls`, and `aegisq probe` against the Go server (dbee337).
+- `schema_version: "1"` in the native JSON report, the `aegisq diff` JSON and the `aegisq bench kat` JSON. Adding a field keeps the number; renaming or removing one raises it.
+- `aegisq scan --reproducible`, and support for `SOURCE_DATE_EPOCH`: the report time and the clock that measures certificate lifetimes are fixed (to `SOURCE_DATE_EPOCH`, or to 1970-01-01T00:00:00Z when it is unset), and the CBOM serial number becomes a name-based UUIDv8 derived from the SHA-256 of the CBOM's content. Two runs over the same input give byte-identical JSON, SARIF and CBOM. Setting `SOURCE_DATE_EPOCH` alone has the same effect; a malformed value is a usage error (exit 2).
+- `aegisq diff --reproducible`, accepted for symmetry: diff output was already deterministic.
+- Golden JSON, SARIF and CBOM files for `examples/simulated-bank` and `examples/syntax-cases`, and a pre-0.4 report fixture that `aegisq diff` must keep reading.
+- This changelog.
+
+### Changed
+
+- The workspace version is `0.4.0-dev`. Every earlier commit reported `0.1.0`.
+- Output files are created with mode 0600 on Unix, and AegisQ refuses (exit 2) to write through a symbolic link at an output path. An existing regular file keeps its permissions. This applies to every file `scan`, `probe`, `diff` and `bench kat` write.
+- Findings that tie on priority, score and location are ordered by asset name and fingerprint, CBOM components by `bom-ref`, CBOM dependencies by `ref`, and diff entries that tie by asset and fingerprint, so output never depends on discovery order.
+- `aegisq diff` refuses a report whose `schema_version` is not `"1"`, instead of misreading fields that may have changed. Reports without `schema_version` (from before 0.4) are still read.
+
+## 0.2 and 0.3 (developed together, never released separately)
+
+The roadmap's v0.2 (discovery depth) and v0.3 (migration evidence) were built interleaved, in commits e7ae664 to fcb3cdc, while the crate version still said `0.1.0`. Neither was released or tagged on its own, so they are recorded here as one entry rather than split after the fact.
+
+### Added
+
+- `aegisq diff`: compares two JSON reports and reports resolved, new, worsened, improved, suppressed and unsuppressed findings as text, JSON or Markdown; `--fail-on-new` gates pull requests on regressions only, and the diff warns when policies or tool versions differ (e7ae664).
+- Stable finding fingerprints from path, detector, asset, algorithm and usage, not line number; SARIF results carry them as `partialFingerprints` (e7ae664).
+- `aegisq:ignore <reason>` suppressions. Suppressed findings stay in JSON and CBOM output, are listed in Markdown and marked as `inSource` suppressions in SARIF, and never count as resolved; private keys cannot be suppressed; `--no-suppressions` audits them (e7ae664).
+- Detection of liboqs-python KEM and signature usage (e7ae664).
+- Syntax-aware source analysis for Python, Java and Go with tree-sitter: multi-line calls, conservative intra-file constant propagation, and no matches inside strings or comments, with a 2 MiB size limit, a 750 ms budget per file and a fallback to line rules. `--no-syntax`, or a `--no-default-features` build, runs no C parser (39472bd, 8d52947).
+- `aegisq probe`: allow-listed live probing of TLS 1.3 groups (including X25519MLKEM768 and SecP256r1MLKEM768), TLS 1.2 acceptance and SSH KEXINIT offers. Only exact allow-listed host, port and protocol entries are contacted (5321c73).
+
+### Changed
+
+- Minimum supported Rust version raised to 1.90 (tree-sitter 0.27) (39472bd).
+- Licensed under MIT OR Apache-2.0 (eb99358).
+
+### Fixed
+
+- CI checkout for the SHA-256 object-format repository, and the CBOM validator's Python dependencies installed in a virtual environment (eb99358).
+- `aegisq probe` no longer reports a silent downgrade when a server lacks X25519MLKEM768 but accepts SecP256r1MLKEM768, or when the PQ-capable client's handshake fails; TLS 1.2-only servers no longer get an empty group list (fcb3cdc).
+
+## [0.1.0] - 2026-12-07
+
+Commit f99b851, the first version.
+
+### Added
+
+- `aegisq scan`: a read-only scanner for cryptography in source code (10 languages), TLS and SSH configuration, certificates and public keys, private-key headers (never their bodies) and dependency manifests.
+- An algorithm taxonomy covering names, JCA strings, cipher suites, TLS groups, SSH names, JOSE identifiers and PKIX OIDs.
+- A Mosca risk model with an explicit, illustrative CRQC arrival curve and per-scope policy in `aegisq.toml`.
+- Output as a CycloneDX 1.6 CBOM, SARIF 2.1.0, Markdown, JSON and text, and the `--fail-on` CI gate.
+- `aegisq classify` and `aegisq mosca`.
+- The simulated-bank example with end-to-end tests, a CBOM schema validation script, CI, and the architecture, threat model, security assumptions and roadmap documents.

@@ -9,15 +9,21 @@
 //! detected by static analysis*, not proven removed from production. And a
 //! renamed file shows up as one resolved and one new finding.
 
-use crate::Summary;
+use crate::{Summary, SCHEMA_VERSION};
 use aegisq_policy::{assign_fingerprints, AssessedFinding, Priority};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
 /// The parts of an AegisQ JSON report that a diff needs.
+///
+/// Reading is lenient: a report without `schema_version` was written before
+/// AegisQ 0.4 and is read as schema 1. A report with any other major version
+/// is refused, because its fields may have been renamed or removed.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub schema_version: Option<String>,
     pub subject: String,
     pub generated: String,
     #[serde(default)]
@@ -32,6 +38,11 @@ impl Snapshot {
     /// reports from any version of the tool compare consistently.
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
         let mut snap: Snapshot = serde_json::from_str(s)?;
+        if let Some(v) = snap.schema_version.as_deref().filter(|v| *v != SCHEMA_VERSION) {
+            return Err(serde::de::Error::custom(format!(
+                "unsupported schema_version {v:?}: this AegisQ reads schema_version {SCHEMA_VERSION:?} and reports without one"
+            )));
+        }
         assign_fingerprints(&mut snap.findings);
         Ok(snap)
     }
@@ -107,6 +118,8 @@ pub struct Side {
 #[derive(Clone, Debug, Serialize)]
 pub struct Diff {
     pub tool: &'static str,
+    /// [`SCHEMA_VERSION`].
+    pub schema_version: &'static str,
     pub version: &'static str,
     pub before: Side,
     pub after: Side,
@@ -169,7 +182,14 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
             entries.push(entry(Change::Resolved, b, Some(b.assessment.priority), None));
         }
     }
-    entries.sort_by(|x, y| x.change.cmp(&y.change).then(x.priority().cmp(&y.priority())).then(x.location.cmp(&y.location)));
+    entries.sort_by(|x, y| {
+        x.change
+            .cmp(&y.change)
+            .then(x.priority().cmp(&y.priority()))
+            .then(x.location.cmp(&y.location))
+            .then(x.asset.cmp(&y.asset))
+            .then(x.fingerprint.cmp(&y.fingerprint))
+    });
 
     let mut warnings = Vec::new();
     if before.assumptions != after.assumptions {
@@ -187,6 +207,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
 
     Diff {
         tool: "aegisq",
+        schema_version: SCHEMA_VERSION,
         version: aegisq_core::VERSION,
         before: Side { subject: before.subject.clone(), generated: before.generated.clone(), summary: Summary::of(&before.findings) },
         after: Side { subject: after.subject.clone(), generated: after.generated.clone(), summary: Summary::of(&after.findings) },
@@ -352,6 +373,7 @@ mod tests {
 
     fn snap(findings: Vec<Finding>) -> Snapshot {
         Snapshot {
+            schema_version: None,
             subject: "s".into(),
             generated: "t".into(),
             version: String::new(),
@@ -410,6 +432,30 @@ mod tests {
         assert_eq!(d.regressions_at_or_above(Priority::Critical), 1);
         assert!(to_text(&d).contains("new"));
         assert!(to_markdown(&d).contains("## New (1)"));
+    }
+
+    fn report_json(schema_version: Option<&str>) -> String {
+        let mut v = serde_json::json!({"subject": "s", "generated": "t", "version": "0.3.0", "findings": []});
+        if let Some(sv) = schema_version {
+            v["schema_version"] = sv.into();
+        }
+        v.to_string()
+    }
+
+    #[test]
+    fn reads_reports_with_and_without_schema_version() {
+        assert_eq!(Snapshot::from_json(&report_json(None)).unwrap().schema_version, None);
+        assert_eq!(Snapshot::from_json(&report_json(Some("1"))).unwrap().schema_version.as_deref(), Some("1"));
+        let e = Snapshot::from_json(&report_json(Some("2"))).unwrap_err().to_string();
+        assert!(e.contains("unsupported schema_version \"2\""), "{e}");
+        assert!(Snapshot::from_json(r#"{"schema_version": 1, "subject": "s", "generated": "t", "findings": []}"#).is_err());
+    }
+
+    #[test]
+    fn diff_json_carries_schema_version() {
+        let d = diff(&snap(vec![]), &snap(vec![]), false);
+        let v: serde_json::Value = serde_json::from_str(&d.to_json()).unwrap();
+        assert_eq!(v["schema_version"], "1");
     }
 
     #[test]

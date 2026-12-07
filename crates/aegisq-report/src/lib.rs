@@ -6,6 +6,12 @@
 //! * [`text`]: a terminal summary.
 //! * [`diff`]: compares two scans, as evidence of migration progress.
 //! * [`Report`] itself serialises to AegisQ's native JSON.
+//!
+//! Every collection in a report is in a canonical order (findings by
+//! priority, score, location, name and fingerprint; CBOM components by
+//! `bom-ref`), so the same input gives the same bytes. Only the clock and the
+//! CBOM serial number vary between runs, and `aegisq scan --reproducible`
+//! (or SOURCE_DATE_EPOCH) fixes both.
 
 pub mod cbom;
 pub mod diff;
@@ -17,6 +23,11 @@ use aegisq_core::QuantumStatus;
 use aegisq_policy::{AssessedFinding, Policy, Priority};
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+/// Major version of the native JSON formats (scan report, diff and bench
+/// reports). Adding a field keeps it; renaming or removing one bumps it.
+/// Reports without the field predate it (AegisQ before 0.4).
+pub const SCHEMA_VERSION: &str = "1";
 
 /// Mosca assumptions as they applied to the scan, for transparency.
 #[derive(Debug, Clone, Serialize)]
@@ -109,6 +120,8 @@ impl Summary {
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub tool: &'static str,
+    /// [`SCHEMA_VERSION`].
+    pub schema_version: &'static str,
     pub version: &'static str,
     /// RFC 3339.
     pub generated: String,
@@ -132,12 +145,14 @@ impl Report {
         generated: String,
         policy: &Policy,
         policy_source: Option<String>,
-        findings: Vec<AssessedFinding>,
+        mut findings: Vec<AssessedFinding>,
         stats: serde_json::Value,
         warnings: Vec<String>,
     ) -> Self {
+        canonical_order(&mut findings);
         Report {
             tool: "aegisq",
+            schema_version: SCHEMA_VERSION,
             version: aegisq_core::VERSION,
             generated,
             subject,
@@ -166,6 +181,44 @@ impl Report {
     }
 }
 
+/// Most urgent first, as [`aegisq_policy::assess_all`] sorts, with ties
+/// broken by asset name and fingerprint so the order never depends on the
+/// order in which findings were discovered.
+fn canonical_order(findings: &mut [AssessedFinding]) {
+    findings.sort_by_cached_key(|f| {
+        (f.assessment.priority, std::cmp::Reverse(f.assessment.score), f.finding.location.clone(), f.finding.name(), f.fingerprint.clone())
+    });
+}
+
 pub(crate) fn pct(p: f64) -> String {
     format!("{:.0}%", p * 100.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aegisq_core::{algorithm, AssetKind, Finding, Location, Usage};
+    use aegisq_policy::assess_all;
+
+    fn report(findings: Vec<Finding>) -> Report {
+        let policy = Policy::default();
+        Report::new("s".into(), "t".into(), &policy, None, assess_all(findings, &policy), serde_json::Value::Null, vec![])
+    }
+
+    #[test]
+    fn json_carries_schema_version() {
+        let v: serde_json::Value = serde_json::from_str(&report(vec![]).to_json()).unwrap();
+        assert_eq!(v["schema_version"], "1");
+        assert_eq!(v["version"], aegisq_core::VERSION);
+    }
+
+    #[test]
+    fn order_does_not_depend_on_discovery_order() {
+        let at = |a: aegisq_core::Algorithm| {
+            Finding::new(AssetKind::Algorithm, Some(a), Usage::Integrity, Location { path: "a.py".into(), line: Some(1) }, "t")
+        };
+        let one = vec![at(algorithm::md5()), at(algorithm::sha1())];
+        let two = vec![at(algorithm::sha1()), at(algorithm::md5())];
+        assert_eq!(report(one).to_json(), report(two).to_json());
+    }
 }

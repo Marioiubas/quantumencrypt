@@ -19,6 +19,7 @@ fn embedded_vectors_pass_and_report_as_json() {
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["format"], "aegisq-bench-kat/1");
+    assert_eq!(doc["schema_version"], "1");
     assert_eq!(doc["totals"]["fail"], 0);
     assert!(doc["totals"]["pass"].as_u64().unwrap() > 100);
     let names: Vec<_> = doc["providers"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();

@@ -1,0 +1,351 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "crypto/algorithm/3des",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 112,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "168",
+          "primitive": "block-cipher"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[jvm.cipher] Cipher.getInstance( \"DESede/CBC/PKCS5Padding\")",
+            "line": 10,
+            "location": "LegacyCrypto.java"
+          }
+        ]
+      },
+      "name": "3DES",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "100"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Replace with AES-256-GCM or ChaCha20-Poly1305"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "broken or deprecated under classical attack today; fix regardless of quantum timelines"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "data-encryption"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "unknown"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[jvm.keypairgen] KeyPairGenerator kpg = KeyPairGenerator.getInstance(\"RSA\");",
+            "line": 15,
+            "location": "LegacyCrypto.java"
+          }
+        ]
+      },
+      "name": "RSA",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "74"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4500"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "15.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-1024",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 80,
+          "cryptoFunctions": [
+            "unknown"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "1024",
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[py.crypto.rsa.keygen.bits] rsa.generate_private_key( public_exponent=65537, key_size=1024, )",
+            "line": 11,
+            "location": "keys.py"
+          },
+          {
+            "additionalContext": "[go.rsa.keygen] rsa.GenerateKey( rand.Reader, 1024, )",
+            "line": 13,
+            "location": "signer.go"
+          },
+          {
+            "additionalContext": "[jvm.rsa.init] new RSAKeyGenParameterSpec(1024, RSAKeyGenParameterSpec.F4)",
+            "line": 16,
+            "location": "LegacyCrypto.java"
+          }
+        ]
+      },
+      "name": "RSA-1024",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "critical"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "100"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "classically-broken"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "broken or deprecated under classical attack today; fix regardless of quantum timelines"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "3"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/sha-256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 2,
+          "parameterSetIdentifier": "256",
+          "primitive": "hash"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[py.hashlib] return hashlib.sha256(data).hexdigest()  # replaced hashlib.sha1(data) in 2024",
+            "line": 22,
+            "location": "keys.py"
+          },
+          {
+            "additionalContext": "[go.hash] return sha256.Sum256(b)",
+            "line": 20,
+            "location": "signer.go"
+          }
+        ]
+      },
+      "name": "SHA-256",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "no known efficient quantum attack at this parameter size"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "2"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "integrity"
+        }
+      ],
+      "type": "cryptographic-asset"
+    }
+  ],
+  "dependencies": [],
+  "metadata": {
+    "component": {
+      "bom-ref": "subject",
+      "name": "syntax-cases",
+      "type": "application"
+    },
+    "properties": [
+      {
+        "name": "aegisq:mosca.dataLifetimeYears",
+        "value": "10"
+      },
+      {
+        "name": "aegisq:mosca.migrationYears",
+        "value": "5"
+      },
+      {
+        "name": "aegisq:mosca.signatureValidityYears",
+        "value": "0"
+      },
+      {
+        "name": "aegisq:mosca.crqcCdf",
+        "value": "[[0.0,0.0],[5.0,0.05],[10.0,0.2],[15.0,0.45],[20.0,0.65],[25.0,0.8],[30.0,0.9],[40.0,0.97]]"
+      },
+      {
+        "name": "aegisq:mosca.crqcCdfIsIllustrativeDefault",
+        "value": "true"
+      },
+      {
+        "name": "aegisq:summary.findings",
+        "value": "7"
+      },
+      {
+        "name": "aegisq:summary.critical",
+        "value": "4"
+      },
+      {
+        "name": "aegisq:summary.high",
+        "value": "1"
+      },
+      {
+        "name": "aegisq:summary.medium",
+        "value": "0"
+      },
+      {
+        "name": "aegisq:summary.low",
+        "value": "0"
+      },
+      {
+        "name": "aegisq:summary.actionRequired",
+        "value": "5"
+      },
+      {
+        "name": "aegisq:summary.pqSafe",
+        "value": "2"
+      },
+      {
+        "name": "aegisq:summary.suppressed",
+        "value": "0"
+      }
+    ],
+    "timestamp": "2026-01-01T00:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "description": "AegisQ Discovery: cryptographic inventory and post-quantum migration analysis",
+          "name": "aegisq",
+          "type": "application",
+          "version": "<AEGISQ_VERSION>"
+        }
+      ]
+    }
+  },
+  "serialNumber": "urn:uuid:<CONTENT_DERIVED>",
+  "specVersion": "1.6",
+  "version": 1
+}

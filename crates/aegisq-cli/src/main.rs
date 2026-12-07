@@ -81,6 +81,13 @@ struct ScanArgs {
     /// Use line rules only: no tree-sitter parsing of Python, Java or Go.
     #[arg(long)]
     no_syntax: bool,
+    /// Byte-identical output for the same input: the clock (report time and
+    /// certificate lifetimes) is fixed to SOURCE_DATE_EPOCH, or to
+    /// 1970-01-01T00:00:00Z when it is unset, and the CBOM serial number is
+    /// derived from the CBOM's content. Setting SOURCE_DATE_EPOCH alone has
+    /// the same effect.
+    #[arg(long)]
+    reproducible: bool,
 }
 
 #[cfg(feature = "probe")]
@@ -203,6 +210,11 @@ struct DiffArgs {
     /// Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority.
     #[arg(long)]
     fail_on_new: Option<String>,
+    /// Accepted for symmetry with `scan --reproducible`. Diff output holds no
+    /// clock or random values, so it is always byte-identical for the same
+    /// two reports.
+    #[arg(long)]
+    reproducible: bool,
 }
 
 fn parse_priority(s: &str) -> Result<Priority> {
@@ -220,8 +232,32 @@ fn load_policy(explicit: Option<&Path>, root: &Path) -> Result<(Policy, Option<P
     Ok((Policy::default(), None))
 }
 
+/// Write an output file. Reports map an organisation's weaknesses, so on Unix
+/// a new file is created owner-only (0600). A symbolic link at `path` is
+/// never followed (O_NOFOLLOW), so a planted link cannot redirect a report or
+/// overwrite its target. An existing regular file keeps its permissions.
 fn write_out(path: &Path, content: &str) -> Result<()> {
-    std::fs::write(path, content).with_context(|| format!("writing {}", path.display()))
+    use std::io::Write;
+    let is_link = || std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    let refuse = || anyhow::anyhow!("refusing to write {}: it is a symbolic link", path.display());
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    // Without O_NOFOLLOW the check can only come first (best effort).
+    #[cfg(not(unix))]
+    if is_link() {
+        return Err(refuse());
+    }
+    let mut file = match opts.open(path) {
+        Ok(f) => f,
+        Err(_) if is_link() => return Err(refuse()),
+        Err(e) => return Err(e).with_context(|| format!("writing {}", path.display())),
+    };
+    file.write_all(content.as_bytes()).with_context(|| format!("writing {}", path.display()))
 }
 
 fn resolve_policy(p: &PolicyArgs, root: Option<&Path>) -> Result<(Policy, Option<PathBuf>)> {
@@ -251,8 +287,42 @@ fn now_utc() -> OffsetDateTime {
     OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond")
 }
 
+/// The scan clock, and whether output must be reproducible. SOURCE_DATE_EPOCH
+/// (https://reproducible-builds.org/specs/source-date-epoch/), when set and
+/// not empty, fixes the clock and implies `--reproducible`; a malformed value
+/// is a usage error. `--reproducible` without it fixes the clock at the Unix
+/// epoch.
+fn scan_clock(reproducible: bool) -> Result<(OffsetDateTime, bool)> {
+    let raw = match std::env::var("SOURCE_DATE_EPOCH") {
+        Ok(v) if v.is_empty() => None,
+        Ok(v) => Some(v),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => bail!("SOURCE_DATE_EPOCH is not valid UTF-8"),
+    };
+    match raw {
+        Some(v) => {
+            let t = Some(&v)
+                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|v| v.parse::<i64>().ok())
+                .and_then(|secs| OffsetDateTime::from_unix_timestamp(secs).ok())
+                .with_context(|| format!("SOURCE_DATE_EPOCH must be a whole number of seconds since 1970-01-01T00:00:00Z, got {v:?}"))?;
+            Ok((t, true))
+        }
+        None if reproducible => {
+            eprintln!(
+                "aegisq: --reproducible without SOURCE_DATE_EPOCH: the clock is fixed at 1970-01-01T00:00:00Z, \
+                 so certificate lifetimes are measured from that date; set SOURCE_DATE_EPOCH to assess at another time"
+            );
+            Ok((OffsetDateTime::UNIX_EPOCH, true))
+        }
+        None => Ok((now_utc(), false)),
+    }
+}
+
 /// Write the report in every requested format and apply the --fail-on gate.
-fn emit(report: &Report, out: &OutputArgs) -> Result<ExitCode> {
+/// With `reproducible`, the CBOM serial number is derived from its content
+/// instead of being random.
+fn emit(report: &Report, out: &OutputArgs, reproducible: bool) -> Result<ExitCode> {
     let min = parse_priority(&out.min_priority)?;
     let fail_on = out.fail_on.as_deref().map(parse_priority).transpose()?;
     let serial = uuid::Uuid::new_v4().to_string();
@@ -260,6 +330,7 @@ fn emit(report: &Report, out: &OutputArgs) -> Result<ExitCode> {
         match f {
             Format::Text => text::to_text(report, min),
             Format::Json => report.to_json(),
+            Format::Cbom if reproducible => serde_json::to_string_pretty(&cbom::to_cbom_reproducible(report)).unwrap(),
             Format::Cbom => serde_json::to_string_pretty(&cbom::to_cbom(report, &serial)).unwrap(),
             Format::Sarif => serde_json::to_string_pretty(&sarif::to_sarif(report)).unwrap(),
             Format::Markdown => markdown::to_markdown(report),
@@ -295,8 +366,8 @@ fn run_scan(a: ScanArgs) -> Result<ExitCode> {
     parse_priority(&a.out.min_priority)?;
     a.out.fail_on.as_deref().map(parse_priority).transpose()?;
     let (policy, policy_path) = resolve_policy(&a.policy, Some(&a.path))?;
+    let (now, reproducible) = scan_clock(a.reproducible)?;
 
-    let now = now_utc();
     let opts = ScanOptions {
         exclude: a.exclude.clone(),
         include_default_excluded: a.include_vendored,
@@ -321,7 +392,7 @@ fn run_scan(a: ScanArgs) -> Result<ExitCode> {
         serde_json::to_value(&result.stats)?,
         result.warnings,
     );
-    emit(&report, &a.out)
+    emit(&report, &a.out, reproducible)
 }
 
 #[cfg(feature = "probe")]
@@ -355,7 +426,7 @@ fn run_probe(a: ProbeArgs) -> Result<ExitCode> {
         result.warnings,
     );
     report.live_probe = true;
-    emit(&report, &a.out)
+    emit(&report, &a.out, false)
 }
 
 fn read_snapshot(path: &Path) -> Result<diff::Snapshot> {
@@ -403,6 +474,8 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
 }
 
 fn run_diff(a: DiffArgs) -> Result<ExitCode> {
+    // Nothing to fix for --reproducible: see its help text.
+    let _ = a.reproducible;
     let fail_on = a.fail_on_new.as_deref().map(parse_priority).transpose()?;
     let before = read_snapshot(&a.before)?;
     let after = read_snapshot(&a.after)?;
