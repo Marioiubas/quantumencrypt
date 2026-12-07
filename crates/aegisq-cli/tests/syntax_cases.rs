@@ -1,6 +1,7 @@
 //! End-to-end: what syntax-aware analysis adds over line rules, on
 //! examples/syntax-cases (multi-line calls, constants in another statement,
 //! and algorithm names inside strings and comments).
+#![cfg(feature = "ast")]
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -33,7 +34,6 @@ fn has(v: &[(String, usize, String)], path: &str, line: usize, name: &str) -> bo
     v.iter().any(|(p, l, n)| p == path && *l == line && n == name)
 }
 
-#[cfg(feature = "ast")]
 #[test]
 fn syntax_analysis_fixes_what_line_rules_get_wrong() {
     let ast = findings(&[]);
