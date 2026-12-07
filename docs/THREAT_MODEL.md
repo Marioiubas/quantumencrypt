@@ -1,6 +1,6 @@
 # Threat model: AegisQ Discovery
 
-This document covers the **scanner itself**: what it touches, who might attack it, and what it guarantees. Threats to the systems being scanned are the subject of the scan reports.
+This document covers **AegisQ itself** (`aegisq scan` and `aegisq probe`): what it touches, who might attack it, and what it guarantees. Threats to the systems being scanned are the subject of the scan reports.
 
 ## Assets
 
@@ -8,7 +8,8 @@ This document covers the **scanner itself**: what it touches, who might attack i
 |---|---|
 | Scanned source code and configuration | May be proprietary, and may contain secrets |
 | Private keys present in the scanned tree | Must never be copied, decoded or transmitted |
-| Scan output (CBOM, SARIF, reports) | A map of an organisation's cryptographic weaknesses. **Treat it as sensitive** |
+| Scan and probe output (CBOM, SARIF, reports) | A map of an organisation's cryptographic weaknesses and, for probes, its reachable endpoints. **Treat it as sensitive** |
+| Endpoints that are probed | Must be ones the operator is authorised to assess |
 | The operator's machine and CI runner | The scanner runs with the operator's privileges |
 
 ## Trust boundaries
@@ -16,6 +17,8 @@ This document covers the **scanner itself**: what it touches, who might attack i
 1. **Scanned files are untrusted input.** A repository may be crafted to attack the tool that reads it.
 2. **Policy files (`aegisq.toml`) are trusted configuration.** They change priorities, not behaviour. However, `aegisq.toml` is auto-loaded from the scan root, so in CI a pull request can change its own scan's priorities. In CI, pin the policy with `--config` to a file outside the pull request's control.
 3. **Output files are written to locations the operator chooses.**
+4. **Probed servers are untrusted.** Everything they send (TLS records, certificates, SSH banners and packets) is parsed as hostile input.
+5. **The allow-list is trusted configuration**, like the policy file. It is the only source of probe targets.
 
 ## Threats and mitigations
 
@@ -29,14 +32,18 @@ This document covers the **scanner itself**: what it touches, who might attack i
 | T5b | Crafted Python, Java or Go source triggers a bug in the tree-sitter parser | Tree-sitter's runtime and grammars are **C**, so this is the scanner's one non-memory-safe input path. They are widely deployed and continuously fuzzed (OSS-Fuzz), but untrusted input reaches them. Mitigations: files over 2 MiB are never parsed; parsing and call rendering share a 750 ms budget per file, after which the file falls back to line rules and a warning is recorded; AegisQ's own tree walks are iterative, so deep nesting cannot exhaust the stack. Tested with 2 MB adversarial inputs (800k nested calls, random bytes): each finished in under 2 s. To run no C parser at all, use `--no-syntax` or build `aegisq-discovery` without the default `ast` feature |
 | T6 | Symlink tricks read files outside the scan root | `walkdir` runs with `follow_links(false)` |
 | T7 | The scanner executes or evaluates project code | It never does. There is no build-script execution, no dependency resolution and no plug-in loading |
-| T8 | Network exfiltration | The scanner opens no network connections at all |
+| T8 | Network exfiltration | `aegisq scan` opens no network connections at all. `aegisq probe` connects only to allow-listed endpoints and sends them nothing beyond protocol handshakes: TLS ClientHellos (with the endpoint's own name as SNI) and the SSH version banner `SSH-2.0-AegisQ_probe` |
 | T9 | False assurance: a clean report is read as "quantum-safe" | Reports state their method and limitations, label the CRQC curve as illustrative, and describe configuration as *offered* rather than *negotiated*. See [SECURITY_ASSUMPTIONS.md](SECURITY_ASSUMPTIONS.md) |
 | T10 | A PR weakens its own scan in CI by editing `aegisq.toml` | Documented above. Use `--config` with a protected policy file |
 | T11 | A PR hides findings with `aegisq:ignore` comments | Suppressed findings are never dropped: they stay in JSON and CBOM output, appear in a dedicated Markdown section with their reasons and in SARIF as `inSource` suppressions, and `aegisq diff` reports them as *suppressed*, never *resolved*. Private-key findings cannot be suppressed. `--no-suppressions` re-scans with every suppression ignored. Suppression reasons are redacted like other evidence |
 | T12 | Crafted JSON reports fed to `aegisq diff` | Reports are parsed by `serde_json` into typed structures; no field is executed or interpreted as a path. Treat a diff as only as trustworthy as the two reports it compares |
+| T13 | The probe is pointed at systems the operator may not assess | Targets come only from an allow-list file of exact `host` + `port` + `protocol` entries. Wildcards, CIDR ranges, URLs and port 0 are rejected when the file is loaded. Targets named on the command line must match an entry exactly, or the run stops with exit code 2 before any connection is made (tested by asserting a listener on the unlisted port receives nothing). There is no discovery, scanning of ranges, retry loop or concurrency: each target gets about seven sequential handshakes, each with a timeout of at most 60 s |
+| T14 | A hostile server attacks the probe | TLS is handled by rustls, which is memory-safe Rust; its cryptography is AWS-LC (C, FIPS-validated builds exist). Certificates go through `x509-parser`. The SSH reader is AegisQ's own safe Rust: at most 32 pre-banner lines of 256 bytes, one packet of at most 64 KiB, bounds-checked name-lists. Every connection has connect, read and write timeouts. Banners and errors are redacted before they reach reports |
+| T15 | A man in the middle falsifies probe results | The probe does not validate certificate trust (it must work against internal CAs), so an on-path attacker could present its own certificate and its own key-exchange choices. Handshake signatures are still verified against the presented certificate. Probe results describe what was observed from the probing host; run probes from a network position you trust, and compare the recorded certificate with the expected one |
+| T16 | Results are read as proof that every path is PQ-protected | Reports from `aegisq probe` say what was tested and what was not: one vantage point, the probed group set, no TLS 1.0/1.1. Different load-balancer members or listeners can behave differently |
 
-## Out of scope for v0.1
+## Out of scope
 
-- Live network probing. When it arrives, it must only target endpoints the operator is authorised to assess.
+- Probing anything outside the allow-list, including range or service discovery. Use dedicated, authorised tooling for that.
 - Binary and container image analysis.
 - Supply-chain verification of AegisQ release artefacts (signed releases are on the roadmap).

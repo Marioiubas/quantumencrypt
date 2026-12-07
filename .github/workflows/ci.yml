@@ -31,10 +31,13 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --workspace
-      - name: Pure-Rust build (no tree-sitter C parsers)
+      # Without default features the CLI has neither the tree-sitter parsers
+      # nor `aegisq probe` (rustls with aws-lc-rs), so no C code is built.
+      - name: Pure-Rust build (no C dependencies)
         run: |
-          cargo clippy --workspace --all-targets --no-default-features -- -D warnings
-          cargo test --workspace --no-default-features
+          cargo clippy --workspace --exclude aegisq-probe --all-targets --no-default-features -- -D warnings
+          cargo test --workspace --exclude aegisq-probe --no-default-features
+          ! cargo tree -p aegisq-cli --no-default-features -e normal | grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v'
       - name: Scan the simulated bank and validate its CBOM
         run: |
           cargo run --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom bank.cbom.json --sarif bank.sarif

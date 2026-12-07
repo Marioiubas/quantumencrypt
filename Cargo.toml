@@ -5,6 +5,7 @@ members = [
     "crates/aegisq-policy",
     "crates/aegisq-discovery",
     "crates/aegisq-report",
+    "crates/aegisq-probe",
     "crates/aegisq-cli",
 ]
 
@@ -19,6 +20,7 @@ license = "MIT OR Apache-2.0"
 aegisq-core = { path = "crates/aegisq-core" }
 aegisq-policy = { path = "crates/aegisq-policy" }
 aegisq-discovery = { path = "crates/aegisq-discovery", default-features = false }
+aegisq-probe = { path = "crates/aegisq-probe" }
 aegisq-report = { path = "crates/aegisq-report" }
 anyhow = "1"
 base64 = "0.22"
@@ -32,6 +34,7 @@ time = { version = "0.3", features = ["formatting", "macros"] }
 toml = "0.8"
 uuid = { version = "1", features = ["v4"] }
 walkdir = "2"
+rustls = "0.23"
 tree-sitter = "0.27"
 tree-sitter-python = "0.25"
 tree-sitter-java = "0.23"

@@ -142,12 +142,23 @@ pub fn to_markdown(report: &Report) -> String {
     }
 
     let _ = writeln!(o, "## Method and limitations\n");
-    let _ = writeln!(
-        o,
-        "- Static, read-only analysis of files: source code (pattern rules), TLS/SSH configuration, certificates, public keys, private-key *headers* and dependency manifests. No network connections were made and no private key contents were read.\n\
-         - Pattern rules can miss indirect usage (values computed at runtime, read from configuration or defined in other files) and can over-report code that is never executed. Python, Java and Go are also parsed, so multi-line calls, same-file constants and names inside strings or comments are handled there; other languages use line rules only. Confirm findings before acting on them.\n\
-         - Configuration shows what is *offered*, not what is negotiated. Confirm with authorised live probes.\n\
-         - Recommendations name standardised algorithms (FIPS 203/204/205) and hybrid constructions. They are not a substitute for review by a cryptographer, or for FIPS 140-3 validated implementations where required."
-    );
+    let recommendations = "- Recommendations name standardised algorithms (FIPS 203/204/205) and hybrid constructions. They are not a substitute for review by a cryptographer, or for FIPS 140-3 validated implementations where required.";
+    if report.live_probe {
+        let _ = writeln!(
+            o,
+            "- Live probes of allow-listed endpoints only. TLS: ordinary handshakes offering one key-exchange group at a time, one as a PQ-capable client (X25519MLKEM768 first) and one TLS 1.2-only; each connection was closed with `close_notify` and no application data was sent. SSH: banner exchange and the server's clear-text KEXINIT; no key exchange or authentication was attempted.\n\
+             - This shows what each endpoint *negotiates* today from this vantage point. Other listeners, load-balancer members or client paths can behave differently, and groups outside the probed set (and TLS 1.0/1.1) were not tested.\n\
+             - Certificates are recorded as presented, not validated.\n\
+             {recommendations}"
+        );
+    } else {
+        let _ = writeln!(
+            o,
+            "- Static, read-only analysis of files: source code (pattern rules), TLS/SSH configuration, certificates, public keys, private-key *headers* and dependency manifests. No network connections were made and no private key contents were read.\n\
+             - Pattern rules can miss indirect usage (values computed at runtime, read from configuration or defined in other files) and can over-report code that is never executed. Python, Java and Go are also parsed, so multi-line calls, same-file constants and names inside strings or comments are handled there; other languages use line rules only. Confirm findings before acting on them.\n\
+             - Configuration shows what is *offered*, not what is negotiated. Confirm with authorised live probes (`aegisq probe`).\n\
+             {recommendations}"
+        );
+    }
     o
 }

@@ -1,0 +1,136 @@
+//! End-to-end: `aegisq probe` refuses endpoints outside the allow-list, and
+//! probes a (fake) SSH server into every report format.
+#![cfg(feature = "probe")]
+
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::process::Command;
+use std::time::Duration;
+
+fn aegisq(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_aegisq")).args(args).output().unwrap()
+}
+
+/// An unencrypted SSH binary packet holding a KEXINIT (RFC 4253 §6, §7.1).
+fn kexinit(kex: &str, hostkeys: &str, ciphers: &str, macs: &str) -> Vec<u8> {
+    let mut p = vec![20u8];
+    p.extend([1u8; 16]);
+    for l in [kex, hostkeys, ciphers, ciphers, macs, macs, "none", "none", "", ""] {
+        p.extend((l.len() as u32).to_be_bytes());
+        p.extend(l.as_bytes());
+    }
+    p.push(0);
+    p.extend([0u8; 4]);
+    let mut pad = 8 - ((p.len() + 5) % 8);
+    if pad < 4 {
+        pad += 8;
+    }
+    let mut pkt = ((1 + p.len() + pad) as u32).to_be_bytes().to_vec();
+    pkt.push(pad as u8);
+    pkt.extend(p);
+    pkt.extend(vec![0u8; pad]);
+    pkt
+}
+
+fn fake_sshd(kex: &'static str) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            let mut w = s.try_clone().unwrap();
+            let _ = w.write_all(b"SSH-2.0-OpenSSH_8.9p1\r\n");
+            let _ = w.write_all(&kexinit(kex, "rsa-sha2-512,ssh-ed25519", "aes128-ctr", "hmac-sha1"));
+            let _ = BufReader::new(s).read_line(&mut String::new());
+        }
+    });
+    port
+}
+
+fn allow_list(dir: &std::path::Path, entries: &[(u16, &str)]) -> String {
+    let mut s = String::new();
+    for (port, proto) in entries {
+        s.push_str(&format!("[[target]]\nhost = \"127.0.0.1\"\nport = {port}\nprotocol = \"{proto}\"\n\n"));
+    }
+    let p = dir.join("allow.toml");
+    std::fs::write(&p, s).unwrap();
+    p.to_str().unwrap().to_string()
+}
+
+#[test]
+fn refuses_unlisted_targets_without_connecting() {
+    let dir = tempfile::tempdir().unwrap();
+    let trap = TcpListener::bind("127.0.0.1:0").unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let trap_port = trap.local_addr().unwrap().port();
+    let list = allow_list(dir.path(), &[(trap_port.wrapping_add(1).max(1), "tls")]);
+
+    let out = aegisq(&["probe", "--allow-list", &list, &format!("127.0.0.1:{trap_port}")]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("is not in the allow-list; refusing to probe it"), "{err}");
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(trap.accept().is_err(), "an unlisted endpoint was contacted");
+
+    // Wildcards and ranges are rejected when the list is loaded.
+    std::fs::write(dir.path().join("bad.toml"), "[[target]]\nhost = \"*.example.com\"\nport = 443\nprotocol = \"tls\"\n").unwrap();
+    let out = aegisq(&["probe", "--allow-list", dir.path().join("bad.toml").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("wildcard"));
+}
+
+#[test]
+fn probes_ssh_into_every_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = fake_sshd("curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha256,kex-strict-s-v00@openssh.com");
+    let list = allow_list(dir.path(), &[(port, "ssh")]);
+    let j = dir.path().join("probe.json");
+    let cbom = dir.path().join("probe.cdx.json");
+    let sarif = dir.path().join("probe.sarif");
+    let md = dir.path().join("probe.md");
+    let out = aegisq(&[
+        "probe",
+        "--allow-list",
+        &list,
+        "--json",
+        j.to_str().unwrap(),
+        "--cbom",
+        cbom.to_str().unwrap(),
+        "--sarif",
+        sarif.to_str().unwrap(),
+        "--markdown",
+        md.to_str().unwrap(),
+        "--fail-on",
+        "high",
+    ]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(&format!("ssh://127.0.0.1:{port}")), "{stdout}");
+
+    let r: Value = serde_json::from_str(&std::fs::read_to_string(&j).unwrap()).unwrap();
+    assert_eq!(r["live_probe"], true);
+    let fs = r["findings"].as_array().unwrap();
+    let kex = fs.iter().find(|f| f["asset"]["type"] == "protocol").expect("a KEX summary");
+    assert_eq!(kex["asset"]["pq_offered"], false);
+    assert_eq!(kex["detector"], "probe.ssh");
+    assert!(kex["location"]["line"].is_null());
+    assert!(fs.iter().all(|f| f["location"]["path"] == format!("ssh://127.0.0.1:{port}")));
+    // SHA-1 MAC and RSA host keys are reported too.
+    assert!(fs.iter().any(|f| f["algorithm"]["name"].as_str().is_some_and(|n| n.contains("SHA-1"))));
+
+    let md = std::fs::read_to_string(&md).unwrap();
+    assert!(md.contains("Live probes of allow-listed endpoints only"));
+    assert!(!md.contains("No network connections were made"));
+    let c: Value = serde_json::from_str(&std::fs::read_to_string(&cbom).unwrap()).unwrap();
+    assert_eq!(c["bomFormat"], "CycloneDX");
+    let s: Value = serde_json::from_str(&std::fs::read_to_string(&sarif).unwrap()).unwrap();
+    assert!(!s["runs"][0]["results"].as_array().unwrap().is_empty());
+
+    // Classical-only key exchange is high priority under the default policy,
+    // so the --fail-on gate trips.
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+
+    // The JSON report feeds `aegisq diff` like a scan report.
+    let d = aegisq(&["diff", j.to_str().unwrap(), j.to_str().unwrap()]);
+    assert_eq!(d.status.code(), Some(0), "{}", String::from_utf8_lossy(&d.stderr));
+}

@@ -15,6 +15,7 @@ path = "src/main.rs"
 aegisq-core.workspace = true
 aegisq-discovery.workspace = true
 aegisq-policy.workspace = true
+aegisq-probe = { workspace = true, optional = true }
 aegisq-report.workspace = true
 anyhow.workspace = true
 clap.workspace = true
@@ -23,9 +24,11 @@ time.workspace = true
 uuid.workspace = true
 
 [features]
-default = ["ast"]
+default = ["ast", "probe"]
 # Syntax-aware analysis of Python, Java and Go (tree-sitter, needs a C compiler).
 ast = ["aegisq-discovery/ast"]
+# `aegisq probe`: allow-listed live TLS/SSH probing (rustls with aws-lc-rs, needs CMake and a C compiler).
+probe = ["dep:aegisq-probe"]
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -31,6 +31,9 @@ enum Format {
 enum Command {
     /// Scan a directory or file and report its cryptography.
     Scan(Box<ScanArgs>),
+    /// Probe allow-listed TLS and SSH endpoints for the key exchange they actually negotiate.
+    #[cfg(feature = "probe")]
+    Probe(Box<ProbeArgs>),
     /// Compare two AegisQ JSON reports (from `scan --json`) to track migration progress.
     Diff(DiffArgs),
     /// Classify algorithm, cipher-suite, group or OID names.
@@ -56,6 +59,46 @@ enum Command {
 struct ScanArgs {
     /// Directory or file to scan.
     path: PathBuf,
+    #[command(flatten)]
+    out: OutputArgs,
+    #[command(flatten)]
+    policy: PolicyArgs,
+    /// Exclude paths matching this glob (relative to the scan root). Repeatable.
+    #[arg(long)]
+    exclude: Vec<String>,
+    /// Also scan vendored, dependency and build directories.
+    #[arg(long)]
+    include_vendored: bool,
+    /// Ignore `aegisq:ignore` comments, to audit what has been suppressed.
+    #[arg(long)]
+    no_suppressions: bool,
+    /// Use line rules only: no tree-sitter parsing of Python, Java or Go.
+    #[arg(long)]
+    no_syntax: bool,
+}
+
+#[cfg(feature = "probe")]
+#[derive(clap::Args)]
+struct ProbeArgs {
+    /// Allow-list of endpoints you are authorised to probe (TOML, `[[target]]` entries
+    /// with host, port and protocol). Nothing outside it is ever contacted.
+    #[arg(long, value_name = "FILE")]
+    allow_list: PathBuf,
+    /// Probe only these allow-listed endpoints (`tls://host:port`, `ssh://host:port`
+    /// or `host:port`). Default: every entry.
+    targets: Vec<String>,
+    /// Connect, read and write timeout per connection, in seconds (1 to 60).
+    #[arg(long, default_value_t = 5)]
+    timeout: u64,
+    #[command(flatten)]
+    out: OutputArgs,
+    #[command(flatten)]
+    policy: PolicyArgs,
+}
+
+/// Report formats, destinations and the CI gate.
+#[derive(clap::Args)]
+struct OutputArgs {
     /// Output format for stdout (or --output).
     #[arg(long, short, value_enum, default_value = "text")]
     format: Format,
@@ -74,7 +117,18 @@ struct ScanArgs {
     /// Also write AegisQ JSON to this file.
     #[arg(long)]
     json: Option<PathBuf>,
-    /// Policy file. Defaults to <path>/aegisq.toml when present.
+    /// Hide findings below this priority in text output.
+    #[arg(long, default_value = "low")]
+    min_priority: String,
+    /// Exit with status 1 if any finding is at or above this priority.
+    #[arg(long)]
+    fail_on: Option<String>,
+}
+
+/// Where the risk assumptions come from.
+#[derive(clap::Args)]
+struct PolicyArgs {
+    /// Policy file. `scan` defaults to <path>/aegisq.toml when present.
     #[arg(long, short)]
     config: Option<PathBuf>,
     /// Override the default data confidentiality lifetime X (years).
@@ -83,24 +137,6 @@ struct ScanArgs {
     /// Override the default migration time Y (years).
     #[arg(long)]
     migration_years: Option<f64>,
-    /// Exclude paths matching this glob (relative to the scan root). Repeatable.
-    #[arg(long)]
-    exclude: Vec<String>,
-    /// Also scan vendored, dependency and build directories.
-    #[arg(long)]
-    include_vendored: bool,
-    /// Ignore `aegisq:ignore` comments, to audit what has been suppressed.
-    #[arg(long)]
-    no_suppressions: bool,
-    /// Use line rules only: no tree-sitter parsing of Python, Java or Go.
-    #[arg(long)]
-    no_syntax: bool,
-    /// Hide findings below this priority in text output.
-    #[arg(long, default_value = "low")]
-    min_priority: String,
-    /// Exit with status 1 if any finding is at or above this priority.
-    #[arg(long)]
-    fail_on: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -149,24 +185,79 @@ fn write_out(path: &Path, content: &str) -> Result<()> {
     std::fs::write(path, content).with_context(|| format!("writing {}", path.display()))
 }
 
-fn run_scan(a: ScanArgs) -> Result<ExitCode> {
-    let min = parse_priority(&a.min_priority)?;
-    let fail_on = a.fail_on.as_deref().map(parse_priority).transpose()?;
-    let (mut policy, policy_path) = load_policy(a.config.as_deref(), &a.path)?;
-    if let Some(x) = a.data_lifetime {
+fn resolve_policy(p: &PolicyArgs, root: Option<&Path>) -> Result<(Policy, Option<PathBuf>)> {
+    let (mut policy, policy_path) = match root {
+        Some(root) => load_policy(p.config.as_deref(), root)?,
+        None => match &p.config {
+            Some(c) => (Policy::from_file(c)?, Some(c.clone())),
+            None => (Policy::default(), None),
+        },
+    };
+    if let Some(x) = p.data_lifetime {
         if !(0.0..=200.0).contains(&x) {
             bail!("--data-lifetime must be between 0 and 200");
         }
         policy.defaults.data_lifetime_years = x;
     }
-    if let Some(y) = a.migration_years {
+    if let Some(y) = p.migration_years {
         if !(0.0..=200.0).contains(&y) {
             bail!("--migration-years must be between 0 and 200");
         }
         policy.defaults.migration_years = y;
     }
+    Ok((policy, policy_path))
+}
 
-    let now = OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond");
+fn now_utc() -> OffsetDateTime {
+    OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond")
+}
+
+/// Write the report in every requested format and apply the --fail-on gate.
+fn emit(report: &Report, out: &OutputArgs) -> Result<ExitCode> {
+    let min = parse_priority(&out.min_priority)?;
+    let fail_on = out.fail_on.as_deref().map(parse_priority).transpose()?;
+    let serial = uuid::Uuid::new_v4().to_string();
+    let render = |f: Format| -> String {
+        match f {
+            Format::Text => text::to_text(report, min),
+            Format::Json => report.to_json(),
+            Format::Cbom => serde_json::to_string_pretty(&cbom::to_cbom(report, &serial)).unwrap(),
+            Format::Sarif => serde_json::to_string_pretty(&sarif::to_sarif(report)).unwrap(),
+            Format::Markdown => markdown::to_markdown(report),
+        }
+    };
+
+    let main = render(out.format);
+    match &out.output {
+        Some(p) => write_out(p, &main)?,
+        None => print!("{main}"),
+    }
+    for (path, fmt) in
+        [(&out.cbom, Format::Cbom), (&out.sarif, Format::Sarif), (&out.markdown, Format::Markdown), (&out.json, Format::Json)]
+    {
+        if let Some(p) = path {
+            write_out(p, &render(fmt))?;
+            eprintln!("wrote {}", p.display());
+        }
+    }
+
+    if let Some(threshold) = fail_on {
+        let hits = report.active().filter(|f| f.assessment.priority <= threshold).count();
+        if hits > 0 {
+            eprintln!("aegisq: {hits} finding(s) at or above '{}'", threshold.label());
+            return Ok(ExitCode::from(1));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_scan(a: ScanArgs) -> Result<ExitCode> {
+    // Validate output flags before doing any work.
+    parse_priority(&a.out.min_priority)?;
+    a.out.fail_on.as_deref().map(parse_priority).transpose()?;
+    let (policy, policy_path) = resolve_policy(&a.policy, Some(&a.path))?;
+
+    let now = now_utc();
     let opts = ScanOptions {
         exclude: a.exclude.clone(),
         include_default_excluded: a.include_vendored,
@@ -191,38 +282,41 @@ fn run_scan(a: ScanArgs) -> Result<ExitCode> {
         serde_json::to_value(&result.stats)?,
         result.warnings,
     );
+    emit(&report, &a.out)
+}
 
-    let serial = uuid::Uuid::new_v4().to_string();
-    let render = |f: Format| -> String {
-        match f {
-            Format::Text => text::to_text(&report, min),
-            Format::Json => report.to_json(),
-            Format::Cbom => serde_json::to_string_pretty(&cbom::to_cbom(&report, &serial)).unwrap(),
-            Format::Sarif => serde_json::to_string_pretty(&sarif::to_sarif(&report)).unwrap(),
-            Format::Markdown => markdown::to_markdown(&report),
-        }
-    };
+#[cfg(feature = "probe")]
+fn run_probe(a: ProbeArgs) -> Result<ExitCode> {
+    use aegisq_probe::allow::AllowList;
+    parse_priority(&a.out.min_priority)?;
+    a.out.fail_on.as_deref().map(parse_priority).transpose()?;
+    if !(1..=60).contains(&a.timeout) {
+        bail!("--timeout must be between 1 and 60 seconds");
+    }
+    let (policy, policy_path) = resolve_policy(&a.policy, None)?;
+    let list = AllowList::from_file(&a.allow_list)?;
+    let targets = list.select(&a.targets)?;
+    eprintln!("aegisq: probing {} allow-listed endpoint(s) from {}", targets.len(), a.allow_list.display());
 
-    let main = render(a.format);
-    match &a.output {
-        Some(p) => write_out(p, &main)?,
-        None => print!("{main}"),
+    let now = now_utc();
+    let opts = aegisq_probe::ProbeOptions { timeout: std::time::Duration::from_secs(a.timeout), now };
+    let result = aegisq_probe::probe(&targets, &opts);
+    for w in &result.warnings {
+        eprintln!("aegisq: warning: {w}");
     }
-    for (path, fmt) in [(&a.cbom, Format::Cbom), (&a.sarif, Format::Sarif), (&a.markdown, Format::Markdown), (&a.json, Format::Json)] {
-        if let Some(p) = path {
-            write_out(p, &render(fmt))?;
-            eprintln!("wrote {}", p.display());
-        }
-    }
-
-    if let Some(threshold) = fail_on {
-        let hits = report.active().filter(|f| f.assessment.priority <= threshold).count();
-        if hits > 0 {
-            eprintln!("aegisq: {hits} finding(s) at or above '{}'", threshold.label());
-            return Ok(ExitCode::from(1));
-        }
-    }
-    Ok(ExitCode::SUCCESS)
+    let subject = a.allow_list.file_stem().map(|n| format!("live probe ({})", n.to_string_lossy())).unwrap_or_else(|| "live probe".into());
+    let assessed = assess_all(result.findings, &policy);
+    let mut report = Report::new(
+        subject,
+        now.format(&Rfc3339)?,
+        &policy,
+        policy_path.map(|p| p.display().to_string()),
+        assessed,
+        serde_json::to_value(&result.stats)?,
+        result.warnings,
+    );
+    report.live_probe = true;
+    emit(&report, &a.out)
 }
 
 fn read_snapshot(path: &Path) -> Result<diff::Snapshot> {
@@ -310,6 +404,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let r = match cli.command {
         Command::Scan(a) => run_scan(*a),
+        #[cfg(feature = "probe")]
+        Command::Probe(a) => run_probe(*a),
         Command::Diff(a) => run_diff(a),
         Command::Classify { names } => run_classify(names),
         Command::Mosca { data_lifetime, migration_years, config } => run_mosca(data_lifetime, migration_years, config),

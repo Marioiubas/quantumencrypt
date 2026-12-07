@@ -15,6 +15,9 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
                    sshd_config)    private-key     Maven/Gradle)
                                    headers
         └──────────────┬──────────────────────────────┘
+                       │          aegisq-probe (allow-listed endpoints only):
+                       │          TLS handshakes per group, SSH KEXINIT
+                       │◄─────────────────────────────────────────────
                        ▼
           Finding { asset, algorithm, usage, location, evidence, detector }
                        │                       ▲
@@ -40,8 +43,9 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 | `aegisq-core` | Algorithm taxonomy and finding model | `identify_all` parses plain names, JCA strings, OpenSSL/IANA cipher suites, TLS groups, SSH names, JOSE ids. `from_oid` maps PKIX OIDs, including ML-DSA, SLH-DSA and ML-KEM. No dependencies beyond `serde` |
 | `aegisq-discovery` | Scanners | Line-based regex rules, refined by tree-sitter syntax analysis for Python, Java and Go (`ast.rs`: multi-line calls, constant propagation, string/comment filtering), a small config parser per dialect, `x509-parser` for certificates. Never follows symlinks, skips binaries and files over 2 MiB, and excludes vendored and build directories by default |
 | `aegisq-policy` | Risk engine | `mosca`: piecewise-linear CRQC CDF and the three exposure horizons. `config`: `aegisq.toml` with glob scopes. `risk`: status → priority → recommendation |
+| `aegisq-probe` | Live probing | `allow`: the allow-list (exact host and port only). `tls`: rustls with AWS-LC, one `ClientConfig` per handshake so each offers a chosen set of groups; certificates are recorded through a verifier that skips trust validation but still checks handshake signatures. `ssh`: banner exchange and a bounded KEXINIT parser. `tls_findings` and `ssh_findings` are pure functions from an observation to findings, tested without a network |
 | `aegisq-report` | Output and comparison | The CBOM uses CycloneDX 1.6 `cryptographic-asset` components. AegisQ risk data lives in namespaced `properties`, so the document validates against the official schema. `diff` compares two JSON reports by finding fingerprint |
-| `aegisq-cli` | `aegisq` binary | `scan`, `diff`, `classify`, `mosca`. Exit codes: 0 ok, 1 gate hit (`scan --fail-on`, `diff --fail-on-new`), 2 error |
+| `aegisq-cli` | `aegisq` binary | `scan`, `probe`, `diff`, `classify`, `mosca`. Exit codes: 0 ok, 1 gate hit (`--fail-on`, `diff --fail-on-new`), 2 error, including a target outside the allow-list. Features `ast` and `probe` are on by default; without them the binary is pure Rust |
 
 ## Key modelling decisions
 
@@ -50,6 +54,8 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 **Usage is first-class.** The same RSA key is a harvest-now-decrypt-later problem when it wraps archive keys, and a much smaller one when it signs short-lived tokens. Rules record usage when the API reveals it (`Signature.getInstance` means authentication, `KeyAgreement` means key establishment). When usage is unknown, the risk engine assumes the worst case (confidentiality) and says so in the rationale.
 
 **Protocol findings describe what is offered.** A TLS groups list `X25519MLKEM768:X25519` produces one protocol finding (`pq_offered`, `classical_offered`) and one algorithm finding per group. Classical groups listed after a hybrid are marked `fallback` and downgraded one priority level: they are negotiated only with peers that lack post-quantum support.
+
+**Probes measure negotiation, and look for the gap.** A configuration says `X25519MLKEM768` is offered; a probe asks whether a PQ-capable client gets it. Each group is first tried alone, which shows what the server accepts. A second handshake offers what a current browser offers (X25519MLKEM768 first, then X25519 and P-256). If the server accepts the hybrid alone but negotiates a classical group in the second handshake, the live protocol finding has `pq_offered = false` and a *silent downgrade* note: the usual causes are server-side preference order or a TLS-terminating middlebox. Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised PQ key exchange.
 
 **Certificates use their validity window.** A leaf that expires in a year has an authentication horizon of one year. A 20-year root CA is bounded by the migration time instead.
 

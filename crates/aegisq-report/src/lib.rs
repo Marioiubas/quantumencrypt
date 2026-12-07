@@ -121,6 +121,9 @@ pub struct Report {
     pub findings: Vec<AssessedFinding>,
     pub stats: serde_json::Value,
     pub warnings: Vec<String>,
+    /// The findings come from live network probes (`aegisq probe`), not files.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub live_probe: bool,
 }
 
 impl Report {
@@ -144,6 +147,7 @@ impl Report {
             findings,
             stats,
             warnings,
+            live_probe: false,
         }
     }
 

@@ -18,7 +18,8 @@ The order follows the vision document's recommendation: get the inventory right 
 
 - [x] **Syntax-aware source analysis** (tree-sitter) for Python, Java and Go: multi-line calls, intra-file constant propagation (`KEY_SIZE = 1024; ... key_size=KEY_SIZE`), and no matches inside strings or comments. See `examples/syntax-cases`
 - [ ] Extend syntax analysis to TypeScript/JavaScript, Rust and C#; follow constants across files and simple wrappers (`def make_key(bits): return rsa.generate_private_key(key_size=bits)`)
-- [ ] **Authorised live probes.** TLS handshakes that record negotiated groups and certificates, and SSH KEX offers. Probes run only against an explicit allow-list of targets, and the CLI refuses to scan targets that are not on it
+- [x] **Authorised live probes** (`aegisq probe`). TLS 1.3 handshakes per group and as a PQ-capable client, recording the negotiated group, suite and certificate chain and flagging silent downgrade to classical groups; TLS 1.2 acceptance; SSH KEXINIT offers. Only allow-listed `host:port` entries are contacted
+- [ ] Probe extensions: QUIC/HTTP3, STARTTLS (SMTP, LDAP, PostgreSQL), TLS 1.0/1.1 detection, SSH host-key capture, and probing through a SOCKS proxy for segmented networks
 - [ ] **Binary and archive scanning**: JAR/WAR class constants, ELF/PE imports of libcrypto, container image layers
 - [ ] **Cloud KMS and HSM inventories** from exported configuration (key specs only, never key material)
 - [x] Suppression with an `aegisq:ignore` comment and a reason; suppressed findings stay visible (JSON, CBOM, Markdown, SARIF `inSource`)

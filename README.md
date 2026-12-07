@@ -4,11 +4,13 @@
 
 AegisQ's goal is to help banks, custodians, fintechs and public institutions move existing systems to quantum-resistant cryptography without breaking the systems that depend on them. The approach is to build the migration machinery around the NIST standards (FIPS 203/204/205) rather than invent new algorithms.
 
-This repository contains the first component, **AegisQ Discovery (v0.1)**. It is a read-only scanner that:
+This repository contains the first component, **AegisQ Discovery**. It is a read-only scanner that:
 
 1. finds the cryptography in a codebase and its configuration,
 2. writes it out as a **CycloneDX 1.6 Cryptography Bill of Materials (CBOM)**,
 3. ranks every finding with an explicit **Mosca risk model**, so teams can see what to migrate first and why.
+
+A companion command, `aegisq probe`, checks what allow-listed TLS and SSH endpoints actually **negotiate**, not just what their configuration offers.
 
 > **Status: prototype.** AegisQ v0.1 has not been externally reviewed. It analyses cryptography and never implements it. Treat its output as a starting inventory to verify, not as an audit.
 
@@ -18,7 +20,7 @@ This repository contains the first component, **AegisQ Discovery (v0.1)**. It is
 cargo build --release
 ```
 
-This needs Rust 1.90 or later and a C compiler, for the tree-sitter grammars used to parse Python, Java and Go. `cargo build --release --no-default-features` builds a pure-Rust scanner that uses line rules only.
+This needs Rust 1.90 or later, a C compiler and CMake: the tree-sitter grammars (used to parse Python, Java and Go) and AWS-LC (used by `aegisq probe`) are C. `cargo build --release --no-default-features` builds a pure-Rust scanner that uses line rules only and has no `probe` command.
 
 ```bash
 ./target/release/aegisq scan examples/simulated-bank
@@ -60,6 +62,25 @@ aegisq mosca --data-lifetime 25 --migration-years 6
 ```bash
 aegisq diff before.json after.json
 ```
+
+## Probing live endpoints
+
+Configuration shows what a server *offers*; `aegisq probe` shows what it *negotiates*. It only contacts endpoints written in an allow-list file, one exact host and port per entry (see [examples/probe/allow-list.toml](examples/probe/allow-list.toml)). Anything else is refused before a connection is opened.
+
+```bash
+aegisq probe --allow-list allow-list.toml
+```
+
+```bash
+aegisq probe --allow-list allow-list.toml tls://online.bank.example:443 --json probe.json
+```
+
+| Protocol | What the probe does | What it reports |
+|---|---|---|
+| TLS | Ordinary handshakes with rustls (AWS-LC): one per key-exchange group (X25519MLKEM768, SecP256r1MLKEM768, X25519, P-256, P-384) on TLS 1.3, one as a PQ-capable client offering X25519MLKEM768 first, and one TLS 1.2-only. Each is closed with `close_notify`; no application data is sent | which groups the server accepts; what a PQ-capable client actually gets; **silent downgrade** (hybrid supported but classical chosen); whether TLS 1.2 is still accepted; the negotiated cipher suite; the served certificate chain (recorded, not validated) |
+| SSH | Exchanges version banners and reads the server's clear-text `SSH_MSG_KEXINIT`, then disconnects. No key exchange, no authentication | KEX (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`, classical), host-key, cipher and MAC lists |
+
+Probe findings use the same model as scan findings, with locations such as `tls://online.bank.example:443`, so every output format, `--fail-on`, policy scopes (`paths = ["tls://online.bank.example:*"]`) and `aegisq diff` work on them. Only probe systems you own or are authorised to assess.
 
 ## What it finds
 
@@ -163,7 +184,7 @@ Suppressed findings are not deleted. They are excluded from the counts, prioriti
 
 ## Design principles
 
-- **Read-only and offline.** The scanner makes no network connections, executes no project code and writes nothing except the outputs you ask for.
+- **Read-only, and offline unless asked.** `aegisq scan` makes no network connections, executes no project code and writes nothing except the outputs you ask for. Only `aegisq probe` touches the network, and only endpoints in its allow-list.
 - **Private keys are never read.** Detection works from the armour header. Evidence excerpts are redacted and stripped of control characters.
 - **Standards, not inventions.** Recommendations point to FIPS 203/204/205, hybrid TLS (RFC 10024), ML-KEM in CMS (RFC 9936), and validated providers.
 - **Explainable.** Every finding names the rule that produced it, and every priority comes with its rationale and its Mosca horizon.
@@ -175,9 +196,11 @@ crates/
   aegisq-core/        algorithm taxonomy (names, OIDs, suites → classical/quantum status), finding model
   aegisq-discovery/   scanners: source rules, TLS/SSH config, certificates & keys, manifests
   aegisq-policy/      Mosca model, aegisq.toml policy scopes, prioritisation and recommendations
+  aegisq-probe/       allow-listed live TLS (rustls) and SSH (KEXINIT) probing
   aegisq-report/      CycloneDX 1.6 CBOM, SARIF, Markdown, text; scan-to-scan diff
-  aegisq-cli/         the `aegisq` binary (scan, diff, classify, mosca) and end-to-end tests
+  aegisq-cli/         the `aegisq` binary (scan, probe, diff, classify, mosca) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
+examples/probe/            allow-list template for `aegisq probe`
 docs/                      architecture, threat model, security assumptions, roadmap, research notes
 ```
 
