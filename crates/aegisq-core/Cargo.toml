@@ -1,0 +1,10 @@
+[package]
+name = "aegisq-core"
+description = "AegisQ shared model: algorithm taxonomy and discovery findings"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true

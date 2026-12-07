@@ -1,0 +1,67 @@
+# Architecture
+
+AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds the foundation every later component depends on: knowing **what cryptography exists, where it is, what it is used for, and how urgent each piece is**.
+
+## Data flow
+
+```
+             files on disk (read-only)
+                       │
+        ┌──────────────┼──────────────────────────────┐
+        ▼              ▼              ▼               ▼
+   source rules   TLS/SSH config   PEM/DER/SSH     manifests
+   (10 languages) (nginx, httpd,   certificates,   (Cargo, npm,
+                   openssl.cnf,    public keys,    PyPI, Go,
+                   sshd_config)    private-key     Maven/Gradle)
+                                   headers
+        └──────────────┬──────────────────────────────┘
+                       ▼
+          Finding { asset, algorithm, usage, location, evidence, detector }
+                       │                       ▲
+                       │       aegisq-core: identify("SHA256withECDSA"),
+                       │       from_oid("2.16.840.1.101.3.4.3.18"), ...
+                       ▼
+          aegisq-policy: assess(finding, policy)
+            status → Mosca horizon → exposure F_Z(h) → priority, score,
+            rationale, recommendation
+                       │
+                       ▼
+          aegisq-report: CBOM · SARIF · Markdown · JSON · text
+```
+
+## Crates
+
+| Crate | Responsibility | Notes |
+|---|---|---|
+| `aegisq-core` | Algorithm taxonomy and finding model | `identify_all` parses plain names, JCA strings, OpenSSL/IANA cipher suites, TLS groups, SSH names, JOSE ids. `from_oid` maps PKIX OIDs, including ML-DSA, SLH-DSA and ML-KEM. No dependencies beyond `serde` |
+| `aegisq-discovery` | Scanners | Line-based regex rules, a small config parser per dialect, `x509-parser` for certificates. Never follows symlinks, skips binaries and files over 2 MiB, and excludes vendored and build directories by default |
+| `aegisq-policy` | Risk engine | `mosca`: piecewise-linear CRQC CDF and the three exposure horizons. `config`: `aegisq.toml` with glob scopes. `risk`: status → priority → recommendation |
+| `aegisq-report` | Output | The CBOM uses CycloneDX 1.6 `cryptographic-asset` components. AegisQ risk data lives in namespaced `properties`, so the document validates against the official schema |
+| `aegisq-cli` | `aegisq` binary | `scan`, `classify`, `mosca`. Exit codes: 0 ok, 1 `--fail-on` threshold hit, 2 error |
+
+## Key modelling decisions
+
+**Usage is first-class.** The same RSA key is a harvest-now-decrypt-later problem when it wraps archive keys, and a much smaller one when it signs short-lived tokens. Rules record usage when the API reveals it (`Signature.getInstance` means authentication, `KeyAgreement` means key establishment). When usage is unknown, the risk engine assumes the worst case (confidentiality) and says so in the rationale.
+
+**Protocol findings describe what is offered.** A TLS groups list `X25519MLKEM768:X25519` produces one protocol finding (`pq_offered`, `classical_offered`) and one algorithm finding per group. Classical groups listed after a hybrid are marked `fallback` and downgraded one priority level: they are negotiated only with peers that lack post-quantum support.
+
+**Certificates use their validity window.** A leaf that expires in a year has an authentication horizon of one year. A 20-year root CA is bounded by the migration time instead.
+
+**Merged components in the CBOM.** All occurrences of one algorithm become one `algorithm` component with `evidence.occurrences`. The component's `aegisq:priority` is that of its worst occurrence.
+
+## Extending
+
+- **A new source rule** is one line in `RULES` (`crates/aegisq-discovery/src/source.rs`). Rules are ordered most-specific first. On each line, the first rule to report an algorithm family wins.
+- **A new algorithm name or OID** goes into `identify_all` or `from_oid` (`crates/aegisq-core/src/algorithm.rs`), with a unit test.
+- **A new library** is one entry in `KNOWN` (`crates/aegisq-discovery/src/deps.rs`).
+- **A new output format** reads `aegisq_report::Report`.
+
+## Where this goes next
+
+The target platform described in the vision (Gateway, Vault, Agility & Policy, Chain, Bench, Studio) builds on this inventory:
+
+- **Migration** diffs CBOMs between two points in time to produce verified-migration evidence.
+- **Agility & Policy** turns `--fail-on` into declarative organisation-wide policy.
+- **Gateway** and **Vault** consume the inventory to decide what to wrap first.
+
+See [ROADMAP.md](ROADMAP.md).

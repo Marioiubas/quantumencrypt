@@ -1,0 +1,249 @@
+//! `aegisq`: command-line interface.
+
+use aegisq_discovery::{scan, ScanOptions};
+use aegisq_policy::mosca::{self, MoscaInputs};
+use aegisq_policy::{assess_all, Policy, Priority};
+use aegisq_report::{cbom, markdown, sarif, text, Report};
+use anyhow::{bail, Context, Result};
+use clap::{Parser, Subcommand, ValueEnum};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
+
+#[derive(Parser)]
+#[command(name = "aegisq", version, about = "AegisQ: cryptographic inventory and post-quantum migration analysis")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    Text,
+    Json,
+    Cbom,
+    Sarif,
+    Markdown,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Scan a directory or file and report its cryptography.
+    Scan(Box<ScanArgs>),
+    /// Classify algorithm, cipher-suite, group or OID names.
+    Classify {
+        /// Names such as RSA-2048, SHA256withECDSA, X25519MLKEM768, ecdh-sha2-nistp256, 1.3.101.112.
+        names: Vec<String>,
+    },
+    /// Evaluate Mosca's inequality for given lifetimes.
+    Mosca {
+        /// X: years the data must stay confidential.
+        #[arg(long, short = 'x')]
+        data_lifetime: f64,
+        /// Y: years the migration will take.
+        #[arg(long, short = 'y')]
+        migration_years: f64,
+        /// Policy file providing the CRQC arrival curve.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+}
+
+#[derive(clap::Args)]
+struct ScanArgs {
+    /// Directory or file to scan.
+    path: PathBuf,
+    /// Output format for stdout (or --output).
+    #[arg(long, short, value_enum, default_value = "text")]
+    format: Format,
+    /// Write the --format output to this file instead of stdout.
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+    /// Also write a CycloneDX 1.6 CBOM to this file.
+    #[arg(long)]
+    cbom: Option<PathBuf>,
+    /// Also write SARIF 2.1.0 to this file.
+    #[arg(long)]
+    sarif: Option<PathBuf>,
+    /// Also write a Markdown migration report to this file.
+    #[arg(long)]
+    markdown: Option<PathBuf>,
+    /// Also write AegisQ JSON to this file.
+    #[arg(long)]
+    json: Option<PathBuf>,
+    /// Policy file. Defaults to <path>/aegisq.toml when present.
+    #[arg(long, short)]
+    config: Option<PathBuf>,
+    /// Override the default data confidentiality lifetime X (years).
+    #[arg(long)]
+    data_lifetime: Option<f64>,
+    /// Override the default migration time Y (years).
+    #[arg(long)]
+    migration_years: Option<f64>,
+    /// Exclude paths matching this glob (relative to the scan root). Repeatable.
+    #[arg(long)]
+    exclude: Vec<String>,
+    /// Also scan vendored, dependency and build directories.
+    #[arg(long)]
+    include_vendored: bool,
+    /// Hide findings below this priority in text output.
+    #[arg(long, default_value = "low")]
+    min_priority: String,
+    /// Exit with status 1 if any finding is at or above this priority.
+    #[arg(long)]
+    fail_on: Option<String>,
+}
+
+fn parse_priority(s: &str) -> Result<Priority> {
+    Priority::parse(s).with_context(|| format!("unknown priority '{s}' (critical, high, medium, low, info)"))
+}
+
+fn load_policy(explicit: Option<&Path>, root: &Path) -> Result<(Policy, Option<PathBuf>)> {
+    if let Some(p) = explicit {
+        return Ok((Policy::from_file(p)?, Some(p.to_path_buf())));
+    }
+    let candidate = if root.is_dir() { root.join("aegisq.toml") } else { root.with_file_name("aegisq.toml") };
+    if candidate.is_file() {
+        return Ok((Policy::from_file(&candidate)?, Some(candidate)));
+    }
+    Ok((Policy::default(), None))
+}
+
+fn write_out(path: &Path, content: &str) -> Result<()> {
+    std::fs::write(path, content).with_context(|| format!("writing {}", path.display()))
+}
+
+fn run_scan(a: ScanArgs) -> Result<ExitCode> {
+    let min = parse_priority(&a.min_priority)?;
+    let fail_on = a.fail_on.as_deref().map(parse_priority).transpose()?;
+    let (mut policy, policy_path) = load_policy(a.config.as_deref(), &a.path)?;
+    if let Some(x) = a.data_lifetime {
+        if !(0.0..=200.0).contains(&x) {
+            bail!("--data-lifetime must be between 0 and 200");
+        }
+        policy.defaults.data_lifetime_years = x;
+    }
+    if let Some(y) = a.migration_years {
+        if !(0.0..=200.0).contains(&y) {
+            bail!("--migration-years must be between 0 and 200");
+        }
+        policy.defaults.migration_years = y;
+    }
+
+    let now = OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond");
+    let opts = ScanOptions { exclude: a.exclude.clone(), include_default_excluded: a.include_vendored, now, ..Default::default() };
+    let result = scan(&a.path, &opts)?;
+    let subject = std::fs::canonicalize(&a.path)
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| a.path.display().to_string());
+    let assessed = assess_all(result.findings, &policy);
+    let policy_source = policy_path.map(|p| p.display().to_string());
+    let report = Report::new(
+        subject,
+        now.format(&Rfc3339)?,
+        &policy,
+        policy_source,
+        assessed,
+        serde_json::to_value(&result.stats)?,
+        result.warnings,
+    );
+
+    let serial = uuid::Uuid::new_v4().to_string();
+    let render = |f: Format| -> String {
+        match f {
+            Format::Text => text::to_text(&report, min),
+            Format::Json => report.to_json(),
+            Format::Cbom => serde_json::to_string_pretty(&cbom::to_cbom(&report, &serial)).unwrap(),
+            Format::Sarif => serde_json::to_string_pretty(&sarif::to_sarif(&report)).unwrap(),
+            Format::Markdown => markdown::to_markdown(&report),
+        }
+    };
+
+    let main = render(a.format);
+    match &a.output {
+        Some(p) => write_out(p, &main)?,
+        None => print!("{main}"),
+    }
+    for (path, fmt) in [(&a.cbom, Format::Cbom), (&a.sarif, Format::Sarif), (&a.markdown, Format::Markdown), (&a.json, Format::Json)] {
+        if let Some(p) = path {
+            write_out(p, &render(fmt))?;
+            eprintln!("wrote {}", p.display());
+        }
+    }
+
+    if let Some(threshold) = fail_on {
+        let hits = report.findings.iter().filter(|f| f.assessment.priority <= threshold).count();
+        if hits > 0 {
+            eprintln!("aegisq: {hits} finding(s) at or above '{}'", threshold.label());
+            return Ok(ExitCode::from(1));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_classify(names: Vec<String>) -> Result<ExitCode> {
+    if names.is_empty() {
+        bail!("give at least one name");
+    }
+    for n in names {
+        let algos = if n.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && n.contains('.') {
+            aegisq_core::algorithm::from_oid(&n).unwrap_or_default()
+        } else {
+            aegisq_core::identify_all(&n)
+        };
+        if algos.is_empty() {
+            println!("{n}: unrecognised");
+            continue;
+        }
+        for a in algos {
+            println!(
+                "{n}: {} — {} [{}], classical {} bits, NIST PQ level {}",
+                a.name,
+                a.status.label(),
+                a.primitive.as_cdx(),
+                a.classical_bits.map(|b| b.to_string()).unwrap_or_else(|| "?".into()),
+                a.nist_quantum_level
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_mosca(x: f64, y: f64, config: Option<PathBuf>) -> Result<ExitCode> {
+    let policy = match config {
+        Some(p) => Policy::from_file(&p)?,
+        None => Policy::default(),
+    };
+    if !(0.0..=200.0).contains(&x) || !(0.0..=200.0).contains(&y) {
+        bail!("lifetimes must be between 0 and 200 years");
+    }
+    let m = MoscaInputs { data_lifetime_years: x, migration_years: y, signature_validity_years: 0.0 };
+    let c = mosca::confidentiality(&policy.cdf, &m);
+    let auth = mosca::authentication(&policy.cdf, &m, None);
+    println!("Mosca: X = {x} y (confidentiality), Y = {y} y (migration)");
+    println!("  P(CRQC before X+Y = {:.1} y)  harvest-now-decrypt-later exposure: {:.1}%", c.horizon_years, c.probability * 100.0);
+    println!("  P(CRQC before Y   = {:.1} y)  signature forgery before migration:   {:.1}%", auth.horizon_years, auth.probability * 100.0);
+    println!("  Residual if migration were instant, F_Z(X):                     {:.1}%", policy.cdf.at(x) * 100.0);
+    if policy.cdf_is_default {
+        println!("  (CRQC arrival curve: illustrative default, not a forecast; pass --config to use your own)");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let r = match cli.command {
+        Command::Scan(a) => run_scan(*a),
+        Command::Classify { names } => run_classify(names),
+        Command::Mosca { data_lifetime, migration_years, config } => run_mosca(data_lifetime, migration_years, config),
+    };
+    match r {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("aegisq: {e:#}");
+            ExitCode::from(2)
+        }
+    }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "custody-signer",
+  "private": true,
+  "dependencies": {
+    "ethers": "^6.13.0",
+    "@noble/post-quantum": "^0.2.1"
+  }
+}

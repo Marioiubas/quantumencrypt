@@ -1,0 +1,275 @@
+//! Certificates and key material.
+//!
+//! Safety rule: **private key contents are never decoded.** Private keys are
+//! recognised from their PEM / OpenSSH armour header alone, and only the
+//! header line is recorded. Certificates and public keys are parsed fully,
+//! since they are public by design.
+
+use ::time::format_description::well_known::Rfc3339;
+use ::time::OffsetDateTime;
+use aegisq_core::algorithm::{self as alg, Algorithm};
+use aegisq_core::{AssetKind, CertificateInfo, Finding, KeyMaterialKind, Location, Usage};
+use base64::Engine;
+use std::sync::LazyLock;
+use x509_parser::prelude::*;
+
+fn loc(path: &str, line: usize) -> Location {
+    Location { path: path.to_string(), line: Some(line) }
+}
+
+/// Algorithm for a SubjectPublicKeyInfo, plus key size in bits when known.
+fn spki_algorithm(spki: &SubjectPublicKeyInfo) -> (Option<Algorithm>, Option<u32>) {
+    let oid = spki.algorithm.algorithm.to_id_string();
+    match oid.as_str() {
+        "1.2.840.113549.1.1.1" | "1.2.840.113549.1.1.10" => {
+            let bits = match spki.parsed() {
+                Ok(x509_parser::public_key::PublicKey::RSA(rsa)) => Some(rsa.key_size() as u32),
+                _ => None,
+            };
+            (Some(alg::rsa(bits)), bits)
+        }
+        "1.2.840.10045.2.1" => {
+            let curve = spki.algorithm.parameters.as_ref().and_then(|p| p.as_oid().ok()).map(|o| o.to_id_string()).unwrap_or_default();
+            let a = alg::ec_public_key(&curve);
+            let bits = a.classical_bits.map(|b| b as u32 * 2);
+            (Some(a), bits)
+        }
+        other => (alg::from_oid(other).and_then(|v| v.into_iter().next()), None),
+    }
+}
+
+fn rfc3339(t: OffsetDateTime) -> String {
+    t.format(&Rfc3339).unwrap_or_default()
+}
+
+fn certificate_finding(path: &str, line: usize, cert: &X509Certificate, format: &str, now: OffsetDateTime) -> Finding {
+    let (pk_alg, pk_bits) = spki_algorithm(cert.public_key());
+    let sig_oid = cert.signature_algorithm.algorithm.to_id_string();
+    let sig = alg::from_oid(&sig_oid);
+    let mut sig_alg = sig.as_ref().and_then(|v| v.first().cloned());
+    // A weak digest inside the signature algorithm (sha1WithRSA) dominates.
+    if let Some(weak) = sig.as_ref().and_then(|v| v.iter().find(|a| a.status == aegisq_core::QuantumStatus::ClassicallyBroken)) {
+        if let Some(s) = sig_alg.as_mut() {
+            s.status = weak.status;
+            s.name = format!("{}-with-{}", s.name, weak.name);
+        }
+    }
+    let not_before = cert.validity().not_before.to_datetime();
+    let not_after = cert.validity().not_after.to_datetime();
+    let remaining_years = (not_after - now).as_seconds_f64() / (365.25 * 86400.0);
+    let subject = cert.subject().to_string();
+    let issuer = cert.issuer().to_string();
+    let info = CertificateInfo {
+        self_signed: subject == issuer,
+        subject: subject.clone(),
+        issuer,
+        not_before: rfc3339(not_before),
+        not_after: rfc3339(not_after),
+        remaining_years,
+        is_ca: cert.is_ca(),
+        signature_algorithm: sig_alg.clone(),
+        public_key_algorithm: pk_alg.clone(),
+        public_key_bits: pk_bits,
+        format: format.to_string(),
+    };
+    let primary = pk_alg.or(sig_alg);
+    let mut f = Finding::new(AssetKind::Certificate(Box::new(info)), primary, Usage::Authentication, loc(path, line), "x509.certificate")
+        .with_evidence(&format!("subject: {subject}"));
+    if sig.is_none() {
+        f = f.with_note(format!("unrecognised signature algorithm OID {sig_oid}"));
+    }
+    f
+}
+
+static PEM_PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY-----").unwrap());
+
+fn private_key_format(prefix: &str) -> (String, Option<Algorithm>) {
+    match prefix.trim() {
+        "RSA" => ("PKCS#1 RSA".into(), Some(alg::rsa(None))),
+        "EC" => ("SEC1 EC".into(), Some(alg::ecdsa(None))),
+        "DSA" => ("DSA".into(), Some(alg::dsa())),
+        "OPENSSH" => ("OpenSSH".into(), None),
+        "ENCRYPTED" => ("PKCS#8 (encrypted)".into(), None),
+        "" => ("PKCS#8".into(), None),
+        other => (other.to_string(), None),
+    }
+}
+
+/// Scan text for certificates, PEM public keys and private key headers.
+pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding> {
+    let mut out = Vec::new();
+
+    // Private keys: header only.
+    for (i, line) in text.lines().enumerate() {
+        if let Some(c) = PEM_PRIVATE.captures(line) {
+            let (format, algo) = private_key_format(c.get(1).map(|m| m.as_str()).unwrap_or(""));
+            out.push(
+                Finding::new(
+                    AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format },
+                    algo,
+                    Usage::Unknown,
+                    loc(path, i + 1),
+                    "pem.private-key",
+                )
+                .with_evidence(line.trim())
+                .with_note("contents not read: AegisQ never decodes private key material"),
+            );
+        }
+    }
+
+    // Certificates and public keys: decode only these labels.
+    for label in ["CERTIFICATE", "PUBLIC KEY", "RSA PUBLIC KEY"] {
+        let begin = format!("-----BEGIN {label}-----");
+        let end = format!("-----END {label}-----");
+        let mut search_from = 0usize;
+        while let Some(start) = text[search_from..].find(&begin).map(|s| s + search_from) {
+            let body_start = start + begin.len();
+            let Some(stop) = text[body_start..].find(&end).map(|s| s + body_start) else { break };
+            search_from = stop + end.len();
+            let line = text[..start].lines().count() + 1;
+            let b64: String = text[body_start..stop].chars().filter(|c| !c.is_whitespace()).collect();
+            let Ok(der) = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) else { continue };
+            match label {
+                "CERTIFICATE" => {
+                    if let Ok((_, cert)) = X509Certificate::from_der(&der) {
+                        out.push(certificate_finding(path, line, &cert, "X.509 (PEM)", now));
+                    }
+                }
+                "PUBLIC KEY" => {
+                    if let Ok((_, spki)) = SubjectPublicKeyInfo::from_der(&der) {
+                        let (a, _) = spki_algorithm(&spki);
+                        out.push(
+                            Finding::new(
+                                AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: "SPKI (PEM)".into() },
+                                a,
+                                Usage::Unknown,
+                                loc(path, line),
+                                "pem.public-key",
+                            )
+                            .with_evidence(&begin),
+                        );
+                    }
+                }
+                _ => {
+                    let bits = rsa_pkcs1_public_bits(&der);
+                    out.push(
+                        Finding::new(
+                            AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: "PKCS#1 RSA (PEM)".into() },
+                            Some(alg::rsa(bits)),
+                            Usage::Unknown,
+                            loc(path, line),
+                            "pem.public-key",
+                        )
+                        .with_evidence(&begin),
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Size of the modulus in a DER `RSAPublicKey` (PKCS#1).
+fn rsa_pkcs1_public_bits(der: &[u8]) -> Option<u32> {
+    let (_, rsa) = x509_parser::public_key::RSAPublicKey::from_der(der).ok()?;
+    Some(rsa.key_size() as u32)
+}
+
+/// Parse a DER-encoded certificate file.
+pub fn scan_der(path: &str, bytes: &[u8], now: OffsetDateTime) -> Vec<Finding> {
+    match X509Certificate::from_der(bytes) {
+        Ok((_, cert)) => vec![certificate_finding(path, 1, &cert, "X.509 (DER)", now)],
+        Err(_) => vec![],
+    }
+}
+
+static SSH_PUB: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?:^|\s)(?P<type>ssh-rsa|ssh-dss|ssh-ed25519|ssh-ed448|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-mldsa\S*)\s+(?P<blob>AAAA[0-9A-Za-z+/=]+)").unwrap()
+});
+
+/// Modulus size of an OpenSSH `ssh-rsa` public key blob.
+fn ssh_rsa_bits(blob_b64: &str) -> Option<u32> {
+    let blob = base64::engine::general_purpose::STANDARD.decode(blob_b64).ok()?;
+    let mut i = 0usize;
+    let mut next = || -> Option<&[u8]> {
+        let len = u32::from_be_bytes(blob.get(i..i + 4)?.try_into().ok()?) as usize;
+        let s = blob.get(i + 4..i + 4 + len)?;
+        i += 4 + len;
+        Some(s)
+    };
+    let ty = next()?;
+    if ty != b"ssh-rsa" {
+        return None;
+    }
+    let _e = next()?;
+    let n = next()?;
+    let n = &n[n.iter().position(|b| *b != 0)?..];
+    Some((n.len() as u32 - 1) * 8 + (8 - n[0].leading_zeros()))
+}
+
+/// Scan `authorized_keys`, `known_hosts` and `*.pub` files.
+pub fn scan_ssh_public_keys(path: &str, text: &str) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        if let Some(c) = SSH_PUB.captures(line) {
+            let ty = &c["type"];
+            let algo = if ty == "ssh-rsa" { Some(alg::rsa(ssh_rsa_bits(&c["blob"]))) } else { alg::identify(ty) };
+            out.push(
+                Finding::new(
+                    AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: format!("OpenSSH {ty}") },
+                    algo,
+                    Usage::Authentication,
+                    loc(path, i + 1),
+                    "ssh.public-key",
+                )
+                .with_evidence(ty),
+            );
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_key_header_only() {
+        let text = "-----BEGIN RSA PRIVATE KEY-----\nnot-a-real-key\n-----END RSA PRIVATE KEY-----\n";
+        let f = scan_pem_text("k.pem", text, OffsetDateTime::now_utc());
+        assert_eq!(f.len(), 1);
+        assert!(matches!(f[0].asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. }));
+        assert!(!f[0].evidence.contains("not-a-real-key"));
+        let f = scan_pem_text("k", "-----BEGIN OPENSSH PRIVATE KEY-----", OffsetDateTime::now_utc());
+        assert_eq!(f[0].name(), "private key (OpenSSH)");
+    }
+
+    #[test]
+    fn ssh_rsa_bits_from_blob() {
+        // ssh-rsa blob: string "ssh-rsa", mpint e=65537, mpint n with top bit set at 2048 bits.
+        let mut blob = Vec::new();
+        let mut put = |b: &[u8]| {
+            blob.extend_from_slice(&(b.len() as u32).to_be_bytes());
+            blob.extend_from_slice(b);
+        };
+        put(b"ssh-rsa");
+        put(&[0x01, 0x00, 0x01]);
+        let mut n = vec![0u8];
+        n.push(0xC3);
+        n.extend(std::iter::repeat(0xAB).take(255));
+        put(&n);
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&blob);
+        assert_eq!(ssh_rsa_bits(&b64), Some(2048));
+        let f = scan_ssh_public_keys("authorized_keys", &format!("ssh-rsa {b64} ops@bank\n"));
+        assert_eq!(f[0].algorithm.as_ref().unwrap().name, "RSA-2048");
+    }
+
+    #[test]
+    fn ssh_ed25519() {
+        let f = scan_ssh_public_keys("id.pub", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample a@b\n");
+        assert_eq!(f[0].algorithm.as_ref().unwrap().name, "Ed25519");
+    }
+}

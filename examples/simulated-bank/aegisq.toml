@@ -1,0 +1,53 @@
+# AegisQ policy for the simulated bank.
+#
+# X = data_lifetime_years     how long data must stay confidential
+# Y = migration_years         how long migrating this part of the estate takes
+# S = signature_validity_years how long signatures must remain non-repudiable
+#
+# No crqc_cdf is set, so AegisQ uses its built-in ILLUSTRATIVE curve and says
+# so in every report. A real institution should set its own estimate, e.g.
+#   crqc_cdf = [[5, 0.05], [10, 0.20], [15, 0.45], [20, 0.65], [30, 0.90]]
+# (pairs of [years from now, probability a CRQC exists by then]).
+
+[mosca]
+data_lifetime_years = 10
+migration_years = 5
+
+[thresholds]
+high = 0.30
+medium = 0.10
+
+[[scope]]
+name = "Payment authorisation"
+paths = ["services/payments/**"]
+data_lifetime_years = 7
+migration_years = 6
+signature_validity_years = 10   # disputes, audit and regulatory retention
+
+[[scope]]
+name = "Interbank communications"
+paths = ["services/interbank/**", "infra/**"]
+data_lifetime_years = 10
+migration_years = 6
+
+[[scope]]
+name = "Customer identity"
+paths = ["services/identity/**"]
+data_lifetime_years = 2         # sessions and tokens are short-lived
+migration_years = 4
+
+[[scope]]
+name = "Archive protection"
+paths = ["services/archive/**"]
+data_lifetime_years = 30        # statutory retention of financial records
+migration_years = 5
+
+[[scope]]
+name = "Digital-asset custody"
+paths = ["services/custody/**"]
+migration_years = 8             # needs chain-level protocol support
+
+[[scope]]
+name = "Root of trust"
+paths = ["pki/**"]
+migration_years = 8

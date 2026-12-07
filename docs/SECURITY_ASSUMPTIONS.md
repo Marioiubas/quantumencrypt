@@ -1,0 +1,75 @@
+# Security assumptions and the risk model
+
+AegisQ's priorities are only as good as their inputs. This document lists every assumption so a reviewer can challenge it.
+
+## 1. Classification of algorithms
+
+| Status | Meaning | Examples |
+|---|---|---|
+| `classically-broken` | Broken, or disallowed by NIST SP 800-131A / FIPS 186-5, **today** | MD5, SHA-1 (signatures and hashes), DES, 3DES, RC4, Blowfish, RSA/DH < 2048 bits, DSA, AES-ECB, SSLv3, TLS 1.0/1.1 |
+| `quantum-vulnerable` | Broken in polynomial time by Shor's algorithm on a CRQC | RSA ≥ 2048, finite-field DH, ECDSA, ECDH, Ed25519/Ed448, X25519/X448, secp256k1 |
+| `reduced-margin` | No efficient quantum attack, but a margin that some policies reject | AES-128 (NIST Category 1, but CNSA 2.0 requires AES-256), SHA-224, HMAC-SHA-1, UMAC-64 |
+| `hybrid-pq` | Classical and post-quantum combined; secure if either component holds | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, mlkem768x25519-sha256, sntrup761x25519-sha512 |
+| `quantum-resistant` | Standardised PQ, or symmetric/hash primitives with ≥ 192-bit keys or ≥ 256-bit digests | ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205), FN-DSA, AES-192/256, ChaCha20-Poly1305, SHA-256+, SHA-3 |
+| `unknown` | Not enough evidence, e.g. `AES` with no key size, or `createSign('SHA256')` where the key type decides | — |
+
+Notes:
+
+- **AES-128 is not broken by Grover's algorithm.** NIST *defines* PQC security Category 1 by the cost of attacking AES-128, partly because Grover search parallelises poorly under realistic circuit-depth limits. AegisQ reports it as `reduced-margin` with low priority. Its recommendation tells you to move only where policy or very long data lifetimes require it.
+- **HMAC-SHA-1 is not classically broken.** HMAC security rests on PRF properties, not collision resistance. AegisQ reports it as `reduced-margin` because most policies deprecate it.
+- **Using a FIPS algorithm is not the same as FIPS 140-3 validation.** The scanner does not assess implementations.
+
+## 2. The Mosca model
+
+For an asset protected by a quantum-vulnerable algorithm:
+
+| Usage | Horizon `h` | Exposure |
+|---|---|---|
+| Key establishment, data encryption | `X + Y` | `F_Z(X + Y)` |
+| Authentication | `min(Y, L)` | `F_Z(min(Y, L))` |
+| Any signature in a scope with `S > 0` | `Y + S` | `F_Z(Y + S)` |
+| Transaction signing (blockchain) | `Y` | `F_Z(Y)` |
+| Unknown | `X + Y` (worst case, flagged in the rationale) | `F_Z(X + Y)` |
+
+Definitions:
+
+- `X`: the data's confidentiality lifetime.
+- `Y`: migration time.
+- `L`: remaining validity of the certificate or key.
+- `S`: how long a signature must remain non-repudiable.
+- `Z`: years until a CRQC exists.
+- `F_Z`: the cumulative distribution function of `Z`.
+
+Exposure maps to priority through thresholds (defaults: **high ≥ 30%**, **medium ≥ 10%**, otherwise low). The thresholds are configurable.
+
+### Assumptions behind it
+
+1. **`F_Z` is a subjective input.** The built-in curve (5% at 5 years, 20% at 10, 45% at 15, 65% at 20, 90% at 30) is **illustrative**. It is not derived from any survey and is not a forecast. Every report says when it is in use. Organisations should replace it with an estimate their risk function owns.
+2. **Harvest now, decrypt later assumes the adversary records the traffic or data.** For data that never leaves a trusted boundary, the real exposure is lower than reported.
+3. **Authentication exposure assumes keys are revoked when migration completes.** If old keys stay trusted, `L` is longer than the certificate validity suggests.
+4. **Blockchain transaction signing uses `F_Z(Y)`.** Funds controlled by an exposed public key stay at risk until they move to a PQ-protected account. That move needs chain-level support, which is outside any single organisation's control, so `Y` should be set conservatively.
+5. **`Y` is per scope and is not inferred.** Discovery shortens `Y` by making the inventory cheap. That is the main lever an engineering team controls.
+
+## 3. What discovery can and cannot see
+
+- **It sees configuration, not negotiation.** A TLS server configured with `X25519MLKEM768:X25519` still negotiates X25519 with clients that lack PQ support. When TLS groups are not configured at all, the effective set depends on the library version, and AegisQ reports this explicitly.
+- **Pattern rules work on single lines.** A call split across lines, or an algorithm chosen at runtime from configuration, can be missed. Dead code can be over-reported.
+- **Vendored dependencies are skipped by default** (`--include-vendored` to include them). Transitive use through a library shows up only as the library dependency.
+- **Binaries, containers, HSM and KMS configuration, and databases are not scanned in v0.1.**
+
+## 4. What the recommendations assume
+
+Recommendations name standardised algorithms and constructions:
+
+- FIPS 203/204/205 for ML-KEM, ML-DSA and SLH-DSA;
+- RFC 10024 for hybrid TLS 1.3 key agreement;
+- RFC 9936 for ML-KEM in CMS.
+
+They assume a maintained, preferably validated provider. They are not a substitute for:
+
+- review by a cryptographer of the specific protocol and its parameters;
+- side-channel analysis of the implementation;
+- FIPS 140-3 or Common Criteria validation where regulation requires it;
+- interoperability testing with every counterparty.
+
+Experimental libraries are flagged. The Open Quantum Safe maintainers explicitly advise against relying on liboqs to protect sensitive production data.

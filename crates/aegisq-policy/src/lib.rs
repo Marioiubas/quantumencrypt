@@ -1,0 +1,13 @@
+//! AegisQ policy and risk engine.
+//!
+//! * [`mosca`] models the harvest-now-decrypt-later threat as a probability,
+//!   `P_breach = F_Z(X + Y)`, with an explicit, replaceable CRQC-arrival CDF.
+//! * [`config`] loads `aegisq.toml`: default and per-scope Mosca parameters.
+//! * [`risk`] turns findings into prioritised, explained migration actions.
+
+pub mod config;
+pub mod mosca;
+pub mod risk;
+
+pub use config::{Policy, Scope, Thresholds};
+pub use risk::{assess, assess_all, AssessedFinding, Assessment, Priority};

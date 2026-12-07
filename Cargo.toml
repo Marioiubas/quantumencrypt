@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aegisq-core",
+    "crates/aegisq-policy",
+    "crates/aegisq-discovery",
+    "crates/aegisq-report",
+    "crates/aegisq-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+repository = "https://github.com/marioiubas/quantumencrypt"
+rust-version = "1.80"
+
+[workspace.dependencies]
+aegisq-core = { path = "crates/aegisq-core" }
+aegisq-policy = { path = "crates/aegisq-policy" }
+aegisq-discovery = { path = "crates/aegisq-discovery" }
+aegisq-report = { path = "crates/aegisq-report" }
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+globset = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+time = { version = "0.3", features = ["formatting", "macros"] }
+toml = "0.8"
+uuid = { version = "1", features = ["v4"] }
+walkdir = "2"
+x509-parser = "0.16"

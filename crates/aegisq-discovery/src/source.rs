@@ -1,0 +1,557 @@
+//! Source-code detection: regular-expression rules over cryptographic API
+//! call sites in common languages.
+//!
+//! This is deliberately simple and explainable: every finding names the rule
+//! that produced it. Rules are line-based, so multi-line calls can be missed;
+//! syntax-aware analysis (tree-sitter) is on the roadmap.
+
+use aegisq_core::algorithm::{self as alg, Algorithm, Family, Primitive};
+use aegisq_core::{AssetKind, Confidence, Finding, Location, Usage};
+use regex::Regex;
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lang {
+    Python,
+    Jvm,
+    Go,
+    Js,
+    Rust,
+    C,
+    CSharp,
+    Solidity,
+    Ruby,
+    Php,
+}
+
+impl Lang {
+    pub fn from_extension(ext: &str) -> Option<Lang> {
+        Some(match ext.to_ascii_lowercase().as_str() {
+            "py" | "pyw" => Lang::Python,
+            "java" | "kt" | "kts" | "scala" | "groovy" => Lang::Jvm,
+            "go" => Lang::Go,
+            "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" => Lang::Js,
+            "rs" => Lang::Rust,
+            "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "m" | "mm" => Lang::C,
+            "cs" => Lang::CSharp,
+            "sol" => Lang::Solidity,
+            "rb" => Lang::Ruby,
+            "php" => Lang::Php,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Lang::Python => "python",
+            Lang::Jvm => "jvm",
+            Lang::Go => "go",
+            Lang::Js => "javascript",
+            Lang::Rust => "rust",
+            Lang::C => "c",
+            Lang::CSharp => "csharp",
+            Lang::Solidity => "solidity",
+            Lang::Ruby => "ruby",
+            Lang::Php => "php",
+        }
+    }
+
+    fn is_comment(self, trimmed: &str) -> bool {
+        let slashes = trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("* ") || trimmed == "*";
+        match self {
+            Lang::Python | Lang::Ruby => trimmed.starts_with('#'),
+            Lang::Php => slashes || trimmed.starts_with('#'),
+            _ => slashes,
+        }
+    }
+}
+
+/// How a rule turns a match into an algorithm.
+#[derive(Clone, Copy)]
+enum Algo {
+    /// A fixed algorithm.
+    Fixed(fn() -> Algorithm),
+    /// Identify the `alg` capture group.
+    Capture,
+    /// Identify `template` with `{alg}` replaced by the `alg` capture group.
+    Template(&'static str),
+    /// RSA with the key size in the `bits` capture group.
+    RsaBits,
+    /// A generic EC key on the curve in the `alg` capture group.
+    EcCurve,
+    /// A `:`/`,`-separated list of TLS groups in the `list` capture group.
+    GroupList,
+    /// Like `Capture`, but a bare hash means "signature chosen by the key".
+    KeyDependentSignature,
+}
+
+struct Rule {
+    id: &'static str,
+    langs: &'static [Lang],
+    pattern: &'static str,
+    algo: Algo,
+    usage: Usage,
+    confidence: Confidence,
+    note: Option<&'static str>,
+}
+
+const PY: &[Lang] = &[Lang::Python];
+const JVM: &[Lang] = &[Lang::Jvm];
+const GO: &[Lang] = &[Lang::Go];
+const JS: &[Lang] = &[Lang::Js];
+const RS: &[Lang] = &[Lang::Rust];
+const C: &[Lang] = &[Lang::C];
+const CS: &[Lang] = &[Lang::CSharp];
+const SOL: &[Lang] = &[Lang::Solidity];
+const RB: &[Lang] = &[Lang::Ruby];
+const PHP: &[Lang] = &[Lang::Php];
+
+use Confidence::{High as H, Medium as M};
+use Usage::{
+    Authentication as AUTH, DataEncryption as ENC, Integrity as INT, KeyEstablishment as KEX, TransactionSigning as TX, Unknown as UNK,
+};
+
+macro_rules! rule {
+    ($id:expr, $langs:expr, $pat:expr, $algo:expr, $usage:expr, $conf:expr) => {
+        Rule { id: $id, langs: $langs, pattern: $pat, algo: $algo, usage: $usage, confidence: $conf, note: None }
+    };
+    ($id:expr, $langs:expr, $pat:expr, $algo:expr, $usage:expr, $conf:expr, $note:expr) => {
+        Rule { id: $id, langs: $langs, pattern: $pat, algo: $algo, usage: $usage, confidence: $conf, note: Some($note) }
+    };
+}
+
+fn rsa_unknown() -> Algorithm {
+    alg::rsa(None)
+}
+fn ecdsa_unknown() -> Algorithm {
+    alg::ecdsa(None)
+}
+fn ecdh_unknown() -> Algorithm {
+    alg::ecdh(None)
+}
+fn ecdsa_k1() -> Algorithm {
+    alg::ecdsa(Some("secp256k1"))
+}
+fn dh_unknown() -> Algorithm {
+    alg::dh(None)
+}
+fn aes_unknown() -> Algorithm {
+    alg::aes(None, None)
+}
+fn aes_ecb() -> Algorithm {
+    alg::aes(None, Some("ecb"))
+}
+fn ml_kem_768() -> Algorithm {
+    alg::ml_kem(768)
+}
+
+/// Ordered most-specific first: on a given line, the first rule to report an
+/// algorithm family wins.
+static RULES: &[Rule] = &[
+    // ---------------- Python (cryptography, PyCryptodome, stdlib, PyJWT) ----
+    rule!("py.crypto.rsa.keygen.bits", PY, r"rsa\.generate_private_key\([^)]*key_size\s*=\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("py.crypto.rsa.keygen", PY, r"rsa\.generate_private_key\(", Algo::Fixed(rsa_unknown), UNK, H),
+    rule!("py.crypto.rsa.oaep", PY, r"padding\.OAEP\(", Algo::Fixed(rsa_unknown), KEX, M),
+    rule!("py.crypto.ec.keygen", PY, r"ec\.generate_private_key\(\s*ec\.(?P<alg>\w+)", Algo::EcCurve, UNK, H),
+    rule!("py.crypto.ecdsa", PY, r"ec\.ECDSA\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
+    rule!("py.crypto.ecdh", PY, r"ec\.ECDH\(\)", Algo::Fixed(ecdh_unknown), KEX, H),
+    rule!("py.crypto.ed25519", PY, r"Ed25519PrivateKey|Ed25519PublicKey", Algo::Fixed(alg::ed25519), AUTH, H),
+    rule!("py.crypto.x25519", PY, r"X25519PrivateKey|X25519PublicKey", Algo::Fixed(alg::x25519), KEX, H),
+    rule!("py.crypto.dh", PY, r"dh\.generate_parameters\(", Algo::Fixed(dh_unknown), KEX, H),
+    rule!("py.crypto.cipher.ecb", PY, r"modes\.ECB\(", Algo::Fixed(aes_ecb), ENC, M),
+    rule!(
+        "py.crypto.cipher",
+        PY,
+        r"algorithms\.(?P<alg>AES(?:128|256)?|TripleDES|Blowfish|ARC4|ChaCha20|CAST5|SEED|IDEA)\b",
+        Algo::Capture,
+        ENC,
+        H
+    ),
+    rule!(
+        "py.crypto.aead.keygen",
+        PY,
+        r"\b(?:AESGCM|AESCCM)\.generate_key\(\s*bit_length\s*=\s*(?P<alg>128|192|256)",
+        Algo::Template("aes-{alg}-gcm"),
+        ENC,
+        H
+    ),
+    rule!("py.crypto.aead", PY, r"\b(?P<alg>AESGCM|ChaCha20Poly1305|AESCCM)\(", Algo::Capture, ENC, H),
+    rule!("py.hashlib.new", PY, r#"hashlib\.new\(\s*['"](?P<alg>[\w-]+)['"]"#, Algo::Capture, INT, H),
+    rule!(
+        "py.hashlib",
+        PY,
+        r"hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512|blake2b|blake2s)\(",
+        Algo::Capture,
+        INT,
+        H
+    ),
+    rule!("py.crypto.hashes", PY, r"hashes\.(?P<alg>MD5|SHA1|SHA224|SHA256|SHA384|SHA512|SHA3_256|SHA3_512)\(", Algo::Capture, INT, M),
+    rule!("py.pycryptodome.rsa", PY, r"RSA\.generate\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("py.pycryptodome.pkcs1", PY, r"PKCS1_(?:OAEP|v1_5)\.new\(", Algo::Fixed(rsa_unknown), KEX, H),
+    rule!("py.pycryptodome.ecc", PY, r#"ECC\.generate\(\s*curve\s*=\s*['"](?P<alg>[\w-]+)['"]"#, Algo::EcCurve, UNK, H),
+    rule!("py.pycryptodome.aes.ecb", PY, r"AES\.new\([^)]*MODE_ECB", Algo::Fixed(aes_ecb), ENC, H),
+    rule!("py.pycryptodome.aes", PY, r"AES\.new\([^)]*MODE_(?P<alg>GCM|CBC|CTR|CCM|CFB|OFB|EAX|SIV)", Algo::Template("aes-{alg}"), ENC, H),
+    rule!("py.pycryptodome.des", PY, r"\b(?P<alg>DES3|DES|ARC4|Blowfish)\.new\(", Algo::Capture, ENC, H),
+    rule!("py.jwt", PY, r#"jwt\.encode\([^)]*algorithm\s*=\s*['"](?P<alg>\w+)['"]"#, Algo::Capture, AUTH, H),
+    rule!("py.paramiko", PY, r"paramiko\.(?P<alg>RSAKey|ECDSAKey|Ed25519Key|DSSKey)", Algo::Capture, AUTH, M),
+    rule!("py.eth", PY, r"Account\.sign_transaction\(|\.sign_transaction\(|eth_account|coincurve", Algo::Fixed(ecdsa_k1), TX, M),
+    // ---------------- JVM (JCA / JCE, BouncyCastle, jjwt, web3j) -------------
+    rule!(
+        "jvm.cipher.default-aes",
+        JVM,
+        r#"Cipher\.getInstance\(\s*"AES"\s*[,)]"#,
+        Algo::Fixed(aes_ecb),
+        ENC,
+        H,
+        "\"AES\" without mode defaults to AES/ECB/PKCS5Padding in the SunJCE provider"
+    ),
+    rule!("jvm.cipher", JVM, r#"Cipher\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, ENC, H),
+    rule!("jvm.signature", JVM, r#"Signature\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, AUTH, H),
+    rule!("jvm.keyagreement", JVM, r#"KeyAgreement\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, KEX, H),
+    rule!("jvm.kem", JVM, r#"KEM\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, KEX, H),
+    rule!("jvm.keypairgen", JVM, r#"KeyPairGenerator\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, UNK, H),
+    rule!("jvm.keygen", JVM, r#"KeyGenerator\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, ENC, M),
+    rule!("jvm.digest", JVM, r#"MessageDigest\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, INT, H),
+    rule!("jvm.mac", JVM, r#"Mac\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, INT, H),
+    rule!("jvm.ecspec", JVM, r#"ECGenParameterSpec\(\s*"(?P<alg>[^"]+)""#, Algo::EcCurve, UNK, H),
+    rule!("jvm.rsa.init", JVM, r"RSAKeyGenParameterSpec\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, M),
+    rule!("jvm.jjwt", JVM, r"SignatureAlgorithm\.(?P<alg>RS\d{3}|PS\d{3}|ES\d{3}|HS\d{3})", Algo::Capture, AUTH, H),
+    rule!("jvm.web3j", JVM, r"Sign\.signMessage\(|TransactionEncoder\.signMessage\(|Credentials\.create\(", Algo::Fixed(ecdsa_k1), TX, M),
+    // ---------------- Go -------------------------------------------------------
+    rule!("go.rsa.keygen", GO, r"rsa\.GenerateKey\([^,]+,\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("go.rsa.sign", GO, r"rsa\.(?:SignPKCS1v15|SignPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
+    rule!("go.rsa.encrypt", GO, r"rsa\.(?:EncryptOAEP|EncryptPKCS1v15|DecryptOAEP|DecryptPKCS1v15)\(", Algo::Fixed(rsa_unknown), KEX, H),
+    rule!("go.ecdsa.keygen", GO, r"ecdsa\.GenerateKey\(\s*elliptic\.(?P<alg>P\d+)\(", Algo::Template("ecdsa-{alg}"), AUTH, H),
+    rule!("go.ecdsa.sign", GO, r"ecdsa\.(?:Sign|SignASN1)\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
+    rule!("go.ecdh", GO, r"ecdh\.(?P<alg>X25519|P256|P384|P521)\(\)", Algo::Template("ecdh-{alg}"), KEX, H),
+    rule!("go.ed25519", GO, r"ed25519\.(?:GenerateKey|Sign|NewKeyFromSeed)\(", Algo::Fixed(alg::ed25519), AUTH, H),
+    rule!("go.x25519", GO, r"curve25519\.(?:X25519|ScalarMult|ScalarBaseMult)\(", Algo::Fixed(alg::x25519), KEX, H),
+    rule!(
+        "go.mlkem",
+        GO,
+        r"mlkem\.(?:GenerateKey|NewDecapsulationKey|NewEncapsulationKey)(?P<alg>768|1024)\(",
+        Algo::Template("ml-kem-{alg}"),
+        KEX,
+        H
+    ),
+    rule!("go.tls.curve", GO, r"tls\.(?P<alg>X25519MLKEM768|X25519|CurveP256|CurveP384|CurveP521)\b", Algo::Capture, KEX, H),
+    rule!("go.hash", GO, r"\b(?P<alg>md5|sha1|sha256|sha512)\.(?:New|Sum\d*)\(", Algo::Capture, INT, H),
+    rule!("go.3des", GO, r"des\.NewTripleDESCipher\(", Algo::Fixed(alg::triple_des), ENC, H),
+    rule!("go.des", GO, r"des\.NewCipher\(", Algo::Fixed(alg::des), ENC, H),
+    rule!("go.rc4", GO, r"rc4\.NewCipher\(", Algo::Fixed(alg::rc4), ENC, H),
+    rule!("go.aes", GO, r"aes\.NewCipher\(", Algo::Fixed(aes_unknown), ENC, M),
+    rule!("go.eth", GO, r"types\.SignTx\(|crypto\.Sign\(\s*\w+,\s*\w*[Pp]riv", Algo::Fixed(ecdsa_k1), TX, M),
+    // ---------------- JavaScript / TypeScript --------------------------------
+    rule!(
+        "js.keypair",
+        JS,
+        r#"generateKeyPair(?:Sync)?\(\s*['"](?P<alg>rsa|rsa-pss|dsa|ed25519|ed448|x25519|x448|dh)['"]"#,
+        Algo::Capture,
+        UNK,
+        H
+    ),
+    rule!("js.keypair.ec", JS, r#"generateKeyPair(?:Sync)?\(\s*['"]ec['"]"#, Algo::Fixed(ecdsa_unknown), UNK, H),
+    rule!("js.rsa.modulus", JS, r"modulusLength\s*:\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, M),
+    rule!("js.namedcurve", JS, r#"namedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]"#, Algo::EcCurve, UNK, M),
+    rule!("js.sign", JS, r#"create(?:Sign|Verify)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::KeyDependentSignature, AUTH, H),
+    rule!("js.hash", JS, r#"createHash\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, INT, H),
+    rule!("js.hmac", JS, r#"createHmac\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hmac-{alg}"), INT, H),
+    rule!("js.cipher", JS, r#"create(?:Cipheriv|Decipheriv|Cipher)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
+    rule!("js.ecdh", JS, r#"createECDH\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("ecdh-{alg}"), KEX, H),
+    rule!("js.dh", JS, r"createDiffieHellman(?:Group)?\(", Algo::Fixed(dh_unknown), KEX, H),
+    rule!(
+        "js.webcrypto",
+        JS,
+        r#"name\s*:\s*['"](?P<alg>RSA-OAEP|RSA-PSS|RSASSA-PKCS1-v1_5|ECDSA|ECDH|Ed25519|X25519|AES-GCM|AES-CBC|AES-CTR|AES-KW)['"]"#,
+        Algo::Capture,
+        UNK,
+        M
+    ),
+    rule!("js.jose", JS, r#"(?:algorithm|alg)\s*:\s*['"](?P<alg>(?:RS|PS|ES|HS)\d{3}K?|EdDSA)['"]"#, Algo::Capture, AUTH, H),
+    rule!(
+        "js.cryptojs",
+        JS,
+        r"CryptoJS\.(?P<alg>MD5|SHA1|SHA256|SHA512|AES|TripleDES|DES|RC4|HmacSHA1|HmacSHA256)\b",
+        Algo::Capture,
+        UNK,
+        H
+    ),
+    rule!("js.forge.rsa", JS, r"pki\.rsa\.generateKeyPair\(\s*(?:\{\s*bits\s*:\s*)?(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("js.eth", JS, r"new\s+(?:ethers\.)?Wallet\(|\.signTransaction\(|\.signMessage\(", Algo::Fixed(ecdsa_k1), TX, M),
+    // ---------------- Rust -----------------------------------------------------
+    rule!("rs.rsa.keygen", RS, r"RsaPrivateKey::new\([^,]+,\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("rs.rsa", RS, r"\b(?:RsaPrivateKey|RsaPublicKey|Pkcs1v15Sign|Oaep)\b", Algo::Fixed(rsa_unknown), UNK, M),
+    rule!("rs.ecdsa", RS, r"\b(?P<alg>p256|p384|p521)::ecdsa\b", Algo::Template("ecdsa-{alg}"), AUTH, H),
+    rule!("rs.ecdh", RS, r"\b(?P<alg>p256|p384|p521)::ecdh\b", Algo::Template("ecdh-{alg}"), KEX, H),
+    rule!("rs.k256", RS, r"\bk256::ecdsa\b|\bsecp256k1::", Algo::Fixed(ecdsa_k1), AUTH, H),
+    rule!("rs.ed25519", RS, r"ed25519_dalek::", Algo::Fixed(alg::ed25519), AUTH, H),
+    rule!("rs.x25519", RS, r"x25519_dalek::", Algo::Fixed(alg::x25519), KEX, H),
+    rule!("rs.ring.sig", RS, r"signature::(?P<alg>ECDSA_P256\w*|ECDSA_P384\w*|RSA_PKCS1\w*|RSA_PSS\w*|ED25519)\b", Algo::Capture, AUTH, H),
+    rule!("rs.ring.agree", RS, r"agreement::(?P<alg>X25519|ECDH_P256|ECDH_P384)\b", Algo::Capture, KEX, H),
+    rule!("rs.rustls.kx", RS, r"kx_group::(?P<alg>X25519MLKEM768|MLKEM768|X25519|SECP256R1|SECP384R1)\b", Algo::Capture, KEX, H),
+    rule!("rs.mlkem", RS, r"\b(?P<alg>MlKem512|MlKem768|MlKem1024)\b", Algo::Capture, KEX, H),
+    rule!("rs.mldsa", RS, r"\b(?P<alg>MlDsa44|MlDsa65|MlDsa87)\b", Algo::Capture, AUTH, H),
+    rule!("rs.aesgcm", RS, r"\bAes(?P<alg>128|256)Gcm\b", Algo::Template("aes-{alg}-gcm"), ENC, H),
+    rule!("rs.chacha", RS, r"\bChaCha20Poly1305\b", Algo::Fixed(alg::chacha20_poly1305), ENC, H),
+    rule!("rs.hash", RS, r"\b(?P<alg>Md5|Sha1|Sha256|Sha512)::(?:new|digest)\(|md5::compute\(", Algo::Capture, INT, H),
+    rule!("rs.des", RS, r"des::(?:TdesEde3|Des)\b", Algo::Fixed(alg::triple_des), ENC, H),
+    // ---------------- C / C++ (OpenSSL) ---------------------------------------
+    rule!(
+        "c.openssl.rsa.bits",
+        C,
+        r"(?:RSA_generate_key(?:_ex)?\([^,]*,|EVP_PKEY_CTX_set_rsa_keygen_bits\([^,]+,|EVP_RSA_gen\()\s*(?P<bits>\d{3,5})",
+        Algo::RsaBits,
+        UNK,
+        H
+    ),
+    rule!("c.openssl.pkey.name", C, r#"EVP_PKEY_(?:CTX_new_from_name|Q_keygen)\([^"]*"(?P<alg>[^"]+)""#, Algo::Capture, UNK, H),
+    rule!("c.openssl.pkey.ec", C, r"\bEVP_PKEY_EC\b", Algo::Fixed(ecdsa_unknown), UNK, M),
+    rule!("c.openssl.pkey", C, r"\bEVP_PKEY_(?P<alg>RSA|ED25519|ED448|X25519|X448|DH|DSA)\b", Algo::Capture, UNK, M),
+    rule!("c.openssl.nid", C, r"\bNID_(?P<alg>X9_62_prime256v1|secp384r1|secp521r1|secp256k1)\b", Algo::EcCurve, UNK, H),
+    rule!("c.openssl.md", C, r"\bEVP_(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_512)\(\)", Algo::Capture, INT, H),
+    rule!(
+        "c.openssl.cipher",
+        C,
+        r"\bEVP_(?P<alg>aes_(?:128|192|256)_(?:gcm|cbc|ecb|ctr|ccm|cfb\d*|ofb)|des_ede3_cbc|des_cbc|des_ecb|rc4|bf_cbc|chacha20_poly1305)\(\)",
+        Algo::Capture,
+        ENC,
+        H
+    ),
+    rule!("c.openssl.groups", C, r#"SSL(?:_CTX)?_set1_(?:groups|curves)_list\([^,]+,\s*"(?P<list>[^"]+)""#, Algo::GroupList, KEX, H),
+    // ---------------- C# / .NET -----------------------------------------------
+    rule!("cs.rsa.bits", CS, r"(?:RSA\.Create|new\s+RSACryptoServiceProvider)\(\s*(?P<bits>\d{3,5})\s*\)", Algo::RsaBits, UNK, H),
+    rule!("cs.rsa", CS, r"\bRSA\.Create\(|new\s+RSACryptoServiceProvider\(", Algo::Fixed(rsa_unknown), UNK, H),
+    rule!("cs.ecdsa", CS, r"\bECDsa\.Create\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
+    rule!("cs.ecdh", CS, r"\bECDiffieHellman\.Create\(", Algo::Fixed(ecdh_unknown), KEX, H),
+    rule!("cs.curve", CS, r"NamedCurves\.(?P<alg>nistP256|nistP384|nistP521)\b", Algo::EcCurve, UNK, M),
+    rule!(
+        "cs.hash",
+        CS,
+        r"\b(?P<alg>MD5|SHA1|SHA256|SHA384|SHA512)\.(?:Create|HashData)\(|new\s+(?P<alg2>MD5|SHA1)CryptoServiceProvider",
+        Algo::Capture,
+        INT,
+        H
+    ),
+    rule!("cs.symmetric", CS, r"\b(?P<alg>TripleDES|DES|RC2)\.Create\(", Algo::Capture, ENC, H),
+    rule!("cs.ecb", CS, r"CipherMode\.ECB\b", Algo::Fixed(aes_ecb), ENC, M),
+    rule!("cs.aes", CS, r"\bAes\.Create\(|\bnew\s+AesGcm\(", Algo::Fixed(aes_unknown), ENC, M),
+    rule!("cs.mlkem", CS, r"\bMLKem\.(?:GenerateKey|ImportEncapsulationKey)", Algo::Fixed(ml_kem_768), KEX, M),
+    // ---------------- Solidity -------------------------------------------------
+    rule!(
+        "sol.ecrecover",
+        SOL,
+        r"\becrecover\(|ECDSA\.recover\(",
+        Algo::Fixed(ecdsa_k1),
+        TX,
+        H,
+        "on-chain authorisation relies on secp256k1 ECDSA signatures"
+    ),
+    // ---------------- Ruby / PHP -----------------------------------------------
+    rule!("rb.rsa", RB, r"OpenSSL::PKey::RSA\.(?:new|generate)\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("rb.digest", RB, r"(?:OpenSSL::)?Digest::(?P<alg>MD5|SHA1|SHA256|SHA512)\b", Algo::Capture, INT, H),
+    rule!("rb.cipher", RB, r#"OpenSSL::Cipher\.new\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
+    rule!("php.rsa", PHP, r#"['"]private_key_bits['"]\s*=>\s*(?P<bits>\d{3,5})"#, Algo::RsaBits, UNK, H),
+    rule!("php.hash", PHP, r"\b(?P<alg>md5|sha1)\(\s*\$", Algo::Capture, INT, M),
+    rule!("php.cipher", PHP, r#"openssl_(?:en|de)crypt\([^,]+,\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
+];
+
+struct Compiled {
+    rule: &'static Rule,
+    re: Regex,
+}
+
+static COMPILED: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
+    RULES.iter().map(|rule| Compiled { rule, re: Regex::new(rule.pattern).unwrap_or_else(|e| panic!("rule {}: {e}", rule.id)) }).collect()
+});
+
+/// Usage implied by the algorithm itself, used when the rule does not know.
+fn usage_from_algorithm(a: &Algorithm, rule_usage: Usage) -> Usage {
+    if rule_usage != Usage::Unknown {
+        // A symmetric cipher found by a "signature" rule is still encryption etc.
+        return match (rule_usage, a.primitive) {
+            (Usage::Authentication, Primitive::Hash) => Usage::Integrity,
+            (Usage::KeyEstablishment, Primitive::Ae | Primitive::BlockCipher | Primitive::StreamCipher) => Usage::DataEncryption,
+            _ => rule_usage,
+        };
+    }
+    match a.primitive {
+        Primitive::KeyAgree | Primitive::Kem => Usage::KeyEstablishment,
+        Primitive::Signature => Usage::Authentication,
+        Primitive::Ae | Primitive::BlockCipher | Primitive::StreamCipher => Usage::DataEncryption,
+        Primitive::Hash | Primitive::Mac | Primitive::Xof => Usage::Integrity,
+        _ => Usage::Unknown,
+    }
+}
+
+fn algorithms_for(c: &Compiled, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
+    let get = |n: &str| caps.name(n).map(|m| m.as_str());
+    let cap = get("alg").or_else(|| get("alg2"));
+    match c.rule.algo {
+        Algo::Fixed(f) => vec![(f(), false)],
+        Algo::Capture => cap.map(alg::identify_all).unwrap_or_default().into_iter().map(|a| (a, false)).collect(),
+        Algo::Template(t) => {
+            let s = t.replace("{alg}", cap.unwrap_or(""));
+            alg::identify_all(&s).into_iter().map(|a| (a, false)).collect()
+        }
+        Algo::RsaBits => vec![(alg::rsa(get("bits").and_then(|b| b.parse().ok())), false)],
+        Algo::EcCurve => cap.map(|c| vec![(alg::ec_public_key(c), false)]).unwrap_or_default(),
+        Algo::KeyDependentSignature => {
+            let v = cap.map(alg::identify_all).unwrap_or_default();
+            if v.iter().any(|a| a.primitive == Primitive::Signature || a.primitive == Primitive::Pke) {
+                v.into_iter().map(|a| (a, false)).collect()
+            } else {
+                vec![(alg::key_dependent_signature(), false)]
+            }
+        }
+        Algo::GroupList => {
+            let mut seen_pq = false;
+            let mut out = Vec::new();
+            for g in get("list").unwrap_or("").split([':', ',']) {
+                for a in alg::identify_all(g) {
+                    let fallback = seen_pq && !a.status.is_pq_safe();
+                    seen_pq |= a.status.is_pq_safe();
+                    out.push((a, fallback));
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Scan one source file's contents.
+pub fn scan_source(lang: Lang, rel_path: &str, text: &str) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || lang.is_comment(trimmed) || line.len() > 2000 {
+            continue;
+        }
+        let mut seen_families: HashSet<Family> = HashSet::new();
+        let mut seen_names: HashSet<String> = HashSet::new();
+        for c in COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)) {
+            let algos: Vec<(Algorithm, bool)> = c.re.captures_iter(line).flat_map(|caps| algorithms_for(c, &caps)).collect();
+            if algos.is_empty() {
+                continue;
+            }
+            let mut rule_families = HashSet::new();
+            for (a, fallback) in algos {
+                if seen_families.contains(&a.family) && a.family != Family::Other && a.family != Family::HybridKem {
+                    continue;
+                }
+                if !seen_names.insert(a.name.clone()) {
+                    continue;
+                }
+                rule_families.insert(a.family);
+                let usage = usage_from_algorithm(&a, c.rule.usage);
+                let mut f = Finding::new(
+                    AssetKind::Algorithm,
+                    Some(a),
+                    usage,
+                    Location { path: rel_path.to_string(), line: Some(idx + 1) },
+                    c.rule.id,
+                )
+                .with_evidence(line)
+                .with_confidence(c.rule.confidence);
+                f.fallback = fallback;
+                if let Some(n) = c.rule.note {
+                    f = f.with_note(n);
+                }
+                out.push(f);
+            }
+            seen_families.extend(rule_families);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aegisq_core::QuantumStatus;
+
+    fn scan(lang: Lang, src: &str) -> Vec<(String, Usage, String)> {
+        scan_source(lang, "x", src).into_iter().map(|f| (f.algorithm.unwrap().name, f.usage, f.detector)).collect()
+    }
+
+    fn names(lang: Lang, src: &str) -> Vec<String> {
+        scan(lang, src).into_iter().map(|t| t.0).collect()
+    }
+
+    #[test]
+    fn all_rules_compile() {
+        assert_eq!(COMPILED.len(), RULES.len());
+    }
+
+    #[test]
+    fn python() {
+        assert_eq!(names(Lang::Python, "k = rsa.generate_private_key(public_exponent=65537, key_size=2048)"), ["RSA-2048"]);
+        assert_eq!(names(Lang::Python, "k = ec.generate_private_key(ec.SECP256R1())"), ["ECDSA-P256"]);
+        assert_eq!(names(Lang::Python, "h = hashlib.md5(data)"), ["MD5"]);
+        assert_eq!(names(Lang::Python, "c = AES.new(key, AES.MODE_ECB)"), ["AES-ECB"]);
+        assert_eq!(names(Lang::Python, "dek = AESGCM.generate_key(bit_length=256)"), ["AES-256-GCM"]);
+        assert_eq!(names(Lang::Python, "t = jwt.encode(p, k, algorithm='ES256K')"), ["ECDSA-secp256k1"]);
+        assert!(names(Lang::Python, "# hashlib.md5(x) is bad").is_empty());
+    }
+
+    #[test]
+    fn jvm() {
+        let v = scan(Lang::Jvm, r#"Signature s = Signature.getInstance("SHA256withECDSA");"#);
+        assert_eq!(v, [("ECDSA".to_string(), Usage::Authentication, "jvm.signature".to_string())]);
+        let f = scan_source(Lang::Jvm, "x", r#"Cipher c = Cipher.getInstance("AES");"#);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].algorithm.as_ref().unwrap().status, QuantumStatus::ClassicallyBroken);
+        assert!(!f[0].notes.is_empty());
+        assert_eq!(names(Lang::Jvm, r#"KeyAgreement.getInstance("ECDH")"#), ["ECDH"]);
+        assert_eq!(scan(Lang::Jvm, r#"Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")"#)[0].0, "RSA");
+        assert_eq!(names(Lang::Jvm, r#"KEM.getInstance("ML-KEM-768")"#), ["ML-KEM-768"]);
+    }
+
+    #[test]
+    fn go() {
+        assert_eq!(names(Lang::Go, "k, _ := rsa.GenerateKey(rand.Reader, 3072)"), ["RSA-3072"]);
+        assert_eq!(names(Lang::Go, "ecdsa.GenerateKey(elliptic.P256(), rand.Reader)"), ["ECDSA-P256"]);
+        assert_eq!(scan(Lang::Go, "curve := ecdh.X25519()")[0], ("X25519".into(), Usage::KeyEstablishment, "go.ecdh".into()));
+        assert_eq!(names(Lang::Go, "dk, _ := mlkem.GenerateKey768()"), ["ML-KEM-768"]);
+        assert_eq!(names(Lang::Go, "CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}"), ["X25519MLKEM768"]);
+        assert_eq!(names(Lang::Go, "b, _ := des.NewTripleDESCipher(k)"), ["3DES"]);
+        // Every match on a line counts, not just the first.
+        assert_eq!(names(Lang::Go, "CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}"), ["X25519", "ECDH-P256"]);
+    }
+
+    #[test]
+    fn javascript() {
+        assert_eq!(names(Lang::Js, "crypto.createHash('sha1')"), ["SHA-1"]);
+        assert_eq!(names(Lang::Js, "crypto.createSign('SHA256')"), ["Signature (key-dependent)"]);
+        assert_eq!(names(Lang::Js, "crypto.createSign('RSA-SHA256')"), ["RSA"]);
+        assert_eq!(names(Lang::Js, "crypto.createCipheriv('aes-256-gcm', k, iv)"), ["AES-256-GCM"]);
+        assert_eq!(names(Lang::Js, "crypto.createECDH('secp256k1')"), ["ECDH-secp256k1"]);
+        assert_eq!(names(Lang::Js, "jwt.sign(p, k, { algorithm: 'RS256' })"), ["RSA"]);
+        assert_eq!(scan(Lang::Js, "const tx = await wallet.signTransaction(req)")[0].1, Usage::TransactionSigning);
+    }
+
+    #[test]
+    fn rust_and_c() {
+        assert_eq!(names(Lang::Rust, "let k = RsaPrivateKey::new(&mut rng, 2048)?;"), ["RSA-2048"]);
+        assert_eq!(names(Lang::Rust, "use p256::ecdsa::SigningKey;"), ["ECDSA-P256"]);
+        assert_eq!(names(Lang::Rust, "kx_group::X25519MLKEM768"), ["X25519MLKEM768"]);
+        assert_eq!(names(Lang::Rust, "let (dk, ek) = MlKem768::generate(&mut rng);"), ["ML-KEM-768"]);
+        assert_eq!(names(Lang::C, "RSA_generate_key_ex(rsa, 1024, e, NULL);"), ["RSA-1024"]);
+        assert_eq!(names(Lang::C, "EVP_EncryptInit_ex(ctx, EVP_aes_128_cbc(), NULL, k, iv);"), ["AES-128-CBC"]);
+        assert_eq!(names(Lang::C, r#"EVP_PKEY_CTX_new_from_name(NULL, "ML-DSA-65", NULL);"#), ["ML-DSA-65"]);
+    }
+
+    #[test]
+    fn group_lists_mark_fallbacks() {
+        let f = scan_source(Lang::C, "x", r#"SSL_CTX_set1_groups_list(ctx, "X25519MLKEM768:X25519:P-256");"#);
+        let v: Vec<(String, bool)> = f.iter().map(|f| (f.algorithm.clone().unwrap().name, f.fallback)).collect();
+        assert_eq!(v, [("X25519MLKEM768".to_string(), false), ("X25519".to_string(), true), ("ECDH-P256".to_string(), true)]);
+    }
+
+    #[test]
+    fn solidity_and_dotnet() {
+        assert_eq!(scan(Lang::Solidity, "address s = ecrecover(h, v, r, s);")[0].1, Usage::TransactionSigning);
+        assert_eq!(names(Lang::CSharp, "using var rsa = RSA.Create(2048);"), ["RSA-2048"]);
+        assert_eq!(names(Lang::CSharp, "var h = MD5.Create();"), ["MD5"]);
+    }
+}

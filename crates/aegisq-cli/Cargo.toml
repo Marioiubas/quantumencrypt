@@ -1,0 +1,25 @@
+[package]
+name = "aegisq-cli"
+description = "AegisQ command-line interface"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "aegisq"
+path = "src/main.rs"
+
+[dependencies]
+aegisq-core.workspace = true
+aegisq-discovery.workspace = true
+aegisq-policy.workspace = true
+aegisq-report.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+time.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

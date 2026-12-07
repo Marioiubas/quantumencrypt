@@ -1,0 +1,50 @@
+# Roadmap
+
+The order follows the vision document's recommendation: get the inventory right first, because every later component (gateway, vault, migration evidence) consumes it.
+
+## v0.1 Discovery (this release)
+
+- [x] Algorithm taxonomy covering names, JCA strings, OpenSSL/IANA cipher suites, TLS groups, SSH names, JOSE ids and PKIX OIDs (including ML-DSA, SLH-DSA and ML-KEM)
+- [x] Source rules for 10 languages, recording usage (key establishment, encryption, authentication, transaction signing, integrity)
+- [x] TLS configuration (nginx, Apache httpd, `openssl.cnf`) and SSH configuration (`sshd_config`, `ssh_config`)
+- [x] Certificates (PEM/DER), public keys (SPKI, PKCS#1, OpenSSH), and private-key detection from header only
+- [x] Dependency manifests (Cargo, npm, PyPI, Go, Maven/Gradle)
+- [x] Mosca risk engine with an explicit CRQC curve, per-scope policy, and confidentiality, authentication and non-repudiation horizons
+- [x] CycloneDX 1.6 CBOM (schema-validated), SARIF 2.1.0, Markdown, JSON and text output
+- [x] `--fail-on` CI gate
+- [x] Simulated-bank demo with end-to-end tests
+
+## v0.2 Discovery depth
+
+- [ ] **Syntax-aware source analysis** (tree-sitter) to follow multi-line calls, constants and simple data flow (`KEY_SIZE = 1024; ... key_size=KEY_SIZE`)
+- [ ] **Authorised live probes.** TLS handshakes that record negotiated groups and certificates, and SSH KEX offers. Probes run only against an explicit allow-list of targets, and the CLI refuses to scan targets that are not on it
+- [ ] **Binary and archive scanning**: JAR/WAR class constants, ELF/PE imports of libcrypto, container image layers
+- [ ] **Cloud KMS and HSM inventories** from exported configuration (key specs only, never key material)
+- [ ] False-positive suppression with an `aegisq:ignore` comment and a baseline file
+
+## v0.3 Migration evidence
+
+- [ ] **CBOM diff**: `aegisq diff before.cbom.json after.cbom.json`. It reports what was migrated, what regressed and what is new, with evidence suitable for auditors
+- [ ] **Policy as code**: declarative rules (for example "no RSA key transport in scope *Archive* after 2027-06-30") evaluated against a CBOM
+- [ ] Mapping to regulatory timelines (configurable; nothing hard-coded)
+
+## v0.4 Bench
+
+- [ ] Known-answer-test harness for ML-KEM, ML-DSA and SLH-DSA providers against NIST ACVP vectors
+- [ ] Interoperability matrix for hybrid TLS 1.3 (X25519MLKEM768) across OpenSSL ≥ 3.5, BoringSSL, rustls and Go
+- [ ] Performance and size measurements (handshake bytes, signature sizes) to feed capacity planning
+
+## Later: components that *implement* cryptography
+
+These depend on mature, validated providers, and each needs independent cryptographic review before release (see [SECURITY.md](../SECURITY.md)):
+
+- **Gateway**: a hybrid-TLS terminating proxy in front of legacy services
+- **Vault**: envelope re-encryption of stored data with ML-KEM (CMS KEMRecipientInfo, RFC 9936)
+- **Chain**: signature-size and fee simulator for PQ transaction signatures; custody migration planning
+- **Studio**: web UI over the CBOM and its diffs
+
+## Explicit non-goals
+
+- Inventing new cryptographic algorithms. Original research belongs in a separate repository and needs peer review.
+- Custody of real assets by unaudited code.
+- Quantum key distribution hardware integration.

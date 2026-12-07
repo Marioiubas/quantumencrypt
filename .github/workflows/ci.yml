@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Scan the simulated bank and validate its CBOM
+        run: |
+          cargo run --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom bank.cbom.json --sarif bank.sarif
+          pip install jsonschema referencing
+          python3 scripts/validate_cbom.py bank.cbom.json
