@@ -173,8 +173,8 @@ crates/
   aegisq-core/        algorithm taxonomy (names, OIDs, suites → classical/quantum status), finding model
   aegisq-discovery/   scanners: source rules, TLS/SSH config, certificates & keys, manifests
   aegisq-policy/      Mosca model, aegisq.toml policy scopes, prioritisation and recommendations
-  aegisq-report/      CycloneDX 1.6 CBOM, SARIF, Markdown, text
-  aegisq-cli/         the `aegisq` binary and end-to-end tests
+  aegisq-report/      CycloneDX 1.6 CBOM, SARIF, Markdown, text; scan-to-scan diff
+  aegisq-cli/         the `aegisq` binary (scan, diff, classify, mosca) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
 docs/                      architecture, threat model, security assumptions, roadmap, research notes
 ```
@@ -201,3 +201,12 @@ python3 scripts/validate_cbom.py bank.cbom.json
 - [Roadmap](docs/ROADMAP.md)
 - [Review of the mathematical foundations in the vision document](docs/research/VISION_REVIEW.md)
 - [Security policy](SECURITY.md)
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option. Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in this work, as defined in the Apache-2.0 license, is dual-licensed as above, without any additional terms or conditions.

@@ -27,6 +27,10 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
                        │
                        ▼
           aegisq-report: CBOM · SARIF · Markdown · JSON · text
+                       │
+                       ▼
+          aegisq diff: two JSON reports → resolved / new / worsened /
+          improved / suppressed, matched by fingerprint
 ```
 
 ## Crates
@@ -36,8 +40,8 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 | `aegisq-core` | Algorithm taxonomy and finding model | `identify_all` parses plain names, JCA strings, OpenSSL/IANA cipher suites, TLS groups, SSH names, JOSE ids. `from_oid` maps PKIX OIDs, including ML-DSA, SLH-DSA and ML-KEM. No dependencies beyond `serde` |
 | `aegisq-discovery` | Scanners | Line-based regex rules, a small config parser per dialect, `x509-parser` for certificates. Never follows symlinks, skips binaries and files over 2 MiB, and excludes vendored and build directories by default |
 | `aegisq-policy` | Risk engine | `mosca`: piecewise-linear CRQC CDF and the three exposure horizons. `config`: `aegisq.toml` with glob scopes. `risk`: status → priority → recommendation |
-| `aegisq-report` | Output | The CBOM uses CycloneDX 1.6 `cryptographic-asset` components. AegisQ risk data lives in namespaced `properties`, so the document validates against the official schema |
-| `aegisq-cli` | `aegisq` binary | `scan`, `classify`, `mosca`. Exit codes: 0 ok, 1 `--fail-on` threshold hit, 2 error |
+| `aegisq-report` | Output and comparison | The CBOM uses CycloneDX 1.6 `cryptographic-asset` components. AegisQ risk data lives in namespaced `properties`, so the document validates against the official schema. `diff` compares two JSON reports by finding fingerprint |
+| `aegisq-cli` | `aegisq` binary | `scan`, `diff`, `classify`, `mosca`. Exit codes: 0 ok, 1 gate hit (`scan --fail-on`, `diff --fail-on-new`), 2 error |
 
 ## Key modelling decisions
 

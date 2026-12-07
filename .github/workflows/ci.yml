@@ -11,7 +11,20 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses Git's SHA-256 object format. actions/checkout
+      # initialises a SHA-1 repository and then cannot fetch SHA-256 commits
+      # ("couldn't find remote ref <64 hex digits>"), so check out explicitly.
+      # The token is passed per command and never written to .git/config.
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -21,5 +34,6 @@ jobs:
       - name: Scan the simulated bank and validate its CBOM
         run: |
           cargo run --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom bank.cbom.json --sarif bank.sarif
-          pip install jsonschema referencing
-          python3 scripts/validate_cbom.py bank.cbom.json
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q jsonschema referencing
+          "$RUNNER_TEMP/venv/bin/python" scripts/validate_cbom.py bank.cbom.json
