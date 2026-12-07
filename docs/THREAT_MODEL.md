@@ -31,6 +31,8 @@ This document covers the **scanner itself**: what it touches, who might attack i
 | T8 | Network exfiltration | The scanner opens no network connections at all |
 | T9 | False assurance: a clean report is read as "quantum-safe" | Reports state their method and limitations, label the CRQC curve as illustrative, and describe configuration as *offered* rather than *negotiated*. See [SECURITY_ASSUMPTIONS.md](SECURITY_ASSUMPTIONS.md) |
 | T10 | A PR weakens its own scan in CI by editing `aegisq.toml` | Documented above. Use `--config` with a protected policy file |
+| T11 | A PR hides findings with `aegisq:ignore` comments | Suppressed findings are never dropped: they stay in JSON and CBOM output, appear in a dedicated Markdown section with their reasons and in SARIF as `inSource` suppressions, and `aegisq diff` reports them as *suppressed*, never *resolved*. Private-key findings cannot be suppressed. `--no-suppressions` re-scans with every suppression ignored. Suppression reasons are redacted like other evidence |
+| T12 | Crafted JSON reports fed to `aegisq diff` | Reports are parsed by `serde_json` into typed structures; no field is executed or interpreted as a path. Treat a diff as only as trustworthy as the two reports it compares |
 
 ## Out of scope for v0.1
 

@@ -1,5 +1,8 @@
 //! SARIF 2.1.0 output, so findings show up in code-scanning UIs and CI.
 //! Informational findings (post-quantum or hybrid, no action) are omitted.
+//! Suppressed findings are included with an `inSource` suppression, so code
+//! scanning shows them as dismissed with the reason given. Every result
+//! carries a `partialFingerprints` entry that survives line moves.
 
 use crate::Report;
 use aegisq_core::QuantumStatus;
@@ -66,13 +69,18 @@ pub fn to_sarif(report: &Report) -> Value {
             if !msg.ends_with('.') {
                 msg.push('.');
             }
-            json!({
+            let mut result = json!({
                 "ruleId": id,
                 "level": level(f.assessment.priority),
                 "message": {"text": msg},
                 "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.finding.location.path}, "region": region}}],
+                "partialFingerprints": {"aegisqFindingHash/v1": f.fingerprint},
                 "properties": {"priority": f.assessment.priority.label(), "score": f.assessment.score, "detector": f.finding.detector},
-            })
+            });
+            if let Some(reason) = &f.finding.suppressed {
+                result["suppressions"] = json!([{"kind": "inSource", "justification": reason}]);
+            }
+            result
         })
         .collect();
 

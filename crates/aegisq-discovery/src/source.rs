@@ -195,6 +195,8 @@ static RULES: &[Rule] = &[
     rule!("py.pycryptodome.des", PY, r"\b(?P<alg>DES3|DES|ARC4|Blowfish)\.new\(", Algo::Capture, ENC, H),
     rule!("py.jwt", PY, r#"jwt\.encode\([^)]*algorithm\s*=\s*['"](?P<alg>\w+)['"]"#, Algo::Capture, AUTH, H),
     rule!("py.paramiko", PY, r"paramiko\.(?P<alg>RSAKey|ECDSAKey|Ed25519Key|DSSKey)", Algo::Capture, AUTH, M),
+    rule!("py.oqs.kem", PY, r#"oqs\.KeyEncapsulation\(\s*['"](?P<alg>[\w+-]+)['"]"#, Algo::Capture, KEX, H),
+    rule!("py.oqs.sig", PY, r#"oqs\.Signature\(\s*['"](?P<alg>[\w+-]+)['"]"#, Algo::Capture, AUTH, H),
     rule!("py.eth", PY, r"Account\.sign_transaction\(|\.sign_transaction\(|eth_account|coincurve", Algo::Fixed(ecdsa_k1), TX, M),
     // ---------------- JVM (JCA / JCE, BouncyCastle, jjwt, web3j) -------------
     rule!(
@@ -513,6 +515,8 @@ mod tests {
         assert_eq!(names(Lang::Go, "ecdsa.GenerateKey(elliptic.P256(), rand.Reader)"), ["ECDSA-P256"]);
         assert_eq!(scan(Lang::Go, "curve := ecdh.X25519()")[0], ("X25519".into(), Usage::KeyEstablishment, "go.ecdh".into()));
         assert_eq!(names(Lang::Go, "dk, _ := mlkem.GenerateKey768()"), ["ML-KEM-768"]);
+        assert_eq!(names(Lang::Python, r#"with oqs.KeyEncapsulation("ML-KEM-768") as kem:"#), ["ML-KEM-768"]);
+        assert_eq!(names(Lang::Python, "signer = oqs.Signature('ML-DSA-65')"), ["ML-DSA-65"]);
         assert_eq!(names(Lang::Go, "CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}"), ["X25519MLKEM768"]);
         assert_eq!(names(Lang::Go, "b, _ := des.NewTripleDESCipher(k)"), ["3DES"]);
         // Every match on a line counts, not just the first.

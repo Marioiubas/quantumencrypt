@@ -90,7 +90,7 @@ pub fn to_markdown(report: &Report) -> String {
         (Priority::Medium, "Medium: schedule migration"),
         (Priority::Low, "Low: review"),
     ] {
-        let items: Vec<_> = report.findings.iter().filter(|f| f.assessment.priority == p).collect();
+        let items: Vec<_> = report.active().filter(|f| f.assessment.priority == p).collect();
         if items.is_empty() {
             continue;
         }
@@ -103,7 +103,7 @@ pub fn to_markdown(report: &Report) -> String {
         let _ = writeln!(o);
     }
 
-    let info: Vec<_> = report.findings.iter().filter(|f| f.assessment.priority == Priority::Info).collect();
+    let info: Vec<_> = report.active().filter(|f| f.assessment.priority == Priority::Info).collect();
     if !info.is_empty() {
         let _ = writeln!(o, "## Inventory: no action needed ({})\n", info.len());
         let _ = writeln!(o, "<details><summary>Show</summary>\n");
@@ -119,6 +119,26 @@ pub fn to_markdown(report: &Report) -> String {
             );
         }
         let _ = writeln!(o, "\n</details>\n");
+    }
+
+    let suppressed: Vec<_> = report.suppressed().collect();
+    if !suppressed.is_empty() {
+        let _ = writeln!(o, "## Suppressed with `aegisq:ignore` ({})\n", suppressed.len());
+        let _ = writeln!(o, "These findings are excluded from the counts and priorities above. Review that each reason still holds.\n");
+        let _ = writeln!(o, "| Asset | Location | Status | Would be | Reason |\n|---|---|---|---|---|");
+        for f in suppressed {
+            let reason = f.finding.suppressed.as_deref().filter(|r| !r.is_empty()).unwrap_or("*no reason given*");
+            let _ = writeln!(
+                o,
+                "| {} | `{}` | {} | {} | {} |",
+                esc(&f.finding.name()),
+                esc(&f.finding.location.to_string()),
+                f.assessment.status.label(),
+                f.assessment.priority.label(),
+                esc(reason)
+            );
+        }
+        let _ = writeln!(o);
     }
 
     let _ = writeln!(o, "## Method and limitations\n");

@@ -12,11 +12,15 @@
 //!
 //! The scanner never writes, never executes project code, never makes network
 //! connections, and never decodes private key material.
+//!
+//! Findings covered by an `aegisq:ignore` comment are marked as suppressed
+//! (see [`suppress`]), not removed.
 
 pub mod deps;
 pub mod material;
 pub mod protocols;
 pub mod source;
+pub mod suppress;
 
 use aegisq_core::Finding;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -56,11 +60,19 @@ pub struct ScanOptions {
     pub include_default_excluded: bool,
     /// Reference time for certificate validity calculations.
     pub now: OffsetDateTime,
+    /// Honour `aegisq:ignore` comments. Turn off to audit what was suppressed.
+    pub honor_suppressions: bool,
 }
 
 impl Default for ScanOptions {
     fn default() -> Self {
-        ScanOptions { max_file_bytes: 2 * 1024 * 1024, exclude: vec![], include_default_excluded: false, now: OffsetDateTime::now_utc() }
+        ScanOptions {
+            max_file_bytes: 2 * 1024 * 1024,
+            exclude: vec![],
+            include_default_excluded: false,
+            now: OffsetDateTime::now_utc(),
+            honor_suppressions: true,
+        }
     }
 }
 
@@ -71,6 +83,8 @@ pub struct ScanStats {
     pub skipped_too_large: usize,
     pub skipped_binary: usize,
     pub skipped_excluded: usize,
+    /// Findings marked as suppressed by `aegisq:ignore`.
+    pub suppressed: usize,
     /// Files scanned per detector kind (`python`, `config.tls`, `manifest`...).
     pub by_kind: BTreeMap<String, usize>,
 }
@@ -222,7 +236,13 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
             _ => {}
         }
         match std::fs::read(entry.path()) {
-            Ok(bytes) => findings.extend(scan_bytes(&rel, &bytes, opts.now, &mut stats)),
+            Ok(bytes) => {
+                let mut found = scan_bytes(&rel, &bytes, opts.now, &mut stats);
+                if opts.honor_suppressions && !found.is_empty() {
+                    stats.suppressed += suppress::apply(&String::from_utf8_lossy(&bytes), &mut found);
+                }
+                findings.extend(found);
+            }
             Err(e) => warnings.push(format!("{rel}: {e}")),
         }
     }
@@ -250,6 +270,19 @@ mod tests {
 
         let opts = ScanOptions { exclude: vec!["src/**".into()], ..Default::default() };
         assert!(scan(root, &opts).unwrap().findings.is_empty());
+    }
+
+    #[test]
+    fn suppressions_are_marked_not_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.py"), "import hashlib\nh = hashlib.md5(b'x')  # aegisq:ignore cache key\n").unwrap();
+        let r = scan(dir.path(), &ScanOptions::default()).unwrap();
+        assert_eq!(r.findings.len(), 1);
+        assert_eq!(r.findings[0].suppressed.as_deref(), Some("cache key"));
+        assert_eq!(r.stats.suppressed, 1);
+
+        let audit = ScanOptions { honor_suppressions: false, ..Default::default() };
+        assert!(scan(dir.path(), &audit).unwrap().findings[0].suppressed.is_none());
     }
 
     #[test]

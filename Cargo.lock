@@ -13,6 +13,7 @@ dependencies = [
  "anyhow",
  "clap",
  "serde_json",
+ "tempfile",
  "time",
  "uuid",
 ]

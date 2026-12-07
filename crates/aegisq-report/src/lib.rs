@@ -4,9 +4,11 @@
 //! * [`sarif`]: SARIF 2.1.0, for code-scanning dashboards and CI.
 //! * [`markdown`]: a prioritised migration report for people.
 //! * [`text`]: a terminal summary.
+//! * [`diff`]: compares two scans, as evidence of migration progress.
 //! * [`Report`] itself serialises to AegisQ's native JSON.
 
 pub mod cbom;
+pub mod diff;
 pub mod markdown;
 pub mod sarif;
 pub mod text;
@@ -74,15 +76,18 @@ pub struct Summary {
     pub action_required: usize,
     /// Hybrid or post-quantum, or symmetric/hash with adequate margin.
     pub pq_safe: usize,
+    /// Findings suppressed with `aegisq:ignore`; not counted above.
+    pub suppressed: usize,
 }
 
 impl Summary {
     pub fn of(findings: &[AssessedFinding]) -> Self {
-        let mut s = Summary { total: findings.len(), ..Default::default() };
+        let active: Vec<&AssessedFinding> = findings.iter().filter(|f| f.is_active()).collect();
+        let mut s = Summary { total: active.len(), suppressed: findings.len() - active.len(), ..Default::default() };
         for p in [Priority::Critical, Priority::High, Priority::Medium, Priority::Low, Priority::Info] {
             s.by_priority.insert(p.label().into(), 0);
         }
-        for f in findings {
+        for f in active {
             *s.by_priority.entry(f.assessment.priority.label().into()).or_default() += 1;
             *s.by_status.entry(f.assessment.status.label().into()).or_default() += 1;
             *s.by_asset.entry(f.finding.asset.label().into()).or_default() += 1;
@@ -140,6 +145,16 @@ impl Report {
             stats,
             warnings,
         }
+    }
+
+    /// Findings that count: everything not suppressed.
+    pub fn active(&self) -> impl Iterator<Item = &AssessedFinding> {
+        self.findings.iter().filter(|f| f.is_active())
+    }
+
+    /// Findings suppressed with `aegisq:ignore`.
+    pub fn suppressed(&self) -> impl Iterator<Item = &AssessedFinding> {
+        self.findings.iter().filter(|f| !f.is_active())
     }
 
     pub fn to_json(&self) -> String {

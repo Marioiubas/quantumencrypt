@@ -10,4 +10,4 @@ pub mod mosca;
 pub mod risk;
 
 pub use config::{Policy, Scope, Thresholds};
-pub use risk::{assess, assess_all, AssessedFinding, Assessment, Priority};
+pub use risk::{assess, assess_all, assign_fingerprints, AssessedFinding, Assessment, Priority};

@@ -85,9 +85,12 @@ fn prop(name: &str, value: impl ToString) -> Value {
 }
 
 fn assessment_props(fs: &[&AssessedFinding]) -> Vec<Value> {
-    // The worst occurrence represents the component.
-    let worst = fs
-        .iter()
+    // The worst active occurrence represents the component; suppressed
+    // occurrences only decide when every occurrence is suppressed.
+    let active: Vec<&&AssessedFinding> = fs.iter().filter(|f| f.is_active()).collect();
+    let pool: Vec<&&AssessedFinding> = if active.is_empty() { fs.iter().collect() } else { active };
+    let worst = pool
+        .into_iter()
         .min_by(|a, b| a.assessment.priority.cmp(&b.assessment.priority).then(b.assessment.score.cmp(&a.assessment.score)))
         .unwrap();
     let a = &worst.assessment;
@@ -99,6 +102,10 @@ fn assessment_props(fs: &[&AssessedFinding]) -> Vec<Value> {
         prop("rationale", &a.rationale),
         prop("occurrences", fs.len()),
     ];
+    let suppressed = fs.iter().filter(|f| !f.is_active()).count();
+    if suppressed > 0 {
+        v.push(prop("suppressedOccurrences", suppressed));
+    }
     if let Some(e) = a.exposure {
         v.push(prop("breachProbability", format!("{:.4}", e.probability)));
         v.push(prop("exposureHorizonYears", format!("{:.2}", e.horizon_years)));
@@ -119,8 +126,15 @@ fn occurrence(f: &AssessedFinding) -> Value {
     if let Some(l) = f.finding.location.line {
         m.insert("line".into(), json!(l));
     }
+    let mut ctx = String::new();
     if !f.finding.evidence.is_empty() {
-        m.insert("additionalContext".into(), json!(format!("[{}] {}", f.finding.detector, f.finding.evidence)));
+        ctx = format!("[{}] {}", f.finding.detector, f.finding.evidence);
+    }
+    if let Some(r) = &f.finding.suppressed {
+        ctx = format!("{ctx} (suppressed: {})", if r.is_empty() { "no reason given" } else { r }).trim_start().to_string();
+    }
+    if !ctx.is_empty() {
+        m.insert("additionalContext".into(), json!(ctx));
     }
     Value::Object(m)
 }
@@ -321,6 +335,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         prop("summary.low", s.count(Priority::Low)),
         prop("summary.actionRequired", s.action_required),
         prop("summary.pqSafe", s.pq_safe),
+        prop("summary.suppressed", s.suppressed),
     ];
 
     json!({

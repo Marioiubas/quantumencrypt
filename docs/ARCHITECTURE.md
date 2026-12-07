@@ -47,6 +47,10 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 
 **Certificates use their validity window.** A leaf that expires in a year has an authentication horizon of one year. A 20-year root CA is bounded by the migration time instead.
 
+**Fingerprints, not line numbers.** Each finding gets a fingerprint: a hash of its path, detector, asset name, algorithm and usage, plus its position among identical findings in the same file. `aegisq diff` and SARIF `partialFingerprints` use it, so moving code does not look like fixing and re-introducing it.
+
+**Suppressions are flags, not deletions.** `aegisq:ignore` sets `Finding.suppressed` to the reason. Every writer filters on `AssessedFinding::is_active()` for counts and gates, and still shows the suppressed finding somewhere a reviewer will see it.
+
 **Merged components in the CBOM.** All occurrences of one algorithm become one `algorithm` component with `evidence.occurrences`. The component's `aegisq:priority` is that of its worst occurrence.
 
 ## Extending
@@ -60,7 +64,7 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 
 The target platform described in the vision (Gateway, Vault, Agility & Policy, Chain, Bench, Studio) builds on this inventory:
 
-- **Migration** diffs CBOMs between two points in time to produce verified-migration evidence.
+- **Migration**: `aegisq diff` (in `aegisq-report/src/diff.rs`) already compares two scans by fingerprint. Next it needs signed reports and CBOM input from other tools.
 - **Agility & Policy** turns `--fail-on` into declarative organisation-wide policy.
 - **Gateway** and **Vault** consume the inventory to decide what to wrap first.
 

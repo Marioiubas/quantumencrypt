@@ -173,6 +173,11 @@ pub struct Finding {
     /// hybrid one in a TLS configuration.
     pub fallback: bool,
     pub notes: Vec<String>,
+    /// Set when the finding was suppressed with an `aegisq:ignore` comment.
+    /// Holds the reason given (possibly empty). Suppressed findings stay in
+    /// the inventory but are excluded from priorities, summaries and CI gates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppressed: Option<String>,
 }
 
 impl Finding {
@@ -187,6 +192,7 @@ impl Finding {
             confidence: Confidence::High,
             fallback: false,
             notes: Vec::new(),
+            suppressed: None,
         }
     }
 
@@ -218,6 +224,33 @@ impl Finding {
             AssetKind::Algorithm => self.algorithm.as_ref().map(|a| a.name.clone()).unwrap_or_else(|| "unknown".into()),
         }
     }
+}
+
+impl Finding {
+    /// The identity of a finding for comparison across scans. It
+    /// deliberately leaves out the line number, so that unrelated edits that
+    /// move code do not make a finding look resolved and re-introduced.
+    pub fn identity_key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.location.path,
+            self.detector,
+            self.name(),
+            self.algorithm.as_ref().map(|a| a.id()).unwrap_or_default(),
+            self.usage.label()
+        )
+    }
+}
+
+/// Stable fingerprint: 64-bit FNV-1a of an identity key and its occurrence
+/// index among findings with the same key in the same file, as 16 hex digits.
+pub fn fingerprint(identity_key: &str, occurrence: usize) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in identity_key.bytes().chain(b"#".iter().copied()).chain(occurrence.to_string().bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
 }
 
 fn short_dn(dn: &str) -> String {
@@ -287,5 +320,26 @@ mod tests {
     fn caps_length() {
         let long = "x ".repeat(200);
         assert!(redact(&long).chars().count() <= 160);
+    }
+
+    #[test]
+    fn fingerprints_ignore_line_numbers_but_not_identity() {
+        let at = |line| {
+            Finding::new(
+                AssetKind::Algorithm,
+                Some(crate::algorithm::md5()),
+                Usage::Integrity,
+                Location { path: "a.py".into(), line: Some(line) },
+                "py.md5",
+            )
+        };
+        assert_eq!(at(3).identity_key(), at(90).identity_key());
+        let k = at(3).identity_key();
+        assert_eq!(fingerprint(&k, 0), fingerprint(&k, 0));
+        assert_ne!(fingerprint(&k, 0), fingerprint(&k, 1));
+        assert_eq!(fingerprint(&k, 0).len(), 16);
+        let mut other = at(3);
+        other.location.path = "b.py".into();
+        assert_ne!(fingerprint(&other.identity_key(), 0), fingerprint(&k, 0));
     }
 }

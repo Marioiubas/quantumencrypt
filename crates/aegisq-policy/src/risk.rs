@@ -67,6 +67,33 @@ pub struct AssessedFinding {
     #[serde(flatten)]
     pub finding: Finding,
     pub assessment: Assessment,
+    /// Stable identifier across scans (see [`aegisq_core::fingerprint`]).
+    #[serde(default)]
+    pub fingerprint: String,
+}
+
+impl AssessedFinding {
+    /// Suppressed findings are kept in the inventory but do not count
+    /// towards summaries, priorities shown to people, or CI gates.
+    pub fn is_active(&self) -> bool {
+        self.finding.suppressed.is_none()
+    }
+}
+
+/// Give every finding its fingerprint: the identity key plus the finding's
+/// position, by line, among findings with the same key.
+pub fn assign_fingerprints(findings: &mut [AssessedFinding]) {
+    use std::collections::BTreeMap;
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, f) in findings.iter().enumerate() {
+        groups.entry(f.finding.identity_key()).or_default().push(i);
+    }
+    for (key, mut idx) in groups {
+        idx.sort_by_key(|&i| (findings[i].finding.location.line, i));
+        for (n, i) in idx.into_iter().enumerate() {
+            findings[i].fingerprint = aegisq_core::fingerprint(&key, n);
+        }
+    }
 }
 
 /// Effective quantum status of a finding.
@@ -245,9 +272,10 @@ pub fn assess_all(findings: Vec<Finding>, policy: &Policy) -> Vec<AssessedFindin
         .into_iter()
         .map(|f| {
             let assessment = assess(&f, policy);
-            AssessedFinding { finding: f, assessment }
+            AssessedFinding { finding: f, assessment, fingerprint: String::new() }
         })
         .collect();
+    assign_fingerprints(&mut out);
     out.sort_by(|a, b| {
         a.assessment
             .priority

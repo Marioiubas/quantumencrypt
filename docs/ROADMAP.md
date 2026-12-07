@@ -20,11 +20,14 @@ The order follows the vision document's recommendation: get the inventory right 
 - [ ] **Authorised live probes.** TLS handshakes that record negotiated groups and certificates, and SSH KEX offers. Probes run only against an explicit allow-list of targets, and the CLI refuses to scan targets that are not on it
 - [ ] **Binary and archive scanning**: JAR/WAR class constants, ELF/PE imports of libcrypto, container image layers
 - [ ] **Cloud KMS and HSM inventories** from exported configuration (key specs only, never key material)
-- [ ] False-positive suppression with an `aegisq:ignore` comment and a baseline file
+- [x] Suppression with an `aegisq:ignore` comment and a reason; suppressed findings stay visible (JSON, CBOM, Markdown, SARIF `inSource`)
+- [x] Stable finding fingerprints that survive line moves (also emitted as SARIF `partialFingerprints`)
 
 ## v0.3 Migration evidence
 
-- [ ] **CBOM diff**: `aegisq diff before.cbom.json after.cbom.json`. It reports what was migrated, what regressed and what is new, with evidence suitable for auditors
+- [x] **Scan diff**: `aegisq diff before.json after.json` reports resolved, new, worsened, improved and newly suppressed findings, as text, JSON or a Markdown progress report; `--fail-on-new` gates pull requests on regressions only
+- [ ] Diff directly from CBOMs produced by other tools (needs per-occurrence identity in the CBOM)
+- [ ] Signed scan reports, so a diff can serve as tamper-evident evidence for auditors
 - [ ] **Policy as code**: declarative rules (for example "no RSA key transport in scope *Archive* after 2027-06-30") evaluated against a CBOM
 - [ ] Mapping to regulatory timelines (configurable; nothing hard-coded)
 

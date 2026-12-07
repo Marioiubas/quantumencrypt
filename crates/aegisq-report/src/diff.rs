@@ -1,0 +1,423 @@
+//! Compare two AegisQ scans.
+//!
+//! `aegisq diff before.json after.json` matches findings by fingerprint (see
+//! [`aegisq_core::fingerprint`]): path, detector, asset, algorithm and usage,
+//! but not the line number. The result is evidence of migration progress:
+//! what was resolved, what is new, and what changed priority.
+//!
+//! Two limits are worth stating in every report. "Resolved" means *no longer
+//! detected by static analysis*, not proven removed from production. And a
+//! renamed file shows up as one resolved and one new finding.
+
+use crate::Summary;
+use aegisq_policy::{assign_fingerprints, AssessedFinding, Priority};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+/// The parts of an AegisQ JSON report that a diff needs.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Snapshot {
+    pub subject: String,
+    pub generated: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub assumptions: serde_json::Value,
+    pub findings: Vec<AssessedFinding>,
+}
+
+impl Snapshot {
+    /// Parse an AegisQ JSON report. Fingerprints are always recomputed, so
+    /// reports from any version of the tool compare consistently.
+    pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
+        let mut snap: Snapshot = serde_json::from_str(s)?;
+        assign_fingerprints(&mut snap.findings);
+        Ok(snap)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Change {
+    /// Present now, absent before.
+    New,
+    /// Present in both, at a more urgent priority now.
+    Worsened,
+    /// Suppressed before, active now.
+    Unsuppressed,
+    /// Newly suppressed with `aegisq:ignore`, whether or not it existed before.
+    Suppressed,
+    /// Present in both, at a less urgent priority now.
+    Improved,
+    /// Present before, no longer detected.
+    Resolved,
+    /// Present in both at the same priority.
+    Unchanged,
+}
+
+impl Change {
+    pub fn label(self) -> &'static str {
+        match self {
+            Change::New => "new",
+            Change::Worsened => "worsened",
+            Change::Unsuppressed => "unsuppressed",
+            Change::Suppressed => "suppressed",
+            Change::Improved => "improved",
+            Change::Resolved => "resolved",
+            Change::Unchanged => "unchanged",
+        }
+    }
+
+    /// Changes that make the estate worse and can gate CI.
+    pub fn is_regression(self) -> bool {
+        matches!(self, Change::New | Change::Worsened | Change::Unsuppressed)
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Entry {
+    pub change: Change,
+    pub fingerprint: String,
+    pub asset: String,
+    /// Location in the newer scan, or in the older one for resolved findings.
+    pub location: String,
+    pub status: String,
+    pub priority_before: Option<Priority>,
+    pub priority_after: Option<Priority>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppression_reason: Option<String>,
+}
+
+impl Entry {
+    /// The priority that matters for this change: the current one, or the
+    /// former one for resolved findings.
+    pub fn priority(&self) -> Priority {
+        self.priority_after.or(self.priority_before).unwrap_or(Priority::Info)
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Side {
+    pub subject: String,
+    pub generated: String,
+    pub summary: Summary,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Diff {
+    pub tool: &'static str,
+    pub version: &'static str,
+    pub before: Side,
+    pub after: Side,
+    pub counts: BTreeMap<String, usize>,
+    pub entries: Vec<Entry>,
+    pub warnings: Vec<String>,
+}
+
+fn entry(change: Change, f: &AssessedFinding, before: Option<Priority>, after: Option<Priority>) -> Entry {
+    Entry {
+        change,
+        fingerprint: f.fingerprint.clone(),
+        asset: f.finding.name(),
+        location: f.finding.location.to_string(),
+        status: f.assessment.status.label().to_string(),
+        priority_before: before,
+        priority_after: after,
+        suppression_reason: f.finding.suppressed.clone(),
+    }
+}
+
+/// Compare two snapshots. Unchanged findings are counted but only listed
+/// when `include_unchanged` is set.
+pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Diff {
+    let old: BTreeMap<&str, &AssessedFinding> = before.findings.iter().map(|f| (f.fingerprint.as_str(), f)).collect();
+    let new: BTreeMap<&str, &AssessedFinding> = after.findings.iter().map(|f| (f.fingerprint.as_str(), f)).collect();
+    let mut entries = Vec::new();
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for c in
+        [Change::New, Change::Worsened, Change::Unsuppressed, Change::Suppressed, Change::Improved, Change::Resolved, Change::Unchanged]
+    {
+        counts.insert(c.label().into(), 0);
+    }
+
+    for (fp, a) in &new {
+        let pa = a.assessment.priority;
+        let e = match old.get(fp) {
+            None if a.is_active() => entry(Change::New, a, None, Some(pa)),
+            None => entry(Change::Suppressed, a, None, Some(pa)),
+            Some(b) => {
+                let pb = b.assessment.priority;
+                match (b.is_active(), a.is_active()) {
+                    (true, false) => entry(Change::Suppressed, a, Some(pb), Some(pa)),
+                    (false, true) => entry(Change::Unsuppressed, a, Some(pb), Some(pa)),
+                    (false, false) => continue,
+                    (true, true) if pa < pb => entry(Change::Worsened, a, Some(pb), Some(pa)),
+                    (true, true) if pa > pb => entry(Change::Improved, a, Some(pb), Some(pa)),
+                    (true, true) => entry(Change::Unchanged, a, Some(pb), Some(pa)),
+                }
+            }
+        };
+        *counts.entry(e.change.label().into()).or_default() += 1;
+        if e.change != Change::Unchanged || include_unchanged {
+            entries.push(e);
+        }
+    }
+    for (fp, b) in &old {
+        if !new.contains_key(fp) && b.is_active() {
+            *counts.entry(Change::Resolved.label().into()).or_default() += 1;
+            entries.push(entry(Change::Resolved, b, Some(b.assessment.priority), None));
+        }
+    }
+    entries.sort_by(|x, y| x.change.cmp(&y.change).then(x.priority().cmp(&y.priority())).then(x.location.cmp(&y.location)));
+
+    let mut warnings = Vec::new();
+    if before.assumptions != after.assumptions {
+        warnings.push(
+            "The two scans used different policy assumptions (lifetimes, scopes or CRQC curve). Priority changes may come from the policy, not the code."
+                .into(),
+        );
+    }
+    if !before.version.is_empty() && before.version != after.version {
+        warnings.push(format!(
+            "The scans were made with different AegisQ versions ({} and {}). New or resolved findings may come from changed detection rules.",
+            before.version, after.version
+        ));
+    }
+
+    Diff {
+        tool: "aegisq",
+        version: aegisq_core::VERSION,
+        before: Side { subject: before.subject.clone(), generated: before.generated.clone(), summary: Summary::of(&before.findings) },
+        after: Side { subject: after.subject.clone(), generated: after.generated.clone(), summary: Summary::of(&after.findings) },
+        counts,
+        entries,
+        warnings,
+    }
+}
+
+impl Diff {
+    pub fn count(&self, c: Change) -> usize {
+        self.counts.get(c.label()).copied().unwrap_or(0)
+    }
+
+    /// Regressions (new, worsened, unsuppressed) at or above `threshold`.
+    pub fn regressions_at_or_above(&self, threshold: Priority) -> usize {
+        self.entries.iter().filter(|e| e.change.is_regression() && e.priority() <= threshold).count()
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("diff serialises")
+    }
+}
+
+fn movement(e: &Entry) -> String {
+    match (e.priority_before, e.priority_after) {
+        (Some(b), Some(a)) if a != b => format!("{} → {}", b.label(), a.label()),
+        _ => e.priority().label().to_string(),
+    }
+}
+
+const HEADLINE: [Priority; 4] = [Priority::Critical, Priority::High, Priority::Medium, Priority::Low];
+
+fn delta(before: usize, after: usize) -> String {
+    let d = after as i64 - before as i64;
+    match d {
+        0 => format!("{before} → {after}"),
+        _ => format!("{before} → {after} ({d:+})"),
+    }
+}
+
+/// Terminal rendering.
+pub fn to_text(d: &Diff) -> String {
+    let mut o = String::new();
+    let (b, a) = (&d.before.summary, &d.after.summary);
+    let _ = writeln!(
+        o,
+        "AegisQ diff {}: {} ({}) → {} ({})",
+        d.version, d.before.subject, d.before.generated, d.after.subject, d.after.generated
+    );
+    let _ = writeln!(o);
+    let _ = writeln!(o, "  need action   {}", delta(b.action_required, a.action_required));
+    for p in HEADLINE {
+        let _ = writeln!(o, "  {:<13} {}", p.label(), delta(b.count(p), a.count(p)));
+    }
+    let _ = writeln!(o, "  pq-safe       {}", delta(b.pq_safe, a.pq_safe));
+    let _ = writeln!(o);
+    let _ = writeln!(
+        o,
+        "  resolved {}   new {}   worsened {}   improved {}   suppressed {}   unsuppressed {}   unchanged {}",
+        d.count(Change::Resolved),
+        d.count(Change::New),
+        d.count(Change::Worsened),
+        d.count(Change::Improved),
+        d.count(Change::Suppressed),
+        d.count(Change::Unsuppressed),
+        d.count(Change::Unchanged)
+    );
+    if !d.entries.is_empty() {
+        let _ = writeln!(o);
+        let _ = writeln!(o, "  {:<12} {:<20} {:<34} LOCATION", "CHANGE", "PRIORITY", "ASSET");
+        for e in &d.entries {
+            let asset: String =
+                if e.asset.chars().count() > 34 { e.asset.chars().take(33).collect::<String>() + "…" } else { e.asset.clone() };
+            let _ = writeln!(o, "  {:<12} {:<20} {:<34} {}", e.change.label(), movement(e), asset, e.location);
+        }
+    }
+    for w in &d.warnings {
+        let _ = writeln!(o, "\n  warning: {w}");
+    }
+    o
+}
+
+fn esc(s: &str) -> String {
+    s.replace('|', "\\|").replace('\n', " ")
+}
+
+/// Markdown rendering: a migration progress report.
+pub fn to_markdown(d: &Diff) -> String {
+    let mut o = String::new();
+    let (b, a) = (&d.before.summary, &d.after.summary);
+    let _ = writeln!(o, "# Post-quantum migration progress: {}\n", esc(&d.after.subject));
+    let _ = writeln!(
+        o,
+        "Comparison of the AegisQ scan of **{}** ({}) with the scan of **{}** ({}).\n",
+        esc(&d.before.subject),
+        d.before.generated,
+        esc(&d.after.subject),
+        d.after.generated
+    );
+    for w in &d.warnings {
+        let _ = writeln!(o, "> **Warning:** {}\n", esc(w));
+    }
+    let _ = writeln!(o, "## Estate\n");
+    let _ = writeln!(o, "| | Before | After | Change |\n|---|---:|---:|---:|");
+    let mut rows: Vec<(&str, usize, usize)> = vec![("Need action", b.action_required, a.action_required)];
+    for p in HEADLINE {
+        rows.push((p.label(), b.count(p), a.count(p)));
+    }
+    rows.push(("Post-quantum safe", b.pq_safe, a.pq_safe));
+    rows.push(("Suppressed", b.suppressed, a.suppressed));
+    for (name, x, y) in rows {
+        let _ = writeln!(o, "| {name} | {x} | {y} | {:+} |", y as i64 - x as i64);
+    }
+    let _ = writeln!(o);
+
+    for (c, title, note) in [
+        (
+            Change::Resolved,
+            "Resolved",
+            "No longer detected. Confirm the old cryptography is also gone from deployed systems and that old keys were revoked.",
+        ),
+        (Change::Improved, "Improved", ""),
+        (Change::New, "New", ""),
+        (
+            Change::Worsened,
+            "Worsened",
+            "Usually a policy change (lifetimes, CRQC curve) or a shorter-lived certificate replacing a longer one.",
+        ),
+        (Change::Unsuppressed, "No longer suppressed", ""),
+        (Change::Suppressed, "Newly suppressed", "Excluded from the counts above by an `aegisq:ignore` comment. Check each reason."),
+    ] {
+        let items: Vec<&Entry> = d.entries.iter().filter(|e| e.change == c).collect();
+        if items.is_empty() {
+            continue;
+        }
+        let _ = writeln!(o, "## {title} ({})\n", items.len());
+        if !note.is_empty() {
+            let _ = writeln!(o, "{note}\n");
+        }
+        let _ = writeln!(o, "| Asset | Location | Status | Priority | Note |\n|---|---|---|---|---|");
+        for e in items {
+            let reason = e.suppression_reason.as_deref().map(|r| if r.is_empty() { "no reason given" } else { r }).unwrap_or("");
+            let _ = writeln!(o, "| {} | `{}` | {} | {} | {} |", esc(&e.asset), esc(&e.location), e.status, movement(e), esc(reason));
+        }
+        let _ = writeln!(o);
+    }
+    let _ = writeln!(o, "## How to read this\n");
+    let _ = writeln!(
+        o,
+        "- Findings are matched by path, detector, asset, algorithm and usage, not by line number, so moved code is not reported as changed. A renamed file appears as one resolved and one new finding.\n\
+         - *Resolved* means not detected by static analysis in the newer scan. It is evidence of progress, not proof that the cryptography is gone from production.\n\
+         - Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority changed."
+    );
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aegisq_core::{algorithm, AssetKind, Finding, Location, Usage};
+    use aegisq_policy::{assess_all, Policy};
+
+    fn snap(findings: Vec<Finding>) -> Snapshot {
+        Snapshot {
+            subject: "s".into(),
+            generated: "t".into(),
+            version: String::new(),
+            assumptions: serde_json::Value::Null,
+            findings: assess_all(findings, &Policy::default()),
+        }
+    }
+
+    fn f(a: aegisq_core::Algorithm, usage: Usage, path: &str, line: usize) -> Finding {
+        Finding::new(AssetKind::Algorithm, Some(a), usage, Location { path: path.into(), line: Some(line) }, "t")
+    }
+
+    #[test]
+    fn resolved_new_and_moved() {
+        let before = snap(vec![
+            f(algorithm::rsa(Some(2048)), Usage::KeyEstablishment, "a.py", 10),
+            f(algorithm::md5(), Usage::Integrity, "b.py", 3),
+        ]);
+        let after = snap(vec![
+            // RSA replaced by ML-KEM; MD5 moved down the file.
+            f(algorithm::ml_kem(768), Usage::KeyEstablishment, "a.py", 10),
+            f(algorithm::md5(), Usage::Integrity, "b.py", 40),
+        ]);
+        let d = diff(&before, &after, false);
+        assert_eq!(d.count(Change::Resolved), 1);
+        assert_eq!(d.count(Change::New), 1);
+        assert_eq!(d.count(Change::Unchanged), 1);
+        assert_eq!(d.entries.len(), 2);
+        assert_eq!(d.entries[0].change, Change::New);
+        assert_eq!(d.entries[0].priority(), Priority::Info);
+        assert_eq!(d.regressions_at_or_above(Priority::Low), 0);
+        assert_eq!(d.after.summary.action_required, 1);
+        assert_eq!(d.before.summary.action_required, 2);
+    }
+
+    #[test]
+    fn suppression_is_not_resolution() {
+        let before = snap(vec![f(algorithm::sha1(), Usage::Integrity, "a.py", 1)]);
+        let mut silenced = f(algorithm::sha1(), Usage::Integrity, "a.py", 1);
+        silenced.suppressed = Some("test vector".into());
+        let after = snap(vec![silenced]);
+        let d = diff(&before, &after, false);
+        assert_eq!(d.count(Change::Suppressed), 1);
+        assert_eq!(d.count(Change::Resolved), 0);
+        assert_eq!(d.entries[0].suppression_reason.as_deref(), Some("test vector"));
+        let back = diff(&after, &before, false);
+        assert_eq!(back.count(Change::Unsuppressed), 1);
+        assert_eq!(back.regressions_at_or_above(Priority::Critical), 1);
+    }
+
+    #[test]
+    fn new_regressions_gate() {
+        let before = snap(vec![]);
+        let after = snap(vec![f(algorithm::des(), Usage::DataEncryption, "x.go", 5)]);
+        let d = diff(&before, &after, false);
+        assert_eq!(d.regressions_at_or_above(Priority::Critical), 1);
+        assert!(to_text(&d).contains("new"));
+        assert!(to_markdown(&d).contains("## New (1)"));
+    }
+
+    #[test]
+    fn policy_change_is_warned() {
+        let mut before = snap(vec![]);
+        before.assumptions = serde_json::json!({"migration_years": 5});
+        let mut after = snap(vec![]);
+        after.assumptions = serde_json::json!({"migration_years": 8});
+        assert_eq!(diff(&before, &after, false).warnings.len(), 1);
+    }
+}

@@ -11,7 +11,9 @@ pub mod algorithm;
 pub mod finding;
 
 pub use algorithm::{identify, identify_all, Algorithm, Family, Primitive, QuantumStatus};
-pub use finding::{AssetKind, CertificateInfo, Confidence, Finding, KeyMaterialKind, LibraryInfo, Location, ProtocolInfo, Usage};
+pub use finding::{
+    fingerprint, AssetKind, CertificateInfo, Confidence, Finding, KeyMaterialKind, LibraryInfo, Location, ProtocolInfo, Usage,
+};
 
 /// Version of the AegisQ toolchain, embedded in reports.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

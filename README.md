@@ -55,6 +55,10 @@ aegisq classify X25519MLKEM768 SHA1withRSA ecdh-sha2-nistp256 2.16.840.1.101.3.4
 aegisq mosca --data-lifetime 25 --migration-years 6
 ```
 
+```bash
+aegisq diff before.json after.json
+```
+
 ## What it finds
 
 | Source | Examples |
@@ -112,6 +116,48 @@ See [docs/SECURITY_ASSUMPTIONS.md](docs/SECURITY_ASSUMPTIONS.md) for the full mo
 | `text` | Terminal summary (default) |
 
 To gate CI on the scan, add `--fail-on high`: the command exits with status 1 when any finding is at or above that priority. Status 2 means the scan itself failed.
+
+## Tracking migration progress
+
+`aegisq diff` compares two JSON reports and shows what was resolved, what is new and what changed priority. Findings are matched by path, rule, asset, algorithm and usage, not by line number, so code that merely moved is not reported as changed.
+
+```bash
+aegisq scan . --json before.json        # e.g. on the main branch, or last quarter
+```
+
+```bash
+aegisq scan . --json after.json         # after the migration work
+```
+
+```bash
+aegisq diff before.json after.json --format markdown --output progress.md
+```
+
+```text
+  need action   41 → 34 (-7)
+  critical      10 → 6 (-4)
+  high          17 → 12 (-5)
+  ...
+  resolved 7   new 2   worsened 0   improved 3   suppressed 1   unsuppressed 0   unchanged 50
+
+  CHANGE       PRIORITY             ASSET                              LOCATION
+  new          info                 ML-KEM-768                         services/archive/archive.py:12
+  suppressed   critical             MD5                                services/identity/identity.py:16
+  improved     high → low           TLS ssl_ecdh_curve                 infra/nginx/nginx.conf:11
+  resolved     high                 RSA-3072                           services/archive/archive.py:8
+```
+
+In a pull request, `aegisq diff main.json pr.json --fail-on-new high` fails only on findings the change introduces or makes worse. *Resolved* means no longer detected by static analysis. It is evidence of progress, not proof that the old cryptography is gone from production. The diff warns when the two scans used different policies or AegisQ versions.
+
+## Suppressing a finding
+
+Put `aegisq:ignore` and a reason on the finding's line, or in a comment on the line directly above it:
+
+```python
+session = hashlib.md5(customer_id.encode()).hexdigest()  # aegisq:ignore not a security boundary; app retired 2027-03
+```
+
+Suppressed findings are not deleted. They are excluded from the counts, priorities and `--fail-on`, but they stay in the JSON and the CBOM, are listed with their reasons in the Markdown report, and appear as dismissed (`inSource` suppressions) in SARIF. `aegisq diff` reports a newly suppressed finding as *suppressed*, never as *resolved*. Private-key findings cannot be suppressed. Run with `--no-suppressions` to audit everything that has been silenced.
 
 ## Design principles
 

@@ -48,28 +48,31 @@ pub fn to_text(report: &Report, min: Priority) -> String {
     );
     let _ = writeln!(o);
 
-    let shown: Vec<_> = report.findings.iter().filter(|f| f.assessment.priority <= min).collect();
+    let shown: Vec<_> = report.active().filter(|f| f.assessment.priority <= min).collect();
     if shown.is_empty() {
         let _ = writeln!(o, "  No findings at or above '{}'.", min.label());
-        return o;
+    } else {
+        let _ = writeln!(o, "  {:<9} {:>5}  {:<34} {:<20} {:>6}  LOCATION", "PRIORITY", "SCORE", "ASSET", "STATUS", "P(Z<H)");
+        for f in &shown {
+            let p = f.assessment.exposure.map(|e| pct(e.probability)).unwrap_or_else(|| "-".into());
+            let _ = writeln!(
+                o,
+                "  {:<9} {:>5}  {:<34} {:<20} {:>6}  {}",
+                f.assessment.priority.label(),
+                f.assessment.score,
+                truncate(&f.finding.name(), 34),
+                f.assessment.status.label(),
+                p,
+                f.finding.location
+            );
+        }
     }
-    let _ = writeln!(o, "  {:<9} {:>5}  {:<34} {:<20} {:>6}  LOCATION", "PRIORITY", "SCORE", "ASSET", "STATUS", "P(Z<H)");
-    for f in &shown {
-        let p = f.assessment.exposure.map(|e| pct(e.probability)).unwrap_or_else(|| "-".into());
-        let _ = writeln!(
-            o,
-            "  {:<9} {:>5}  {:<34} {:<20} {:>6}  {}",
-            f.assessment.priority.label(),
-            f.assessment.score,
-            truncate(&f.finding.name(), 34),
-            f.assessment.status.label(),
-            p,
-            f.finding.location
-        );
-    }
-    let hidden = report.findings.len() - shown.len();
+    let hidden = s.total - shown.len();
     if hidden > 0 {
         let _ = writeln!(o, "\n  {hidden} lower-priority findings hidden (use --min-priority info to show all).");
+    }
+    if s.suppressed > 0 {
+        let _ = writeln!(o, "\n  {} finding(s) suppressed with aegisq:ignore (reasons in the JSON and Markdown reports).", s.suppressed);
     }
     if !report.warnings.is_empty() {
         let _ = writeln!(o, "\n  {} warnings during scan (see JSON output).", report.warnings.len());

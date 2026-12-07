@@ -3,7 +3,7 @@
 use aegisq_discovery::{scan, ScanOptions};
 use aegisq_policy::mosca::{self, MoscaInputs};
 use aegisq_policy::{assess_all, Policy, Priority};
-use aegisq_report::{cbom, markdown, sarif, text, Report};
+use aegisq_report::{cbom, diff, markdown, sarif, text, Report};
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,8 @@ enum Format {
 enum Command {
     /// Scan a directory or file and report its cryptography.
     Scan(Box<ScanArgs>),
+    /// Compare two AegisQ JSON reports (from `scan --json`) to track migration progress.
+    Diff(DiffArgs),
     /// Classify algorithm, cipher-suite, group or OID names.
     Classify {
         /// Names such as RSA-2048, SHA256withECDSA, X25519MLKEM768, ecdh-sha2-nistp256, 1.3.101.112.
@@ -87,12 +89,42 @@ struct ScanArgs {
     /// Also scan vendored, dependency and build directories.
     #[arg(long)]
     include_vendored: bool,
+    /// Ignore `aegisq:ignore` comments, to audit what has been suppressed.
+    #[arg(long)]
+    no_suppressions: bool,
     /// Hide findings below this priority in text output.
     #[arg(long, default_value = "low")]
     min_priority: String,
     /// Exit with status 1 if any finding is at or above this priority.
     #[arg(long)]
     fail_on: Option<String>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DiffFormat {
+    Text,
+    Json,
+    Markdown,
+}
+
+#[derive(clap::Args)]
+struct DiffArgs {
+    /// Earlier AegisQ JSON report.
+    before: PathBuf,
+    /// Later AegisQ JSON report.
+    after: PathBuf,
+    /// Output format.
+    #[arg(long, short, value_enum, default_value = "text")]
+    format: DiffFormat,
+    /// Write the output to this file instead of stdout.
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+    /// Also list findings that did not change.
+    #[arg(long)]
+    include_unchanged: bool,
+    /// Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority.
+    #[arg(long)]
+    fail_on_new: Option<String>,
 }
 
 fn parse_priority(s: &str) -> Result<Priority> {
@@ -132,7 +164,13 @@ fn run_scan(a: ScanArgs) -> Result<ExitCode> {
     }
 
     let now = OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond");
-    let opts = ScanOptions { exclude: a.exclude.clone(), include_default_excluded: a.include_vendored, now, ..Default::default() };
+    let opts = ScanOptions {
+        exclude: a.exclude.clone(),
+        include_default_excluded: a.include_vendored,
+        now,
+        honor_suppressions: !a.no_suppressions,
+        ..Default::default()
+    };
     let result = scan(&a.path, &opts)?;
     let subject = std::fs::canonicalize(&a.path)
         .ok()
@@ -174,9 +212,41 @@ fn run_scan(a: ScanArgs) -> Result<ExitCode> {
     }
 
     if let Some(threshold) = fail_on {
-        let hits = report.findings.iter().filter(|f| f.assessment.priority <= threshold).count();
+        let hits = report.active().filter(|f| f.assessment.priority <= threshold).count();
         if hits > 0 {
             eprintln!("aegisq: {hits} finding(s) at or above '{}'", threshold.label());
+            return Ok(ExitCode::from(1));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn read_snapshot(path: &Path) -> Result<diff::Snapshot> {
+    let s = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    if s.contains("\"bomFormat\"") {
+        bail!("{} is a CBOM; aegisq diff needs AegisQ JSON reports (aegisq scan --json FILE)", path.display());
+    }
+    diff::Snapshot::from_json(&s).with_context(|| format!("{} is not an AegisQ JSON report", path.display()))
+}
+
+fn run_diff(a: DiffArgs) -> Result<ExitCode> {
+    let fail_on = a.fail_on_new.as_deref().map(parse_priority).transpose()?;
+    let before = read_snapshot(&a.before)?;
+    let after = read_snapshot(&a.after)?;
+    let d = diff::diff(&before, &after, a.include_unchanged);
+    let out = match a.format {
+        DiffFormat::Text => diff::to_text(&d),
+        DiffFormat::Json => d.to_json(),
+        DiffFormat::Markdown => diff::to_markdown(&d),
+    };
+    match &a.output {
+        Some(p) => write_out(p, &out)?,
+        None => print!("{out}"),
+    }
+    if let Some(threshold) = fail_on {
+        let hits = d.regressions_at_or_above(threshold);
+        if hits > 0 {
+            eprintln!("aegisq: {hits} new or worsened finding(s) at or above '{}'", threshold.label());
             return Ok(ExitCode::from(1));
         }
     }
@@ -236,6 +306,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let r = match cli.command {
         Command::Scan(a) => run_scan(*a),
+        Command::Diff(a) => run_diff(a),
         Command::Classify { names } => run_classify(names),
         Command::Mosca { data_lifetime, migration_years, config } => run_mosca(data_lifetime, migration_years, config),
     };
