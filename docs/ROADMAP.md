@@ -35,8 +35,10 @@ The order follows the vision document's recommendation: get the inventory right 
 
 ## v0.4 Bench
 
-- [ ] Known-answer-test harness for ML-KEM, ML-DSA and SLH-DSA providers against NIST ACVP vectors
-- [ ] Interoperability matrix for hybrid TLS 1.3 (X25519MLKEM768) across OpenSSL ≥ 3.5, BoringSSL, rustls and Go
+- [x] **Known-answer tests** (`aegisq bench kat`) for ML-KEM and ML-DSA against NIST ACVP vectors, with aws-lc-rs and RustCrypto `ml-kem`/`ml-dsa` as providers. A trimmed subset is embedded, pinned by commit and SHA-256; CI also runs the full sets. Unsupported operations are reported as skipped, and negative controls check that wrong answers fail
+- [ ] SLH-DSA (FIPS 205) known-answer tests, and more providers (OpenSSL ≥ 3.5, liboqs, BoringSSL)
+- [x] **Hybrid TLS 1.3 interoperability** between rustls (aws-lc-rs) and Go 1.24 `crypto/tls`, in both directions, with classical-only and `GODEBUG=tlsmlkem=0` controls, and `aegisq probe` against the Go server
+- [ ] Extend the matrix to OpenSSL ≥ 3.5 and BoringSSL, and to SecP256r1MLKEM768
 - [ ] Performance and size measurements (handshake bytes, signature sizes) to feed capacity planning
 
 ## Later: components that *implement* cryptography

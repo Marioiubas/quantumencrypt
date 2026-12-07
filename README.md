@@ -10,7 +10,7 @@ This repository contains the first component, **AegisQ Discovery**. It is a read
 2. writes it out as a **CycloneDX 1.6 Cryptography Bill of Materials (CBOM)**,
 3. ranks every finding with an explicit **Mosca risk model**, so teams can see what to migrate first and why.
 
-A companion command, `aegisq probe`, checks what allow-listed TLS and SSH endpoints actually **negotiate**, not just what their configuration offers.
+A companion command, `aegisq probe`, checks what allow-listed TLS and SSH endpoints actually **negotiate**, not just what their configuration offers. `aegisq bench kat` checks post-quantum providers against NIST's known-answer test vectors.
 
 > **Status: prototype.** AegisQ v0.1 has not been externally reviewed. It analyses cryptography and never implements it. Treat its output as a starting inventory to verify, not as an audit.
 
@@ -20,7 +20,7 @@ A companion command, `aegisq probe`, checks what allow-listed TLS and SSH endpoi
 cargo build --release
 ```
 
-This needs Rust 1.90 or later, a C compiler and CMake: the tree-sitter grammars (used to parse Python, Java and Go) and AWS-LC (used by `aegisq probe`) are C. `cargo build --release --no-default-features` builds a pure-Rust scanner that uses line rules only and has no `probe` command.
+This needs Rust 1.90 or later, a C compiler and CMake: the tree-sitter grammars (used to parse Python, Java and Go) and AWS-LC (used by `aegisq probe` and `aegisq bench`) are C. `cargo build --release --no-default-features` builds a pure-Rust scanner that uses line rules only and has neither `probe` nor `bench`.
 
 ```bash
 ./target/release/aegisq scan examples/simulated-bank
@@ -81,6 +81,48 @@ aegisq probe --allow-list allow-list.toml tls://online.bank.example:443 --json p
 | SSH | Exchanges version banners and reads the server's clear-text `SSH_MSG_KEXINIT`, then disconnects. No key exchange, no authentication | KEX (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`, classical), host-key, cipher and MAC lists |
 
 Probe findings use the same model as scan findings, with locations such as `tls://online.bank.example:443`, so every output format, `--fail-on`, policy scopes (`paths = ["tls://online.bank.example:*"]`) and `aegisq diff` work on them. Only probe systems you own or are authorised to assess.
+
+## Checking post-quantum providers
+
+`aegisq bench kat` runs NIST's ACVP known-answer tests for ML-KEM (FIPS 203) and ML-DSA (FIPS 204) against two built-in providers: **aws-lc-rs** (AWS-LC, the library rustls and `aegisq probe` use) and RustCrypto's pure-Rust **`ml-kem`** and **`ml-dsa`**.
+
+```bash
+aegisq bench kat
+```
+
+With no arguments it uses 99 cases embedded in the binary, trimmed from the [ACVP-Server](https://github.com/usnistgov/ACVP-Server) vectors at a pinned commit: per test group, the smallest cases, a valid and an invalid case where the group has both, and an empty-context case where it has one. [MANIFEST.json](crates/aegisq-bench/vectors/MANIFEST.json) lists every case kept and the SHA-256 of each source and trimmed file; NIST's notice is in [NOTICE.md](crates/aegisq-bench/vectors/NOTICE.md). To run the full sets (855 cases), download them; `--manifest` refuses any file whose SHA-256 differs from the pinned one:
+
+```bash
+python3 scripts/acvp_vectors.py fetch --out acvp --manifest crates/aegisq-bench/vectors/MANIFEST.json
+```
+
+```bash
+aegisq bench kat --vectors acvp --format json --output kat.json
+```
+
+Exit status: 0 when every test that ran passed, 1 when any failed, 2 on an error (including when nothing could run). A provider is asked only for what its public API offers, and everything else is reported as skipped with the reason, never as passed. On the full sets both providers pass every test they can run (844 passed, 0 failed, 866 skipped):
+
+| Provider | Runs | Skips, and why |
+|---|---|---|
+| aws-lc-rs 1.19 | ML-KEM decapsulation and both key checks; ML-DSA key generation; ML-DSA verification with an empty context | ML-KEM key generation and encapsulation (no seeded or deterministic interface); all ML-DSA signing (always hedged, so outputs cannot match a vector); verification with a context string, pre-hash, internal or external-μ |
+| RustCrypto ml-kem 0.3.4, ml-dsa 0.1.2 | All ML-KEM tests; ML-DSA key generation, deterministic and hedged signing, verification (external, internal, external-μ) | HashML-DSA (pre-hash, not implemented); hedged external-μ signing (no interface) |
+
+A test that alters every expected value and requires each previously passing case to fail guards against a harness that compares nothing. Passing known-answer tests shows correct outputs for these inputs; it is not FIPS 140-3 validation, and says nothing about side channels or randomness.
+
+**Hybrid TLS interoperability.** `crates/aegisq-bench/tests/interop_go.rs` runs rustls (aws-lc-rs) against Go 1.24 `crypto/tls` ([tools/interop/go-tls](tools/interop/go-tls)) in both directions on loopback, with certificate validation and an application-data echo, and runs `aegisq probe` against the Go server. It needs Go; CI sets `AEGISQ_REQUIRE_INTEROP=1` so a missing toolchain fails instead of skipping.
+
+| Client offers | Server accepts | Negotiated |
+|---|---|---|
+| rustls: X25519MLKEM768 | Go: X25519MLKEM768 | X25519MLKEM768 |
+| rustls: X25519MLKEM768, X25519 (either order) | Go defaults | X25519MLKEM768 |
+| rustls: X25519MLKEM768, X25519 | Go defaults, `GODEBUG=tlsmlkem=0` | X25519 |
+| rustls: X25519MLKEM768 | Go: X25519 | no handshake |
+| Go: X25519MLKEM768, or Go defaults | rustls: X25519MLKEM768, X25519 | X25519MLKEM768 |
+| Go defaults, `GODEBUG=tlsmlkem=0` | rustls: X25519MLKEM768, X25519 | X25519 |
+| Go: X25519 | rustls: X25519MLKEM768 | no handshake |
+| `aegisq probe` | Go defaults / `tlsmlkem=0` | X25519MLKEM768 / X25519 |
+
+OpenSSL ≥ 3.5 and BoringSSL are not in the matrix yet.
 
 ## What it finds
 
@@ -184,7 +226,7 @@ Suppressed findings are not deleted. They are excluded from the counts, prioriti
 
 ## Design principles
 
-- **Read-only, and offline unless asked.** `aegisq scan` makes no network connections, executes no project code and writes nothing except the outputs you ask for. Only `aegisq probe` touches the network, and only endpoints in its allow-list.
+- **Read-only, and offline unless asked.** `aegisq scan` makes no network connections, executes no project code and writes nothing except the outputs you ask for. Only `aegisq probe` touches the network, and only endpoints in its allow-list. `aegisq bench` reads test vectors from the binary or a directory you name and makes no connections.
 - **Private keys are never read.** Detection works from the armour header. Evidence excerpts are redacted and stripped of control characters.
 - **Standards, not inventions.** Recommendations point to FIPS 203/204/205, hybrid TLS (RFC 10024), ML-KEM in CMS (RFC 9936), and validated providers.
 - **Explainable.** Every finding names the rule that produced it, and every priority comes with its rationale and its Mosca horizon.
@@ -197,10 +239,13 @@ crates/
   aegisq-discovery/   scanners: source rules, TLS/SSH config, certificates & keys, manifests
   aegisq-policy/      Mosca model, aegisq.toml policy scopes, prioritisation and recommendations
   aegisq-probe/       allow-listed live TLS (rustls) and SSH (KEXINIT) probing
+  aegisq-bench/       NIST ACVP known-answer tests (ML-KEM, ML-DSA) for aws-lc-rs and RustCrypto; hybrid TLS interop tests
   aegisq-report/      CycloneDX 1.6 CBOM, SARIF, Markdown, text; scan-to-scan diff
-  aegisq-cli/         the `aegisq` binary (scan, probe, diff, classify, mosca) and end-to-end tests
+  aegisq-cli/         the `aegisq` binary (scan, probe, bench, diff, classify, mosca) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
 examples/probe/            allow-list template for `aegisq probe`
+scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and verify them; trim them for embedding
+tools/interop/go-tls/      Go crypto/tls test peer for the hybrid TLS interoperability tests
 docs/                      architecture, threat model, security assumptions, roadmap, research notes
 ```
 
@@ -209,6 +254,8 @@ docs/                      architecture, threat model, security assumptions, roa
 ```bash
 cargo test --workspace
 ```
+
+The Go interoperability test runs when `go` (1.24 or later) is installed and is skipped otherwise.
 
 ```bash
 cargo clippy --all-targets -- -D warnings

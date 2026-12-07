@@ -1,0 +1,253 @@
+{
+ "source": {
+  "repository": "https://github.com/usnistgov/ACVP-Server",
+  "commit": "c719d09ba78c58c8a2083f0967c23fafb2e088bc",
+  "file": "gen-val/json-files/<set>/internalProjection.json"
+ },
+ "notice": "Trimmed by AegisQ: only the test cases listed here were kept; no values were changed. See NOTICE.md.",
+ "selection": "per test group: smallest cases first, keeping a valid and an invalid case where the group has both, and an empty-context case where the group has one",
+ "sets": {
+  "ML-KEM-keyGen-FIPS203": {
+   "source_sha256": "1708c2d54d17a53577cd56694c002ef7a6687baaf05d567a077fee770a56d713",
+   "trimmed_sha256": "004666879f6f90dd67bfd0b3227561a1257c641c7d60ab6248d0a1112bf2b495",
+   "per_group": 3,
+   "kept_tcIds": {
+    "1": [
+     1,
+     2,
+     3
+    ],
+    "2": [
+     26,
+     27,
+     28
+    ],
+    "3": [
+     51,
+     52,
+     53
+    ]
+   }
+  },
+  "ML-KEM-encapDecap-FIPS203": {
+   "source_sha256": "42d4cf0816c9998fd43259ffd28773944be096a94dff2140346fa3f6de75f055",
+   "trimmed_sha256": "0b4080161a97050402f84cbfa9b8ccecfd02f762f1967e80ed104d4714d72d5f",
+   "per_group": 3,
+   "kept_tcIds": {
+    "1": [
+     1,
+     2,
+     3
+    ],
+    "2": [
+     26,
+     27,
+     28
+    ],
+    "3": [
+     51,
+     52,
+     53
+    ],
+    "4": [
+     76,
+     77,
+     80
+    ],
+    "5": [
+     86,
+     87,
+     88
+    ],
+    "6": [
+     96,
+     97,
+     98
+    ],
+    "7": [
+     106,
+     107,
+     108
+    ],
+    "8": [
+     116,
+     117,
+     118
+    ],
+    "9": [
+     126,
+     127,
+     128
+    ],
+    "10": [
+     136,
+     139,
+     142
+    ],
+    "11": [
+     146,
+     147,
+     148
+    ],
+    "12": [
+     156,
+     158,
+     160
+    ]
+   }
+  },
+  "ML-DSA-keyGen-FIPS204": {
+   "source_sha256": "d4f2771fcb883f8cb77503b6e10416b0e2d4f7c20f5cd4998fa387a3b8ac9c8c",
+   "trimmed_sha256": "041a676b73c3dfc9d9c8100f9cc070552176b3e3ea2fe5cec3cedd4be312bb42",
+   "per_group": 2,
+   "kept_tcIds": {
+    "1": [
+     1,
+     2
+    ],
+    "2": [
+     26,
+     27
+    ],
+    "3": [
+     51,
+     52
+    ]
+   }
+  },
+  "ML-DSA-sigGen-FIPS204": {
+   "source_sha256": "ba88872cab864233a00a440bd8702fc6592ab28c46f556d608c82e36a6b0d3b6",
+   "trimmed_sha256": "0fb329d53e8f92b82e31303303eb598ca4f47a5b83b3eedf64f72fa8b44e772b",
+   "per_group": 1,
+   "kept_tcIds": {
+    "1": [
+     8
+    ],
+    "2": [
+     19
+    ],
+    "3": [
+     45
+    ],
+    "4": [
+     54
+    ],
+    "5": [
+     66
+    ],
+    "6": [
+     86
+    ],
+    "7": [
+     91
+    ],
+    "8": [
+     109
+    ],
+    "9": [
+     121
+    ],
+    "10": [
+     141
+    ],
+    "11": [
+     151
+    ],
+    "12": [
+     180
+    ],
+    "13": [
+     194
+    ],
+    "14": [
+     196
+    ],
+    "15": [
+     223
+    ],
+    "16": [
+     227
+    ],
+    "17": [
+     247
+    ],
+    "18": [
+     259
+    ],
+    "19": [
+     271
+    ],
+    "20": [
+     299
+    ],
+    "21": [
+     301
+    ],
+    "22": [
+     319
+    ],
+    "23": [
+     331
+    ],
+    "24": [
+     352
+    ]
+   }
+  },
+  "ML-DSA-sigVer-FIPS204": {
+   "source_sha256": "4854f7925098fab1a5d934ad9d18c7173588257fded326749977630d5fe9173a",
+   "trimmed_sha256": "b526b6735a2c0048b00174b4563792e576e3fac262ed19dff0999faa82c40381",
+   "per_group": 2,
+   "kept_tcIds": {
+    "1": [
+     3,
+     6
+    ],
+    "2": [
+     16,
+     29
+    ],
+    "3": [
+     32,
+     40
+    ],
+    "4": [
+     49,
+     58
+    ],
+    "5": [
+     63,
+     72
+    ],
+    "6": [
+     77,
+     78
+    ],
+    "7": [
+     94,
+     96
+    ],
+    "8": [
+     107,
+     116
+    ],
+    "9": [
+     122,
+     123
+    ],
+    "10": [
+     137,
+     143
+    ],
+    "11": [
+     152,
+     154
+    ],
+    "12": [
+     174,
+     179
+    ]
+   }
+  }
+ }
+}

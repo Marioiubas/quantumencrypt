@@ -1,0 +1,23 @@
+[package]
+name = "aegisq-bench"
+description = "AegisQ Bench: NIST ACVP known-answer tests for ML-KEM and ML-DSA providers"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+license.workspace = true
+# The vendored ACVP vectors carry NIST's notice (vectors/NOTICE.md).
+include = ["src/**", "vectors/**", "tests/**", "Cargo.toml"]
+
+[dependencies]
+aws-lc-rs = "1.19"
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
+ml-kem = { version = "0.3.4", default-features = false, features = ["alloc", "hazmat"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+aegisq-probe.workspace = true
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls.workspace = true
+tempfile.workspace = true

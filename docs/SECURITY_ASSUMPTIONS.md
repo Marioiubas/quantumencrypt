@@ -58,7 +58,14 @@ Exposure maps to priority through thresholds (defaults: **high ≥ 30%**, **medi
 - **Vendored dependencies are skipped by default** (`--include-vendored` to include them). Transitive use through a library shows up only as the library dependency.
 - **Binaries, containers, HSM and KMS configuration, and databases are not scanned in v0.1.**
 
-## 4. What the recommendations assume
+## 4. What `aegisq bench` shows
+
+- **A passing known-answer test shows correct outputs for those inputs.** It is not FIPS 140-3 or CAVP validation (those require an accredited lab and the full ACVP protocol), and it says nothing about side channels, fault resistance or the quality of a provider's randomness.
+- **Skipped is not passed.** Production APIs deliberately hide internals: aws-lc-rs exposes no seeded ML-KEM key generation and signs only with fresh randomness, so those vectors cannot be run against it. The report lists every skip and its reason. Its ML-KEM encapsulation and ML-DSA signing are covered only indirectly, by the decapsulation and verification tests.
+- **The embedded subset is small.** 99 cases cover every test group, not every case; run the full sets (`--vectors`) before relying on a result.
+- **The interoperability matrix is one version of each library, on loopback.** It shows that rustls and Go 1.24 agree on X25519MLKEM768 with each other's default settings; other versions, middleboxes and ClientHello sizes on real networks can behave differently. Go 1.24 cannot report the negotiated group, so it is read on the rustls side of each connection.
+
+## 5. What the recommendations assume
 
 Recommendations name standardised algorithms and constructions:
 

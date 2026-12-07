@@ -1,6 +1,6 @@
 # Threat model: AegisQ Discovery
 
-This document covers **AegisQ itself** (`aegisq scan` and `aegisq probe`): what it touches, who might attack it, and what it guarantees. Threats to the systems being scanned are the subject of the scan reports.
+This document covers **AegisQ itself** (`aegisq scan`, `aegisq probe` and `aegisq bench`): what it touches, who might attack it, and what it guarantees. Threats to the systems being scanned are the subject of the scan reports.
 
 ## Assets
 
@@ -19,6 +19,7 @@ This document covers **AegisQ itself** (`aegisq scan` and `aegisq probe`): what 
 3. **Output files are written to locations the operator chooses.**
 4. **Probed servers are untrusted.** Everything they send (TLS records, certificates, SSH banners and packets) is parsed as hostile input.
 5. **The allow-list is trusted configuration**, like the policy file. It is the only source of probe targets.
+6. **Test vectors have pinned provenance.** The embedded ACVP vectors come from one ACVP-Server commit; a vector directory passed with `--vectors` is input the operator chose, parsed as untrusted JSON.
 
 ## Threats and mitigations
 
@@ -41,9 +42,13 @@ This document covers **AegisQ itself** (`aegisq scan` and `aegisq probe`): what 
 | T14 | A hostile server attacks the probe | TLS is handled by rustls, which is memory-safe Rust; its cryptography is AWS-LC (C, FIPS-validated builds exist). Certificates go through `x509-parser`. The SSH reader is AegisQ's own safe Rust: at most 32 pre-banner lines of 256 bytes, one packet of at most 64 KiB, bounds-checked name-lists. Every connection has connect, read and write timeouts. Banners and errors are redacted before they reach reports |
 | T15 | A man in the middle falsifies probe results | The probe does not validate certificate trust (it must work against internal CAs), so an on-path attacker could present its own certificate and its own key-exchange choices. Handshake signatures are still verified against the presented certificate. Probe results describe what was observed from the probing host; run probes from a network position you trust, and compare the recorded certificate with the expected one |
 | T16 | Results are read as proof that every path is PQ-protected | Reports from `aegisq probe` say what was tested and what was not: one vantage point, the probed group set, no TLS 1.0/1.1. Different load-balancer members or listeners can behave differently |
+| T17 | Altered test vectors make a faulty provider look correct | The embedded vectors are pinned to an ACVP-Server commit, and a test checks each file against the SHA-256 in `MANIFEST.json`. `acvp_vectors.py fetch --manifest` refuses downloads whose SHA-256 differs from the pinned source files. CI runs the full sets fetched that way |
+| T18 | A harness bug reports an untested operation as passed | Operations a provider cannot run are answered *unsupported* and reported as skipped, never as passed. A negative-control test alters every expected value and requires each previously passing case to fail (checked by deliberately disabling a comparison, which the test then catches). An end-to-end test confirms one altered value makes `aegisq bench kat` exit 1 |
+| T19 | Crafted vector files attack the harness | Vector sets are parsed by `serde_json` into typed structures; hex is decoded with explicit errors, and lengths are checked before a provider is called, so a malformed case is reported as a failure, not a crash |
 
 ## Out of scope
 
 - Probing anything outside the allow-list, including range or service discovery. Use dedicated, authorised tooling for that.
 - Binary and container image analysis.
+- Side-channel, constant-time and randomness testing of cryptographic providers; `aegisq bench` checks functional correctness only.
 - Supply-chain verification of AegisQ release artefacts (signed releases are on the roadmap).

@@ -34,6 +34,12 @@ enum Command {
     /// Probe allow-listed TLS and SSH endpoints for the key exchange they actually negotiate.
     #[cfg(feature = "probe")]
     Probe(Box<ProbeArgs>),
+    /// Check post-quantum cryptography providers against NIST test vectors.
+    #[cfg(feature = "bench")]
+    Bench {
+        #[command(subcommand)]
+        command: BenchCommand,
+    },
     /// Compare two AegisQ JSON reports (from `scan --json`) to track migration progress.
     Diff(DiffArgs),
     /// Classify algorithm, cipher-suite, group or OID names.
@@ -94,6 +100,39 @@ struct ProbeArgs {
     out: OutputArgs,
     #[command(flatten)]
     policy: PolicyArgs,
+}
+
+#[cfg(feature = "bench")]
+#[derive(Subcommand)]
+enum BenchCommand {
+    /// Run NIST ACVP known-answer tests (ML-KEM, ML-DSA) against the built-in providers.
+    Kat(KatArgs),
+}
+
+#[cfg(feature = "bench")]
+#[derive(Clone, Copy, ValueEnum)]
+enum KatFormat {
+    Text,
+    Json,
+}
+
+#[cfg(feature = "bench")]
+#[derive(clap::Args)]
+struct KatArgs {
+    /// Directory of full ACVP vector sets (`<set>.json` files holding
+    /// `internalProjection.json` content, as `scripts/acvp_vectors.py fetch` saves them).
+    /// Default: the trimmed subset embedded in the binary.
+    #[arg(long, value_name = "DIR")]
+    vectors: Option<PathBuf>,
+    /// Test only this provider (repeatable): aws-lc-rs, rustcrypto. Default: all.
+    #[arg(long = "provider", value_name = "NAME")]
+    providers: Vec<String>,
+    /// Output format.
+    #[arg(long, short, value_enum, default_value = "text")]
+    format: KatFormat,
+    /// Write the report to this file instead of stdout.
+    #[arg(long, short)]
+    output: Option<PathBuf>,
 }
 
 /// Report formats, destinations and the CI gate.
@@ -327,6 +366,42 @@ fn read_snapshot(path: &Path) -> Result<diff::Snapshot> {
     diff::Snapshot::from_json(&s).with_context(|| format!("{} is not an AegisQ JSON report", path.display()))
 }
 
+#[cfg(feature = "bench")]
+fn run_kat(a: KatArgs) -> Result<ExitCode> {
+    use aegisq_bench::providers;
+    let sets = match &a.vectors {
+        Some(dir) => aegisq_bench::load_dir(dir).map_err(anyhow::Error::msg)?,
+        None => aegisq_bench::embedded(),
+    };
+    let chosen = if a.providers.is_empty() {
+        providers::all()
+    } else {
+        let known = || providers::all().iter().map(|p| p.name()).collect::<Vec<_>>().join(", ");
+        a.providers
+            .iter()
+            .map(|n| providers::by_name(n).with_context(|| format!("unknown provider '{n}' (known: {})", known())))
+            .collect::<Result<Vec<_>>>()?
+    };
+    let report = aegisq_bench::kat::run(&sets, &chosen);
+    let body = match a.format {
+        KatFormat::Text => aegisq_bench::text::render(&report),
+        KatFormat::Json => report.to_json(),
+    };
+    match &a.output {
+        Some(p) => write_out(p, &body)?,
+        None => print!("{body}"),
+    }
+    let t = report.totals();
+    if t.fail > 0 {
+        eprintln!("aegisq: {} known-answer test(s) failed", t.fail);
+        return Ok(ExitCode::from(1));
+    }
+    if t.pass == 0 {
+        bail!("no known-answer test ran: every case was skipped");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn run_diff(a: DiffArgs) -> Result<ExitCode> {
     let fail_on = a.fail_on_new.as_deref().map(parse_priority).transpose()?;
     let before = read_snapshot(&a.before)?;
@@ -406,6 +481,8 @@ fn main() -> ExitCode {
         Command::Scan(a) => run_scan(*a),
         #[cfg(feature = "probe")]
         Command::Probe(a) => run_probe(*a),
+        #[cfg(feature = "bench")]
+        Command::Bench { command: BenchCommand::Kat(a) } => run_kat(a),
         Command::Diff(a) => run_diff(a),
         Command::Classify { names } => run_classify(names),
         Command::Mosca { data_lifetime, migration_years, config } => run_mosca(data_lifetime, migration_years, config),

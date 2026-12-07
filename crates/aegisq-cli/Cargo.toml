@@ -12,6 +12,7 @@ name = "aegisq"
 path = "src/main.rs"
 
 [dependencies]
+aegisq-bench = { workspace = true, optional = true }
 aegisq-core.workspace = true
 aegisq-discovery.workspace = true
 aegisq-policy.workspace = true
@@ -24,11 +25,13 @@ time.workspace = true
 uuid.workspace = true
 
 [features]
-default = ["ast", "probe"]
+default = ["ast", "probe", "bench"]
 # Syntax-aware analysis of Python, Java and Go (tree-sitter, needs a C compiler).
 ast = ["aegisq-discovery/ast"]
 # `aegisq probe`: allow-listed live TLS/SSH probing (rustls with aws-lc-rs, needs CMake and a C compiler).
 probe = ["dep:aegisq-probe"]
+# `aegisq bench`: NIST ACVP known-answer tests for ML-KEM and ML-DSA providers (aws-lc-rs and RustCrypto).
+bench = ["dep:aegisq-bench"]
 
 [dev-dependencies]
 serde_json.workspace = true

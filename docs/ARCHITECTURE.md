@@ -44,8 +44,9 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 | `aegisq-discovery` | Scanners | Line-based regex rules, refined by tree-sitter syntax analysis for Python, Java and Go (`ast.rs`: multi-line calls, constant propagation, string/comment filtering), a small config parser per dialect, `x509-parser` for certificates. Never follows symlinks, skips binaries and files over 2 MiB, and excludes vendored and build directories by default |
 | `aegisq-policy` | Risk engine | `mosca`: piecewise-linear CRQC CDF and the three exposure horizons. `config`: `aegisq.toml` with glob scopes. `risk`: status → priority → recommendation |
 | `aegisq-probe` | Live probing | `allow`: the allow-list (exact host and port only). `tls`: rustls with AWS-LC, one `ClientConfig` per handshake so each offers a chosen set of groups; certificates are recorded through a verifier that skips trust validation but still checks handshake signatures. `ssh`: banner exchange and a bounded KEXINIT parser. `tls_findings` and `ssh_findings` are pure functions from an observation to findings, tested without a network |
+| `aegisq-bench` | Known-answer tests | `acvp`: ACVP `internalProjection.json` vector sets. `provider`: the `Provider` trait, whose operations each answer a value, a rejection, or *unsupported* with a reason, so a provider claims only what its public API offers. `providers`: aws-lc-rs and RustCrypto `ml-kem`/`ml-dsa`. `kat`: runs every case against every provider; for key checks, a key counts as accepted when it can be imported *and used*, since AWS-LC checks keys on use. Vectors: a trimmed subset embedded at a pinned commit (`vectors/MANIFEST.json`), or full sets from a directory. Tests include negative controls and the rustls ↔ Go interop matrix |
 | `aegisq-report` | Output and comparison | The CBOM uses CycloneDX 1.6 `cryptographic-asset` components. AegisQ risk data lives in namespaced `properties`, so the document validates against the official schema. `diff` compares two JSON reports by finding fingerprint |
-| `aegisq-cli` | `aegisq` binary | `scan`, `probe`, `diff`, `classify`, `mosca`. Exit codes: 0 ok, 1 gate hit (`--fail-on`, `diff --fail-on-new`), 2 error, including a target outside the allow-list. Features `ast` and `probe` are on by default; without them the binary is pure Rust |
+| `aegisq-cli` | `aegisq` binary | `scan`, `probe`, `bench kat`, `diff`, `classify`, `mosca`. Exit codes: 0 ok, 1 gate hit (`--fail-on`, `diff --fail-on-new`, a failed known-answer test), 2 error, including a target outside the allow-list. Features `ast`, `probe` and `bench` are on by default; without them the binary is pure Rust |
 
 ## Key modelling decisions
 
@@ -62,6 +63,8 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
 - *the combined handshake failed* while single-group handshakes succeeded, which is what a large ML-KEM ClientHello tripping a middlebox looks like.
 
 Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised PQ key exchange, and a group negotiated only over TLS 1.2 is still listed.
+
+**Known-answer tests never turn "cannot test" into "passed".** A provider answers *unsupported* for operations its API cannot express (seeded ML-KEM key generation in aws-lc-rs, deterministic signing, HashML-DSA), and the report lists those as skipped with the reason. Hedged signatures cannot match a vector, so they are not compared. A negative-control test alters every expected value in the embedded vectors and requires every previously passing case to fail, so a comparison that silently stopped running would be caught.
 
 **Certificates use their validity window.** A leaf that expires in a year has an authentication horizon of one year. A 20-year root CA is bounded by the migration time instead.
 

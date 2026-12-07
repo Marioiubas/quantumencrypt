@@ -6,6 +6,7 @@ members = [
     "crates/aegisq-discovery",
     "crates/aegisq-report",
     "crates/aegisq-probe",
+    "crates/aegisq-bench",
     "crates/aegisq-cli",
 ]
 
@@ -21,6 +22,7 @@ aegisq-core = { path = "crates/aegisq-core" }
 aegisq-policy = { path = "crates/aegisq-policy" }
 aegisq-discovery = { path = "crates/aegisq-discovery", default-features = false }
 aegisq-probe = { path = "crates/aegisq-probe" }
+aegisq-bench = { path = "crates/aegisq-bench" }
 aegisq-report = { path = "crates/aegisq-report" }
 anyhow = "1"
 base64 = "0.22"

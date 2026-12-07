@@ -28,15 +28,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Go crypto/tls is the other side of the hybrid TLS interoperability tests.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/interop/go-tls/go.mod
+          cache: false
       - run: cargo fmt --all --check
+      - name: Go helper format and vet
+        working-directory: tools/interop/go-tls
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet .
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --workspace
-      # Without default features the CLI has neither the tree-sitter parsers
-      # nor `aegisq probe` (rustls with aws-lc-rs), so no C code is built.
+        env:
+          AEGISQ_REQUIRE_INTEROP: "1"
+      # Without default features the CLI has neither the tree-sitter parsers,
+      # `aegisq probe` (rustls with aws-lc-rs) nor `aegisq bench` (aws-lc-rs),
+      # so no C code is built.
       - name: Pure-Rust build (no C dependencies)
         run: |
-          cargo clippy --workspace --exclude aegisq-probe --all-targets --no-default-features -- -D warnings
-          cargo test --workspace --exclude aegisq-probe --no-default-features
+          cargo clippy --workspace --exclude aegisq-probe --exclude aegisq-bench --all-targets --no-default-features -- -D warnings
+          cargo test --workspace --exclude aegisq-probe --exclude aegisq-bench --no-default-features
           ! cargo tree -p aegisq-cli --no-default-features -e normal | grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v'
       - name: Scan the simulated bank and validate its CBOM
         run: |
@@ -44,3 +57,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q jsonschema referencing
           "$RUNNER_TEMP/venv/bin/python" scripts/validate_cbom.py bank.cbom.json
+      # The full NIST ACVP sets the embedded subset was trimmed from, checked
+      # against the SHA-256s pinned in MANIFEST.json.
+      - name: Known-answer tests on the full ACVP vector sets
+        run: |
+          python3 scripts/acvp_vectors.py fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
+          cargo run --release -q -p aegisq-cli -- bench kat --vectors "$RUNNER_TEMP/acvp"
