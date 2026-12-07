@@ -238,11 +238,14 @@ fn verify_sh_mirrors_the_ci_gates() {
         "test_check_review_gates.py",
         "check_review_gates.py",
         "test_acvp_vectors.py",
+        "test_build_openssl.py",
+        "build_openssl.sh",
+        "interop_openssl",
     ] {
         assert!(verify.contains(needle), "scripts/verify.sh lacks `{needle}`");
         assert!(ci.contains(needle), "ci.yml lacks `{needle}`");
     }
-    for job in ["lint:", "test:", "pure-rust:", "msrv:", "deny:", "cbom:", "acvp-full:"] {
+    for job in ["lint:", "test:", "pure-rust:", "msrv:", "deny:", "cbom:", "acvp-full:", "interop-openssl35:"] {
         assert!(ci.lines().any(|l| l.trim_end() == format!("  {job}")), "ci.yml has no `{job}` job");
     }
 }

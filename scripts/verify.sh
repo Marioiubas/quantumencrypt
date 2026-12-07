@@ -5,12 +5,13 @@
 #
 #   scripts/verify.sh          lint, test, pure-rust, msrv, deny, cbom
 #   scripts/verify.sh --full   also the acvp-full job (downloads the pinned
-#                              NIST ACVP vector sets) and, once they exist,
-#                              the OpenSSL 3.5 jobs
+#                              NIST ACVP vector sets) and the interop-openssl35
+#                              job (builds the pinned OpenSSL 3.5 on first use)
 #
 # Needs: a Rust stable toolchain with rustfmt and clippy, the 1.90 toolchain
 # (rustup toolchain install 1.90), Go 1.24 or later, cargo-deny 0.22.3
-# (cargo install --locked cargo-deny@0.22.3) and python3 with venv.
+# (cargo install --locked cargo-deny@0.22.3) and python3 (3.11+) with venv;
+# --full also needs curl and a C toolchain (gcc, make, perl) for OpenSSL.
 # The CBOM validator's pinned Python dependencies (scripts/requirements.txt)
 # are installed into target/verify-venv on first use; set AEGISQ_PYTHON to a
 # python that already has them to skip that.
@@ -59,6 +60,9 @@ python3 scripts/check_review_gates.py
 step "lint: ACVP vector trimming tests"
 python3 scripts/tests/test_acvp_vectors.py
 
+step "lint: OpenSSL build script tests (offline)"
+python3 tools/interop/openssl/test_build_openssl.py
+
 step "lint: clippy (default features)"
 cargo clippy --locked --all-targets -- -D warnings
 
@@ -105,8 +109,13 @@ if [ "$full" = 1 ]; then
     python3 scripts/acvp_vectors.py fetch --out "$out/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
     cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$out/acvp"
 
-    # The OpenSSL 3.5 interop and KAT jobs (workstreams 04-06 and 04-09) add
-    # their steps here, mirroring their CI jobs.
+    step "interop-openssl35: pinned OpenSSL 3.5 build and rustls <-> OpenSSL interop"
+    # Builds into ~/.cache/aegisq/openssl-3.5 (or AEGISQ_OPENSSL35_PREFIX) on
+    # first use and reuses it afterwards. The 04-09 KAT harness adds its
+    # steps here, mirroring the CI job.
+    prefix=$(scripts/build_openssl.sh)
+    AEGISQ_REQUIRE_OPENSSL35=1 AEGISQ_OPENSSL35="$prefix/bin/openssl" \
+        cargo test --locked -p aegisq-bench --test interop_openssl -- --nocapture
 fi
 
 step "all gates passed"

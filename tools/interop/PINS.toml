@@ -1,0 +1,17 @@
+# Pinned third-party builds for the interoperability tests.
+#
+# scripts/build_openssl.sh reads [openssl], downloads
+#   https://github.com/openssl/openssl/releases/download/openssl-<version>/openssl-<version>.tar.gz
+# and refuses to extract it unless its SHA-256 equals `sha256` below. The CI
+# cache key is hashFiles() of this file and the build script, so changing a
+# pin rebuilds.
+#
+# To move the pin: take the new 3.5.x LTS patch release, compare the
+# .sha256 file published next to the tarball on GitHub with the one on
+# www.openssl.org/source/, and update both fields in one commit.
+
+[openssl]
+# OpenSSL 3.5 is the LTS series with ML-KEM, ML-DSA, SLH-DSA and the
+# X25519MLKEM768 / SecP256r1MLKEM768 / SecP384r1MLKEM1024 TLS groups.
+version = "3.5.10"
+sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"

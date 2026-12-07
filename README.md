@@ -122,7 +122,17 @@ A test that alters every expected value and requires each previously passing cas
 | Go: X25519 | rustls: X25519MLKEM768 | no handshake |
 | `aegisq probe` | Go defaults / `tlsmlkem=0` | X25519MLKEM768 / X25519 |
 
-OpenSSL ≥ 3.5 and BoringSSL are not in the matrix yet.
+`crates/aegisq-bench/tests/interop_openssl.rs` runs rustls against OpenSSL 3.5 `s_server` and `s_client` in both directions, built from a release tarball pinned by version and SHA-256 in `tools/interop/PINS.toml` (`scripts/build_openssl.sh`; see [tools/interop/openssl](tools/interop/openssl/README.md)). It runs when `AEGISQ_OPENSSL35` names the built `openssl`, and checks that it reports exactly the pinned version, so the system OpenSSL cannot stand in; the CI `interop-openssl35` job sets `AEGISQ_REQUIRE_OPENSSL35=1`.
+
+| Client offers | Server accepts | Negotiated |
+|---|---|---|
+| rustls or `s_client`: one of X25519MLKEM768, SecP256r1MLKEM768, X25519, P-256 | the other side: the same group | that group |
+| rustls: X25519MLKEM768, X25519, P-256 | `s_server` defaults | X25519MLKEM768 |
+| `s_client` defaults | rustls: X25519MLKEM768, X25519, P-256 | X25519MLKEM768 |
+| one group | the other side: a different group | no handshake |
+| `aegisq probe` | `s_server -groups SecP256r1MLKEM768` / defaults | SecP256r1MLKEM768 only / X25519MLKEM768 |
+
+OpenSSL 3.5 does not enable SecP256r1MLKEM768 by default. SecP384r1MLKEM1024 is not tested, because rustls with aws-lc-rs does not ship it. BoringSSL is not in the matrix yet.
 
 ## What it finds
 
@@ -254,8 +264,10 @@ scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and veri
 scripts/validate_cbom.py   validate a CBOM against the vendored CycloneDX schemas (offline)
 scripts/check_review_gates.py  compare gated paths with the human review ledger (advisory)
 scripts/verify.sh          run every CI gate locally
+scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 tools/interop/go-tls/      Go crypto/tls test peer for the hybrid TLS interoperability tests
+tools/interop/openssl/     notes and build-script tests for the OpenSSL 3.5 test peer
 docs/                      architecture, threat model, security assumptions, roadmap, research notes
 ```
 
@@ -265,9 +277,9 @@ docs/                      architecture, threat model, security assumptions, roa
 scripts/verify.sh
 ```
 
-runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`) and CBOM validation. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets. It needs Rust stable and 1.90, Go 1.24 or later, `cargo-deny` and python3.
+runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`) and CBOM validation. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later, `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
 
-For a quicker loop, `cargo test --workspace` runs the tests; the Go interoperability test is skipped when `go` is not installed.
+For a quicker loop, `cargo test --workspace` runs the tests; the Go interoperability test is skipped when `go` is not installed, and the OpenSSL one when `AEGISQ_OPENSSL35` is unset.
 
 ```bash
 python3 scripts/validate_cbom.py bank.cbom.json

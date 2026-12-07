@@ -59,6 +59,11 @@ jobs:
           python3 scripts/check_review_gates.py
       - name: ACVP vector trimming tests
         run: python3 scripts/tests/test_acvp_vectors.py
+      # scripts/build_openssl.sh refuses a tampered pin before extracting
+      # (no network or compiler needed; the build itself runs in
+      # interop-openssl35).
+      - name: OpenSSL build script tests
+        run: python3 tools/interop/openssl/test_build_openssl.py
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   test:
@@ -237,14 +242,13 @@ jobs:
         run: python3 scripts/acvp_vectors.py fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
       - run: cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$RUNNER_TEMP/acvp"
 
-  # Skeleton for the OpenSSL 3.5 jobs (docs/PLAN_1.0.md, workstreams 04-06 and
-  # 04-09). They add the cached, SHA-256-pinned build (scripts/build_openssl.sh,
-  # cache key hashFiles of tools/interop/PINS.toml and the script), the
-  # rustls <-> OpenSSL interop tests and the C KAT harness. With
-  # AEGISQ_REQUIRE_OPENSSL35=1 a missing OpenSSL 3.5 build fails those tests
-  # instead of skipping them.
+  # rustls <-> OpenSSL 3.5 hybrid TLS interop (docs/PLAN_1.0.md, 04-06) against
+  # a source build of OpenSSL pinned by version and tarball SHA-256
+  # (tools/interop/PINS.toml), cached under a key of the pins and the build
+  # script. With AEGISQ_REQUIRE_OPENSSL35=1 a missing build fails the tests
+  # instead of skipping them. The C KAT harness (04-09) adds its build here.
   interop-openssl35:
-    name: OpenSSL 3.5 interop (skeleton)
+    name: OpenSSL 3.5 interop
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -264,12 +268,18 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      # Until the build lands there is nothing to run. Once the build script
-      # exists this step fails, so the job cannot stay a silent no-op.
-      - name: No OpenSSL 3.5 build yet
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+      # On a hit the build script prints "reusing OpenSSL <version>"; a
+      # changed pin or build script misses and rebuilds.
+      - name: Cache the OpenSSL 3.5 build
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/aegisq/openssl-3.5
+          key: openssl35-${{ runner.os }}-${{ hashFiles('tools/interop/PINS.toml', 'scripts/build_openssl.sh') }}
+      - name: Build (or reuse) the pinned OpenSSL 3.5
         run: |
-          if [ -e scripts/build_openssl.sh ]; then
-            echo "scripts/build_openssl.sh exists: replace this step with the OpenSSL 3.5 build and tests" >&2
-            exit 1
-          fi
-          echo "interop-openssl35: the pinned OpenSSL 3.5 build is not in the repository yet; nothing to run"
+          prefix=$(scripts/build_openssl.sh)
+          echo "AEGISQ_OPENSSL35=$prefix/bin/openssl" >> "$GITHUB_ENV"
+      - run: cargo test --locked -p aegisq-bench --test interop_openssl -- --nocapture

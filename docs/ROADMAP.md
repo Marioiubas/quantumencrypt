@@ -39,7 +39,8 @@ The order follows the vision document's recommendation: get the inventory right 
 - [x] **SLH-DSA (FIPS 205) known-answer tests**: key generation, deterministic and hedged signing, and verification for all 12 parameter sets, with RustCrypto `slh-dsa` as the provider (aws-lc-rs 1.19 does not expose SLH-DSA, so its rows are skipped). The embedded subset keeps every 'f' parameter set and one 's' case per hash family; CI runs the full sets in release mode
 - [ ] More providers (OpenSSL ≥ 3.5, liboqs, BoringSSL)
 - [x] **Hybrid TLS 1.3 interoperability** between rustls (aws-lc-rs) and Go 1.24 `crypto/tls`, in both directions, with classical-only and `GODEBUG=tlsmlkem=0` controls, and `aegisq probe` against the Go server
-- [ ] Extend the matrix to OpenSSL ≥ 3.5 and BoringSSL, and to SecP256r1MLKEM768
+- [x] **OpenSSL 3.5 in the interop matrix**: rustls against a SHA-256-pinned OpenSSL 3.5 source build (`s_server`/`s_client`) for X25519MLKEM768 and SecP256r1MLKEM768 in both directions, with classical and mismatched-group controls, and `aegisq probe` against `s_server -groups SecP256r1MLKEM768`
+- [ ] Extend the matrix to BoringSSL
 - [ ] Performance and size measurements (handshake bytes, signature sizes) to feed capacity planning
 - [x] **Review gates**: G0, G-SEC and G-CRYPTO with an owner-only human review ledger, a classification snapshot that fails on drift, and an advisory ledger check in CI. See [REVIEW_STATUS.md](REVIEW_STATUS.md)
 - [x] **Output contract**: `schema_version` in the JSON, diff and bench reports; `--reproducible` and `SOURCE_DATE_EPOCH` for byte-identical JSON, SARIF and CBOM; golden files for the examples; output files created 0600 and never written through a symlink; [CHANGELOG.md](../CHANGELOG.md)
