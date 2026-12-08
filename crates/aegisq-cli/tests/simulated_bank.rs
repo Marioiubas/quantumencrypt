@@ -99,6 +99,23 @@ fn fail_on_gates_ci() {
     assert_eq!(code, 0);
 }
 
+/// Every SARIF result names a rule that `tool.driver.rules` declares, so a
+/// consumer can resolve it. The bank has hybrid findings above the Info
+/// priority, reported under AQ000.
+#[test]
+fn every_sarif_result_names_a_declared_rule() {
+    let (code, out) = run(&["scan", bank().to_str().unwrap(), "-f", "sarif"]);
+    assert_eq!(code, 0);
+    let sarif: serde_json::Value = serde_json::from_str(&out).expect("SARIF is JSON");
+    let run = &sarif["runs"][0];
+    let declared: Vec<&str> = run["tool"]["driver"]["rules"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    let used: std::collections::BTreeSet<&str> = run["results"].as_array().unwrap().iter().map(|r| r["ruleId"].as_str().unwrap()).collect();
+    assert!(used.contains("AQ000"), "the bank has hybrid or post-quantum results: {used:?}");
+    for id in used {
+        assert!(declared.contains(&id), "result rule {id} is not declared in {declared:?}");
+    }
+}
+
 #[test]
 fn classify_and_mosca() {
     let (code, out) = run(&["classify", "X25519MLKEM768", "SHA1withRSA", "2.16.840.1.101.3.4.3.18"]);

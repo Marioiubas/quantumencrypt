@@ -38,8 +38,15 @@ fn level(p: Priority) -> &'static str {
 }
 
 pub fn to_sarif(report: &Report) -> Value {
-    let statuses =
-        [QuantumStatus::ClassicallyBroken, QuantumStatus::QuantumVulnerable, QuantumStatus::ReducedMargin, QuantumStatus::Unknown];
+    // AQ000 is declared too: hybrid and post-quantum findings above the Info
+    // priority are reported under it, and every result's ruleId must name a rule.
+    let statuses = [
+        QuantumStatus::Hybrid,
+        QuantumStatus::ClassicallyBroken,
+        QuantumStatus::QuantumVulnerable,
+        QuantumStatus::ReducedMargin,
+        QuantumStatus::Unknown,
+    ];
     let rules: Vec<Value> = statuses
         .iter()
         .map(|s| {

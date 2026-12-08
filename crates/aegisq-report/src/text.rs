@@ -21,7 +21,7 @@ pub fn to_text(report: &Report, min: Priority) -> String {
     let _ = writeln!(o);
     let _ = writeln!(
         o,
-        "  {} findings   {} need action (quantum-vulnerable or classically broken)   {} post-quantum safe",
+        "  {} findings   {} need action (quantum-vulnerable or classically broken)   {} post-quantum or hybrid",
         s.total, s.action_required, s.pq_safe
     );
     let _ = writeln!(

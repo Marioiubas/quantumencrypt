@@ -1,6 +1,7 @@
 # SARIF rule IDs (docs/STABILITY.md); regenerate with AEGISQ_UPDATE_GOLDEN=1
 
 [scan rules: id name]
+AQ000 post-quantum-cryptography
 AQ001 classically-broken-cryptography
 AQ002 quantum-vulnerable-cryptography
 AQ003 reduced-quantum-margin

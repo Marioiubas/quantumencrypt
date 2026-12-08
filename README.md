@@ -38,7 +38,7 @@ gh attestation verify aegisq-<version>-x86_64-unknown-linux-gnu.tar.gz --repo ma
 ```text
 AegisQ Discovery 0.1.0 — simulated-bank
 
-  61 findings   41 need action (quantum-vulnerable or classically broken)   14 post-quantum safe
+  61 findings   41 need action (quantum-vulnerable or classically broken)   14 post-quantum or hybrid
   critical 10   high 17   medium 6   low 14   info 14
   Policy: examples/simulated-bank/aegisq.toml. Defaults X = 10 y data lifetime, Y = 5 y migration, 6 scope(s); CRQC arrival curve is the ILLUSTRATIVE default (set your own in aegisq.toml)
 

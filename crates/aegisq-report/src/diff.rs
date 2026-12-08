@@ -412,7 +412,7 @@ pub fn to_markdown(d: &Diff) -> String {
     for p in HEADLINE {
         rows.push((p.label(), b.count(p), a.count(p)));
     }
-    rows.push(("Post-quantum safe", b.pq_safe, a.pq_safe));
+    rows.push(("Post-quantum or hybrid", b.pq_safe, a.pq_safe));
     rows.push(("Suppressed", b.suppressed, a.suppressed));
     for (name, x, y) in rows {
         let _ = writeln!(o, "| {name} | {x} | {y} | {:+} |", y as i64 - x as i64);
