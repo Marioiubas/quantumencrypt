@@ -213,3 +213,10 @@ path = "fuzz_targets/kms_json.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "smtp_reply"
+path = "fuzz_targets/smtp_reply.rs"
+test = false
+doc = false
+bench = false

@@ -5,11 +5,14 @@
 //! panics, which libFuzzer reports as a crash. The cargo-fuzz targets in
 //! `fuzz/` call these, and `crates/aegisq-cli/tests/fuzz_corpus.rs` replays
 //! the committed corpora through them on stable Rust. Nothing here opens a
-//! connection: the SSH target reads from the input bytes.
+//! connection: the SSH and SMTP targets read from the input bytes.
 
 use crate::allow::{AllowList, Protocol, Target};
 use crate::ssh;
+use crate::starttls::{self, smtp, Plaintext, StarttlsError};
+use std::io::{Read, Write};
 use std::net::IpAddr;
+use std::time::Duration;
 
 /// What a server sends first, as `aegisq probe` reads it: the version banner
 /// (after any pre-banner lines), then the unencrypted KEXINIT packet. Parsed
@@ -92,9 +95,124 @@ pub fn fuzz_allow_list(data: &[u8]) {
     }
 }
 
+/// A server played from bytes: it sends `replies[0]` on connect and the
+/// next reply after each complete line the client writes (in reads of at
+/// most `chunk` bytes), then nothing (end of stream). Records what the
+/// client sent.
+pub(crate) struct ScriptedServer<'a> {
+    replies: Vec<&'a [u8]>,
+    next: usize,
+    current: &'a [u8],
+    chunk: usize,
+    pub sent: Vec<u8>,
+}
+
+impl<'a> ScriptedServer<'a> {
+    pub fn new(replies: Vec<&'a [u8]>, chunk: usize) -> Self {
+        let current = replies.first().copied().unwrap_or_default();
+        ScriptedServer { replies, next: 1, current, chunk: chunk.max(1), sent: Vec::new() }
+    }
+}
+
+impl Read for ScriptedServer<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.current.len().min(buf.len()).min(self.chunk);
+        buf[..n].copy_from_slice(&self.current[..n]);
+        self.current = &self.current[n..];
+        Ok(n)
+    }
+}
+
+impl Write for ScriptedServer<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.sent.extend_from_slice(buf);
+        if buf.ends_with(b"\n") {
+            self.current = self.replies.get(self.next).copied().unwrap_or_default();
+            self.next += 1;
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Plaintext for ScriptedServer<'_> {
+    fn limit_read(&mut self, _: Duration) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Split SMTP fuzz input into the read size and the three replies: the
+/// first byte sets the read size (1 to 256 bytes), the next two pairs of
+/// bytes the lengths (big-endian) of the greeting and of the EHLO reply, and
+/// the rest is the reply to STARTTLS.
+fn smtp_script(data: &[u8]) -> Option<(usize, [&[u8]; 3])> {
+    let (&chunk, rest) = data.split_first()?;
+    let len = |b: &[u8]| b.get(..2).map_or(0, |b| usize::from(u16::from_be_bytes([b[0], b[1]])));
+    let (n1, n2) = (len(rest), len(rest.get(2..).unwrap_or_default()));
+    let body = rest.get(4..).unwrap_or_default();
+    let (greeting, body) = body.split_at(n1.min(body.len()));
+    let (ehlo, ready) = body.split_at(n2.min(body.len()));
+    Some((usize::from(chunk) + 1, [greeting, ehlo, ready]))
+}
+
+/// An SMTP server's replies, as `aegisq probe` reads them for an
+/// `smtp-starttls` target. The whole input is first parsed as one reply
+/// (`starttls::parse_reply`), then played as a server (see [`smtp_script`]).
+/// An accepted reply has a code from 200 to 559 and 1 to 64 lines of text
+/// without control characters; the client sends nothing but
+/// `EHLO aegisq-probe` and then `STARTTLS`, exactly, the latter only after a
+/// 250 reply advertising STARTTLS, and succeeds only after both; refusals and
+/// malformed-reply errors are bounded and free of control characters.
+pub fn fuzz_smtp_reply(data: &[u8]) {
+    if let Ok(Some((reply, used))) = starttls::parse_reply(data) {
+        assert!((1..=data.len()).contains(&used));
+        assert!((200..=559).contains(&reply.code), "code {}", reply.code);
+        assert!((1..=starttls::MAX_LINES).contains(&reply.lines.len()));
+        for l in &reply.lines {
+            // U+FFFD replacements take three bytes each.
+            assert!(l.len() <= 3 * starttls::MAX_LINE, "line of {} bytes", l.len());
+            assert!(!l.chars().any(char::is_control), "control character in {l:?}");
+        }
+        assert_eq!(starttls::parse_reply(&data[..used]).ok().flatten().map(|(r, _)| r), Some(reply));
+    }
+
+    let Some((chunk, [greeting, ehlo, ready])) = smtp_script(data) else { return };
+    let mut server = ScriptedServer::new(vec![greeting, ehlo, ready], chunk);
+    let result = smtp::starttls(&mut server, Duration::from_secs(1));
+    let both = [smtp::EHLO, smtp::STARTTLS].concat();
+    assert!([&b""[..], smtp::EHLO, &both].contains(&server.sent.as_slice()), "the client sent {:?}", String::from_utf8_lossy(&server.sent));
+    if server.sent == both {
+        let reply = starttls::parse_reply(ehlo).ok().flatten().expect("STARTTLS sent after an unparsable EHLO reply").0;
+        assert!(reply.code == 250 && smtp::advertises_starttls(&reply.lines), "STARTTLS sent after {reply:?}");
+    }
+    match result {
+        Ok(()) => assert_eq!(server.sent, both, "succeeded without sending both commands"),
+        Err(e @ (StarttlsError::Refused(_) | StarttlsError::Malformed(_))) => {
+            let text = e.to_string();
+            assert!(text.chars().count() <= 200, "error of {} characters", text.chars().count());
+            assert!(!text.chars().any(char::is_control), "control character in {text:?}");
+        }
+        Err(StarttlsError::Io(_)) => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scripted_smtp_session_reaches_tls() {
+        let (greeting, ehlo, ready) = (&b"220 mx\r\n"[..], &b"250-mx\r\n250 STARTTLS\r\n"[..], &b"220 go\r\n"[..]);
+        let data = [&[2, 0, greeting.len() as u8, 0, ehlo.len() as u8][..], greeting, ehlo, ready].concat();
+        let (chunk, script) = smtp_script(&data).unwrap();
+        assert_eq!((chunk, script), (3, [greeting, ehlo, ready]));
+        let mut server = ScriptedServer::new(script.to_vec(), chunk);
+        smtp::starttls(&mut server, Duration::from_secs(1)).unwrap();
+        fuzz_smtp_reply(&data);
+    }
 
     #[test]
     fn exact_hosts() {
@@ -131,6 +249,7 @@ mod tests {
         {
             fuzz_ssh_server(data);
             fuzz_allow_list(data);
+            fuzz_smtp_reply(data);
         }
     }
 

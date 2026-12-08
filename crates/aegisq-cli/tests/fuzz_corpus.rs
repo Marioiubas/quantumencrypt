@@ -39,13 +39,13 @@ const fn target(name: &'static str, entry: &'static str, run: Option<Entry>) -> 
 }
 
 #[cfg(feature = "probe")]
-fn probe_entries() -> [Option<Entry>; 2] {
-    [Some(aegisq_probe::fuzz::fuzz_ssh_server), Some(aegisq_probe::fuzz::fuzz_allow_list)]
+fn probe_entries() -> [Option<Entry>; 3] {
+    [Some(aegisq_probe::fuzz::fuzz_ssh_server), Some(aegisq_probe::fuzz::fuzz_allow_list), Some(aegisq_probe::fuzz::fuzz_smtp_reply)]
 }
 
 #[cfg(not(feature = "probe"))]
-fn probe_entries() -> [Option<Entry>; 2] {
-    [None, None]
+fn probe_entries() -> [Option<Entry>; 3] {
+    [None, None, None]
 }
 
 #[cfg(feature = "bench")]
@@ -73,7 +73,7 @@ fn targets() -> Vec<Target> {
     use aegisq_discovery::fuzz as discovery;
     use aegisq_policy::fuzz as policy;
     use aegisq_report::fuzz as report;
-    let [probe_ssh, allow_list] = probe_entries();
+    let [probe_ssh, allow_list, smtp_reply] = probe_entries();
     let [acvp, external_reply] = bench_entries();
     let [allowed_signers, attest_verify] = signing_entries();
     vec![
@@ -103,6 +103,7 @@ fn targets() -> Vec<Target> {
         target("elf_pe", "aegisq_discovery::fuzz::fuzz_elf_pe", Some(discovery::fuzz_elf_pe)),
         target("hcl", "aegisq_discovery::fuzz::fuzz_hcl", Some(discovery::fuzz_hcl)),
         target("kms_json", "aegisq_discovery::fuzz::fuzz_kms_json", Some(discovery::fuzz_kms_json)),
+        target("smtp_reply", "aegisq_probe::fuzz::fuzz_smtp_reply", smtp_reply),
     ]
 }
 

@@ -305,7 +305,7 @@ fn every_target_reaches_the_audit_callback() {
     let targets = list(&format!(
         "[[target]]\nhost = \"127.0.0.1\"\nport = {port}\nprotocol = \"ssh\"\n\n\
          [[target]]\nhost = \"127.0.0.1\"\nport = {closed}\nprotocol = \"tls\"\n\n\
-         [[target]]\nhost = \"127.0.0.1\"\nport = {port}\nprotocol = \"smtp-starttls\"\n"
+         [[target]]\nhost = \"127.0.0.1\"\nport = {port}\nprotocol = \"ldap-starttls\"\n"
     ));
     let mut seen: Vec<Contact> = Vec::new();
     let r = probe_with(&targets, &ProbeOptions::default(), &mut |c| {
@@ -320,7 +320,7 @@ fn every_target_reaches_the_audit_callback() {
     assert_eq!(outcomes, [Outcome::Attempt, Outcome::Ok, Outcome::Attempt, Outcome::Unreachable, Outcome::Skipped]);
     assert_eq!(seen[2].target, format!("tls://127.0.0.1:{closed}"));
     assert_eq!(seen[2].address, seen[3].address);
-    assert_eq!(served.load(Ordering::SeqCst), 1, "the smtp-starttls stub contacts nothing");
+    assert_eq!(served.load(Ordering::SeqCst), 1, "the ldap-starttls stub contacts nothing");
 
     let mut n = 0;
     let err = probe_with(&targets, &ProbeOptions::default(), &mut |_| {
@@ -335,6 +335,9 @@ fn every_target_reaches_the_audit_callback() {
 
 // --- Protocol values and proxies --------------------------------------------
 
+/// Every STARTTLS protocol value loads and is selectable; those whose
+/// probing is not implemented yet (LDAP and PostgreSQL, 08-04) contact
+/// nothing. SMTP is probed since 08-02 (tests/starttls_smtp.rs).
 #[test]
 fn starttls_protocols_load_and_are_not_contacted_yet() {
     let (port, a, _) = pair(true, false);
@@ -344,6 +347,9 @@ fn starttls_protocols_load_and_are_not_contacted_yet() {
         assert_eq!(l.targets[0].protocol.scheme(), proto);
         assert_eq!(l.targets[0].to_string(), format!("{proto}://127.0.0.1:{port}"));
         assert_eq!(l.select(&[format!("{proto}://127.0.0.1:{port}")]).unwrap(), l.targets);
+        if proto == "smtp-starttls" {
+            continue;
+        }
         let r = probe(&l.targets, &ProbeOptions::default());
         assert!(r.findings.is_empty());
         assert_eq!(r.contacts[0].outcome, Outcome::Skipped);

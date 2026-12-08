@@ -85,9 +85,10 @@ aegisq probe --allow-list allow-list.toml tls://online.bank.example:443 --json p
 | Protocol | What the probe does | What it reports |
 |---|---|---|
 | TLS | Ordinary handshakes with rustls (AWS-LC): one per key-exchange group (X25519MLKEM768, SecP256r1MLKEM768, X25519, P-256, P-384) on TLS 1.3, one as a PQ-capable client offering X25519MLKEM768 first, and one TLS 1.2-only. Each is closed with `close_notify`; no application data is sent | which groups the server accepts; what a PQ-capable client actually gets; **silent downgrade** (hybrid supported but classical chosen); whether TLS 1.2 is still accepted; the negotiated cipher suite; the served certificate chain (recorded, not validated) |
+| SMTP STARTTLS (`smtp-starttls`) | On every connection, reads the greeting, sends exactly `EHLO aegisq-probe` and, if the server advertises it, `STARTTLS`, then runs the TLS handshakes above over the upgraded connection. Nothing else is sent in plain text | as for TLS; a server that does not offer STARTTLS, refuses it (such as `454`) or sends a malformed reply is a warning |
 | SSH | Exchanges version banners and reads the server's clear-text `SSH_MSG_KEXINIT`, then disconnects. No key exchange, no authentication | KEX (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`, classical), host-key, cipher and MAC lists |
 
-Probe findings use the same model as scan findings, with locations such as `tls://online.bank.example:443`, so every output format, `--fail-on`, policy scopes (`paths = ["tls://online.bank.example:*"]`) and `aegisq diff` work on them. Only probe systems you own or are authorised to assess.
+Probe findings use the same model as scan findings, with locations such as `tls://online.bank.example:443` or `smtp-starttls://mx.bank.example:25`, so every output format, `--fail-on`, policy scopes (`paths = ["tls://online.bank.example:*"]`) and `aegisq diff` work on them. Only probe systems you own or are authorised to assess.
 
 ## Checking post-quantum providers
 

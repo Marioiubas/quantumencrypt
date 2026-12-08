@@ -239,3 +239,39 @@ fn an_unwritable_audit_log_stops_the_run_before_any_contact() {
     std::thread::sleep(Duration::from_millis(100));
     assert!(trap.accept().is_err(), "a target was contacted without an audit log");
 }
+
+/// An SMTP server that does not offer STARTTLS: the run reports a warning
+/// and a `failed` audit line, makes no finding, and exits 0 (a target that
+/// fails is not a gate), also with `--fail-on`.
+#[test]
+fn a_refused_smtp_starttls_is_a_warning_and_exit_0() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            let mut w = s.try_clone().unwrap();
+            let _ = w.write_all(b"220 mx.test ESMTP\r\n");
+            let mut r = BufReader::new(s);
+            let mut line = String::new();
+            if r.read_line(&mut line).is_ok() && line == "EHLO aegisq-probe\r\n" {
+                let _ = w.write_all(b"250-mx.test\r\n250 PIPELINING\r\n");
+            }
+            let _ = r.read_line(&mut line);
+        }
+    });
+    let list = allow_list(dir.path(), &[(port, "smtp-starttls")]);
+    let log = dir.path().join("audit.jsonl");
+    let out = aegisq(&["probe", "--allow-list", &list, "--format", "json", "--fail-on", "low", "--audit-log", log.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    let warning = format!("warning: smtp-starttls://127.0.0.1:{port} (127.0.0.1): STARTTLS refused: not advertised in the EHLO reply");
+    assert!(err.contains(&warning), "{err}");
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(r["findings"].as_array().unwrap().is_empty());
+    let lines = audit_lines(&log);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1]["outcome"], "failed");
+    assert_eq!(lines[1]["address"], "127.0.0.1");
+}

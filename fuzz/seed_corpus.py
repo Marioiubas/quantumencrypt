@@ -366,5 +366,20 @@ def main():
     write("kms_json", "truncated.json", b'{"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048", "Plaint')
     write("kms_json", "nested.json", b'{"KeyMetadata": ' + b"[" * 80 + b"\n")
 
+    # smtp_reply: an SMTP server's greeting, EHLO reply and STARTTLS reply.
+    # Must match smtp_script in crates/aegisq-probe/src/fuzz.rs: the first
+    # byte sets the read size, then two big-endian lengths (greeting, EHLO
+    # reply), then the replies.
+    def smtp_session(chunk, greeting, ehlo, ready):
+        return bytes([chunk]) + struct.pack(">HH", len(greeting), len(ehlo)) + greeting + ehlo + ready
+
+    greeting = b"220-mx.bank.example ESMTP\r\n220 ready\r\n"
+    ehlo = b"250-mx.bank.example\r\n250-PIPELINING\r\n250-SIZE 10240000\r\n250-STARTTLS\r\n250 8BITMIME\r\n"
+    write("smtp_reply", "starttls-ready", smtp_session(15, greeting, ehlo, b"220 2.0.0 Ready to start TLS\r\n"))
+    write("smtp_reply", "starttls-454", smtp_session(3, greeting, ehlo, b"454 4.7.0 TLS not available\r\n"))
+    write("smtp_reply", "not-advertised", smtp_session(255, b"220 mx\n", b"250-mx\n250 SIZE 1\n", b""))
+    write("smtp_reply", "injected", smtp_session(255, b"220 mx\r\n", b"250 mx\r\n250-STARTTLS\r\n", b"220 go\r\n\x16\x03\x01"))
+    write("smtp_reply", "long-reply", b"250-" + b"x" * 500 + b"\r\n" + b"250-STARTTLS\r\n" * 62 + b"250 end\r\n")
+
 if __name__ == "__main__":
     main()

@@ -6,12 +6,15 @@
 //! file ([`allow`]), contacts exactly one IP address per target (the pin,
 //! the host itself, or the first address its name resolves to; never a
 //! second one), sends no application data, never authenticates, and never
-//! completes an SSH key exchange. Findings use the same data model as file
-//! discovery, so every report format, the risk engine and `aegisq diff` work
-//! on them unchanged; each also records the address contacted. The
-//! allow-list and these rules are specified in docs/ALLOWLIST.md.
+//! completes an SSH key exchange. For STARTTLS targets it sends only the
+//! fixed plaintext commands [`starttls`] documents before each handshake.
+//! Findings use the same data model as file discovery, so every report
+//! format, the risk engine and `aegisq diff` work on them unchanged; each
+//! also records the address contacted. The allow-list and these rules are
+//! specified in docs/ALLOWLIST.md.
 //!
-//! Locations are `tls://host:port` or `ssh://host:port`, with no line.
+//! Locations are `protocol://host:port` (`tls://`, `ssh://`,
+//! `smtp-starttls://`), with no line.
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +22,7 @@ pub mod allow;
 #[doc(hidden)]
 pub mod fuzz;
 pub mod ssh;
+pub mod starttls;
 pub mod tls;
 
 use aegisq_core::algorithm::{self as alg, Primitive};
@@ -189,8 +193,8 @@ fn connect_to(addr: SocketAddr, timeout: Duration) -> std::io::Result<TcpStream>
 }
 
 /// Why a target is not contacted in this version, if it is not: a proxy
-/// (SOCKS5 support lands in workstream 08-05), or a STARTTLS protocol (the
-/// dispatch stubs; 08-02 and 08-04 implement them).
+/// (SOCKS5 support lands in workstream 08-05), or the LDAP and PostgreSQL
+/// STARTTLS protocols (dispatch stubs; 08-04 implements them).
 fn not_supported_yet(t: &Target) -> Option<String> {
     if let Some(p) = &t.proxy {
         return Some(format!(
@@ -199,8 +203,8 @@ fn not_supported_yet(t: &Target) -> Option<String> {
         ));
     }
     match t.protocol {
-        Protocol::Tls | Protocol::Ssh => None,
-        Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {
+        Protocol::Tls | Protocol::Ssh | Protocol::SmtpStarttls => None,
+        Protocol::LdapStarttls | Protocol::PostgresStarttls => {
             Some(format!("{} probing is not implemented in this version; the target was not contacted", t.protocol.scheme()))
         }
     }
@@ -280,10 +284,9 @@ fn probe_one(
     c.address = Some(ip);
     c.resolved_by = Some(how);
     on_contact(&Contact { outcome: Outcome::Attempt, ..c.clone() })?;
-    let mut conn = || connect_to(addr, timeout);
     let mut found = Vec::new();
     match t.protocol {
-        Protocol::Tls => match tls::probe(&t.host, &mut conn) {
+        Protocol::Tls | Protocol::SmtpStarttls => match probe_tls(t, addr, timeout) {
             Ok(obs) => {
                 r.stats.reachable += 1;
                 r.stats.tls_handshakes += obs.successes();
@@ -295,9 +298,13 @@ fn probe_one(
                 }
                 found = tls_findings(t, &obs, opts.now);
             }
-            Err(e) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e.0),
+            Err(TlsFailure::Unreachable(e)) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e),
+            Err(TlsFailure::Starttls(e)) => {
+                r.stats.reachable += 1;
+                fail(r, &mut c, t, ip, Outcome::Failed, &e);
+            }
         },
-        Protocol::Ssh => match conn() {
+        Protocol::Ssh => match connect_to(addr, timeout) {
             Ok(s) => {
                 r.stats.reachable += 1;
                 match ssh::probe_stream(s) {
@@ -312,13 +319,42 @@ fn probe_one(
             Err(e) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e.to_string()),
         },
         // Returned as skipped by `not_supported_yet` above.
-        Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {}
+        Protocol::LdapStarttls | Protocol::PostgresStarttls => {}
     }
     for mut f in found {
         f.address = Some(ip.to_string());
         r.findings.push(f);
     }
     Ok(c)
+}
+
+/// Why the TLS handshakes of a target could not run.
+enum TlsFailure {
+    /// A TCP connection to the address failed.
+    Unreachable(String),
+    /// The server was reached but its STARTTLS exchange failed or was refused.
+    Starttls(String),
+}
+
+/// The TLS handshakes of [`tls::probe`], each over a fresh connection to
+/// `addr`, upgraded first by the target's STARTTLS exchange if it has one.
+fn probe_tls(t: &Target, addr: SocketAddr, timeout: Duration) -> Result<tls::TlsObservation, TlsFailure> {
+    let mut starttls_error = None;
+    let result = {
+        let mut conn = || {
+            let s = connect_to(addr, timeout)?;
+            starttls::upgrade(t.protocol, s, timeout).map_err(|e| {
+                let why = e.to_string();
+                starttls_error = Some(why.clone());
+                std::io::Error::other(why)
+            })
+        };
+        tls::probe(&t.host, &mut conn)
+    };
+    result.map_err(|e| match starttls_error {
+        Some(why) => TlsFailure::Starttls(why),
+        None => TlsFailure::Unreachable(e.0),
+    })
 }
 
 impl tls::TlsObservation {
@@ -454,6 +490,9 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
     )
     .with_evidence(&evidence)
     .with_note("observed live; TLS 1.0/1.1 and groups outside the probed set were not tested");
+    if t.protocol == Protocol::SmtpStarttls {
+        f.notes.push("TLS reached through SMTP STARTTLS on every connection".into());
+    }
     f.notes.extend(notes);
     out.push(f);
 
