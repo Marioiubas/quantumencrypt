@@ -809,6 +809,12 @@ Amended at the v0.7 close (lead):
 
 Probe coverage for the protocols banks run (STARTTLS SMTP/LDAP/PostgreSQL, TLS 1.0/1.1 detection, SOCKS5), with allow-list semantics specified and tightened first: one address per entry, the resolved IP recorded, an optional address pin and an audit log.
 
+Amendment after 08-01 (lead): the allow-list v2 and its QA fixes are integrated (`ade55af`, `0378ddc`). The DNS row is T34, not T24. For 08-02 to 08-05:
+- New protocols replace the stubs in `not_supported_yet()` and the empty match arm in `probe_one` in crates/aegisq-probe/src/lib.rs. Every connection goes through `route()` (one address, chosen once) and `connect_to()`, and only after `probe_one` has passed the `Outcome::Attempt` record to the audit callback; never open a socket anywhere else.
+- 08-05: follow docs/ALLOWLIST.md for ATYP; the proxy is contacted at the one address `route()` gives for the proxy entry; credentials are read from the named environment variables only at connect time and never stored in `Contact`, warnings or findings.
+- Hosts that look numeric but are not standard IP addresses are refused at load (`validate_host`); keep that when touching allow.rs.
+- Deferred QA nits (lead, before 09-01): an existing audit file keeps its mode; only the first refused request is logged; IPv6 literal spellings are not canonicalised (`2001:db8::a` vs its long form).
+
 ### 08-01-allowlist-semantics: Allow-list v2 semantics, single-address connect, audit log (security-critical, run alone)
 
 First write docs/ALLOWLIST.md, the allow-list specification:
