@@ -365,7 +365,8 @@ scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and veri
 scripts/validate_cbom.py   validate a CBOM against the vendored CycloneDX schemas (offline)
 scripts/validate_report.py validate AegisQ JSON (report, diff, bench) against schemas/aegisq-*.v1.schema.json (offline)
 scripts/check_review_gates.py  compare gated paths with the human review ledger (advisory)
-scripts/verify.sh          run every CI gate locally
+scripts/verify.sh          run every CI gate locally (the gate of record while GitHub Actions is blocked)
+scripts/feature_matrix.py  list the CLI's experimental-* features for verify.sh's feature matrix
 scripts/release.py         build, package and check the release artefacts (release.yml and the local dry run)
 scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
@@ -384,7 +385,9 @@ docs/                      architecture, threat model, security assumptions, roa
 scripts/verify.sh
 ```
 
-runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
+runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. It also builds and tests the workspace with every `experimental-*` feature of the CLI at once, with and without default features, checks that build for C dependencies without default features, and runs `cargo +1.90 check` on it; `scripts/feature_matrix.py` reads the features from `Cargo.toml`, so a new one joins the matrix on its own, and fails when default features enable one. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
+
+GitHub Actions has refused to start jobs for account billing since 2026-12-08, so `scripts/verify.sh` is the gate of record until Actions runs again or the owner records otherwise ([docs/PLAN_2.0.md](docs/PLAN_2.0.md), W1-07-ci). Its experimental-feature steps have no CI job yet. A test that fails only sometimes blocks integration like any other failure: it is fixed or its cause found, never retried until it passes, skipped or loosened.
 
 For a quicker loop, `cargo test --workspace` runs the tests; the Go interoperability test is skipped when `go` is not installed, and the OpenSSL one when `AEGISQ_OPENSSL35` is unset.
 

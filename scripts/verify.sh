@@ -3,7 +3,8 @@
 # .github/workflows/ci.yml. Every build agent runs this before handing back,
 # and the lead runs it again before integrating.
 #
-#   scripts/verify.sh          lint, test, pure-rust, msrv, deny, cbom, perf
+#   scripts/verify.sh          lint, test, pure-rust, experimental, msrv, deny,
+#                              cbom, perf
 #   scripts/verify.sh --full   also the acvp-full job (downloads the pinned
 #                              NIST ACVP vector sets), the interop-openssl35
 #                              job (builds the pinned OpenSSL 3.5 on first use)
@@ -24,7 +25,7 @@
 
 set -euo pipefail
 
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 full=0
 for arg in "$@"; do
@@ -71,6 +72,9 @@ step "lint: performance and fuzz ledger tooling tests"
 python3 scripts/tests/test_synth_repo.py
 python3 scripts/tests/test_fuzz_ledger.py
 
+step "lint: feature matrix script tests"
+python3 scripts/tests/test_feature_matrix.py
+
 step "lint: release script tests (offline)"
 python3 scripts/tests/test_release.py
 
@@ -105,10 +109,34 @@ if grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v' <<<"$tree"; then
     fail "experimental-signing depends on C code (above)"
 fi
 
-step "msrv: cargo +1.90 check, with and without default features"
+# Every experimental-* feature of the CLI at once (docs/PLAN_2.0.md, W1-07-ci):
+# scripts/feature_matrix.py reads them from Cargo.toml, so a new feature joins
+# the matrix without a change here, and it fails when there is none or when
+# default features enable one. Each experimental feature must build without C
+# code when the default features are off. ci.yml has no matching job until the
+# lead applies the patch proposed with W1-07-ci; until then this is local only.
+step "experimental: every experimental feature with default features (clippy, tests with Go interop required)"
+metadata=$(cargo metadata --locked --format-version 1 --no-deps)
+experimental=$(python3 scripts/feature_matrix.py --qualified <<<"$metadata")
+experimental_cli=$(python3 scripts/feature_matrix.py <<<"$metadata")
+echo "features: $experimental_cli"
+cargo clippy --locked --workspace --all-targets --features "$experimental" -- -D warnings
+AEGISQ_REQUIRE_INTEROP=1 cargo test --locked --workspace --features "$experimental"
+
+step "experimental: every experimental feature without default features (clippy, tests, no C dependencies)"
+cargo clippy --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --all-targets --no-default-features --features "$experimental" -- -D warnings
+cargo test --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --no-default-features --features "$experimental"
+tree=$(cargo tree -p aegisq-cli --no-default-features --features "$experimental_cli" -e normal --locked)
+if grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v' <<<"$tree"; then
+    fail "the experimental features without default features depend on C code (above)"
+fi
+
+step "msrv: cargo +1.90 check, with and without default features, and with every experimental feature"
 cargo +1.90 check --locked --workspace --all-targets
 cargo +1.90 check --locked --workspace --all-targets --no-default-features
 cargo +1.90 check --locked -p aegisq-cli --all-targets --features experimental-signing
+cargo +1.90 check --locked --workspace --all-targets --features "$experimental"
+cargo +1.90 check --locked --workspace --all-targets --no-default-features --features "$experimental"
 
 step "deny: advisories, licences, bans, sources"
 cargo deny --all-features --locked check
