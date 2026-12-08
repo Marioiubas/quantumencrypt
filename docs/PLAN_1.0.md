@@ -501,6 +501,8 @@ Carried over from v0.5 (lead), binding on every v0.6+ workstream:
 - A new parser of untrusted input (including each new tree-sitter grammar path and artefact format) gets a `fuzz_*` entry point, a `fuzz/fuzz_targets/` file, a `[[bin]]`, a seeded corpus and a row in `fuzz_corpus.rs` `targets()` before it is integrated (see fuzz/README.md).
 - Native JSON output changes regenerate `schemas/*.schema.json` with `AEGISQ_UPDATE_SCHEMAS=1` and must stay additive (a minor change) within schema_version 1.
 - On a workspace version bump, refresh `fuzz/Cargo.lock` (`cargo metadata --manifest-path fuzz/Cargo.toml --format-version 1`).
+- Disk is limited: delete `target/` (and `fuzz/target`) in a worktree once its verify run is done; keep fetched test inputs outside the repository and delete them too.
+- From 2026-12-08, GitHub Actions has refused to start some jobs because of the owner's account billing. A job reported as "not started because recent account payments have failed" is not a code failure: report it as blocked, and rely on the local `scripts/verify.sh` result for that gate.
 
 ### 06-00-ast-scaffold: Split ast.rs per grammar and add grammar dependencies (lead)
 
