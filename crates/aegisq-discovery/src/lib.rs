@@ -694,7 +694,7 @@ mod tests {
             r.findings
         );
         assert_eq!(r.stats.files_seen, 1);
-        assert!(r.warnings.iter().any(|w| w.contains("not a recognised")), "{:?}", r.warnings);
+        assert!(r.warnings.iter().any(|w| w.contains("key specs not read")), "{:?}", r.warnings);
     }
 
     /// `--kms-export`: a named file is read once, through the export
