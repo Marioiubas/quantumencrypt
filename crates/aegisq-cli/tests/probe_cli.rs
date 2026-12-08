@@ -3,7 +3,7 @@
 #![cfg(feature = "probe")]
 
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::process::Command;
 use std::time::Duration;
@@ -152,24 +152,42 @@ fn audit_lines(path: &std::path::Path) -> Vec<Value> {
     std::fs::read_to_string(path).unwrap().lines().map(|l| serde_json::from_str(l).expect("one JSON object per line")).collect()
 }
 
-/// `--audit-log` appends one JSON line per target, including failures and
-/// skipped targets, and one for a refused request; earlier lines are kept.
+/// A PostgreSQL server that answers every SSLRequest with 'N'.
+fn postgres_without_ssl() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            let mut request = [0u8; 8];
+            if s.read_exact(&mut request).is_ok() {
+                let _ = s.write_all(b"N");
+            }
+            let _ = s.read_to_end(&mut Vec::new());
+        }
+    });
+    port
+}
+
+/// `--audit-log` appends one JSON line per target, including failures, and
+/// one for a refused request; earlier lines are kept.
 #[test]
 fn audit_log_records_every_contact_and_appends() {
     let dir = tempfile::tempdir().unwrap();
     let port = fake_sshd("curve25519-sha256");
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // dropped: refuses
-    let list = allow_list(dir.path(), &[(port, "ssh"), (closed, "tls"), (port, "postgres-starttls")]);
+    let pg = postgres_without_ssl();
+    let list = allow_list(dir.path(), &[(port, "ssh"), (closed, "tls"), (pg, "postgres-starttls")]);
     let log = dir.path().join("audit.jsonl");
     let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", log.to_str().unwrap(), "--format", "json"]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
 
     let all = audit_lines(&log);
-    assert_eq!(all.len(), 5, "{all:?}");
+    assert_eq!(all.len(), 6, "{all:?}");
     // A contacted target has an attempt line, with the same address, ahead
-    // of its final line; a skipped one has only the final line.
+    // of its final line.
     let attempts: Vec<&Value> = all.iter().filter(|l| l["outcome"] == "attempt").collect();
-    assert_eq!(attempts.len(), 2, "{all:?}");
+    assert_eq!(attempts.len(), 3, "{all:?}");
     assert_eq!(all[0]["outcome"], "attempt");
     assert_eq!(all[0]["target"], format!("ssh://127.0.0.1:{port}"));
     assert_eq!(all[0]["address"], "127.0.0.1");
@@ -186,8 +204,10 @@ fn audit_log_records_every_contact_and_appends() {
     assert_eq!(get(1, "outcome"), "unreachable");
     assert_eq!(get(1, "address"), "127.0.0.1");
     assert!(get(1, "detail").as_str().is_some_and(|d| !d.is_empty()));
-    assert_eq!(get(2, "outcome"), "skipped");
-    assert!(get(2, "address").is_null());
+    assert_eq!(get(2, "target"), format!("postgres-starttls://127.0.0.1:{pg}"));
+    assert_eq!(get(2, "outcome"), "failed");
+    assert_eq!(get(2, "address"), "127.0.0.1");
+    assert_eq!(get(2, "detail"), "STARTTLS refused: the server answered 'N' (SSL is not available)");
     for l in &all {
         let ts = l["timestamp"].as_str().unwrap();
         assert!(ts.ends_with('Z') && ts.len() == 20, "{ts}");
@@ -209,10 +229,10 @@ fn audit_log_records_every_contact_and_appends() {
     let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", log.to_str().unwrap(), "tls://192.0.2.7:443"]);
     assert_eq!(out.status.code(), Some(2));
     let lines = audit_lines(&log);
-    assert_eq!(lines.len(), 6);
-    assert_eq!(lines[5]["target"], "tls://192.0.2.7:443");
-    assert_eq!(lines[5]["outcome"], "refused");
-    assert!(lines[5]["address"].is_null());
+    assert_eq!(lines.len(), 7);
+    assert_eq!(lines[6]["target"], "tls://192.0.2.7:443");
+    assert_eq!(lines[6]["outcome"], "refused");
+    assert!(lines[6]["address"].is_null());
 }
 
 /// The audit log is opened before anything is contacted: if it cannot be,

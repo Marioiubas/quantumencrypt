@@ -398,5 +398,37 @@ def main():
     write("smtp_reply", "injected", smtp_session(255, b"220 mx\r\n", b"250 mx\r\n250-STARTTLS\r\n", b"220 go\r\n\x16\x03\x01"))
     write("smtp_reply", "long-reply", b"250-" + b"x" * 500 + b"\r\n" + b"250-STARTTLS\r\n" * 62 + b"250 end\r\n")
 
+    # ldap_ber: an LDAP server's response to the StartTLS ExtendedRequest,
+    # also played as a PostgreSQL server's answer to the SSLRequest. Must
+    # match fuzz_ldap_ber in crates/aegisq-probe/src/fuzz.rs: the first byte
+    # sets the read size, the rest is the reply.
+    def ber(tag, value, long_form=False):
+        if long_form:
+            return bytes([tag, 0x84]) + struct.pack(">I", len(value)) + value
+        if len(value) < 0x80:
+            return bytes([tag, len(value)]) + value
+        return bytes([tag, 0x82]) + struct.pack(">H", len(value)) + value
+
+    def ldap_response(message_id, code, diagnostic=b"", extra=b"", long_form=False):
+        op = ber(0x0A, bytes([code]), long_form) + ber(0x04, b"", long_form) + ber(0x04, diagnostic, long_form) + extra
+        body = ber(0x02, bytes([message_id]), long_form) + ber(0x78, op, long_form)
+        return ber(0x30, body, long_form)
+
+    starttls_oid = b"1.3.6.1.4.1.1466.20037"
+    write("ldap_ber", "success", b"\xff" + ldap_response(1, 0))
+    write("ldap_ber", "success-named", b"\x02" + ldap_response(1, 0, extra=ber(0x8A, starttls_oid)))
+    write("ldap_ber", "success-long-form", b"\x06" + ldap_response(1, 0, long_form=True))
+    write("ldap_ber", "protocol-error", b"\xff" + ldap_response(1, 2, b"unsupported extended operation"))
+    write("ldap_ber", "notice-of-disconnection", b"\xff" + ldap_response(0, 52, b"server shutting down", ber(0x8A, b"1.3.6.1.4.1.1466.20036")))
+    write("ldap_ber", "other-message-id", b"\xff" + ldap_response(7, 0))
+    write("ldap_ber", "injected", b"\xff" + ldap_response(1, 0) + b"\x16\x03\x01")
+    write("ldap_ber", "indefinite", b"\xff\x30\x80" + ldap_response(1, 0)[2:] + b"\x00\x00")
+    write("ldap_ber", "nested", b"\xff" + ber(0x30, ber(0x02, b"\x01") + ber(0x78, ber(0x0A, b"\x00") + ber(0x04, b"") * 2 + ber(0x8B, b"\x30\x02" * 60))))
+    write("ldap_ber", "oversized", b"\xff\x30\x84\x7f\xff\xff\xff" + b"\x02\x01\x01")
+    write("ldap_ber", "postgres-s", b"\x00S")
+    write("ldap_ber", "postgres-n", b"\x00N")
+    write("ldap_ber", "postgres-error", b"\xffE\x00\x00\x00\x2aSFATAL\x00C0A000\x00Munsupported frontend protocol\x00\x00")
+    write("ldap_ber", "postgres-s-injected", b"\xffS\x16\x03\x01")
+
 if __name__ == "__main__":
     main()

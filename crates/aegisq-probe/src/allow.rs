@@ -38,11 +38,11 @@ use std::path::Path;
 pub enum Protocol {
     Tls,
     Ssh,
-    /// SMTP `STARTTLS`, then TLS. Accepted since 0.8; not probed yet.
+    /// SMTP `STARTTLS`, then TLS ([`crate::starttls::smtp`]). Since 0.8.
     SmtpStarttls,
-    /// LDAP StartTLS extended operation, then TLS. Accepted since 0.8; not probed yet.
+    /// LDAP StartTLS extended operation, then TLS ([`crate::starttls::ldap`]). Since 0.8.
     LdapStarttls,
-    /// PostgreSQL `SSLRequest`, then TLS. Accepted since 0.8; not probed yet.
+    /// PostgreSQL `SSLRequest`, then TLS ([`crate::starttls::postgres`]). Since 0.8.
     PostgresStarttls,
 }
 

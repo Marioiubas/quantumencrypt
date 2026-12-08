@@ -61,13 +61,12 @@ Rejected when the file is loaded (exit code 2, nothing contacted):
 | `tls` | TLS 1.3 and 1.2 handshakes with rustls ([ARCHITECTURE.md](ARCHITECTURE.md)); since 0.8, also one fixed TLS 1.0 and one TLS 1.1 ClientHello, reading only the ServerHello | 0.1 |
 | `ssh` | SSH version banner, then reads the server's KEXINIT; never completes a key exchange | 0.1 |
 | `smtp-starttls` | On every connection: reads the greeting, sends exactly `EHLO aegisq-probe\r\n` and, only if the EHLO reply advertises STARTTLS, exactly `STARTTLS\r\n`; after a `220` reply, the `tls` handshakes. Nothing else is sent in plain text | 0.8 |
-| `ldap-starttls` | LDAP StartTLS extended request, then the `tls` handshakes | value accepted since 0.8; probing not yet implemented |
-| `postgres-starttls` | PostgreSQL `SSLRequest`, then the `tls` handshakes | value accepted since 0.8; probing not yet implemented |
+| `ldap-starttls` | On every connection: sends exactly the 31-byte StartTLS ExtendedRequest, message ID 1 (hex `30 1d 02 01 01 77 18 80 16` followed by the ASCII OID `1.3.6.1.4.1.1466.20037`), and reads one LDAPMessage with a bounded BER parser; after an ExtendedResponse to message ID 1 with result code 0, the `tls` handshakes. Any other result code, or a notice of disconnection, is reported as `STARTTLS refused`. Nothing else is sent in plain text: no bind, no search | 0.8 |
+| `postgres-starttls` | On every connection: sends exactly the 8-byte SSLRequest (hex `00 00 00 08 04 d2 16 2f`) and reads one byte; after `S`, the `tls` handshakes. `N`, or an ErrorResponse, is reported as `STARTTLS refused`. Nothing else is sent in plain text: no startup message, user or database name | 0.8 |
 
-Until a protocol's probing is implemented, a target with that protocol is
-loaded and selectable but **not contacted**: the run reports a warning and an
-audit-log line with the outcome `skipped`, and no DNS query, connection or byte
-is made for it.
+For the three STARTTLS protocols, data that arrives together with the
+server's go-ahead, before the probe's ClientHello, is refused rather than
+passed to the TLS handshake, and TLS 1.0/1.1 acceptance is not tested.
 
 ### `[[proxy]]`
 

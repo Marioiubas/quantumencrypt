@@ -5,11 +5,12 @@
 //! panics, which libFuzzer reports as a crash. The cargo-fuzz targets in
 //! `fuzz/` call these, and `crates/aegisq-cli/tests/fuzz_corpus.rs` replays
 //! the committed corpora through them on stable Rust. Nothing here opens a
-//! connection: the SSH, SMTP and ServerHello targets read from the input bytes.
+//! connection: the SSH, SMTP, LDAP, PostgreSQL and ServerHello targets read
+//! from the input bytes.
 
 use crate::allow::{AllowList, Protocol, Target};
 use crate::ssh;
-use crate::starttls::{self, smtp, Plaintext, StarttlsError};
+use crate::starttls::{self, ldap, postgres, smtp, Plaintext, StarttlsError};
 use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::time::Duration;
@@ -133,21 +134,27 @@ pub fn fuzz_allow_list(data: &[u8]) {
 }
 
 /// A server played from bytes: it sends `replies[0]` on connect and the
-/// next reply after each complete line the client writes (in reads of at
-/// most `chunk` bytes), then nothing (end of stream). Records what the
-/// client sent.
+/// next reply after each complete line the client writes (or, made with
+/// [`ScriptedServer::binary`], after each write), in reads of at most `chunk`
+/// bytes, then nothing (end of stream). Records what the client sent.
 pub(crate) struct ScriptedServer<'a> {
     replies: Vec<&'a [u8]>,
     next: usize,
     current: &'a [u8],
     chunk: usize,
+    lines: bool,
     pub sent: Vec<u8>,
 }
 
 impl<'a> ScriptedServer<'a> {
     pub fn new(replies: Vec<&'a [u8]>, chunk: usize) -> Self {
         let current = replies.first().copied().unwrap_or_default();
-        ScriptedServer { replies, next: 1, current, chunk: chunk.max(1), sent: Vec::new() }
+        ScriptedServer { replies, next: 1, current, chunk: chunk.max(1), lines: true, sent: Vec::new() }
+    }
+
+    /// For binary protocols (LDAP, PostgreSQL), whose requests are not lines.
+    pub fn binary(replies: Vec<&'a [u8]>, chunk: usize) -> Self {
+        ScriptedServer { lines: false, ..Self::new(replies, chunk) }
     }
 }
 
@@ -163,7 +170,7 @@ impl Read for ScriptedServer<'_> {
 impl Write for ScriptedServer<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.sent.extend_from_slice(buf);
-        if buf.ends_with(b"\n") {
+        if !self.lines || buf.ends_with(b"\n") {
             self.current = self.replies.get(self.next).copied().unwrap_or_default();
             self.next += 1;
         }
@@ -236,6 +243,61 @@ pub fn fuzz_smtp_reply(data: &[u8]) {
     }
 }
 
+/// An error from a STARTTLS exchange is printable and bounded.
+fn check_starttls_error(e: &StarttlsError) {
+    let text = e.to_string();
+    assert!(text.chars().count() <= 200, "error of {} characters", text.chars().count());
+    assert!(!text.chars().any(char::is_control), "control character in {text:?}");
+}
+
+/// An LDAP server's response to the StartTLS ExtendedRequest, as `aegisq
+/// probe` reads it for an `ldap-starttls` target, and the same bytes as a
+/// PostgreSQL server's answer to the SSLRequest (`postgres-starttls`). The
+/// first byte sets the read size (1 to 256 bytes); the rest is parsed as one
+/// response (`ldap::parse_response`), then played as the server's reply to
+/// both exchanges. The parser never waits for more than
+/// `ldap::MAX_RESPONSE` bytes; a parsed response has a message ID and result
+/// code from 0 to 2^31-1 and a printable diagnostic of at most 80
+/// characters; each client sends exactly its one documented request and
+/// nothing else; LDAP succeeds only on a whole ExtendedResponse to message
+/// ID 1 with result code 0 and no data read after it, PostgreSQL only on a
+/// lone `S`; errors are bounded and free of control characters.
+pub fn fuzz_ldap_ber(data: &[u8]) {
+    let Some((&chunk, reply)) = data.split_first() else { return };
+    let read = (usize::from(chunk) + 1).min(starttls::MAX_LINE);
+    match ldap::parse_response(reply) {
+        Ok(Some((r, used))) => {
+            assert!((1..=reply.len().min(ldap::MAX_RESPONSE)).contains(&used), "used {used} of {}", reply.len());
+            assert!(r.message_id <= i32::MAX as u32 && r.result_code <= i32::MAX as u32, "{r:?}");
+            assert!(r.diagnostic.chars().count() <= 80, "diagnostic of {} characters", r.diagnostic.chars().count());
+            assert!(!r.diagnostic.chars().any(char::is_control), "control character in {:?}", r.diagnostic);
+            assert_eq!(ldap::parse_response(&reply[..used]).ok().flatten(), Some((r, used)));
+        }
+        Ok(None) => assert!(reply.len() < ldap::MAX_RESPONSE, "waits for more after {} bytes", reply.len()),
+        Err(e) => check_starttls_error(&e),
+    }
+
+    let mut server = ScriptedServer::binary(vec![&[][..], reply], read);
+    let result = ldap::starttls(&mut server, Duration::from_secs(1));
+    assert_eq!(server.sent, ldap::REQUEST, "the LDAP client sent {:02x?}", server.sent);
+    match &result {
+        Ok(()) => {
+            let (r, used) = ldap::parse_response(reply).ok().flatten().expect("StartTLS accepted an unparsable response");
+            assert_eq!((r.message_id, r.result_code), (ldap::MESSAGE_ID, 0), "StartTLS accepted {r:?}");
+            assert_eq!(reply.len().min(used.div_ceil(read) * read), used, "StartTLS accepted data read after the response");
+        }
+        Err(e) => check_starttls_error(e),
+    }
+
+    let mut server = ScriptedServer::binary(vec![&[][..], reply], read);
+    let result = postgres::starttls(&mut server, Duration::from_secs(1));
+    assert_eq!(server.sent, postgres::SSL_REQUEST, "the PostgreSQL client sent {:02x?}", server.sent);
+    match &result {
+        Ok(()) => assert_eq!(&reply[..reply.len().min(read)], b"S", "SSL accepted after {:02x?}", &reply[..reply.len().min(read)]),
+        Err(e) => check_starttls_error(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +350,7 @@ mod tests {
             fuzz_allow_list(data);
             fuzz_smtp_reply(data);
             fuzz_server_hello(data);
+            fuzz_ldap_ber(data);
         }
     }
 

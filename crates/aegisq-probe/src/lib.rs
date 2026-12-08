@@ -15,7 +15,8 @@
 //! specified in docs/ALLOWLIST.md.
 //!
 //! Locations are `protocol://host:port` (`tls://`, `ssh://`,
-//! `smtp-starttls://`), with no line.
+//! `smtp-starttls://`, `ldap-starttls://`, `postgres-starttls://`), with no
+//! line.
 
 #![forbid(unsafe_code)]
 
@@ -195,21 +196,13 @@ fn connect_to(addr: SocketAddr, timeout: Duration) -> std::io::Result<TcpStream>
 }
 
 /// Why a target is not contacted in this version, if it is not: a proxy
-/// (SOCKS5 support lands in workstream 08-05), or the LDAP and PostgreSQL
-/// STARTTLS protocols (dispatch stubs; 08-04 implements them).
+/// (SOCKS5 support lands in workstream 08-05).
 fn not_supported_yet(t: &Target) -> Option<String> {
-    if let Some(p) = &t.proxy {
-        return Some(format!(
-            "connecting through a SOCKS5 proxy is not implemented in this version; nothing was sent to proxy '{}' or to the target",
-            p.name
-        ));
-    }
-    match t.protocol {
-        Protocol::Tls | Protocol::Ssh | Protocol::SmtpStarttls => None,
-        Protocol::LdapStarttls | Protocol::PostgresStarttls => {
-            Some(format!("{} probing is not implemented in this version; the target was not contacted", t.protocol.scheme()))
-        }
-    }
+    let p = t.proxy.as_ref()?;
+    Some(format!(
+        "connecting through a SOCKS5 proxy is not implemented in this version; nothing was sent to proxy '{}' or to the target",
+        p.name
+    ))
 }
 
 /// Probe every target in order. Targets must already have been checked
@@ -288,7 +281,7 @@ fn probe_one(
     on_contact(&Contact { outcome: Outcome::Attempt, ..c.clone() })?;
     let mut found = Vec::new();
     match t.protocol {
-        Protocol::Tls | Protocol::SmtpStarttls => match probe_tls(t, addr, timeout) {
+        Protocol::Tls | Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => match probe_tls(t, addr, timeout) {
             Ok(obs) => {
                 r.stats.reachable += 1;
                 r.stats.tls_handshakes += obs.successes();
@@ -336,8 +329,6 @@ fn probe_one(
             }
             Err(e) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e.to_string()),
         },
-        // Returned as skipped by `not_supported_yet` above.
-        Protocol::LdapStarttls | Protocol::PostgresStarttls => {}
     }
     for mut f in found {
         f.address = Some(ip.to_string());
@@ -508,8 +499,8 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
     )
     .with_evidence(&evidence)
     .with_note("observed live; groups outside the probed set were not tested");
-    if t.protocol == Protocol::SmtpStarttls {
-        f.notes.push("TLS reached through SMTP STARTTLS on every connection; TLS 1.0/1.1 acceptance was not tested".into());
+    if let Some(how) = starttls::description(t.protocol) {
+        f.notes.push(format!("TLS reached through {how} on every connection; TLS 1.0/1.1 acceptance was not tested"));
     }
     f.notes.extend(notes);
     out.push(f);
@@ -776,15 +767,18 @@ mod tests {
     }
 
     #[test]
-    fn an_smtp_starttls_summary_says_tls_1_0_was_not_tested() {
+    fn a_starttls_summary_says_how_tls_was_reached_and_that_tls_1_0_was_not_tested() {
         let o = obs(&[("X25519MLKEM768", true)], "X25519MLKEM768", false);
-        let fs = tls_findings(&target(Protocol::SmtpStarttls), &o, OffsetDateTime::now_utc());
-        let s = fs.iter().find(|f| f.detector == "probe.tls").unwrap();
-        assert!(
-            s.notes.iter().any(|n| n.contains("SMTP STARTTLS") && n.contains("TLS 1.0/1.1 acceptance was not tested")),
-            "{:?}",
-            s.notes
-        );
+        for (p, how) in [
+            (Protocol::SmtpStarttls, "SMTP STARTTLS"),
+            (Protocol::LdapStarttls, "the LDAP StartTLS extended operation"),
+            (Protocol::PostgresStarttls, "a PostgreSQL SSLRequest"),
+        ] {
+            let fs = tls_findings(&target(p), &o, OffsetDateTime::now_utc());
+            let s = fs.iter().find(|f| f.detector == "probe.tls").unwrap();
+            let note = format!("TLS reached through {how} on every connection; TLS 1.0/1.1 acceptance was not tested");
+            assert!(s.notes.contains(&note), "{:?}", s.notes);
+        }
     }
 
     /// A fake SSH server: reads the client banner, sends its own and a

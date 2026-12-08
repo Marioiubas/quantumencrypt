@@ -5,7 +5,13 @@
 //! only the fixed bytes its module documents, reads the server's replies with
 //! a bounded parser, and hands the socket to rustls once the server has
 //! agreed to start TLS. Nothing else is sent in plaintext: no `QUIT`, no
-//! authentication, no mail.
+//! authentication, no mail, no bind, no startup message.
+//!
+//! | Protocol | Module | Sent in plaintext | Answer that starts TLS |
+//! |---|---|---|---|
+//! | `smtp-starttls` | [`smtp`] | `EHLO aegisq-probe\r\n`, then `STARTTLS\r\n` if advertised | `220` |
+//! | `ldap-starttls` | [`ldap`] | one ExtendedRequest for OID 1.3.6.1.4.1.1466.20037 (31 bytes) | ExtendedResponse to message ID 1 with result code 0 |
+//! | `postgres-starttls` | [`postgres`] | one SSLRequest (8 bytes) | the byte `S` |
 //!
 //! Every reply must arrive whole within the connection timeout (so a server
 //! that trickles bytes cannot hold a connection open for longer). Bytes that
@@ -14,6 +20,8 @@
 //! not silently passed to the TLS handshake. Bytes arriving later are read by
 //! rustls as TLS, as on any TLS connection (THREAT_MODEL T15).
 
+pub mod ldap;
+pub mod postgres;
 pub mod smtp;
 
 use crate::allow::Protocol;
@@ -26,7 +34,7 @@ pub const MAX_LINE: usize = 512;
 /// Most lines accepted in one multi-line reply.
 pub const MAX_LINES: usize = 64;
 /// Longest piece of server text repeated in an error.
-const MAX_QUOTE: usize = 80;
+pub(crate) const MAX_QUOTE: usize = 80;
 
 /// Why a plaintext session did not reach TLS.
 #[derive(Debug, thiserror::Error)]
@@ -71,10 +79,35 @@ impl Plaintext for TcpStream {
 pub fn upgrade(protocol: Protocol, mut s: TcpStream, timeout: Duration) -> Result<TcpStream, StarttlsError> {
     match protocol {
         Protocol::SmtpStarttls => smtp::starttls(&mut s, timeout)?,
-        Protocol::Tls | Protocol::Ssh | Protocol::LdapStarttls | Protocol::PostgresStarttls => return Ok(s),
+        Protocol::LdapStarttls => ldap::starttls(&mut s, timeout)?,
+        Protocol::PostgresStarttls => postgres::starttls(&mut s, timeout)?,
+        Protocol::Tls | Protocol::Ssh => return Ok(s),
     }
     s.set_read_timeout(Some(timeout))?;
     Ok(s)
+}
+
+/// How TLS is reached for a STARTTLS protocol, for the note on the probe's
+/// summary finding; `None` for protocols without a plaintext phase.
+pub fn description(protocol: Protocol) -> Option<&'static str> {
+    match protocol {
+        Protocol::SmtpStarttls => Some("SMTP STARTTLS"),
+        Protocol::LdapStarttls => Some("the LDAP StartTLS extended operation"),
+        Protocol::PostgresStarttls => Some("a PostgreSQL SSLRequest"),
+        Protocol::Tls | Protocol::Ssh => None,
+    }
+}
+
+/// Untrusted server text, printable and bounded for an error message:
+/// invalid UTF-8 replaced, control characters turned into spaces, surrounding
+/// space trimmed, and at most [`MAX_QUOTE`] characters.
+pub(crate) fn quote_text(bytes: &[u8]) -> String {
+    let text: String = String::from_utf8_lossy(bytes).chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let text = text.trim();
+    if text.chars().count() > MAX_QUOTE {
+        return text.chars().take(MAX_QUOTE - 3).collect::<String>() + "...";
+    }
+    text.to_string()
 }
 
 /// One complete reply: its three-digit code and the text of each line (after
@@ -171,18 +204,30 @@ pub fn parse_reply(buf: &[u8]) -> Result<Option<(Reply, usize)>, StarttlsError> 
     }
 }
 
-/// Read one whole reply. It must arrive within `timeout`, and nothing may
-/// arrive with it: the server has to wait for the client's next command.
+/// Read one whole SMTP reply: [`read_message`] with [`parse_reply`].
 pub fn read_reply<P: Plaintext>(s: &mut P, timeout: Duration) -> Result<Reply, StarttlsError> {
+    read_message(s, timeout, parse_reply)
+}
+
+/// Read one whole message with `parse`, which answers `Ok(None)` while it
+/// needs more bytes, and the message and the number of bytes it took once it
+/// is complete; `parse` must bound how many bytes it waits for. The message
+/// must arrive within `timeout`, and nothing may arrive with it: the server
+/// has to wait for the client's next command or ClientHello.
+pub fn read_message<P: Plaintext, T>(
+    s: &mut P,
+    timeout: Duration,
+    parse: impl Fn(&[u8]) -> Result<Option<(T, usize)>, StarttlsError>,
+) -> Result<T, StarttlsError> {
     let start = Instant::now();
     let mut buf: Vec<u8> = Vec::with_capacity(MAX_LINE);
     let mut chunk = [0u8; MAX_LINE];
     loop {
-        if let Some((reply, used)) = parse_reply(&buf)? {
+        if let Some((message, used)) = parse(&buf)? {
             if used != buf.len() {
                 return Err(StarttlsError::Malformed("unexpected data after the server's reply".into()));
             }
-            return Ok(reply);
+            return Ok(message);
         }
         let left = timeout.saturating_sub(start.elapsed());
         if left.is_zero() {

@@ -295,8 +295,8 @@ fn a_name_that_resolves_to_nothing_is_reported() {
 
 // --- Audit hook ---------------------------------------------------------------
 
-/// The audit callback sees every target, including failures and skipped
-/// ones, in order, and an error from it stops the run before the next target.
+/// The audit callback sees every target, including failures, in order, and
+/// an error from it stops the run before the next target.
 #[test]
 fn every_target_reaches_the_audit_callback() {
     let (port, a, _) = pair(true, false);
@@ -305,7 +305,7 @@ fn every_target_reaches_the_audit_callback() {
     let targets = list(&format!(
         "[[target]]\nhost = \"127.0.0.1\"\nport = {port}\nprotocol = \"ssh\"\n\n\
          [[target]]\nhost = \"127.0.0.1\"\nport = {closed}\nprotocol = \"tls\"\n\n\
-         [[target]]\nhost = \"127.0.0.1\"\nport = {port}\nprotocol = \"ldap-starttls\"\n"
+         [[target]]\nhost = \"127.0.0.1\"\nport = {closed}\nprotocol = \"ldap-starttls\"\n"
     ));
     let mut seen: Vec<Contact> = Vec::new();
     let r = probe_with(&targets, &ProbeOptions::default(), &mut |c| {
@@ -317,10 +317,11 @@ fn every_target_reaches_the_audit_callback() {
     let finals: Vec<Contact> = seen.iter().filter(|c| c.outcome != Outcome::Attempt).cloned().collect();
     assert_eq!(finals, r.contacts);
     let outcomes: Vec<Outcome> = seen.iter().map(|c| c.outcome).collect();
-    assert_eq!(outcomes, [Outcome::Attempt, Outcome::Ok, Outcome::Attempt, Outcome::Unreachable, Outcome::Skipped]);
+    assert_eq!(outcomes, [Outcome::Attempt, Outcome::Ok, Outcome::Attempt, Outcome::Unreachable, Outcome::Attempt, Outcome::Unreachable]);
     assert_eq!(seen[2].target, format!("tls://127.0.0.1:{closed}"));
     assert_eq!(seen[2].address, seen[3].address);
-    assert_eq!(served.load(Ordering::SeqCst), 1, "the ldap-starttls stub contacts nothing");
+    assert_eq!(seen[4].target, format!("ldap-starttls://127.0.0.1:{closed}"));
+    assert_eq!(served.load(Ordering::SeqCst), 1, "only the ssh target reaches the server");
 
     let mut n = 0;
     let err = probe_with(&targets, &ProbeOptions::default(), &mut |_| {
@@ -335,11 +336,11 @@ fn every_target_reaches_the_audit_callback() {
 
 // --- Protocol values and proxies --------------------------------------------
 
-/// Every STARTTLS protocol value loads and is selectable; those whose
-/// probing is not implemented yet (LDAP and PostgreSQL, 08-04) contact
-/// nothing. SMTP is probed since 08-02 (tests/starttls_smtp.rs).
+/// Every STARTTLS protocol value loads and is selectable, and loading
+/// contacts nothing. Probing them is tested in tests/starttls_smtp.rs (08-02)
+/// and tests/starttls_ldap_pg.rs (08-04).
 #[test]
-fn starttls_protocols_load_and_are_not_contacted_yet() {
+fn starttls_protocols_load_and_are_selectable() {
     let (port, a, _) = pair(true, false);
     let a = a.unwrap();
     for proto in ["smtp-starttls", "ldap-starttls", "postgres-starttls"] {
@@ -347,17 +348,11 @@ fn starttls_protocols_load_and_are_not_contacted_yet() {
         assert_eq!(l.targets[0].protocol.scheme(), proto);
         assert_eq!(l.targets[0].to_string(), format!("{proto}://127.0.0.1:{port}"));
         assert_eq!(l.select(&[format!("{proto}://127.0.0.1:{port}")]).unwrap(), l.targets);
-        if proto == "smtp-starttls" {
-            continue;
-        }
-        let r = probe(&l.targets, &ProbeOptions::default());
-        assert!(r.findings.is_empty());
-        assert_eq!(r.contacts[0].outcome, Outcome::Skipped);
-        assert_eq!(r.contacts[0].address, None);
-        assert!(r.warnings.iter().any(|w| w.contains("not implemented")), "{:?}", r.warnings);
     }
     assert_eq!(Protocol::SmtpStarttls.scheme(), "smtp-starttls");
-    untouched(&a, "a STARTTLS target");
+    assert_eq!(Protocol::LdapStarttls.scheme(), "ldap-starttls");
+    assert_eq!(Protocol::PostgresStarttls.scheme(), "postgres-starttls");
+    untouched(&a, "a STARTTLS target that was only loaded");
 }
 
 const PROXY: &str = "[[proxy]]\nname = \"dmz\"\nprotocol = \"socks5\"\nhost = \"127.0.0.1\"\nport = PORT\nusername_env = \"AEGISQ_TEST_SOCKS_USER\"\npassword_env = \"AEGISQ_TEST_SOCKS_PASS\"\n";

@@ -227,3 +227,10 @@ path = "fuzz_targets/server_hello.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ldap_ber"
+path = "fuzz_targets/ldap_ber.rs"
+test = false
+doc = false
+bench = false
