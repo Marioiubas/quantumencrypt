@@ -58,7 +58,7 @@ Rejected when the file is loaded (exit code 2, nothing contacted):
 
 | Value | What the probe does | Since |
 |---|---|---|
-| `tls` | TLS 1.3 and 1.2 handshakes with rustls ([ARCHITECTURE.md](ARCHITECTURE.md)) | 0.1 |
+| `tls` | TLS 1.3 and 1.2 handshakes with rustls ([ARCHITECTURE.md](ARCHITECTURE.md)); since 0.8, also one fixed TLS 1.0 and one TLS 1.1 ClientHello, reading only the ServerHello | 0.1 |
 | `ssh` | SSH version banner, then reads the server's KEXINIT; never completes a key exchange | 0.1 |
 | `smtp-starttls` | On every connection: reads the greeting, sends exactly `EHLO aegisq-probe\r\n` and, only if the EHLO reply advertises STARTTLS, exactly `STARTTLS\r\n`; after a `220` reply, the `tls` handshakes. Nothing else is sent in plain text | 0.8 |
 | `ldap-starttls` | LDAP StartTLS extended request, then the `tls` handshakes | value accepted since 0.8; probing not yet implemented |

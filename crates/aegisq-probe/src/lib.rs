@@ -6,7 +6,8 @@
 //! file ([`allow`]), contacts exactly one IP address per target (the pin,
 //! the host itself, or the first address its name resolves to; never a
 //! second one), sends no application data, never authenticates, and never
-//! completes an SSH key exchange. For STARTTLS targets it sends only the
+//! completes an SSH key exchange or a TLS 1.0/1.1 handshake ([`legacy`]
+//! reads only the ServerHello). For STARTTLS targets it sends only the
 //! fixed plaintext commands [`starttls`] documents before each handshake.
 //! Findings use the same data model as file discovery, so every report
 //! format, the risk engine and `aegisq diff` work on them unchanged; each
@@ -21,6 +22,7 @@
 pub mod allow;
 #[doc(hidden)]
 pub mod fuzz;
+pub mod legacy;
 pub mod ssh;
 pub mod starttls;
 pub mod tls;
@@ -297,6 +299,22 @@ fn probe_one(
                     c.outcome = Outcome::Ok;
                 }
                 found = tls_findings(t, &obs, opts.now);
+                // Plain TLS targets only: two more connections to the same
+                // address, TLS 1.0 then TLS 1.1 (STARTTLS targets are not
+                // checked for legacy versions; their summary says so).
+                if t.protocol == Protocol::Tls {
+                    let mut conn = || connect_to(addr, timeout);
+                    let old = legacy::probe(&t.host, &mut conn);
+                    for (v, verdict) in &old.results {
+                        if let legacy::Verdict::Unknown(why) = verdict {
+                            r.warnings.push(format!("{t} ({ip}): {} acceptance not determined: {}", v.label(), redact(why)));
+                        }
+                    }
+                    if let Some(summary) = found.iter_mut().find(|f| f.detector == "probe.tls") {
+                        summary.notes.push(legacy_note(&old));
+                    }
+                    found.extend(legacy_findings(t, &old));
+                }
             }
             Err(TlsFailure::Unreachable(e)) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e),
             Err(TlsFailure::Starttls(e)) => {
@@ -489,9 +507,9 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
         "probe.tls",
     )
     .with_evidence(&evidence)
-    .with_note("observed live; TLS 1.0/1.1 and groups outside the probed set were not tested");
+    .with_note("observed live; groups outside the probed set were not tested");
     if t.protocol == Protocol::SmtpStarttls {
-        f.notes.push("TLS reached through SMTP STARTTLS on every connection".into());
+        f.notes.push("TLS reached through SMTP STARTTLS on every connection; TLS 1.0/1.1 acceptance was not tested".into());
     }
     f.notes.extend(notes);
     out.push(f);
@@ -525,6 +543,57 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
         }
     }
     out
+}
+
+/// The TLS 1.0/1.1 result, as a note on the live key-exchange summary.
+fn legacy_note(obs: &legacy::LegacyObservation) -> String {
+    use legacy::Verdict;
+    if !obs.results.is_empty() && obs.results.iter().all(|(_, v)| matches!(v, Verdict::NotAccepted(_))) {
+        let names: Vec<&str> = obs.results.iter().map(|(v, _)| v.label()).collect();
+        return format!("{} are not accepted", names.join(" and "));
+    }
+    obs.results
+        .iter()
+        .map(|(v, verdict)| match verdict {
+            Verdict::Accepted { .. } => format!("{} is accepted (see the probe.tls.version finding)", v.label()),
+            Verdict::NotAccepted(_) => format!("{} is not accepted", v.label()),
+            Verdict::Unknown(why) => format!("{} acceptance not determined ({})", v.label(), redact(why)),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Turn the TLS 1.0/1.1 check into findings: one protocol finding naming the
+/// accepted legacy versions, which the risk engine rates classically broken,
+/// or none. Pure, so it can be tested without a network.
+pub fn legacy_findings(t: &Target, obs: &legacy::LegacyObservation) -> Vec<Finding> {
+    let accepted: Vec<(legacy::Version, &str)> = obs.accepted().collect();
+    if accepted.is_empty() {
+        return vec![];
+    }
+    let weak: Vec<String> = accepted.iter().map(|(v, _)| v.weak_name().to_string()).collect();
+    let evidence = accepted.iter().map(|(v, cipher)| format!("{} ServerHello choosing {cipher}", v.label())).collect::<Vec<_>>().join("; ");
+    let f = Finding::new(
+        AssetKind::Protocol(ProtocolInfo {
+            protocol: "tls".into(),
+            directive: "live legacy version check".into(),
+            offered: weak.clone(),
+            pq_offered: false,
+            classical_offered: true,
+            weak_versions: weak,
+        }),
+        None,
+        Usage::KeyEstablishment,
+        location(t),
+        "probe.tls.version",
+    )
+    .with_evidence(&evidence)
+    .with_note(
+        "observed live: the server answered a fixed TLS 1.0/1.1 ClientHello with a ServerHello for that version; \
+         the probe read only its version and cipher suite and closed the connection without completing the handshake",
+    )
+    .with_note("TLS 1.0 and 1.1 are deprecated (RFC 8996) and have no post-quantum key exchange");
+    vec![f]
 }
 
 /// Turn one SSH KEXINIT into findings.
@@ -651,6 +720,71 @@ mod tests {
         assert!(!p.offered.iter().any(|o| o.starts_with("kex-strict")));
         assert!(fs.iter().all(|f| f.location.path == "ssh://gw.example.test:22" && f.detector.starts_with("probe.ssh")));
         assert!(fs.iter().all(|f| f.notes.iter().any(|n| n.contains("OpenSSH_9.9"))));
+    }
+
+    #[test]
+    fn accepted_legacy_versions_are_one_classically_broken_protocol_finding() {
+        use legacy::{LegacyObservation, Verdict, Version};
+        let cipher = |c: &str| Verdict::Accepted { cipher: c.into() };
+        let obs = LegacyObservation {
+            results: vec![
+                (Version::Tls10, cipher("TLS_RSA_WITH_AES_128_CBC_SHA")),
+                (Version::Tls11, cipher("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA")),
+            ],
+        };
+        let fs = legacy_findings(&target(Protocol::Tls), &obs);
+        assert_eq!(fs.len(), 1);
+        let p = protocol(&fs);
+        assert_eq!(p.weak_versions, ["TLSv1.0", "TLSv1.1"]);
+        assert!(!p.pq_offered && p.classical_offered);
+        assert_eq!(fs[0].detector, "probe.tls.version");
+        assert_eq!(fs[0].location.path, "tls://gw.example.test:443");
+        assert_eq!(
+            fs[0].evidence,
+            "TLS 1.0 ServerHello choosing TLS_RSA_WITH_AES_128_CBC_SHA; TLS 1.1 ServerHello choosing TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA"
+        );
+        assert_eq!(
+            legacy_note(&obs),
+            "TLS 1.0 is accepted (see the probe.tls.version finding); TLS 1.1 is accepted (see the probe.tls.version finding)"
+        );
+    }
+
+    #[test]
+    fn no_accepted_legacy_version_is_no_finding() {
+        use legacy::{LegacyObservation, Verdict, Version};
+        let obs = LegacyObservation {
+            results: vec![(Version::Tls10, Verdict::NotAccepted("x".into())), (Version::Tls11, Verdict::NotAccepted("y".into()))],
+        };
+        assert!(legacy_findings(&target(Protocol::Tls), &obs).is_empty());
+        assert_eq!(legacy_note(&obs), "TLS 1.0 and TLS 1.1 are not accepted");
+        let obs = LegacyObservation {
+            results: vec![
+                (Version::Tls10, Verdict::Unknown("no reply within the timeout".into())),
+                (Version::Tls11, Verdict::NotAccepted("y".into())),
+            ],
+        };
+        assert!(legacy_findings(&target(Protocol::Tls), &obs).is_empty());
+        assert_eq!(legacy_note(&obs), "TLS 1.0 acceptance not determined (no reply within the timeout); TLS 1.1 is not accepted");
+    }
+
+    #[test]
+    fn the_summary_no_longer_says_tls_1_0_was_not_tested() {
+        let o = obs(&[("X25519MLKEM768", true)], "X25519MLKEM768", false);
+        let fs = tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc());
+        let s = fs.iter().find(|f| f.detector == "probe.tls").unwrap();
+        assert!(!s.notes.iter().any(|n| n.contains("TLS 1.0/1.1")), "{:?}", s.notes);
+    }
+
+    #[test]
+    fn an_smtp_starttls_summary_says_tls_1_0_was_not_tested() {
+        let o = obs(&[("X25519MLKEM768", true)], "X25519MLKEM768", false);
+        let fs = tls_findings(&target(Protocol::SmtpStarttls), &o, OffsetDateTime::now_utc());
+        let s = fs.iter().find(|f| f.detector == "probe.tls").unwrap();
+        assert!(
+            s.notes.iter().any(|n| n.contains("SMTP STARTTLS") && n.contains("TLS 1.0/1.1 acceptance was not tested")),
+            "{:?}",
+            s.notes
+        );
     }
 
     /// A fake SSH server: reads the client banner, sends its own and a

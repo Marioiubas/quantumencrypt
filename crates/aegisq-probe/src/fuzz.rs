@@ -5,7 +5,7 @@
 //! panics, which libFuzzer reports as a crash. The cargo-fuzz targets in
 //! `fuzz/` call these, and `crates/aegisq-cli/tests/fuzz_corpus.rs` replays
 //! the committed corpora through them on stable Rust. Nothing here opens a
-//! connection: the SSH and SMTP targets read from the input bytes.
+//! connection: the SSH, SMTP and ServerHello targets read from the input bytes.
 
 use crate::allow::{AllowList, Protocol, Target};
 use crate::ssh;
@@ -25,6 +25,43 @@ pub fn fuzz_ssh_server(data: &[u8]) {
     for f in crate::ssh_findings(&t, &k) {
         assert_eq!(f.location.path, "ssh://fuzz.example:22");
         assert_eq!(f.location.line, None);
+        for text in std::iter::once(&f.evidence).chain(&f.notes) {
+            assert!(!text.chars().any(char::is_control), "control character in finding text: {text:?}");
+        }
+    }
+}
+
+/// A server's reply to the TLS 1.0/1.1 ClientHello, as `aegisq probe` reads
+/// it (`legacy::read_server_hello`). The first byte picks the version offered
+/// (even: TLS 1.0, odd: TLS 1.1); the rest is the reply. At most the record
+/// header and 16 KiB of record body are read; "accepted" means a cipher suite
+/// the probe offered; every reason is printable and bounded; and only an
+/// accepted version reaches a finding, located at the endpoint.
+pub fn fuzz_server_hello(data: &[u8]) {
+    use crate::legacy::{self, Verdict, Version};
+    let Some((&selector, reply)) = data.split_first() else { return };
+    let offered = if selector % 2 == 0 { Version::Tls10 } else { Version::Tls11 };
+    let mut reader = reply;
+    let verdict = legacy::read_server_hello(offered, &mut reader);
+    let consumed = reply.len() - reader.len();
+    assert!(consumed <= 5 + legacy::MAX_RECORD, "read {consumed} bytes of the reply");
+    match &verdict {
+        Verdict::Accepted { cipher } => {
+            assert!(legacy::OFFERED_SUITES.iter().any(|(_, n)| n == cipher), "accepted a suite never offered: {cipher}")
+        }
+        Verdict::NotAccepted(why) | Verdict::Unknown(why) => {
+            assert!(!why.is_empty() && why.len() <= 200, "reason {why:?}");
+            assert!(!why.chars().any(char::is_control), "control character in {why:?}");
+        }
+    }
+    let t = Target::new(Protocol::Tls, "fuzz.example", 443);
+    let obs = legacy::LegacyObservation { results: vec![(offered, verdict.clone())] };
+    let fs = crate::legacy_findings(&t, &obs);
+    assert_eq!(fs.len(), usize::from(matches!(verdict, Verdict::Accepted { .. })));
+    for f in fs {
+        assert_eq!(f.location.path, "tls://fuzz.example:443");
+        let aegisq_core::AssetKind::Protocol(p) = &f.asset else { panic!("not a protocol finding") };
+        assert_eq!(p.weak_versions, [offered.weak_name()]);
         for text in std::iter::once(&f.evidence).chain(&f.notes) {
             assert!(!text.chars().any(char::is_control), "control character in finding text: {text:?}");
         }
@@ -250,6 +287,7 @@ mod tests {
             fuzz_ssh_server(data);
             fuzz_allow_list(data);
             fuzz_smtp_reply(data);
+            fuzz_server_hello(data);
         }
     }
 

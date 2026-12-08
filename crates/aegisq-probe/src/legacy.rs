@@ -1,0 +1,431 @@
+//! TLS 1.0/1.1 acceptance detection.
+//!
+//! rustls cannot speak TLS 1.0 or 1.1, so this check does not use it. For each
+//! of TLS 1.0 and then TLS 1.1 the probe opens one connection, sends one fixed
+//! ClientHello and reads only the start of the server's first record: the
+//! record header and, from a ServerHello, the version and cipher suite it
+//! chose. Then it closes the connection. The handshake is never completed:
+//! the ClientHello carries no key share (TLS 1.0/1.1 has none), the probe
+//! sends nothing after it, and nothing is decrypted or verified. A server that
+//! answers with a ServerHello for the offered version accepts that version.
+//!
+//! The ClientHello ([`client_hello`]) is the same bytes on every run, apart
+//! from the client version and the server name:
+//!
+//! | Field | Value |
+//! |---|---|
+//! | record | handshake (22), record version TLS 1.0 (0x0301) |
+//! | client_version | 0x0301 (TLS 1.0) or 0x0302 (TLS 1.1) |
+//! | random | the 32 ASCII bytes `aegisq probe: TLS 1.0/1.1 check!` |
+//! | session ID | empty |
+//! | cipher suites | [`OFFERED_SUITES`] (CBC suites with SHA-1, valid in TLS 1.0) and the renegotiation SCSV; no `TLS_FALLBACK_SCSV` |
+//! | compression | null only |
+//! | server_name | the target's host name; omitted for an IP address (RFC 6066 §3) |
+//! | supported_groups | x25519, secp256r1, secp384r1 |
+//! | ec_point_formats | uncompressed |
+//! | signature_algorithms | ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256, rsa_pkcs1_sha256, ecdsa_sha1, rsa_pkcs1_sha1 |
+//!
+//! RFC 5246 defines `signature_algorithms` for TLS 1.2, and TLS 1.0/1.1
+//! servers ignore it as an unknown extension, but current servers such as
+//! rustls refuse a ClientHello without it (`handshake_failure`) before they
+//! look at the version, which this check could not interpret. With it they
+//! answer `protocol_version`: "not accepted".
+//!
+//! The reply is read with a bound: the 5-byte record header, then at most
+//! [`MAX_RECORD`] bytes of record body, and only when the header announces no
+//! more than that. Every answer that is not a clear "accepted" or "not
+//! accepted" (an alert other than `protocol_version`, a closed or reset
+//! connection, a timeout, a truncated or oversized record, anything that is
+//! not TLS) is [`Verdict::Unknown`] with a reason built from fixed text and
+//! numbers only, never from the server's bytes.
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, TcpStream};
+
+/// The largest record body read: 2^14 bytes, the TLS plaintext limit.
+pub const MAX_RECORD: usize = 16 * 1024;
+
+/// The fixed `random` field of every ClientHello.
+const RANDOM: &[u8; 32] = b"aegisq probe: TLS 1.0/1.1 check!";
+
+/// The cipher suites offered, in order, with their IANA names.
+pub const OFFERED_SUITES: &[(u16, &str)] = &[
+    (0xc00a, "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA"),
+    (0xc009, "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA"),
+    (0xc014, "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA"),
+    (0xc013, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA"),
+    (0x0039, "TLS_DHE_RSA_WITH_AES_256_CBC_SHA"),
+    (0x0033, "TLS_DHE_RSA_WITH_AES_128_CBC_SHA"),
+    (0x0035, "TLS_RSA_WITH_AES_256_CBC_SHA"),
+    (0x002f, "TLS_RSA_WITH_AES_128_CBC_SHA"),
+    (0xc012, "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA"),
+    (0x000a, "TLS_RSA_WITH_3DES_EDE_CBC_SHA"),
+];
+
+/// TLS_EMPTY_RENEGOTIATION_INFO_SCSV (RFC 5746): a signal, not a suite.
+const RENEGOTIATION_SCSV: u16 = 0x00ff;
+
+/// A legacy protocol version the probe checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Version {
+    Tls10,
+    Tls11,
+}
+
+impl Version {
+    /// Both, in the order probed.
+    pub const ALL: [Version; 2] = [Version::Tls10, Version::Tls11];
+
+    /// The protocol version on the wire.
+    pub fn wire(self) -> u16 {
+        match self {
+            Version::Tls10 => 0x0301,
+            Version::Tls11 => 0x0302,
+        }
+    }
+
+    /// "TLS 1.0" or "TLS 1.1", for text.
+    pub fn label(self) -> &'static str {
+        match self {
+            Version::Tls10 => "TLS 1.0",
+            Version::Tls11 => "TLS 1.1",
+        }
+    }
+
+    /// "TLSv1.0" or "TLSv1.1", as in `ProtocolInfo::weak_versions` (the same
+    /// names configuration discovery uses).
+    pub fn weak_name(self) -> &'static str {
+        match self {
+            Version::Tls10 => "TLSv1.0",
+            Version::Tls11 => "TLSv1.1",
+        }
+    }
+}
+
+/// What one ClientHello showed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The server answered with a ServerHello for the offered version, choosing
+    /// `cipher` (an IANA name from [`OFFERED_SUITES`]).
+    Accepted { cipher: String },
+    /// The server refused the version: a `protocol_version` alert, or a
+    /// ServerHello for a lower version.
+    NotAccepted(String),
+    /// Could not tell; the reason says why.
+    Unknown(String),
+}
+
+/// The verdicts for TLS 1.0 and TLS 1.1, in the order probed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LegacyObservation {
+    pub results: Vec<(Version, Verdict)>,
+}
+
+impl LegacyObservation {
+    pub fn verdict(&self, v: Version) -> Option<&Verdict> {
+        self.results.iter().find(|(x, _)| *x == v).map(|(_, r)| r)
+    }
+
+    /// The versions accepted, with the cipher suite each ServerHello chose.
+    pub fn accepted(&self) -> impl Iterator<Item = (Version, &str)> {
+        self.results.iter().filter_map(|(v, r)| match r {
+            Verdict::Accepted { cipher } => Some((*v, cipher.as_str())),
+            _ => None,
+        })
+    }
+}
+
+fn push_u16(out: &mut Vec<u8>, n: usize) {
+    out.extend(u16::try_from(n).expect("a ClientHello field fits in 16 bits").to_be_bytes());
+}
+
+/// The ClientHello for `version`, as one TLS record. `host` is sent as the
+/// server name unless it is an IP address. Allow-list hosts are at most 253
+/// ASCII characters, so every length fits.
+pub fn client_hello(version: Version, host: &str) -> Vec<u8> {
+    let mut ext = Vec::new();
+    if host.parse::<IpAddr>().is_err() && !host.is_empty() {
+        let name = host.as_bytes();
+        ext.extend([0x00, 0x00]); // server_name
+        push_u16(&mut ext, name.len() + 5);
+        push_u16(&mut ext, name.len() + 3);
+        ext.push(0x00); // host_name
+        push_u16(&mut ext, name.len());
+        ext.extend(name);
+    }
+    // supported_groups: x25519, secp256r1, secp384r1.
+    ext.extend([0x00, 0x0a, 0x00, 0x08, 0x00, 0x06, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18]);
+    // ec_point_formats: uncompressed.
+    ext.extend([0x00, 0x0b, 0x00, 0x02, 0x01, 0x00]);
+    // signature_algorithms: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256,
+    // rsa_pkcs1_sha256, ecdsa_sha1, rsa_pkcs1_sha1. See the module docs.
+    ext.extend([0x00, 0x0d, 0x00, 0x0c, 0x00, 0x0a, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x02, 0x03, 0x02, 0x01]);
+
+    let mut body = version.wire().to_be_bytes().to_vec();
+    body.extend(RANDOM);
+    body.push(0); // no session ID
+    push_u16(&mut body, 2 * (OFFERED_SUITES.len() + 1));
+    for (id, _) in OFFERED_SUITES {
+        body.extend(id.to_be_bytes());
+    }
+    body.extend(RENEGOTIATION_SCSV.to_be_bytes());
+    body.extend([0x01, 0x00]); // compression: null only
+    push_u16(&mut body, ext.len());
+    body.extend(ext);
+
+    let mut hs = vec![0x01]; // client_hello
+    hs.extend(&u32::try_from(body.len()).expect("small").to_be_bytes()[1..]);
+    hs.extend(body);
+
+    let mut record = vec![22, 0x03, 0x01];
+    push_u16(&mut record, hs.len());
+    record.extend(hs);
+    record
+}
+
+fn version_name(v: u16) -> String {
+    match v {
+        0x0300 => "SSL 3.0".into(),
+        0x0301 => "TLS 1.0".into(),
+        0x0302 => "TLS 1.1".into(),
+        0x0303 => "TLS 1.2".into(),
+        0x0304 => "TLS 1.3".into(),
+        other => format!("version 0x{other:04x}"),
+    }
+}
+
+fn alert_name(d: u8) -> &'static str {
+    match d {
+        0 => "close_notify",
+        10 => "unexpected_message",
+        20 => "bad_record_mac",
+        22 => "record_overflow",
+        40 => "handshake_failure",
+        42 => "bad_certificate",
+        47 => "illegal_parameter",
+        50 => "decode_error",
+        51 => "decrypt_error",
+        70 => "protocol_version",
+        71 => "insufficient_security",
+        80 => "internal_error",
+        86 => "inappropriate_fallback",
+        90 => "user_canceled",
+        109 => "missing_extension",
+        110 => "unsupported_extension",
+        112 => "unrecognized_name",
+        _ => "unrecognised alert",
+    }
+}
+
+fn io_reason(e: &std::io::Error) -> String {
+    match e.kind() {
+        ErrorKind::TimedOut | ErrorKind::WouldBlock => "no reply within the timeout".into(),
+        ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted => "the server reset the connection".into(),
+        _ => format!("reading the reply failed: {}", aegisq_core::finding::redact(&e.to_string())),
+    }
+}
+
+/// Fill `buf` from `r`; returns how many bytes arrived before end of stream.
+fn read_up_to(r: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut n = 0;
+    while n < buf.len() {
+        match r.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(n)
+}
+
+/// Read the server's first record from `r` and judge it, for a ClientHello
+/// that offered `offered`. Reads at most 5 + [`MAX_RECORD`] bytes.
+pub fn read_server_hello(offered: Version, r: &mut dyn Read) -> Verdict {
+    let unknown = |s: String| Verdict::Unknown(s);
+    let mut header = [0u8; 5];
+    match read_up_to(r, &mut header) {
+        Ok(0) => return unknown("the server closed the connection without replying".into()),
+        Ok(5) => {}
+        Ok(n) => return unknown(format!("truncated record header ({n} of 5 bytes)")),
+        Err(e) => return unknown(io_reason(&e)),
+    }
+    let content_type = header[0];
+    if content_type != 21 && content_type != 22 {
+        return unknown(format!("the reply is not a TLS handshake or alert record (first byte 0x{content_type:02x})"));
+    }
+    if header[1] != 3 {
+        return unknown(format!("the reply is not a TLS record (record version 0x{:02x}{:02x})", header[1], header[2]));
+    }
+    let len = usize::from(u16::from_be_bytes([header[3], header[4]]));
+    if len > MAX_RECORD {
+        return unknown(format!("a record of {len} bytes exceeds the 16 KiB limit"));
+    }
+    if len == 0 {
+        return unknown("the server sent an empty record".into());
+    }
+    let mut body = vec![0u8; len];
+    match read_up_to(r, &mut body) {
+        Ok(n) if n == len => {}
+        Ok(n) => return unknown(format!("truncated record ({n} of {len} bytes)")),
+        Err(e) => return unknown(io_reason(&e)),
+    }
+    if content_type == 21 {
+        let [_level, description, ..] = body[..] else {
+            return unknown("truncated alert".into());
+        };
+        let name = alert_name(description);
+        return if description == 70 {
+            Verdict::NotAccepted(format!("the server refused {} with a protocol_version alert", offered.label()))
+        } else if description == 40 {
+            unknown(format!(
+                "the server sent a {name} ({description}) alert; it may accept {} with cipher suites this probe does not offer",
+                offered.label()
+            ))
+        } else {
+            unknown(format!("the server sent a {name} ({description}) alert"))
+        };
+    }
+    server_hello(offered, &body)
+}
+
+/// Judge the body of a handshake record that should start with a ServerHello.
+fn server_hello(offered: Version, body: &[u8]) -> Verdict {
+    let unknown = |s: String| Verdict::Unknown(s);
+    let truncated = || unknown("truncated ServerHello".into());
+    let Some(&msg_type) = body.first() else { return truncated() };
+    if msg_type != 2 {
+        return unknown(format!("the first handshake message (type {msg_type}) is not a ServerHello"));
+    }
+    // type(1) length(3) version(2) random(32) session_id_len(1)
+    let Some(fixed) = body.get(..39) else { return truncated() };
+    let msg_len = (usize::from(fixed[1]) << 16) | (usize::from(fixed[2]) << 8) | usize::from(fixed[3]);
+    let version = u16::from_be_bytes([fixed[4], fixed[5]]);
+    let sid_len = usize::from(fixed[38]);
+    if sid_len > 32 {
+        return unknown(format!("malformed ServerHello (session ID of {sid_len} bytes)"));
+    }
+    // version, random, session ID length and ID, cipher suite, compression.
+    if msg_len < 2 + 32 + 1 + sid_len + 2 + 1 {
+        return unknown(format!("malformed ServerHello (length {msg_len})"));
+    }
+    let Some(suite) = body.get(39 + sid_len..39 + sid_len + 2) else { return truncated() };
+    let suite = u16::from_be_bytes([suite[0], suite[1]]);
+    if version >> 8 != 3 {
+        return unknown(format!("the ServerHello names {}, which is not TLS", version_name(version)));
+    }
+    if version > offered.wire() {
+        return unknown(format!(
+            "the server chose {}, above the {} offered (a protocol violation)",
+            version_name(version),
+            offered.label()
+        ));
+    }
+    if version < offered.wire() {
+        return Verdict::NotAccepted(format!("the server chose {} instead of {}", version_name(version), offered.label()));
+    }
+    match OFFERED_SUITES.iter().find(|(id, _)| *id == suite) {
+        Some((_, name)) => Verdict::Accepted { cipher: (*name).to_string() },
+        None => unknown(format!("the server chose cipher suite 0x{suite:04x}, which was not offered")),
+    }
+}
+
+/// Offer `version` over one fresh connection from `connect` and judge the
+/// reply. Never fails: a connection that cannot be made or used is
+/// [`Verdict::Unknown`].
+pub fn probe_version(version: Version, host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> Verdict {
+    let mut sock = match connect() {
+        Ok(s) => s,
+        Err(e) => return Verdict::Unknown(format!("could not connect: {}", aegisq_core::finding::redact(&e.to_string()))),
+    };
+    if let Err(e) = sock.write_all(&client_hello(version, host)).and_then(|()| sock.flush()) {
+        return Verdict::Unknown(format!("could not send the ClientHello: {}", aegisq_core::finding::redact(&e.to_string())));
+    }
+    let verdict = read_server_hello(version, &mut sock);
+    let _ = sock.shutdown(std::net::Shutdown::Both);
+    verdict
+}
+
+/// Offer TLS 1.0 and then TLS 1.1, one connection each.
+pub fn probe(host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> LegacyObservation {
+    LegacyObservation { results: Version::ALL.iter().map(|&v| (v, probe_version(v, host, connect))).collect() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn judge(offered: Version, data: &[u8]) -> Verdict {
+        read_server_hello(offered, &mut &data[..])
+    }
+
+    #[test]
+    fn the_hello_is_one_well_formed_record() {
+        for v in Version::ALL {
+            for host in ["bank.example", "10.0.0.1", "::1"] {
+                let h = client_hello(v, host);
+                assert_eq!(&h[..3], &[22, 3, 1]);
+                assert_eq!(usize::from(u16::from_be_bytes([h[3], h[4]])), h.len() - 5);
+                assert_eq!(h[5], 1, "client_hello");
+                assert_eq!(&h[9..11], &v.wire().to_be_bytes());
+                assert_eq!(&h[11..43], RANDOM);
+                assert!(!h.windows(2).any(|w| w == [0x56, 0x00]), "no TLS_FALLBACK_SCSV");
+            }
+        }
+        assert!(client_hello(Version::Tls10, "bank.example").windows(12).any(|w| w == b"bank.example"));
+        assert_eq!(client_hello(Version::Tls10, "bank.example"), client_hello(Version::Tls10, "bank.example"), "deterministic");
+    }
+
+    #[test]
+    fn a_longest_host_name_fits() {
+        let host = ["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61)].join(".");
+        assert_eq!(host.len(), 253);
+        let h = client_hello(Version::Tls11, &host);
+        assert_eq!(usize::from(u16::from_be_bytes([h[3], h[4]])), h.len() - 5);
+    }
+
+    #[test]
+    fn server_hello_without_session_id() {
+        let mut rec = vec![22, 3, 1, 0, 42, 2, 0, 0, 38, 3, 1];
+        rec.extend([0u8; 32]);
+        rec.extend([0, 0x00, 0x2f, 0]);
+        assert_eq!(judge(Version::Tls10, &rec), Verdict::Accepted { cipher: "TLS_RSA_WITH_AES_128_CBC_SHA".into() });
+        // The same, offered TLS 1.1: the server chose TLS 1.0.
+        assert!(matches!(judge(Version::Tls11, &rec), Verdict::NotAccepted(w) if w == "the server chose TLS 1.0 instead of TLS 1.1"));
+        // An SSL 3.0 answer is not TLS 1.0 acceptance.
+        rec[10] = 0;
+        assert!(matches!(judge(Version::Tls10, &rec), Verdict::NotAccepted(w) if w.contains("SSL 3.0")));
+    }
+
+    #[test]
+    fn malformed_server_hellos_are_unknown() {
+        let mut rec = vec![22, 3, 1, 0, 42, 2, 0, 0, 38, 3, 1];
+        rec.extend([0u8; 32]);
+        rec.extend([33, 0x00, 0x2f, 0]);
+        assert!(matches!(judge(Version::Tls10, &rec), Verdict::Unknown(w) if w.contains("session ID of 33 bytes")));
+        rec[43] = 0;
+        rec[8] = 10;
+        assert!(matches!(judge(Version::Tls10, &rec), Verdict::Unknown(w) if w.contains("length 10")));
+        assert!(matches!(judge(Version::Tls10, &[21, 3, 1, 0, 1, 2]), Verdict::Unknown(w) if w == "truncated alert"));
+        assert!(matches!(judge(Version::Tls10, &[22, 3, 1, 0, 0]), Verdict::Unknown(w) if w.contains("empty record")));
+        assert!(matches!(judge(Version::Tls10, &[22, 2, 0, 0, 1, 2]), Verdict::Unknown(w) if w.contains("not a TLS record")));
+    }
+
+    #[test]
+    fn the_read_is_bounded() {
+        struct Counting<'a>(&'a [u8], usize);
+        impl Read for Counting<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.0.read(buf)?;
+                self.1 += n;
+                Ok(n)
+            }
+        }
+        let mut data = vec![22, 3, 1, 0x40, 0x00, 2];
+        data.extend(vec![0u8; 3 * MAX_RECORD]);
+        let mut r = Counting(&data, 0);
+        let v = read_server_hello(Version::Tls10, &mut r);
+        assert!(matches!(v, Verdict::Unknown(_)), "{v:?}");
+        assert!(r.1 <= 5 + MAX_RECORD, "read {} bytes", r.1);
+    }
+}

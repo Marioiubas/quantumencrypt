@@ -175,6 +175,23 @@ def main():
 
     write("allow_list", "allow-list.toml", read("examples/probe/allow-list.toml"))
 
+    # Replies to the TLS 1.0/1.1 ClientHello: the first byte picks the version
+    # offered (even: TLS 1.0, odd: TLS 1.1), as in fuzz_server_hello in
+    # crates/aegisq-probe/src/fuzz.rs.
+    def server_hello(version, suite, session_id=b"\x09" * 32):
+        body = struct.pack(">H", version) + b"\x07" * 32 + bytes([len(session_id)]) + session_id + struct.pack(">H", suite) + b"\x00"
+        hs = b"\x02" + struct.pack(">I", len(body))[1:] + body
+        return b"\x16\x03" + bytes([version & 0xFF]) + struct.pack(">H", len(hs)) + hs
+
+    write("server_hello", "tls10-accepted", b"\x00" + server_hello(0x0301, 0xC013))
+    write("server_hello", "tls11-accepted", b"\x01" + server_hello(0x0302, 0x002F, b""))
+    write("server_hello", "tls11-lower", b"\x01" + server_hello(0x0301, 0xC009))
+    write("server_hello", "alert-protocol-version", b"\x00\x15\x03\x01\x00\x02\x02\x46")
+    write("server_hello", "alert-handshake-failure", b"\x01\x15\x03\x01\x00\x02\x02\x28")
+    write("server_hello", "oversized", b"\x00\x16\x03\x01\x40\x01" + b"\x02" * 64)
+    write("server_hello", "truncated", b"\x00" + server_hello(0x0301, 0xC013)[:30])
+    write("server_hello", "http", b"\x00HTTP/1.1 400 Bad Request\r\n\r\n")
+
     # ELF and PE executables (examples/artefacts/bin/, made by its build.sh).
     for name in ["openssl-keygen", "plain", "cng-keygen.exe", "plain.exe"]:
         write("elf_pe", name, read(f"examples/artefacts/bin/{name}"))

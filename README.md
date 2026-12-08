@@ -84,8 +84,8 @@ aegisq probe --allow-list allow-list.toml tls://online.bank.example:443 --json p
 
 | Protocol | What the probe does | What it reports |
 |---|---|---|
-| TLS | Ordinary handshakes with rustls (AWS-LC): one per key-exchange group (X25519MLKEM768, SecP256r1MLKEM768, X25519, P-256, P-384) on TLS 1.3, one as a PQ-capable client offering X25519MLKEM768 first, and one TLS 1.2-only. Each is closed with `close_notify`; no application data is sent | which groups the server accepts; what a PQ-capable client actually gets; **silent downgrade** (hybrid supported but classical chosen); whether TLS 1.2 is still accepted; the negotiated cipher suite; the served certificate chain (recorded, not validated) |
-| SMTP STARTTLS (`smtp-starttls`) | On every connection, reads the greeting, sends exactly `EHLO aegisq-probe` and, if the server advertises it, `STARTTLS`, then runs the TLS handshakes above over the upgraded connection. Nothing else is sent in plain text | as for TLS; a server that does not offer STARTTLS, refuses it (such as `454`) or sends a malformed reply is a warning |
+| TLS | Ordinary handshakes with rustls (AWS-LC): one per key-exchange group (X25519MLKEM768, SecP256r1MLKEM768, X25519, P-256, P-384) on TLS 1.3, one as a PQ-capable client offering X25519MLKEM768 first, and one TLS 1.2-only. Each is closed with `close_notify`; no application data is sent. Then one fixed TLS 1.0 and one TLS 1.1 ClientHello (rustls cannot speak these versions): the probe reads the ServerHello's version and cipher suite and closes the connection without completing the handshake | which groups the server accepts; what a PQ-capable client actually gets; **silent downgrade** (hybrid supported but classical chosen); whether TLS 1.2 is still accepted; whether TLS 1.0 or 1.1 is accepted (classically broken), or why that could not be determined; the negotiated cipher suite; the served certificate chain (recorded, not validated) |
+| SMTP STARTTLS (`smtp-starttls`) | On every connection, reads the greeting, sends exactly `EHLO aegisq-probe` and, if the server advertises it, `STARTTLS`, then runs the TLS 1.2/1.3 handshakes above over the upgraded connection (the TLS 1.0/1.1 check is not run). Nothing else is sent in plain text | as for TLS; a server that does not offer STARTTLS, refuses it (such as `454`) or sends a malformed reply is a warning |
 | SSH | Exchanges version banners and reads the server's clear-text `SSH_MSG_KEXINIT`, then disconnects. No key exchange, no authentication | KEX (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`, classical), host-key, cipher and MAC lists |
 
 Probe findings use the same model as scan findings, with locations such as `tls://online.bank.example:443` or `smtp-starttls://mx.bank.example:25`, so every output format, `--fail-on`, policy scopes (`paths = ["tls://online.bank.example:*"]`) and `aegisq diff` work on them. Only probe systems you own or are authorised to assess.
@@ -172,6 +172,8 @@ These are capacity-planning data (MTU and first-flight budgets, certificate and 
 | `aegisq probe` | `s_server -groups SecP256r1MLKEM768` / defaults | SecP256r1MLKEM768 only / X25519MLKEM768 |
 
 OpenSSL 3.5 does not enable SecP256r1MLKEM768 by default. SecP384r1MLKEM1024 is not tested, because rustls with aws-lc-rs does not ship it. BoringSSL is not in the matrix yet.
+
+**TLS 1.0/1.1 detection.** `crates/aegisq-probe/tests/legacy_tls.rs` runs the system OpenSSL 3.0 as `OPENSSL_CONF=/dev/null openssl s_server -tls1` (and `-tls1_1`) `-cipher 'DEFAULT:@SECLEVEL=0'` on loopback and checks that `aegisq probe` reports that version accepted and classically broken, with a rustls server as the "not accepted" control. It needs the `openssl` command; under `AEGISQ_REQUIRE_INTEROP=1` a missing one fails instead of skipping.
 
 ## What it finds
 
