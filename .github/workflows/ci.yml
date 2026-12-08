@@ -41,7 +41,7 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       # Go crypto/tls is the other side of the hybrid TLS interoperability tests.
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: tools/interop/go-tls/go.mod
           cache: false
@@ -117,7 +117,7 @@ jobs:
       # Go crypto/tls is the other side of the hybrid TLS interoperability
       # tests, and Go crypto/mlkem backs the out-of-process provider tests
       # (tools/providers/go-mlkem, built by the tests).
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: tools/interop/go-tls/go.mod
           cache: false
