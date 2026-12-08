@@ -339,7 +339,17 @@ static RULES: &[Rule] = &[
     rule!("cs.rsa", CS, r"\bRSA\.Create\(|new\s+RSACryptoServiceProvider\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("cs.ecdsa", CS, r"\bECDsa\.Create\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
     rule!("cs.ecdh", CS, r"\bECDiffieHellman\.Create\(", Algo::Fixed(ecdh_unknown), KEX, H),
-    rule!("cs.curve", CS, r"NamedCurves\.(?P<alg>nistP256|nistP384|nistP521)\b", Algo::EcCurve, UNK, M),
+    // A curve passed to ECDiffieHellman is consumed without a capture (so no
+    // finding): it is an ECDH key there (`cs.ecdh.curve`), not an EC key of
+    // unknown use.
+    rule!(
+        "cs.curve",
+        CS,
+        r"\b(?:ECDiffieHellman\.Create|new\s+ECDiffieHellman(?:Cng|OpenSsl))\(\s*(?:curve\s*:\s*)?ECCurve\.NamedCurves\.\w+|NamedCurves\.(?P<alg>nistP256|nistP384|nistP521)\b",
+        Algo::EcCurve,
+        UNK,
+        M
+    ),
     rule!(
         "cs.hash",
         CS,

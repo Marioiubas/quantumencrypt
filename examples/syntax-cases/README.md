@@ -1,6 +1,6 @@
 # Syntax cases
 
-Small Python, Java and Go files, and TypeScript and JavaScript files under `ts/` and `js/`, with the patterns that line-based rules get wrong. The end-to-end tests `crates/aegisq-cli/tests/syntax_cases.rs` and `syntax_cases_ts.rs` scan them with and without syntax analysis; for `ts/` and `js/` the second checks the exact list of findings.
+Small Python, Java and Go files, TypeScript and JavaScript files under `ts/` and `js/`, and C# files under `csharp/`, with the patterns that line-based rules get wrong. The end-to-end tests `crates/aegisq-cli/tests/syntax_cases.rs`, `syntax_cases_ts.rs` and `syntax_cases_csharp.rs` scan them with and without syntax analysis; for `ts/`, `js/` and `csharp/` the last two check the exact list of findings in both modes.
 
 | File | Pattern | Line rules (`--no-syntax`) | Syntax analysis (default) |
 |---|---|---|---|
@@ -36,3 +36,21 @@ Object literals are read as option bags: a WebCrypto algorithm object or Node's 
 | `js/jose.mjs:8` | `.setProtectedHeader({ alg: ALG })` in a chain that starts on line 8 | missed | RSA (RS256) |
 | `js/jose.mjs:15` | `jwt.sign(…, {` with `algorithm: "HS256"` on the next line | HMAC-SHA-256 on line 16 | HMAC-SHA-256 on line 15 |
 | `js/forge.js:24-25`, `js/jose.mjs:25` | names in a block comment, a string and a template literal | SHA-1, RSA-512, RSA (false positives) | nothing |
+
+## C# (`csharp/`)
+
+| File | Pattern | Line rules (`--no-syntax`) | Syntax analysis (default) |
+|---|---|---|---|
+| `LegacyKeys.cs:7` | `const string` holding `"Never call RSA.Create(512) or MD5.Create() again"` | RSA-512 and MD5 (false positives) | nothing |
+| `LegacyKeys.cs:9` | `RSA.Create(LegacyKeyBits)`, `const int LegacyKeyBits = 1024` | RSA, size unknown | RSA-1024 |
+| `LegacyKeys.cs:12` | `new RSACryptoServiceProvider(` split over lines, const field | RSA, size unknown | RSA-1024 |
+| `LegacyKeys.cs:21` | `SHA1.HashData(data); // was MD5.HashData(data)` | SHA-1 and MD5 (false positive) | SHA-1 |
+| `LegacyKeys.cs:24` | `TripleDES.Create()` on a line inside a verbatim string `@"…"` | 3DES (false positive) | nothing |
+| `LegacyKeys.cs:27` | `$"MD5.Create() ran {n} times, {Hash(SHA256.Create())}"` | MD5 (false positive) and SHA-256 | SHA-256: the hole of an interpolated string is code, its text is not |
+| `LegacyKeys.cs:33` | `RSA.Create(bits)` with `bits` a parameter | RSA | RSA (a parameter is never resolved) |
+| `BouncyLegacy.cs:15` | `new RsaKeyGenerationParameters(` over five lines, `const int ArchiveBits = 1024` | missed | RSA-1024 |
+| `BouncyLegacy.cs:23` | `CipherUtilities.GetCipher(` with a const transformation on the next line | missed | 3DES |
+| `PostQuantum.cs:7` | `MLKem.GenerateKey(` with `MLKemAlgorithm.MLKem1024` on the next line | ML-KEM-768 (guessed) | ML-KEM-1024 |
+| `PostQuantum.cs:15` | `ECDiffieHellman.Create()` and `MLKem.GenerateKey(…)` inside a raw string `"""…"""` | ECDH and ML-KEM-768 (false positives) | nothing |
+
+The line naming a parameter set or curve on its own (`PostQuantum.cs:8`, `MLKemAlgorithm.MLKem1024`) is reported in both modes. BouncyCastle's algorithm-neutral `new KeyGenerationParameters(random, 1024)` is not attributed to RSA, because the generator it initialises is a different variable; `new RsaKeyPairGenerator()` is reported as RSA with the size unknown, and `RsaKeyGenerationParameters` carries the size.

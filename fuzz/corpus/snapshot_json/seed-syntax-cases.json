@@ -51,24 +51,24 @@
     "scopes": []
   },
   "summary": {
-    "total": 31,
+    "total": 51,
     "by_priority": {
-      "critical": 16,
-      "high": 4,
-      "info": 5,
-      "low": 6,
+      "critical": 22,
+      "high": 9,
+      "info": 10,
+      "low": 10,
       "medium": 0
     },
     "by_status": {
-      "classically-broken": 16,
-      "quantum-resistant": 5,
-      "quantum-vulnerable": 10
+      "classically-broken": 22,
+      "quantum-resistant": 10,
+      "quantum-vulnerable": 19
     },
     "by_asset": {
-      "algorithm": 31
+      "algorithm": 51
     },
-    "action_required": 26,
-    "pq_safe": 5,
+    "action_required": 41,
+    "pq_safe": 10,
     "suppressed": 0
   },
   "findings": [
@@ -110,6 +110,236 @@
         "recommendation": "Replace with AES-256-GCM or ChaCha20-Poly1305"
       },
       "fingerprint": "60578074fee6f5e6"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "csharp/BouncyLegacy.cs",
+        "line": 15
+      },
+      "evidence": "new RsaKeyGenerationParameters( BigInteger.ValueOf(65537), new SecureRandom(), 1024, 80)",
+      "detector": "cs.bc.rsa.params",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved ArchiveBits = 1024 (line 10)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "536b8f8b9fc31d80"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "3DES",
+        "family": "triple-des",
+        "primitive": "block-cipher",
+        "parameter_set": "168",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "csharp/BouncyLegacy.cs",
+        "line": 23
+      },
+      "evidence": "CipherUtilities.GetCipher( \"DESede/CBC/PKCS7Padding\")",
+      "detector": "cs.bc.cipher",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved Transformation = \"DESede/CBC/PKCS7Padding\" (line 9)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with AES-256-GCM or ChaCha20-Poly1305"
+      },
+      "fingerprint": "abfa272f7490da1f"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "csharp/BouncyLegacy.cs",
+        "line": 26
+      },
+      "evidence": "internal static ISigner Signer() => SignerUtilities.GetSigner(\"SHA1withRSA\");",
+      "detector": "cs.bc.signer",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "8e7fcf426c8f72e5"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "csharp/LegacyKeys.cs",
+        "line": 9
+      },
+      "evidence": "RSA.Create(1024)",
+      "detector": "cs.rsa.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved LegacyKeyBits = 1024 (line 6)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "8a9b2dad0a7b9e75"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "csharp/LegacyKeys.cs",
+        "line": 12
+      },
+      "evidence": "new RSACryptoServiceProvider( 1024)",
+      "detector": "cs.rsa.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved LegacyKeyBits = 1024 (line 6)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "8a9b2cad0a7b9cc2"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "csharp/LegacyKeys.cs",
+        "line": 21
+      },
+      "evidence": "public byte[] Fingerprint(byte[] data) => SHA1.HashData(data); // was MD5.HashData(data)",
+      "detector": "cs.hash",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "6be65920e2f326a8"
     },
     {
       "asset": {
@@ -730,6 +960,213 @@
         "type": "algorithm"
       },
       "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "csharp/BouncyLegacy.cs",
+        "line": 14
+      },
+      "evidence": "var generator = new RsaKeyPairGenerator();",
+      "detector": "cs.bc.rsa.keygen",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "5a309c6bc6cd639d"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-2048",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "2048",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "csharp/LegacyKeys.cs",
+        "line": 15
+      },
+      "evidence": "public RSA Named() => RSA.Create(keySizeInBits: 2048);",
+      "detector": "cs.rsa.bits.named",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "bdff663631d0abdc"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "csharp/LegacyKeys.cs",
+        "line": 19
+      },
+      "evidence": "public byte[] Wrap(RSA rsa, byte[] key) => rsa.Encrypt(key, RSAEncryptionPadding.Pkcs1);",
+      "detector": "cs.rsa.padding.pkcs1",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "RSA encryption with PKCS #1 v1.5 padding"
+      ],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
+      },
+      "fingerprint": "ad38b2fd28e26393"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "csharp/LegacyKeys.cs",
+        "line": 33
+      },
+      "evidence": "using var rsa = RSA.Create(bits);",
+      "detector": "cs.rsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "47d672aabaafcf47"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH-P256",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "csharp/PostQuantum.cs",
+        "line": 12
+      },
+      "evidence": "public static ECDiffieHellman Classical() => ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);",
+      "detector": "cs.ecdh.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "bef5a6821d1b3f0d"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
         "name": "ECDH-secp256k1",
         "family": "ecdh",
         "primitive": "key-agree",
@@ -849,6 +1286,170 @@
         "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
       },
       "fingerprint": "a631c3c9fe204d47"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "csharp/BouncyLegacy.cs",
+        "line": 26
+      },
+      "evidence": "internal static ISigner Signer() => SignerUtilities.GetSigner(\"SHA1withRSA\");",
+      "detector": "cs.bc.signer",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "475f3e77fdf9086c"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "csharp/BouncyLegacy.cs",
+        "line": 30
+      },
+      "evidence": "var g = GeneratorUtilities.GetKeyPairGenerator(\"ECDSA\");",
+      "detector": "cs.bc.keypairgen",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "0f5c707c104a7a43"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-secp256k1",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "secg/secp256k1",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "csharp/BouncyLegacy.cs",
+        "line": 31
+      },
+      "evidence": "var curve = ECNamedCurveTable.GetByName(\"secp256k1\");",
+      "detector": "cs.bc.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "d7b8786cf00bd8a9"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-P384",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-384",
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "csharp/LegacyKeys.cs",
+        "line": 17
+      },
+      "evidence": "public ECDsa Curve() => ECDsa.Create(ECCurve.NamedCurves.nistP384);",
+      "detector": "cs.ecdsa.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "3b506a1a3ce158a4"
     },
     {
       "asset": {
@@ -1105,6 +1706,191 @@
         "type": "algorithm"
       },
       "algorithm": {
+        "name": "SHA-256",
+        "family": "sha2",
+        "primitive": "hash",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "csharp/BouncyLegacy.cs",
+        "line": 36
+      },
+      "evidence": "internal static IDigest Digest() => DigestUtilities.GetDigest(\"SHA-256\");",
+      "detector": "cs.bc.digest",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "7228a3cccae76257"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-256",
+        "family": "sha2",
+        "primitive": "hash",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "csharp/LegacyKeys.cs",
+        "line": 27
+      },
+      "evidence": "public string Note(int n) => $\"MD5.Create() ran {n} times, {Hash(SHA256.Create())}\";",
+      "detector": "cs.hash",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "914bc89091680fe8"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-KEM-1024",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 256,
+        "nist_quantum_level": 5,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.3"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "csharp/PostQuantum.cs",
+        "line": 7
+      },
+      "evidence": "MLKem.GenerateKey( MLKemAlgorithm.MLKem1024)",
+      "detector": "cs.mlkem.generate",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "5e41adca31b1bdf9"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-KEM-1024",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 256,
+        "nist_quantum_level": 5,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.3"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "csharp/PostQuantum.cs",
+        "line": 8
+      },
+      "evidence": "MLKemAlgorithm.MLKem1024);",
+      "detector": "cs.mlkem.param",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "4e86324b6637f7bb"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-DSA-65",
+        "family": "ml-dsa",
+        "primitive": "signature",
+        "parameter_set": "65",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 3,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "csharp/PostQuantum.cs",
+        "line": 10
+      },
+      "evidence": "public static MLDsa Signer() => MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);",
+      "detector": "cs.mldsa.generate",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "ef503fd78da0b8e5"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
         "name": "HMAC-SHA-256",
         "family": "hmac",
         "primitive": "mac",
@@ -1288,24 +2074,26 @@
   ],
   "stats": {
     "by_kind": {
+      "ast.csharp": 3,
       "ast.go": 1,
       "ast.java": 1,
       "ast.javascript": 2,
       "ast.python": 1,
       "ast.tsx": 1,
       "ast.typescript": 2,
+      "csharp": 3,
       "go": 1,
       "javascript": 5,
       "jvm": 1,
       "python": 1
     },
-    "files_scanned": 8,
-    "files_seen": 9,
+    "files_scanned": 11,
+    "files_seen": 12,
     "skipped_binary": 0,
     "skipped_excluded": 0,
     "skipped_too_large": 0,
     "suppressed": 0,
-    "syntax_analysed": 8,
+    "syntax_analysed": 11,
     "syntax_fallbacks": 0
   },
   "warnings": []

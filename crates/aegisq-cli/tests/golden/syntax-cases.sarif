@@ -36,6 +36,168 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
+                  "uri": "csharp/BouncyLegacy.cs"
+                },
+                "region": {
+                  "startLine": 15
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA-1024 (classically-broken, unknown): broken or deprecated under classical attack today; fix regardless of quantum timelines. RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "536b8f8b9fc31d80"
+          },
+          "properties": {
+            "detector": "cs.bc.rsa.params",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/BouncyLegacy.cs"
+                },
+                "region": {
+                  "startLine": 23
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "3DES (classically-broken, data-encryption): broken or deprecated under classical attack today; fix regardless of quantum timelines. Replace with AES-256-GCM or ChaCha20-Poly1305."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "abfa272f7490da1f"
+          },
+          "properties": {
+            "detector": "cs.bc.cipher",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/BouncyLegacy.cs"
+                },
+                "region": {
+                  "startLine": 26
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SHA-1 (classically-broken, integrity): broken or deprecated under classical attack today; fix regardless of quantum timelines. Replace with SHA-256 or SHA3-256."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "8e7fcf426c8f72e5"
+          },
+          "properties": {
+            "detector": "cs.bc.signer",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/LegacyKeys.cs"
+                },
+                "region": {
+                  "startLine": 9
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA-1024 (classically-broken, unknown): broken or deprecated under classical attack today; fix regardless of quantum timelines. RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "8a9b2dad0a7b9e75"
+          },
+          "properties": {
+            "detector": "cs.rsa.bits",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/LegacyKeys.cs"
+                },
+                "region": {
+                  "startLine": 12
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA-1024 (classically-broken, unknown): broken or deprecated under classical attack today; fix regardless of quantum timelines. RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "8a9b2cad0a7b9cc2"
+          },
+          "properties": {
+            "detector": "cs.rsa.bits",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/LegacyKeys.cs"
+                },
+                "region": {
+                  "startLine": 21
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SHA-1 (classically-broken, integrity): broken or deprecated under classical attack today; fix regardless of quantum timelines. Replace with SHA-256 or SHA3-256."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "6be65920e2f326a8"
+          },
+          "properties": {
+            "detector": "cs.hash",
+            "priority": "critical",
+            "score": 100
+          },
+          "ruleId": "AQ001"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
                   "uri": "js/forge.js"
                 },
                 "region": {
@@ -468,6 +630,141 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
+                  "uri": "csharp/BouncyLegacy.cs"
+                },
+                "region": {
+                  "startLine": 14
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA (quantum-vulnerable, unknown): Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed. Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "5a309c6bc6cd639d"
+          },
+          "properties": {
+            "detector": "cs.bc.rsa.keygen",
+            "priority": "high",
+            "score": 74
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/LegacyKeys.cs"
+                },
+                "region": {
+                  "startLine": 15
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA-2048 (quantum-vulnerable, unknown): Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed. Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "bdff663631d0abdc"
+          },
+          "properties": {
+            "detector": "cs.rsa.bits.named",
+            "priority": "high",
+            "score": 74
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/LegacyKeys.cs"
+                },
+                "region": {
+                  "startLine": 19
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA (quantum-vulnerable, key-establishment): Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon. Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "ad38b2fd28e26393"
+          },
+          "properties": {
+            "detector": "cs.rsa.padding.pkcs1",
+            "priority": "high",
+            "score": 74
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/LegacyKeys.cs"
+                },
+                "region": {
+                  "startLine": 33
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA (quantum-vulnerable, unknown): Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed. Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "47d672aabaafcf47"
+          },
+          "properties": {
+            "detector": "cs.rsa",
+            "priority": "high",
+            "score": 74
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/PostQuantum.cs"
+                },
+                "region": {
+                  "startLine": 12
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "ECDH-P256 (quantum-vulnerable, key-establishment): Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "bef5a6821d1b3f0d"
+          },
+          "properties": {
+            "detector": "cs.ecdh.curve",
+            "priority": "high",
+            "score": 74
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
                   "uri": "ts/node-crypto.ts"
                 },
                 "region": {
@@ -540,6 +837,114 @@
             "detector": "js.webcrypto.rsa-oaep.bits",
             "priority": "high",
             "score": 74
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/BouncyLegacy.cs"
+                },
+                "region": {
+                  "startLine": 26
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA (quantum-vulnerable, authentication): Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "475f3e77fdf9086c"
+          },
+          "properties": {
+            "detector": "cs.bc.signer",
+            "priority": "low",
+            "score": 11
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/BouncyLegacy.cs"
+                },
+                "region": {
+                  "startLine": 30
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "ECDSA (quantum-vulnerable, authentication): Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "0f5c707c104a7a43"
+          },
+          "properties": {
+            "detector": "cs.bc.keypairgen",
+            "priority": "low",
+            "score": 11
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/BouncyLegacy.cs"
+                },
+                "region": {
+                  "startLine": 31
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "ECDSA-secp256k1 (quantum-vulnerable, authentication): Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "d7b8786cf00bd8a9"
+          },
+          "properties": {
+            "detector": "cs.bc.curve",
+            "priority": "low",
+            "score": 11
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "csharp/LegacyKeys.cs"
+                },
+                "region": {
+                  "startLine": 17
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "ECDSA-P384 (quantum-vulnerable, authentication): Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "3b506a1a3ce158a4"
+          },
+          "properties": {
+            "detector": "cs.ecdsa.curve",
+            "priority": "low",
+            "score": 11
           },
           "ruleId": "AQ002"
         },

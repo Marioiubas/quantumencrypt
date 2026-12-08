@@ -157,3 +157,10 @@ path = "fuzz_targets/ast_ts.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ast_csharp"
+path = "fuzz_targets/ast_csharp.rs"
+test = false
+doc = false
+bench = false

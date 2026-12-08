@@ -6,9 +6,10 @@
 //! `fuzz/` call these, and `crates/aegisq-cli/tests/fuzz_corpus.rs` replays
 //! the committed corpora through them on stable Rust.
 //!
-//! Only line rules run here, except in `fuzz_ast_ts`, which drives the
-//! tree-sitter path (`ast`) for TypeScript, TSX and JavaScript when the `ast`
-//! feature is on.
+//! The `ast_*` targets run the tree-sitter path (`ast`) for one family of
+//! grammars each (when the crate is built with the `ast` feature): `fuzz_ast_ts`
+//! for TypeScript, TSX and JavaScript, `fuzz_ast_csharp` for C#. The others
+//! run line rules only.
 
 use crate::{ast, deps, material, protocols, suppress, ScanStats};
 use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
@@ -185,20 +186,10 @@ const TS_FILES: &[&str] = &["fuzz.ts", "fuzz.tsx", "fuzz.js"];
 pub fn fuzz_ast_ts(data: &[u8]) {
     let Some((&pick, rest)) = data.split_first() else { return };
     let name = TS_FILES[pick as usize % TS_FILES.len()];
-    let text = String::from_utf8_lossy(rest);
-    let rows = text.split('\n').count();
     let ext = name.rsplit('.').next().unwrap_or_default();
     let grammar = ast::Grammar::for_extension(ext).expect("a TS/JS extension");
     assert!(grammar.is_enabled(), "{name}: grammar not enabled");
-    if let Some(analysis) = ast::analyze(grammar, &text) {
-        check_analysis(&analysis, rows);
-    }
-    let mut stats = ScanStats::default();
-    let findings = crate::scan_bytes_with(name, rest, NOW, true, &mut stats);
-    check_findings(&findings);
-    for f in &findings {
-        assert!(f.location.line.is_some_and(|l| (1..=rows).contains(&l)), "finding outside the file: {:?}", f.location.line);
-    }
+    check_syntax_scan(grammar, name, rest);
 }
 
 /// What every syntax analysis of a file with `rows` lines must satisfy.
@@ -219,6 +210,31 @@ fn check_analysis(a: &ast::Analysis, rows: usize) {
             assert!(c.resolved.iter().all(|r| r.line >= 1 && r.line <= rows), "constant bound outside the file");
         }
     }
+}
+
+/// `ast::analyze` with the C# grammar (tree-sitter-c-sharp), and a `.cs`
+/// scan with syntax analysis on, under the same checks as `fuzz_ast_ts`. Without the `ast` feature only the line rules run.
+pub fn fuzz_ast_csharp(data: &[u8]) {
+    check_syntax_scan(ast::Grammar::CSharp, "Fuzz.cs", data);
+}
+
+/// The checks shared by the `ast_*` targets: `data` as one file of
+/// `grammar` through `ast::analyze` (see `check_analysis`) and a scan with
+/// syntax analysis on, whose findings pass `check_findings`, lie on a line of
+/// the file, and come from at most one analysis or fallback.
+fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    let rows = text.split('\n').count();
+    if let Some(a) = ast::analyze(grammar, &text) {
+        check_analysis(&a, rows);
+    }
+    let mut stats = ScanStats::default();
+    let findings = crate::scan_bytes_with(name, data, NOW, true, &mut stats);
+    check_findings(&findings);
+    for f in &findings {
+        assert!(f.location.line.is_some_and(|l| (1..=rows).contains(&l)), "finding outside the file: {:?}", f.location.line);
+    }
+    assert!(stats.syntax_analysed + stats.syntax_fallbacks <= 1);
 }
 
 #[cfg(test)]
@@ -270,6 +286,20 @@ mod tests {
             fuzz_manifest(data);
             fuzz_suppress(data);
             fuzz_ast_ts(data);
+            fuzz_ast_csharp(data);
+        }
+    }
+
+    #[test]
+    fn the_csharp_target_scans_with_syntax_analysis() {
+        let src = b"class A { const int B = 1024; void F() { var r = RSA.Create(\n B); var s = \"MD5.Create()\"; } }\n";
+        fuzz_ast_csharp(src);
+        let mut stats = ScanStats::default();
+        let f = crate::scan_bytes_with("Fuzz.cs", src, NOW, true, &mut stats);
+        let names: Vec<String> = f.into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect();
+        if cfg!(feature = "ast") {
+            assert_eq!(stats.syntax_analysed, 1);
+            assert_eq!(names, ["RSA-1024"]);
         }
     }
 

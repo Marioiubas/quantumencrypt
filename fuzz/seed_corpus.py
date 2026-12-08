@@ -130,6 +130,24 @@ def main():
         + b"# aegisq:ignore not allowed for private keys\n-----BEGIN RSA PRIVATE KEY----- <!-- aegisq:ignore -->\nnot a key\n-----END RSA PRIVATE KEY-----\n",
     )
 
+    # C# syntax analysis: the syntax cases, and small inputs that stress the
+    # grammar (deep nesting, unterminated literals, interpolation holes).
+    for cs in sorted((ROOT / "examples" / "syntax-cases" / "csharp").glob("*.cs")):
+        write("ast_csharp", cs.name, cs.read_bytes())
+    write("ast_csharp", "nested.cs", b"class A { int F() => RSA.Create(" + b"G(" * 2000 + b"1024" + b")" * 2000 + b"); }\n")
+    write(
+        "ast_csharp",
+        "unterminated.cs",
+        b'class A { const int B = 1024; string s = @"RSA.Create(B)\nvar t = $"{MD5.Create(}\n/* DES.Create()\n',
+    )
+    write(
+        "ast_csharp",
+        "literals.cs",
+        b'class A {\n  const string T = """\n    DESede\n    """;\n'
+        b'  void F(int b) { G(out var k, ref b); var x = $@"{SHA1.Create():X2} {RSA.Create(\n b)}"; '
+        b"MLKem.GenerateKey(\n MLKemAlgorithm.MLKem512); char c = '\\''; }\n}\n",
+    )
+
     # SSH server streams: banner, then the KEXINIT packet.
     write(
         "probe_ssh",

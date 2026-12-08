@@ -42,7 +42,7 @@
 //! | `java.rs` | Java | yes |
 //! | `go.rs` | Go | yes |
 //! | `typescript.rs` | TypeScript, TSX, JavaScript | yes |
-//! | `csharp.rs` | C# | not yet |
+//! | `csharp.rs` | C# | yes |
 //! | `rust.rs` | Rust | not yet |
 //!
 //! A grammar that is not enabled is linked in (the `ast` feature) and maps
@@ -793,7 +793,7 @@ mod tests {
         }
         assert_eq!(Grammar::for_extension("kt"), None);
         assert_eq!(Grammar::for_extension("c"), None);
-        for g in [Grammar::Python, Grammar::Java, Grammar::Go, Grammar::TypeScript, Grammar::Tsx, Grammar::JavaScript] {
+        for g in [Grammar::Python, Grammar::Java, Grammar::Go, Grammar::TypeScript, Grammar::Tsx, Grammar::JavaScript, Grammar::CSharp] {
             assert!(g.is_enabled(), "{g:?}");
         }
     }

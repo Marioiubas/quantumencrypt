@@ -95,6 +95,7 @@ fn targets() -> Vec<Target> {
         target("policy_rules", "aegisq_policy::fuzz::fuzz_rules", Some(policy::fuzz_rules)),
         target("policy_config", "aegisq_policy::fuzz::fuzz_config", Some(policy::fuzz_config)),
         target("ast_ts", "aegisq_discovery::fuzz::fuzz_ast_ts", Some(discovery::fuzz_ast_ts)),
+        target("ast_csharp", "aegisq_discovery::fuzz::fuzz_ast_csharp", Some(discovery::fuzz_ast_csharp)),
     ]
 }
 
