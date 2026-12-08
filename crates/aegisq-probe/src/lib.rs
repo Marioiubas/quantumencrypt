@@ -3,10 +3,13 @@
 //!
 //! Configuration files say what a server *offers*; a probe shows what it
 //! *negotiates*. The probe connects only to targets listed in an allow-list
-//! file ([`allow`]), sends no application data, never authenticates, and
-//! never completes an SSH key exchange. Findings use the same data model as
-//! file discovery, so every report format, the risk engine and `aegisq diff`
-//! work on them unchanged.
+//! file ([`allow`]), contacts exactly one IP address per target (the pin,
+//! the host itself, or the first address its name resolves to; never a
+//! second one), sends no application data, never authenticates, and never
+//! completes an SSH key exchange. Findings use the same data model as file
+//! discovery, so every report format, the risk engine and `aegisq diff` work
+//! on them unchanged; each also records the address contacted. The
+//! allow-list and these rules are specified in docs/ALLOWLIST.md.
 //!
 //! Locations are `tls://host:port` or `ssh://host:port`, with no line.
 
@@ -19,26 +22,47 @@ pub mod ssh;
 pub mod tls;
 
 use aegisq_core::algorithm::{self as alg, Primitive};
+use aegisq_core::finding::redact;
 use aegisq_core::{AssetKind, Confidence, Finding, Location, ProtocolInfo, Usage};
 use allow::{Protocol, Target};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
 
 /// Longest per-connection timeout accepted.
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Debug)]
+/// Resolves a host name and port to socket addresses, in preference order.
+/// The probe contacts only the first address returned, and only its IP.
+pub type Resolver = Arc<dyn Fn(&str, u16) -> std::io::Result<Vec<SocketAddr>> + Send + Sync>;
+
+#[derive(Clone)]
 pub struct ProbeOptions {
     /// Connect, read and write timeout for every connection.
     pub timeout: Duration,
     /// Reference time for certificate validity.
     pub now: OffsetDateTime,
+    /// Name resolution for targets that are neither pinned nor IP addresses.
+    /// `None` (the default, and what the CLI uses) is the operating system's
+    /// resolver. A hook for tests and embedders: whatever it returns, only
+    /// the first address is contacted.
+    pub resolver: Option<Resolver>,
 }
 
 impl Default for ProbeOptions {
     fn default() -> Self {
-        ProbeOptions { timeout: Duration::from_secs(5), now: OffsetDateTime::now_utc() }
+        ProbeOptions { timeout: Duration::from_secs(5), now: OffsetDateTime::now_utc(), resolver: None }
+    }
+}
+
+impl std::fmt::Debug for ProbeOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProbeOptions")
+            .field("timeout", &self.timeout)
+            .field("now", &self.now)
+            .field("resolver", &self.resolver.as_ref().map(|_| "custom"))
+            .finish()
     }
 }
 
@@ -50,71 +74,236 @@ pub struct ProbeStats {
     pub ssh_kexinits: usize,
 }
 
+/// How the one address contacted for a target was chosen (docs/ALLOWLIST.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResolvedBy {
+    /// The entry's `address` pin; no DNS query was made.
+    Pin,
+    /// The entry's host is itself an IP address.
+    Literal,
+    /// The first address the resolver returned for the host name.
+    Dns,
+    /// The proxy resolved the host name (SOCKS5 ATYP domain).
+    Proxy,
+}
+
+/// What happened to one target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    /// At least one TLS handshake or SSH KEXINIT succeeded.
+    Ok,
+    /// The address accepted a connection but no handshake succeeded.
+    Failed,
+    /// The TCP connection to the address failed.
+    Unreachable,
+    /// The host name resolved to no address.
+    Unresolved,
+    /// The target was not contacted (protocol or proxy not supported yet).
+    Skipped,
+    /// A command-line request the allow-list refused; nothing was contacted.
+    Refused,
+}
+
+/// One target as the probe handled it: a line of the audit log
+/// (`aegisq probe --audit-log`), less the time and the user, which the
+/// writer adds. Holds no credentials.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Contact {
+    /// `protocol://host:port`, as in reports.
+    pub target: String,
+    /// The IP address contacted, if any.
+    pub address: Option<IpAddr>,
+    pub resolved_by: Option<ResolvedBy>,
+    /// The name of the proxy entry used, if any.
+    pub proxy: Option<String>,
+    pub outcome: Outcome,
+    /// Why the outcome is not `ok`, redacted.
+    pub detail: Option<String>,
+}
+
+impl Contact {
+    /// A command-line request the allow-list refused before anything was contacted.
+    pub fn refused(request: &str) -> Self {
+        Contact {
+            target: redact(request),
+            address: None,
+            resolved_by: None,
+            proxy: None,
+            outcome: Outcome::Refused,
+            detail: Some("not in the allow-list".into()),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ProbeResult {
     pub findings: Vec<Finding>,
     pub warnings: Vec<String>,
     pub stats: ProbeStats,
+    /// One entry per target, in order.
+    pub contacts: Vec<Contact>,
 }
 
 fn location(t: &Target) -> Location {
     Location { path: t.to_string(), line: None }
 }
 
-/// Open a TCP connection to the first address that accepts one.
-fn connect(t: &Target, timeout: Duration) -> std::io::Result<TcpStream> {
-    let mut last = None;
-    for addr in t.authority().to_socket_addrs()? {
-        match TcpStream::connect_timeout(&addr, timeout) {
-            Ok(s) => {
-                s.set_read_timeout(Some(timeout))?;
-                s.set_write_timeout(Some(timeout))?;
-                s.set_nodelay(true)?;
-                return Ok(s);
-            }
-            Err(e) => last = Some(e),
+/// The one address to contact for a direct (unproxied) target: the pin, the
+/// host itself when it is an IP address, or the first address its name
+/// resolves to. The name is resolved here, once, and never again for this
+/// target.
+fn route(t: &Target, resolver: Option<&Resolver>) -> Result<(SocketAddr, ResolvedBy), String> {
+    if let Some(ip) = t.address {
+        return Ok((SocketAddr::new(ip, t.port), ResolvedBy::Pin));
+    }
+    if let Ok(ip) = t.host.parse::<IpAddr>() {
+        return Ok((SocketAddr::new(ip, t.port), ResolvedBy::Literal));
+    }
+    let resolved = match resolver {
+        Some(r) => r(&t.host, t.port),
+        None => (t.host.as_str(), t.port).to_socket_addrs().map(Iterator::collect),
+    };
+    match resolved {
+        Ok(addrs) => match addrs.first() {
+            Some(a) => Ok((SocketAddr::new(a.ip(), t.port), ResolvedBy::Dns)),
+            None => Err("the name resolved to no address".into()),
+        },
+        Err(e) => Err(format!("could not resolve the name: {e}")),
+    }
+}
+
+/// Open a TCP connection to exactly `addr`. There is no fallback to any
+/// other address.
+fn connect_to(addr: SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+    let s = TcpStream::connect_timeout(&addr, timeout)?;
+    s.set_read_timeout(Some(timeout))?;
+    s.set_write_timeout(Some(timeout))?;
+    s.set_nodelay(true)?;
+    Ok(s)
+}
+
+/// Why a target is not contacted in this version, if it is not: a proxy
+/// (SOCKS5 support lands in workstream 08-05), or a STARTTLS protocol (the
+/// dispatch stubs; 08-02 and 08-04 implement them).
+fn not_supported_yet(t: &Target) -> Option<String> {
+    if let Some(p) = &t.proxy {
+        return Some(format!(
+            "connecting through a SOCKS5 proxy is not implemented in this version; nothing was sent to proxy '{}' or to the target",
+            p.name
+        ));
+    }
+    match t.protocol {
+        Protocol::Tls | Protocol::Ssh => None,
+        Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {
+            Some(format!("{} probing is not implemented in this version; the target was not contacted", t.protocol.scheme()))
         }
     }
-    Err(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "name resolved to no address")))
 }
 
 /// Probe every target in order. Targets must already have been checked
 /// against the allow-list.
 pub fn probe(targets: &[Target], opts: &ProbeOptions) -> ProbeResult {
+    probe_with(targets, opts, &mut |_| Ok(())).expect("the no-op audit callback never fails")
+}
+
+/// [`probe`], calling `on_contact` as each target is finished and before the
+/// next one is started (the audit log). An error from `on_contact` stops the
+/// run: no further target is contacted.
+pub fn probe_with(
+    targets: &[Target],
+    opts: &ProbeOptions,
+    on_contact: &mut dyn FnMut(&Contact) -> std::io::Result<()>,
+) -> std::io::Result<ProbeResult> {
     let timeout = opts.timeout.min(MAX_TIMEOUT);
     let mut r = ProbeResult { stats: ProbeStats { targets: targets.len(), ..Default::default() }, ..Default::default() };
     for t in targets {
-        match t.protocol {
-            Protocol::Tls => {
-                let mut conn = || connect(t, timeout);
-                match tls::probe(&t.host, &mut conn) {
-                    Ok(obs) => {
-                        r.stats.reachable += 1;
-                        r.stats.tls_handshakes += obs.successes();
-                        if obs.successes() == 0 {
-                            r.warnings.push(format!("{t}: no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason()));
-                        }
-                        r.findings.extend(tls_findings(t, &obs, opts.now));
+        let c = probe_one(t, opts, timeout, &mut r);
+        on_contact(&c)?;
+        r.contacts.push(c);
+    }
+    Ok(r)
+}
+
+/// Record a failed contact: a warning naming the target and the address, and
+/// the outcome with a redacted reason.
+fn fail(r: &mut ProbeResult, c: &mut Contact, t: &Target, ip: IpAddr, outcome: Outcome, why: &str) {
+    let why = redact(why);
+    r.warnings.push(match outcome {
+        Outcome::Unreachable => format!("{t} ({ip}): could not connect: {why}"),
+        _ => format!("{t} ({ip}): {why}"),
+    });
+    c.outcome = outcome;
+    c.detail = Some(why);
+}
+
+fn probe_one(t: &Target, opts: &ProbeOptions, timeout: Duration, r: &mut ProbeResult) -> Contact {
+    let mut c = Contact {
+        target: t.to_string(),
+        address: None,
+        resolved_by: None,
+        proxy: t.proxy.as_ref().map(|p| p.name.clone()),
+        outcome: Outcome::Skipped,
+        detail: None,
+    };
+    if let Some(why) = not_supported_yet(t) {
+        r.warnings.push(format!("{t}: not probed: {why}"));
+        c.detail = Some(why);
+        return c;
+    }
+    let (addr, how) = match route(t, opts.resolver.as_ref()) {
+        Ok(x) => x,
+        Err(e) => {
+            let e = redact(&e);
+            r.warnings.push(format!("{t}: {e}"));
+            c.outcome = Outcome::Unresolved;
+            c.detail = Some(e);
+            return c;
+        }
+    };
+    let ip = addr.ip();
+    c.address = Some(ip);
+    c.resolved_by = Some(how);
+    let mut conn = || connect_to(addr, timeout);
+    let mut found = Vec::new();
+    match t.protocol {
+        Protocol::Tls => match tls::probe(&t.host, &mut conn) {
+            Ok(obs) => {
+                r.stats.reachable += 1;
+                r.stats.tls_handshakes += obs.successes();
+                if obs.successes() == 0 {
+                    let why = format!("no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason());
+                    fail(r, &mut c, t, ip, Outcome::Failed, &why);
+                } else {
+                    c.outcome = Outcome::Ok;
+                }
+                found = tls_findings(t, &obs, opts.now);
+            }
+            Err(e) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e.0),
+        },
+        Protocol::Ssh => match conn() {
+            Ok(s) => {
+                r.stats.reachable += 1;
+                match ssh::probe_stream(s) {
+                    Ok(k) => {
+                        r.stats.ssh_kexinits += 1;
+                        c.outcome = Outcome::Ok;
+                        found = ssh_findings(t, &k);
                     }
-                    Err(e) => r.warnings.push(format!("{t}: could not connect: {}", e.0)),
+                    Err(e) => fail(r, &mut c, t, ip, Outcome::Failed, &e.to_string()),
                 }
             }
-            Protocol::Ssh => match connect(t, timeout) {
-                Ok(s) => {
-                    r.stats.reachable += 1;
-                    match ssh::probe_stream(s) {
-                        Ok(k) => {
-                            r.stats.ssh_kexinits += 1;
-                            r.findings.extend(ssh_findings(t, &k));
-                        }
-                        Err(e) => r.warnings.push(format!("{t}: {e}")),
-                    }
-                }
-                Err(e) => r.warnings.push(format!("{t}: could not connect: {e}")),
-            },
-        }
+            Err(e) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e.to_string()),
+        },
+        // Returned as skipped by `not_supported_yet` above.
+        Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {}
     }
-    r
+    for mut f in found {
+        f.address = Some(ip.to_string());
+        r.findings.push(f);
+    }
+    c
 }
 
 impl tls::TlsObservation {
@@ -318,7 +507,7 @@ mod tests {
     use tls::{Handshake, TlsObservation};
 
     fn target(p: Protocol) -> Target {
-        Target { protocol: p, host: "gw.example.test".into(), port: 443 }
+        Target::new(p, "gw.example.test", 443)
     }
 
     fn protocol(fs: &[Finding]) -> &ProtocolInfo {
@@ -436,7 +625,7 @@ mod tests {
             let _ = r.read_to_end(&mut rest);
             (banner, rest)
         });
-        let t = Target { protocol: Protocol::Ssh, host: "127.0.0.1".into(), port };
+        let t = Target::new(Protocol::Ssh, "127.0.0.1", port);
         let r = probe(&[t], &ProbeOptions::default());
         assert!(r.warnings.is_empty(), "{:?}", r.warnings);
         assert_eq!(r.stats.ssh_kexinits, 1);

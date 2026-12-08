@@ -8,6 +8,17 @@ No version has been tagged yet. The entries below name the commits each version 
 
 Development towards 0.8.0. The workspace version is `0.8.0-dev`.
 
+### Added
+
+- Allow-list v2 (workstream 08-01), specified in the new [docs/ALLOWLIST.md](docs/ALLOWLIST.md). Entries may pin the one IP address to contact (`address = "203.0.113.10"`; no DNS query is made, and the name is still the TLS server name), may name a proxy (`proxy = "dmz"`) that must be a `[[proxy]]` entry of the same file (`protocol = "socks5"`, exact host and port, credentials only as `username_env`/`password_env` variable names; a proxy that is not an entry, a written-in `username` or `password`, or the same endpoint listed twice with different pins or proxies is refused at load with exit 2), and accept the protocol values `smtp-starttls`, `ldap-starttls` and `postgres-starttls`. STARTTLS and proxied targets load but are not contacted yet: they are reported as skipped with a warning, and no DNS query, connection or byte is made for them. Allow-lists written for 0.4.0 load unchanged (`tests/compat/v0.4.0/allow-list.toml`).
+- `aegisq probe --audit-log FILE`: appends one JSON line per target (`timestamp`, `user`, `target`, `address`, `resolved_by`, `proxy`, `outcome`, `detail`), including failures, skipped targets and requests the allow-list refuses. The file is opened before anything is contacted (exit 2 if it cannot be), in append mode, owner-only on Unix and never through a symbolic link; credentials never appear in it.
+- Findings from `aegisq probe` record the IP address contacted in a new optional `address` field of the native JSON report (`schemas/aegisq-report.v1.schema.json`, additive). It is not part of the fingerprint. THREAT_MODEL T13 is updated and T34 (DNS steering) added.
+
+### Changed
+
+- `aegisq probe` contacts exactly one IP address per allow-list entry: the pin, the host itself when it is an address, or the first address its name resolves to, resolved once per target. Before, every handshake re-resolved the name and connected to the first address that accepted, so one entry could reach several hosts. A target whose address refuses is now reported unreachable instead of being tried on the next address. Warnings about a target name the address.
+- Allow-list parse errors give a line and column without quoting the source line.
+
 ## [0.7.0] - 2026-12-08
 
 Inventory beyond source: JAR, WAR and EAR archives, ELF and PE executables, local container images (`scan --image`) and KMS key specs from Terraform and cloud CLI exports (`--include-tfstate`, `--kms-export`). Everything is read in memory within `binary::Limits`, keys are reported from headers or magic bytes only, and nothing is fetched over the network. Human review of the new G-SEC paths (`binary/archive.rs`, `binary/jar.rs`, `binary/elf_pe.rs`, `binary/oci.rs`, `kms/terraform.rs`, `kms/cli_json.rs`) and G-CRYPTO review of the KMS names mapped to quantum-resistant algorithms are pending ([docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md)). CI could not run on this release because GitHub Actions jobs were refused for account billing; `scripts/verify.sh` passed locally.

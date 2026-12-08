@@ -152,6 +152,14 @@
       "description": "A single discovered cryptographic asset occurrence.",
       "type": "object",
       "properties": {
+        "address": {
+          "description": "Live probes only: the one IP address `aegisq probe` contacted for the\ntarget in `location` (docs/ALLOWLIST.md). Not part of the fingerprint,\nso a target whose name resolves elsewhere keeps its findings' identity.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
         "algorithm": {
           "description": "Primary algorithm, when one applies.",
           "anyOf": [

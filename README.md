@@ -72,7 +72,7 @@ aegisq diff before.json after.json
 
 ## Probing live endpoints
 
-Configuration shows what a server *offers*; `aegisq probe` shows what it *negotiates*. It only contacts endpoints written in an allow-list file, one exact host and port per entry (see [examples/probe/allow-list.toml](examples/probe/allow-list.toml)). Anything else is refused before a connection is opened.
+Configuration shows what a server *offers*; `aegisq probe` shows what it *negotiates*. It only contacts endpoints written in an allow-list file, one exact host and port per entry (see [examples/probe/allow-list.toml](examples/probe/allow-list.toml) and the specification in [docs/ALLOWLIST.md](docs/ALLOWLIST.md)). Anything else is refused before a connection is opened. Each entry is contacted at exactly one IP address: the entry's optional `address` pin, or else the first address its name resolves to, never a second one; every finding records that address. `--audit-log FILE` appends a JSON line per target (time, user, target, address, outcome).
 
 ```bash
 aegisq probe --allow-list allow-list.toml

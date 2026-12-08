@@ -134,3 +134,97 @@ fn probes_ssh_into_every_format() {
     let d = aegisq(&["diff", j.to_str().unwrap(), j.to_str().unwrap()]);
     assert_eq!(d.status.code(), Some(0), "{}", String::from_utf8_lossy(&d.stderr));
 }
+
+/// docs/ALLOWLIST.md: a target can only use a proxy that is itself an entry
+/// of the allow-list; anything else is refused at load with exit 2.
+#[test]
+fn a_proxy_outside_the_allow_list_is_exit_2() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("allow.toml");
+    std::fs::write(&list, "[[target]]\nhost = \"127.0.0.1\"\nport = 443\nprotocol = \"tls\"\nproxy = \"corp\"\n").unwrap();
+    let out = aegisq(&["probe", "--allow-list", list.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("'corp' is not a [[proxy]] entry"), "{err}");
+}
+
+fn audit_lines(path: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(path).unwrap().lines().map(|l| serde_json::from_str(l).expect("one JSON object per line")).collect()
+}
+
+/// `--audit-log` appends one JSON line per target, including failures and
+/// skipped targets, and one for a refused request; earlier lines are kept.
+#[test]
+fn audit_log_records_every_contact_and_appends() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = fake_sshd("curve25519-sha256");
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // dropped: refuses
+    let list = allow_list(dir.path(), &[(port, "ssh"), (closed, "tls"), (port, "postgres-starttls")]);
+    let log = dir.path().join("audit.jsonl");
+    let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", log.to_str().unwrap(), "--format", "json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let lines = audit_lines(&log);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    let get = |i: usize, k: &str| lines[i][k].clone();
+    assert_eq!(get(0, "target"), format!("ssh://127.0.0.1:{port}"));
+    assert_eq!(get(0, "outcome"), "ok");
+    assert_eq!(get(0, "address"), "127.0.0.1");
+    assert_eq!(get(0, "resolved_by"), "literal");
+    assert_eq!(get(1, "target"), format!("tls://127.0.0.1:{closed}"));
+    assert_eq!(get(1, "outcome"), "unreachable");
+    assert_eq!(get(1, "address"), "127.0.0.1");
+    assert!(get(1, "detail").as_str().is_some_and(|d| !d.is_empty()));
+    assert_eq!(get(2, "outcome"), "skipped");
+    assert!(get(2, "address").is_null());
+    for l in &lines {
+        let ts = l["timestamp"].as_str().unwrap();
+        assert!(ts.ends_with('Z') && ts.len() == 20, "{ts}");
+        assert!(l.get("user").is_some() && l.get("proxy").is_some());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // Every finding in the report records the address used.
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let fs = r["findings"].as_array().unwrap();
+    assert!(!fs.is_empty());
+    assert!(fs.iter().all(|f| f["address"] == "127.0.0.1"), "{fs:?}");
+
+    // A second run appends; a refused request is recorded and exits 2.
+    let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", log.to_str().unwrap(), "tls://192.0.2.7:443"]);
+    assert_eq!(out.status.code(), Some(2));
+    let lines = audit_lines(&log);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[3]["target"], "tls://192.0.2.7:443");
+    assert_eq!(lines[3]["outcome"], "refused");
+    assert!(lines[3]["address"].is_null());
+}
+
+/// The audit log is opened before anything is contacted: if it cannot be,
+/// nothing is, and the run exits 2. A symbolic link is never followed.
+#[test]
+fn an_unwritable_audit_log_stops_the_run_before_any_contact() {
+    let dir = tempfile::tempdir().unwrap();
+    let trap = TcpListener::bind("127.0.0.1:0").unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let list = allow_list(dir.path(), &[(trap.local_addr().unwrap().port(), "ssh")]);
+    let missing = dir.path().join("no-such-dir").join("audit.jsonl");
+    let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", missing.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    #[cfg(unix)]
+    {
+        let target = dir.path().join("elsewhere");
+        std::fs::write(&target, "").unwrap();
+        let link = dir.path().join("link.jsonl");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", link.to_str().unwrap()]);
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "", "the link target was written");
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(trap.accept().is_err(), "a target was contacted without an audit log");
+}

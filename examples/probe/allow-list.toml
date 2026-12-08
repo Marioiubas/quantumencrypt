@@ -6,11 +6,17 @@
 #
 #   aegisq probe --allow-list allow-list.toml
 #   aegisq probe --allow-list allow-list.toml tls://online.bank.example:443
+#
+# Each entry is contacted at exactly one IP address: `address` when given
+# (no DNS query is made), otherwise the first address the name resolves to.
+# The full format, including `[[proxy]]` entries and the STARTTLS protocol
+# values, is specified in docs/ALLOWLIST.md.
 
 [[target]]
 host = "online.bank.example"
 port = 443
 protocol = "tls"
+# address = "203.0.113.10"   # optional: pin the one address to contact
 
 [[target]]
 host = "10.20.0.5"

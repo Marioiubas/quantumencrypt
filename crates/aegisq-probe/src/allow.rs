@@ -1,31 +1,49 @@
-//! The allow-list: the only endpoints `aegisq probe` will connect to.
+//! The allow-list: the only endpoints `aegisq probe` will contact.
 //!
 //! ```toml
 //! [[target]]
 //! host = "online.bank.example"
 //! port = 443
 //! protocol = "tls"
+//! address = "203.0.113.10"   # optional pin: the one address to contact
 //!
 //! [[target]]
 //! host = "10.20.0.5"
 //! port = 22
 //! protocol = "ssh"
+//! proxy = "dmz"              # optional: a [[proxy]] entry of this file
+//!
+//! [[proxy]]
+//! name = "dmz"
+//! protocol = "socks5"
+//! host = "10.20.0.9"
+//! port = 1080
 //! ```
 //!
 //! Entries are exact: one host and one port each. Wildcards, CIDR ranges,
 //! URLs and ports of 0 are rejected, so an allow-list can only ever name
-//! specific endpoints that someone deliberately wrote down.
+//! specific endpoints that someone deliberately wrote down. A proxy is
+//! usable only when it is itself an entry of the file. The full
+//! specification, including the single-address rule the probe follows, is
+//! docs/ALLOWLIST.md.
 
+use serde::de::IgnoredAny;
 use serde::Deserialize;
 use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Protocol {
     Tls,
     Ssh,
+    /// SMTP `STARTTLS`, then TLS. Accepted since 0.8; not probed yet.
+    SmtpStarttls,
+    /// LDAP StartTLS extended operation, then TLS. Accepted since 0.8; not probed yet.
+    LdapStarttls,
+    /// PostgreSQL `SSLRequest`, then TLS. Accepted since 0.8; not probed yet.
+    PostgresStarttls,
 }
 
 impl Protocol {
@@ -33,8 +51,32 @@ impl Protocol {
         match self {
             Protocol::Tls => "tls",
             Protocol::Ssh => "ssh",
+            Protocol::SmtpStarttls => "smtp-starttls",
+            Protocol::LdapStarttls => "ldap-starttls",
+            Protocol::PostgresStarttls => "postgres-starttls",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyProtocol {
+    /// RFC 1928, with no authentication or RFC 1929 username and password.
+    Socks5,
+}
+
+/// A `[[proxy]]` entry. It holds the *names* of the environment variables
+/// with its credentials, never the credentials.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Proxy {
+    pub name: String,
+    pub protocol: ProxyProtocol,
+    pub host: String,
+    pub port: u16,
+    /// The one address to contact for the proxy, when pinned.
+    pub address: Option<IpAddr>,
+    pub username_env: Option<String>,
+    pub password_env: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -42,9 +84,19 @@ pub struct Target {
     pub protocol: Protocol,
     pub host: String,
     pub port: u16,
+    /// The one address to contact, when pinned; otherwise the host itself if
+    /// it is an address, or the first address it resolves to.
+    pub address: Option<IpAddr>,
+    /// The proxy to connect through, resolved from the file's `[[proxy]]` entries.
+    pub proxy: Option<Proxy>,
 }
 
 impl Target {
+    /// A direct, unpinned target.
+    pub fn new(protocol: Protocol, host: impl Into<String>, port: u16) -> Self {
+        Target { protocol, host: host.into(), port, address: None, proxy: None }
+    }
+
     /// `host:port`, with IPv6 addresses in brackets.
     pub fn authority(&self) -> String {
         if self.host.contains(':') {
@@ -52,6 +104,12 @@ impl Target {
         } else {
             format!("{}:{}", self.host, self.port)
         }
+    }
+
+    /// `protocol://host:port` without pin or proxy: entries that share it
+    /// must be identical.
+    fn endpoint(&self) -> String {
+        self.to_string()
     }
 }
 
@@ -69,6 +127,8 @@ pub enum AllowListError {
     Parse(String),
     #[error("allow-list entry {0}: {1}")]
     Invalid(usize, String),
+    #[error("allow-list proxy entry {0}: {1}")]
+    InvalidProxy(usize, String),
     #[error("{0} is not in the allow-list; refusing to probe it")]
     NotAllowed(String),
     #[error("allow-list has no targets")]
@@ -80,6 +140,8 @@ pub enum AllowListError {
 struct File {
     #[serde(default)]
     target: Vec<Entry>,
+    #[serde(default)]
+    proxy: Vec<ProxyEntry>,
 }
 
 #[derive(Deserialize)]
@@ -88,11 +150,37 @@ struct Entry {
     host: String,
     port: u16,
     protocol: Protocol,
+    #[serde(default)]
+    address: Option<String>,
+    #[serde(default)]
+    proxy: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProxyEntry {
+    name: String,
+    protocol: ProxyProtocol,
+    host: String,
+    port: u16,
+    #[serde(default)]
+    address: Option<String>,
+    #[serde(default)]
+    username_env: Option<String>,
+    #[serde(default)]
+    password_env: Option<String>,
+    // Credentials written into the file are recognised only to refuse them
+    // with a message that does not repeat their value.
+    #[serde(default)]
+    username: Option<IgnoredAny>,
+    #[serde(default)]
+    password: Option<IgnoredAny>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllowList {
     pub targets: Vec<Target>,
+    pub proxies: Vec<Proxy>,
 }
 
 fn validate_host(host: &str) -> Result<String, String> {
@@ -126,24 +214,134 @@ fn validate_host(host: &str) -> Result<String, String> {
     Ok(h.to_ascii_lowercase())
 }
 
+/// An address pin: one IP address that can be connected to. Brackets around
+/// an IPv6 address are accepted. Unspecified, multicast and broadcast
+/// addresses are refused (connecting to them reaches no single host).
+fn validate_pin(addr: &str, host: &str) -> Result<IpAddr, String> {
+    let a = addr.trim();
+    let bare = a.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(a);
+    let ip: IpAddr = bare.parse().map_err(|_| format!("address '{a}' is not one IPv4 or IPv6 address"))?;
+    let broadcast = matches!(ip, IpAddr::V4(v4) if v4.is_broadcast());
+    if ip.is_unspecified() || ip.is_multicast() || broadcast {
+        return Err(format!("address '{a}' does not name one host"));
+    }
+    if let Ok(literal) = host.parse::<IpAddr>() {
+        if literal != ip {
+            return Err(format!("address '{a}' differs from host '{host}', which is itself an address"));
+        }
+    }
+    Ok(ip)
+}
+
+/// A proxy name: 1 to 64 letters, digits, `.`, `_` or `-`, starting with a
+/// letter or digit.
+fn valid_proxy_name(n: &str) -> bool {
+    (1..=64).contains(&n.len())
+        && n.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// An environment variable name: letters, digits and `_`, not starting with
+/// a digit, at most 128 characters.
+fn valid_env_name(n: &str) -> bool {
+    (1..=128).contains(&n.len()) && !n.starts_with(|c: char| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn proxy_from(e: ProxyEntry) -> Result<Proxy, String> {
+    if e.username.is_some() || e.password.is_some() {
+        return Err("credentials must not be written in the allow-list; name the environment variables \
+                    that hold them with username_env and password_env"
+            .into());
+    }
+    if !valid_proxy_name(&e.name) {
+        return Err(format!(
+            "name {:?} must be 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit",
+            e.name.chars().take(64).collect::<String>()
+        ));
+    }
+    if e.port == 0 {
+        return Err("port 0 is not a valid proxy".into());
+    }
+    let host = validate_host(&e.host)?;
+    let address = e.address.as_deref().map(|a| validate_pin(a, &host)).transpose()?;
+    match (&e.username_env, &e.password_env) {
+        (Some(_), None) | (None, Some(_)) => return Err("give both username_env and password_env, or neither".into()),
+        _ => {}
+    }
+    for v in [&e.username_env, &e.password_env].into_iter().flatten() {
+        if !valid_env_name(v) {
+            return Err(format!("{v:?} is not an environment variable name (letters, digits and '_', not starting with a digit)"));
+        }
+    }
+    Ok(Proxy {
+        name: e.name,
+        protocol: e.protocol,
+        host,
+        port: e.port,
+        address,
+        username_env: e.username_env,
+        password_env: e.password_env,
+    })
+}
+
+/// A TOML error as `line L, column C: message`, without the source excerpt
+/// the toml crate's own rendering quotes (it could hold a credential someone
+/// wrote by mistake).
+fn parse_error(text: &str, e: &toml::de::Error) -> String {
+    let msg = e.message().trim();
+    match e.span() {
+        Some(span) => {
+            let before = &text.as_bytes()[..span.start.min(text.len())];
+            let line = before.iter().filter(|&&b| b == b'\n').count() + 1;
+            let col = before.iter().rev().take_while(|&&b| b != b'\n').count() + 1;
+            format!("line {line}, column {col}: {msg}")
+        }
+        None => msg.to_string(),
+    }
+}
+
 impl AllowList {
     pub fn from_toml(s: &str) -> Result<Self, AllowListError> {
-        let file: File = toml::from_str(s).map_err(|e| AllowListError::Parse(e.to_string()))?;
-        let mut targets = Vec::new();
-        for (i, e) in file.target.into_iter().enumerate() {
-            if e.port == 0 {
-                return Err(AllowListError::Invalid(i + 1, "port 0 is not a valid target".into()));
+        let file: File = toml::from_str(s).map_err(|e| AllowListError::Parse(parse_error(s, &e)))?;
+        let mut proxies: Vec<Proxy> = Vec::new();
+        for (i, e) in file.proxy.into_iter().enumerate() {
+            let p = proxy_from(e).map_err(|m| AllowListError::InvalidProxy(i + 1, m))?;
+            if proxies.iter().any(|q| q.name == p.name) {
+                return Err(AllowListError::InvalidProxy(i + 1, format!("proxy '{}' is defined twice", p.name)));
             }
-            let host = validate_host(&e.host).map_err(|m| AllowListError::Invalid(i + 1, m))?;
-            let t = Target { protocol: e.protocol, host, port: e.port };
-            if !targets.contains(&t) {
-                targets.push(t);
+            proxies.push(p);
+        }
+        let mut targets: Vec<Target> = Vec::new();
+        for (i, e) in file.target.into_iter().enumerate() {
+            let invalid = |m: String| AllowListError::Invalid(i + 1, m);
+            if e.port == 0 {
+                return Err(invalid("port 0 is not a valid target".into()));
+            }
+            let host = validate_host(&e.host).map_err(invalid)?;
+            let address = e.address.as_deref().map(|a| validate_pin(a, &host)).transpose().map_err(invalid)?;
+            let proxy = match e.proxy {
+                None => None,
+                Some(name) => match proxies.iter().find(|p| p.name == name) {
+                    Some(p) => Some(p.clone()),
+                    None => {
+                        let shown: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+                        return Err(invalid(format!(
+                            "proxy '{shown}' is not a [[proxy]] entry of this allow-list; a proxy must itself be allow-listed"
+                        )));
+                    }
+                },
+            };
+            let t = Target { protocol: e.protocol, host, port: e.port, address, proxy };
+            match targets.iter().find(|o| o.endpoint() == t.endpoint()) {
+                Some(o) if *o == t => {} // an exact repeat, counted once
+                Some(_) => return Err(invalid(format!("{} is listed twice with a different address or proxy", t.endpoint()))),
+                None => targets.push(t),
             }
         }
         if targets.is_empty() {
             return Err(AllowListError::Empty);
         }
-        Ok(AllowList { targets })
+        Ok(AllowList { targets, proxies })
     }
 
     pub fn from_file(path: &Path) -> Result<Self, AllowListError> {
@@ -153,8 +351,8 @@ impl AllowList {
 
     /// The targets to probe: all of them, or the requested ones, each of
     /// which must be in the allow-list exactly. Requests are written as
-    /// `tls://host:port`, `ssh://host:port` or `host:port` (matching any
-    /// protocol allowed for that endpoint).
+    /// `protocol://host:port` (`tls://`, `ssh://`, `smtp-starttls://`...) or
+    /// `host:port` (matching every protocol allowed for that endpoint).
     pub fn select(&self, requested: &[String]) -> Result<Vec<Target>, AllowListError> {
         if requested.is_empty() {
             return Ok(self.targets.clone());
@@ -227,5 +425,36 @@ mod tests {
         assert!(AllowList::from_toml("[[target]]\nhost = \"a.example\"\nport = 0\nprotocol = \"tls\"\n").is_err());
         assert!(AllowList::from_toml("[[target]]\nhost = \"a.example\"\nport = 22\nprotocol = \"telnet\"\n").is_err());
         assert!(AllowList::from_toml("[[target]]\nhost = \"a.example\"\nport = 22\nprotocol = \"ssh\"\nrange = 1\n").is_err());
+        // A file of proxies alone has no targets.
+        let only_proxy = "[[proxy]]\nname = \"p\"\nprotocol = \"socks5\"\nhost = \"10.0.0.1\"\nport = 1080\n";
+        assert!(matches!(AllowList::from_toml(only_proxy), Err(AllowListError::Empty)));
+    }
+
+    #[test]
+    fn protocol_values_are_kebab_case() {
+        for (text, p) in [
+            ("tls", Protocol::Tls),
+            ("ssh", Protocol::Ssh),
+            ("smtp-starttls", Protocol::SmtpStarttls),
+            ("ldap-starttls", Protocol::LdapStarttls),
+            ("postgres-starttls", Protocol::PostgresStarttls),
+        ] {
+            let a = AllowList::from_toml(&format!("[[target]]\nhost = \"a.example\"\nport = 1\nprotocol = \"{text}\"\n")).unwrap();
+            assert_eq!(a.targets[0].protocol, p);
+            assert_eq!(p.scheme(), text);
+        }
+        for bad in ["TLS", "smtp_starttls", "smtpstarttls", "starttls", "socks5"] {
+            let t = format!("[[target]]\nhost = \"a.example\"\nport = 1\nprotocol = \"{bad}\"\n");
+            assert!(AllowList::from_toml(&t).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parse_errors_name_a_position_and_not_the_source_line() {
+        let text = "[[proxy]]\nname = \"p\"\nprotocol = \"socks5\"\nhost = \"10.0.0.1\"\nport = 1080\ntoken = \"Zm9vYmFyLXNlY3JldA\"\n";
+        let e = AllowList::from_toml(text).unwrap_err().to_string();
+        assert!(e.contains("line 6, column 1"), "{e}");
+        assert!(e.contains("unknown field `token`"), "{e}");
+        assert!(!e.contains("Zm9vYmFyLXNlY3JldA"), "{e}");
     }
 }

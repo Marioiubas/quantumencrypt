@@ -248,7 +248,7 @@ fn scan_flags_are_pinned() {
 #[cfg(feature = "probe")]
 #[test]
 fn probe_flags_are_pinned() {
-    let mut expected = vec!["arg [TARGETS]...", "--allow-list <value>", "--timeout <value> default=5"];
+    let mut expected = vec!["arg [TARGETS]...", "--allow-list <value>", "--timeout <value> default=5", "--audit-log <value>"];
     expected.extend_from_slice(OUTPUT_AND_POLICY);
     expected.push(HELP);
     assert_interface(&["probe"], &expected);

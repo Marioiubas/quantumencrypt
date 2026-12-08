@@ -1,0 +1,37 @@
+[[target]]
+host = "online.bank.example"
+port = 443
+protocol = "tls"
+address = "203.0.113.10"
+
+[[target]]
+host = "mail.bank.example"
+port = 25
+protocol = "smtp-starttls"
+
+[[target]]
+host = "[2001:db8::5]"
+port = 636
+protocol = "ldap-starttls"
+address = "2001:db8::5"
+
+[[target]]
+host = "db.internal.example"
+port = 5432
+protocol = "postgres-starttls"
+proxy = "dmz"
+
+[[target]]
+host = "10.20.0.5"
+port = 22
+protocol = "ssh"
+proxy = "dmz"
+
+[[proxy]]
+name = "dmz"
+protocol = "socks5"
+host = "jump.bank.example"
+port = 1080
+address = "198.51.100.9"
+username_env = "AEGISQ_DMZ_USER"
+password_env = "AEGISQ_DMZ_PASS"

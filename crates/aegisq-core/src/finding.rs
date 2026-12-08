@@ -179,6 +179,12 @@ pub struct Finding {
     /// the inventory but are excluded from priorities, summaries and CI gates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suppressed: Option<String>,
+    /// Live probes only: the one IP address `aegisq probe` contacted for the
+    /// target in `location` (docs/ALLOWLIST.md). Not part of the fingerprint,
+    /// so a target whose name resolves elsewhere keeps its findings' identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 64))]
+    pub address: Option<String>,
 }
 
 impl Finding {
@@ -194,6 +200,7 @@ impl Finding {
             fallback: false,
             notes: Vec::new(),
             suppressed: None,
+            address: None,
         }
     }
 
