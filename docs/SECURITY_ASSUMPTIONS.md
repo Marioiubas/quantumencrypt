@@ -114,3 +114,10 @@ Experimental libraries are flagged. The Open Quantum Safe maintainers explicitly
 - **The owner's approval is the control.** The jobs that sign and create the draft release run only after the owner approves the `release` environment, and only the owner publishes. A tag ruleset and that environment are repository settings, outside this code.
 - **Reproducibility is reported, not enforced.** A second x86_64 Linux build is compared byte for byte in every run, but a difference does not fail the release until the check has been stable over several releases.
 - **Not yet exercised on a tag.** No release has been tagged, and attestation has not yet been tried with this repository's SHA-256 commit IDs; the rc.1 rehearsal decides whether releases carry attestations or rely on the cosign fallback.
+
+## 9. What AI discovery shows (experimental-ai, UNREVIEWED)
+
+- **A clean AI inventory is not evidence of no AI use.** `aegisq scan --ai` reports what its rules match in the scanned files, today the AI packages declared in dependency manifests. AI used through a package the table does not list, through plain HTTP calls, URLs built at run time, keys in a secret store, binaries without source, browser use of AI products or AI features inside SaaS tools is invisible to it. Every AI section of a report says so (threat row T36).
+- **It cannot prevent bypass.** It is static detection. Keeping workloads from calling AI providers directly needs network controls outside AegisQ (egress policy, an egress gateway, DNS policy) and no provider credentials on workloads. A gate on AI assets is a CI hygiene control, never the only bypass control.
+- **Provider names are attributions, not facts.** A provider is named from the rule table by package name. Nothing about a provider's data retention, region or training terms is recorded or implied.
+- **It is unreviewed.** The feature is off by default and outside the stability contract until an independent human review is recorded; its output is labelled UNREVIEWED.

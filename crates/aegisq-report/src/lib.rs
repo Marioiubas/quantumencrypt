@@ -1,6 +1,8 @@
 //! Report writers for AegisQ scans.
 //!
 //! * [`cbom`]: CycloneDX 1.6 Cryptography Bill of Materials (JSON).
+//! * [`aibom`]: CycloneDX 1.6 AI Bill of Materials (JSON), from the AI
+//!   assets of `aegisq scan --ai` (experimental, UNREVIEWED).
 //! * [`sarif`]: SARIF 2.1.0, for code-scanning dashboards and CI.
 //! * [`markdown`]: a prioritised migration report for people.
 //! * [`text`]: a terminal summary.
@@ -19,6 +21,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod aibom;
 #[cfg(feature = "signing")]
 pub mod attest;
 pub mod cbom;
@@ -31,7 +34,7 @@ pub mod sarif;
 pub mod schema;
 pub mod text;
 
-use aegisq_core::QuantumStatus;
+use aegisq_core::{AiAsset, QuantumStatus};
 use aegisq_policy::{AssessedFinding, Policy, Priority};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -129,6 +132,66 @@ impl Summary {
     }
 }
 
+/// What every AI section of a report says under it: the limits of AI
+/// discovery (docs/design/aibom.md 1.2, threat row P79). A clean AI
+/// inventory is not evidence that no AI is used.
+pub const AI_LIMITS: [&str; 4] = [
+    "AI discovery is experimental and UNREVIEWED. It cannot show the absence of AI use: an empty list means only that none of these rules matched these files. URLs built at run time, keys held in a secret store, binaries without source, browser use of AI products and AI features inside SaaS tools are invisible to it.",
+    "It cannot prevent bypass. It is static detection; preventing direct calls to AI providers needs network controls outside AegisQ (egress policy, an egress gateway, DNS policy) and no provider credentials on workloads.",
+    "It cannot verify anything about a provider. A provider is attributed by package or host name only; nothing is recorded or implied about data retention, region or training terms.",
+    "Findings are heuristic. A gate on AI assets is a CI hygiene control, never the only bypass control.",
+];
+
+/// Counts of the AI assets of a report (`aegisq scan --ai`). Present only
+/// when AI discovery ran, so an empty inventory is told apart from no AI
+/// discovery at all.
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
+pub struct AiSummary {
+    /// Always `UNREVIEWED` until a human review of AI discovery is recorded:
+    /// the AI fields are outside the stability contract.
+    #[schemars(extend("const" = "UNREVIEWED"))]
+    pub review_status: &'static str,
+    /// Assets not suppressed.
+    pub total: usize,
+    /// Assets suppressed with `aegisq:ignore`; not counted above.
+    pub suppressed: usize,
+    pub by_kind: BTreeMap<String, usize>,
+    /// Attributed provider (a name from the rule table, not a verified fact).
+    pub by_provider: BTreeMap<String, usize>,
+    pub by_confidence: BTreeMap<String, usize>,
+}
+
+impl AiSummary {
+    pub fn of(assets: &[AiAsset]) -> Self {
+        let mut s = AiSummary { review_status: "UNREVIEWED", ..Default::default() };
+        for a in assets {
+            if !a.is_active() {
+                s.suppressed += 1;
+                continue;
+            }
+            s.total += 1;
+            *s.by_kind.entry(a.kind.label().into()).or_default() += 1;
+            if let Some(p) = &a.provider {
+                *s.by_provider.entry(p.clone()).or_default() += 1;
+            }
+            let c = serde_json::to_value(a.confidence).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            *s.by_confidence.entry(c).or_default() += 1;
+        }
+        s
+    }
+}
+
+/// The AI fields of a native report, for their own schema
+/// (`schemas/experimental/aegisq-report-ai.v1.schema.json`). They are left
+/// out of the published report schema, and out of the pinned set of
+/// published schemas, while AI discovery is experimental, so that schema,
+/// and every report written without `--ai`, stays as in 1.0.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct AiFields {
+    pub ai_assets: Vec<AiAsset>,
+    pub ai_summary: AiSummary,
+}
+
 /// Everything a report writer needs.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Report {
@@ -157,6 +220,16 @@ pub struct Report {
     /// The findings come from live network probes (`aegisq probe`), not files.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub live_probe: bool,
+    /// AI assets (`aegisq scan --ai`, experimental, UNREVIEWED), in
+    /// canonical order. Absent unless AI discovery ran; described by
+    /// [`AiFields`] and its own schema, not the published report schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub ai_assets: Option<Vec<AiAsset>>,
+    /// Counts of `ai_assets`; present exactly when they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub ai_summary: Option<AiSummary>,
 }
 
 impl Report {
@@ -183,7 +256,28 @@ impl Report {
             stats,
             warnings,
             live_probe: false,
+            ai_assets: None,
+            ai_summary: None,
         }
+    }
+
+    /// Attach the AI assets of `aegisq scan --ai` (an empty list when none
+    /// was found), in canonical order, with their summary.
+    pub fn with_ai_assets(mut self, mut assets: Vec<AiAsset>) -> Self {
+        aegisq_core::ai::assign_fingerprints(&mut assets);
+        self.ai_summary = Some(AiSummary::of(&assets));
+        self.ai_assets = Some(assets);
+        self
+    }
+
+    /// Whether AI discovery ran for this report.
+    pub fn has_ai(&self) -> bool {
+        self.ai_summary.is_some()
+    }
+
+    /// AI assets, empty when AI discovery did not run.
+    pub fn ai_assets(&self) -> &[AiAsset] {
+        self.ai_assets.as_deref().unwrap_or_default()
     }
 
     /// Findings that count: everything not suppressed.

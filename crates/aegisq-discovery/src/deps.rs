@@ -145,7 +145,7 @@ fn lookup(ecosystem: &str, name: &str) -> Option<&'static Known> {
     })
 }
 
-fn purl(ecosystem: &str, name: &str, version: Option<&str>) -> Option<String> {
+pub(crate) fn purl(ecosystem: &str, name: &str, version: Option<&str>) -> Option<String> {
     let ty = match ecosystem {
         "cargo" => "cargo",
         "npm" => "npm",
@@ -196,7 +196,28 @@ fn line_of(text: &str, needle: &str) -> Option<usize> {
     text.lines().position(|l| l.contains(needle)).map(|i| i + 1)
 }
 
-pub fn scan_cargo_toml(path: &str, text: &str) -> Vec<Finding> {
+/// One dependency declared in a manifest, as the manifest parsers below
+/// read it: before any table decides whether it matters. The crypto table
+/// ([`scan_manifest`]) and the AI package table (`crate::ai::manifests`)
+/// both read manifests through [`dependencies`], so both see the same
+/// dependencies at the same lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dependency {
+    /// `cargo`, `npm`, `pypi`, `go` or `maven`.
+    pub ecosystem: &'static str,
+    /// The package name as declared (Go: the module path; Maven:
+    /// `groupId:artifactId`).
+    pub name: String,
+    /// The version or requirement as declared, unchecked.
+    pub version: Option<String>,
+    pub line: Option<usize>,
+}
+
+fn dep(ecosystem: &'static str, name: &str, version: Option<&str>, line: Option<usize>) -> Dependency {
+    Dependency { ecosystem, name: name.to_string(), version: version.map(str::to_string), line }
+}
+
+fn cargo_deps(text: &str) -> Vec<Dependency> {
     let Ok(doc) = text.parse::<toml::Table>() else { return vec![] };
     let mut out = Vec::new();
     let mut tables: Vec<&toml::Table> = Vec::new();
@@ -212,23 +233,19 @@ pub fn scan_cargo_toml(path: &str, text: &str) -> Vec<Finding> {
         for (name, spec) in t {
             let pkg = spec.get("package").and_then(|p| p.as_str()).unwrap_or(name);
             let version = spec.as_str().or_else(|| spec.get("version").and_then(|v| v.as_str()));
-            if let Some(f) = finding(path, line_of(text, &format!("{name} ")).or_else(|| line_of(text, name)), "cargo", pkg, version) {
-                out.push(f);
-            }
+            out.push(dep("cargo", pkg, version, line_of(text, &format!("{name} ")).or_else(|| line_of(text, name))));
         }
     }
     out
 }
 
-pub fn scan_package_json(path: &str, text: &str) -> Vec<Finding> {
+fn npm_deps(text: &str) -> Vec<Dependency> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return vec![] };
     let mut out = Vec::new();
     for key in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
         if let Some(obj) = v.get(key).and_then(|d| d.as_object()) {
             for (name, ver) in obj {
-                if let Some(f) = finding(path, line_of(text, &format!("\"{name}\"")), "npm", name, ver.as_str()) {
-                    out.push(f);
-                }
+                out.push(dep("npm", name, ver.as_str(), line_of(text, &format!("\"{name}\""))));
             }
         }
     }
@@ -239,7 +256,7 @@ static REQ: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:(?:==|>=|~=|<=|>|<)\s*(?P<ver>[0-9][^\s,;#]*))?").unwrap()
 });
 
-pub fn scan_requirements(path: &str, text: &str) -> Vec<Finding> {
+fn requirements_deps(text: &str) -> Vec<Dependency> {
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let l = line.trim();
@@ -247,32 +264,26 @@ pub fn scan_requirements(path: &str, text: &str) -> Vec<Finding> {
             continue;
         }
         if let Some(c) = REQ.captures(l) {
-            if let Some(f) = finding(path, Some(i + 1), "pypi", &c["name"], c.name("ver").map(|m| m.as_str())) {
-                out.push(f);
-            }
+            out.push(dep("pypi", &c["name"], c.name("ver").map(|m| m.as_str()), Some(i + 1)));
         }
     }
     out
 }
 
-pub fn scan_pyproject(path: &str, text: &str) -> Vec<Finding> {
+fn pyproject_deps(text: &str) -> Vec<Dependency> {
     let Ok(doc) = text.parse::<toml::Table>() else { return vec![] };
     let mut out = Vec::new();
     if let Some(deps) = doc.get("project").and_then(|p| p.get("dependencies")).and_then(|d| d.as_array()) {
         for d in deps.iter().filter_map(|d| d.as_str()) {
             if let Some(c) = REQ.captures(d) {
-                if let Some(f) = finding(path, line_of(text, d), "pypi", &c["name"], c.name("ver").map(|m| m.as_str())) {
-                    out.push(f);
-                }
+                out.push(dep("pypi", &c["name"], c.name("ver").map(|m| m.as_str()), line_of(text, d)));
             }
         }
     }
     if let Some(deps) = doc.get("tool").and_then(|t| t.get("poetry")).and_then(|p| p.get("dependencies")).and_then(|d| d.as_table()) {
         for (name, spec) in deps {
             let version = spec.as_str().or_else(|| spec.get("version").and_then(|v| v.as_str()));
-            if let Some(f) = finding(path, line_of(text, name), "pypi", name, version) {
-                out.push(f);
-            }
+            out.push(dep("pypi", name, version, line_of(text, name)));
         }
     }
     out
@@ -281,25 +292,11 @@ pub fn scan_pyproject(path: &str, text: &str) -> Vec<Finding> {
 static GOMOD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:require\s+)?(?P<mod>[a-z0-9][\w.\-]*\.[a-z]{2,}/[\w.\-/]+)\s+(?P<ver>v[\w.\-+]+)").unwrap());
 
-pub fn scan_go_mod(path: &str, text: &str) -> Vec<Finding> {
-    let mut out = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        if let Some(c) = GOMOD.captures(line) {
-            let module = &c["mod"];
-            // Match the module or a known parent module.
-            let name = KNOWN
-                .iter()
-                .filter(|k| k.ecosystem == "go")
-                .find(|k| module == k.name || module.starts_with(&format!("{}/", k.name)))
-                .map(|k| k.name);
-            if let Some(name) = name {
-                if let Some(f) = finding(path, Some(i + 1), "go", name, Some(&c["ver"])) {
-                    out.push(f);
-                }
-            }
-        }
-    }
-    out
+fn go_mod_deps(text: &str) -> Vec<Dependency> {
+    text.lines()
+        .enumerate()
+        .filter_map(|(i, line)| GOMOD.captures(line).map(|c| dep("go", &c["mod"], Some(&c["ver"]), Some(i + 1))))
+        .collect()
 }
 
 static POM: LazyLock<Regex> = LazyLock::new(|| {
@@ -312,29 +309,83 @@ static GRADLE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-pub fn scan_jvm_build(path: &str, text: &str) -> Vec<Finding> {
+fn jvm_deps(path: &str, text: &str) -> Vec<Dependency> {
     let re: &Regex = if path.ends_with(".xml") { &POM } else { &GRADLE };
     re.captures_iter(text)
-        .filter_map(|c| {
-            let name = format!("{}:{}", &c["g"], &c["a"]);
-            let line = line_of(text, &c["a"]);
-            finding(path, line, "maven", &name, c.name("v").map(|m| m.as_str()))
-        })
+        .map(|c| dep("maven", &format!("{}:{}", &c["g"], &c["a"]), c.name("v").map(|m| m.as_str()), line_of(text, &c["a"])))
         .collect()
+}
+
+/// The dependencies a manifest declares, dispatched on its file name
+/// (`path` tells `pom.xml` from Gradle files). `None` when the file is not a
+/// manifest; a manifest that does not parse declares none.
+pub fn dependencies(file_name: &str, path: &str, text: &str) -> Option<Vec<Dependency>> {
+    let n = file_name.to_ascii_lowercase();
+    Some(match n.as_str() {
+        "cargo.toml" => cargo_deps(text),
+        "package.json" => npm_deps(text),
+        "pyproject.toml" => pyproject_deps(text),
+        "go.mod" => go_mod_deps(text),
+        "pom.xml" | "build.gradle" | "build.gradle.kts" => jvm_deps(path, text),
+        _ if n.starts_with("requirements") && n.ends_with(".txt") => requirements_deps(text),
+        _ => return None,
+    })
+}
+
+/// The crypto library finding for one dependency, if the crypto table
+/// knows it. A Go module matches a known module or one below it, and is
+/// reported under the known module's name.
+fn crypto_finding(path: &str, d: &Dependency) -> Option<Finding> {
+    if d.ecosystem == "go" {
+        let module = d.name.as_str();
+        let name = KNOWN
+            .iter()
+            .filter(|k| k.ecosystem == "go")
+            .find(|k| module == k.name || module.starts_with(&format!("{}/", k.name)))
+            .map(|k| k.name)?;
+        return finding(path, d.line, "go", name, d.version.as_deref());
+    }
+    finding(path, d.line, d.ecosystem, &d.name, d.version.as_deref())
+}
+
+fn crypto_findings(path: &str, deps: Vec<Dependency>) -> Vec<Finding> {
+    deps.iter().filter_map(|d| crypto_finding(path, d)).collect()
+}
+
+pub fn scan_cargo_toml(path: &str, text: &str) -> Vec<Finding> {
+    crypto_findings(path, cargo_deps(text))
+}
+
+pub fn scan_package_json(path: &str, text: &str) -> Vec<Finding> {
+    crypto_findings(path, npm_deps(text))
+}
+
+pub fn scan_requirements(path: &str, text: &str) -> Vec<Finding> {
+    crypto_findings(path, requirements_deps(text))
+}
+
+pub fn scan_pyproject(path: &str, text: &str) -> Vec<Finding> {
+    crypto_findings(path, pyproject_deps(text))
+}
+
+pub fn scan_go_mod(path: &str, text: &str) -> Vec<Finding> {
+    crypto_findings(path, go_mod_deps(text))
+}
+
+pub fn scan_jvm_build(path: &str, text: &str) -> Vec<Finding> {
+    crypto_findings(path, jvm_deps(path, text))
 }
 
 /// Dispatch on manifest file name.
 pub fn scan_manifest(file_name: &str, path: &str, text: &str) -> Option<Vec<Finding>> {
-    let n = file_name.to_ascii_lowercase();
-    Some(match n.as_str() {
-        "cargo.toml" => scan_cargo_toml(path, text),
-        "package.json" => scan_package_json(path, text),
-        "pyproject.toml" => scan_pyproject(path, text),
-        "go.mod" => scan_go_mod(path, text),
-        "pom.xml" | "build.gradle" | "build.gradle.kts" => scan_jvm_build(path, text),
-        _ if n.starts_with("requirements") && n.ends_with(".txt") => scan_requirements(path, text),
-        _ => return None,
-    })
+    dependencies(file_name, path, text).map(|deps| crypto_findings(path, deps))
+}
+
+/// The crypto table's entries as (ecosystem, name), for tests that keep the
+/// AI package table apart from it.
+#[doc(hidden)]
+pub fn known_crypto_packages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    KNOWN.iter().map(|k| (k.ecosystem, k.name))
 }
 
 #[cfg(test)]

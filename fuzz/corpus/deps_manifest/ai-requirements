@@ -1,0 +1,3 @@
+openai==1.40.0
+langchain-openai
+qdrant_client>=1.11

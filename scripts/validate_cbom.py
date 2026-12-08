@@ -5,6 +5,7 @@ The release SBOM (scripts/release.py) is checked with the same code.
 
 Usage:
     python3 scripts/validate_cbom.py bank.cbom.json [--schema-dir DIR]
+    python3 scripts/validate_cbom.py --aibom bank.aibom.json [--schema-dir DIR]
 
 Requires: pip install -r scripts/requirements.txt (jsonschema, referencing)
 
@@ -18,6 +19,11 @@ Beyond schema validity it checks AegisQ's own invariants:
   * every dependency ref points at an existing component (or at the
     component the document describes, metadata.component),
   * no related-crypto-material component carries a `value` (no key material).
+Services (`services[]`) define bom-refs too. With --aibom, for the AIBOM of
+`aegisq scan --ai --aibom` (experimental, UNREVIEWED), also:
+  * no `cryptoProperties`, `modelCard` or service `data` anywhere,
+  * every `aegisq:ai.credential` property is `provider:rule@location` (never
+    a value).
 Exit status: 0 valid, 1 invalid, 2 usage or setup error (including a schema
 whose hash does not match).
 """
@@ -99,6 +105,59 @@ def walk_components(components):
         yield from walk_components(comp.get("components"))
 
 
+def walk_services(services):
+    for svc in services if isinstance(services, list) else []:
+        if not isinstance(svc, dict):
+            continue
+        yield svc
+        yield from walk_services(svc.get("services"))
+
+
+def has_key(node, key):
+    """Whether `key` is a property name anywhere in `node`."""
+    stack = [node]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            if key in item:
+                return True
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
+CREDENTIAL_PROPERTY = "aegisq:ai.credential"
+
+
+def credential_property_ok(value):
+    """`provider:rule@path[:line]`, with provider and rule plain identifiers."""
+    if not isinstance(value, str) or "@" not in value:
+        return False
+    head, _, location = value.partition("@")
+    provider, sep, rule = head.partition(":")
+    plain = lambda s: s and all(c.isalnum() or c in "-_." for c in s)
+    return bool(sep and plain(provider) and plain(rule) and location)
+
+
+def aibom_problems(bom):
+    problems = []
+    for key in ("cryptoProperties", "modelCard"):
+        if has_key(bom, key):
+            problems.append(f"{key} present in an AIBOM")
+    for svc in walk_services(bom.get("services")):
+        if "data" in svc:
+            problems.append(f"service data classification present in {svc.get('bom-ref')}")
+    metadata = bom.get("metadata") if isinstance(bom.get("metadata"), dict) else {}
+    holders = [metadata.get("component")] + list(walk_components(bom.get("components"))) + list(walk_services(bom.get("services")))
+    for holder in holders:
+        props = holder.get("properties") if isinstance(holder, dict) else None
+        for p in props if isinstance(props, list) else []:
+            if isinstance(p, dict) and p.get("name") == CREDENTIAL_PROPERTY and not credential_property_ok(p.get("value")):
+                problems.append(f"malformed {CREDENTIAL_PROPERTY} property in {holder.get('bom-ref')}")
+    return problems
+
+
 def invariant_problems(bom):
     if not isinstance(bom, dict):
         return ["the document is not a JSON object"]
@@ -109,7 +168,8 @@ def invariant_problems(bom):
     metadata = bom.get("metadata")
     described = list(walk_components([metadata.get("component")])) if isinstance(metadata, dict) else []
     seen = set()
-    for comp in described + components:
+    services = list(walk_services(bom.get("services")))
+    for comp in described + components + services:
         ref = comp.get("bom-ref")
         if not ref:
             continue
@@ -138,6 +198,7 @@ def invariant_problems(bom):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("cbom")
+    parser.add_argument("--aibom", action="store_true", help="the document is an AegisQ AIBOM: check its invariants too")
     parser.add_argument("--schema-dir", default=DEFAULT_SCHEMA_DIR, help="directory with the schemas and SHA256SUMS")
     args = parser.parse_args(argv)
 
@@ -162,6 +223,8 @@ def main(argv=None):
 
     problems = [f"schema: {'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in validator.iter_errors(bom)]
     problems += invariant_problems(bom)
+    if args.aibom and isinstance(bom, dict):
+        problems += aibom_problems(bom)
 
     if problems:
         for p in problems:
@@ -169,7 +232,9 @@ def main(argv=None):
         print(f"INVALID: {len(problems)} problem(s) in {args.cbom}")
         return 1
     count = len(list(walk_components(bom.get("components"))))
-    print(f"OK: {args.cbom} is valid CycloneDX {bom.get('specVersion')} ({count} components)")
+    services = len(list(walk_services(bom.get("services"))))
+    extra = f", {services} services" if services else ""
+    print(f"OK: {args.cbom} is valid CycloneDX {bom.get('specVersion')} ({count} components{extra})")
     return 0
 
 

@@ -1,8 +1,9 @@
 //! `aegisq scan`: discovery over a directory or file.
 
 use super::{emit, now_utc, parse_priority, resolve_policy, OutputArgs, PolicyArgs};
+use aegisq_core::AiAsset;
 use aegisq_discovery::binary::oci;
-use aegisq_discovery::{scan, scan_kms_exports, ScanOptions};
+use aegisq_discovery::{scan, scan_kms_exports, ScanOptions, ScanResult};
 use aegisq_policy::assess_all;
 use aegisq_report::Report;
 use anyhow::{bail, Context, Result};
@@ -64,16 +65,16 @@ pub struct ScanArgs {
 }
 
 /// AI and shadow-AI discovery (docs/design/aibom.md), behind the
-/// non-default `experimental-ai` feature. Scaffold only (PLAN_2.0 W1-00):
-/// every flag refuses to run until its workstream lands.
+/// non-default `experimental-ai` feature: `--ai` and `--aibom` (PLAN_2.0
+/// W1-01); `--inventory-feed` refuses to run until W1-03 lands.
 #[cfg(feature = "experimental-ai")]
 #[derive(clap::Args)]
 struct AiArgs {
     /// Also discover AI SDKs, endpoints, MCP servers and AI credentials (experimental, UNREVIEWED).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "image")]
     ai: bool,
     /// Also write a CycloneDX 1.6 AIBOM to this file (experimental, UNREVIEWED).
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", requires = "ai")]
     aibom: Option<PathBuf>,
     /// Also write the crypto and AI inventory feed, as JSON Lines, to this file (experimental, UNREVIEWED).
     #[arg(long, value_name = "PATH")]
@@ -84,17 +85,24 @@ struct AiArgs {
 impl AiArgs {
     /// Refuse to run, before anything is read, while the flags are stubs.
     fn refuse_stubs(&self) -> Result<()> {
-        let flag = if self.ai {
-            "--ai"
-        } else if self.aibom.is_some() {
-            "--aibom"
-        } else if self.inventory_feed.is_some() {
-            "--inventory-feed"
-        } else {
-            return Ok(());
-        };
-        bail!("{flag} is not implemented yet (experimental-ai scaffold, docs/PLAN_2.0.md W1-01 to W1-03)")
+        if self.inventory_feed.is_some() {
+            bail!("--inventory-feed is not implemented yet (experimental-ai scaffold, docs/PLAN_2.0.md W1-03)");
+        }
+        Ok(())
     }
+}
+
+/// A directory or file scan with the AI rules as well (`--ai`).
+#[cfg(feature = "experimental-ai")]
+fn scan_ai(path: &std::path::Path, opts: &ScanOptions) -> Result<(ScanResult, Option<Vec<AiAsset>>)> {
+    eprintln!("aegisq: --ai is experimental and UNREVIEWED: AI discovery is heuristic and its output is outside the stability contract");
+    let (result, assets) = aegisq_discovery::scan_with_ai(path, opts)?;
+    Ok((result, Some(assets)))
+}
+
+#[cfg(not(feature = "experimental-ai"))]
+fn scan_ai(_: &std::path::Path, _: &ScanOptions) -> Result<(ScanResult, Option<Vec<AiAsset>>)> {
+    unreachable!("--ai exists only with the experimental-ai feature")
 }
 
 /// The scan clock, and whether output must be reproducible. SOURCE_DATE_EPOCH
@@ -132,6 +140,13 @@ pub(super) fn scan_clock(reproducible: bool) -> Result<(OffsetDateTime, bool)> {
 pub fn run(a: ScanArgs) -> Result<ExitCode> {
     #[cfg(feature = "experimental-ai")]
     a.ai.refuse_stubs()?;
+    #[cfg(feature = "experimental-ai")]
+    let ai = a.ai.ai;
+    #[cfg(not(feature = "experimental-ai"))]
+    let ai = false;
+    if ai && a.path.is_none() {
+        bail!("--ai needs a path to scan");
+    }
     // Validate output flags before doing any work.
     parse_priority(&a.out.min_priority)?;
     a.out.fail_on.as_deref().map(parse_priority).transpose()?;
@@ -154,10 +169,11 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         kms_exports: a.kms_export.clone(),
         ..Default::default()
     };
-    let result = match (image, &a.path) {
-        (Some(path), _) => oci::scan_image(&path, &opts)?,
-        (None, Some(path)) => scan(path, &opts)?,
-        (None, None) => scan_kms_exports(&opts)?,
+    let (result, ai_assets) = match (image, &a.path) {
+        (Some(path), _) => (oci::scan_image(&path, &opts)?, None),
+        (None, Some(path)) if ai => scan_ai(path, &opts)?,
+        (None, Some(path)) => (scan(path, &opts)?, None),
+        (None, None) => (scan_kms_exports(&opts)?, None),
     };
     let subject = std::fs::canonicalize(&target)
         .ok()
@@ -165,7 +181,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         .unwrap_or_else(|| target.display().to_string());
     let assessed = assess_all(result.findings, &policy);
     let policy_source = policy_path.map(|p| p.display().to_string());
-    let report = Report::new(
+    let mut report = Report::new(
         subject,
         now.format(&Rfc3339)?,
         &policy,
@@ -174,5 +190,18 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         serde_json::to_value(&result.stats)?,
         result.warnings,
     );
+    if let Some(assets) = ai_assets {
+        report = report.with_ai_assets(assets);
+    }
+    #[cfg(feature = "experimental-ai")]
+    if let Some(path) = &a.ai.aibom {
+        let doc = if reproducible {
+            aegisq_report::aibom::to_aibom_reproducible(&report)
+        } else {
+            aegisq_report::aibom::to_aibom(&report, &uuid::Uuid::new_v4().to_string())
+        };
+        super::write_out(path, &serde_json::to_string_pretty(&doc)?)?;
+        eprintln!("wrote {}", path.display());
+    }
     emit(&report, &a.out, reproducible)
 }

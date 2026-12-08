@@ -9,7 +9,10 @@ Requires: pip install -r scripts/requirements.txt (jsonschema, referencing)
 Each file is one of AegisQ's native JSON formats, recognised by its content
 (or named with --kind):
   report  `aegisq scan --format json`, `aegisq probe --format json`
-          -> schemas/aegisq-report.v1.schema.json
+          -> schemas/aegisq-report.v1.schema.json; a report with the AI
+          fields of `aegisq scan --ai` (`ai_assets`, `ai_summary`;
+          experimental, UNREVIEWED) is also validated against
+          schemas/experimental/aegisq-report-ai.v1.schema.json
   diff    `aegisq diff --format json`  -> schemas/aegisq-diff.v1.schema.json
   bench   `aegisq bench kat|sizes --format json`
           -> schemas/aegisq-bench.v1.schema.json
@@ -38,6 +41,10 @@ KINDS = {
     "bench": "aegisq-bench.v1.schema.json",
     "policy": "aegisq-policy-check.v1.schema.json",
 }
+# The AI fields of a report (`aegisq scan --ai`), published apart from the
+# report schema, under experimental/, while AI discovery is experimental.
+AI_SCHEMA = "experimental/aegisq-report-ai.v1.schema.json"
+AI_FIELDS = ("ai_assets", "ai_summary")
 DEFAULT_SCHEMA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "schemas")
 # Inputs larger than this are refused rather than parsed.
 MAX_REPORT_BYTES = 256 * 1024 * 1024
@@ -86,7 +93,11 @@ def external_refs(node):
 
 
 def load_schema(schema_dir, kind, jsonschema):
-    path = os.path.join(schema_dir, KINDS[kind])
+    return load_schema_file(schema_dir, KINDS[kind], jsonschema)
+
+
+def load_schema_file(schema_dir, name, jsonschema):
+    path = os.path.join(schema_dir, name)
     try:
         schema = json.loads(read_bounded(path, MAX_SCHEMA_BYTES))
     except OSError as err:
@@ -105,7 +116,9 @@ def load_schema(schema_dir, kind, jsonschema):
 
 def describe(kind, doc):
     if kind == "report":
-        return f"AegisQ report ({len(doc.get('findings', []))} findings)"
+        ai = doc.get("ai_assets")
+        extra = f", {len(ai)} AI assets" if isinstance(ai, list) else ""
+        return f"AegisQ report ({len(doc.get('findings', []))} findings{extra})"
     if kind == "diff":
         return f"AegisQ diff ({len(doc.get('entries', []))} entries)"
     if kind == "policy":
@@ -147,17 +160,29 @@ def main(argv=None):
         except SetupError as err:
             print(f"error: {err}", file=sys.stderr)
             return 2
-        # An empty registry: a reference that is not inside the schema cannot
-        # be resolved, and is never fetched.
-        validator = jsonschema.Draft202012Validator(schemas[kind], registry=Registry())
-        problems = [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in validator.iter_errors(doc)]
+        checks = [(KINDS[kind], schemas[kind])]
+        if kind == "report" and any(field in doc for field in AI_FIELDS):
+            try:
+                if AI_SCHEMA not in schemas:
+                    schemas[AI_SCHEMA] = load_schema_file(args.schema_dir, AI_SCHEMA, jsonschema)
+            except SetupError as err:
+                print(f"error: {err}", file=sys.stderr)
+                return 2
+            checks.append((AI_SCHEMA, schemas[AI_SCHEMA]))
+        names = " and ".join(name for name, _ in checks)
+        problems = []
+        for _, schema in checks:
+            # An empty registry: a reference that is not inside the schema
+            # cannot be resolved, and is never fetched.
+            validator = jsonschema.Draft202012Validator(schema, registry=Registry())
+            problems += [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in validator.iter_errors(doc)]
         if problems:
             for p in problems:
                 print(f"schema: {p}")
-            print(f"INVALID: {len(problems)} problem(s) in {path} against {KINDS[kind]}")
+            print(f"INVALID: {len(problems)} problem(s) in {path} against {names}")
             invalid += 1
             continue
-        print(f"OK: {path} is a valid {describe(kind, doc)} against {KINDS[kind]}")
+        print(f"OK: {path} is a valid {describe(kind, doc)} against {names}")
     return 1 if invalid else 0
 
 

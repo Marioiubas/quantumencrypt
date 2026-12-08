@@ -181,6 +181,36 @@ def minimal_policy_check(**extra):
     return doc
 
 
+def ai_asset(**extra):
+    asset = {
+        "kind": "ai-sdk",
+        "provider": "openai",
+        "name": "openai",
+        "ecosystem": "pypi",
+        "version": "1.40.0",
+        "purl": "pkg:pypi/openai@1.40.0",
+        "location": {"path": "requirements.txt", "line": 2},
+        "detector": "ai.manifest.dependency",
+        "confidence": "high",
+        "evidence": "AI SDK package declared in a dependency manifest",
+        "notes": [],
+        "fingerprint": "0123456789abcdef",
+    }
+    asset.update(extra)
+    return asset
+
+
+def ai_summary():
+    return {
+        "review_status": "UNREVIEWED",
+        "total": 1,
+        "suppressed": 0,
+        "by_kind": {"ai-sdk": 1},
+        "by_provider": {"openai": 1},
+        "by_confidence": {"high": 1},
+    }
+
+
 def no_network(*_args, **_kwargs):
     raise AssertionError("validate_report.py attempted network access")
 
@@ -214,9 +244,9 @@ class ValidateReportTest(unittest.TestCase):
 
     def copy_schemas(self):
         target = os.path.join(self.tmp, "schemas")
-        os.mkdir(target)
-        for name in validate_report.KINDS.values():
-            shutil.copy(os.path.join(SCHEMAS, name), target)
+        os.makedirs(os.path.join(target, os.path.dirname(validate_report.AI_SCHEMA)))
+        for name in list(validate_report.KINDS.values()) + [validate_report.AI_SCHEMA]:
+            shutil.copy(os.path.join(SCHEMAS, name), os.path.join(target, name))
         return target
 
     def test_default_schema_dir_is_the_repository_copy(self):
@@ -229,6 +259,46 @@ class ValidateReportTest(unittest.TestCase):
             with network_disabled():
                 schema = validate_report.load_schema(SCHEMAS, kind, jsonschema)
             self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+
+    def test_published_ai_schema_is_valid_and_self_contained(self):
+        import jsonschema
+
+        with network_disabled():
+            schema = validate_report.load_schema_file(SCHEMAS, validate_report.AI_SCHEMA, jsonschema)
+        self.assertEqual(schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+        self.assertIn("UNREVIEWED", schema["title"])
+
+    def test_ai_fields_are_validated_against_the_ai_schema(self):
+        doc = compat_report()
+        doc["ai_assets"] = [ai_asset()]
+        doc["ai_summary"] = ai_summary()
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 0, output)
+        self.assertIn(validate_report.AI_SCHEMA, output)
+        self.assertIn("1 AI assets", output)
+        # A malformed asset fails against the AI schema, though the report
+        # schema alone would accept it as an unknown field.
+        doc["ai_assets"][0]["kind"] = "crystal-ball"
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 1, output)
+        self.assertIn("ai_assets/0/kind", output)
+        # The two fields come together.
+        del doc["ai_summary"]
+        doc["ai_assets"][0]["kind"] = "ai-sdk"
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 1, output)
+        self.assertIn("ai_summary", output)
+
+    def test_report_without_ai_fields_does_not_need_the_ai_schema(self):
+        schemas = self.copy_schemas()
+        os.remove(os.path.join(schemas, validate_report.AI_SCHEMA))
+        code, output = self.run_main(COMPAT_REPORT, "--schema-dir", schemas)
+        self.assertEqual(code, 0, output)
+        doc = compat_report()
+        doc["ai_assets"] = []
+        doc["ai_summary"] = ai_summary()
+        code, output = self.run_main(self.write(doc), "--schema-dir", schemas)
+        self.assertEqual(code, 2, output)
 
     def test_v040_compat_report_validates_offline(self):
         code, output = self.run_main(COMPAT_REPORT)

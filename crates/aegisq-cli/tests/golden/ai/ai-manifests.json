@@ -1,0 +1,571 @@
+{
+  "tool": "aegisq",
+  "schema_version": "1",
+  "version": "<AEGISQ_VERSION>",
+  "generated": "2026-01-01T00:00:00Z",
+  "subject": "ai-manifests",
+  "policy_source": null,
+  "assumptions": {
+    "data_lifetime_years": 10.0,
+    "migration_years": 5.0,
+    "signature_validity_years": 0.0,
+    "crqc_cdf": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        5.0,
+        0.05
+      ],
+      [
+        10.0,
+        0.2
+      ],
+      [
+        15.0,
+        0.45
+      ],
+      [
+        20.0,
+        0.65
+      ],
+      [
+        25.0,
+        0.8
+      ],
+      [
+        30.0,
+        0.9
+      ],
+      [
+        40.0,
+        0.97
+      ]
+    ],
+    "crqc_cdf_is_illustrative_default": true,
+    "thresholds": {
+      "high": 0.3,
+      "medium": 0.1
+    },
+    "scopes": []
+  },
+  "summary": {
+    "total": 5,
+    "by_priority": {
+      "critical": 0,
+      "high": 0,
+      "info": 4,
+      "low": 1,
+      "medium": 0
+    },
+    "by_status": {
+      "hybrid-pq": 1,
+      "quantum-vulnerable": 1,
+      "unknown": 3
+    },
+    "by_asset": {
+      "library": 5
+    },
+    "action_required": 1,
+    "pq_safe": 1,
+    "suppressed": 0
+  },
+  "findings": [
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "cargo",
+        "name": "rsa",
+        "version": "0.9",
+        "purl": "pkg:cargo/rsa@0.9",
+        "description": "RSA (RustCrypto)",
+        "experimental": false
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust-svc/Cargo.toml",
+        "line": 9
+      },
+      "evidence": "rsa 0.9",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 9,
+        "status": "quantum-vulnerable",
+        "exposure": null,
+        "scope": null,
+        "rationale": "library implements RSA (RustCrypto) (quantum-vulnerable)",
+        "recommendation": "Track the call sites that use this library; see algorithm findings for the migration target"
+      },
+      "fingerprint": "8584dba2e32b63ba"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "go",
+        "name": "github.com/cloudflare/circl",
+        "version": "v1.5.0",
+        "purl": "pkg:golang/github.com/cloudflare/circl@1.5.0",
+        "description": "Cloudflare CIRCL (includes ML-KEM, ML-DSA, hybrids)",
+        "experimental": false
+      },
+      "algorithm": {
+        "name": "X25519MLKEM768",
+        "family": "hybrid-kem",
+        "primitive": "kem",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 3,
+        "status": "hybrid",
+        "oid": null
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "go-svc/go.mod",
+        "line": 8
+      },
+      "evidence": "github.com/cloudflare/circl v1.5.0",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "hybrid",
+        "exposure": null,
+        "scope": null,
+        "rationale": "library implements Cloudflare CIRCL (includes ML-KEM, ML-DSA, hybrids) (hybrid-pq)",
+        "recommendation": "No action; confirm the version is maintained"
+      },
+      "fingerprint": "94305ee2b902516b"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "maven",
+        "name": "org.bouncycastle:bcprov-jdk18on",
+        "version": "1.78.1",
+        "purl": "pkg:maven/org.bouncycastle/bcprov-jdk18on@1.78.1",
+        "description": "Bouncy Castle (includes PQC algorithms)",
+        "experimental": false
+      },
+      "algorithm": null,
+      "usage": "unknown",
+      "location": {
+        "path": "jvm/pom.xml",
+        "line": 10
+      },
+      "evidence": "org.bouncycastle:bcprov-jdk18on 1.78.1",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "unknown",
+        "exposure": null,
+        "scope": null,
+        "rationale": "general-purpose cryptographic library; see usage findings for what it is used for",
+        "recommendation": "Track the call sites that use this library; see algorithm findings for the migration target"
+      },
+      "fingerprint": "e8fa9e37ba18d088"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "pypi",
+        "name": "cryptography",
+        "version": "43.0.1",
+        "purl": "pkg:pypi/cryptography@43.0.1",
+        "description": "general-purpose (pyca)",
+        "experimental": false
+      },
+      "algorithm": null,
+      "usage": "unknown",
+      "location": {
+        "path": "python/requirements.txt",
+        "line": 8
+      },
+      "evidence": "cryptography 43.0.1",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "unknown",
+        "exposure": null,
+        "scope": null,
+        "rationale": "general-purpose cryptographic library; see usage findings for what it is used for",
+        "recommendation": "Track the call sites that use this library; see algorithm findings for the migration target"
+      },
+      "fingerprint": "2247fe9f9249c675"
+    },
+    {
+      "asset": {
+        "type": "library",
+        "ecosystem": "npm",
+        "name": "jose",
+        "version": "5.9.0",
+        "purl": "pkg:npm/jose@5.9.0",
+        "description": "JOSE / JWT",
+        "experimental": false
+      },
+      "algorithm": null,
+      "usage": "unknown",
+      "location": {
+        "path": "web/package.json",
+        "line": 8
+      },
+      "evidence": "jose 5.9.0",
+      "detector": "manifest.dependency",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "unknown",
+        "exposure": null,
+        "scope": null,
+        "rationale": "general-purpose cryptographic library; see usage findings for what it is used for",
+        "recommendation": "Track the call sites that use this library; see algorithm findings for the migration target"
+      },
+      "fingerprint": "8cc40b5281de4aa7"
+    }
+  ],
+  "stats": {
+    "by_kind": {
+      "jvm": 1,
+      "manifest": 7
+    },
+    "files_scanned": 7,
+    "files_seen": 8,
+    "skipped_binary": 0,
+    "skipped_excluded": 0,
+    "skipped_too_large": 0,
+    "suppressed": 0,
+    "syntax_analysed": 0,
+    "syntax_fallbacks": 0
+  },
+  "warnings": [],
+  "ai_assets": [
+    {
+      "kind": "ai-sdk",
+      "provider": "openai",
+      "name": "github.com/openai/openai-go",
+      "ecosystem": "go",
+      "version": "v0.1.0-alpha.20",
+      "purl": "pkg:golang/github.com/openai/openai-go@0.1.0-alpha.20",
+      "location": {
+        "path": "go-svc/go.mod",
+        "line": 6
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "d111754b0174ad20"
+    },
+    {
+      "kind": "vector-db",
+      "provider": "weaviate",
+      "name": "github.com/weaviate/weaviate-go-client",
+      "ecosystem": "go",
+      "version": "v4.15.1",
+      "purl": "pkg:golang/github.com/weaviate/weaviate-go-client@4.15.1",
+      "location": {
+        "path": "go-svc/go.mod",
+        "line": 7
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "Vector database client package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "073db1b10b70a913"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "aws",
+      "name": "software.amazon.awssdk:bedrockruntime",
+      "ecosystem": "maven",
+      "version": "2.28.0",
+      "purl": "pkg:maven/software.amazon.awssdk/bedrockruntime@2.28.0",
+      "location": {
+        "path": "gradle-app/build.gradle.kts",
+        "line": 2
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [
+        "cloud model SDK: can call a hosted model with the workload's cloud identity and no API key, so it does not pass a gateway unless egress is controlled"
+      ],
+      "fingerprint": "cf09115ea3df8e79"
+    },
+    {
+      "kind": "agent-framework",
+      "name": "dev.langchain4j:langchain4j-open-ai",
+      "ecosystem": "maven",
+      "version": "0.35.0",
+      "purl": "pkg:maven/dev.langchain4j/langchain4j-open-ai@0.35.0",
+      "location": {
+        "path": "jvm/pom.xml",
+        "line": 5
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "Agent framework package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "ce4cb84b9a0e1c74"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "google",
+      "name": "google-genai",
+      "ecosystem": "pypi",
+      "version": "0.3",
+      "purl": "pkg:pypi/google-genai@0.3",
+      "location": {
+        "path": "python/pyproject.toml",
+        "line": 3
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "ce59abb75ced07b1"
+    },
+    {
+      "kind": "vector-db",
+      "provider": "chroma",
+      "name": "chromadb",
+      "ecosystem": "pypi",
+      "version": "0.5.5",
+      "purl": "pkg:pypi/chromadb@0.5.5",
+      "location": {
+        "path": "python/pyproject.toml",
+        "line": 3
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "Vector database client package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "005766c8db19e1d7"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "openai",
+      "name": "openai",
+      "ecosystem": "pypi",
+      "version": "1.40.0",
+      "purl": "pkg:pypi/openai@1.40.0",
+      "location": {
+        "path": "python/requirements.txt",
+        "line": 2
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "70be43d7667b60e6"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "anthropic",
+      "name": "anthropic",
+      "ecosystem": "pypi",
+      "version": "0.34",
+      "purl": "pkg:pypi/anthropic@0.34",
+      "location": {
+        "path": "python/requirements.txt",
+        "line": 3
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "c950d810cea65216"
+    },
+    {
+      "kind": "agent-framework",
+      "name": "langchain-openai",
+      "ecosystem": "pypi",
+      "version": "0.1.20",
+      "purl": "pkg:pypi/langchain-openai@0.1.20",
+      "location": {
+        "path": "python/requirements.txt",
+        "line": 4
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "Agent framework package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "b760834682aee44f"
+    },
+    {
+      "kind": "vector-db",
+      "provider": "qdrant",
+      "name": "qdrant-client",
+      "ecosystem": "pypi",
+      "version": "1.11.0",
+      "purl": "pkg:pypi/qdrant-client@1.11.0",
+      "location": {
+        "path": "python/requirements.txt",
+        "line": 6
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "Vector database client package declared in a dependency manifest",
+      "notes": [],
+      "suppressed": "approved for the batch-summary job, RISK-311",
+      "fingerprint": "71a2cb1c02a54efd"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "openai",
+      "name": "async-openai",
+      "ecosystem": "cargo",
+      "version": "0.24",
+      "purl": "pkg:cargo/async-openai@0.24",
+      "location": {
+        "path": "rust-svc/Cargo.toml",
+        "line": 7
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "e37bfec729d77290"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "anthropic",
+      "name": "@anthropic-ai/sdk",
+      "ecosystem": "npm",
+      "version": "^0.27.0",
+      "purl": "pkg:npm/%40anthropic-ai/sdk@0.27.0",
+      "location": {
+        "path": "web/package.json",
+        "line": 4
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "2932334c6b116efc"
+    },
+    {
+      "kind": "agent-framework",
+      "name": "@langchain/openai",
+      "ecosystem": "npm",
+      "version": "0.3.0",
+      "purl": "pkg:npm/%40langchain/openai@0.3.0",
+      "location": {
+        "path": "web/package.json",
+        "line": 5
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "Agent framework package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "a0795652760e3d79"
+    },
+    {
+      "kind": "agent-framework",
+      "name": "ai",
+      "ecosystem": "npm",
+      "version": "4.0.0",
+      "purl": "pkg:npm/ai@4.0.0",
+      "location": {
+        "path": "web/package.json",
+        "line": 6
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "medium",
+      "evidence": "Agent framework package declared in a dependency manifest",
+      "notes": [
+        "the npm package `ai` is the Vercel AI SDK; the bare name is ambiguous, so confidence is medium"
+      ],
+      "fingerprint": "e29d360b3dbd4037"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "openai",
+      "name": "openai",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/openai",
+      "location": {
+        "path": "web/package.json",
+        "line": 9
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [],
+      "fingerprint": "31ed6024872ecd86"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "aws",
+      "name": "@aws-sdk/client-bedrock-runtime",
+      "ecosystem": "npm",
+      "version": "3.650.0",
+      "purl": "pkg:npm/%40aws-sdk/client-bedrock-runtime@3.650.0",
+      "location": {
+        "path": "web/package.json",
+        "line": 12
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "AI SDK package declared in a dependency manifest",
+      "notes": [
+        "cloud model SDK: can call a hosted model with the workload's cloud identity and no API key, so it does not pass a gateway unless egress is controlled"
+      ],
+      "fingerprint": "acd3033000fec993"
+    }
+  ],
+  "ai_summary": {
+    "review_status": "UNREVIEWED",
+    "total": 15,
+    "suppressed": 1,
+    "by_kind": {
+      "agent-framework": 4,
+      "ai-sdk": 9,
+      "vector-db": 2
+    },
+    "by_provider": {
+      "anthropic": 2,
+      "aws": 2,
+      "chroma": 1,
+      "google": 1,
+      "openai": 4,
+      "weaviate": 1
+    },
+    "by_confidence": {
+      "high": 14,
+      "medium": 1
+    }
+  }
+}

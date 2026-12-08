@@ -15,7 +15,7 @@
 //! marked as suppressed in SARIF, so a reviewer can see exactly what was
 //! silenced and why. Private-key findings can never be suppressed.
 
-use aegisq_core::{AssetKind, Finding, KeyMaterialKind};
+use aegisq_core::{AiAsset, AssetKind, Finding, KeyMaterialKind};
 
 pub const TOKEN: &str = "aegisq:ignore";
 
@@ -46,6 +46,20 @@ fn suppressible(f: &Finding) -> bool {
     !matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. })
 }
 
+/// The suppression covering 1-based `line`: on the line itself, or on a
+/// comment-only line directly above it.
+fn reason_for(lines: &[&str], line: Option<usize>) -> Option<String> {
+    let line = line.filter(|l| (1..=lines.len()).contains(l))?;
+    reason_on(lines[line - 1]).or_else(|| {
+        let prev = lines.get(line.wrapping_sub(2)).filter(|_| line >= 2)?;
+        if is_comment_only(prev) {
+            reason_on(prev)
+        } else {
+            None
+        }
+    })
+}
+
 /// Mark the findings of one file that are covered by an `aegisq:ignore`.
 /// Returns the number of findings suppressed.
 pub fn apply(text: &str, findings: &mut [Finding]) -> usize {
@@ -55,24 +69,35 @@ pub fn apply(text: &str, findings: &mut [Finding]) -> usize {
     let lines: Vec<&str> = text.lines().collect();
     let mut n = 0;
     for f in findings.iter_mut() {
-        let Some(line) = f.location.line else { continue };
-        if line == 0 || line > lines.len() {
-            continue;
-        }
-        let reason = reason_on(lines[line - 1]).or_else(|| {
-            let prev = lines.get(line.wrapping_sub(2)).filter(|_| line >= 2)?;
-            if is_comment_only(prev) {
-                reason_on(prev)
-            } else {
-                None
-            }
-        });
-        if let Some(r) = reason {
+        if let Some(r) = reason_for(&lines, f.location.line) {
             if suppressible(f) {
                 f.suppressed = Some(r);
                 n += 1;
             } else {
                 f.notes.push("aegisq:ignore does not apply to private keys".into());
+            }
+        }
+    }
+    n
+}
+
+/// Mark the AI assets of one file that are covered by an `aegisq:ignore`,
+/// as [`apply`] does for findings. AI credential assets are never
+/// suppressed inline (docs/design/aibom.md 3.4): a pull request must not be
+/// able to hide its own key. Returns the number suppressed.
+pub fn apply_ai(text: &str, assets: &mut [AiAsset]) -> usize {
+    if !text.contains(TOKEN) {
+        return 0;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut n = 0;
+    for a in assets.iter_mut() {
+        if let Some(r) = reason_for(&lines, a.location.line) {
+            if a.is_suppressible() {
+                a.suppressed = Some(r);
+                n += 1;
+            } else {
+                a.notes.push("aegisq:ignore does not apply to AI credentials".into());
             }
         }
     }
@@ -116,6 +141,21 @@ mod tests {
         assert_eq!(reason_on("x # aegisq:ignored"), None);
         assert_eq!(reason_on("/* aegisq:ignore test vector */").as_deref(), Some("test vector"));
         assert_eq!(reason_on("<!-- aegisq:ignore -->").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn ai_assets_are_suppressed_except_credentials() {
+        use aegisq_core::{AiKind, Confidence};
+        let asset = |kind, line| {
+            AiAsset::new(kind, "openai", Location { path: "requirements.txt".into(), line: Some(line) }, "t", Confidence::High)
+        };
+        let text = "# aegisq:ignore approved for the batch job\nopenai==1\nx  # aegisq:ignore\ny\n";
+        let mut a = vec![asset(AiKind::AiSdk, 2), asset(AiKind::AiCredential, 3), asset(AiKind::AiSdk, 4)];
+        assert_eq!(apply_ai(text, &mut a), 1);
+        assert_eq!(a[0].suppressed.as_deref(), Some("approved for the batch job"));
+        assert!(a[1].suppressed.is_none());
+        assert_eq!(a[1].notes, ["aegisq:ignore does not apply to AI credentials"]);
+        assert!(a[2].suppressed.is_none());
     }
 
     #[test]

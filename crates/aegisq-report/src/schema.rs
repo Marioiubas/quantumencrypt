@@ -12,7 +12,7 @@
 //! older 1.x schema keeps working.
 
 use crate::diff::Diff;
-use crate::Report;
+use crate::{AiFields, Report};
 use schemars::generate::SchemaSettings;
 use schemars::JsonSchema;
 
@@ -33,6 +33,21 @@ pub fn report() -> String {
         "AegisQ scan report, schema_version 1",
         "The native JSON report written by `aegisq scan --format json` and `aegisq probe --format json`. Generated from the \
          Rust types; adding a field keeps schema_version 1, renaming or removing one raises it.",
+    )
+}
+
+/// The schema of the AI fields a native report carries with
+/// `aegisq scan --ai` (`ai_assets`, `ai_summary`). Experimental and
+/// UNREVIEWED: it is published apart from the report schema, which keeps
+/// describing every 1.x report; a report with AI fields is valid against
+/// both.
+pub fn report_ai() -> String {
+    render::<AiFields>(
+        "AegisQ scan report AI fields, schema_version 1 (experimental, UNREVIEWED)",
+        "The `ai_assets` and `ai_summary` fields that `aegisq scan --ai --format json` adds to the native report. \
+         Experimental and outside the stability contract until reviewed. Generated from the Rust types; a report with \
+         these fields is also valid against aegisq-report.v1.schema.json, which does not forbid unknown properties. \
+         New asset kinds may be added; a consumer must treat an unknown kind as opaque.",
     )
 }
 

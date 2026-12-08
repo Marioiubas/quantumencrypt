@@ -160,6 +160,70 @@ class ValidateCbomTest(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("duplicate bom-ref: app#1.0", output)
 
+    def test_dependency_on_a_service_is_not_dangling(self):
+        bom = minimal_bom(services=[{"bom-ref": "ai/ai-endpoint/-/api.openai.com", "name": "api.openai.com"}])
+        bom["dependencies"].append({"ref": "crypto/algorithm/rsa-2048", "dependsOn": ["ai/ai-endpoint/-/api.openai.com"]})
+        code, output = self.run_main(self.write_bom(bom))
+        self.assertEqual(code, 0, output)
+        self.assertIn("1 services", output)
+
+    def aibom(self):
+        return {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.6",
+            "version": 1,
+            "metadata": {
+                "component": {
+                    "type": "application",
+                    "bom-ref": "subject",
+                    "name": "app",
+                    "properties": [{"name": "aegisq:ai.credential", "value": "openai:ai.cred.openai@.env:3"}],
+                }
+            },
+            "components": [
+                {"type": "library", "bom-ref": "ai/ai-sdk/pypi/openai", "name": "openai"},
+                {"type": "machine-learning-model", "bom-ref": "ai/ai-model/-/gpt-4o", "name": "gpt-4o"},
+            ],
+            "services": [
+                {
+                    "bom-ref": "ai/ai-endpoint/-/api.openai.com",
+                    "name": "api.openai.com",
+                    "endpoints": ["https://api.openai.com"],
+                    "x-trust-boundary": True,
+                }
+            ],
+            "dependencies": [{"ref": "subject", "dependsOn": ["ai/ai-sdk/pypi/openai", "ai/ai-endpoint/-/api.openai.com"]}],
+        }
+
+    def test_aibom_invariants(self):
+        code, output = self.run_main("--aibom", self.write_bom(self.aibom()))
+        self.assertEqual(code, 0, output)
+        cases = [
+            (lambda b: b["components"][1].update(modelCard={"modelParameters": {}}), "modelCard present"),
+            (lambda b: b["services"][0].update(data=[{"flow": "outbound", "classification": "PII"}]), "service data"),
+            (
+                lambda b: b["components"][0].update(
+                    cryptoProperties={"assetType": "algorithm", "algorithmProperties": {"primitive": "pke"}}
+                ),
+                "cryptoProperties present",
+            ),
+            (
+                lambda b: b["metadata"]["component"]["properties"][0].update(value="sk-proj-not-a-location"),
+                "malformed aegisq:ai.credential",
+            ),
+        ]
+        for change, message in cases:
+            bom = self.aibom()
+            change(bom)
+            code, output = self.run_main("--aibom", self.write_bom(bom))
+            self.assertEqual(code, 1, output)
+            self.assertIn(message, output)
+            # Without --aibom these are not AIBOM invariants (a CBOM has
+            # cryptoProperties; other tools' BOMs may have model cards).
+            if message != "cryptoProperties present":
+                code, output = self.run_main(self.write_bom(bom))
+                self.assertNotIn(message, output)
+
     def test_tampered_schema_is_refused(self):
         schemas = self.copy_schemas()
         path = os.path.join(schemas, "spdx.schema.json")

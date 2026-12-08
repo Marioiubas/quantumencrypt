@@ -1,11 +1,68 @@
 //! Prioritised migration report in Markdown.
 
-use crate::{pct, Report};
+use crate::{pct, Report, AI_LIMITS};
 use aegisq_policy::{AssessedFinding, Priority};
 use std::fmt::Write;
 
 fn esc(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
+}
+
+/// Escaping for text that comes from scanned files into the AI section
+/// (package, server and host names): Markdown punctuation is
+/// backslash-escaped, so a name cannot open a link, an image, emphasis, code
+/// or HTML, and control characters are dropped (T3).
+fn esc_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() {
+            out.push(' ');
+            continue;
+        }
+        if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '<' | '>' | '#' | '!' | '|' | '~' | '&') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn ai_section(o: &mut String, report: &Report) {
+    let s = report.ai_summary.clone().unwrap_or_default();
+    let _ = writeln!(o, "## AI assets (experimental, UNREVIEWED)\n");
+    let _ = writeln!(o, "{} found, {} suppressed with `aegisq:ignore`.\n", s.total, s.suppressed);
+    let assets = report.ai_assets();
+    if !assets.is_empty() {
+        let _ = writeln!(o, "| Kind | Name | Provider | Location | Confidence | Suppressed |\n|---|---|---|---|---|---|");
+        for a in assets {
+            let conf = match a.confidence {
+                aegisq_core::Confidence::High => "high",
+                aegisq_core::Confidence::Medium => "medium",
+                aegisq_core::Confidence::Low => "low",
+            };
+            let suppressed = match a.suppressed.as_deref() {
+                None => "no".to_string(),
+                Some("") => "yes, *no reason given*".to_string(),
+                Some(r) => format!("yes: {}", esc_text(r)),
+            };
+            let _ = writeln!(
+                o,
+                "| {} | {} | {} | {} | {} | {} |",
+                a.kind.label(),
+                esc_text(&a.name),
+                esc_text(a.provider.as_deref().unwrap_or("—")),
+                esc_text(&a.location.to_string()),
+                conf,
+                suppressed
+            );
+        }
+        let _ = writeln!(o);
+    }
+    let _ = writeln!(o, "### Limits of AI discovery\n");
+    for l in AI_LIMITS {
+        let _ = writeln!(o, "- {l}");
+    }
+    let _ = writeln!(o);
 }
 
 fn row(o: &mut String, f: &AssessedFinding) {
@@ -141,6 +198,10 @@ pub fn to_markdown(report: &Report) -> String {
         let _ = writeln!(o);
     }
 
+    if report.has_ai() {
+        ai_section(&mut o, report);
+    }
+
     let _ = writeln!(o, "## Method and limitations\n");
     let recommendations = "- Recommendations name standardised algorithms (FIPS 203/204/205) and hybrid constructions. They are not a substitute for review by a cryptographer, or for FIPS 140-3 validated implementations where required.";
     if report.live_probe {
@@ -161,4 +222,33 @@ pub fn to_markdown(report: &Report) -> String {
         );
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aegisq_core::{AiAsset, AiKind, Confidence, Location};
+    use aegisq_policy::Policy;
+
+    #[test]
+    fn names_from_scanned_files_cannot_inject_markdown() {
+        assert_eq!(esc_text("[x](https://evil.example)"), "\\[x\\]\\(https://evil.example\\)");
+        assert_eq!(esc_text("<img src=x>|`a`*b*_c_"), "\\<img src=x\\>\\|\\`a\\`\\*b\\*\\_c\\_");
+        assert_eq!(esc_text("a\nb\u{1b}"), "a b ");
+    }
+
+    #[test]
+    fn the_ai_section_appears_only_with_ai_and_always_with_the_limits() {
+        let base = || Report::new("s".into(), "t".into(), &Policy::default(), None, vec![], serde_json::json!({}), vec![]);
+        assert!(!to_markdown(&base()).contains("AI assets"));
+        let empty = to_markdown(&base().with_ai_assets(vec![]));
+        assert!(empty.contains("## AI assets (experimental, UNREVIEWED)"));
+        assert!(empty.contains("0 found"));
+        for l in AI_LIMITS {
+            assert!(empty.contains(l));
+        }
+        let a = AiAsset::new(AiKind::AiSdk, "x](y)", Location { path: "p|q".into(), line: Some(1) }, "t", Confidence::High);
+        let md = to_markdown(&base().with_ai_assets(vec![a]));
+        assert!(md.contains("| ai-sdk | x\\]\\(y\\) | — | p\\|q:1 | high | no |"), "{md}");
+    }
 }

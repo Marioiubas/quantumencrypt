@@ -1,0 +1,748 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "ai/agent-framework/maven/dev.langchain4j:langchain4j-open-ai@0.35.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 5,
+            "location": "jvm/pom.xml"
+          }
+        ]
+      },
+      "name": "dev.langchain4j:langchain4j-open-ai",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "agent-framework"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "maven"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "ce4cb84b9a0e1c74"
+        }
+      ],
+      "purl": "pkg:maven/dev.langchain4j/langchain4j-open-ai@0.35.0",
+      "type": "library",
+      "version": "0.35.0"
+    },
+    {
+      "bom-ref": "ai/agent-framework/npm/@langchain/openai@0.3.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 5,
+            "location": "web/package.json"
+          }
+        ]
+      },
+      "name": "@langchain/openai",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "agent-framework"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "a0795652760e3d79"
+        }
+      ],
+      "purl": "pkg:npm/%40langchain/openai@0.3.0",
+      "type": "library",
+      "version": "0.3.0"
+    },
+    {
+      "bom-ref": "ai/agent-framework/npm/ai@4.0.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 6,
+            "location": "web/package.json"
+          }
+        ]
+      },
+      "name": "ai",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "agent-framework"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "medium"
+        },
+        {
+          "name": "aegisq:note",
+          "value": "the npm package `ai` is the Vercel AI SDK; the bare name is ambiguous, so confidence is medium"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "e29d360b3dbd4037"
+        }
+      ],
+      "purl": "pkg:npm/ai@4.0.0",
+      "type": "library",
+      "version": "4.0.0"
+    },
+    {
+      "bom-ref": "ai/agent-framework/pypi/langchain-openai@0.1.20",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 4,
+            "location": "python/requirements.txt"
+          }
+        ]
+      },
+      "name": "langchain-openai",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "agent-framework"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "pypi"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "b760834682aee44f"
+        }
+      ],
+      "purl": "pkg:pypi/langchain-openai@0.1.20",
+      "type": "library",
+      "version": "0.1.20"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/cargo/async-openai@0.24",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 7,
+            "location": "rust-svc/Cargo.toml"
+          }
+        ]
+      },
+      "name": "async-openai",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "openai"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "cargo"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "e37bfec729d77290"
+        }
+      ],
+      "purl": "pkg:cargo/async-openai@0.24",
+      "type": "library",
+      "version": "0.24"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/go/github.com/openai/openai-go@v0.1.0-alpha.20",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 6,
+            "location": "go-svc/go.mod"
+          }
+        ]
+      },
+      "name": "github.com/openai/openai-go",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "openai"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "go"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "d111754b0174ad20"
+        }
+      ],
+      "purl": "pkg:golang/github.com/openai/openai-go@0.1.0-alpha.20",
+      "type": "library",
+      "version": "v0.1.0-alpha.20"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/maven/software.amazon.awssdk:bedrockruntime@2.28.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 2,
+            "location": "gradle-app/build.gradle.kts"
+          }
+        ]
+      },
+      "name": "software.amazon.awssdk:bedrockruntime",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "aws"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "maven"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:note",
+          "value": "cloud model SDK: can call a hosted model with the workload's cloud identity and no API key, so it does not pass a gateway unless egress is controlled"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "cf09115ea3df8e79"
+        }
+      ],
+      "purl": "pkg:maven/software.amazon.awssdk/bedrockruntime@2.28.0",
+      "type": "library",
+      "version": "2.28.0"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/npm/@anthropic-ai/sdk@_0.27.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 4,
+            "location": "web/package.json"
+          }
+        ]
+      },
+      "name": "@anthropic-ai/sdk",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "anthropic"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "2932334c6b116efc"
+        }
+      ],
+      "purl": "pkg:npm/%40anthropic-ai/sdk@0.27.0",
+      "type": "library",
+      "version": "^0.27.0"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/npm/@aws-sdk/client-bedrock-runtime@3.650.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 12,
+            "location": "web/package.json"
+          }
+        ]
+      },
+      "name": "@aws-sdk/client-bedrock-runtime",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "aws"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:note",
+          "value": "cloud model SDK: can call a hosted model with the workload's cloud identity and no API key, so it does not pass a gateway unless egress is controlled"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "acd3033000fec993"
+        }
+      ],
+      "purl": "pkg:npm/%40aws-sdk/client-bedrock-runtime@3.650.0",
+      "type": "library",
+      "version": "3.650.0"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/npm/openai",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 9,
+            "location": "web/package.json"
+          }
+        ]
+      },
+      "name": "openai",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "openai"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "npm"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "31ed6024872ecd86"
+        }
+      ],
+      "purl": "pkg:npm/openai",
+      "type": "library"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/pypi/anthropic@0.34",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 3,
+            "location": "python/requirements.txt"
+          }
+        ]
+      },
+      "name": "anthropic",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "anthropic"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "pypi"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "c950d810cea65216"
+        }
+      ],
+      "purl": "pkg:pypi/anthropic@0.34",
+      "type": "library",
+      "version": "0.34"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/pypi/google-genai@0.3",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 3,
+            "location": "python/pyproject.toml"
+          }
+        ]
+      },
+      "name": "google-genai",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "google"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "pypi"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "ce59abb75ced07b1"
+        }
+      ],
+      "purl": "pkg:pypi/google-genai@0.3",
+      "type": "library",
+      "version": "0.3"
+    },
+    {
+      "bom-ref": "ai/ai-sdk/pypi/openai@1.40.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 2,
+            "location": "python/requirements.txt"
+          }
+        ]
+      },
+      "name": "openai",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "ai-sdk"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "openai"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "pypi"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "70be43d7667b60e6"
+        }
+      ],
+      "purl": "pkg:pypi/openai@1.40.0",
+      "type": "library",
+      "version": "1.40.0"
+    },
+    {
+      "bom-ref": "ai/vector-db/go/github.com/weaviate/weaviate-go-client@v4.15.1",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 7,
+            "location": "go-svc/go.mod"
+          }
+        ]
+      },
+      "name": "github.com/weaviate/weaviate-go-client",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "vector-db"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "weaviate"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "go"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "073db1b10b70a913"
+        }
+      ],
+      "purl": "pkg:golang/github.com/weaviate/weaviate-go-client@4.15.1",
+      "type": "library",
+      "version": "v4.15.1"
+    },
+    {
+      "bom-ref": "ai/vector-db/pypi/chromadb@0.5.5",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 3,
+            "location": "python/pyproject.toml"
+          }
+        ]
+      },
+      "name": "chromadb",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "vector-db"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "chroma"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "pypi"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "005766c8db19e1d7"
+        }
+      ],
+      "purl": "pkg:pypi/chromadb@0.5.5",
+      "type": "library",
+      "version": "0.5.5"
+    },
+    {
+      "bom-ref": "ai/vector-db/pypi/qdrant-client@1.11.0",
+      "evidence": {
+        "occurrences": [
+          {
+            "line": 6,
+            "location": "python/requirements.txt"
+          }
+        ]
+      },
+      "name": "qdrant-client",
+      "properties": [
+        {
+          "name": "aegisq:ai.kind",
+          "value": "vector-db"
+        },
+        {
+          "name": "aegisq:ai.provider",
+          "value": "qdrant"
+        },
+        {
+          "name": "aegisq:ai.ecosystem",
+          "value": "pypi"
+        },
+        {
+          "name": "aegisq:detector",
+          "value": "ai.manifest.dependency"
+        },
+        {
+          "name": "aegisq:confidence",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "71a2cb1c02a54efd"
+        },
+        {
+          "name": "aegisq:suppressed",
+          "value": "71a2cb1c02a54efd"
+        }
+      ],
+      "purl": "pkg:pypi/qdrant-client@1.11.0",
+      "type": "library",
+      "version": "1.11.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "ai/agent-framework/maven/dev.langchain4j:langchain4j-open-ai@0.35.0",
+        "ai/agent-framework/npm/@langchain/openai@0.3.0",
+        "ai/agent-framework/npm/ai@4.0.0",
+        "ai/agent-framework/pypi/langchain-openai@0.1.20",
+        "ai/ai-sdk/cargo/async-openai@0.24",
+        "ai/ai-sdk/go/github.com/openai/openai-go@v0.1.0-alpha.20",
+        "ai/ai-sdk/maven/software.amazon.awssdk:bedrockruntime@2.28.0",
+        "ai/ai-sdk/npm/@anthropic-ai/sdk@_0.27.0",
+        "ai/ai-sdk/npm/@aws-sdk/client-bedrock-runtime@3.650.0",
+        "ai/ai-sdk/npm/openai",
+        "ai/ai-sdk/pypi/anthropic@0.34",
+        "ai/ai-sdk/pypi/google-genai@0.3",
+        "ai/ai-sdk/pypi/openai@1.40.0",
+        "ai/vector-db/go/github.com/weaviate/weaviate-go-client@v4.15.1",
+        "ai/vector-db/pypi/chromadb@0.5.5",
+        "ai/vector-db/pypi/qdrant-client@1.11.0"
+      ],
+      "ref": "subject"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "subject",
+      "name": "ai-manifests",
+      "type": "application"
+    },
+    "properties": [
+      {
+        "name": "aegisq:review.status",
+        "value": "UNREVIEWED"
+      },
+      {
+        "name": "aegisq:summary.aiAssets",
+        "value": "15"
+      },
+      {
+        "name": "aegisq:summary.aiSuppressed",
+        "value": "1"
+      },
+      {
+        "name": "aegisq:summary.ai.agent-framework",
+        "value": "4"
+      },
+      {
+        "name": "aegisq:summary.ai.ai-sdk",
+        "value": "9"
+      },
+      {
+        "name": "aegisq:summary.ai.vector-db",
+        "value": "2"
+      },
+      {
+        "name": "aegisq:ai.limit",
+        "value": "AI discovery is experimental and UNREVIEWED. It cannot show the absence of AI use: an empty list means only that none of these rules matched these files. URLs built at run time, keys held in a secret store, binaries without source, browser use of AI products and AI features inside SaaS tools are invisible to it."
+      },
+      {
+        "name": "aegisq:ai.limit",
+        "value": "It cannot prevent bypass. It is static detection; preventing direct calls to AI providers needs network controls outside AegisQ (egress policy, an egress gateway, DNS policy) and no provider credentials on workloads."
+      },
+      {
+        "name": "aegisq:ai.limit",
+        "value": "It cannot verify anything about a provider. A provider is attributed by package or host name only; nothing is recorded or implied about data retention, region or training terms."
+      },
+      {
+        "name": "aegisq:ai.limit",
+        "value": "Findings are heuristic. A gate on AI assets is a CI hygiene control, never the only bypass control."
+      }
+    ],
+    "timestamp": "2026-01-01T00:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "description": "AegisQ Discovery: AI asset inventory (experimental, UNREVIEWED)",
+          "name": "aegisq",
+          "type": "application",
+          "version": "<AEGISQ_VERSION>"
+        }
+      ]
+    }
+  },
+  "serialNumber": "urn:uuid:<CONTENT_DERIVED>",
+  "services": [],
+  "specVersion": "1.6",
+  "version": 1
+}

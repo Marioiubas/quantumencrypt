@@ -301,6 +301,10 @@ aegisq diff before.json after.json --require-signed --allowed-signers allowed_si
 
 `--require-signed` refuses (exit 2) an input without a valid SSHSIG signature (Ed25519 or ECDSA P-256, namespace `aegisq-report`) at `<input>.sig` from a key in the OpenSSH allowed-signers file. `aegisq attest report.json` writes an in-toto statement naming the SHA-256 of the report's exact bytes (or an unsigned DSSE envelope, or the predicate alone for `cosign attest-blob`); sign the statement and check it with `aegisq verify report.json --statement report.statement.json --allowed-signers FILE`. Sigstore bundles are checked with `cosign verify-blob`. See [docs/design/signing.md](docs/design/signing.md).
 
+### AI assets (experimental, UNREVIEWED)
+
+Built with `--features experimental-ai` (off by default, outside the stability contract, and not yet reviewed by an independent human), `aegisq scan PATH --ai` also lists AI SDKs, agent frameworks, vector databases and cloud model SDKs declared in Cargo, npm, PyPI, Go and Maven/Gradle manifests. They go in an optional `ai_assets` array (schema in `schemas/experimental/`), SARIF rules AQ101 to AQ107, an AI section with its limits in the text and Markdown reports, and with `--aibom FILE` a separate CycloneDX 1.6 AIBOM. Every asset carries a fixed evidence string, never a line of the manifest. Without `--ai`, every output is unchanged. A declared package is not proof the code calls it, and the AI assets are not part of the cryptographic findings, the CBOM, `diff` or `policy check`. See [examples/ai-manifests/](examples/ai-manifests/).
+
 ## Policy as code
 
 `aegisq policy check` evaluates your own rules, written as data in a TOML file, against a JSON report or a CBOM (read as by `aegisq diff`):

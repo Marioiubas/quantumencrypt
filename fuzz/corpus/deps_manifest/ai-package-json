@@ -1,0 +1,1 @@
+{"dependencies":{"@langchain/core":"0.3.0","ai":"git+https://x@y/z.git"}}

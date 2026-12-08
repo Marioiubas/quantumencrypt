@@ -171,6 +171,12 @@ cargo run --locked --release -q -p aegisq-cli -- policy check --policy crates/ae
     "$out/bank.json" --as-of 2027-07-01 --format json --output "$out/bank.policy.json" || [ $? -eq 1 ]
 "$py" scripts/validate_report.py "$out/bank.json" "$out/bank.diff.json" "$out/bench-kat.json" "$out/bench-sizes.json" \
     "$out/bank.policy.json" tests/compat/v0.4.0/simulated-bank.json tests/compat/v0.8.0/simulated-bank.json
+# experimental-ai (W1-01): the AIBOM against CycloneDX 1.6 and its own
+# invariants, and a report with AI fields against both report schemas.
+cargo run --locked --release -q -p aegisq-cli --features experimental-ai -- scan examples/ai-manifests --ai --reproducible \
+    --json "$out/ai.json" --aibom "$out/ai.aibom.json" >/dev/null
+"$py" scripts/validate_cbom.py --aibom "$out/ai.aibom.json"
+"$py" scripts/validate_report.py "$out/ai.json"
 
 step "policy packs: the example timeline packs against the rule schema, with a source on every entry"
 "$py" scripts/tests/test_check_policy_packs.py

@@ -135,6 +135,11 @@ pub struct Session {
     /// Files and members an artefact module handled (returned findings for).
     pub handled: usize,
     pub warnings: Vec<String>,
+    /// Run the AI rules ([`crate::ai`], `aegisq scan --ai`): off unless set.
+    pub ai: bool,
+    /// AI assets found so far, files and archive members alike; the caller
+    /// drains them as it drains `warnings`.
+    pub ai_assets: Vec<aegisq_core::AiAsset>,
 }
 
 impl Session {
@@ -151,6 +156,8 @@ impl Session {
             recognised: 0,
             handled: 0,
             warnings: Vec::new(),
+            ai: false,
+            ai_assets: Vec::new(),
         }
     }
 

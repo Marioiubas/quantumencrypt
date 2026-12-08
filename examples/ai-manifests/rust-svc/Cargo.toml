@@ -1,0 +1,9 @@
+[package]
+name = "rust-svc"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+async-openai = "0.24"
+serde = "1"
+rsa = "0.9"

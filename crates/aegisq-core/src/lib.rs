@@ -1,5 +1,7 @@
 //! AegisQ core: the shared vocabulary of the platform.
 //!
+//! * [`ai`] is the AI asset model of AI discovery (`aegisq scan --ai`,
+//!   experimental and UNREVIEWED).
 //! * [`algorithm`] classifies algorithm names, OIDs, cipher suites and
 //!   protocol identifiers by classical strength and quantum exposure.
 //! * [`finding`] is the discovery data model shared by scanners, the risk
@@ -13,11 +15,13 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ai;
 pub mod algorithm;
 pub mod finding;
 pub mod kms_names;
 pub mod sizes;
 
+pub use ai::{AiAsset, AiEndpoint, AiKind, AiRoute, McpTransport};
 pub use algorithm::{identify, identify_all, Algorithm, Family, Primitive, QuantumStatus};
 pub use finding::{
     fingerprint, AssetKind, CertificateInfo, Confidence, Finding, KeyMaterialKind, LibraryInfo, Location, ProtocolInfo, Usage,

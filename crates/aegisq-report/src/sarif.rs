@@ -3,9 +3,14 @@
 //! Suppressed findings are included with an `inSource` suppression, so code
 //! scanning shows them as dismissed with the reason given. Every result
 //! carries a `partialFingerprints` entry that survives line moves.
+//!
+//! With `aegisq scan --ai` (experimental, UNREVIEWED) the AI assets are
+//! results too, under the rules AQ101 to AQ107, one per AI asset kind; those
+//! rules are declared only when AI discovery ran, so the SARIF of a scan
+//! without `--ai` is unchanged.
 
 use crate::Report;
-use aegisq_core::QuantumStatus;
+use aegisq_core::{AiAsset, AiKind, QuantumStatus};
 use aegisq_policy::Priority;
 use serde_json::{json, Value};
 
@@ -37,6 +42,38 @@ fn level(p: Priority) -> &'static str {
     }
 }
 
+fn ai_rules() -> Vec<Value> {
+    let mut rules: Vec<(&str, &str, &str)> = AiKind::ALL.iter().map(|k| k.sarif_rule()).collect();
+    rules.sort();
+    rules
+        .into_iter()
+        .map(|(id, name, desc)| json!({"id": id, "name": name, "shortDescription": {"text": desc}, "helpUri": "https://github.com/marioiubas/quantumencrypt/blob/main/docs/design/aibom.md"}))
+        .collect()
+}
+
+fn ai_result(a: &AiAsset) -> Value {
+    let (id, _, _) = a.kind.sarif_rule();
+    let mut region = json!({});
+    if let Some(l) = a.location.line {
+        region = json!({"startLine": l});
+    }
+    let provider = a.provider.as_deref().map(|p| format!(" (provider attribution: {p})")).unwrap_or_default();
+    let msg = format!("{}{provider}: {}. Experimental AI discovery, UNREVIEWED.", a.display_name(), a.evidence);
+    let level = if a.kind == AiKind::AiCredential { "warning" } else { "note" };
+    let mut result = json!({
+        "ruleId": id,
+        "level": level,
+        "message": {"text": msg},
+        "locations": [{"physicalLocation": {"artifactLocation": {"uri": a.location.path}, "region": region}}],
+        "partialFingerprints": {"aegisqFindingHash/v1": a.fingerprint},
+        "properties": {"aiKind": a.kind.label(), "confidence": a.confidence, "detector": a.detector},
+    });
+    if let Some(reason) = &a.suppressed {
+        result["suppressions"] = json!([{"kind": "inSource", "justification": reason}]);
+    }
+    result
+}
+
 pub fn to_sarif(report: &Report) -> Value {
     // AQ000 is declared too: hybrid and post-quantum findings above the Info
     // priority are reported under it, and every result's ruleId must name a rule.
@@ -47,7 +84,7 @@ pub fn to_sarif(report: &Report) -> Value {
         QuantumStatus::ReducedMargin,
         QuantumStatus::Unknown,
     ];
-    let rules: Vec<Value> = statuses
+    let mut rules: Vec<Value> = statuses
         .iter()
         .map(|s| {
             let (id, name, desc) = rule(*s);
@@ -55,7 +92,7 @@ pub fn to_sarif(report: &Report) -> Value {
         })
         .collect();
 
-    let results: Vec<Value> = report
+    let mut results: Vec<Value> = report
         .findings
         .iter()
         .filter(|f| f.assessment.priority != Priority::Info)
@@ -90,6 +127,10 @@ pub fn to_sarif(report: &Report) -> Value {
             result
         })
         .collect();
+    if report.has_ai() {
+        rules.extend(ai_rules());
+        results.extend(report.ai_assets().iter().map(ai_result));
+    }
 
     json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",

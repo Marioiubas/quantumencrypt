@@ -7,7 +7,8 @@
 //! * With them, each new flag and subcommand parses but is a stub: it
 //!   refuses to run (exit 2) and writes nothing, so a build with the feature
 //!   never silently ignores a flag the user gave. The workstream that
-//!   implements a stub replaces its case here with real tests.
+//!   implements a stub replaces its case here with real tests (`--ai` and
+//!   `--aibom`: W1-01, tests/ai_manifests.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -48,13 +49,17 @@ fn ai_flags_do_not_exist_without_the_feature() {
 
 #[cfg(feature = "experimental-ai")]
 #[test]
-fn ai_flags_are_stubs_that_refuse_to_run() {
+fn inventory_feed_is_a_stub_that_refuses_to_run() {
+    // --ai and --aibom are implemented (W1-01; tests/ai_manifests.rs);
+    // --inventory-feed waits for W1-03.
     let tmp = tempfile::tempdir().unwrap();
     let aibom = tmp.path().join("bank.aibom.json");
     let feed = tmp.path().join("bank.feed.jsonl");
     let json = tmp.path().join("bank.json");
-    let cases: [Vec<&str>; 3] =
-        [vec!["--ai"], vec!["--ai", "--aibom", aibom.to_str().unwrap()], vec!["--inventory-feed", feed.to_str().unwrap()]];
+    let cases: [Vec<&str>; 2] = [
+        vec!["--inventory-feed", feed.to_str().unwrap()],
+        vec!["--ai", "--aibom", aibom.to_str().unwrap(), "--inventory-feed", feed.to_str().unwrap()],
+    ];
     for flags in cases {
         let mut args = vec!["scan", BANK, "--json", json.to_str().unwrap()];
         args.extend(flags);

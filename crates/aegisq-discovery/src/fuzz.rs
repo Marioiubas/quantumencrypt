@@ -170,6 +170,18 @@ pub fn fuzz_manifest(data: &[u8]) {
     for f in &findings {
         assert!(matches!(f.asset, AssetKind::Library(_)), "manifest finding that is not a library");
     }
+    // The AI package table reads the same manifests (scan --ai): every
+    // asset has its kind's fixed evidence, a plain name and a version that
+    // looks like one, and never shares a line and name with a crypto finding.
+    let assets = crate::ai::manifests::scan_manifest(name, name, &text).expect("a known manifest name");
+    for a in &assets {
+        assert_eq!(a.evidence, a.kind.manifest_evidence(), "AI evidence that is not the fixed string");
+        assert!(crate::ai::manifests::plausible_package_name(&a.name), "AI asset name {:?}", a.name);
+        if let Some(v) = &a.version {
+            assert!(crate::ai::manifests::plausible_version(v), "AI asset version {v:?}");
+        }
+        assert!(!a.name.chars().any(char::is_control));
+    }
 }
 
 /// File names whose detectors run before suppression, for `fuzz_suppress`.

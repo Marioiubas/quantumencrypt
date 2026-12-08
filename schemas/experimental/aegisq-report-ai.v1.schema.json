@@ -1,0 +1,334 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AegisQ scan report AI fields, schema_version 1 (experimental, UNREVIEWED)",
+  "description": "The `ai_assets` and `ai_summary` fields that `aegisq scan --ai --format json` adds to the native report. Experimental and outside the stability contract until reviewed. Generated from the Rust types; a report with these fields is also valid against aegisq-report.v1.schema.json, which does not forbid unknown properties. New asset kinds may be added; a consumer must treat an unknown kind as opaque.",
+  "type": "object",
+  "properties": {
+    "ai_assets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AiAsset"
+      }
+    },
+    "ai_summary": {
+      "$ref": "#/$defs/AiSummary"
+    }
+  },
+  "required": [
+    "ai_assets",
+    "ai_summary"
+  ],
+  "$defs": {
+    "AiAsset": {
+      "description": "One discovered AI asset occurrence.",
+      "type": "object",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/Confidence"
+        },
+        "detector": {
+          "description": "Identifier of the rule that produced the asset.",
+          "type": "string"
+        },
+        "ecosystem": {
+          "description": "Package ecosystem (`cargo`, `npm`, `pypi`, `go`, `maven`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "endpoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiEndpoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "description": "A fixed string per rule, never an excerpt of the scanned file.",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "fp1 over `path|detector|kind|provider|name` and the occurrence index\n([`assign_fingerprints`]).",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AiKind"
+        },
+        "location": {
+          "$ref": "#/$defs/Location"
+        },
+        "name": {
+          "description": "Package, server, host or model identifier.",
+          "type": "string",
+          "maxLength": 256
+        },
+        "notes": {
+          "description": "Fixed strings from the rule table, never text copied from the file.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pinned": {
+          "description": "MCP servers only: whether the package or image carries a version or\ndigest pin.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "provider": {
+          "description": "Provider attribution from the rule table (`openai`, `anthropic`...):\na name, never a verified fact about the provider.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "purl": {
+          "description": "Package URL, when derivable.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "route": {
+          "description": "SDK clients only.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiRoute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suppressed": {
+          "description": "Set when the asset was suppressed with `aegisq:ignore`: the reason\ngiven (possibly empty). Suppressed assets stay listed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transport": {
+          "description": "MCP servers only.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpTransport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "description": "Declared version or requirement, kept only when it looks like one.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "location",
+        "detector",
+        "confidence",
+        "evidence",
+        "notes",
+        "fingerprint"
+      ]
+    },
+    "AiEndpoint": {
+      "description": "A normalised endpoint: scheme, lower-cased host and explicit port only.\nUserinfo, path, query and fragment are never kept (aibom.md, section 3.3).",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "scheme": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheme",
+        "host"
+      ]
+    },
+    "AiKind": {
+      "description": "The kind of an AI asset. New kinds may be added within schema version 1;\na consumer must treat a kind it does not know as opaque.",
+      "oneOf": [
+        {
+          "description": "A client library for a hosted or local model API, including cloud\nmodel SDKs that call a model with the workload's cloud identity.",
+          "type": "string",
+          "const": "ai-sdk"
+        },
+        {
+          "description": "An agent or LLM orchestration framework.",
+          "type": "string",
+          "const": "agent-framework"
+        },
+        {
+          "description": "A vector database client or vector search library.",
+          "type": "string",
+          "const": "vector-db"
+        },
+        {
+          "description": "An MCP server listed in an MCP client configuration.",
+          "type": "string",
+          "const": "mcp-server"
+        },
+        {
+          "description": "The host of an AI provider's API.",
+          "type": "string",
+          "const": "ai-endpoint"
+        },
+        {
+          "description": "A model identifier.",
+          "type": "string",
+          "const": "ai-model"
+        },
+        {
+          "description": "An AI provider credential (provider, pattern and location only).",
+          "type": "string",
+          "const": "ai-credential"
+        }
+      ]
+    },
+    "AiRoute": {
+      "description": "Where an SDK client sends its requests, as far as the code shows.",
+      "oneOf": [
+        {
+          "description": "No base URL override: the SDK's default, a direct provider call\nunless an environment variable redirects it.",
+          "type": "string",
+          "const": "default-provider"
+        },
+        {
+          "description": "A base URL that matches a gateway host listed in policy.",
+          "type": "string",
+          "const": "gateway"
+        },
+        {
+          "description": "A base URL to another host.",
+          "type": "string",
+          "const": "other-host"
+        },
+        {
+          "description": "A base URL that could not be resolved statically. Never read as\n`gateway`.",
+          "type": "string",
+          "const": "unresolved"
+        }
+      ]
+    },
+    "AiSummary": {
+      "description": "Counts of the AI assets of a report (`aegisq scan --ai`). Present only\nwhen AI discovery ran, so an empty inventory is told apart from no AI\ndiscovery at all.",
+      "type": "object",
+      "properties": {
+        "by_confidence": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "by_kind": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "by_provider": {
+          "description": "Attributed provider (a name from the rule table, not a verified fact).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "review_status": {
+          "description": "Always `UNREVIEWED` until a human review of AI discovery is recorded:\nthe AI fields are outside the stability contract.",
+          "type": "string",
+          "const": "UNREVIEWED"
+        },
+        "suppressed": {
+          "description": "Assets suppressed with `aegisq:ignore`; not counted above.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "total": {
+          "description": "Assets not suppressed.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "review_status",
+        "total",
+        "suppressed",
+        "by_kind",
+        "by_provider",
+        "by_confidence"
+      ]
+    },
+    "Confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "Location": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "description": "1-based line number, when applicable.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "path": {
+          "description": "Path relative to the scan root, with `/` separators.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line"
+      ]
+    },
+    "McpTransport": {
+      "description": "The transport of an MCP server.",
+      "type": "string",
+      "enum": [
+        "stdio",
+        "http",
+        "sse",
+        "unknown"
+      ]
+    }
+  }
+}

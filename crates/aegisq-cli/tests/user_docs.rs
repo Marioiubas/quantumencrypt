@@ -28,6 +28,11 @@ const UPDATE_VAR: &str = "AEGISQ_UPDATE_GOLDEN";
 /// The help files of the build that also has `experimental-signing`.
 const EXPERIMENTAL: &str = "ast+probe+bench+experimental-signing";
 
+/// The help files of the build with every experimental feature.
+const ALL_EXPERIMENTAL: &str = "ast+probe+bench+experimental-signing+experimental-ai+experimental-data-policy";
+
+const LATER_HEADING: &str = "Experimental flags (experimental-ai, experimental-data-policy, UNREVIEWED)";
+
 const PACKET: &str = "docs/review/1.0-packet.md";
 
 /// The user documents of 09-04, which the README must link.
@@ -161,6 +166,25 @@ fn cli_md() -> String {
         })
         .collect();
 
+    // With every experimental feature: what it adds or changes on top of
+    // the experimental-signing build.
+    let mut with_all = Vec::new();
+    walk(vec![], Some(ALL_EXPERIMENTAL), &mut with_all);
+    let signing_known: Vec<(Vec<String>, String)> = {
+        let mut v = Vec::new();
+        walk(vec![], Some(EXPERIMENTAL), &mut v);
+        v
+    };
+    let later: Vec<(Vec<String>, String, bool)> = with_all
+        .into_iter()
+        .filter(|(p, _)| !p.is_empty())
+        .filter_map(|(p, help)| match signing_known.iter().find(|(q, _)| q == &p) {
+            None => Some((p, help, true)),
+            Some((_, h)) if h != &help => Some((p, help, false)),
+            Some(_) => None,
+        })
+        .collect();
+
     let mut o = String::new();
     o.push_str("# Command-line reference\n\n");
     o.push_str(
@@ -199,6 +223,11 @@ fn cli_md() -> String {
         let h = experimental_heading(path, *added);
         o.push_str(&format!("  - [{h}](#{})\n", anchor(&h.replace('`', ""))));
     }
+    o.push_str(&format!("- [{LATER_HEADING}](#{})\n", anchor(LATER_HEADING)));
+    for (path, _, added) in &later {
+        let h = later_heading(path, *added);
+        o.push_str(&format!("  - [{h}](#{})\n", anchor(&h.replace('`', ""))));
+    }
     o.push('\n');
 
     for (path, help) in &default {
@@ -216,10 +245,29 @@ fn cli_md() -> String {
     for (path, help, added) in &experimental {
         section(&mut o, "###", &experimental_heading(path, *added), help);
     }
+
+    o.push_str(&format!("## {LATER_HEADING}\n\n"));
+    o.push_str(
+        "Built only with `--features experimental-ai` or `--features experimental-data-policy`, which no release archive \
+         enables. The help below is that of a build with every experimental feature. These flags and commands are outside \
+         the stability contract and their output is labelled UNREVIEWED until a human review is recorded \
+         ([REVIEW_STATUS.md](REVIEW_STATUS.md)). Without them, every output is unchanged.\n\n",
+    );
+    for (path, help, added) in &later {
+        section(&mut o, "###", &later_heading(path, *added), help);
+    }
     while o.ends_with("\n\n") {
         o.pop();
     }
     o
+}
+
+fn later_heading(path: &[String], added: bool) -> String {
+    if added {
+        format!("`{}`", title(path))
+    } else {
+        format!("`{}` with experimental-ai and experimental-data-policy", title(path))
+    }
 }
 
 fn experimental_heading(path: &[String], added: bool) -> String {

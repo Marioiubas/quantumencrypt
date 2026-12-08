@@ -1,6 +1,6 @@
 //! Terminal summary.
 
-use crate::{pct, Report};
+use crate::{pct, Report, AI_LIMITS};
 use aegisq_policy::Priority;
 use std::fmt::Write;
 
@@ -74,8 +74,42 @@ pub fn to_text(report: &Report, min: Priority) -> String {
     if s.suppressed > 0 {
         let _ = writeln!(o, "\n  {} finding(s) suppressed with aegisq:ignore (reasons in the JSON and Markdown reports).", s.suppressed);
     }
+    if report.has_ai() {
+        ai_section(&mut o, report);
+    }
     if !report.warnings.is_empty() {
         let _ = writeln!(o, "\n  {} warnings during scan (see JSON output).", report.warnings.len());
     }
     o
+}
+
+/// The AI assets of `aegisq scan --ai`, then the limits of AI discovery,
+/// which are printed even when nothing was found.
+fn ai_section(o: &mut String, report: &Report) {
+    let s = report.ai_summary.clone().unwrap_or_default();
+    let _ = writeln!(o, "\n  AI assets (experimental, UNREVIEWED): {} found, {} suppressed", s.total, s.suppressed);
+    let active: Vec<_> = report.ai_assets().iter().filter(|a| a.is_active()).collect();
+    if !active.is_empty() {
+        let _ = writeln!(o, "  {:<16} {:<34} {:<12} {:<6}  LOCATION", "KIND", "NAME", "PROVIDER", "CONF.");
+        for a in active {
+            let conf = match a.confidence {
+                aegisq_core::Confidence::High => "high",
+                aegisq_core::Confidence::Medium => "medium",
+                aegisq_core::Confidence::Low => "low",
+            };
+            let _ = writeln!(
+                o,
+                "  {:<16} {:<34} {:<12} {:<6}  {}",
+                a.kind.label(),
+                truncate(&a.name, 34),
+                truncate(a.provider.as_deref().unwrap_or("-"), 12),
+                conf,
+                a.location
+            );
+        }
+    }
+    let _ = writeln!(o, "\n  Limits of AI discovery:");
+    for l in AI_LIMITS {
+        let _ = writeln!(o, "  - {l}");
+    }
 }

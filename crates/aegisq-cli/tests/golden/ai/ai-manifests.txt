@@ -1,0 +1,36 @@
+AegisQ Discovery <AEGISQ_VERSION> — ai-manifests
+
+  5 findings   1 need action (quantum-vulnerable or classically broken)   1 post-quantum or hybrid
+  critical 0   high 0   medium 0   low 1   info 4
+  Policy: built-in defaults. Defaults X = 10 y data lifetime, Y = 5 y migration, 0 scope(s); CRQC arrival curve is the ILLUSTRATIVE default (set your own in aegisq.toml)
+
+  PRIORITY  SCORE  ASSET                              STATUS               P(Z<H)  LOCATION
+  low           9  cargo rsa                          quantum-vulnerable        -  rust-svc/Cargo.toml:9
+  info          0  go github.com/cloudflare/circl     hybrid-pq                 -  go-svc/go.mod:8
+  info          0  maven org.bouncycastle:bcprov-jdk… unknown                   -  jvm/pom.xml:10
+  info          0  pypi cryptography                  unknown                   -  python/requirements.txt:8
+  info          0  npm jose                           unknown                   -  web/package.json:8
+
+  AI assets (experimental, UNREVIEWED): 15 found, 1 suppressed
+  KIND             NAME                               PROVIDER     CONF.   LOCATION
+  ai-sdk           github.com/openai/openai-go        openai       high    go-svc/go.mod:6
+  vector-db        github.com/weaviate/weaviate-go-c… weaviate     high    go-svc/go.mod:7
+  ai-sdk           software.amazon.awssdk:bedrockrun… aws          high    gradle-app/build.gradle.kts:2
+  agent-framework  dev.langchain4j:langchain4j-open-… -            high    jvm/pom.xml:5
+  ai-sdk           google-genai                       google       high    python/pyproject.toml:3
+  vector-db        chromadb                           chroma       high    python/pyproject.toml:3
+  ai-sdk           openai                             openai       high    python/requirements.txt:2
+  ai-sdk           anthropic                          anthropic    high    python/requirements.txt:3
+  agent-framework  langchain-openai                   -            high    python/requirements.txt:4
+  ai-sdk           async-openai                       openai       high    rust-svc/Cargo.toml:7
+  ai-sdk           @anthropic-ai/sdk                  anthropic    high    web/package.json:4
+  agent-framework  @langchain/openai                  -            high    web/package.json:5
+  agent-framework  ai                                 -            medium  web/package.json:6
+  ai-sdk           openai                             openai       high    web/package.json:9
+  ai-sdk           @aws-sdk/client-bedrock-runtime    aws          high    web/package.json:12
+
+  Limits of AI discovery:
+  - AI discovery is experimental and UNREVIEWED. It cannot show the absence of AI use: an empty list means only that none of these rules matched these files. URLs built at run time, keys held in a secret store, binaries without source, browser use of AI products and AI features inside SaaS tools are invisible to it.
+  - It cannot prevent bypass. It is static detection; preventing direct calls to AI providers needs network controls outside AegisQ (egress policy, an egress gateway, DNS policy) and no provider credentials on workloads.
+  - It cannot verify anything about a provider. A provider is attributed by package or host name only; nothing is recorded or implied about data retention, region or training terms.
+  - Findings are heuristic. A gate on AI assets is a CI hygiene control, never the only bypass control.

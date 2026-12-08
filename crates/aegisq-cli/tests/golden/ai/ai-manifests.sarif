@@ -1,0 +1,580 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "results": [
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rust-svc/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 9
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "cargo rsa (quantum-vulnerable, unknown): library implements RSA (RustCrypto) (quantum-vulnerable). Track the call sites that use this library; see algorithm findings for the migration target."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "8584dba2e32b63ba"
+          },
+          "properties": {
+            "detector": "manifest.dependency",
+            "priority": "low",
+            "score": 9
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "go-svc/go.mod"
+                },
+                "region": {
+                  "startLine": 6
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK github.com/openai/openai-go (provider attribution: openai): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "d111754b0174ad20"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "go-svc/go.mod"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "vector database github.com/weaviate/weaviate-go-client (provider attribution: weaviate): Vector database client package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "073db1b10b70a913"
+          },
+          "properties": {
+            "aiKind": "vector-db",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ104"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "gradle-app/build.gradle.kts"
+                },
+                "region": {
+                  "startLine": 2
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK software.amazon.awssdk:bedrockruntime (provider attribution: aws): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "cf09115ea3df8e79"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "jvm/pom.xml"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "agent framework dev.langchain4j:langchain4j-open-ai: Agent framework package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "ce4cb84b9a0e1c74"
+          },
+          "properties": {
+            "aiKind": "agent-framework",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ106"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "python/pyproject.toml"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK google-genai (provider attribution: google): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "ce59abb75ced07b1"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "python/pyproject.toml"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "vector database chromadb (provider attribution: chroma): Vector database client package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "005766c8db19e1d7"
+          },
+          "properties": {
+            "aiKind": "vector-db",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ104"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "python/requirements.txt"
+                },
+                "region": {
+                  "startLine": 2
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK openai (provider attribution: openai): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "70be43d7667b60e6"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "python/requirements.txt"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK anthropic (provider attribution: anthropic): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "c950d810cea65216"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "python/requirements.txt"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "agent framework langchain-openai: Agent framework package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "b760834682aee44f"
+          },
+          "properties": {
+            "aiKind": "agent-framework",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ106"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "python/requirements.txt"
+                },
+                "region": {
+                  "startLine": 6
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "vector database qdrant-client (provider attribution: qdrant): Vector database client package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "71a2cb1c02a54efd"
+          },
+          "properties": {
+            "aiKind": "vector-db",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ104",
+          "suppressions": [
+            {
+              "justification": "approved for the batch-summary job, RISK-311",
+              "kind": "inSource"
+            }
+          ]
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rust-svc/Cargo.toml"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK async-openai (provider attribution: openai): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "e37bfec729d77290"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "web/package.json"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK @anthropic-ai/sdk (provider attribution: anthropic): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "2932334c6b116efc"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "web/package.json"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "agent framework @langchain/openai: Agent framework package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "a0795652760e3d79"
+          },
+          "properties": {
+            "aiKind": "agent-framework",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ106"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "web/package.json"
+                },
+                "region": {
+                  "startLine": 6
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "agent framework ai: Agent framework package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "e29d360b3dbd4037"
+          },
+          "properties": {
+            "aiKind": "agent-framework",
+            "confidence": "medium",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ106"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "web/package.json"
+                },
+                "region": {
+                  "startLine": 9
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK openai (provider attribution: openai): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "31ed6024872ecd86"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "web/package.json"
+                },
+                "region": {
+                  "startLine": 12
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "AI SDK @aws-sdk/client-bedrock-runtime (provider attribution: aws): AI SDK package declared in a dependency manifest. Experimental AI discovery, UNREVIEWED."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "acd3033000fec993"
+          },
+          "properties": {
+            "aiKind": "ai-sdk",
+            "confidence": "high",
+            "detector": "ai.manifest.dependency"
+          },
+          "ruleId": "AQ101"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "informationUri": "https://github.com/marioiubas/quantumencrypt",
+          "name": "AegisQ",
+          "rules": [
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ000",
+              "name": "post-quantum-cryptography",
+              "shortDescription": {
+                "text": "Post-quantum or hybrid cryptography."
+              }
+            },
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ001",
+              "name": "classically-broken-cryptography",
+              "shortDescription": {
+                "text": "Cryptography that is broken or deprecated under classical attack today."
+              }
+            },
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ002",
+              "name": "quantum-vulnerable-cryptography",
+              "shortDescription": {
+                "text": "Public-key cryptography broken by Shor's algorithm on a cryptographically relevant quantum computer."
+              }
+            },
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ003",
+              "name": "reduced-quantum-margin",
+              "shortDescription": {
+                "text": "Symmetric or hash primitive with a reduced security margin; review against policy."
+              }
+            },
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ004",
+              "name": "unclassified-cryptography",
+              "shortDescription": {
+                "text": "Cryptography that could not be classified automatically."
+              }
+            },
+            {
+              "helpUri": "https://github.com/marioiubas/quantumencrypt/blob/main/docs/design/aibom.md",
+              "id": "AQ101",
+              "name": "ai-sdk",
+              "shortDescription": {
+                "text": "AI SDK or cloud model SDK in use (experimental AI discovery, UNREVIEWED)."
+              }
+            },
+            {
+              "helpUri": "https://github.com/marioiubas/quantumencrypt/blob/main/docs/design/aibom.md",
+              "id": "AQ102",
+              "name": "ai-endpoint",
+              "shortDescription": {
+                "text": "AI provider endpoint host (experimental AI discovery, UNREVIEWED)."
+              }
+            },
+            {
+              "helpUri": "https://github.com/marioiubas/quantumencrypt/blob/main/docs/design/aibom.md",
+              "id": "AQ103",
+              "name": "mcp-server",
+              "shortDescription": {
+                "text": "MCP server configured (experimental AI discovery, UNREVIEWED)."
+              }
+            },
+            {
+              "helpUri": "https://github.com/marioiubas/quantumencrypt/blob/main/docs/design/aibom.md",
+              "id": "AQ104",
+              "name": "vector-db",
+              "shortDescription": {
+                "text": "Vector database client in use (experimental AI discovery, UNREVIEWED)."
+              }
+            },
+            {
+              "helpUri": "https://github.com/marioiubas/quantumencrypt/blob/main/docs/design/aibom.md",
+              "id": "AQ105",
+              "name": "ai-credential",
+              "shortDescription": {
+                "text": "AI provider credential in the scanned files; the value is not recorded (experimental AI discovery, UNREVIEWED)."
+              }
+            },
+            {
+              "helpUri": "https://github.com/marioiubas/quantumencrypt/blob/main/docs/design/aibom.md",
+              "id": "AQ106",
+              "name": "agent-framework",
+              "shortDescription": {
+                "text": "Agent or LLM orchestration framework in use (experimental AI discovery, UNREVIEWED)."
+              }
+            },
+            {
+              "helpUri": "https://github.com/marioiubas/quantumencrypt/blob/main/docs/design/aibom.md",
+              "id": "AQ107",
+              "name": "ai-model",
+              "shortDescription": {
+                "text": "AI model identifier (experimental AI discovery, UNREVIEWED)."
+              }
+            }
+          ],
+          "version": "<AEGISQ_VERSION>"
+        }
+      }
+    }
+  ],
+  "version": "2.1.0"
+}

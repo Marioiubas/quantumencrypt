@@ -28,6 +28,12 @@ The pure-Rust build (`--no-default-features`: the musl, macOS and Windows releas
   - [`aegisq diff` with experimental-signing](#aegisq-diff-with-experimental-signing)
   - [`aegisq attest`](#aegisq-attest)
   - [`aegisq verify`](#aegisq-verify)
+- [Experimental flags (experimental-ai, experimental-data-policy, UNREVIEWED)](#experimental-flags-experimental-ai-experimental-data-policy-unreviewed)
+  - [`aegisq scan` with experimental-ai and experimental-data-policy](#aegisq-scan-with-experimental-ai-and-experimental-data-policy)
+  - [`aegisq policy` with experimental-ai and experimental-data-policy](#aegisq-policy-with-experimental-ai-and-experimental-data-policy)
+  - [`aegisq policy lint`](#aegisq-policy-lint)
+  - [`aegisq policy resolve`](#aegisq-policy-resolve)
+  - [`aegisq policy test`](#aegisq-policy-test)
 
 ## `aegisq`
 
@@ -351,6 +357,154 @@ Options:
           OpenSSH allowed-signers file of the keys that may sign reports
       --statement <STATEMENT>
           In-toto statement from `aegisq attest` (or its DSSE envelope): the signature is over the statement, which must name the report's SHA-256
+  -h, --help
+          Print help
+```
+
+## Experimental flags (experimental-ai, experimental-data-policy, UNREVIEWED)
+
+Built only with `--features experimental-ai` or `--features experimental-data-policy`, which no release archive enables. The help below is that of a build with every experimental feature. These flags and commands are outside the stability contract and their output is labelled UNREVIEWED until a human review is recorded ([REVIEW_STATUS.md](REVIEW_STATUS.md)). Without them, every output is unchanged.
+
+### `aegisq scan` with experimental-ai and experimental-data-policy
+
+```text
+Scan a directory or file and report its cryptography
+
+Usage: aegisq scan [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]  Directory or file to scan
+
+Options:
+      --image <PATH>
+          Scan a container image at a local path instead: an OCI image layout (a directory, or a tarball of one) or a `docker save` tarball. Images are never pulled: export one first (docker save, skopeo copy)
+  -f, --format <FORMAT>
+          Output format for stdout (or --output) [default: text] [possible values: text, json, cbom, sarif, markdown]
+  -o, --output <OUTPUT>
+          Write the --format output to this file instead of stdout
+      --cbom <CBOM>
+          Also write a CycloneDX 1.6 CBOM to this file
+      --sarif <SARIF>
+          Also write SARIF 2.1.0 to this file
+      --markdown <MARKDOWN>
+          Also write a Markdown migration report to this file
+      --json <JSON>
+          Also write AegisQ JSON to this file
+      --min-priority <MIN_PRIORITY>
+          Hide findings below this priority in text output [default: low]
+      --fail-on <FAIL_ON>
+          Exit with status 1 if any finding is at or above this priority
+  -c, --config <CONFIG>
+          Policy file. `scan` defaults to <path>/aegisq.toml when present
+      --data-lifetime <DATA_LIFETIME>
+          Override the default data confidentiality lifetime X (years)
+      --migration-years <MIGRATION_YEARS>
+          Override the default migration time Y (years)
+      --exclude <EXCLUDE>
+          Exclude paths matching this glob (relative to the scan root). Repeatable
+      --include-vendored
+          Also scan vendored, dependency and build directories
+      --no-suppressions
+          Ignore `aegisq:ignore` comments, to audit what has been suppressed
+      --no-syntax
+          Use line rules only: no tree-sitter parsing of Python, Java or Go
+      --include-tfstate
+          Also read Terraform state (*.tfstate) for KMS and TLS key specs, through the same attribute allow-list as .tf files. State can hold secrets and private keys in plain text, so it is skipped by default; no other value from it reaches the report
+      --kms-export <FILE>
+          Also read FILE as a cloud KMS CLI export (aws kms describe-key, gcloud kms keys list --format=json, az keyvault key show), whatever its name or encoding: for exports that are not saved as .json, which are recognised by shape. Only key specs and usage are read, through a field allow-list. Repeatable; without PATH, only these files are read
+      --reproducible
+          Byte-identical output for the same input: the clock (report time and certificate lifetimes) is fixed to SOURCE_DATE_EPOCH, or to 1970-01-01T00:00:00Z when it is unset, and the CBOM serial number is derived from the CBOM's content. Setting SOURCE_DATE_EPOCH alone has the same effect
+      --ai
+          Also discover AI SDKs, endpoints, MCP servers and AI credentials (experimental, UNREVIEWED)
+      --aibom <PATH>
+          Also write a CycloneDX 1.6 AIBOM to this file (experimental, UNREVIEWED)
+      --inventory-feed <PATH>
+          Also write the crypto and AI inventory feed, as JSON Lines, to this file (experimental, UNREVIEWED)
+  -h, --help
+          Print help
+```
+
+### `aegisq policy` with experimental-ai and experimental-data-policy
+
+```text
+Check AegisQ JSON reports against declarative policy rules (policy as code)
+
+Usage: aegisq policy <COMMAND>
+
+Commands:
+  check    Evaluate a policy rule file against an AegisQ JSON report or a CycloneDX 1.6 CBOM
+  lint     Check a data-policy document (schema_version = 2) for errors and lapsed declarations (experimental, UNREVIEWED)
+  resolve  Resolve a project data policy against its pinned org policy into the effective policy (experimental, UNREVIEWED)
+  test     Replay decision fixtures against a data policy offline (experimental, UNREVIEWED)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+### `aegisq policy lint`
+
+```text
+Check a data-policy document (schema_version = 2) for errors and lapsed declarations (experimental, UNREVIEWED)
+
+Usage: aegisq policy lint [OPTIONS] <POLICY>
+
+Arguments:
+  <POLICY>  Data-policy document (TOML, kind = "aegisq-policy", schema_version = 2)
+
+Options:
+      --parent <FILE>    The org policy the document inherits from, for the checks against it. Read from this path only, never fetched
+  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json]
+  -o, --output <OUTPUT>  Write the output to this file instead of stdout
+  -h, --help             Print help
+```
+
+### `aegisq policy resolve`
+
+```text
+Resolve a project data policy against its pinned org policy into the effective policy (experimental, UNREVIEWED)
+
+Usage: aegisq policy resolve [OPTIONS] --parent <FILE> <CHILD>
+
+Arguments:
+  <CHILD>  Project data-policy document to resolve
+
+Options:
+      --parent <FILE>        The org policy it inherits from. Read from this path only, never fetched
+      --parent-sha256 <HEX>  Refuse to run (exit 2) unless the org policy's SHA-256 is this (64 hex digits)
+  -o, --output <OUTPUT>      Write the effective policy to this file instead of stdout
+  -h, --help                 Print help
+```
+
+### `aegisq policy test`
+
+```text
+Replay decision fixtures against a data policy offline (experimental, UNREVIEWED)
+
+Usage: aegisq policy test [OPTIONS] --policy <FILE> <FIXTURES>...
+
+Arguments:
+  <FIXTURES>...  Fixture files (TOML): request facts and the expected decision of each case
+
+Options:
+      --policy <FILE>
+          Effective or project data policy to test
+      --parent <FILE>
+          The org policy a project policy inherits from. Read from this path only, never fetched
+      --as-of <AS_OF>
+          Evaluate dates as of this day (YYYY-MM-DD). Defaults to today (UTC)
+      --policy-sha256 <HEX>
+          Refuse to run (exit 2) unless the policy's SHA-256 is this (64 hex digits)
+  -f, --format <FORMAT>
+          Output format [default: text] [possible values: text, json, sarif, markdown]
+  -o, --output <OUTPUT>
+          Write the output to this file instead of stdout
+      --baseline <FILE>
+          Decisions of an earlier run, read from the protected base branch, to compare with
+      --fail-on-change <FAIL_ON_CHANGE>
+          Exit with status 1 when a decision changed against --baseline in this direction [possible values: loosening, any]
+      --require-coverage
+          Exit with status 1 when a flow rule, limit, waiver or built-in invariant is not exercised by any case
   -h, --help
           Print help
 ```

@@ -31,6 +31,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod ai;
 pub mod ast;
 pub mod binary;
 pub mod deps;
@@ -232,6 +233,9 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
         kinds.push("manifest");
         out.extend(f);
     }
+    if session.ai {
+        session.ai_assets.extend(ai::scan_text(file_name, rel_path, &text));
+    }
     if let Some(found) = kms::scan(file_name, ext.as_deref(), rel_path, &text, session) {
         kinds.push(found.kind);
         out.extend(found.findings);
@@ -295,6 +299,22 @@ fn build_excludes(patterns: &[String]) -> Result<GlobSet, ScanError> {
 
 /// Scan a file or directory tree.
 pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
+    scan_inner(root, opts, false).map(|(result, _)| result)
+}
+
+/// [`scan`], with the AI rules ([`ai`], `aegisq scan --ai`) as well: the
+/// crypto result is the same as [`scan`]'s, and the AI assets come
+/// separately, in canonical order with their fingerprints. An inline
+/// `aegisq:ignore` suppresses an AI asset of a file on disk as it does a
+/// finding (never a credential); assets of archive members are not
+/// suppressed.
+pub fn scan_with_ai(root: &Path, opts: &ScanOptions) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ScanError> {
+    let (result, mut assets) = scan_inner(root, opts, true)?;
+    aegisq_core::ai::assign_fingerprints(&mut assets);
+    Ok((result, assets))
+}
+
+fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ScanError> {
     if !root.exists() {
         return Err(ScanError::NoSuchRoot(root.display().to_string()));
     }
@@ -306,6 +326,8 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
     session.honor_suppressions = opts.honor_suppressions;
     session.include_tfstate = opts.include_tfstate;
+    session.ai = ai;
+    let mut ai_assets = Vec::new();
     // For a single file, report paths relative to its directory.
     let base = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
 
@@ -372,13 +394,18 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
                     stats.suppressed += suppress::apply(&String::from_utf8_lossy(&bytes), &mut found);
                 }
                 findings.extend(found);
+                let mut assets = std::mem::take(&mut session.ai_assets);
+                if opts.honor_suppressions && !assets.is_empty() && session.handled == handled {
+                    suppress::apply_ai(&String::from_utf8_lossy(&bytes), &mut assets);
+                }
+                ai_assets.append(&mut assets);
             }
             Err(e) => warnings.push(format!("{rel}: {e}")),
         }
     }
     read_kms_exports(exports.iter().filter(|x| !x.done), opts, &mut stats, &mut session, &mut findings, &mut warnings);
 
-    Ok(ScanResult { root: root.to_path_buf(), findings, stats, warnings })
+    Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings }, ai_assets))
 }
 
 /// Read only the files of [`ScanOptions::kms_exports`], as KMS CLI exports,
