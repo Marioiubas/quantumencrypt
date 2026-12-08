@@ -26,6 +26,7 @@ Development towards 0.6.0. The workspace version is `0.6.0-dev`.
 
 ### Fixed
 
+- A panic in AegisQ's own syntax-analysis code now falls back to line rules for that file instead of ending the scan (`catch_unwind`; an abort inside tree-sitter's C code is not caught, see THREAT_MODEL T5b).
 - Line rules: `md5::compute(` in Rust is reported as MD5. The shared `rs.hash` rule named it without capturing the algorithm, so line rules dropped it; the Rust grammar's stopgap rule `rs.md5.compute` is gone and such findings now come from `rs.hash`.
 
 ## [0.5.0] - 2026-12-07

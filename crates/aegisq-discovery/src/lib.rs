@@ -169,7 +169,7 @@ pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax
         let grammar = ext.as_deref().and_then(ast::Grammar::for_extension).filter(|g| g.is_enabled());
         let analysis = match grammar.filter(|_| syntax && cfg!(feature = "ast")) {
             Some(g) => {
-                let a = ast::analyze(g, &text);
+                let a = analyze_guarded(|| ast::analyze(g, &text));
                 match a {
                     Some(_) => {
                         stats.syntax_analysed += 1;
@@ -288,9 +288,23 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     Ok(ScanResult { root: root.to_path_buf(), findings, stats, warnings })
 }
 
+/// Run syntax analysis so that a panic in AegisQ's own analysis code (a bug)
+/// falls back to line rules for that file instead of ending the scan. It
+/// cannot catch an abort inside tree-sitter's C code: the 2 MiB size cap and
+/// the 750 ms budget are the mitigation there (THREAT_MODEL T5b).
+fn analyze_guarded(f: impl FnOnce() -> Option<ast::Analysis>) -> Option<ast::Analysis> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_in_syntax_analysis_falls_back_to_line_rules() {
+        assert!(analyze_guarded(|| panic!("a bug in AegisQ's analysis")).is_none());
+        assert!(analyze_guarded(|| None).is_none());
+    }
 
     #[test]
     fn scans_a_tree_and_skips_excluded_dirs() {
