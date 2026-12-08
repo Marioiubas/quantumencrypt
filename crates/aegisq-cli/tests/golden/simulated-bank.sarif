@@ -1280,6 +1280,14 @@
           "rules": [
             {
               "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
+              "id": "AQ000",
+              "name": "post-quantum-cryptography",
+              "shortDescription": {
+                "text": "Post-quantum or hybrid cryptography."
+              }
+            },
+            {
+              "helpUri": "https://csrc.nist.gov/projects/post-quantum-cryptography",
               "id": "AQ001",
               "name": "classically-broken-cryptography",
               "shortDescription": {
