@@ -12,9 +12,9 @@
 //! | [`elf_pe`] | ELF and PE executables and libraries | 07-02 |
 //! | [`oci`] | tar and gzip: OCI layouts, `docker save` images, layers | 07-03 |
 //!
-//! [`jar`] walks zip archives with the in-memory walker in `archive.rs`;
-//! [`elf_pe`] and [`oci`] are still stubs that return nothing. Invariants
-//! every module keeps
+//! [`jar`] walks zip archives with the in-memory walker in `archive.rs`
+//! and [`elf_pe`] reads executables; [`oci`] is still a stub that returns
+//! nothing. Invariants every module keeps
 //! (THREAT_MODEL T31, T32): nothing is extracted to disk and entry paths are
 //! never used as file-system paths; links are recorded, never followed;
 //! private keys and key stores are reported by header, magic or OID prefix
@@ -250,8 +250,11 @@ pub(crate) mod tests {
         }
         assert_eq!(session.recognised, 4);
         assert_eq!(session.handled, 0);
-        assert!(session.warnings.is_empty());
-        assert!(!ArtefactKind::Elf.reads_large_files() && !ArtefactKind::Tar.reads_large_files());
+        // elf_pe (07-02) parses ELF and PE: these bare headers are unreadable.
+        assert_eq!(session.warnings.len(), 2, "{:?}", session.warnings);
+        assert!(session.warnings.iter().all(|w| w.starts_with("a.bin: not a readable ")), "{:?}", session.warnings);
+        assert!(ArtefactKind::Elf.reads_large_files() && ArtefactKind::Pe.reads_large_files());
+        assert!(!ArtefactKind::Tar.reads_large_files());
     }
 
     #[test]

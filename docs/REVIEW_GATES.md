@@ -42,6 +42,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-discovery/src/ast/csharp.rs` | The C# grammar, as for Python, including which parts of an interpolated string are inert (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/rust.rs` | The Rust grammar, as for Python (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/wrappers.rs` | Wrapper following for every grammar: which calls are followed and which parameters are substituted, within the parse budget (T5b) |
+| `G-SEC` | `crates/aegisq-discovery/src/binary/elf_pe.rs` | The ELF and PE reader: only headers, library and import tables and read-only sections are parsed, within the import, PEM-header and 64 MiB caps; PEM private keys in read-only data by header line only (T31, T32) |
 | `G-SEC` | `crates/aegisq-discovery/src/binary/archive.rs` | The in-memory zip walker for JAR, WAR and EAR archives: entry, decompressed-byte and ratio limits, encrypted members skipped, entry names never used as paths (T31) |
 | `G-SEC` | `crates/aegisq-discovery/src/binary/jar.rs` | The class-file constant-pool parser, nested-archive depth, and key stores recognised by magic bytes or DER prefix only (T31, T32) |
 | `G-SEC` | `crates/aegisq-probe/src/allow.rs` | Allow-list semantics: which endpoints the probe may contact (T13) |

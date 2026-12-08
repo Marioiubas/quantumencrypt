@@ -176,6 +176,7 @@ OpenSSL 3.5 does not enable SecP256r1MLKEM768 by default. SecP384r1MLKEM1024 is 
 | **Key material** | public keys (SPKI, PKCS#1, OpenSSH). Private keys are flagged **from their header line only, and their contents are never decoded** |
 | **Dependencies** (Cargo, npm, PyPI, Go modules, Maven/Gradle) | crypto libraries, including ones whose maintainers call them experimental (liboqs bindings) and blockchain signing stacks |
 | **JAR, WAR and EAR archives**, read in memory within fixed caps (nested archives 3 deep, 100,000 entries, a 100:1 ratio, 512 MiB inflated per scan) | JCA names in class-file string constants (`"RSA/ECB/PKCS1Padding"`, `"SHA1withRSA"`, `"EC"`), reported at `app.jar!com/bank/Crypto.class`; JKS, JCEKS and PKCS#12 key stores by their magic bytes only (never opened); members such as PEM keys, certificates and `pom.xml` through the rules above |
+| **Executables** (ELF, PE; up to 64 MiB, headers, import tables and read-only data only) | the crypto libraries a binary links (`libcrypto.so.3`, `libgnutls`, `bcrypt.dll`, `ncrypt.dll`, `crypt32.dll`) and its imports (`EVP_PKEY_keygen`, `RSA_generate_key_ex`, `BCryptGenerateKeyPair`, `CryptAcquireContextW`), reported as *linked, usage unknown*; PEM headers embedded in read-only data |
 
 Each finding records what the cryptography is **used for**: key establishment, encryption, authentication, transaction signing, or integrity. Usage decides which quantum threat applies.
 
@@ -330,6 +331,7 @@ crates/
   aegisq-cli/         the `aegisq` binary (scan, probe, bench, diff, policy, classify, mosca; attest and verify with experimental-signing) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
 examples/artefacts/jar/    a small JAR fixture (fake keys) and the script that builds it from Java sources
+examples/artefacts/bin/    tiny ELF and PE fixtures (and the script that builds them) for executable scanning
 examples/probe/            allow-list template for `aegisq probe`
 examples/cbom/             a CBOM as another tool might write it, for `diff` and `policy check` input
 scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and verify them; trim them for embedding

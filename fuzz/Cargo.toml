@@ -185,3 +185,10 @@ path = "fuzz_targets/jar.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "elf_pe"
+path = "fuzz_targets/elf_pe.rs"
+test = false
+doc = false
+bench = false

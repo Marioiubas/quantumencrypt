@@ -1,0 +1,4 @@
+# The fixtures are executables: their exact bytes matter.
+openssl-keygen -text
+plain -text
+*.exe -text

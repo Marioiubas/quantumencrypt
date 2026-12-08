@@ -120,6 +120,41 @@ pub fn fuzz_config_ssh(data: &[u8]) {
     check_findings(&protocols::scan_ssh("sshd_config", &text));
 }
 
+/// `binary::elf_pe`: an ELF (input starting `\x7fELF`) or PE file's library
+/// list, imports and read-only sections. Besides `check_findings`: findings
+/// are linked-library, imported-symbol or PEM findings without a line, notes
+/// and warnings are bounded and free of control characters, and no line of a
+/// private key's body reaches any finding.
+pub fn fuzz_elf_pe(data: &[u8]) {
+    use crate::binary::{elf_pe, ArtefactKind, Limits, Session};
+    let kind = if data.starts_with(b"\x7fELF") { ArtefactKind::Elf } else { ArtefactKind::Pe };
+    let mut session = Session::new(NOW, false, Limits::default());
+    let findings = elf_pe::scan(kind, "fuzz.bin", data, &mut ScanStats::default(), &mut session).map(|s| s.findings).unwrap_or_default();
+    check_findings(&findings);
+    check_binary_findings(&String::from_utf8_lossy(data), &findings);
+    for w in &session.warnings {
+        assert!(!w.chars().any(char::is_control) && w.len() <= 512, "unbounded or control characters in a warning: {w:?}");
+    }
+}
+
+/// What every finding from an executable satisfies (see `fuzz_elf_pe`).
+fn check_binary_findings(text: &str, findings: &[Finding]) {
+    use crate::binary::elf_pe;
+    let body = private_key_body_lines(text);
+    let detectors = [elf_pe::DETECTOR_LIBRARY, elf_pe::DETECTOR_SYMBOL, "pem.private-key", "pem.public-key", "x509.certificate"];
+    for f in findings {
+        assert!(detectors.contains(&f.detector.as_str()), "unexpected detector {}", f.detector);
+        assert!(f.location.line.is_none(), "a binary finding with a line");
+        for n in &f.notes {
+            assert!(!n.chars().any(char::is_control) && n.len() <= 8192, "unbounded or control characters in a note: {n:?}");
+        }
+        let rendered = format!("{} {} {:?} {:?}", f.name(), f.evidence, f.notes, f.algorithm);
+        for line in &body {
+            assert!(!rendered.contains(line), "private-key body line {line:?} reached a finding: {rendered}");
+        }
+    }
+}
+
 /// The manifest names `deps::scan_manifest` dispatches on.
 const MANIFESTS: &[&str] =
     &["Cargo.toml", "package.json", "pyproject.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "requirements.txt"];
@@ -393,6 +428,7 @@ mod tests {
             fuzz_ast_rust(data);
             fuzz_ast_wrappers(data);
             fuzz_jar(data);
+            fuzz_elf_pe(data);
         }
     }
 
@@ -424,6 +460,44 @@ mod tests {
             "jar.class-constant",
         );
         check_jar_findings(&[f]);
+    }
+
+    /// The ELF and PE target on the fixtures, whole and cut short, and on
+    /// headers alone.
+    #[test]
+    fn the_elf_pe_target_accepts_the_fixtures_and_their_truncations() {
+        let fixtures: [&[u8]; 4] = [
+            include_bytes!("../../../examples/artefacts/bin/openssl-keygen"),
+            include_bytes!("../../../examples/artefacts/bin/plain"),
+            include_bytes!("../../../examples/artefacts/bin/cng-keygen.exe"),
+            include_bytes!("../../../examples/artefacts/bin/plain.exe"),
+        ];
+        for bytes in fixtures {
+            for len in (0..bytes.len()).step_by(97).chain([bytes.len()]) {
+                fuzz_elf_pe(&bytes[..len]);
+            }
+        }
+        fuzz_elf_pe(b"\x7fELF\x02\x01\x01\0");
+        fuzz_elf_pe(&crate::binary::tests::pe_header());
+    }
+
+    /// Negative control: a binary finding that copied a body line is caught.
+    #[test]
+    #[should_panic(expected = "reached a finding")]
+    fn the_elf_pe_body_check_catches_a_leak() {
+        // Read-only data holding a private key, whose body a (hypothetical)
+        // bug copied into a library finding's note.
+        let body = "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v";
+        let text = format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n");
+        let leaked = Finding::new(
+            AssetKind::Algorithm,
+            None,
+            Usage::Unknown,
+            Location { path: "k".into(), line: None },
+            crate::binary::elf_pe::DETECTOR_LIBRARY,
+        )
+        .with_note(format!("imports: {body}"));
+        check_binary_findings(&text, &[leaked]);
     }
 
     /// Each grammar of `fuzz_ast_wrappers` is reached, and a wrapper called

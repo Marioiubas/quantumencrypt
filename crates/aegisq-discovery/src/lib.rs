@@ -13,9 +13,10 @@
 //! [`binary`] recognises artefacts by magic bytes before the binary-file skip
 //! and reads them in memory, bounded by [`binary::Limits`]: JAR, WAR and EAR
 //! archives (class-file constants, key stores by magic, and members through
-//! the rules above). Its ELF/PE and image-layer modules, and [`kms`]
-//! (Terraform and cloud CLI exports: key specs only), are hooks whose modules
-//! find nothing yet.
+//! the rules above) and ELF/PE executables (linked crypto libraries and
+//! imports, PEM headers in read-only data). Its image-layer module, and
+//! [`kms`] (Terraform and cloud CLI exports: key specs only), are hooks whose
+//! modules find nothing yet.
 //!
 //! The scanner never writes, never executes project code, never makes network
 //! connections, and never decodes private key material.
@@ -434,19 +435,23 @@ mod tests {
         std::fs::write(root.join("key.json"), r#"{"KeyMetadata": {"KeySpec": "RSA_2048", "KeyUsage": "ENCRYPT_DECRYPT"}}"#).unwrap();
         let r = scan(root, &ScanOptions::default()).unwrap();
         assert!(r.findings.is_empty(), "{:?}", r.findings);
-        // The zip sample is a bare local header (07-01 reads zip archives).
-        assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
-        assert!(r.warnings[0].starts_with("app.jar: not a readable zip archive"), "{:?}", r.warnings);
+        // The zip sample is a bare local header (07-01 reads zip archives), and
+        // the ELF and PE samples are bare headers (07-02 reads executables):
+        // each says it cannot be read and stays skipped as binary.
+        let mut unreadable: Vec<&str> = r.warnings.iter().map(|w| w.split(':').next().unwrap()).collect();
+        unreadable.sort_unstable();
+        assert_eq!(unreadable, ["app.exe", "app.jar", "libapp.so"], "{:?}", r.warnings);
+        assert!(r.warnings.iter().any(|w| w.starts_with("app.jar: not a readable zip archive")), "{:?}", r.warnings);
         assert_eq!(r.stats.files_seen, 7);
         assert_eq!(r.stats.skipped_binary, 5);
         assert_eq!(r.stats.files_scanned, 0);
         assert!(r.stats.by_kind.is_empty(), "{:?}", r.stats.by_kind);
 
-        // Only zip archives are read past the text size cap so far: the other
-        // artefacts are still skipped as too large.
+        // Zip archives and executables are read past the text size cap; the
+        // tar and gzip samples are still skipped as too large.
         let small = ScanOptions { max_file_bytes: 4, ..Default::default() };
         let r = scan(root, &small).unwrap();
-        assert_eq!(r.stats.skipped_too_large, 6);
+        assert_eq!(r.stats.skipped_too_large, 4);
     }
 
     #[test]

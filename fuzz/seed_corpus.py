@@ -173,6 +173,10 @@ def main():
 
     write("allow_list", "allow-list.toml", read("examples/probe/allow-list.toml"))
 
+    # ELF and PE executables (examples/artefacts/bin/, made by its build.sh).
+    for name in ["openssl-keygen", "plain", "cng-keygen.exe", "plain.exe"]:
+        write("elf_pe", name, read(f"examples/artefacts/bin/{name}"))
+
     # ACVP vector sets: one test of each embedded set.
     for vec in sorted((ROOT / "crates" / "aegisq-bench" / "vectors").glob("*-FIPS*.json")):
         write("acvp_json", vec.name, trimmed_vector_set(vec.relative_to(ROOT)))

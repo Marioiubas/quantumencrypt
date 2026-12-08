@@ -60,6 +60,7 @@ GATED = (
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/csharp.rs", "C# grammar: node kinds and constant bindings"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/rust.rs", "Rust grammar: node kinds and constant bindings"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/wrappers.rs", "One-level wrapper following: candidates, substitution, bounds"),
+    GatedPath("G-SEC", "crates/aegisq-discovery/src/binary/elf_pe.rs", "ELF/PE reader: tables and read-only data only, caps, PEM header only"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/binary/archive.rs", "in-memory zip walker: limits, no extraction, no decryption"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/binary/jar.rs", "class-file constant pool, nesting, key stores by magic only"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/allow.rs", "probe allow-list semantics"),
