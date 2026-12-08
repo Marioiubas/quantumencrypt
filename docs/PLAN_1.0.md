@@ -648,6 +648,8 @@ Amended at the v0.6 close (lead):
 
 Inventory beyond source: JAR/WAR, ELF/PE imports, local OCI/docker-save images, and KMS inventories from Terraform `.tf` files and cloud CLI JSON exports. Everything is bounded, in memory, header-only for keys and network-free.
 
+Amendment (wave 2): the v0.7 threat rows landed as T31 (archive bombs and path traversal), T32 (key material inside binaries and layers) and T33 (secrets in KMS and Terraform exports), because T20-T22 were taken. Read every T20/T21/T22 in this section as T31/T32/T33. 07-03 and 07-04 also inherit from waves 1-2: archive members are scanned through `crate::scan_bytes_in` with `session.depth` raised by one and suppressions applied per text member; a module sets `READS_LARGE_FILES` to read past the 2 MiB text cap; tar handling must verify the header checksum (07-00 detection only checks `ustar` at offset 257); 07-04 owns `.tfstate` and `--include-tfstate`; new walkers add their files to the G-SEC gated paths in docs/REVIEW_GATES.md and scripts/check_review_gates.py in the same commit.
+
 ### 07-00-artefact-scaffold: Archive limits, binary dispatch hook and threat-model rows (lead)
 
 The lead does this alone, and writes the THREAT_MODEL rows before any parser code:
