@@ -579,6 +579,186 @@ fn check_terraform_findings(findings: &[Finding], from_state: bool) {
     }
 }
 
+/// The fixed strings an AI credential asset may carry: its evidence, name,
+/// detector and notes come from these tables and nothing else, so no part
+/// of a value can reach it (docs/design/aibom.md 3.4).
+fn check_ai_credential(a: &aegisq_core::AiAsset) {
+    use crate::ai::{credentials, mcp};
+    use aegisq_core::AiKind;
+    assert_eq!(a.kind, AiKind::AiCredential);
+    let evidences: Vec<&str> =
+        credentials::PATTERNS.iter().map(|p| p.evidence).chain([credentials::VARIABLE_EVIDENCE, mcp::INLINE_EVIDENCE]).collect();
+    assert!(evidences.contains(&a.evidence.as_str()), "credential evidence {:?}", a.evidence);
+    let names: Vec<&str> = credentials::PATTERNS
+        .iter()
+        .map(|p| p.id)
+        .chain(credentials::KEY_VARIABLES.iter().map(|(n, _)| *n))
+        .chain([mcp::INLINE_ENV_ID, mcp::INLINE_HEADER_ID])
+        .collect();
+    assert!(names.contains(&a.name.as_str()), "credential name {:?}", a.name);
+    assert!(a.detector.starts_with("ai.credential."), "credential detector {:?}", a.detector);
+    for n in &a.notes {
+        assert!([credentials::PLACEHOLDER_NOTE, credentials::GOOGLE_NOTE].contains(&n.as_str()), "credential note {n:?}");
+    }
+    assert!(a.endpoint.is_none() && a.version.is_none() && a.purl.is_none() && a.package.is_none() && a.env.is_empty());
+}
+
+/// Warnings of the AI rules: bounded, without control characters.
+fn check_ai_warnings(warnings: &[String]) {
+    for w in warnings {
+        assert!(w.len() <= 200 && !w.chars().any(char::is_control), "warning {w:?}");
+    }
+}
+
+/// `.env` files and the AI credential rules (`ai::credentials`, aibom.md
+/// AI-03): every entry has a valid name on a line of the file; every
+/// credential asset carries only fixed strings, at most one per line and at
+/// most [`crate::ai::credentials::MAX_PER_FILE`]; the same text read as
+/// source and as configuration obeys the same rules.
+pub fn fuzz_dotenv(data: &[u8]) {
+    use crate::ai::credentials;
+    let text = String::from_utf8_lossy(data);
+    let lines = text.lines().count();
+    let entries = credentials::parse_dotenv(&text);
+    assert!(entries.len() <= credentials::MAX_DOTENV_ENTRIES);
+    let mut last = 0;
+    for e in &entries {
+        assert!(e.line > last && e.line <= lines, "entry line {} of {lines}", e.line);
+        last = e.line;
+        assert!(!e.name.is_empty() && e.name.len() <= 128);
+        assert!(e.name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')), "name {:?}", e.name);
+        let _ = credentials::classify(e.value);
+    }
+    for (dotenv, quoted) in [(true, false), (false, false), (false, true)] {
+        let mut w = Vec::new();
+        let found = credentials::scan(".env", &text, dotenv, quoted, &mut w);
+        assert!(found.len() <= credentials::MAX_PER_FILE);
+        check_ai_warnings(&w);
+        let mut seen = std::collections::BTreeSet::new();
+        for a in &found {
+            check_ai_credential(a);
+            let line = a.location.line.expect("a line");
+            assert!(line >= 1 && line <= lines.max(1), "line {line} of {lines}");
+            assert!(seen.insert(line), "two credentials on line {line}");
+        }
+    }
+}
+
+/// The AI endpoint URL normaliser and the endpoint and model rules
+/// (`ai::endpoint`, aibom.md AI-04): a normalised endpoint is a lower-case
+/// scheme, a valid host and a non-zero port, normalises to itself again,
+/// and its host is text of the input; no userinfo, path, query or fragment
+/// survives. Every endpoint asset's host is in the table; every model
+/// asset's name is a model identifier; evidence and notes are fixed.
+pub fn fuzz_ai_endpoint_url(data: &[u8]) {
+    use crate::ai::endpoint;
+    use aegisq_core::AiKind;
+    let text = String::from_utf8_lossy(data);
+    let lower = text.to_ascii_lowercase();
+    if let Some(e) = endpoint::normalise(&text) {
+        assert!(!e.scheme.is_empty() && e.scheme.len() <= 16 && e.scheme == e.scheme.to_ascii_lowercase());
+        assert!(e.port != Some(0));
+        assert!(!e.host.is_empty() && e.host.len() <= 253, "host {:?}", e.host);
+        assert!(!e.host.contains(['@', '/', '?', '#', '\\', '%', ' ']), "host {:?}", e.host);
+        assert!(e.host.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | ':' | '[' | ']')));
+        assert!(lower.contains(&e.host), "host {:?} is not text of the input", e.host);
+        assert_eq!(endpoint::normalise(&e.to_string()).as_ref(), Some(&e), "not idempotent");
+    }
+    let mut assets = endpoint::scan_config("fuzz.yaml", &text);
+    assets.extend(endpoint::scan_source("fuzz.rb", &text, None));
+    assert!(assets.len() <= 2 * endpoint::MAX_PER_FILE);
+    for a in &assets {
+        assert!(a.notes.iter().all(|n| [endpoint::PLAIN_HTTP_NOTE, endpoint::MODEL_NOTE].contains(&n.as_str())), "{:?}", a.notes);
+        match a.kind {
+            AiKind::AiEndpoint => {
+                let fixed = [endpoint::SOURCE_ENDPOINT_EVIDENCE, endpoint::CONFIG_ENDPOINT_EVIDENCE];
+                assert!(fixed.contains(&a.evidence.as_str()), "{:?}", a.evidence);
+                let port = a.endpoint.as_ref().and_then(|e| e.port);
+                let rule = endpoint::lookup(&a.name, port).or_else(|| endpoint::lookup(&a.name, Some(11434)));
+                assert_eq!(rule.map(|r| r.provider), a.provider.as_deref(), "host {:?} not in the table", a.name);
+                if let Some(e) = &a.endpoint {
+                    assert_eq!(e.host, a.name);
+                }
+            }
+            AiKind::AiModel => {
+                let fixed = [endpoint::SOURCE_MODEL_EVIDENCE, endpoint::CONFIG_MODEL_EVIDENCE];
+                assert!(fixed.contains(&a.evidence.as_str()), "{:?}", a.evidence);
+                assert_eq!(endpoint::model_provider(&a.name), a.provider.as_deref(), "model {:?}", a.name);
+            }
+            other => panic!("endpoint rules produced {other:?}"),
+        }
+    }
+}
+
+/// File names for `fuzz_mcp_config`: the first byte picks one.
+const MCP_FILES: [&str; 4] = [".mcp.json", "mcp.json", "claude_desktop_config.json", "fuzz.json"];
+
+/// MCP client configuration (`ai::mcp`, aibom.md AI-05): the JSONC
+/// stripper keeps every offset; every server asset carries only
+/// allow-listed, bounded fields (a cleaned name, a command base name
+/// without a path, a plain package name, at most
+/// [`crate::ai::mcp::MAX_NAMES`] `env` and `headers` names) and fixed
+/// evidence and notes; inline credentials carry only fixed strings;
+/// warnings are bounded.
+pub fn fuzz_mcp_config(data: &[u8]) {
+    use crate::ai::mcp;
+    use aegisq_core::AiKind;
+    let Some((&first, rest)) = data.split_first() else { return };
+    let name = MCP_FILES[first as usize % MCP_FILES.len()];
+    let text = String::from_utf8_lossy(rest);
+    let (stripped, _) = mcp::strip_jsonc(&text);
+    assert_eq!(stripped.len(), text.len());
+    assert_eq!(stripped.matches('\n').count(), text.matches('\n').count());
+    let mut w = Vec::new();
+    let Some(assets) = mcp::scan(name, name, &text, &mut w) else { return };
+    check_ai_warnings(&w);
+    let lines = text.lines().count();
+    let notes = [
+        mcp::NOTE_PLAIN_HTTP,
+        mcp::NOTE_NPX_UNPINNED,
+        mcp::NOTE_UVX_UNPINNED,
+        mcp::NOTE_DOCKER_UNPINNED,
+        mcp::NOTE_ENV_CREDENTIAL,
+        mcp::NOTE_HEADER_CREDENTIAL,
+        mcp::NOTE_URL_DROPPED,
+        mcp::NOTE_TRUNCATED,
+    ];
+    let servers = assets.iter().filter(|a| a.kind == AiKind::McpServer).count();
+    assert!(servers <= mcp::MAX_SERVERS);
+    for a in &assets {
+        if let Some(l) = a.location.line {
+            assert!(l >= 1 && l <= lines.max(1), "line {l} of {lines}");
+        }
+        if a.kind == AiKind::AiCredential {
+            check_ai_credential(a);
+            continue;
+        }
+        assert_eq!(a.kind, AiKind::McpServer);
+        assert_eq!(a.evidence, mcp::EVIDENCE);
+        assert!(a.name.chars().count() <= 64 && !a.name.chars().any(char::is_control), "name {:?}", a.name);
+        if let Some(c) = &a.command {
+            assert!(c.chars().count() <= 64 && !c.contains(['/', '\\']) && !c.chars().any(char::is_control), "command {c:?}");
+        }
+        if let Some(p) = &a.package {
+            assert!(p.len() <= 214 && !p.contains("://") && !p.starts_with('-'), "package {p:?}");
+            assert!(p.chars().all(|c| c.is_ascii_alphanumeric() || "@/._-:=+~^[],".contains(c)), "package {p:?}");
+        }
+        if let Some(v) = &a.version {
+            assert!(crate::ai::manifests::plausible_version(v), "version {v:?}");
+        }
+        assert!(a.env.len() <= mcp::MAX_NAMES && a.headers.len() <= mcp::MAX_NAMES);
+        for n in a.env.iter().chain(&a.headers) {
+            assert!(n.chars().count() <= 128 && !n.chars().any(char::is_control), "name {n:?}");
+        }
+        for n in &a.notes {
+            assert!(notes.contains(&n.as_str()), "note {n:?}");
+        }
+        if let Some(e) = &a.endpoint {
+            assert!(!e.host.contains(['@', '/', '?', '#']), "endpoint {e}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

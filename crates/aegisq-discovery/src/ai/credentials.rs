@@ -1,0 +1,674 @@
+//! AI provider credentials in scanned files (docs/design/aibom.md 2.4 and
+//! 3.4, AI-03): experimental, behind `aegisq scan --ai`, UNREVIEWED.
+//!
+//! Two signals:
+//!
+//! 1. **Value patterns**: a provider prefix and a length and alphabet shape
+//!    ([`PATTERNS`]), anywhere in a text file, comments included (a key in a
+//!    comment is still a committed key).
+//! 2. **Key variables**: a literal assigned to a known AI key variable name
+//!    ([`KEY_VARIABLES`]), such as `OPENAI_API_KEY = "…"`. In source files
+//!    the value must be a quoted literal (so `OPENAI_API_KEY =
+//!    os.getenv(...)` is not one); in configuration and `.env` files
+//!    ([`parse_dotenv`]) it may be bare. A reference (`${VAR}`, `$VAR`,
+//!    `{{ … }}`, `<…>`) is not a value.
+//!
+//! **The no-value rule.** What an asset records is the provider, the
+//! pattern ID, the location, a confidence and fixed notes. Nothing from the
+//! line reaches it: not the value, a prefix, a suffix, a length or a hash.
+//! `evidence` is the pattern's fixed string. The value is read in memory
+//! only to test it against the pattern and the placeholder heuristic
+//! ([`looks_like_placeholder`]), and is then dropped. Placeholder and test
+//! values stay in the report at low confidence: "it looks fake" is what an
+//! attacker would write next to a real key.
+//!
+//! Credential assets are never suppressed by an inline `aegisq:ignore`
+//! ([`crate::suppress::apply_ai`]).
+
+use aegisq_core::{AiAsset, AiKind, Confidence, Location};
+use regex::Regex;
+use std::sync::LazyLock;
+
+/// At most this many credential assets per file; the rest are dropped with
+/// a warning.
+pub const MAX_PER_FILE: usize = 1000;
+/// `.env` lines longer than this are skipped.
+pub const MAX_DOTENV_LINE: usize = 16 * 1024;
+/// At most this many `.env` entries are read per file.
+pub const MAX_DOTENV_ENTRIES: usize = 10_000;
+
+/// The note of a value that looks like a placeholder or test value.
+pub const PLACEHOLDER_NOTE: &str = "the value looks like a placeholder or test value; reported at low confidence, not dropped";
+/// The note of a Google API key.
+pub const GOOGLE_NOTE: &str = "Google API keys are not specific to AI services";
+/// The evidence of the key-variable rule.
+pub const VARIABLE_EVIDENCE: &str = "AI key variable assigned a literal value (value not recorded)";
+/// The detector of the key-variable rule.
+pub const VARIABLE_DETECTOR: &str = "ai.credential.key-variable";
+
+/// One value pattern: a provider prefix and shape.
+#[derive(Debug)]
+pub struct Pattern {
+    /// Stable pattern ID; also the asset's name.
+    pub id: &'static str,
+    pub provider: &'static str,
+    /// The prefix, then the body's shape. Compiled with a boundary before
+    /// it ([`PATTERN_RES`]).
+    re: &'static str,
+    /// Bytes of the prefix, before the body the placeholder test reads.
+    prefix: usize,
+    pub confidence: Confidence,
+    pub evidence: &'static str,
+    note: Option<&'static str>,
+    /// Where the prefix is documented.
+    pub source: &'static str,
+}
+
+/// The value patterns. Anthropic and OpenAI project keys come before the
+/// legacy `sk-` shape, whose body has no `-`, so the two never overlap.
+pub static PATTERNS: &[Pattern] = &[
+    Pattern {
+        id: "anthropic-api-key",
+        provider: "anthropic",
+        re: r"sk-ant-[A-Za-z0-9_-]{20,}",
+        prefix: 7,
+        confidence: Confidence::High,
+        evidence: "Anthropic-style API key (value not recorded)",
+        note: None,
+        source: "https://docs.anthropic.com/en/api/getting-started",
+    },
+    Pattern {
+        id: "openai-api-key",
+        provider: "openai",
+        re: r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}",
+        prefix: 3,
+        confidence: Confidence::High,
+        evidence: "OpenAI-style project, service-account or admin key (value not recorded)",
+        note: None,
+        source: "https://platform.openai.com/docs/api-reference/authentication",
+    },
+    Pattern {
+        id: "openai-legacy-key",
+        provider: "openai",
+        re: r"sk-[A-Za-z0-9]{32,}",
+        prefix: 3,
+        confidence: Confidence::Medium,
+        evidence: "OpenAI-style legacy secret key (value not recorded)",
+        note: None,
+        source: "https://platform.openai.com/docs/api-reference/authentication",
+    },
+    Pattern {
+        id: "huggingface-token",
+        provider: "huggingface",
+        re: r"hf_[A-Za-z0-9]{30,}",
+        prefix: 3,
+        confidence: Confidence::High,
+        evidence: "Hugging Face access token (value not recorded)",
+        note: None,
+        source: "https://huggingface.co/docs/hub/security-tokens",
+    },
+    Pattern {
+        id: "groq-api-key",
+        provider: "groq",
+        re: r"gsk_[A-Za-z0-9]{40,}",
+        prefix: 4,
+        confidence: Confidence::High,
+        evidence: "Groq API key (value not recorded)",
+        note: None,
+        source: "https://console.groq.com/docs/quickstart",
+    },
+    Pattern {
+        id: "replicate-api-token",
+        provider: "replicate",
+        re: r"r8_[A-Za-z0-9]{30,}",
+        prefix: 3,
+        confidence: Confidence::High,
+        evidence: "Replicate API token (value not recorded)",
+        note: None,
+        source: "https://replicate.com/docs/topics/security/api-tokens",
+    },
+    Pattern {
+        id: "google-api-key",
+        provider: "google",
+        re: r"AIza[0-9A-Za-z_-]{35}",
+        prefix: 4,
+        confidence: Confidence::Low,
+        evidence: "Google API key (value not recorded)",
+        note: Some(GOOGLE_NOTE),
+        source: "https://cloud.google.com/docs/authentication/api-keys",
+    },
+];
+
+/// [`PATTERNS`] compiled, each behind a boundary: the start of the text or
+/// a character that cannot be part of a key. The key is capture group 1.
+static PATTERN_RES: LazyLock<Vec<Regex>> =
+    LazyLock::new(|| PATTERNS.iter().map(|p| Regex::new(&format!(r"(?:^|[^A-Za-z0-9_-])({})", p.re)).expect("pattern")).collect());
+
+/// Known AI key variable names and their provider.
+pub static KEY_VARIABLES: &[(&str, &str)] = &[
+    ("OPENAI_API_KEY", "openai"),
+    ("AZURE_OPENAI_API_KEY", "azure"),
+    ("AZURE_OPENAI_KEY", "azure"),
+    ("ANTHROPIC_API_KEY", "anthropic"),
+    ("GEMINI_API_KEY", "google"),
+    ("GOOGLE_GENERATIVE_AI_API_KEY", "google"),
+    ("MISTRAL_API_KEY", "mistral"),
+    ("COHERE_API_KEY", "cohere"),
+    ("CO_API_KEY", "cohere"),
+    ("GROQ_API_KEY", "groq"),
+    ("HF_TOKEN", "huggingface"),
+    ("HUGGINGFACEHUB_API_TOKEN", "huggingface"),
+    ("HUGGING_FACE_HUB_TOKEN", "huggingface"),
+    ("REPLICATE_API_TOKEN", "replicate"),
+    ("TOGETHER_API_KEY", "together"),
+    ("DEEPSEEK_API_KEY", "deepseek"),
+    ("XAI_API_KEY", "xai"),
+    ("PERPLEXITY_API_KEY", "perplexity"),
+    ("FIREWORKS_API_KEY", "fireworks"),
+    ("OPENROUTER_API_KEY", "openrouter"),
+    ("VOYAGE_API_KEY", "voyage"),
+    ("PINECONE_API_KEY", "pinecone"),
+    ("LANGSMITH_API_KEY", "langchain"),
+    ("LANGCHAIN_API_KEY", "langchain"),
+];
+
+/// The provider of a known AI key variable name.
+pub fn key_variable(name: &str) -> Option<&'static str> {
+    KEY_VARIABLES.iter().find(|(n, _)| *n == name).map(|(_, p)| *p)
+}
+
+/// A name that suggests a credential although it is not a known AI key
+/// variable (`GITHUB_TOKEN`, `DB_PASSWORD`, `X-Api-Key`, `Authorization`).
+pub fn credential_like_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase().replace('-', "_");
+    key_variable(name).is_some()
+        || n == "authorization"
+        || n == "proxy_authorization"
+        || ["key", "token", "secret", "password", "passwd", "pat", "credential", "credentials", "auth", "apikey"]
+            .iter()
+            .any(|s| n == *s || n.ends_with(&format!("_{s}")) || n.starts_with(&format!("{s}_")))
+        || n.contains("api_key")
+        || n.contains("apikey")
+        || n.contains("access_token")
+        || n.contains("secret")
+}
+
+/// An assignment of something to a known key variable: the name (group 1),
+/// then `=`, `:=` or `:`, then the rest of the line (group 2). The name may
+/// be quoted or a subscript (`os.environ["OPENAI_API_KEY"] = …`).
+static VARIABLE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    let names: Vec<&str> = KEY_VARIABLES.iter().map(|(n, _)| *n).collect();
+    Regex::new(&format!(r#"(?:^|[^A-Za-z0-9_])({})["'`]?\]?[ \t]*(?::=|=|:)(.*)"#, names.join("|"))).expect("variable regex")
+});
+
+/// What a value is, for the credential rules. The value itself is never
+/// kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueClass {
+    /// Empty, or only quotes.
+    Empty,
+    /// A reference to something else: `${VAR}`, `$VAR`, `{{ … }}`, `<…>`,
+    /// `%VAR%`, `${input:…}`.
+    Reference,
+    /// A literal that looks like a placeholder or test value.
+    Placeholder,
+    /// Any other literal.
+    Literal,
+}
+
+/// Classify a value (quotes already removed). Only the class leaves.
+pub fn classify(value: &str) -> ValueClass {
+    let v = value.trim();
+    let v = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")).map(str::trim).unwrap_or(v);
+    if v.is_empty() {
+        return ValueClass::Empty;
+    }
+    if v.starts_with('$') || v.starts_with('%') || v.contains("${") || v.contains("{{") || (v.starts_with('<') && v.ends_with('>')) {
+        return ValueClass::Reference;
+    }
+    if looks_like_placeholder(v) {
+        ValueClass::Placeholder
+    } else {
+        ValueClass::Literal
+    }
+}
+
+/// Whether a value looks like a placeholder or test value: one repeated
+/// character, a run of ten or more of one character, an ellipsis, a common
+/// placeholder word, or too short to be a key.
+pub fn looks_like_placeholder(v: &str) -> bool {
+    let lower = v.to_ascii_lowercase();
+    let mut chars = v.chars();
+    let first = chars.next();
+    if first.is_none_or(|f| chars.all(|c| c == f)) {
+        return true;
+    }
+    let mut run = 0usize;
+    let mut prev = None;
+    for c in v.chars() {
+        run = if Some(c) == prev { run + 1 } else { 1 };
+        prev = Some(c);
+        if run >= 10 {
+            return true;
+        }
+    }
+    v.chars().count() < 8
+        || lower.contains("...")
+        || lower.contains('…')
+        || lower.contains("***")
+        || [
+            "xxxx",
+            "your",
+            "example",
+            "placeholder",
+            "changeme",
+            "change_me",
+            "change-me",
+            "dummy",
+            "redacted",
+            "fake",
+            "test",
+            "sample",
+            "insert",
+            "replace",
+            "todo",
+            "fixme",
+            "123456789",
+            "abcdefgh",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
+        || matches!(lower.as_str(), "none" | "null" | "nil" | "true" | "false" | "undefined" | "secret" | "password")
+}
+
+/// The first value pattern a whole value matches, for values read by other
+/// parsers (MCP `env` and `headers`).
+pub fn value_pattern(value: &str) -> Option<&'static Pattern> {
+    let v = value.trim();
+    let v = v.strip_prefix("Bearer ").unwrap_or(v);
+    PATTERNS.iter().zip(PATTERN_RES.iter()).find(|(_, re)| re.is_match(v)).map(|(p, _)| p)
+}
+
+/// Byte offsets where each line starts, for 1-based line numbers.
+pub(crate) struct Lines(Vec<usize>);
+
+impl Lines {
+    pub(crate) fn new(text: &str) -> Self {
+        Lines(std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect())
+    }
+    /// The 1-based line of byte `offset`.
+    pub(crate) fn line(&self, offset: usize) -> usize {
+        self.0.partition_point(|s| *s <= offset)
+    }
+}
+
+fn asset(provider: Option<&str>, id: &str, path: &str, line: usize, confidence: Confidence, evidence: &str) -> AiAsset {
+    let mut a = AiAsset::new(
+        AiKind::AiCredential,
+        id,
+        Location { path: path.into(), line: Some(line) },
+        &format!("ai.credential.{id}"),
+        confidence,
+    );
+    a.provider = provider.map(str::to_string);
+    a.evidence = evidence.to_string();
+    a
+}
+
+/// A value-pattern credential asset.
+fn pattern_asset(p: &Pattern, path: &str, line: usize, placeholder: bool) -> AiAsset {
+    let mut a = asset(Some(p.provider), p.id, path, line, if placeholder { Confidence::Low } else { p.confidence }, p.evidence);
+    if let Some(n) = p.note {
+        a.notes.push(n.to_string());
+    }
+    if placeholder {
+        a.notes.push(PLACEHOLDER_NOTE.to_string());
+    }
+    a
+}
+
+/// A key-variable credential asset: the name is the variable's, from
+/// [`KEY_VARIABLES`].
+pub(crate) fn variable_asset(name: &'static str, provider: &str, path: &str, line: usize, class: ValueClass) -> Option<AiAsset> {
+    let placeholder = match class {
+        ValueClass::Literal => false,
+        ValueClass::Placeholder => true,
+        ValueClass::Empty | ValueClass::Reference => return None,
+    };
+    let mut a = AiAsset::new(
+        AiKind::AiCredential,
+        name,
+        Location { path: path.into(), line: Some(line) },
+        VARIABLE_DETECTOR,
+        if placeholder { Confidence::Low } else { Confidence::Medium },
+    );
+    a.provider = Some(provider.to_string());
+    a.evidence = VARIABLE_EVIDENCE.to_string();
+    if placeholder {
+        a.notes.push(PLACEHOLDER_NOTE.to_string());
+    }
+    Some(a)
+}
+
+/// The known name of `name`, as a `'static` string from [`KEY_VARIABLES`].
+fn static_name(name: &str) -> Option<(&'static str, &'static str)> {
+    KEY_VARIABLES.iter().find(|(n, _)| *n == name).copied()
+}
+
+/// The value at the start of `rest` (what follows `=` or `:`): a quoted
+/// string's content, or, when `bare` is allowed, the run up to whitespace or
+/// a delimiter. `None` when there is no value literal (`==`, an expression,
+/// an unclosed quote).
+fn value_after(rest: &str, bare: bool) -> Option<&str> {
+    if rest.starts_with('=') {
+        return None; // `==`
+    }
+    let r = rest.trim_start();
+    match r.chars().next() {
+        Some(q @ ('"' | '\'' | '`')) => {
+            let body = &r[1..];
+            body.find(q).map(|end| &body[..end])
+        }
+        Some(_) if bare => {
+            let end = r.find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '#' | ')' | '}' | ']' | '(')).unwrap_or(r.len());
+            Some(&r[..end])
+        }
+        _ => None,
+    }
+}
+
+/// The credential assets of one file's text: value patterns everywhere,
+/// and key variables (by [`parse_dotenv`] for `.env` files, by assignment
+/// elsewhere; `quoted_only` for source files). At most one asset per line:
+/// a value pattern wins over the key-variable rule on the same line.
+pub fn scan(rel_path: &str, text: &str, dotenv: bool, quoted_only: bool, warnings: &mut Vec<String>) -> Vec<AiAsset> {
+    let lines = Lines::new(text);
+    let mut by_line: std::collections::BTreeMap<usize, AiAsset> = std::collections::BTreeMap::new();
+    'patterns: for (p, re) in PATTERNS.iter().zip(PATTERN_RES.iter()) {
+        for c in re.captures_iter(text) {
+            let Some(m) = c.get(1) else { continue };
+            let line = lines.line(m.start());
+            if by_line.contains_key(&line) {
+                continue;
+            }
+            if by_line.len() >= MAX_PER_FILE {
+                break 'patterns;
+            }
+            let body = &m.as_str()[p.prefix.min(m.len())..];
+            by_line.insert(line, pattern_asset(p, rel_path, line, looks_like_placeholder(body)));
+        }
+    }
+    if dotenv {
+        for e in parse_dotenv(text) {
+            if by_line.len() >= MAX_PER_FILE {
+                break;
+            }
+            if let (Some((name, provider)), false) = (static_name(e.name), by_line.contains_key(&e.line)) {
+                if let Some(a) = variable_asset(name, provider, rel_path, e.line, classify(e.value)) {
+                    by_line.insert(e.line, a);
+                }
+            }
+        }
+    } else {
+        for c in VARIABLE_RE.captures_iter(text) {
+            if by_line.len() >= MAX_PER_FILE {
+                break;
+            }
+            let (Some(n), Some(rest)) = (c.get(1), c.get(2)) else { continue };
+            let line = lines.line(n.start());
+            let Some((name, provider)) = static_name(n.as_str()) else { continue };
+            if by_line.contains_key(&line) {
+                continue;
+            }
+            let Some(value) = value_after(rest.as_str(), !quoted_only) else { continue };
+            if let Some(a) = variable_asset(name, provider, rel_path, line, classify(value)) {
+                by_line.insert(line, a);
+            }
+        }
+    }
+    if by_line.len() >= MAX_PER_FILE {
+        warnings.push(format!("more than {MAX_PER_FILE} AI credential matches; the rest are not reported"));
+    }
+    by_line.into_values().collect()
+}
+
+/// Whether `file_name` is read as a `.env` file: `.env`, `.env.<suffix>`
+/// or `<name>.env`.
+pub fn is_dotenv(file_name: &str) -> bool {
+    let n = file_name.to_ascii_lowercase();
+    n == ".env" || n.starts_with(".env.") || (n.ends_with(".env") && n.len() > 4)
+}
+
+/// One `KEY=value` entry of a `.env` file. Borrowed from the file text;
+/// the value is for classification only and never leaves this module's
+/// callers' stack.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DotenvEntry<'a> {
+    pub name: &'a str,
+    /// The value with its quotes removed (the first line of a multi-line
+    /// quoted value).
+    pub value: &'a str,
+    /// 1-based line of the name.
+    pub line: usize,
+}
+
+/// Parse a `.env` file: `KEY=value`, `export KEY=value`, values bare (up to
+/// ` #`), single- or double-quoted; a double-quoted value may run over
+/// several lines, which are then skipped. Names are `[A-Za-z_][A-Za-z0-9_.-]*`
+/// of at most 128 bytes. Lines over [`MAX_DOTENV_LINE`] bytes and anything
+/// that is not an entry are skipped; at most [`MAX_DOTENV_ENTRIES`] entries.
+pub fn parse_dotenv(text: &str) -> Vec<DotenvEntry<'_>> {
+    let mut out = Vec::new();
+    let mut in_multiline: Option<char> = None;
+    for (i, raw) in text.lines().enumerate() {
+        if let Some(q) = in_multiline {
+            if raw.contains(q) {
+                in_multiline = None;
+            }
+            continue;
+        }
+        if out.len() >= MAX_DOTENV_ENTRIES {
+            break;
+        }
+        if raw.len() > MAX_DOTENV_LINE {
+            continue;
+        }
+        let line = raw.trim_start();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").map(str::trim_start).unwrap_or(line);
+        let Some(eq) = line.find('=') else { continue };
+        let name = line[..eq].trim_end();
+        let valid = !name.is_empty()
+            && name.len() <= 128
+            && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+        if !valid {
+            continue;
+        }
+        let rest = line[eq + 1..].trim_start();
+        let value = match rest.chars().next() {
+            Some(q @ ('"' | '\'')) => {
+                let body = &rest[1..];
+                match body.find(q) {
+                    Some(end) => &body[..end],
+                    None => {
+                        if q == '"' {
+                            in_multiline = Some(q);
+                        }
+                        body
+                    }
+                }
+            }
+            _ => {
+                let end = rest.find(" #").or_else(|| rest.find("\t#")).unwrap_or(rest.len());
+                rest[..end].trim_end()
+            }
+        };
+        out.push(DotenvEntry { name, value, line: i + 1 });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key-shaped value built at run time, so no key-shaped string is
+    /// committed: `prefix` and a body of letters and digits.
+    fn key(prefix: &str, len: usize) -> String {
+        let body: String = "Q7mZ2vK9pL4xR8nW3tB6yH1cJ5dF0gS".chars().cycle().take(len).collect();
+        format!("{prefix}{body}")
+    }
+
+    fn run(text: &str) -> Vec<AiAsset> {
+        scan("app.py", text, false, true, &mut Vec::new())
+    }
+
+    fn ids(v: &[AiAsset]) -> Vec<(&str, Option<usize>, Confidence)> {
+        v.iter().map(|a| (a.name.as_str(), a.location.line, a.confidence)).collect()
+    }
+
+    #[test]
+    fn every_pattern_names_its_source_and_matches_its_own_shape() {
+        let samples = [
+            ("anthropic-api-key", key("sk-ant-api03-", 40)),
+            ("openai-api-key", key("sk-proj-", 40)),
+            ("openai-legacy-key", key("sk-", 48)),
+            ("huggingface-token", key("hf_", 34)),
+            ("groq-api-key", key("gsk_", 52)),
+            ("replicate-api-token", key("r8_", 37)),
+            ("google-api-key", key("AIza", 35)),
+        ];
+        assert_eq!(samples.len(), PATTERNS.len());
+        for (id, k) in samples {
+            let p = PATTERNS.iter().find(|p| p.id == id).unwrap();
+            assert!(p.source.starts_with("https://"), "{id}");
+            let found = run(&format!("x = \"{k}\"\n"));
+            assert_eq!(ids(&found), [(id, Some(1), p.confidence)], "{id}");
+            let a = &found[0];
+            assert_eq!(a.evidence, p.evidence);
+            assert_eq!(a.detector, format!("ai.credential.{id}"));
+            assert_eq!(a.provider.as_deref(), Some(p.provider));
+            assert_eq!(value_pattern(&k).map(|p| p.id), Some(id));
+            // Nothing of the value in any field.
+            let json = serde_json::to_string(a).unwrap();
+            assert!(!json.contains(&k[k.len() - 12..]), "{json}");
+        }
+    }
+
+    #[test]
+    fn negatives_too_short_inside_words_or_other_prefixes() {
+        let short = key("sk-ant-", 10);
+        let text = format!(
+            "risk-{}\n{short}\nask_{}\nsk_live_{}\nmyhf_{}\ndesk-{}\n",
+            key("", 40),
+            key("", 40),
+            key("", 40),
+            key("", 40),
+            key("", 40)
+        );
+        assert!(run(&text).is_empty(), "{:?}", ids(&run(&text)));
+    }
+
+    #[test]
+    fn keys_in_comments_are_still_keys_and_placeholders_are_low() {
+        let text = format!("# old key: {}\napi_key = \"sk-proj-xxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n", key("sk-ant-api03-", 40));
+        assert_eq!(ids(&run(&text)), [("anthropic-api-key", Some(1), Confidence::High), ("openai-api-key", Some(2), Confidence::Low)]);
+        assert!(run(&text)[1].notes.contains(&PLACEHOLDER_NOTE.to_string()));
+    }
+
+    #[test]
+    fn key_variables_need_a_literal() {
+        let text = "\
+OPENAI_API_KEY = \"k9Q2mZ7vL4pX8rW3n\"
+ANTHROPIC_API_KEY = os.getenv(\"ANTHROPIC_API_KEY\")
+MISTRAL_API_KEY = os.environ[\"MISTRAL_API_KEY\"]
+os.environ[\"GROQ_API_KEY\"] = \"your-groq-key-here\"
+if HF_TOKEN == \"k9Q2mZ7vL4pX8rW3n\":
+COHERE_API_KEY = \"${COHERE_KEY}\"
+GEMINI_API_KEY = \"\"
+";
+        assert_eq!(ids(&run(text)), [("OPENAI_API_KEY", Some(1), Confidence::Medium), ("GROQ_API_KEY", Some(4), Confidence::Low)]);
+        // In configuration a bare value counts; a reference does not.
+        let yaml = "env:\n  OPENAI_API_KEY: k9Q2mZ7vL4pX8rW3n\n  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC }}\n";
+        let found = scan("ci.yml", yaml, false, false, &mut Vec::new());
+        assert_eq!(ids(&found), [("OPENAI_API_KEY", Some(2), Confidence::Medium)]);
+        assert_eq!(found[0].evidence, VARIABLE_EVIDENCE);
+        assert_eq!(found[0].detector, VARIABLE_DETECTOR);
+    }
+
+    #[test]
+    fn a_value_pattern_wins_on_its_line() {
+        let text = format!("OPENAI_API_KEY = \"{}\"\n", key("sk-proj-", 40));
+        assert_eq!(ids(&run(&text)), [("openai-api-key", Some(1), Confidence::High)]);
+    }
+
+    #[test]
+    fn dotenv_entries() {
+        let text = "# comment\nexport OPENAI_API_KEY=k9Q2mZ7vL4pX8rW3n # trailing\nANTHROPIC_API_KEY='your-key-here'\nGROQ_API_KEY=\nHF_TOKEN=\"multi\nline\"\nNOT A LINE\n9X=1\nMISTRAL_API_KEY=${VAULT_MISTRAL}\n";
+        let e = parse_dotenv(text);
+        let names: Vec<(&str, &str, usize)> = e.iter().map(|e| (e.name, e.value, e.line)).collect();
+        assert_eq!(
+            names,
+            [
+                ("OPENAI_API_KEY", "k9Q2mZ7vL4pX8rW3n", 2),
+                ("ANTHROPIC_API_KEY", "your-key-here", 3),
+                ("GROQ_API_KEY", "", 4),
+                ("HF_TOKEN", "multi", 5),
+                ("MISTRAL_API_KEY", "${VAULT_MISTRAL}", 9),
+            ]
+        );
+        let found = scan(".env", text, true, false, &mut Vec::new());
+        assert_eq!(
+            ids(&found),
+            [
+                ("OPENAI_API_KEY", Some(2), Confidence::Medium),
+                ("ANTHROPIC_API_KEY", Some(3), Confidence::Low),
+                ("HF_TOKEN", Some(5), Confidence::Low),
+            ]
+        );
+        assert!(is_dotenv(".env") && is_dotenv(".env.local") && is_dotenv("prod.env") && !is_dotenv(".envrc") && !is_dotenv("env"));
+    }
+
+    #[test]
+    fn dotenv_is_bounded() {
+        let long = format!("OPENAI_API_KEY={}\n", "a".repeat(MAX_DOTENV_LINE + 1));
+        assert!(parse_dotenv(&long).is_empty());
+        let many = "A=1\n".repeat(MAX_DOTENV_ENTRIES + 5);
+        assert_eq!(parse_dotenv(&many).len(), MAX_DOTENV_ENTRIES);
+        let mut w = Vec::new();
+        let keys: String = (0..MAX_PER_FILE + 3).map(|_| format!("{}\n", key("hf_", 34))).collect();
+        assert_eq!(scan("k.txt", &keys, false, false, &mut w).len(), MAX_PER_FILE);
+        assert_eq!(w.len(), 1);
+        assert!(!w[0].contains("hf_"));
+    }
+
+    #[test]
+    fn placeholders() {
+        for p in
+            ["xxxxxxxxxxxxxxxx", "your-api-key", "<OPENAI_API_KEY>", "sk-...", "AAAAAAAAAAAAAAAAAAAAAA", "abc", "changeme", "test-key-123"]
+        {
+            assert!(matches!(classify(p), ValueClass::Placeholder | ValueClass::Reference), "{p}");
+        }
+        for r in ["${OPENAI_API_KEY}", "$OPENAI_API_KEY", "{{ secrets.KEY }}", "${input:api-key}", "Bearer ${TOKEN}", "%KEY%"] {
+            assert_eq!(classify(r), ValueClass::Reference, "{r}");
+        }
+        assert_eq!(classify(" "), ValueClass::Empty);
+        assert_eq!(classify("k9Q2mZ7vL4pX8rW3n"), ValueClass::Literal);
+        assert_eq!(classify("Bearer k9Q2mZ7vL4pX8rW3n"), ValueClass::Literal);
+    }
+
+    #[test]
+    fn credential_like_names() {
+        for n in
+            ["GITHUB_TOKEN", "DB_PASSWORD", "X-Api-Key", "Authorization", "OPENAI_API_KEY", "SLACK_BOT_TOKEN", "apiKey", "CLIENT_SECRET"]
+        {
+            assert!(credential_like_name(n), "{n}");
+        }
+        for n in ["PATH", "LOG_LEVEL", "Content-Type", "NODE_ENV", "KEYBOARD", "MONKEY"] {
+            assert!(!credential_like_name(n), "{n}");
+        }
+    }
+}

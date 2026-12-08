@@ -269,3 +269,24 @@ path = "fuzz_targets/ast_go.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "dotenv"
+path = "fuzz_targets/dotenv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ai_endpoint_url"
+path = "fuzz_targets/ai_endpoint_url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp_config"
+path = "fuzz_targets/mcp_config.rs"
+test = false
+doc = false
+bench = false

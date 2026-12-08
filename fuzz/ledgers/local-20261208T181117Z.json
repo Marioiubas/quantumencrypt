@@ -1,0 +1,20 @@
+{
+  "commit": "f9a9fe5789412e5fa14b5ae2d44c2a68673f9024f8a77b3ac3d63278ccd84ecc",
+  "event": "local",
+  "run_id": "local-20261208T181117Z",
+  "targets": {
+    "ai_endpoint_url": {
+      "exit_status": 0,
+      "seconds": 61
+    },
+    "dotenv": {
+      "exit_status": 0,
+      "seconds": 61
+    },
+    "mcp_config": {
+      "exit_status": 0,
+      "seconds": 61
+    }
+  },
+  "total_cpu_hours": 0.051
+}

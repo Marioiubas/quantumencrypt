@@ -233,17 +233,16 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
         kinds.push("manifest");
         out.extend(f);
     }
-    if session.ai {
-        session.ai_assets.extend(ai::scan_text(file_name, rel_path, &text));
-    }
     if let Some(found) = kms::scan(file_name, ext.as_deref(), rel_path, &text, session) {
         kinds.push(found.kind);
         out.extend(found.findings);
     }
-    if let Some(lang) = ext.as_deref().and_then(source::Lang::from_extension) {
+    let lang = ext.as_deref().and_then(source::Lang::from_extension);
+    let mut analysis = None;
+    if let Some(lang) = lang {
         kinds.push(lang.label());
         let grammar = ext.as_deref().and_then(ast::Grammar::for_extension).filter(|g| g.is_enabled());
-        let analysis = match grammar.filter(|_| syntax && cfg!(feature = "ast")) {
+        analysis = match grammar.filter(|_| syntax && cfg!(feature = "ast")) {
             Some(g) => {
                 let a = analyze_guarded(|| ast::analyze(g, &text));
                 match a {
@@ -258,6 +257,12 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
             None => None,
         };
         out.extend(source::scan_source_with(lang, rel_path, &text, analysis.as_ref()));
+    }
+    if session.ai {
+        let mut w = Vec::new();
+        let found = ai::scan_text(file_name, rel_path, &text, lang.is_some(), analysis.as_ref(), &mut w);
+        session.ai_assets.extend(found);
+        session.warnings.append(&mut w);
     }
     match protocols::dialect_for(file_name, ext.as_deref()) {
         Some(protocols::Dialect::Ssh) => {

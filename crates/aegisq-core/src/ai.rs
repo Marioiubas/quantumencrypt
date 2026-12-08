@@ -198,6 +198,24 @@ pub struct AiAsset {
     /// digest pin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned: Option<bool>,
+    /// MCP servers only: the base name of the program the client starts
+    /// (`npx`, `uvx`, `docker`, a path's last segment), never the full path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 64))]
+    pub command: Option<String>,
+    /// MCP servers only: the package (`npx`, `uvx`) or image (`docker run`)
+    /// the command runs, when it is a plain name. No other argument is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = 256))]
+    pub package: Option<String>,
+    /// MCP servers only: the names of the environment variables the client
+    /// sets for the server. Values are never recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
+    /// MCP servers only: the names of the HTTP headers the client sends.
+    /// Values are never recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<String>,
     pub location: Location,
     /// Identifier of the rule that produced the asset.
     pub detector: String,
@@ -229,6 +247,10 @@ impl AiAsset {
             route: None,
             transport: None,
             pinned: None,
+            command: None,
+            package: None,
+            env: Vec::new(),
+            headers: Vec::new(),
             location,
             detector: detector.to_string(),
             confidence,

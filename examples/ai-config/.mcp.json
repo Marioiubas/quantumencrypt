@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "replace-with-your-token" }
+    },
+    "fetch": {
+      "command": "uvx",
+      "args": ["mcp-server-fetch==0.6.2"]
+    },
+    "sqlite": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-v", "/srv/data:/data", "mcp/sqlite:1.0.0", "--db-path", "/data/app.db"]
+    },
+    "search": {
+      "type": "http",
+      "url": "https://mcp.search.example/mcp",
+      "headers": { "Authorization": "Bearer ${SEARCH_MCP_TOKEN}" }
+    }
+  }
+}

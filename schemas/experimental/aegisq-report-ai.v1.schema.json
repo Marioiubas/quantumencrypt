@@ -23,6 +23,14 @@
       "description": "One discovered AI asset occurrence.",
       "type": "object",
       "properties": {
+        "command": {
+          "description": "MCP servers only: the base name of the program the client starts\n(`npx`, `uvx`, `docker`, a path's last segment), never the full path.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
         "confidence": {
           "$ref": "#/$defs/Confidence"
         },
@@ -47,6 +55,13 @@
             }
           ]
         },
+        "env": {
+          "description": "MCP servers only: the names of the environment variables the client\nsets for the server. Values are never recorded.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "evidence": {
           "description": "A fixed string per rule, never an excerpt of the scanned file.",
           "type": "string"
@@ -54,6 +69,13 @@
         "fingerprint": {
           "description": "fp1 over `path|detector|kind|provider|name` and the occurrence index\n([`assign_fingerprints`]).",
           "type": "string"
+        },
+        "headers": {
+          "description": "MCP servers only: the names of the HTTP headers the client sends.\nValues are never recorded.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "kind": {
           "$ref": "#/$defs/AiKind"
@@ -72,6 +94,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "package": {
+          "description": "MCP servers only: the package (`npx`, `uvx`) or image (`docker run`)\nthe command runs, when it is a plain name. No other argument is kept.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
         },
         "pinned": {
           "description": "MCP servers only: whether the package or image carries a version or\ndigest pin.",

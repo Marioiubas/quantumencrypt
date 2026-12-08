@@ -1,0 +1,567 @@
+//! AI endpoints and model identifiers (docs/design/aibom.md 2.3 and 3.3,
+//! AI-04): experimental, behind `aegisq scan --ai`, UNREVIEWED.
+//!
+//! **Where.** In source files, only inside string literals: with syntax
+//! analysis, the literals the grammar reports ([`ast::Analysis`]), so a URL
+//! in a comment gives nothing; without it (no grammar for the language,
+//! `--no-syntax`, or a build without tree-sitter), quoted text on lines that
+//! do not start with a comment marker. In configuration files (YAML, TOML,
+//! JSON, INI, properties, XML, `.env`), on lines that are not comments. In
+//! no other file.
+//!
+//! **What.** An endpoint is reported only when its host is in the table
+//! ([`HOSTS`]: exact hosts, and a few patterns with a fixed suffix such as
+//! `<resource>.openai.azure.com`); AIBOM never guesses that an unknown host
+//! is an AI service. A bare host counts only when it is the whole literal
+//! or configuration value. Model identifiers ([`MODEL_RE`]) count only when
+//! they are the whole literal or value, at low confidence (medium on a line
+//! that names a model key).
+//!
+//! **Normalisation first.** Every URL goes through [`normalise`] before any
+//! field is built: scheme, lower-cased host and explicit port only.
+//! Userinfo, path, query and fragment are dropped and never reach an asset;
+//! a URL that does not normalise gives nothing. Evidence is a fixed string
+//! per rule.
+
+use crate::ast;
+use aegisq_core::{AiAsset, AiEndpoint, AiKind, Confidence, Location};
+use regex::Regex;
+use std::sync::LazyLock;
+
+/// URLs longer than this are not normalised.
+pub const MAX_URL: usize = 2048;
+/// At most this many endpoint and model assets per file.
+pub const MAX_PER_FILE: usize = 1000;
+
+pub const SOURCE_ENDPOINT_EVIDENCE: &str = "AI endpoint host in a string literal";
+pub const CONFIG_ENDPOINT_EVIDENCE: &str = "AI endpoint host in configuration";
+pub const SOURCE_MODEL_EVIDENCE: &str = "AI model identifier in a string literal";
+pub const CONFIG_MODEL_EVIDENCE: &str = "AI model identifier in configuration";
+/// The note of an endpoint reached over plain `http` on a host that is not
+/// loopback.
+pub const PLAIN_HTTP_NOTE: &str = "plain http to an AI endpoint that is not on the loopback interface";
+/// The note of every model identifier.
+pub const MODEL_NOTE: &str = "model identifiers are heuristic; excluded from default policy gates";
+
+/// Normalise a URL to scheme, lower-cased host and explicit port. Userinfo,
+/// path, query and fragment are dropped. `None` for anything that is not
+/// `scheme://host[:port]...` with a scheme of letters, digits, `+ . -` (at
+/// most 16), a host of DNS labels (`[a-z0-9-]`, 1 to 63 bytes each, at most
+/// 253 in all, one trailing dot dropped) or a bracketed IPv6 literal, and a
+/// port from 1 to 65535. Percent-encoded or non-ASCII hosts are refused.
+pub fn normalise(url: &str) -> Option<AiEndpoint> {
+    if url.len() > MAX_URL {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    let valid_scheme = !scheme.is_empty()
+        && scheme.len() <= 16
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
+    if !valid_scheme {
+        return None;
+    }
+    let authority = &rest[..rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())];
+    // Userinfo ends at the last `@` of the authority.
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let (host, port) = split_host_port(hostport)?;
+    Some(AiEndpoint { scheme: scheme.to_ascii_lowercase(), host, port })
+}
+
+/// Split and check `host[:port]` (or `[v6]:port`).
+fn split_host_port(hostport: &str) -> Option<(String, Option<u16>)> {
+    let (host, port) = if let Some(v6) = hostport.strip_prefix('[') {
+        let (inner, after) = v6.split_once(']')?;
+        let valid = !inner.is_empty()
+            && inner.len() <= 45
+            && inner.contains(':')
+            && inner.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '.'));
+        if !valid {
+            return None;
+        }
+        let port = match after {
+            "" => None,
+            p => Some(p.strip_prefix(':')?),
+        };
+        (format!("[{}]", inner.to_ascii_lowercase()), port)
+    } else {
+        let (h, p) = match hostport.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (hostport, None),
+        };
+        (valid_host(h)?, p)
+    };
+    let port = match port {
+        None | Some("") => None,
+        Some(p) if p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()) => Some(p.parse::<u16>().ok().filter(|p| *p != 0)?),
+        Some(_) => return None,
+    };
+    Some((host, port))
+}
+
+/// A DNS host name, lower-cased, without its trailing dot.
+fn valid_host(h: &str) -> Option<String> {
+    let h = h.strip_suffix('.').unwrap_or(h).to_ascii_lowercase();
+    let ok = !h.is_empty()
+        && h.len() <= 253
+        && h.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    ok.then_some(h)
+}
+
+#[derive(Debug, Clone, Copy)]
+enum HostMatch {
+    /// The host equals the entry.
+    Exact(&'static str),
+    /// One DNS label, then the suffix (`<label>.openai.azure.com`).
+    LabelThen(&'static str),
+    /// The prefix, one label, then the suffix
+    /// (`bedrock-runtime.<region>.amazonaws.com`).
+    Around(&'static str, &'static str),
+    /// A loopback host on this port.
+    Loopback(u16),
+}
+
+/// One endpoint rule.
+#[derive(Debug)]
+pub struct HostRule {
+    matching: HostMatch,
+    pub provider: &'static str,
+    pub confidence: Confidence,
+    /// Where the host is documented.
+    pub source: &'static str,
+}
+
+const fn exact(host: &'static str, provider: &'static str, source: &'static str) -> HostRule {
+    HostRule { matching: HostMatch::Exact(host), provider, confidence: Confidence::High, source }
+}
+
+/// The endpoint table.
+pub static HOSTS: &[HostRule] = &[
+    exact("api.openai.com", "openai", "https://platform.openai.com/docs/api-reference/introduction"),
+    exact("api.anthropic.com", "anthropic", "https://docs.anthropic.com/en/api/overview"),
+    exact("generativelanguage.googleapis.com", "google", "https://ai.google.dev/api"),
+    exact("aiplatform.googleapis.com", "google", "https://cloud.google.com/vertex-ai/docs/reference/rest"),
+    exact("api.mistral.ai", "mistral", "https://docs.mistral.ai/api/"),
+    exact("api.cohere.com", "cohere", "https://docs.cohere.com/reference/about"),
+    exact("api.cohere.ai", "cohere", "https://docs.cohere.com/reference/about"),
+    exact("api.groq.com", "groq", "https://console.groq.com/docs/api-reference"),
+    exact("api-inference.huggingface.co", "huggingface", "https://huggingface.co/docs/api-inference/index"),
+    exact("router.huggingface.co", "huggingface", "https://huggingface.co/docs/inference-providers/index"),
+    exact("api.replicate.com", "replicate", "https://replicate.com/docs/reference/http"),
+    exact("api.together.xyz", "together", "https://docs.together.ai/reference"),
+    exact("api.deepseek.com", "deepseek", "https://api-docs.deepseek.com/"),
+    exact("api.x.ai", "xai", "https://docs.x.ai/docs/api-reference"),
+    exact("api.perplexity.ai", "perplexity", "https://docs.perplexity.ai/api-reference"),
+    exact("api.fireworks.ai", "fireworks", "https://docs.fireworks.ai/api-reference/introduction"),
+    HostRule {
+        matching: HostMatch::Exact("openrouter.ai"),
+        provider: "openrouter",
+        confidence: Confidence::Medium,
+        source: "https://openrouter.ai/docs/api-reference/overview",
+    },
+    HostRule {
+        matching: HostMatch::LabelThen(".openai.azure.com"),
+        provider: "azure",
+        confidence: Confidence::High,
+        source: "https://learn.microsoft.com/azure/ai-services/openai/reference",
+    },
+    HostRule {
+        matching: HostMatch::LabelThen(".services.ai.azure.com"),
+        provider: "azure",
+        confidence: Confidence::High,
+        source: "https://learn.microsoft.com/azure/ai-foundry/model-inference/reference/reference-model-inference-api",
+    },
+    HostRule {
+        matching: HostMatch::Around("bedrock-runtime.", ".amazonaws.com"),
+        provider: "aws",
+        confidence: Confidence::High,
+        source: "https://docs.aws.amazon.com/general/latest/gr/bedrock.html",
+    },
+    HostRule {
+        matching: HostMatch::Around("bedrock-runtime-fips.", ".amazonaws.com"),
+        provider: "aws",
+        confidence: Confidence::High,
+        source: "https://docs.aws.amazon.com/general/latest/gr/bedrock.html",
+    },
+    HostRule {
+        matching: HostMatch::LabelThen("-aiplatform.googleapis.com"),
+        provider: "google",
+        confidence: Confidence::High,
+        source: "https://cloud.google.com/vertex-ai/docs/reference/rest",
+    },
+    HostRule {
+        matching: HostMatch::Loopback(11434),
+        provider: "ollama",
+        confidence: Confidence::Low,
+        source: "https://github.com/ollama/ollama/blob/main/docs/api.md",
+    },
+];
+
+fn is_label(l: &str) -> bool {
+    !l.is_empty() && !l.contains('.') && !l.starts_with('-') && !l.ends_with('-')
+}
+
+fn is_loopback(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+/// The rule for a normalised host and port, if any.
+pub fn lookup(host: &str, port: Option<u16>) -> Option<&'static HostRule> {
+    HOSTS.iter().find(|r| match r.matching {
+        HostMatch::Exact(h) => host == h,
+        HostMatch::LabelThen(suffix) => host.strip_suffix(suffix).is_some_and(is_label),
+        HostMatch::Around(prefix, suffix) => host.strip_prefix(prefix).and_then(|m| m.strip_suffix(suffix)).is_some_and(is_label),
+        HostMatch::Loopback(p) => port == Some(p) && is_loopback(host),
+    })
+}
+
+/// A URL candidate: a scheme, `://`, then anything up to a delimiter.
+static URL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[A-Za-z][A-Za-z0-9+.-]{0,15}://[^\s"'`<>\\]{1,2048}"#).expect("url regex"));
+
+/// Model identifiers by family, the whole literal or value only.
+pub static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^(?:",
+        r"(?P<openai>gpt-(?:3\.5|4|4o|4\.1|4\.5|5)(?:-[a-z0-9.]+){0,4}|o[134](?:-mini|-preview|-pro)?(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?|chatgpt-4o-latest|text-embedding-(?:3-small|3-large|ada-002))",
+        r"|(?P<anthropic>claude-[a-z0-9]+(?:[-.@][a-z0-9]+){0,6})",
+        r"|(?P<google>gemini-[0-9](?:\.[0-9])?(?:-[a-z0-9.]+){0,5})",
+        r"|(?P<mistral>(?:mistral|codestral|pixtral|ministral|open-mistral|open-mixtral)-[a-z0-9]+(?:-[a-z0-9.]+){0,4})",
+        r"|(?P<cohere>command-r(?:-plus)?(?:-[0-9]{2}-[0-9]{4})?|command-a-[0-9]{2}-[0-9]{4})",
+        r"|(?P<meta>llama-?[0-9](?:\.[0-9])?(?:-[a-z0-9.]+){0,5})",
+        r")$"
+    ))
+    .expect("model regex")
+});
+
+/// The provider of a model identifier, if it is one.
+pub fn model_provider(id: &str) -> Option<&'static str> {
+    if id.len() > 64 {
+        return None;
+    }
+    let c = MODEL_RE.captures(id)?;
+    ["openai", "anthropic", "google", "mistral", "cohere", "meta"].into_iter().find(|g| c.name(g).is_some())
+}
+
+/// How a span was found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Context {
+    /// A string literal of a source file.
+    Source,
+    /// A value of a configuration file.
+    Config,
+}
+
+/// Whether a file is read as configuration by the endpoint rules.
+pub fn is_config(file_name: &str, ext: Option<&str>) -> bool {
+    super::credentials::is_dotenv(file_name)
+        || matches!(
+            ext,
+            Some("yaml" | "yml" | "toml" | "json" | "jsonc" | "ini" | "cfg" | "conf" | "properties" | "xml" | "env" | "tfvars")
+        )
+}
+
+struct Collector<'a> {
+    path: &'a str,
+    out: Vec<AiAsset>,
+    seen: std::collections::BTreeSet<(usize, AiKind, String)>,
+}
+
+impl Collector<'_> {
+    fn push(&mut self, a: AiAsset) {
+        if self.out.len() >= MAX_PER_FILE {
+            return;
+        }
+        if self.seen.insert((a.location.line.unwrap_or(0), a.kind, a.name.clone())) {
+            self.out.push(a);
+        }
+    }
+
+    fn endpoint(&mut self, line: usize, ctx: Context, host: &str, endpoint: Option<AiEndpoint>, rule: &HostRule) {
+        let mut a = AiAsset::new(
+            AiKind::AiEndpoint,
+            host,
+            Location { path: self.path.into(), line: Some(line) },
+            detector(ctx, "endpoint"),
+            rule.confidence,
+        );
+        a.provider = Some(rule.provider.to_string());
+        a.evidence = match ctx {
+            Context::Source => SOURCE_ENDPOINT_EVIDENCE,
+            Context::Config => CONFIG_ENDPOINT_EVIDENCE,
+        }
+        .to_string();
+        if endpoint.as_ref().is_some_and(|e| e.scheme == "http" && !is_loopback(&e.host)) {
+            a.notes.push(PLAIN_HTTP_NOTE.to_string());
+        }
+        a.endpoint = endpoint;
+        self.push(a);
+    }
+
+    /// Every URL in `span`, then the span as a bare host or model
+    /// identifier when it is nothing else.
+    fn span(&mut self, line: usize, ctx: Context, span: &str, model_key: bool) {
+        let mut any_url = false;
+        for m in URL_RE.find_iter(span) {
+            any_url = true;
+            let Some(e) = normalise(m.as_str()) else { continue };
+            if let Some(rule) = lookup(&e.host, e.port) {
+                let host = e.host.clone();
+                self.endpoint(line, ctx, &host, Some(e), rule);
+            }
+        }
+        let v = span.trim();
+        if any_url || v.is_empty() || v.len() > 260 {
+            return;
+        }
+        if let Some((host, port)) = split_host_port(v) {
+            if let Some(rule) = lookup(&host, port) {
+                self.endpoint(line, ctx, &host, None, rule);
+                return;
+            }
+        }
+        if let Some(provider) = model_provider(v) {
+            let confidence = if model_key { Confidence::Medium } else { Confidence::Low };
+            let mut a =
+                AiAsset::new(AiKind::AiModel, v, Location { path: self.path.into(), line: Some(line) }, detector(ctx, "model"), confidence);
+            a.provider = Some(provider.to_string());
+            a.evidence = match ctx {
+                Context::Source => SOURCE_MODEL_EVIDENCE,
+                Context::Config => CONFIG_MODEL_EVIDENCE,
+            }
+            .to_string();
+            a.notes.push(MODEL_NOTE.to_string());
+            self.push(a);
+        }
+    }
+}
+
+fn detector(ctx: Context, what: &str) -> &'static str {
+    match (ctx, what) {
+        (Context::Source, "endpoint") => "ai.endpoint.source",
+        (Context::Config, "endpoint") => "ai.endpoint.config",
+        (Context::Source, _) => "ai.model.source",
+        (Context::Config, _) => "ai.model.config",
+    }
+}
+
+/// Whether a line names a model key (`model=`, `"model":`, `MODEL_ID:`).
+fn names_model_key(line: &str) -> bool {
+    line.to_ascii_lowercase().contains("model")
+}
+
+/// The content of a string literal's source text: the prefix letters
+/// (`b`, `r`, `f`, `@`, `$`...), quotes and raw-string hashes removed.
+fn literal_content(lit: &str) -> &str {
+    let start = lit.find(['"', '\'', '`']).unwrap_or(0);
+    lit[start..].trim_start_matches(['"', '\'', '`']).trim_end_matches('#').trim_end_matches(['"', '\'', '`'])
+}
+
+/// Quoted segments of a line, for files without syntax analysis.
+static QUOTED_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`"#).expect("quoted regex"));
+
+/// Line comment markers of source and configuration files.
+fn is_comment_line(line: &str) -> bool {
+    let t = line.trim_start();
+    ["#", "//", "/*", "*", "--", ";", "<!--", "%", "'"].iter().any(|m| t.starts_with(m))
+}
+
+static ANY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s).+").expect("any"));
+
+/// The endpoint and model assets of a source file: in the string literals
+/// of `analysis` when there is one, else in quoted text of lines that are
+/// not comments.
+pub fn scan_source(rel_path: &str, text: &str, analysis: Option<&ast::Analysis>) -> Vec<AiAsset> {
+    let lines = super::credentials::Lines::new(text);
+    let mut c = Collector { path: rel_path, out: Vec::new(), seen: Default::default() };
+    match analysis {
+        Some(a) => {
+            for r in a.string_literal_matches(text, &ANY_RE) {
+                let line_no = lines.line(r.start);
+                let line_text = text.lines().nth(line_no - 1).unwrap_or_default();
+                let model_key = names_model_key(line_text);
+                c.span(line_no, Context::Source, literal_content(&text[r]), model_key);
+            }
+        }
+        None => {
+            for (i, line) in text.lines().enumerate() {
+                if is_comment_line(line) || line.len() > 64 * 1024 {
+                    continue;
+                }
+                let model_key = names_model_key(line);
+                for m in QUOTED_RE.find_iter(line) {
+                    let s = m.as_str();
+                    c.span(i + 1, Context::Source, &s[1..s.len() - 1], model_key);
+                }
+            }
+        }
+    }
+    c.out
+}
+
+/// The endpoint and model assets of a configuration file: on each line
+/// that is not a comment, URLs anywhere (before a ` #` comment), and the
+/// quoted segments and the value after `=` or `:` as a whole.
+pub fn scan_config(rel_path: &str, text: &str) -> Vec<AiAsset> {
+    let mut c = Collector { path: rel_path, out: Vec::new(), seen: Default::default() };
+    for (i, raw) in text.lines().enumerate() {
+        if is_comment_line(raw) || raw.len() > 64 * 1024 {
+            continue;
+        }
+        let line = raw.find(" #").map_or(raw, |p| &raw[..p]);
+        let model_key = names_model_key(line);
+        let mut spans: Vec<&str> = QUOTED_RE.find_iter(line).map(|m| &m.as_str()[1..m.as_str().len() - 1]).collect();
+        if spans.is_empty() {
+            let value = match (line.find('='), line.find(": ")) {
+                (Some(e), Some(c)) => &line[e.min(c) + 1..],
+                (Some(e), None) => &line[e + 1..],
+                (None, Some(c)) => &line[c + 1..],
+                (None, None) => line.trim_start().strip_prefix("- ").unwrap_or(line),
+            };
+            spans.push(value.trim().trim_end_matches(','));
+        }
+        for s in spans {
+            c.span(i + 1, Context::Config, s, model_key);
+        }
+    }
+    c.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ep(s: &str, h: &str, p: Option<u16>) -> Option<AiEndpoint> {
+        Some(AiEndpoint { scheme: s.into(), host: h.into(), port: p })
+    }
+
+    #[test]
+    fn normalise_keeps_scheme_host_and_port_only() {
+        assert_eq!(normalise("https://api.openai.com/v1/chat?x=1#f"), ep("https", "api.openai.com", None));
+        assert_eq!(normalise("HTTPS://user:pa:ss@API.OpenAI.com.:8443/v1"), ep("https", "api.openai.com", Some(8443)));
+        assert_eq!(normalise("http://a@b@localhost:11434"), ep("http", "localhost", Some(11434)));
+        assert_eq!(normalise("http://[::1]:11434/api"), ep("http", "[::1]", Some(11434)));
+        assert_eq!(normalise("wss://h.example:443?q"), ep("wss", "h.example", Some(443)));
+        assert_eq!(normalise("https://h.example:/x"), ep("https", "h.example", None));
+        for bad in [
+            "api.openai.com",
+            "://api.openai.com",
+            "1http://h",
+            "https://",
+            "https://h:0",
+            "https://h:65536",
+            "https://h:12a",
+            "https://h%2eexample",
+            "https://ex ample.com",
+            "https://-h.example",
+            "https://h..example",
+            "https://[zz]:1",
+            "https://[::1",
+            "https://ünï.example",
+            "a-very-long-scheme-name://h",
+        ] {
+            assert_eq!(normalise(bad), None, "{bad}");
+        }
+        assert_eq!(normalise(&format!("https://h/{}", "a".repeat(MAX_URL))), None);
+        let long_label = format!("https://{}.example", "a".repeat(64));
+        assert_eq!(normalise(&long_label), None);
+    }
+
+    #[test]
+    fn host_table() {
+        assert_eq!(lookup("api.openai.com", None).unwrap().provider, "openai");
+        assert_eq!(lookup("my-res.openai.azure.com", None).unwrap().provider, "azure");
+        assert!(lookup("a.b.openai.azure.com", None).is_none());
+        assert!(lookup("openai.azure.com", None).is_none());
+        assert_eq!(lookup("bedrock-runtime.eu-west-1.amazonaws.com", Some(443)).unwrap().provider, "aws");
+        assert!(lookup("bedrock.eu-west-1.amazonaws.com", None).is_none());
+        assert_eq!(lookup("us-central1-aiplatform.googleapis.com", None).unwrap().provider, "google");
+        assert_eq!(lookup("localhost", Some(11434)).unwrap().provider, "ollama");
+        assert!(lookup("localhost", Some(8080)).is_none());
+        assert!(lookup("api.openai.com.evil.example", None).is_none());
+        assert!(lookup("example.com", None).is_none());
+        for r in HOSTS {
+            assert!(r.source.starts_with("https://"));
+        }
+    }
+
+    #[test]
+    fn models() {
+        for (id, p) in [
+            ("gpt-4o", "openai"),
+            ("gpt-4o-mini-2024-07-18", "openai"),
+            ("o3-mini", "openai"),
+            ("claude-sonnet-4-5", "anthropic"),
+            ("claude-3-5-haiku-20241022", "anthropic"),
+            ("gemini-2.5-pro", "google"),
+            ("mistral-large-latest", "mistral"),
+            ("command-r-plus", "cohere"),
+            ("llama-3.1-70b", "meta"),
+        ] {
+            assert_eq!(model_provider(id), Some(p), "{id}");
+        }
+        for not in ["gpt", "GPT-4", "gpt-4 is great", "claude", "o2", "my-gpt-4o", "gemini", "x-claude-3"] {
+            assert_eq!(model_provider(not), None, "{not}");
+        }
+    }
+
+    fn names(v: &[AiAsset]) -> Vec<(AiKind, &str, Option<usize>)> {
+        v.iter().map(|a| (a.kind, a.name.as_str(), a.location.line)).collect()
+    }
+
+    #[test]
+    fn source_without_analysis_reads_quotes_on_code_lines() {
+        let text = "# https://api.anthropic.com/v1\nclient = OpenAI(base_url=\"https://api.openai.com/v1\")  # https://api.mistral.ai\nhost = 'api.groq.com'\nother = \"https://example.com/api.openai.com\"\nm = \"gpt-4o\"\nprint(\"use gpt-4o for this\")\n";
+        let got = scan_source("app.rb", text, None);
+        assert_eq!(
+            names(&got),
+            [
+                (AiKind::AiEndpoint, "api.openai.com", Some(2)),
+                (AiKind::AiEndpoint, "api.groq.com", Some(3)),
+                (AiKind::AiModel, "gpt-4o", Some(5))
+            ]
+        );
+        assert_eq!(got[0].endpoint, ep("https", "api.openai.com", None));
+        assert_eq!(got[0].evidence, SOURCE_ENDPOINT_EVIDENCE);
+        assert_eq!(got[1].endpoint, None);
+        assert_eq!(got[2].confidence, Confidence::Low);
+        assert_eq!(got[2].notes, [MODEL_NOTE]);
+    }
+
+    #[cfg(feature = "ast")]
+    #[test]
+    fn source_with_analysis_reads_string_literals_only() {
+        let text = "# https://api.anthropic.com/v1\nclient = OpenAI(base_url=\"https://api.openai.com/v1\")  # https://api.mistral.ai\nx = 1  # model=\"gpt-4o\"\nmodel = \"\"\"claude-sonnet-4-5\"\"\"\nu = f\"http://{h}:11434\"\n";
+        let a = ast::analyze(ast::Grammar::Python, text).expect("analysis");
+        let got = scan_source("app.py", text, Some(&a));
+        assert_eq!(names(&got), [(AiKind::AiEndpoint, "api.openai.com", Some(2)), (AiKind::AiModel, "claude-sonnet-4-5", Some(4))]);
+        assert_eq!(got[1].confidence, Confidence::Medium);
+    }
+
+    #[test]
+    fn config_values_and_comments() {
+        let text = "# base: https://api.anthropic.com\nbase_url: https://zqxu:zqxt@my-res.openai.azure.com/zqxp?api-version=zqxq # zqxc\nhost = api.mistral.ai\n\"endpoint\": \"http://bedrock-runtime.us-east-1.amazonaws.com\",\nmodel: claude-3-5-haiku-20241022\nname: not-gpt-4o\nOLLAMA=http://localhost:11434\n";
+        let got = scan_config("config.yaml", text);
+        assert_eq!(
+            names(&got),
+            [
+                (AiKind::AiEndpoint, "my-res.openai.azure.com", Some(2)),
+                (AiKind::AiEndpoint, "api.mistral.ai", Some(3)),
+                (AiKind::AiEndpoint, "bedrock-runtime.us-east-1.amazonaws.com", Some(4)),
+                (AiKind::AiModel, "claude-3-5-haiku-20241022", Some(5)),
+                (AiKind::AiEndpoint, "localhost", Some(7)),
+            ]
+        );
+        assert_eq!(got[2].notes, [PLAIN_HTTP_NOTE]);
+        assert!(got[4].notes.is_empty());
+        assert_eq!(got[3].confidence, Confidence::Medium);
+        let json = serde_json::to_string(&got).unwrap();
+        assert!(!json.contains("zqx"), "{json}");
+    }
+}

@@ -485,5 +485,29 @@ def main():
     write("ldap_ber", "postgres-error", b"\xffE\x00\x00\x00\x2aSFATAL\x00C0A000\x00Munsupported frontend protocol\x00\x00")
     write("ldap_ber", "postgres-s-injected", b"\xffS\x16\x03\x01")
 
+    # dotenv: the AI fixture's .env, and inputs that stress the parser (export,
+    # quotes, an unclosed multi-line value, invalid names, a key-shaped value
+    # built here so none is committed outside the corpus).
+    ai = ROOT / "examples" / "ai-config"
+    write("dotenv", "fixture.env", (ai / ".env").read_bytes())
+    write("dotenv", "shapes.env", b"export OPENAI_API_KEY='abc def'\nHF_TOKEN=\"multi\nline\"\n9BAD=1\n=x\nA.B-C=v # c\nGROQ_API_KEY=${G}\n")
+    write("dotenv", "patterns.txt", b"k = \"sk-ant-api03-" + b"Q7mZ2vK9" * 4 + b"\"\nos.environ[\"OPENAI_API_KEY\"] = \"" + b"Q7mZ2vK9" * 2 + b"\"\n")
+
+    # ai_endpoint_url: a URL on its own, then configuration and source lines.
+    write("ai_endpoint_url", "url", b"https://user:pass@API.OpenAI.com.:8443/v1/chat?key=x#frag")
+    write("ai_endpoint_url", "ipv6", b"http://[::1]:11434/api/chat")
+    write("ai_endpoint_url", "settings.yaml", (ai / "config" / "settings.yaml").read_bytes())
+    write("ai_endpoint_url", "app.py", (ai / "src" / "app.py").read_bytes())
+    write("ai_endpoint_url", "server.ts", (ai / "src" / "server.ts").read_bytes())
+
+    # mcp_config: the first byte picks the file name (MCP_FILES in
+    # crates/aegisq-discovery/src/fuzz.rs: .mcp.json, mcp.json,
+    # claude_desktop_config.json, fuzz.json).
+    write("mcp_config", "mcp.json", b"\x00" + (ai / ".mcp.json").read_bytes())
+    write("mcp_config", "vscode-mcp.jsonc", b"\x01" + (ai / ".vscode" / "mcp.json").read_bytes())
+    write("mcp_config", "settings-shape.json", b"\x03" + b'{"mcp": {"servers": {"m": {"command": "C:\\\\tools\\\\srv.exe", "args": ["run"]}}}}')
+    write("mcp_config", "truncated.json", b"\x02" + b'{"mcpServers": {"x": {"command": "npx", "args": ["-y", "pk')
+    write("mcp_config", "nested.json", b"\x00" + b'{"mcpServers": ' + b"[" * 40 + b"]" * 40 + b"}")
+
 if __name__ == "__main__":
     main()

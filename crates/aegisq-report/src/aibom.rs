@@ -12,6 +12,10 @@
 //! | `mcp-server` over stdio or unknown | `components[]`, `type: "application"` |
 //! | `ai-credential` | no element: an `aegisq:ai.credential` property of the subject, `provider:rule@path:line`, never a value |
 //!
+//! An MCP server's command base name, package or image, and the names (never
+//! the values) of its `env` variables and headers travel as `aegisq:mcp.*`
+//! properties.
+//!
 //! Every element carries `aegisq:ai.kind`, `aegisq:detector` and
 //! `aegisq:confidence` properties, and one `aegisq:fingerprint` per
 //! occurrence (`aegisq:suppressed` for an occurrence suppressed with
@@ -106,6 +110,14 @@ fn properties(group: &[&AiAsset]) -> Vec<Value> {
     if let Some(pinned) = first.pinned {
         p.push(prop("aegisq:mcp.pinned", pinned));
     }
+    if let Some(c) = &first.command {
+        p.push(prop("aegisq:mcp.command", c));
+    }
+    if let Some(pkg) = &first.package {
+        p.push(prop("aegisq:mcp.package", pkg));
+    }
+    p.extend(first.env.iter().map(|n| prop("aegisq:mcp.env", n)));
+    p.extend(first.headers.iter().map(|n| prop("aegisq:mcp.header", n)));
     let mut notes: Vec<&String> = group.iter().flat_map(|a| &a.notes).collect();
     notes.sort();
     notes.dedup();

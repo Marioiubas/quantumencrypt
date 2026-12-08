@@ -1,0 +1,10 @@
+# Synthetic application settings.
+llm:
+  # base_url: https://api.anthropic.com
+  base_url: https://example-resource.openai.azure.com/openai/deployments/chat?api-version=2024-10-21
+  model: gpt-4o-mini
+summaries:
+  endpoint: "https://bedrock-runtime.eu-west-1.amazonaws.com"
+  model_id: claude-3-5-haiku-20241022
+search:
+  url: https://search.internal.example/api

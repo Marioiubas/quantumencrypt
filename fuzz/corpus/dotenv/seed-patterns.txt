@@ -1,0 +1,2 @@
+k = "sk-ant-api03-Q7mZ2vK9Q7mZ2vK9Q7mZ2vK9Q7mZ2vK9"
+os.environ["OPENAI_API_KEY"] = "Q7mZ2vK9Q7mZ2vK9"

@@ -1,0 +1,15 @@
+// VS Code workspace MCP servers (JSON with comments).
+{
+  "servers": {
+    /* Time zone lookups for the scheduling agent. */
+    "time": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["mcp-server-time"],
+    },
+    "docs": {
+      "type": "sse",
+      "url": "http://docs-mcp.internal.example:8080/sse",
+    },
+  },
+}
