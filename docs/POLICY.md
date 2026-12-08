@@ -159,6 +159,68 @@ They are a starting point, not a ruling:
 - Whoever controls the rule file controls the gate. A waiver can hide any finding but a private key, so keep the rule file under review, and pin it with `--policy-sha256` where the rules must not change with the code under test. See T26 in [THREAT_MODEL.md](THREAT_MODEL.md).
 - `policy check` makes no network access and reads only the two files it is given.
 
+## AI assets (experimental)
+
+Behind the non-default `experimental-ai` feature, outside the stability contract and **UNREVIEWED**, a v1 rule file can also gate the AI assets that `aegisq scan --ai` writes into a JSON report (`ai_assets`). The design is [design/aibom.md](design/aibom.md) section 6. The keys are additive: every rule file that loads today loads with the same meaning, and a crypto rule never matches an AI asset.
+
+A rule file that uses any of these keys fails with exit 2 (unknown field) in a build without the feature, as in every 1.0 binary, so it fails closed. Its schema is published apart from the v1 schema, as `schemas/experimental/aegisq-policy-rules-ai.v1.schema.json`; `schemas/aegisq-policy-rules.v1.schema.json` is unchanged.
+
+| Key | Values |
+|---|---|
+| `match.asset` | Also `ai-sdk`, `agent-framework`, `vector-db`, `mcp-server`, `ai-endpoint`, `ai-model`, `ai-credential` |
+| `match.provider` | Globs over the asset's attributed provider, case-insensitive |
+| `match.host` | Globs over the normalised endpoint host, case-insensitive |
+| `match.route` | `default-provider`, `gateway`, `other-host`, `unresolved` |
+| `match.approved` | `true` or `false`: whether the asset is in the file's `[ai]` approved lists. An `ai-endpoint` is approved when its host is listed; an `mcp-server` when its package is in `approved_mcp_servers` or its host is listed; an `ai-sdk` with a resolved base URL when that host is listed. Other kinds never match `approved` |
+| `[ai] approved_hosts` | Exact hosts only |
+| `[ai] approved_mcp_servers` | Exact server package names only |
+
+Rules for AI rules:
+
+- A rule matches AI assets when `match.asset` names an AI kind or the rule uses `provider`, `host`, `route` or `approved`. It cannot also name a cryptographic asset type, algorithm, family, status or usage: a rule is about one or the other.
+- `scope` cannot be used on an AI rule: AI assets have no scopes.
+- **Approval is exact.** A wildcard or pattern in `approved_hosts` or `approved_mcp_servers` (`*.openai.azure.com`, `ai-*`, `[a-z].example`) is refused when the file is loaded (exit 2), never read as a pattern. On multi-tenant provider domains a wildcard would approve any customer's resource, including one an attacker owns. Globs are only for `match.provider` and `match.host`, which narrow a rule and never approve anything.
+
+Example, abridged from `crates/aegisq-cli/tests/policy/ai-gate.toml`:
+
+```toml
+schema_version = 1
+
+[ai]
+approved_hosts = ["ai-gateway.internal.example"]
+approved_mcp_servers = ["@modelcontextprotocol/server-github"]
+
+[[rule]]
+id = "ai.no-direct-provider"
+description = "Code and configuration reach AI providers only through the gateway"
+match = { asset = ["ai-endpoint"], approved = false }
+severity = "high"
+
+[[rule]]
+id = "ai.mcp-approved-only"
+description = "Only approved MCP servers in shared configuration"
+match = { asset = ["mcp-server"], approved = false }
+severity = "medium"
+
+[[rule]]
+id = "ai.local-models-allowed"
+description = "Local model servers on loopback are allowed"
+action = "waive"
+match = { host = ["localhost"] }
+```
+
+`policy check` built with `experimental-ai` reads `ai_assets` from a JSON report, recomputes their fingerprints and prints, on standard error, that AI assets are evaluated (experimental, UNREVIEWED). A malformed `ai_assets` array is an error (exit 2), not an empty inventory. When the rules use AI keys but the input is a CBOM or a report without AI assets, the output says so: no AI assets is not evidence that no AI is used. Entries for AI assets name the kind, provider, host, route, path, line and fingerprint, never the evidence.
+
+### AI credentials
+
+Every `ai-credential` asset is a violation of the built-in rule `aegisq.ai-credential` (severity high) whenever a report carries AI assets, on any date and whatever the rules say:
+
+- no `aegisq:ignore` suppression, even one edited into a report by hand, is applied to it;
+- a waive rule clears it only when its `match.asset` names `ai-credential` explicitly and it has both `paths` and `until`, for example for a test fixture directory; a waiver without them is rejected when the file is loaded (exit 2). A broad waiver for other AI kinds never clears a credential;
+- `--fail-on` can exclude it only by excluding all high findings.
+
+The waiver keeps the entry visible as `waived`. As for private keys, the credential's value never reaches any output: the report holds only its provider, pattern, path and line.
+
 ## Unified data-policy document (experimental)
 
 Behind the non-default `experimental-data-policy` feature, outside the stability contract and **UNREVIEWED**, AegisQ reads a second policy format: the unified data-policy document of [design/data-policy.md](design/data-policy.md) (`kind = "aegisq-policy"`, `schema_version = 2`). It carries data-in-use policy (classes, categories, source bindings, built-in detector names, destinations, flows, modes, velocity limits, a kill-switch declaration, waivers) beside crypto posture (`[crypto]`, with the keys and meaning of `aegisq.toml` and of `[[rule]]` above) and `[discovery.ai]`. Waivers live only in the org policy or in a separate waiver file (`kind = "aegisq-policy-waivers"`) whose SHA-256 the org pins in `[waivers] file_sha256`; a waiver in a project file is refused. The format is published as `schemas/aegisq-policy.v2.schema.json`; [crates/aegisq-policy/tests/data_policy/](../crates/aegisq-policy/tests/data_policy/) holds a synthetic org policy, project policy and waiver file.

@@ -7,6 +7,8 @@
 //! * [`markdown`]: a prioritised migration report for people.
 //! * [`text`]: a terminal summary.
 //! * [`diff`]: compares two scans, as evidence of migration progress.
+//! * [`feed`]: the crypto and AI inventory as JSON Lines
+//!   (`aegisq scan --inventory-feed`; experimental, UNREVIEWED).
 //! * [`cbom_in`]: reads a CBOM back (AegisQ's own exactly, other tools' best
 //!   effort), so `diff` and `policy check` accept CBOM input.
 //! * `attest` (feature `signing`, UNREVIEWED): in-toto statements over
@@ -27,6 +29,7 @@ pub mod attest;
 pub mod cbom;
 pub mod cbom_in;
 pub mod diff;
+pub mod feed;
 #[doc(hidden)]
 pub mod fuzz;
 pub mod markdown;

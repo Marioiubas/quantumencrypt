@@ -1,0 +1,239 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-langchain-anthropic"
+files = [
+    "pyproject.toml",
+    "langchain_anthropic/_client_utils.py",
+    "langchain_anthropic/llms.py",
+]
+
+[[label]]
+file = "langchain_anthropic/_client_utils.py"
+line = 17
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/_client_utils.py"
+line = 22
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/_client_utils.py"
+line = 34
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/_client_utils.py"
+line = 54
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/_client_utils.py"
+line = 71
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "default base URL"
+
+[[label]]
+file = "langchain_anthropic/_client_utils.py"
+line = 74
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/_client_utils.py"
+line = 98
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "default base URL"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 9
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 10
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 11
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 15
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 16
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 17
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 18
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 19
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 20
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 31
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 59
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "default base URL"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 92
+kind = "ai-sdk"
+provider = "anthropic"
+note = "client construction anthropic.Anthropic("
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 99
+kind = "ai-sdk"
+provider = "anthropic"
+note = "client construction anthropic.AsyncAnthropic("
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 107
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_anthropic/llms.py"
+line = 108
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "pyproject.toml"
+line = 25
+kind = "ai-sdk"
+provider = "anthropic"
+note = "dependency anthropic"
+
+[[label]]
+file = "pyproject.toml"
+line = 26
+kind = "agent-framework"
+provider = "langchain"
+note = "dependency langchain-core"
+
+[[label]]
+file = "pyproject.toml"
+line = 55
+kind = "agent-framework"
+provider = "langgraph"
+note = "test dependency langgraph-prebuilt"
+
+[[label]]
+file = "pyproject.toml"
+line = 56
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "test dependency langchain-tests (test harness)"
+
+[[label]]
+file = "pyproject.toml"
+line = 57
+kind = "agent-framework"
+provider = "langchain"
+note = "test dependency langchain"
+
+[[label]]
+file = "pyproject.toml"
+line = 68
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "uv source override of a listed dependency"
+
+[[label]]
+file = "pyproject.toml"
+line = 69
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "uv source override of a listed dependency"
+
+[[label]]
+file = "pyproject.toml"
+line = 70
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "uv source override of a listed dependency"

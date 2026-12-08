@@ -581,3 +581,21 @@ fn schemas_pin_their_versions_and_reject_unknown_rule_keys() {
     required.sort();
     assert_eq!(required, ["description", "id"]);
 }
+
+/// Without the `ai` feature (the default build), the AI rule keys do not
+/// exist: a rule file that uses them is refused when it is loaded, as
+/// AegisQ 1.0 refuses it, so `policy check` exits 2 (fails closed).
+#[cfg(not(feature = "ai"))]
+#[test]
+fn ai_rule_keys_are_refused_without_the_ai_feature() {
+    for text in [
+        "schema_version = 1\n[ai]\napproved_hosts = [\"ai-gateway.internal.example\"]\n",
+        "schema_version = 1\n[[rule]]\nid = \"r\"\ndescription = \"d\"\nseverity = \"low\"\nmatch = { asset = [\"ai-endpoint\"] }\n",
+        "schema_version = 1\n[[rule]]\nid = \"r\"\ndescription = \"d\"\nseverity = \"low\"\nmatch = { provider = [\"openai\"] }\n",
+        "schema_version = 1\n[[rule]]\nid = \"r\"\ndescription = \"d\"\nseverity = \"low\"\nmatch = { host = [\"api.openai.com\"] }\n",
+        "schema_version = 1\n[[rule]]\nid = \"r\"\ndescription = \"d\"\nseverity = \"low\"\nmatch = { route = [\"gateway\"] }\n",
+        "schema_version = 1\n[[rule]]\nid = \"r\"\ndescription = \"d\"\nseverity = \"low\"\nmatch = { approved = false }\n",
+    ] {
+        assert!(matches!(RuleSet::from_bytes(text.as_bytes()), Err(RulesError::Parse(_))), "accepted without the ai feature:\n{text}");
+    }
+}

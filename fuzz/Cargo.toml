@@ -24,7 +24,8 @@ aegisq-probe = { path = "../crates/aegisq-probe" }
 aegisq-bench = { path = "../crates/aegisq-bench" }
 # `signing`: the experimental-signing parsers (allowed signers, statements, SSHSIG).
 aegisq-report = { path = "../crates/aegisq-report", features = ["signing"] }
-aegisq-policy = { path = "../crates/aegisq-policy" }
+# `ai`: the AI rule keys of policy rule files (experimental-ai).
+aegisq-policy = { path = "../crates/aegisq-policy", features = ["ai"] }
 
 [workspace]
 members = ["."]

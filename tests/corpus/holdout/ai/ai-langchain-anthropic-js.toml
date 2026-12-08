@@ -1,0 +1,131 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-langchain-anthropic-js"
+files = [
+    "package.json",
+    "dist/utils/params.js",
+]
+
+[[label]]
+file = "dist/utils/params.js"
+line = 3
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 4
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 5
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 6
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 7
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 8
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 9
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 12
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 13
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 14
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 15
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 27
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "dist/utils/params.js"
+line = 44
+kind = "ai-model"
+note = "model identifier prefix"
+
+[[label]]
+file = "package.json"
+line = 17
+kind = "ai-sdk"
+provider = "anthropic"
+note = "dependency @anthropic-ai/sdk"
+
+[[label]]
+file = "package.json"
+line = 21
+kind = "agent-framework"
+provider = "langchain"
+note = "peer dependency @langchain/core"
+
+[[label]]
+file = "package.json"
+line = 24
+kind = "ai-sdk"
+provider = "anthropic"
+note = "dev dependency @anthropic-ai/vertex-sdk"
+
+[[label]]
+file = "package.json"
+line = 33
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "dev dependency @langchain/standard-tests (test harness)"
+
+[[label]]
+file = "package.json"
+line = 34
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "dev dependency @langchain/tsconfig (build config)"
+
+[[label]]
+file = "package.json"
+line = 35
+kind = "agent-framework"
+provider = "langchain"
+note = "dev dependency @langchain/core"

@@ -67,6 +67,7 @@ python3 scripts/check_review_gates.py
 
 step "lint: labelled corpus tooling tests (offline)"
 python3 scripts/tests/test_corpus.py
+python3 scripts/tests/test_corpus_ai.py
 
 step "lint: performance and fuzz ledger tooling tests"
 python3 scripts/tests/test_synth_repo.py
@@ -172,11 +173,13 @@ cargo run --locked --release -q -p aegisq-cli -- policy check --policy crates/ae
 "$py" scripts/validate_report.py "$out/bank.json" "$out/bank.diff.json" "$out/bench-kat.json" "$out/bench-sizes.json" \
     "$out/bank.policy.json" tests/compat/v0.4.0/simulated-bank.json tests/compat/v0.8.0/simulated-bank.json
 # experimental-ai (W1-01): the AIBOM against CycloneDX 1.6 and its own
-# invariants, and a report with AI fields against both report schemas.
+# invariants, a report with AI fields against both report schemas and
+# (W1-03) every line of the inventory feed against its record schema.
 cargo run --locked --release -q -p aegisq-cli --features experimental-ai -- scan examples/ai-manifests --ai --reproducible \
-    --json "$out/ai.json" --aibom "$out/ai.aibom.json" >/dev/null
+    --json "$out/ai.json" --aibom "$out/ai.aibom.json" --inventory-feed "$out/ai.feed.jsonl" >/dev/null
 "$py" scripts/validate_cbom.py --aibom "$out/ai.aibom.json"
 "$py" scripts/validate_report.py "$out/ai.json"
+"$py" scripts/validate_report.py --kind inventory "$out/ai.feed.jsonl"
 
 step "policy packs: the example timeline packs against the rule schema, with a source on every entry"
 "$py" scripts/tests/test_check_policy_packs.py
@@ -215,6 +218,10 @@ if [ "$full" = 1 ]; then
     # SHA-256, and reuses verified trees afterwards.
     python3 scripts/corpus.py fetch ${AEGISQ_CORPUS_MIRROR:+--mirror "$AEGISQ_CORPUS_MIRROR"}
     python3 scripts/corpus_eval.py --aegisq target/release/aegisq
+    # The AI corpus (experimental): the same gate with an experimental-ai build.
+    python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml fetch ${AEGISQ_CORPUS_MIRROR:+--mirror "$AEGISQ_CORPUS_MIRROR"}
+    cargo build --locked --release -q -p aegisq-cli --features experimental-ai
+    python3 scripts/corpus_eval_ai.py --aegisq target/release/aegisq
 fi
 
 step "all gates passed"

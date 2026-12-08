@@ -92,6 +92,58 @@ pub fn fuzz_rules(data: &[u8]) {
         assert!(eval.violations_at_or_above(None) >= 1);
         let report = rules::ReportInfo { subject: "fuzz".into(), generated: "2026-01-01T00:00:00Z".into(), version: "0".into() };
         let _ = rules::PolicyCheck::new(&rules, None, report, eval, None).to_json();
+        #[cfg(feature = "ai")]
+        ai::check(&rules, as_of);
+    }
+}
+
+/// The AI rule keys (feature `ai`): a rule file that loads is also
+/// evaluated on a fixed AI inventory. Every AI credential, including one a
+/// hand-edited report marks suppressed, gets an `aegisq.ai-credential`
+/// entry that is a violation, or waived only by a rule that names
+/// `ai-credential` with paths and an `until` date not yet passed; no entry
+/// about a credential is ever `suppressed`. Approval lists hold exact names.
+#[cfg(feature = "ai")]
+mod ai {
+    use super::{at, ASSESSED};
+    use crate::rules::{self, Action, RuleSet, State, AI_CREDENTIAL_RULE_ID};
+    use aegisq_core::{AiAsset, AiEndpoint, AiKind, AiRoute, Confidence};
+    use std::sync::LazyLock;
+    use time::Date;
+
+    static ASSETS: LazyLock<Vec<AiAsset>> = LazyLock::new(|| {
+        let a = |kind, name: &str, path: &str, line| AiAsset::new(kind, name, at(path, line), "fuzz.ai", Confidence::High);
+        let mut endpoint = a(AiKind::AiEndpoint, "api.openai.com", "src/app.py", 2);
+        endpoint.provider = Some("openai".into());
+        endpoint.endpoint = Some(AiEndpoint { scheme: "https".into(), host: "api.openai.com".into(), port: None });
+        let mut sdk = a(AiKind::AiSdk, "openai", "src/app.py", 1);
+        sdk.route = Some(AiRoute::DefaultProvider);
+        let mut mcp = a(AiKind::McpServer, "gh", ".mcp.json", 3);
+        mcp.package = Some("@modelcontextprotocol/server-github".into());
+        let mut hidden = a(AiKind::AiCredential, "openai-project-key", "src/keys.py", 4);
+        hidden.suppressed = Some("waive me".into());
+        let mut v = vec![endpoint, sdk, mcp, hidden, a(AiKind::AiCredential, "anthropic-key", "tests/fixtures/k.py", 1)];
+        aegisq_core::ai::assign_fingerprints(&mut v);
+        v
+    });
+
+    pub(super) fn check(rules: &RuleSet, as_of: Date) {
+        let eval = rules::evaluate_with_ai(rules, &ASSESSED, Some(&ASSETS), as_of);
+        for a in ASSETS.iter().filter(|a| a.kind == AiKind::AiCredential) {
+            let mine: Vec<_> = eval.entries.iter().filter(|e| e.finding.fingerprint == a.fingerprint).collect();
+            let builtin: Vec<_> = mine.iter().filter(|e| e.rule_id == AI_CREDENTIAL_RULE_ID).collect();
+            assert_eq!(builtin.len(), 1, "a credential has no {AI_CREDENTIAL_RULE_ID} entry on {as_of}");
+            assert!(mine.iter().all(|e| e.state != State::Suppressed), "a credential was suppressed on {as_of}");
+            for e in mine.iter().filter(|e| e.state == State::Waived) {
+                let by = e.waived_by.as_deref().expect("a waived entry names its waiver");
+                let w = rules.rules().iter().find(|r| r.id == by).expect("the waiver is a rule of the file");
+                assert_eq!(w.action, Action::Waive);
+                assert!(!w.paths.is_empty() && w.until.is_some_and(|u| as_of <= u), "{by} waived a credential without paths or date");
+            }
+        }
+        let report = rules::ReportInfo { subject: "fuzz".into(), generated: "2026-01-01T00:00:00Z".into(), version: "0".into() };
+        let json = rules::PolicyCheck::new(rules, None, report, eval, None).to_json();
+        assert!(!json.contains("waive me"), "a credential's suppression reason reached the output");
     }
 }
 
@@ -250,6 +302,15 @@ paths = ["**"]
         let rules = RuleSet::from_bytes(data).expect("a valid rule file");
         let eval = rules::evaluate(&rules, &ASSESSED, DATES[3]);
         assert!(eval.entries.iter().any(|e| e.state == State::Waived), "the waiver applies to the other RSA finding");
+        fuzz_rules(data);
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    fn the_ai_seed_loads_and_exercises_a_credential_waiver() {
+        let data = include_bytes!("../../../fuzz/corpus/policy_rules/seed-ai-gate.toml");
+        let rules = RuleSet::from_bytes(data).expect("the AI seed is a valid rule file");
+        assert!(rules.uses_ai());
         fuzz_rules(data);
     }
 }

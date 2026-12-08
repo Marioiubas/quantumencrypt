@@ -1,0 +1,7 @@
+{
+  "comment": "Synthetic negative: a list of web servers, not an MCP configuration (no command or url).",
+  "servers": {
+    "web": { "host": "web-1.internal.example", "port": 8443 },
+    "batch": { "host": "batch-1.internal.example", "port": 9000 }
+  }
+}

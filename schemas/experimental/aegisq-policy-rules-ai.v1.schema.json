@@ -1,0 +1,528 @@
+{
+  "$defs": {
+    "Action": {
+      "description": "What a rule does with the findings it matches.",
+      "oneOf": [
+        {
+          "const": "deny",
+          "description": "Matching findings are violations (after the deadline, if any).",
+          "type": "string"
+        },
+        {
+          "const": "waive",
+          "description": "Matching findings are exempt from deny rules (until the expiry, if any).",
+          "type": "string"
+        }
+      ]
+    },
+    "AiApprovals": {
+      "additionalProperties": false,
+      "description": "`[ai]`: what AI rules call approved. Exact names only: no wildcard or\npattern of any kind is accepted (docs/design/aibom.md, section 6).",
+      "properties": {
+        "approved_hosts": {
+          "default": null,
+          "description": "Exact host names (lower case; no wildcard, scheme, port or path) of approved AI endpoints, such as the AI gateway.",
+          "items": {
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$",
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "approved_mcp_servers": {
+          "default": null,
+          "description": "Exact package names of approved MCP servers.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AiRoute": {
+      "description": "Where an SDK client sends its requests, as far as the code shows.",
+      "oneOf": [
+        {
+          "const": "default-provider",
+          "description": "No base URL override: the SDK's default, a direct provider call\nunless an environment variable redirects it.",
+          "type": "string"
+        },
+        {
+          "const": "gateway",
+          "description": "A base URL that matches a gateway host listed in policy.",
+          "type": "string"
+        },
+        {
+          "const": "other-host",
+          "description": "A base URL to another host.",
+          "type": "string"
+        },
+        {
+          "const": "unresolved",
+          "description": "A base URL that could not be resolved statically. Never read as\n`gateway`.",
+          "type": "string"
+        }
+      ]
+    },
+    "AssetSelector": {
+      "description": "Kinds of asset a rule can match.",
+      "oneOf": [
+        {
+          "enum": [
+            "algorithm",
+            "certificate",
+            "protocol",
+            "private-key",
+            "public-key",
+            "library"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "key-material",
+          "description": "Private and public keys.",
+          "type": "string"
+        },
+        {
+          "description": "AI assets of `aegisq scan --ai` (experimental). A rule that names one matches AI assets only.",
+          "enum": [
+            "ai-sdk",
+            "agent-framework",
+            "vector-db",
+            "mcp-server",
+            "ai-endpoint",
+            "ai-model",
+            "ai-credential"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "Date": {
+      "description": "A calendar date, YYYY-MM-DD. In TOML, a local date (2027-06-30) or a string (\"2027-06-30\").",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "type": "string"
+    },
+    "Family": {
+      "description": "Algorithm family. Parameters (key size, curve, mode) live on [`Algorithm`].",
+      "enum": [
+        "rsa",
+        "dsa",
+        "dh",
+        "ecdsa",
+        "ecdh",
+        "ed-dsa",
+        "xdh",
+        "ml-kem",
+        "ml-dsa",
+        "slh-dsa",
+        "fn-dsa",
+        "hybrid-kem",
+        "aes",
+        "cha-cha20",
+        "des",
+        "triple-des",
+        "rc4",
+        "blowfish",
+        "md5",
+        "sha1",
+        "sha2",
+        "sha3",
+        "blake",
+        "hmac",
+        "kdf",
+        "other"
+      ],
+      "type": "string"
+    },
+    "Match": {
+      "additionalProperties": false,
+      "description": "What a rule matches. Keys left out match anything.",
+      "properties": {
+        "algorithm": {
+          "default": null,
+          "description": "Globs over the algorithm name (`RSA-2048`, `ECDSA-P256`, `RSA*`), case-insensitive.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "approved": {
+          "description": "AI assets: whether the endpoint host or MCP server is in the file's [ai] approved lists.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "asset": {
+          "default": null,
+          "description": "Kind of asset. `key-material` means private and public keys.",
+          "items": {
+            "$ref": "#/$defs/AssetSelector"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "family": {
+          "default": null,
+          "description": "Algorithm family, as in the JSON report (`rsa`, `ecdh`, `ml-kem`, ...). Certificates match on their signature and key algorithms.",
+          "items": {
+            "$ref": "#/$defs/Family"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "host": {
+          "description": "AI assets: globs over the normalised endpoint host, case-insensitive.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "provider": {
+          "description": "AI assets: globs over the attributed provider, case-insensitive.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "route": {
+          "description": "AI SDK clients: where the client sends requests.",
+          "items": {
+            "$ref": "#/$defs/AiRoute"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "status": {
+          "default": null,
+          "description": "Effective quantum status, as in the JSON report (`quantum-vulnerable`, `hybrid`, ...).",
+          "items": {
+            "$ref": "#/$defs/QuantumStatus"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "usage": {
+          "default": null,
+          "description": "What the cryptography is used for (`key-establishment`, `authentication`, ...).",
+          "items": {
+            "$ref": "#/$defs/Usage"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Priority": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "type": "string"
+    },
+    "QuantumStatus": {
+      "description": "What a CRQC (or today's classical cryptanalysis) does to an algorithm.\n\nOrdered from most to least urgent so that sorting puts the worst first.",
+      "oneOf": [
+        {
+          "const": "classically-broken",
+          "description": "Broken or deprecated under *classical* attack today (MD5, SHA-1, DES,\nRC4, RSA-1024, AES-ECB...). Fix regardless of quantum timelines.",
+          "type": "string"
+        },
+        {
+          "const": "quantum-vulnerable",
+          "description": "Broken in polynomial time by Shor's algorithm on a CRQC\n(RSA, finite-field DH/DSA, all elliptic-curve schemes).",
+          "type": "string"
+        },
+        {
+          "const": "reduced-margin",
+          "description": "Survives known quantum attacks but with a reduced margin; review\nagainst policy (e.g. AES-128 where CNSA 2.0-style AES-256 is required).",
+          "type": "string"
+        },
+        {
+          "const": "hybrid",
+          "description": "Classical + post-quantum hybrid (e.g. X25519MLKEM768).",
+          "type": "string"
+        },
+        {
+          "const": "quantum-resistant",
+          "description": "Standardised post-quantum algorithm, or symmetric/hash primitive with\nadequate margin against Grover-type attacks.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Not enough information to classify.",
+          "type": "string"
+        }
+      ]
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "description": "One rule. `id` and `description` are required; a deny rule also needs a\n`severity`, and every rule needs at least one of `scope`, `paths` and\n`match`.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/Action",
+          "default": "deny",
+          "description": "`deny` (default): matching findings are violations. `waive`: matching findings are exempt from deny rules."
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deny rules: the deadline. Matches are violations only on dates after it, and pending until then."
+        },
+        "description": {
+          "description": "What the rule requires, for people.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "description": "Unique identifier: 1-64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit. `aegisq.*` is reserved.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "match": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Match"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the finding must be. Every key given must match; within a key, any value may."
+        },
+        "paths": {
+          "default": null,
+          "description": "Globs over the finding's path relative to the scan root; any may match.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "quote": {
+          "default": null,
+          "description": "The sentence of the source the rule is based on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retrieved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the source was read."
+        },
+        "scope": {
+          "default": null,
+          "description": "Glob over the name of the policy scope (`aegisq.toml` `[[scope]]`) a finding fell into, case-insensitive. A finding outside every scope never matches.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Priority"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Deny rules: the severity of a violation (required)."
+        },
+        "source": {
+          "default": null,
+          "description": "A link to the source of the rule, for people (http or https). Never fetched.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Waive rules: the last date on which the waiver applies."
+        },
+        "verified_by": {
+          "default": null,
+          "description": "Who checked the rule against its source. Filled in by a person, never by a tool.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "description"
+      ],
+      "type": "object"
+    },
+    "Usage": {
+      "description": "What the cryptography is *used for*. This, not the algorithm alone,\ndecides which quantum threat applies:\n\n* confidentiality uses (key establishment, encryption) are exposed to\n  *harvest now, decrypt later*: traffic recorded today is broken later;\n* authentication uses (signatures) are exposed only while a vulnerable key\n  is still trusted after a CRQC exists.",
+      "oneOf": [
+        {
+          "const": "key-establishment",
+          "description": "Key agreement / key transport (TLS, SSH, VPN handshakes, key wrapping).",
+          "type": "string"
+        },
+        {
+          "const": "data-encryption",
+          "description": "Encryption of data at rest or in transit.",
+          "type": "string"
+        },
+        {
+          "const": "authentication",
+          "description": "Digital signatures for authentication (certificates, tokens, mTLS).",
+          "type": "string"
+        },
+        {
+          "const": "transaction-signing",
+          "description": "Signatures that authorise value transfer (payments, blockchain transactions).",
+          "type": "string"
+        },
+        {
+          "const": "code-or-document-signing",
+          "description": "Code, firmware or document signing with long-lived verification needs.",
+          "type": "string"
+        },
+        {
+          "const": "integrity",
+          "description": "Hashing / integrity.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Not determinable from the evidence.",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The TOML rule file read by `aegisq policy check --policy` in a build with the experimental-ai feature, described as JSON (TOML dates as YYYY-MM-DD strings): the published rule-file schema plus the [ai] approved lists (exact names only), the AI asset kinds and the provider, host, route and approved match keys. Unknown keys are rejected. Generated from the Rust types.",
+  "properties": {
+    "ai": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AiApprovals"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "description": {
+      "default": null,
+      "description": "What the rule set is for.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "name": {
+      "default": null,
+      "description": "A name for the rule set, shown in every output.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rule": {
+      "description": "The rules, in any order.",
+      "items": {
+        "$ref": "#/$defs/Rule"
+      },
+      "maxItems": 4096,
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Version of the rule file format. Always 1.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version"
+  ],
+  "title": "AegisQ policy rule file with AI keys, schema_version 1 (experimental, UNREVIEWED)",
+  "type": "object"
+}

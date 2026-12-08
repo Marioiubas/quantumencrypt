@@ -1,0 +1,205 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-rig-core"
+files = [
+    "Cargo.toml",
+    "src/providers/openai/wire/dialects.rs",
+    "src/providers/anthropic/wire.rs",
+    "src/providers/groq.rs",
+]
+
+[[label]]
+file = "src/providers/anthropic/wire.rs"
+line = 165
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/anthropic/wire.rs"
+line = 294
+kind = "ai-endpoint"
+provider = "ollama"
+note = "Ollama default localhost:11434"
+
+[[label]]
+file = "src/providers/anthropic/wire.rs"
+line = 304
+kind = "ai-endpoint"
+provider = "opencode"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/anthropic/wire.rs"
+line = 318
+kind = "ai-endpoint"
+provider = "opencode"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 20
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 22
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 24
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 26
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 28
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 30
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 32
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 35
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/groq.rs"
+line = 37
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 44
+kind = "ai-endpoint"
+provider = "openai"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 95
+kind = "ai-endpoint"
+provider = "deepseek"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 113
+kind = "ai-endpoint"
+provider = "groq"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 138
+kind = "ai-endpoint"
+provider = "hyperbolic"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 161
+kind = "ai-endpoint"
+provider = "mira"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 179
+kind = "ai-endpoint"
+provider = "perplexity"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 203
+kind = "ai-endpoint"
+provider = "together"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 228
+kind = "ai-endpoint"
+provider = "huggingface"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 275
+kind = "ai-endpoint"
+optional = true
+note = "llama.cpp server default on localhost:8080; no provider host"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 306
+kind = "ai-endpoint"
+provider = "mistral"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 337
+kind = "ai-endpoint"
+provider = "openrouter"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 384
+kind = "ai-endpoint"
+provider = "doubleword"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 490
+kind = "ai-endpoint"
+provider = "cohere"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 510
+kind = "ai-endpoint"
+provider = "ollama"
+note = "Ollama default localhost:11434"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 537
+kind = "ai-endpoint"
+provider = "opencode"
+note = "dialect base URL"
+
+[[label]]
+file = "src/providers/openai/wire/dialects.rs"
+line = 546
+kind = "ai-endpoint"
+provider = "opencode"
+note = "dialect base URL"

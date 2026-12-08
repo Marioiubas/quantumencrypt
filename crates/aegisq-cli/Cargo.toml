@@ -23,6 +23,8 @@ anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true
+# Reads only the `ai_assets` of a report in `policy check` (experimental-ai).
+serde = { workspace = true, optional = true }
 serde_json.workspace = true
 time.workspace = true
 uuid.workspace = true
@@ -46,7 +48,7 @@ experimental-signing = ["aegisq-report/signing"]
 # AI and shadow-AI discovery (`scan --ai`, `--aibom`, `--inventory-feed`;
 # docs/design/aibom.md). Off by default, outside the stability contract, and
 # UNREVIEWED until a human review is recorded (docs/PLAN_2.0.md).
-experimental-ai = []
+experimental-ai = ["aegisq-policy/ai", "dep:serde"]
 # The unified data-policy document and `policy lint`, `policy resolve` and
 # `policy test` (docs/design/data-policy.md). Off by default, outside the
 # stability contract, and UNREVIEWED until a human review is recorded.

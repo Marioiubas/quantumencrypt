@@ -369,6 +369,65 @@ class ValidateReportTest(unittest.TestCase):
         code, output = self.run_main(self.write(minimal_policy_check(schema_version="2")))
         self.assertEqual(code, 1, output)
 
+    def feed_record(self, **changes):
+        record = {
+            "schema_version": "1",
+            "record": "ai",
+            "subject": "service-a",
+            "generated": "2026-01-01T00:00:00Z",
+            "fingerprint": "0123456789abcdef",
+            "kind": "ai-sdk",
+            "name": "openai",
+            "provider": "openai",
+            "path": "src/app.py",
+            "line": 3,
+            "confidence": "high",
+            "suppressed": False,
+        }
+        record.update(changes)
+        return record
+
+    def write_lines(self, records, name="feed.jsonl"):
+        path = os.path.join(self.tmp, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            for record in records:
+                fh.write(json.dumps(record) + "\n")
+        return path
+
+    def test_inventory_feed_is_recognised_and_every_line_validated(self):
+        crypto = self.feed_record(record="crypto", kind="algorithm", name="RSA-2048", algorithm="RSA-2048", status="quantum-vulnerable", usage="authentication", fingerprint="fedcba9876543210")
+        del crypto["provider"]
+        code, output = self.run_main(self.write_lines([crypto, self.feed_record()]))
+        self.assertEqual(code, 0, output)
+        self.assertIn("valid AegisQ inventory feed (2 records, 1 AI)", output)
+        # A single record is still a feed.
+        code, output = self.run_main(self.write_lines([self.feed_record()]))
+        self.assertEqual(code, 0, output)
+        # Each line is checked: a bad second record fails, and is named.
+        code, output = self.run_main(self.write_lines([self.feed_record(), self.feed_record(fingerprint="not-hex")]))
+        self.assertEqual(code, 1, output)
+        self.assertIn("record 2: fingerprint", output)
+        code, output = self.run_main(self.write_lines([self.feed_record(suppressed="yes")]))
+        self.assertEqual(code, 1, output)
+        self.assertIn("record 1:", output)
+        code, output = self.run_main(self.write_lines([self.feed_record(schema_version="2")]))
+        self.assertEqual(code, 1, output)
+
+    def test_inventory_kind_needs_json_lines(self):
+        path = os.path.join(self.tmp, "broken.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(self.feed_record()) + "\n{not json\n")
+        code, output = self.run_main(path)
+        self.assertEqual(code, 2, output)
+        code, output = self.run_main(path, "--kind", "inventory")
+        self.assertEqual(code, 2, output)
+        self.assertIn("line 2", output)
+        # An empty feed (a scan with nothing found) is valid when named.
+        empty = os.path.join(self.tmp, "empty.jsonl")
+        open(empty, "w").close()
+        code, output = self.run_main(empty, "--kind", "inventory")
+        self.assertEqual(code, 0, output)
+
     def test_several_files_fail_if_any_fails(self):
         good = self.write(minimal_diff(), "good.json")
         bad = self.write(minimal_diff(schema_version="9"), "bad.json")

@@ -51,6 +51,19 @@ pub fn report_ai() -> String {
     )
 }
 
+/// The schema of one line of the inventory feed
+/// (`aegisq scan --inventory-feed`; experimental, UNREVIEWED), published as
+/// `schemas/experimental/aegisq-inventory.v1.schema.json`.
+pub fn inventory() -> String {
+    render::<crate::feed::Record>(
+        "AegisQ inventory feed record, schema_version 1 (experimental, UNREVIEWED)",
+        "One line of the JSON Lines file written by `aegisq scan --inventory-feed`: one record per cryptographic finding \
+         and per AI asset. Experimental and outside the stability contract until reviewed. `subject` and `fingerprint` \
+         together identify a record across scans. No evidence, notes or suppression reason is ever written. Generated \
+         from the Rust types; adding a field keeps schema_version 1, renaming or removing one raises it.",
+    )
+}
+
 /// The schema of the diff report (`aegisq diff --format json`).
 pub fn diff() -> String {
     render::<Diff>(

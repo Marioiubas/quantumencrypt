@@ -2014,7 +2014,13 @@ fn validate_crypto(c: &Crypto) -> Result<(Option<CryptoPolicy>, Option<RuleSet>)
             root.insert("schema_version".into(), toml::Value::Integer(i64::from(rules::RULES_SCHEMA_VERSION)));
             root.insert("rule".into(), toml::Value::Array(r.iter().cloned().map(toml::Value::Table).collect()));
             let text = toml::to_string(&root).map_err(|e| invalid(format!("crypto.rule: {e}")))?;
-            Some(RuleSet::from_bytes(text.as_bytes()).map_err(|e| invalid(format!("crypto.rule: {e}")))?)
+            let set = RuleSet::from_bytes(text.as_bytes()).map_err(|e| invalid(format!("crypto.rule: {e}")))?;
+            // AI rule keys (feature `ai`) belong to the v1 rule file only;
+            // AIBOM rules in a data policy are a later workstream.
+            if set.uses_ai() {
+                return Err(invalid("crypto.rule: a crypto rule cannot match AI assets"));
+            }
+            Some(set)
         }
         None => None,
     };

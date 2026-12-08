@@ -66,7 +66,7 @@ pub struct ScanArgs {
 
 /// AI and shadow-AI discovery (docs/design/aibom.md), behind the
 /// non-default `experimental-ai` feature: `--ai` and `--aibom` (PLAN_2.0
-/// W1-01); `--inventory-feed` refuses to run until W1-03 lands.
+/// W1-01) and `--inventory-feed` (W1-03).
 #[cfg(feature = "experimental-ai")]
 #[derive(clap::Args)]
 struct AiArgs {
@@ -79,17 +79,6 @@ struct AiArgs {
     /// Also write the crypto and AI inventory feed, as JSON Lines, to this file (experimental, UNREVIEWED).
     #[arg(long, value_name = "PATH")]
     inventory_feed: Option<PathBuf>,
-}
-
-#[cfg(feature = "experimental-ai")]
-impl AiArgs {
-    /// Refuse to run, before anything is read, while the flags are stubs.
-    fn refuse_stubs(&self) -> Result<()> {
-        if self.inventory_feed.is_some() {
-            bail!("--inventory-feed is not implemented yet (experimental-ai scaffold, docs/PLAN_2.0.md W1-03)");
-        }
-        Ok(())
-    }
 }
 
 /// A directory or file scan with the AI rules as well (`--ai`).
@@ -138,8 +127,6 @@ pub(super) fn scan_clock(reproducible: bool) -> Result<(OffsetDateTime, bool)> {
 }
 
 pub fn run(a: ScanArgs) -> Result<ExitCode> {
-    #[cfg(feature = "experimental-ai")]
-    a.ai.refuse_stubs()?;
     #[cfg(feature = "experimental-ai")]
     let ai = a.ai.ai;
     #[cfg(not(feature = "experimental-ai"))]
@@ -202,6 +189,12 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         };
         super::write_out(path, &serde_json::to_string_pretty(&doc)?)?;
         eprintln!("wrote {}", path.display());
+    }
+    // The feed is a file only: `scan` never sends it anywhere.
+    #[cfg(feature = "experimental-ai")]
+    if let Some(path) = &a.ai.inventory_feed {
+        super::write_out(path, &aegisq_report::feed::to_feed(&report))?;
+        eprintln!("wrote {} (inventory feed, experimental, UNREVIEWED)", path.display());
     }
     emit(&report, &a.out, reproducible)
 }

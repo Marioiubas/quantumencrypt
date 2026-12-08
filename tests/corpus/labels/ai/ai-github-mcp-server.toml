@@ -1,0 +1,25 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-github-mcp-server"
+files = [
+    "agent-plugin/mcp.json",
+    "agent-plugin/plugin.json",
+    "gemini-extension.json",
+    "server.json",
+]
+
+[[label]]
+file = "agent-plugin/mcp.json"
+line = 4
+end_line = 7
+kind = "mcp-server"
+note = "remote server \"github\" (streamable HTTP)"
+
+[[label]]
+file = "gemini-extension.json"
+line = 5
+end_line = 11
+kind = "mcp-server"
+note = "remote server \"github\" (httpUrl, Authorization header from an environment reference)"

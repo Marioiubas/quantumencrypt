@@ -66,11 +66,14 @@ jobs:
           python3 scripts/check_review_gates.py
       - name: ACVP vector trimming tests
         run: python3 scripts/tests/test_acvp_vectors.py
-      # The labelled corpus tooling (scripts/corpus.py, corpus_eval.py), offline:
-      # hash pinning, hostile archives, matching, the gate against a stub
-      # scanner, and the committed manifest, labels and baseline.
+      # The labelled corpus tooling (scripts/corpus.py, corpus_eval.py and the
+      # AI corpus gate corpus_eval_ai.py), offline: hash pinning, hostile
+      # archives, matching, the gate against a stub scanner, and the committed
+      # manifests, labels and baselines.
       - name: Corpus tooling tests
-        run: python3 scripts/tests/test_corpus.py
+        run: |
+          python3 scripts/tests/test_corpus.py
+          python3 scripts/tests/test_corpus_ai.py
       # The synthetic repository behind the scan performance bound (pinned
       # workload, exact line count, the bound check) and the fuzz run-hours
       # ledger (docs/PERFORMANCE.md, fuzz/STATUS.md).
@@ -379,7 +382,9 @@ jobs:
   # archives are fetched and checked against their SHA-256 (a mismatch fails),
   # cached under a key of the manifest. The job fails on any regression from
   # tests/corpus/BASELINE.json, never on an absolute threshold, and an
-  # unfetched repository is an error, not a skip.
+  # unfetched repository is an error, not a skip. The AI corpus
+  # (tests/corpus/AI_MANIFEST.toml, experimental) is gated the same way
+  # against tests/corpus/AI_BASELINE.json with an experimental-ai build.
   corpus:
     name: Labelled corpus (no regression)
     runs-on: ubuntu-latest
@@ -406,9 +411,14 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.cache/aegisq/corpus
-          key: corpus-${{ runner.os }}-${{ hashFiles('tests/corpus/MANIFEST.toml') }}
+          key: corpus-${{ runner.os }}-${{ hashFiles('tests/corpus/MANIFEST.toml', 'tests/corpus/AI_MANIFEST.toml') }}
       - name: Fetch (or reuse) the pinned corpus
-        run: python3 scripts/corpus.py fetch
+        run: |
+          python3 scripts/corpus.py fetch
+          python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml fetch
       - run: cargo build --locked --release -p aegisq-cli
       - name: Precision and recall against the baseline
         run: python3 scripts/corpus_eval.py --aegisq target/release/aegisq
+      - run: cargo build --locked --release -p aegisq-cli --features experimental-ai
+      - name: AI corpus precision and recall against its baseline (experimental)
+        run: python3 scripts/corpus_eval_ai.py --aegisq target/release/aegisq

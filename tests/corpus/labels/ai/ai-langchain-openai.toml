@@ -1,0 +1,114 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-langchain-openai"
+files = [
+    "pyproject.toml",
+    "langchain_openai/embeddings/base.py",
+]
+
+[[label]]
+file = "langchain_openai/embeddings/base.py"
+line = 10
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_openai/embeddings/base.py"
+line = 12
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_openai/embeddings/base.py"
+line = 13
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_openai/embeddings/base.py"
+line = 14
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_openai/embeddings/base.py"
+line = 186
+kind = "ai-model"
+note = "default embedding model"
+
+[[label]]
+file = "langchain_openai/embeddings/base.py"
+line = 436
+kind = "ai-sdk"
+provider = "openai"
+note = "client construction openai.OpenAI("
+
+[[label]]
+file = "langchain_openai/embeddings/base.py"
+line = 453
+kind = "ai-sdk"
+provider = "openai"
+note = "client construction openai.AsyncOpenAI("
+
+[[label]]
+file = "pyproject.toml"
+line = 25
+kind = "agent-framework"
+provider = "langchain"
+note = "dependency langchain-core"
+
+[[label]]
+file = "pyproject.toml"
+line = 27
+kind = "ai-sdk"
+provider = "openai"
+note = "dependency openai"
+
+[[label]]
+file = "pyproject.toml"
+line = 62
+kind = "agent-framework"
+provider = "langchain"
+note = "test dependency langchain"
+
+[[label]]
+file = "pyproject.toml"
+line = 63
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "test dependency langchain-tests (test harness)"
+
+[[label]]
+file = "pyproject.toml"
+line = 79
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "uv source override of a listed dependency"
+
+[[label]]
+file = "pyproject.toml"
+line = 80
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "uv source override of a listed dependency"
+
+[[label]]
+file = "pyproject.toml"
+line = 81
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "uv source override of a listed dependency"

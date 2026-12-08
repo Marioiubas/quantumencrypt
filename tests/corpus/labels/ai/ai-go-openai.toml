@@ -1,0 +1,54 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-go-openai"
+files = [
+    "go.mod",
+    "config.go",
+    "moderation.go",
+]
+
+[[label]]
+file = "config.go"
+line = 10
+kind = "ai-endpoint"
+provider = "openai"
+note = "default base URL constant"
+
+[[label]]
+file = "config.go"
+line = 89
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "Anthropic default base URL"
+
+[[label]]
+file = "moderation.go"
+line = 17
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "moderation.go"
+line = 18
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "moderation.go"
+line = 19
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "moderation.go"
+line = 20
+kind = "ai-model"
+note = "model identifier constant"
+
+[[label]]
+file = "moderation.go"
+line = 22
+kind = "ai-model"
+note = "model identifier constant"

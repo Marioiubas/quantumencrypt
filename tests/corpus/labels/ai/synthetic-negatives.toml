@@ -1,0 +1,48 @@
+# AI corpus labels for the synthetic negatives in tests/corpus/ai-synthetic/
+# (in this repository, not fetched): hashes, UUIDs, base64, documentation and
+# gateway URLs, provider hosts in comments and prose, model names in prose and
+# messages, an empty key variable and look-alike prefixes. No file holds an AI
+# asset, so every finding is a false positive, except at the placeholder keys
+# below: placeholders are reported at low confidence by design, so they are
+# optional (neither credited nor penalised).
+schema_version = 1
+repo = "synthetic-negatives"
+files = [
+    ".env.example",
+    "app_negatives.py",
+    "config.yaml",
+    "negatives.ts",
+    "servers.json",
+]
+
+[[label]]
+file = ".env.example"
+line = 3
+kind = "ai-credential"
+provider = "anthropic"
+optional = true
+note = "placeholder value"
+
+[[label]]
+file = "app_negatives.py"
+line = 23
+kind = "ai-credential"
+provider = "openai"
+optional = true
+note = "placeholder value"
+
+[[label]]
+file = "app_negatives.py"
+line = 24
+kind = "ai-credential"
+provider = "anthropic"
+optional = true
+note = "placeholder value"
+
+[[label]]
+file = "negatives.ts"
+line = 16
+kind = "ai-credential"
+provider = "anthropic"
+optional = true
+note = "placeholder value"

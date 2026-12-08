@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AegisQ inventory feed record, schema_version 1 (experimental, UNREVIEWED)",
+  "description": "One line of the JSON Lines file written by `aegisq scan --inventory-feed`: one record per cryptographic finding and per AI asset. Experimental and outside the stability contract until reviewed. `subject` and `fingerprint` together identify a record across scans. No evidence, notes or suppression reason is ever written. Generated from the Rust types; adding a field keeps schema_version 1, renaming or removing one raises it.",
+  "type": "object",
+  "properties": {
+    "algorithm": {
+      "description": "Crypto records: the primary algorithm's name.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "confidence": {
+      "$ref": "#/$defs/Confidence"
+    },
+    "endpoint": {
+      "description": "AI records: the normalised endpoint host and port.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FeedEndpoint"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "fingerprint": {
+      "description": "The fp1 fingerprint of the native report; with `subject`, the key for upserts.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "generated": {
+      "description": "When the scan ran, RFC 3339, as in the report (from SOURCE_DATE_EPOCH when reproducible).",
+      "type": "string"
+    },
+    "kind": {
+      "description": "Crypto: the asset type (`algorithm`, `certificate`, `protocol`, `key-material`, `library`). AI: the AI kind\n(`ai-sdk`, `ai-endpoint`, ...). New kinds may be added; treat an unknown kind as opaque.",
+      "type": "string"
+    },
+    "line": {
+      "description": "1-based line, when the finding has one.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint",
+      "minimum": 0
+    },
+    "name": {
+      "description": "Display name of the finding, or the AI asset's package, server, host or model name.",
+      "type": "string"
+    },
+    "path": {
+      "description": "Path relative to the scan root (or the image path).",
+      "type": "string"
+    },
+    "provider": {
+      "description": "AI records: the attributed provider (a name from the rule table, not a verified fact).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "record": {
+      "$ref": "#/$defs/RecordKind"
+    },
+    "schema_version": {
+      "description": "[`FEED_SCHEMA_VERSION`].",
+      "type": "string",
+      "const": "1"
+    },
+    "status": {
+      "description": "Crypto records: the effective quantum status, as assessed in the report.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/QuantumStatus"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "subject": {
+      "description": "The scan subject (the scanned directory or image name), as in the report.",
+      "type": "string"
+    },
+    "suppressed": {
+      "description": "Suppressed with `aegisq:ignore` (the reason is not written). Suppressed items stay in the inventory.",
+      "type": "boolean"
+    },
+    "usage": {
+      "description": "Crypto records: what the cryptography is used for.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Usage"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "record",
+    "subject",
+    "generated",
+    "fingerprint",
+    "kind",
+    "name",
+    "path",
+    "line",
+    "confidence",
+    "suppressed"
+  ],
+  "$defs": {
+    "Confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "FeedEndpoint": {
+      "description": "An AI endpoint as the feed carries it: the normalised host and the\nexplicit port, nothing else.",
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "QuantumStatus": {
+      "description": "What a CRQC (or today's classical cryptanalysis) does to an algorithm.\n\nOrdered from most to least urgent so that sorting puts the worst first.",
+      "oneOf": [
+        {
+          "description": "Broken or deprecated under *classical* attack today (MD5, SHA-1, DES,\nRC4, RSA-1024, AES-ECB...). Fix regardless of quantum timelines.",
+          "type": "string",
+          "const": "classically-broken"
+        },
+        {
+          "description": "Broken in polynomial time by Shor's algorithm on a CRQC\n(RSA, finite-field DH/DSA, all elliptic-curve schemes).",
+          "type": "string",
+          "const": "quantum-vulnerable"
+        },
+        {
+          "description": "Survives known quantum attacks but with a reduced margin; review\nagainst policy (e.g. AES-128 where CNSA 2.0-style AES-256 is required).",
+          "type": "string",
+          "const": "reduced-margin"
+        },
+        {
+          "description": "Classical + post-quantum hybrid (e.g. X25519MLKEM768).",
+          "type": "string",
+          "const": "hybrid"
+        },
+        {
+          "description": "Standardised post-quantum algorithm, or symmetric/hash primitive with\nadequate margin against Grover-type attacks.",
+          "type": "string",
+          "const": "quantum-resistant"
+        },
+        {
+          "description": "Not enough information to classify.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "RecordKind": {
+      "description": "What a record is about.",
+      "oneOf": [
+        {
+          "description": "A cryptographic finding (`findings` of the native report).",
+          "type": "string",
+          "const": "crypto"
+        },
+        {
+          "description": "An AI asset (`ai_assets` of the native report, `scan --ai`).",
+          "type": "string",
+          "const": "ai"
+        }
+      ]
+    },
+    "Usage": {
+      "description": "What the cryptography is *used for*. This, not the algorithm alone,\ndecides which quantum threat applies:\n\n* confidentiality uses (key establishment, encryption) are exposed to\n  *harvest now, decrypt later*: traffic recorded today is broken later;\n* authentication uses (signatures) are exposed only while a vulnerable key\n  is still trusted after a CRQC exists.",
+      "oneOf": [
+        {
+          "description": "Key agreement / key transport (TLS, SSH, VPN handshakes, key wrapping).",
+          "type": "string",
+          "const": "key-establishment"
+        },
+        {
+          "description": "Encryption of data at rest or in transit.",
+          "type": "string",
+          "const": "data-encryption"
+        },
+        {
+          "description": "Digital signatures for authentication (certificates, tokens, mTLS).",
+          "type": "string",
+          "const": "authentication"
+        },
+        {
+          "description": "Signatures that authorise value transfer (payments, blockchain transactions).",
+          "type": "string",
+          "const": "transaction-signing"
+        },
+        {
+          "description": "Code, firmware or document signing with long-lived verification needs.",
+          "type": "string",
+          "const": "code-or-document-signing"
+        },
+        {
+          "description": "Hashing / integrity.",
+          "type": "string",
+          "const": "integrity"
+        },
+        {
+          "description": "Not determinable from the evidence.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    }
+  }
+}

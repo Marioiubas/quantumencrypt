@@ -7,9 +7,14 @@
 //! named by location, asset and fingerprint only: no evidence or notes from
 //! the report reach the output. A CBOM without AegisQ's per-occurrence
 //! identity is read best effort, and a note on stderr says so.
+//!
+//! With the experimental-ai feature, the AI assets of a report written by
+//! `aegisq scan --ai` are evaluated too: rules with AI keys match them, and
+//! every AI credential is a violation of the built-in `aegisq.ai-credential`
+//! (docs/POLICY.md, "AI assets"). Without it they are ignored, as in 1.0.
 
-use super::{now_utc, parse_priority, read_snapshot, write_out};
-use aegisq_policy::rules::{self, Entry, PolicyCheck, ReportInfo, State, PRIVATE_KEY_RULE_ID};
+use super::{now_utc, parse_priority, read_capped, write_out, MAX_REPORT_BYTES};
+use aegisq_policy::rules::{self, Entry, PolicyCheck, ReportInfo, State, AI_CREDENTIAL_RULE_ID, PRIVATE_KEY_RULE_ID};
 use aegisq_policy::Priority;
 use anyhow::{Context, Result};
 use clap::ValueEnum;
@@ -87,7 +92,8 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
     };
     let ruleset =
         rules::read_file(&a.policy, a.policy_sha256.as_deref()).with_context(|| format!("policy rule file {}", a.policy.display()))?;
-    let snapshot = read_snapshot(&a.report)?;
+    let bytes = read_capped(&a.report, MAX_REPORT_BYTES)?;
+    let snapshot = super::parse_snapshot(&a.report, &bytes)?;
     if snapshot.best_effort {
         eprintln!(
             "aegisq: note: {} is a CBOM without AegisQ's per-occurrence identity; its findings were read best effort \
@@ -96,9 +102,19 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         );
     }
 
+    #[cfg(feature = "experimental-ai")]
+    let ai_assets = ai_assets(&a.report, &bytes, &ruleset)?;
+    #[cfg(feature = "experimental-ai")]
+    let evaluation = rules::evaluate_with_ai(&ruleset, &snapshot.findings, ai_assets.as_deref(), as_of);
+    #[cfg(not(feature = "experimental-ai"))]
     let evaluation = rules::evaluate(&ruleset, &snapshot.findings, as_of);
     let report = ReportInfo { subject: snapshot.subject, generated: snapshot.generated, version: snapshot.version };
-    let doc = PolicyCheck::new(&ruleset, Some(a.policy.display().to_string()), report, evaluation, fail_on);
+    #[cfg_attr(not(feature = "experimental-ai"), expect(unused_mut, reason = "set only with experimental-ai"))]
+    let mut doc = PolicyCheck::new(&ruleset, Some(a.policy.display().to_string()), report, evaluation, fail_on);
+    #[cfg(feature = "experimental-ai")]
+    {
+        doc.ai_evaluated = ai_assets.is_some();
+    }
 
     let out = match a.format {
         CheckFormat::Text => to_text(&doc),
@@ -118,6 +134,41 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         return Ok(ExitCode::from(1));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The AI assets of a native report (`aegisq scan --ai`), or `None` when the
+/// report has none (a report without `--ai`, or a CBOM). Their fingerprints
+/// are recomputed, as findings' are. A malformed `ai_assets` array is an
+/// error (exit 2), never skipped: the credential rule must not be bypassed
+/// by a report it cannot read.
+#[cfg(feature = "experimental-ai")]
+fn ai_assets(path: &std::path::Path, bytes: &[u8], rules: &rules::RuleSet) -> Result<Option<Vec<aegisq_core::AiAsset>>> {
+    #[derive(serde::Deserialize)]
+    struct AiOnly {
+        #[serde(rename = "bomFormat", default)]
+        bom_format: Option<serde::de::IgnoredAny>,
+        #[serde(default)]
+        ai_assets: Option<Vec<aegisq_core::AiAsset>>,
+    }
+    let doc: AiOnly = serde_json::from_slice(bytes).with_context(|| format!("{}: ai_assets cannot be read", path.display()))?;
+    if doc.bom_format.is_some() {
+        if rules.uses_ai() {
+            eprintln!("aegisq: note: {} is a CBOM, which carries no AI assets; the AI rules matched nothing", path.display());
+        }
+        return Ok(None);
+    }
+    let Some(mut assets) = doc.ai_assets else {
+        if rules.uses_ai() {
+            eprintln!(
+                "aegisq: note: {} has no AI assets (it was not written by `aegisq scan --ai`); the AI rules matched nothing",
+                path.display()
+            );
+        }
+        return Ok(None);
+    };
+    eprintln!("aegisq: AI assets are evaluated (experimental, UNREVIEWED): every AI credential is a violation of {AI_CREDENTIAL_RULE_ID}");
+    aegisq_core::ai::assign_fingerprints(&mut assets);
+    Ok(Some(assets))
 }
 
 // ---------------------------------------------------------------------------
@@ -181,7 +232,9 @@ fn to_text(doc: &PolicyCheck) -> String {
     let _ = writeln!(o);
     let _ = writeln!(o, "  policy    {}", plain(doc.policy.path.as_deref().unwrap_or("-")));
     let _ = writeln!(o, "  sha256    {}", doc.policy.sha256);
-    let _ = writeln!(o, "  rules     {} (and the built-in {PRIVATE_KEY_RULE_ID})", doc.policy.rules.len());
+    let builtin =
+        if doc.ai_evaluated { format!("{PRIVATE_KEY_RULE_ID} and {AI_CREDENTIAL_RULE_ID}") } else { PRIVATE_KEY_RULE_ID.to_string() };
+    let _ = writeln!(o, "  rules     {} (and the built-in {builtin})", doc.policy.rules.len());
     let _ = writeln!(o, "  report    {} ({})", plain(&doc.report.subject), plain(&doc.report.generated));
     let _ = writeln!(o, "  as of     {}", doc.as_of);
     let _ = writeln!(o, "  result    {}", result_line(doc));
@@ -241,6 +294,13 @@ fn to_markdown(doc: &PolicyCheck) -> String {
     let _ = writeln!(o, "| Rule | Action | Severity | Date | Description | Source |\n|---|---|---|---|---|---|");
     let _ =
         writeln!(o, "| `{PRIVATE_KEY_RULE_ID}` | deny | critical | | {} | built in |", cell(PolicyCheck::private_key_rule_description()));
+    if doc.ai_evaluated {
+        let _ = writeln!(
+            o,
+            "| `{AI_CREDENTIAL_RULE_ID}` | deny | high | | {} | built in |",
+            cell(PolicyCheck::ai_credential_rule_description())
+        );
+    }
     for r in &doc.policy.rules {
         let action = match r.action {
             rules::Action::Deny => "deny",
@@ -268,6 +328,14 @@ fn to_markdown(doc: &PolicyCheck) -> String {
          - Private-key findings are always a violation of `{PRIVATE_KEY_RULE_ID}`; no rule, date or suppression waives them.\n\
          - The rule file SHA-256 identifies the exact rules evaluated; pin it with `--policy-sha256`."
     );
+    if doc.ai_evaluated {
+        let _ = writeln!(
+            o,
+            "- AI assets were evaluated (experimental, UNREVIEWED). AI discovery is heuristic static detection: a passing check \
+             does not show that no AI is used or that nothing bypasses a gateway. Every AI credential is a violation of \
+             `{AI_CREDENTIAL_RULE_ID}` unless a dated path waiver names it."
+        );
+    }
     o
 }
 
@@ -288,6 +356,13 @@ fn to_sarif(doc: &PolicyCheck) -> Value {
         "shortDescription": {"text": PolicyCheck::private_key_rule_description()},
         "properties": {"severity": "critical"},
     })];
+    if doc.ai_evaluated {
+        rules.push(json!({
+            "id": AI_CREDENTIAL_RULE_ID,
+            "shortDescription": {"text": PolicyCheck::ai_credential_rule_description()},
+            "properties": {"severity": "high"},
+        }));
+    }
     for r in doc.policy.rules.iter().filter(|r| r.action == rules::Action::Deny) {
         let mut rule = json!({
             "id": r.id,

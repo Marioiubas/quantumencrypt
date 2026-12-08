@@ -1,0 +1,28 @@
+# An AI gate for `aegisq policy check` (experimental-ai; docs/POLICY.md,
+# "AI assets"). AegisQ 1.0, and any build without experimental-ai, refuses
+# this file (exit 2): it fails closed.
+schema_version = 1
+name = "AI gate"
+
+[ai]
+# Exact hosts and package names only; a wildcard is refused when the file is loaded.
+approved_hosts = ["ai-gateway.internal.example", "docs-mcp.internal.example"]
+approved_mcp_servers = ["@modelcontextprotocol/server-github"]
+
+[[rule]]
+id = "ai.no-direct-provider"
+description = "Code and configuration reach AI providers only through the gateway"
+match = { asset = ["ai-endpoint"], approved = false }
+severity = "high"
+
+[[rule]]
+id = "ai.mcp-approved-only"
+description = "Only approved MCP servers in shared configuration"
+match = { asset = ["mcp-server"], approved = false }
+severity = "medium"
+
+[[rule]]
+id = "ai.local-models-allowed"
+description = "Local model servers on loopback are allowed"
+action = "waive"
+match = { host = ["localhost"] }

@@ -9,11 +9,12 @@
 //!   never silently ignores a flag the user gave. The workstream that
 //!   implements a stub replaces its case here with real tests (`--ai` and
 //!   `--aibom`: W1-01, tests/ai_manifests.rs; `policy resolve`: W1-05,
-//!   tests/policy_resolve.rs).
+//!   tests/policy_resolve.rs; `--inventory-feed`: W1-03, tests/ai_gate.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[cfg(not(feature = "experimental-ai"))]
 const BANK: &str = "examples/simulated-bank";
 
 fn repo() -> PathBuf {
@@ -46,31 +47,6 @@ fn ai_flags_do_not_exist_without_the_feature() {
         args.extend_from_slice(flag);
         expect_usage_error(&args, "unexpected argument");
     }
-}
-
-#[cfg(feature = "experimental-ai")]
-#[test]
-fn inventory_feed_is_a_stub_that_refuses_to_run() {
-    // --ai and --aibom are implemented (W1-01; tests/ai_manifests.rs);
-    // --inventory-feed waits for W1-03.
-    let tmp = tempfile::tempdir().unwrap();
-    let aibom = tmp.path().join("bank.aibom.json");
-    let feed = tmp.path().join("bank.feed.jsonl");
-    let json = tmp.path().join("bank.json");
-    let cases: [Vec<&str>; 2] = [
-        vec!["--inventory-feed", feed.to_str().unwrap()],
-        vec!["--ai", "--aibom", aibom.to_str().unwrap(), "--inventory-feed", feed.to_str().unwrap()],
-    ];
-    for flags in cases {
-        let mut args = vec!["scan", BANK, "--json", json.to_str().unwrap()];
-        args.extend(flags);
-        expect_usage_error(&args, "not implemented yet");
-    }
-    // Nothing is scanned and nothing is written.
-    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "a stub wrote a file");
-    // Without the new flags the feature changes nothing.
-    let out = aegisq(&["scan", BANK, "--json", json.to_str().unwrap()]);
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
 #[cfg(not(feature = "experimental-data-policy"))]

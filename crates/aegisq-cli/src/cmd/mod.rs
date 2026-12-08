@@ -171,11 +171,6 @@ pub fn parse_snapshot(path: &Path, bytes: &[u8]) -> Result<aegisq_report::diff::
     aegisq_report::diff::Snapshot::from_bytes(bytes).with_context(|| format!("{} cannot be read", path.display()))
 }
 
-/// Read the input of `diff` or `policy check` with a size cap.
-pub fn read_snapshot(path: &Path) -> Result<aegisq_report::diff::Snapshot> {
-    parse_snapshot(path, &read_capped(path, MAX_REPORT_BYTES)?)
-}
-
 pub fn now_utc() -> OffsetDateTime {
     OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond")
 }

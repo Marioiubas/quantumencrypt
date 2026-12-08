@@ -33,9 +33,45 @@
 //!
 //! Evaluation output names findings by location, asset, algorithm and
 //! fingerprint only; it never copies a finding's evidence or notes.
+//!
+//! # AI assets (feature `ai`; experimental, UNREVIEWED)
+//!
+//! With the `ai` feature (aegisq-cli's `experimental-ai`), a rule file may
+//! also match the AI assets of a report written by `aegisq scan --ai`
+//! (docs/design/aibom.md, section 6):
+//!
+//! ```toml
+//! [ai]
+//! approved_hosts = ["ai-gateway.internal.example"]   # exact hosts only
+//! approved_mcp_servers = ["@modelcontextprotocol/server-github"]
+//!
+//! [[rule]]
+//! id = "ai.no-direct-provider"
+//! description = "Code reaches AI providers only through the gateway"
+//! paths = ["src/**"]
+//! match = { asset = ["ai-endpoint"], approved = false }
+//! severity = "high"
+//! ```
+//!
+//! A rule matches AI assets only when its `match.asset` names an AI kind or
+//! it uses one of the AI keys (`provider`, `host`, `route`, `approved`);
+//! every other rule matches cryptographic findings only, exactly as before,
+//! so a 1.x rule file means the same whether or not a report has AI assets.
+//! A rule cannot match both, and `scope` (a crypto assessment) cannot be
+//! used on an AI rule. Approval lists hold exact names: a wildcard or
+//! pattern is refused when the file is loaded.
+//!
+//! Every `ai-credential` asset is a violation of the built-in rule
+//! [`AI_CREDENTIAL_RULE_ID`] whenever the report carries AI assets. An inline
+//! `aegisq:ignore` never clears it. Only a waive rule whose `match.asset`
+//! names `ai-credential` explicitly, with `paths` and an `until` date (for
+//! test fixtures), exempts one, and only until that date.
+//!
+//! Without the `ai` feature none of these keys exist: a rule file that uses
+//! them is refused (an unknown key or value), as AegisQ 1.0 refuses it.
 
 use crate::risk::{AssessedFinding, Priority};
-use aegisq_core::{Algorithm, AssetKind, Family, KeyMaterialKind, QuantumStatus, Usage};
+use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, QuantumStatus, Usage};
 use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -63,6 +99,11 @@ pub const MAX_LIST: usize = 256;
 pub const PRIVATE_KEY_RULE_ID: &str = "aegisq.private-key";
 const PRIVATE_KEY_DESCRIPTION: &str =
     "Private key material in the scanned files is always a violation; no rule, date or suppression can waive it";
+/// The built-in rule that makes every AI credential found by
+/// `aegisq scan --ai` a violation (feature `ai`).
+pub const AI_CREDENTIAL_RULE_ID: &str = "aegisq.ai-credential";
+const AI_CREDENTIAL_DESCRIPTION: &str = "An AI provider credential in the scanned files is always a violation; no inline \
+     suppression clears it, only a path waiver with an until date (experimental, UNREVIEWED)";
 /// Rule ids with this prefix belong to AegisQ.
 const RESERVED_PREFIX: &str = "aegisq.";
 const MAX_ID: usize = 64;
@@ -92,6 +133,28 @@ struct RawRuleFile {
     #[serde(default)]
     #[schemars(length(max = 4096))]
     rule: Vec<RawRule>,
+    /// Exact approved AI hosts and MCP servers (feature `ai`; experimental).
+    #[cfg(feature = "ai")]
+    #[serde(default)]
+    #[schemars(skip)]
+    ai: Option<RawAi>,
+}
+
+/// `[ai]`: what AI rules call approved. Exact names only: no wildcard or
+/// pattern of any kind is accepted (docs/design/aibom.md, section 6).
+#[cfg(feature = "ai")]
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "AiApprovals")]
+struct RawAi {
+    /// Exact host names (lower case; no wildcard, scheme, port or path) of approved AI endpoints, such as the AI gateway.
+    #[serde(default)]
+    #[schemars(length(max = 256), inner(regex(pattern = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")))]
+    approved_hosts: Option<Vec<String>>,
+    /// Exact package names of approved MCP servers.
+    #[serde(default)]
+    #[schemars(length(max = 256))]
+    approved_mcp_servers: Option<Vec<String>>,
 }
 
 /// One rule. `id` and `description` are required; a deny rule also needs a
@@ -144,7 +207,7 @@ struct RawRule {
 }
 
 /// What a rule matches. Keys left out match anything.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Match")]
 struct RawMatch {
@@ -168,6 +231,26 @@ struct RawMatch {
     #[serde(default)]
     #[schemars(length(min = 1, max = 256))]
     usage: Option<Vec<Usage>>,
+    /// AI assets: globs over the attributed provider (`openai`, `anthropic`, ...), case-insensitive.
+    #[cfg(feature = "ai")]
+    #[serde(default)]
+    #[schemars(skip)]
+    provider: Option<Vec<String>>,
+    /// AI assets: globs over the normalised endpoint host, case-insensitive.
+    #[cfg(feature = "ai")]
+    #[serde(default)]
+    #[schemars(skip)]
+    host: Option<Vec<String>>,
+    /// AI SDK clients: where the client sends requests (`default-provider`, `gateway`, `other-host`, `unresolved`).
+    #[cfg(feature = "ai")]
+    #[serde(default)]
+    #[schemars(skip)]
+    route: Option<Vec<AiRoute>>,
+    /// AI assets: whether the endpoint host or MCP server is in the file's `[ai]` approved lists.
+    #[cfg(feature = "ai")]
+    #[serde(default)]
+    #[schemars(skip)]
+    approved: Option<bool>,
 }
 
 /// What a rule does with the findings it matches.
@@ -193,9 +276,51 @@ pub enum AssetSelector {
     PrivateKey,
     PublicKey,
     Library,
+    #[cfg(feature = "ai")]
+    #[schemars(skip)]
+    AiSdk,
+    #[cfg(feature = "ai")]
+    #[schemars(skip)]
+    AgentFramework,
+    #[cfg(feature = "ai")]
+    #[schemars(skip)]
+    VectorDb,
+    #[cfg(feature = "ai")]
+    #[schemars(skip)]
+    McpServer,
+    #[cfg(feature = "ai")]
+    #[schemars(skip)]
+    AiEndpoint,
+    #[cfg(feature = "ai")]
+    #[schemars(skip)]
+    AiModel,
+    #[cfg(feature = "ai")]
+    #[schemars(skip)]
+    AiCredential,
 }
 
 impl AssetSelector {
+    /// The AI kind the selector names, if it names one.
+    fn ai_kind(self) -> Option<AiKind> {
+        match self {
+            #[cfg(feature = "ai")]
+            AssetSelector::AiSdk => Some(AiKind::AiSdk),
+            #[cfg(feature = "ai")]
+            AssetSelector::AgentFramework => Some(AiKind::AgentFramework),
+            #[cfg(feature = "ai")]
+            AssetSelector::VectorDb => Some(AiKind::VectorDb),
+            #[cfg(feature = "ai")]
+            AssetSelector::McpServer => Some(AiKind::McpServer),
+            #[cfg(feature = "ai")]
+            AssetSelector::AiEndpoint => Some(AiKind::AiEndpoint),
+            #[cfg(feature = "ai")]
+            AssetSelector::AiModel => Some(AiKind::AiModel),
+            #[cfg(feature = "ai")]
+            AssetSelector::AiCredential => Some(AiKind::AiCredential),
+            _ => None,
+        }
+    }
+
     fn matches(self, asset: &AssetKind) -> bool {
         match (self, asset) {
             (AssetSelector::Algorithm, AssetKind::Algorithm)
@@ -325,6 +450,43 @@ struct Criteria {
     algorithm: Option<GlobSet>,
     status: Vec<QuantumStatus>,
     usage: Vec<Usage>,
+    /// The rule matches AI assets (and never cryptographic findings).
+    targets_ai: bool,
+    ai_kinds: Vec<AiKind>,
+    provider: Option<GlobSet>,
+    host: Option<GlobSet>,
+    route: Vec<AiRoute>,
+    approved: Option<bool>,
+}
+
+/// The approved lists of a rule file's `[ai]` table: exact, lower-case
+/// hosts and exact MCP server package names.
+#[derive(Debug, Clone, Default)]
+struct Approvals {
+    hosts: BTreeSet<String>,
+    mcp_servers: BTreeSet<String>,
+}
+
+impl Approvals {
+    fn host_approved(&self, host: &str) -> bool {
+        self.hosts.contains(&host.to_ascii_lowercase())
+    }
+
+    /// Whether `a` is approved, where approval means something for its kind:
+    /// an endpoint by its host, an MCP server by its package or remote host,
+    /// an SDK client by its base URL host when it has one. `None` for every
+    /// other asset, which an `approved` key then never matches.
+    fn approved(&self, a: &AiAsset) -> Option<bool> {
+        let host = a.endpoint.as_ref().map(|e| e.host.as_str());
+        match a.kind {
+            AiKind::AiEndpoint => Some(self.host_approved(host.unwrap_or(&a.name))),
+            AiKind::McpServer => {
+                Some(a.package.as_deref().is_some_and(|p| self.mcp_servers.contains(p)) || host.is_some_and(|h| self.host_approved(h)))
+            }
+            AiKind::AiSdk => host.map(|h| self.host_approved(h)),
+            _ => None,
+        }
+    }
 }
 
 /// The algorithms a finding is about: its primary algorithm and, for a
@@ -338,9 +500,13 @@ fn algorithms(f: &AssessedFinding) -> Vec<&Algorithm> {
 }
 
 impl Rule {
-    /// Whether the rule's criteria select `f` (dates aside).
+    /// Whether the rule's criteria select `f` (dates aside). A rule that
+    /// matches AI assets never matches a cryptographic finding.
     pub fn matches(&self, f: &AssessedFinding) -> bool {
         let c = &self.criteria;
+        if c.targets_ai {
+            return false;
+        }
         if let Some(scope) = &c.scope {
             match &f.assessment.scope {
                 Some(name) if scope.is_match(name) => {}
@@ -366,6 +532,56 @@ impl Rule {
             .into_iter()
             .any(|a| (c.family.is_empty() || c.family.contains(&a.family)) && c.algorithm.as_ref().is_none_or(|g| g.is_match(&a.name)))
     }
+
+    /// Whether the rule matches AI assets (and so no cryptographic finding).
+    pub fn targets_ai(&self) -> bool {
+        self.criteria.targets_ai
+    }
+
+    /// Whether the rule selects the AI asset `a` (dates aside), with the
+    /// approved lists of its file. A rule that matches cryptographic
+    /// findings never matches an AI asset.
+    fn matches_ai(&self, a: &AiAsset, approvals: &Approvals) -> bool {
+        let c = &self.criteria;
+        if !c.targets_ai {
+            return false;
+        }
+        if c.paths.as_ref().is_some_and(|p| !p.is_match(&a.location.path)) {
+            return false;
+        }
+        if !c.ai_kinds.is_empty() && !c.ai_kinds.contains(&a.kind) {
+            return false;
+        }
+        if let Some(g) = &c.provider {
+            if !a.provider.as_deref().is_some_and(|p| g.is_match(p)) {
+                return false;
+            }
+        }
+        if let Some(g) = &c.host {
+            if !a.endpoint.as_ref().is_some_and(|e| g.is_match(&e.host)) {
+                return false;
+            }
+        }
+        if !c.route.is_empty() && !a.route.is_some_and(|r| c.route.contains(&r)) {
+            return false;
+        }
+        if let Some(want) = c.approved {
+            if approvals.approved(a) != Some(want) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether this waive rule exempts `a`. A credential is exempt only by a
+    /// rule that names `ai-credential` explicitly (such a rule also has
+    /// `paths` and `until`, checked when the file is loaded).
+    fn waives_ai(&self, a: &AiAsset, approvals: &Approvals) -> bool {
+        if a.kind == AiKind::AiCredential && !self.criteria.ai_kinds.contains(&AiKind::AiCredential) {
+            return false;
+        }
+        self.matches_ai(a, approvals)
+    }
 }
 
 /// A loaded, validated rule file.
@@ -375,6 +591,7 @@ pub struct RuleSet {
     description: Option<String>,
     sha256: String,
     rules: Vec<Rule>,
+    approvals: Approvals,
 }
 
 /// Lower-case hex SHA-256 of `bytes`.
@@ -465,6 +682,77 @@ fn valid_source(s: &str) -> bool {
         && !s.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`'))
 }
 
+/// The AI keys of a rule's `match`, checked.
+#[derive(Default)]
+struct AiCriteria {
+    provider: Option<GlobSet>,
+    host: Option<GlobSet>,
+    route: Vec<AiRoute>,
+    approved: Option<bool>,
+}
+
+#[cfg(feature = "ai")]
+fn ai_criteria(ctx: &impl Fn(&str) -> String, m: &mut RawMatch) -> Result<AiCriteria, RulesError> {
+    let provider = check_list(&ctx("match.provider"), m.provider.take())?;
+    let host = check_list(&ctx("match.host"), m.host.take())?;
+    Ok(AiCriteria {
+        provider: if provider.is_empty() { None } else { Some(glob_set(&ctx("match.provider"), &provider, true)?) },
+        host: if host.is_empty() { None } else { Some(glob_set(&ctx("match.host"), &host, true)?) },
+        route: check_list(&ctx("match.route"), m.route.take())?,
+        approved: m.approved,
+    })
+}
+
+#[cfg(not(feature = "ai"))]
+fn ai_criteria(_: &impl Fn(&str) -> String, _: &mut RawMatch) -> Result<AiCriteria, RulesError> {
+    Ok(AiCriteria::default())
+}
+
+#[cfg(feature = "ai")]
+/// An exact name in an approval list: no wildcard, pattern, space or
+/// control character.
+fn exact_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars().count() <= MAX_SHORT
+        && !s.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '*' | '?' | '[' | ']' | '{' | '}' | '!'))
+}
+
+/// The `[ai]` table: exact hosts (as data-policy destinations are) and
+/// exact MCP server package names. A wildcard, a pattern or anything that is
+/// not an exact host is refused, never read as a pattern: on multi-tenant
+/// provider domains a wildcard would approve any tenant's resource
+/// (docs/design/aibom.md section 6, threat rows P54 and G20).
+#[cfg(feature = "ai")]
+fn approvals(raw: Option<RawAi>) -> Result<Approvals, RulesError> {
+    let Some(raw) = raw else { return Ok(Approvals::default()) };
+    let mut out = Approvals::default();
+    for (what, list) in [("ai.approved_hosts", &raw.approved_hosts), ("ai.approved_mcp_servers", &raw.approved_mcp_servers)] {
+        if list.as_ref().is_some_and(|l| l.len() > MAX_LIST) {
+            return Err(invalid(format!("{what} has more than {MAX_LIST} entries")));
+        }
+    }
+    for h in raw.approved_hosts.into_iter().flatten() {
+        if !exact_name(&h) || !crate::data::format::valid_host(&h) {
+            return Err(invalid(format!(
+                "ai.approved_hosts: {:?} must be an exact lower-case host name (no wildcard, pattern, scheme, port or path); \
+                 wildcards and patterns are never approved",
+                clean(&h, 80)
+            )));
+        }
+        out.hosts.insert(h);
+    }
+    for s in raw.approved_mcp_servers.into_iter().flatten() {
+        if !exact_name(&s) {
+            return Err(invalid(format!(
+                "ai.approved_mcp_servers: {:?} must be an exact package name; wildcards and patterns are never approved",
+                clean(&s, 80)
+            )));
+        }
+        out.mcp_servers.insert(s);
+    }
+    Ok(out)
+}
+
 fn validate(raw: RawRule) -> Result<Rule, RulesError> {
     if !valid_id(&raw.id) {
         return Err(invalid(format!(
@@ -482,7 +770,8 @@ fn validate(raw: RawRule) -> Result<Rule, RulesError> {
     }
     check_text(&ctx("description"), &raw.description, MAX_TEXT, true)?;
 
-    let m = raw.matcher.unwrap_or(RawMatch { asset: None, family: None, algorithm: None, status: None, usage: None });
+    let mut m = raw.matcher.unwrap_or_default();
+    let ai = ai_criteria(&ctx, &mut m)?;
     let paths = check_list(&ctx("paths"), raw.paths)?;
     let asset = check_list(&ctx("match.asset"), m.asset)?;
     let family = check_list(&ctx("match.family"), m.family)?;
@@ -507,7 +796,31 @@ fn validate(raw: RawRule) -> Result<Rule, RulesError> {
         family,
         status,
         usage,
+        targets_ai: false,
+        ai_kinds: Vec::new(),
+        provider: ai.provider,
+        host: ai.host,
+        route: ai.route,
+        approved: ai.approved,
     };
+    let mut c = criteria;
+    // AI selectors and keys make an AI rule; crypto selectors and keys a
+    // crypto rule. A rule cannot be both: it could never match anything.
+    c.ai_kinds = c.asset.iter().filter_map(|a| a.ai_kind()).collect();
+    let ai_keys = c.provider.is_some() || c.host.is_some() || !c.route.is_empty() || c.approved.is_some();
+    c.targets_ai = !c.ai_kinds.is_empty() || ai_keys;
+    let crypto_assets = c.asset.iter().any(|a| a.ai_kind().is_none());
+    let crypto_keys = !c.family.is_empty() || c.algorithm.is_some() || !c.status.is_empty() || !c.usage.is_empty();
+    if c.targets_ai && (crypto_assets || crypto_keys) {
+        return Err(invalid(ctx(
+            "a rule matches either cryptographic findings (crypto asset kinds, family, algorithm, status, usage) or AI assets \
+             (AI asset kinds, provider, host, route, approved), not both",
+        )));
+    }
+    if c.targets_ai && c.scope.is_some() {
+        return Err(invalid(ctx("scope applies to cryptographic findings only; select AI assets with paths")));
+    }
+    let criteria = c;
     let c = &criteria;
     if c.scope.is_none()
         && c.paths.is_none()
@@ -516,6 +829,7 @@ fn validate(raw: RawRule) -> Result<Rule, RulesError> {
         && c.algorithm.is_none()
         && c.status.is_empty()
         && c.usage.is_empty()
+        && !c.targets_ai
     {
         return Err(invalid(ctx("matches every finding; give at least one of scope, paths and match")));
     }
@@ -541,6 +855,13 @@ fn validate(raw: RawRule) -> Result<Rule, RulesError> {
             }
             if raw.after.is_some() {
                 return Err(invalid(ctx("after applies only to deny rules; a waiver's expiry is until")));
+            }
+            // AI credentials: only an explicit, path-scoped, dated waiver.
+            if c.ai_kinds.contains(&AiKind::AiCredential) && (c.paths.is_none() || raw.until.is_none()) {
+                return Err(invalid(ctx(
+                    "a waiver of AI credentials needs paths and an until date; it applies only to the paths it names, \
+                     until that date",
+                )));
             }
         }
     }
@@ -599,6 +920,10 @@ impl RuleSet {
         if raw.rule.len() > MAX_RULES {
             return Err(invalid(format!("more than {MAX_RULES} rules")));
         }
+        #[cfg(feature = "ai")]
+        let approvals = approvals(raw.ai)?;
+        #[cfg(not(feature = "ai"))]
+        let approvals = Approvals::default();
         let mut seen = BTreeSet::new();
         let mut rules = Vec::with_capacity(raw.rule.len());
         for r in raw.rule {
@@ -608,11 +933,17 @@ impl RuleSet {
             }
             rules.push(rule);
         }
-        Ok(RuleSet { name: raw.name, description: raw.description, sha256, rules })
+        Ok(RuleSet { name: raw.name, description: raw.description, sha256, rules, approvals })
     }
 
     pub fn rules(&self) -> &[Rule] {
         &self.rules
+    }
+
+    /// Whether any rule matches AI assets, or the file has an `[ai]` table
+    /// with entries (feature `ai`).
+    pub fn uses_ai(&self) -> bool {
+        self.rules.iter().any(Rule::targets_ai) || !self.approvals.hosts.is_empty() || !self.approvals.mcp_servers.is_empty()
     }
 
     /// Lower-case hex SHA-256 of the exact bytes the rules were read from.
@@ -678,6 +1009,31 @@ pub struct FindingRef {
     pub priority: Priority,
     /// Policy scope the finding fell into in the scan.
     pub scope: Option<String>,
+    /// AI assets only (feature `ai`; experimental, UNREVIEWED): what an AI
+    /// rule matched on. `asset_type` is then the AI kind, `usage` and
+    /// `status` are `unknown` and `priority` is `info`: AI assets are not
+    /// assessed. Absent for cryptographic findings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub ai: Option<AiRef>,
+}
+
+/// The fields of an AI asset that AI rules match on. No evidence, notes,
+/// suppression reason or value of any kind.
+#[derive(Clone, Debug, Serialize)]
+pub struct AiRef {
+    pub kind: AiKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// The normalised endpoint host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<AiRoute>,
+    /// Whether the asset is in the rule file's `[ai]` approved lists; absent
+    /// where approval does not apply to the asset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved: Option<bool>,
 }
 
 /// One rule matching one finding.
@@ -749,6 +1105,32 @@ fn finding_ref(f: &AssessedFinding) -> FindingRef {
         status: f.assessment.status,
         priority: f.assessment.priority,
         scope: f.assessment.scope.clone(),
+        ai: None,
+    }
+}
+
+/// An AI asset as a rule match names it: kind, provider, host, route and
+/// approval, never its evidence, notes or suppression reason.
+fn ai_finding_ref(a: &AiAsset, approvals: &Approvals) -> FindingRef {
+    FindingRef {
+        fingerprint: a.fingerprint.clone(),
+        path: a.location.path.clone(),
+        line: a.location.line,
+        asset: clean(&a.display_name(), MAX_SHORT),
+        asset_type: a.kind.label().to_string(),
+        algorithm: None,
+        family: None,
+        usage: Usage::Unknown,
+        status: QuantumStatus::Unknown,
+        priority: Priority::Info,
+        scope: None,
+        ai: Some(AiRef {
+            kind: a.kind,
+            provider: a.provider.as_deref().map(|p| clean(p, 64)),
+            host: a.endpoint.as_ref().map(|e| clean(&e.host, MAX_SHORT)),
+            route: a.route,
+            approved: approvals.approved(a),
+        }),
     }
 }
 
@@ -758,6 +1140,20 @@ fn is_private_key(f: &AssessedFinding) -> bool {
 
 /// Evaluate `rules` over `findings` as of `as_of`.
 pub fn evaluate(rules: &RuleSet, findings: &[AssessedFinding], as_of: Date) -> Evaluation {
+    evaluate_all(rules, findings, None, as_of)
+}
+
+/// Evaluate `rules` over `findings` and, when the report carries them, the
+/// AI assets of `aegisq scan --ai` (feature `ai`; experimental, UNREVIEWED).
+/// With `ai_assets` present, every AI credential is a violation of the
+/// built-in [`AI_CREDENTIAL_RULE_ID`] unless an explicit `ai-credential` path
+/// waiver applies on `as_of`; an inline suppression never clears it.
+#[cfg(feature = "ai")]
+pub fn evaluate_with_ai(rules: &RuleSet, findings: &[AssessedFinding], ai_assets: Option<&[AiAsset]>, as_of: Date) -> Evaluation {
+    evaluate_all(rules, findings, ai_assets, as_of)
+}
+
+fn evaluate_all(rules: &RuleSet, findings: &[AssessedFinding], ai_assets: Option<&[AiAsset]>, as_of: Date) -> Evaluation {
     let waivers: Vec<&Rule> = rules.rules.iter().filter(|r| r.action == Action::Waive && r.until.is_none_or(|u| as_of <= u)).collect();
     let mut entries = Vec::new();
     for f in findings {
@@ -806,6 +1202,64 @@ pub fn evaluate(rules: &RuleSet, findings: &[AssessedFinding], as_of: Date) -> E
                 waived_by,
                 suppression_reason,
                 finding: finding_ref(f),
+            });
+        }
+    }
+    let approvals = &rules.approvals;
+    for a in ai_assets.unwrap_or_default() {
+        let credential = a.kind == AiKind::AiCredential;
+        // A credential is exempt only by an explicit ai-credential path
+        // waiver, never by `aegisq:ignore`.
+        let credential_waiver = if credential { waivers.iter().find(|w| w.waives_ai(a, approvals)) } else { None };
+        if credential {
+            entries.push(Entry {
+                state: if credential_waiver.is_some() { State::Waived } else { State::Violation },
+                rule_id: AI_CREDENTIAL_RULE_ID.to_string(),
+                severity: Priority::High,
+                description: AI_CREDENTIAL_DESCRIPTION.to_string(),
+                source: None,
+                deadline: None,
+                waived_by: credential_waiver.map(|w| w.id.clone()),
+                suppression_reason: None,
+                finding: ai_finding_ref(a, approvals),
+            });
+        }
+        for rule in rules.rules.iter().filter(|r| r.action == Action::Deny) {
+            if !rule.matches_ai(a, approvals) {
+                continue;
+            }
+            let due = rule.after.is_none_or(|after| as_of > after);
+            let mut waived_by = None;
+            let mut suppression_reason = None;
+            let state = if !due {
+                State::Pending
+            } else if credential {
+                match credential_waiver {
+                    Some(w) => {
+                        waived_by = Some(w.id.clone());
+                        State::Waived
+                    }
+                    None => State::Violation,
+                }
+            } else if let Some(reason) = &a.suppressed {
+                suppression_reason = Some(clean(reason, MAX_REASON));
+                State::Suppressed
+            } else if let Some(w) = waivers.iter().find(|w| w.waives_ai(a, approvals)) {
+                waived_by = Some(w.id.clone());
+                State::Waived
+            } else {
+                State::Violation
+            };
+            entries.push(Entry {
+                state,
+                rule_id: rule.id.clone(),
+                severity: rule.severity.unwrap_or(Priority::Info),
+                description: rule.description.clone(),
+                source: rule.source.clone(),
+                deadline: rule.after.map(format_date),
+                waived_by,
+                suppression_reason,
+                finding: ai_finding_ref(a, approvals),
             });
         }
     }
@@ -904,6 +1358,11 @@ pub struct PolicyCheck {
     pub passed: bool,
     pub summary: Summary,
     pub entries: Vec<Entry>,
+    /// The report's AI assets were evaluated (feature `ai`), so the built-in
+    /// [`AI_CREDENTIAL_RULE_ID`] applied. Not written to the JSON output.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub ai_evaluated: bool,
 }
 
 impl PolicyCheck {
@@ -948,6 +1407,7 @@ impl PolicyCheck {
             passed,
             summary: evaluation.summary,
             entries: evaluation.entries,
+            ai_evaluated: false,
         }
     }
 
@@ -963,6 +1423,11 @@ impl PolicyCheck {
     /// The built-in rule's description.
     pub fn private_key_rule_description() -> &'static str {
         PRIVATE_KEY_DESCRIPTION
+    }
+
+    /// The description of the built-in [`AI_CREDENTIAL_RULE_ID`].
+    pub fn ai_credential_rule_description() -> &'static str {
+        AI_CREDENTIAL_DESCRIPTION
     }
 }
 
@@ -997,4 +1462,65 @@ pub fn check_schema() -> String {
         "The JSON written by `aegisq policy check --format json`. Generated from the Rust types; adding a field keeps \
          schema_version 1, renaming or removing one raises it.",
     )
+}
+
+/// The schema of a rule file with the AI keys (feature `ai`):
+/// `schemas/experimental/aegisq-policy-rules-ai.v1.schema.json`. It is the
+/// published rule-file schema with the `[ai]` table, the AI asset kinds and
+/// the `provider`, `host`, `route` and `approved` match keys added.
+/// Experimental and UNREVIEWED; the published schema stays as in 1.0.
+#[cfg(feature = "ai")]
+pub fn rules_ai_schema() -> String {
+    let mut root: serde_json::Value = serde_json::from_str(&rules_schema()).expect("the rule schema is JSON");
+    let mut g = SchemaSettings::draft2020_12().for_deserialize().into_generator();
+    let approvals = g.subschema_for::<RawAi>();
+    let route = g.subschema_for::<AiRoute>();
+    let defs = g.take_definitions(true);
+    let root_defs = root["$defs"].as_object_mut().expect("the rule schema has $defs");
+    for (name, def) in defs {
+        root_defs.insert(name, def);
+    }
+    let kinds: Vec<&str> = AiKind::ALL.iter().map(|k| k.label()).collect();
+    root_defs["AssetSelector"]["oneOf"].as_array_mut().expect("AssetSelector is a oneOf").push(serde_json::json!({
+        "description": "AI assets of `aegisq scan --ai` (experimental). A rule that names one matches AI assets only.",
+        "type": "string",
+        "enum": kinds,
+    }));
+    let globs = |what: &str| {
+        serde_json::json!({
+            "description": what,
+            "type": ["array", "null"],
+            "items": { "type": "string" },
+            "minItems": 1,
+            "maxItems": MAX_LIST,
+        })
+    };
+    let props = root_defs["Match"]["properties"].as_object_mut().expect("Match has properties");
+    props.insert("provider".into(), globs("AI assets: globs over the attributed provider, case-insensitive."));
+    props.insert("host".into(), globs("AI assets: globs over the normalised endpoint host, case-insensitive."));
+    props.insert(
+        "route".into(),
+        serde_json::json!({
+            "description": "AI SDK clients: where the client sends requests.",
+            "type": ["array", "null"],
+            "items": route,
+            "minItems": 1,
+            "maxItems": MAX_LIST,
+        }),
+    );
+    props.insert(
+        "approved".into(),
+        serde_json::json!({
+            "description": "AI assets: whether the endpoint host or MCP server is in the file's [ai] approved lists.",
+            "type": ["boolean", "null"],
+        }),
+    );
+    root["properties"]["ai"] = serde_json::json!({ "anyOf": [approvals, { "type": "null" }] });
+    root["title"] = "AegisQ policy rule file with AI keys, schema_version 1 (experimental, UNREVIEWED)".into();
+    root["description"] = "The TOML rule file read by `aegisq policy check --policy` in a build with the experimental-ai feature, \
+        described as JSON (TOML dates as YYYY-MM-DD strings): the published rule-file schema plus the [ai] approved lists \
+        (exact names only), the AI asset kinds and the provider, host, route and approved match keys. Unknown keys are \
+        rejected. Generated from the Rust types."
+        .into();
+    serde_json::to_string_pretty(&root).expect("a schema serialises") + "\n"
 }

@@ -1,0 +1,7 @@
+# Synthetic negatives for the AI corpus. The service used to call
+# https://api.openai.com directly; it now uses the gateway.
+llm:
+  gateway_url: https://ai-gateway.internal.example/v1
+  timeout_seconds: 30
+cache:
+  key_prefix: sk-cache

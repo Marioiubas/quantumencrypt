@@ -75,6 +75,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
 - **After 1.0, privacy infrastructure**: AI gateway, data-in-use policy, AIBOM, vault and audit ledger, planned in [PLAN_2.0.md](PLAN_2.0.md). Nothing is reviewed; built so far, behind non-default experimental features:
   - [x] AI assets from dependency manifests and the CycloneDX AIBOM (`scan --ai`, `--aibom`; W1-01, `experimental-ai`, UNREVIEWED)
   - [x] AI credentials, endpoints and MCP configuration (`scan --ai`; W1-02, `experimental-ai`, UNREVIEWED)
+  - [x] AI rules and the built-in `aegisq.ai-credential` rule in `policy check`, the inventory feed (`scan --inventory-feed`) and the AI corpus gate (W1-03, `experimental-ai`, UNREVIEWED; human spot-check of the AI labels pending)
   - [x] The unified data-policy document and `aegisq policy lint` (W1-04, `experimental-data-policy`, UNREVIEWED)
   - [x] Org to project inheritance with the outcome-based tightening check, `aegisq policy resolve` (W1-05, `experimental-data-policy`, UNREVIEWED)
 

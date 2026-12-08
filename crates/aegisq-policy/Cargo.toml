@@ -20,6 +20,15 @@ thiserror = "2"
 time.workspace = true
 toml.workspace = true
 
+[features]
+# The AI rule keys of `policy check` (`match.asset` AI kinds, `provider`,
+# `host`, `route`, `approved`, the `[ai]` table) and the built-in
+# `aegisq.ai-credential` rule (docs/design/aibom.md section 6). Off by
+# default, enabled by aegisq-cli's experimental-ai, outside the stability
+# contract and UNREVIEWED. Without it a rule file that uses them is refused,
+# as by 1.0.
+ai = []
+
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true

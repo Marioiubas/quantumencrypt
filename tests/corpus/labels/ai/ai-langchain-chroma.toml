@@ -1,0 +1,251 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-langchain-chroma"
+files = [
+    "pyproject.toml",
+    "langchain_chroma/vectorstores.py",
+]
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 18
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 19
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 21
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 22
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 23
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 24
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 25
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 26
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 29
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 313
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 316
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 349
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 350
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 374
+kind = "vector-db"
+provider = "chroma"
+note = "client construction chromadb.PersistentClient("
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 384
+kind = "vector-db"
+provider = "chroma"
+note = "client construction chromadb.HttpClient("
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 401
+kind = "vector-db"
+provider = "chroma"
+note = "client construction chromadb.CloudClient("
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 409
+kind = "vector-db"
+provider = "chroma"
+note = "client construction chromadb.Client("
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 412
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 432
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 458
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 1249
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 1287
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 1288
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 1357
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 1388
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "langchain_chroma/vectorstores.py"
+line = 1389
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "pyproject.toml"
+line = 23
+kind = "agent-framework"
+provider = "langchain"
+note = "dependency langchain-core"
+
+[[label]]
+file = "pyproject.toml"
+line = 26
+kind = "vector-db"
+provider = "chroma"
+note = "dependency chromadb"
+
+[[label]]
+file = "pyproject.toml"
+line = 50
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "test dependency langchain-tests (test harness)"
+
+[[label]]
+file = "pyproject.toml"
+line = 64
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "uv source override of a listed dependency"
+
+[[label]]
+file = "pyproject.toml"
+line = 65
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "uv source override of a listed dependency"

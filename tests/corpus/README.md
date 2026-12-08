@@ -185,3 +185,157 @@ python3 -c 'import glob,random,tomllib; L=[(f,l) for f in sorted(glob.glob("test
 ```
 
 `python3 scripts/corpus.py path ID` prints the directory each label's `file` is relative to.
+
+## AI corpus (experimental, UNREVIEWED)
+
+A second, separate corpus measures `aegisq scan --ai` (experimental AI discovery, docs/design/aibom.md section 8). It does not change the cryptography corpus above, its labels or its baseline.
+
+| File | What it is |
+|---|---|
+| `AI_MANIFEST.toml` | The pinned AI packages, in the same format as `MANIFEST.toml`. Ids start with `ai-`. |
+| `labels/ai/<id>.toml`, `holdout/ai/<id>.toml` | Labels for the training and held-out packages. |
+| `ai-synthetic/` and `labels/ai/synthetic-negatives.toml` | Synthetic negatives kept in this repository (nothing to fetch). |
+| `AI_BASELINE.json` | Precision, recall and provider agreement for each split, by kind and by language, with the SHA-256 of the manifest, labels and synthetic files. Aggregates only; held-out packages appear only in the holdout totals. |
+
+```sh
+python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml fetch
+cargo build --release -p aegisq-cli --features experimental-ai
+python3 scripts/corpus_eval_ai.py             # compare with AI_BASELINE.json
+python3 scripts/corpus_eval_ai.py --details   # misses, false positives, provider disagreements (training split)
+```
+
+The gate works like the one above. It exits 1 on any fall in precision, recall or provider agreement for a split and kind or language, or when the manifest, labels or synthetic files changed since the baseline. It exits 2 when a package is not fetched or the scanner fails, including a build without `experimental-ai`. It never gates on an absolute threshold. `scripts/tests/test_corpus_ai.py` tests it offline in the lint job; the `corpus` CI job and `scripts/verify.sh --full` run it. It never prints a credential value: an asset is shown by kind, provider, path and line.
+
+### The AI packages
+
+| id | Language | Split | Package | Files in scope | Required labels | Optional labels |
+|---|---|---|---|---|---|---|
+| ai-async-openai | rust | train | crates.io async-openai 0.43.0 (OpenAI SDK) | 3 | 2 | 1 |
+| ai-rig-core | rust | train | crates.io rig-core 0.47.2 (agent framework with OpenAI, Anthropic and other providers) | 4 | 28 | 1 |
+| ai-go-openai | go | train | Go module github.com/sashabaranov/go-openai v1.44.0 | 3 | 7 | 0 |
+| ai-github-mcp-server | go | train | Go module github.com/github/github-mcp-server v1.14.0 (MCP client configuration files) | 4 | 2 | 0 |
+| ai-langchain-anthropic | python | train | PyPI langchain-anthropic 1.9.0 (sdist) | 3 | 10 | 20 |
+| ai-langchain-openai | python | train | PyPI langchain-openai 1.8.8 (sdist) | 2 | 6 | 8 |
+| ai-langchain-chroma | python | train | PyPI langchain-chroma 1.2.0 (sdist; RAG vector store over Chroma) | 2 | 6 | 25 |
+| ai-langchain-openai-js | javascript | train | npm @langchain/openai 1.8.7 | 3 | 6 | 7 |
+| ai-anthropic-sdk-go | go | holdout | Go module github.com/anthropics/anthropic-sdk-go v1.84.0 | 4 | 7 | 0 |
+| ai-langchain-anthropic-js | javascript | holdout | npm @langchain/anthropic 1.6.8 | 2 | 17 | 2 |
+| synthetic-negatives | (several) | train | `tests/corpus/ai-synthetic/` | 5 | 0 | 4 |
+
+Two of the ten packages (20%) are held out.
+
+The corpus covers:
+
+- OpenAI and Anthropic usage in Rust, Go, Python and JavaScript;
+- two agent frameworks (rig, LangChain);
+- a vector database client (Chroma);
+- two MCP client configuration files.
+
+Every archive was checked against its registry's published checksum before it was pinned: the crates.io checksum, the PyPI SHA-256, the npm `integrity`, or the `h1:` dirhash in the Go checksum database. `commit` is recorded where the registry names one. No pinned file holds a credential value; if one ever did, its label would record only the location and kind.
+
+**Coverage gap.** The packages are libraries and SDKs, not applications: registry archives were reachable, GitHub source archives of applications were not. There is no C# or Java package yet.
+
+### AI labelling method
+
+**The labeller session.** The labels were written on 2026-12-08 by the build agent of workstream W1-03 (the AI policy gate and inventory feed), inside the orchestrating session `session_017bdPs5UiA5hJcEd9jRQ6R4`. That agent:
+
+- wrote no AI detection rules;
+- did not open the AI rule tables (`crates/aegisq-discovery/src/ai/`) while choosing files or labelling, and knew the seven kinds only from docs/design/aibom.md section 2;
+- chose the files and wrote every label in all eleven label files before it ran the scanner on any of them;
+- changed no label after the scan.
+
+**Scope.** For each package, the labeller chose the manifest, where it names AI packages, and a few source files dense in AI references: provider base URLs, client construction, model identifiers and MCP configuration. Some files are negative controls:
+
+- `async-openai/src/lib.rs` names hosts, models and an `sk-...` example only in doc comments;
+- `github-mcp-server/server.json` is an MCP registry description, not a client configuration.
+
+**What is labelled.** One label per asset per site, with `kind` and, where the code names it, `provider`:
+
+- `ai-sdk`, `agent-framework`, `vector-db`: each manifest dependency entry that names an AI SDK, an agent framework or a vector database client (test and peer dependencies included), and each construction of an SDK or vector database client in code (`anthropic.Anthropic(`, `new OpenAI(`, `chromadb.HttpClient(`);
+- `ai-endpoint`: each string literal whose host is the API host of an AI model service. This includes a host built in a template or format string (`<instance>.openai.azure.com`, `bedrock-runtime.<region>.amazonaws.com`) and the Ollama default `localhost:11434`;
+- `ai-model`: each string literal that is a model identifier, or a model-name prefix used to select models;
+- `mcp-server`: each server entry in an MCP client configuration, as a line range over the entry;
+- `ai-credential`: none of the pinned packages holds one.
+
+**Not labelled**, so an asset reported there is a false positive:
+
+- comments, doc comments and docstrings;
+- message strings;
+- package keywords and header names;
+- documentation and gateway URLs;
+- names of environment variables read from the environment.
+
+**Optional labels** absorb a matching asset without credit or penalty:
+
+- imports and other references to an already labelled SDK or framework;
+- uv source overrides and test-harness packages (`langchain-tests`, `@langchain/tsconfig`);
+- a local server address that names no provider (llama.cpp on `localhost:8080`);
+- placeholder keys, which the scanner reports at low confidence by design.
+
+For the three Python packages, a script added an optional label to every line whose code references the SDK, framework or vector database module by name and is not already labelled. It used Python's tokenizer, so strings and comments do not count. These labels are noted `reference (mechanical)`. The script ran before any scan.
+
+**Synthetic negatives.** `ai-synthetic/` holds:
+
+- hashes, a UUID and a base64 blob;
+- documentation and gateway URLs;
+- provider hosts in comments and docstrings;
+- model names in prose and messages;
+- an empty key variable and look-alike `sk-` prefixes;
+- a JSON file with a `servers` key that is not MCP configuration;
+- placeholder keys (optional labels).
+
+### How AI assets are matched
+
+- An asset matches a label when its kind is the label's kind and its line is within the label's lines. A further asset of a matched label is a duplicate.
+- **Precision** is TP / (TP + FP). **Recall** is TP / required labels.
+- **Provider agreement** counts the true positives whose provider equals the label's (letters and digits compared, case ignored), out of those whose label names a provider.
+- Rows are by kind and by language. Manifests and configuration files count as the language `config`.
+
+### Measured AI baseline
+
+`AI_BASELINE.json` as committed (aegisq 1.1.0-dev with `experimental-ai`, the tree of W1-01 and W1-03):
+
+| split | kind | labels | TP | FP | FN | precision | recall | provider agreement |
+|---|---|---|---|---|---|---|---|---|
+| train | ai-endpoint | 26 | 18 | 2 | 8 | 0.900 | 0.692 | 18 of 18 |
+| train | ai-model | 18 | 6 | 1 | 12 | 0.857 | 0.333 | - |
+| train | ai-sdk | 8 | 3 | 0 | 5 | 1.000 | 0.375 | 3 of 3 |
+| train | agent-framework | 8 | 4 | 0 | 4 | 1.000 | 0.500 | 0 of 4 |
+| train | vector-db | 5 | 1 | 0 | 4 | 1.000 | 0.200 | 1 of 1 |
+| train | mcp-server | 2 | 1 | 0 | 1 | 1.000 | 0.500 | - |
+| train | ai-credential | 0 | 0 | 1 | 0 | 0.000 | - | - |
+| train | all | 67 | 33 | 4 | 34 | 0.892 | 0.493 | 22 of 26 |
+| holdout | all | 24 | 18 | 0 | 6 | 1.000 | 0.750 | 3 of 5 |
+
+What the first run shows (no label was changed after it):
+
+- Client constructions in code are not reported. Wave 1 reads manifests, not call sites; call-site rules are workstream AI-06.
+- Hosts outside the exact-host table, and hosts built in templates, are missed.
+- The Gemini extension's server entry, which uses `httpUrl`, is missed.
+- Framework dependencies carry no provider.
+- False positives: a docstring that names `api.anthropic.com` (reported as an endpoint), a docstring `export OPENAI_API_KEY="your-api-key"` (reported as a credential), a header name starting `mistral-` (reported as a model) and the synthetic negatives' module docstring that names `api.openai.com` (reported as an endpoint).
+
+These are the numbers the gate protects from falling; they are not a target.
+
+### The AI gate fails when a rule is removed
+
+The local check the plan asks for was run once:
+
+1. The exact-host rule for `api.anthropic.com` in `crates/aegisq-discovery/src/ai/endpoint.rs` was commented out.
+2. The release binary was rebuilt with `experimental-ai`, and `corpus_eval_ai.py` was run against the committed baseline.
+3. The eval exited 1. train/ai-endpoint recall fell from 0.6923 to 0.5000 and its provider agreement from 18 to 13; holdout/ai-endpoint recall fell from 0.4286 to 0.1429; train/python recall fell from 0.3846 to 0.1538; the train/rust and train/go rows fell too.
+4. After the source was restored and the binary rebuilt, the gate passed again.
+
+`scripts/tests/test_corpus_ai.py` repeats this check on every run, with a stub scanner that drops one detector or over-matches.
+
+### AI spot-check (pending)
+
+A person still has to check a random sample of 50 required AI labels against the pinned sources: that each line holds that kind of asset, with the right provider. `docs/REVIEW_STATUS.md` lists the spot-check as pending; only the owner records it as done.
+
+One way to draw the sample, after fetching:
+
+```sh
+python3 -c 'import glob,random,tomllib; L=[(f,l) for f in sorted(glob.glob("tests/corpus/*/ai/*.toml")) for l in tomllib.load(open(f,"rb")).get("label",[]) if not l.get("optional")]; random.seed(1003); [print(f, l["file"], l["line"], l["kind"], l.get("provider","-")) for f,l in random.sample(L,50)]'
+```
+
+`python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml path ID` prints the directory each label's `file` is relative to.

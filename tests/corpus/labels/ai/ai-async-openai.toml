@@ -1,0 +1,31 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-async-openai"
+files = [
+    "Cargo.toml",
+    "src/config.rs",
+    "src/lib.rs",
+]
+
+[[label]]
+file = "src/config.rs"
+line = 9
+kind = "ai-endpoint"
+provider = "openai"
+note = "default API base constant"
+
+[[label]]
+file = "src/config.rs"
+line = 324
+kind = "ai-credential"
+provider = "openai"
+optional = true
+note = "test sets OPENAI_API_KEY to the placeholder \"test\""
+
+[[label]]
+file = "src/config.rs"
+line = 339
+kind = "ai-model"
+note = "model in a test request"

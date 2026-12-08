@@ -18,6 +18,10 @@ Each file is one of AegisQ's native JSON formats, recognised by its content
           -> schemas/aegisq-bench.v1.schema.json
   policy  `aegisq policy check --format json`
           -> schemas/aegisq-policy-check.v1.schema.json
+  inventory
+          `aegisq scan --inventory-feed FILE` (JSON Lines, one record per
+          line; experimental, UNREVIEWED) -> every line against
+          schemas/experimental/aegisq-inventory.v1.schema.json
 
 The schemas are generated from the Rust types (a drift test keeps them
 current) and are read from --schema-dir, which defaults to schemas/ in this
@@ -40,7 +44,10 @@ KINDS = {
     "diff": "aegisq-diff.v1.schema.json",
     "bench": "aegisq-bench.v1.schema.json",
     "policy": "aegisq-policy-check.v1.schema.json",
+    "inventory": "experimental/aegisq-inventory.v1.schema.json",
 }
+# Formats written as JSON Lines (one document per line) rather than one document.
+JSON_LINES = ("inventory",)
 # The AI fields of a report (`aegisq scan --ai`), published apart from the
 # report schema, under experimental/, while AI discovery is experimental.
 AI_SCHEMA = "experimental/aegisq-report-ai.v1.schema.json"
@@ -63,8 +70,27 @@ def read_bounded(path, limit):
     return data
 
 
+def is_feed_record(doc):
+    return isinstance(doc, dict) and doc.get("record") in ("crypto", "ai") and "fingerprint" in doc and "schema_version" in doc
+
+
+def parse_json_lines(data):
+    """Every non-empty line of a JSON Lines file, parsed; ValueError if one is not JSON."""
+    records = []
+    for number, line in enumerate(data.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            records.append(json.loads(line))
+        except ValueError as err:
+            raise ValueError(f"line {number}: {err}") from err
+    return records
+
+
 def detect_kind(doc):
     """The format of a parsed document, or None when it is not AegisQ JSON."""
+    if isinstance(doc, list):
+        return "inventory" if doc and all(is_feed_record(r) for r in doc) else None
     if not isinstance(doc, dict):
         return None
     fmt = doc.get("format")
@@ -123,6 +149,9 @@ def describe(kind, doc):
         return f"AegisQ diff ({len(doc.get('entries', []))} entries)"
     if kind == "policy":
         return f"AegisQ policy check ({len(doc.get('entries', []))} entries)"
+    if kind == "inventory":
+        ai = sum(1 for r in doc if isinstance(r, dict) and r.get("record") == "ai")
+        return f"AegisQ inventory feed ({len(doc)} records, {ai} AI)"
     return f"AegisQ bench report ({doc.get('format')})"
 
 
@@ -144,14 +173,28 @@ def main(argv=None):
     invalid = 0
     for path in args.reports:
         try:
-            doc = json.loads(read_bounded(path, MAX_REPORT_BYTES))
+            data = read_bounded(path, MAX_REPORT_BYTES)
+            if args.kind in JSON_LINES:
+                doc = parse_json_lines(data)
+            else:
+                try:
+                    doc = json.loads(data)
+                except ValueError:
+                    if args.kind:
+                        raise
+                    # Not one document: perhaps JSON Lines (an inventory feed).
+                    doc = parse_json_lines(data)
+                    if detect_kind(doc) is None:
+                        raise
+                if not args.kind and is_feed_record(doc):
+                    doc = [doc]  # a feed of one record
         except (OSError, ValueError, SetupError) as err:
             print(f"error: {path}: {err}", file=sys.stderr)
             return 2
         kind = args.kind or detect_kind(doc)
         if kind is None:
             hint = " (it looks like a CBOM: use scripts/validate_cbom.py)" if isinstance(doc, dict) and "bomFormat" in doc else ""
-            print(f"INVALID: {path} is not AegisQ native JSON (report, diff, bench or policy check){hint}")
+            print(f"INVALID: {path} is not AegisQ native JSON (report, diff, bench, policy check or inventory feed){hint}")
             invalid += 1
             continue
         try:
@@ -175,7 +218,15 @@ def main(argv=None):
             # An empty registry: a reference that is not inside the schema
             # cannot be resolved, and is never fetched.
             validator = jsonschema.Draft202012Validator(schema, registry=Registry())
-            problems += [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in validator.iter_errors(doc)]
+            if kind in JSON_LINES:
+                # Each line is validated on its own, against the record schema.
+                for number, record in enumerate(doc, 1):
+                    problems += [
+                        f"record {number}: {'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}"
+                        for e in validator.iter_errors(record)
+                    ]
+            else:
+                problems += [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in validator.iter_errors(doc)]
         if problems:
             for p in problems:
                 print(f"schema: {p}")

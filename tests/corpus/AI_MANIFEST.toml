@@ -1,0 +1,163 @@
+# The AI corpus (experimental, UNREVIEWED): real, permissively licensed code
+# that uses AI SDKs, agent frameworks, vector databases and MCP servers, pinned
+# by source archive URL and SHA-256 (and, where the registry records it, the
+# upstream commit). It measures `aegisq scan --ai`; the cryptography corpus in
+# MANIFEST.toml is separate and unchanged.
+#
+#   python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml fetch
+#   python3 scripts/corpus_eval_ai.py
+#
+# Labels are in tests/corpus/labels/ai/<id>.toml, or holdout/ai/<id>.toml for
+# split = "holdout". See tests/corpus/README.md, section "AI corpus".
+#
+# Every archive was checked against the checksum its registry publishes before
+# it was pinned: crates.io checksums (the commit comes from the crate's
+# .cargo_vcs_info.json), PyPI sdist SHA-256s, npm `integrity` (SHA-512) and,
+# for Go module zips, the h1: dirhash in the Go checksum database (the proxy's
+# .info names the commit). No file from these archives is copied into this
+# repository: labels hold only paths, line numbers, kinds and providers. No
+# archive holds a credential value; if one ever did, its label would record
+# the location and kind only.
+#
+# Ids start with "ai-" so that they never collide with the cryptography
+# corpus in the shared cache. About 20% of the entries are held out
+# (corpus.py checks the fraction).
+
+schema_version = 1
+
+[[repo]]
+id = "ai-async-openai"
+language = "rust"
+split = "train"
+url = "https://static.crates.io/crates/async-openai/async-openai-0.43.0.crate"
+sha256 = "2c30702b56c3a8e7d9b01c94b0d7927019f3fe6aa2d7af7d2f1968bbdb858eec"
+format = "tar.gz"
+root = "async-openai-0.43.0"
+upstream = "https://github.com/64bit/async-openai"
+version = "0.43.0"
+commit = "e4daebb3ef3f4b89df9fbab5fb319bff077dcfce"
+path_in_vcs = "async-openai"
+license = "MIT"
+note = "OpenAI SDK for Rust"
+
+[[repo]]
+id = "ai-rig-core"
+language = "rust"
+split = "train"
+url = "https://static.crates.io/crates/rig-core/rig-core-0.47.2.crate"
+sha256 = "434e14d890ae867be160e9fcd1452f888f27c730df43594af13f825c1eda86e9"
+format = "tar.gz"
+root = "rig-core-0.47.2"
+upstream = "https://github.com/0xPlaygrounds/rig"
+version = "0.47.2"
+commit = "681638ff4d5d9dc84b115568947da9396a055a5c"
+path_in_vcs = "crates/rig-core"
+license = "MIT"
+note = "agent framework with OpenAI and Anthropic providers"
+
+[[repo]]
+id = "ai-go-openai"
+language = "go"
+split = "train"
+url = "https://proxy.golang.org/github.com/sashabaranov/go-openai/@v/v1.44.0.zip"
+sha256 = "521c15e9c690dc5cfb24139810a84ba4275fbae1e9486ef5cc2984fd69440231"
+format = "zip"
+root = "github.com/sashabaranov/go-openai@v1.44.0"
+upstream = "https://github.com/sashabaranov/go-openai"
+version = "v1.44.0"
+commit = "12723dc939196b9905debc9ad7e2608e8294ba24"
+license = "Apache-2.0"
+note = "Go module zip; its dirhash matches the Go checksum database entry h1:wC3U/UMuaeuHSwQ4I1dg2oQJAx2NFUJ82th3NOAjIvc= and the proxy's .info names the commit"
+
+[[repo]]
+id = "ai-github-mcp-server"
+language = "go"
+split = "train"
+url = "https://proxy.golang.org/github.com/github/github-mcp-server/@v/v1.14.0.zip"
+sha256 = "d76c4a40c74b5cf9e1d493ceb560255ed2bc376f21e3854aad43ca939d894c4e"
+format = "zip"
+root = "github.com/github/github-mcp-server@v1.14.0"
+upstream = "https://github.com/github/github-mcp-server"
+version = "v1.14.0"
+commit = "f10e4e1f923d46b86f2e80e849aa74084c847184"
+license = "MIT"
+note = "MCP server with MCP client configuration files; Go module zip, dirhash h1:PIE3FqToW5Z/5J2dDwB2ID8biH+M6Ffab3qQZLByhPs= in the Go checksum database"
+
+[[repo]]
+id = "ai-langchain-anthropic"
+language = "python"
+split = "train"
+url = "https://files.pythonhosted.org/packages/8f/3b/8a179c1b06b9cc6d044845a13a5eb13dce28c1e9421d2bb76f20ddda6d46/langchain_anthropic-1.9.0.tar.gz"
+sha256 = "61d092f5d2be2d6d82d2ce8274db70121bf07e6195a2ed37faab8a4a49b89e06"
+format = "tar.gz"
+root = "langchain_anthropic-1.9.0"
+upstream = "https://github.com/langchain-ai/langchain"
+version = "1.9.0"
+license = "MIT"
+note = "PyPI sdist; LangChain integration over the Anthropic SDK"
+
+[[repo]]
+id = "ai-langchain-openai"
+language = "python"
+split = "train"
+url = "https://files.pythonhosted.org/packages/9a/73/78eeb8f3d6e12e78002c6a61194b4533127eb75e728efa1b51b09a15730c/langchain_openai-1.8.8.tar.gz"
+sha256 = "718047382772547b45e240aa05300aabd4545f579559806f18fd2a8b1618c2e7"
+format = "tar.gz"
+root = "langchain_openai-1.8.8"
+upstream = "https://github.com/langchain-ai/langchain"
+version = "1.8.8"
+license = "MIT"
+note = "PyPI sdist; LangChain integration over the OpenAI SDK"
+
+[[repo]]
+id = "ai-langchain-chroma"
+language = "python"
+split = "train"
+url = "https://files.pythonhosted.org/packages/e1/b3/37eb7a9a12c4d49bb3bd07ffc40d0fcdfeaeb9f6a6c2b428afee69ee6694/langchain_chroma-1.2.0.tar.gz"
+sha256 = "609c8b554ce9d11e99db8520fed021c5dbbcf525bd6ae04707a87d0147d142fa"
+format = "tar.gz"
+root = "langchain_chroma-1.2.0"
+upstream = "https://github.com/langchain-ai/langchain"
+version = "1.2.0"
+license = "MIT"
+note = "PyPI sdist; retrieval (RAG) vector store over Chroma"
+
+[[repo]]
+id = "ai-langchain-openai-js"
+language = "javascript"
+split = "train"
+url = "https://registry.npmjs.org/@langchain/openai/-/openai-1.8.7.tgz"
+sha256 = "f7f9388549eeafa3fc08eda3746d9f593a46ed76fd5c5747ad4f6fa929dee3ee"
+format = "tar.gz"
+root = "package"
+upstream = "https://github.com/langchain-ai/langchainjs"
+version = "1.8.7"
+license = "MIT"
+note = "npm tarball; SHA-512 matches the registry integrity sha512-tanHb2vZw9+It+4XilBeVekR06a6mbyBr5EDWkpbLyxhifz9qCoo08FyHuZmp4ibLtQqv19qDh5ISiaL0CpJpg=="
+
+[[repo]]
+id = "ai-anthropic-sdk-go"
+language = "go"
+split = "holdout"
+url = "https://proxy.golang.org/github.com/anthropics/anthropic-sdk-go/@v/v1.84.0.zip"
+sha256 = "40064cb1a43b46c4cdd682ce87ac658a90e29c0bdc5a9e0fab3297c0350b94ab"
+format = "zip"
+root = "github.com/anthropics/anthropic-sdk-go@v1.84.0"
+upstream = "https://github.com/anthropics/anthropic-sdk-go"
+version = "v1.84.0"
+commit = "1e8e13c0083486d9647da54e37bc50b4286195a2"
+license = "MIT"
+note = "Go module zip; its dirhash matches the Go checksum database entry h1:mnAhggc5H5A98JYmhQELT+j4J89PYBFKnnSvUTNwNd8= and the proxy's .info names the commit"
+
+[[repo]]
+id = "ai-langchain-anthropic-js"
+language = "javascript"
+split = "holdout"
+url = "https://registry.npmjs.org/@langchain/anthropic/-/anthropic-1.6.8.tgz"
+sha256 = "a0181b0ec2cbe63f38c14a30038c729b6f26c40fbe0a4dfa16fd20e9e964171e"
+format = "tar.gz"
+root = "package"
+upstream = "https://github.com/langchain-ai/langchainjs"
+version = "1.6.8"
+license = "MIT"
+note = "npm tarball; SHA-512 matches the registry integrity sha512-KMkr/zbOabK83gsk3CDSTrHQ4MQciJRFAEewrG+9R/3uA5JcOKeTrVeSgDtO2dzpgVpB5M3sAqYI/qFyzouwZQ=="

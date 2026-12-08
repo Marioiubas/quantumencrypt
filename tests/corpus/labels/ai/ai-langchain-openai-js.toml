@@ -1,0 +1,107 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-langchain-openai-js"
+files = [
+    "package.json",
+    "dist/embeddings.js",
+    "dist/utils/azure.js",
+]
+
+[[label]]
+file = "dist/embeddings.js"
+line = 1
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import"
+
+[[label]]
+file = "dist/embeddings.js"
+line = 2
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "import"
+
+[[label]]
+file = "dist/embeddings.js"
+line = 3
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "import"
+
+[[label]]
+file = "dist/embeddings.js"
+line = 4
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "import"
+
+[[label]]
+file = "dist/embeddings.js"
+line = 25
+kind = "ai-model"
+note = "default embedding model"
+
+[[label]]
+file = "dist/embeddings.js"
+line = 125
+kind = "ai-sdk"
+provider = "openai"
+note = "client construction new OpenAI("
+
+[[label]]
+file = "dist/utils/azure.js"
+line = 1
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "import"
+
+[[label]]
+file = "dist/utils/azure.js"
+line = 35
+kind = "ai-endpoint"
+provider = "azure-openai"
+note = "Azure OpenAI host <instance>.openai.azure.com in a template literal"
+
+[[label]]
+file = "package.json"
+line = 18
+kind = "ai-sdk"
+provider = "openai"
+note = "dependency openai"
+
+[[label]]
+file = "package.json"
+line = 22
+kind = "agent-framework"
+provider = "langchain"
+note = "peer dependency @langchain/core"
+
+[[label]]
+file = "package.json"
+line = 36
+kind = "agent-framework"
+provider = "langchain"
+note = "dev dependency @langchain/core"
+
+[[label]]
+file = "package.json"
+line = 37
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "dev dependency @langchain/standard-tests (test harness)"
+
+[[label]]
+file = "package.json"
+line = 38
+kind = "agent-framework"
+provider = "langchain"
+optional = true
+note = "dev dependency @langchain/tsconfig (build config)"

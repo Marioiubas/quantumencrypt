@@ -6,7 +6,8 @@
 //!   fragments, MCP `env` and `headers` values and arguments built from one
 //!   marker are written to a temporary tree, and neither the marker nor any
 //!   8-character piece of it may reach any output format (text, JSON,
-//!   SARIF, Markdown, CBOM, AIBOM) or the scan's standard error. That
+//!   SARIF, Markdown, CBOM, AIBOM, the inventory feed, `diff` and every
+//!   format of `policy check` with AI rules) or standard error. That
 //!   includes lines that combine an SDK constructor, a base URL and a key.
 //! * An inline `aegisq:ignore` never suppresses a credential.
 //! * `examples/ai-config` gives the expected assets, with negatives: URLs in
@@ -122,10 +123,27 @@ fn every_output(root: &Path, out: &Path) -> Vec<(String, String)> {
         &p("r.cdx.json"),
         "--aibom",
         &p("r.aibom.json"),
+        "--inventory-feed",
+        &p("r.feed.jsonl"),
     ]);
     let mut outs = vec![("text".to_string(), text), ("stderr".to_string(), stderr)];
-    for n in ["r.json", "r.sarif", "r.md", "r.cdx.json", "r.aibom.json"] {
+    for n in ["r.json", "r.sarif", "r.md", "r.cdx.json", "r.aibom.json", "r.feed.jsonl"] {
         outs.push((n.to_string(), std::fs::read_to_string(out.join(n)).unwrap()));
+    }
+    // diff and policy check over the report, in every format (W1-03).
+    let report = p("r.json");
+    for format in ["text", "json"] {
+        let o = aegisq(&["diff", &report, &report, "--include-unchanged", "--format", format]);
+        assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
+        outs.push((format!("diff {format}"), String::from_utf8_lossy(&o.stdout).into_owned()));
+        outs.push((format!("diff {format} stderr"), String::from_utf8_lossy(&o.stderr).into_owned()));
+    }
+    let rules = repo().join("crates/aegisq-cli/tests/policy/ai-gate.toml");
+    for format in ["text", "json", "sarif", "markdown"] {
+        let o = aegisq(&["policy", "check", "--policy", rules.to_str().unwrap(), &report, "--as-of", "2027-01-01", "--format", format]);
+        assert_eq!(o.status.code(), Some(1), "credentials are violations: {}", String::from_utf8_lossy(&o.stderr));
+        outs.push((format!("policy check {format}"), String::from_utf8_lossy(&o.stdout).into_owned()));
+        outs.push((format!("policy check {format} stderr"), String::from_utf8_lossy(&o.stderr).into_owned()));
     }
     outs
 }

@@ -1,0 +1,403 @@
+{
+ "schema_version": 1,
+ "description": "Precision and recall of `aegisq scan --ai` (experimental, UNREVIEWED) on the AI corpus in tests/corpus, written by scripts/corpus_eval_ai.py --update-baseline. CI fails when any split and kind or language falls below these values.",
+ "aegisq_version": "1.1.0-dev",
+ "labels_sha256": "722c42451f1df56f3098f096a5a23039aeace4f10bd3cd21b6baed41b643a8d6",
+ "splits": {
+  "holdout": {
+   "kinds": {
+    "agent-framework": {
+     "labels": 2,
+     "tp": 1,
+     "fp": 0,
+     "fn": 1,
+     "provider_labels": 1,
+     "provider_agree": 0,
+     "duplicates": 1,
+     "optional_hit": 2,
+     "precision": 1.0,
+     "recall": 0.5
+    },
+    "ai-endpoint": {
+     "labels": 7,
+     "tp": 3,
+     "fp": 0,
+     "fn": 4,
+     "provider_labels": 3,
+     "provider_agree": 2,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.428571
+    },
+    "ai-model": {
+     "labels": 13,
+     "tp": 13,
+     "fp": 0,
+     "fn": 0,
+     "provider_labels": 0,
+     "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 1.0
+    },
+    "ai-sdk": {
+     "labels": 2,
+     "tp": 1,
+     "fp": 0,
+     "fn": 1,
+     "provider_labels": 1,
+     "provider_agree": 1,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.5
+    }
+   },
+   "languages": {
+    "config": {
+     "labels": 4,
+     "tp": 2,
+     "fp": 0,
+     "fn": 2,
+     "provider_labels": 2,
+     "provider_agree": 1,
+     "duplicates": 1,
+     "optional_hit": 2,
+     "precision": 1.0,
+     "recall": 0.5
+    },
+    "go": {
+     "labels": 7,
+     "tp": 3,
+     "fp": 0,
+     "fn": 4,
+     "provider_labels": 3,
+     "provider_agree": 2,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.428571
+    },
+    "javascript": {
+     "labels": 13,
+     "tp": 13,
+     "fp": 0,
+     "fn": 0,
+     "provider_labels": 0,
+     "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 1.0
+    }
+   },
+   "total": {
+    "labels": 24,
+    "tp": 18,
+    "fp": 0,
+    "fn": 6,
+    "provider_labels": 5,
+    "provider_agree": 3,
+    "duplicates": 1,
+    "optional_hit": 2,
+    "precision": 1.0,
+    "recall": 0.75
+   }
+  },
+  "train": {
+   "kinds": {
+    "agent-framework": {
+     "labels": 8,
+     "tp": 4,
+     "fp": 0,
+     "fn": 4,
+     "provider_labels": 4,
+     "provider_agree": 0,
+     "duplicates": 1,
+     "optional_hit": 2,
+     "precision": 1.0,
+     "recall": 0.5
+    },
+    "ai-credential": {
+     "labels": 0,
+     "tp": 0,
+     "fp": 1,
+     "fn": 0,
+     "provider_labels": 0,
+     "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 4,
+     "precision": 0.0,
+     "recall": null
+    },
+    "ai-endpoint": {
+     "labels": 26,
+     "tp": 18,
+     "fp": 2,
+     "fn": 8,
+     "provider_labels": 18,
+     "provider_agree": 18,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 0.9,
+     "recall": 0.692308
+    },
+    "ai-model": {
+     "labels": 18,
+     "tp": 6,
+     "fp": 1,
+     "fn": 12,
+     "provider_labels": 0,
+     "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 0.857143,
+     "recall": 0.333333
+    },
+    "ai-sdk": {
+     "labels": 8,
+     "tp": 3,
+     "fp": 0,
+     "fn": 5,
+     "provider_labels": 3,
+     "provider_agree": 3,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.375
+    },
+    "mcp-server": {
+     "labels": 2,
+     "tp": 1,
+     "fp": 0,
+     "fn": 1,
+     "provider_labels": 0,
+     "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.5
+    },
+    "vector-db": {
+     "labels": 5,
+     "tp": 1,
+     "fp": 0,
+     "fn": 4,
+     "provider_labels": 1,
+     "provider_agree": 1,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.2
+    }
+   },
+   "languages": {
+    "config": {
+     "labels": 14,
+     "tp": 9,
+     "fp": 0,
+     "fn": 5,
+     "provider_labels": 8,
+     "provider_agree": 4,
+     "duplicates": 1,
+     "optional_hit": 3,
+     "precision": 1.0,
+     "recall": 0.642857
+    },
+    "go": {
+     "labels": 7,
+     "tp": 2,
+     "fp": 0,
+     "fn": 5,
+     "provider_labels": 2,
+     "provider_agree": 2,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.285714
+    },
+    "javascript": {
+     "labels": 3,
+     "tp": 1,
+     "fp": 0,
+     "fn": 2,
+     "provider_labels": 0,
+     "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.333333
+    },
+    "python": {
+     "labels": 13,
+     "tp": 5,
+     "fp": 3,
+     "fn": 8,
+     "provider_labels": 3,
+     "provider_agree": 3,
+     "duplicates": 0,
+     "optional_hit": 2,
+     "precision": 0.625,
+     "recall": 0.384615
+    },
+    "rust": {
+     "labels": 30,
+     "tp": 16,
+     "fp": 1,
+     "fn": 14,
+     "provider_labels": 13,
+     "provider_agree": 13,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 0.941176,
+     "recall": 0.533333
+    },
+    "typescript": {
+     "labels": 0,
+     "tp": 0,
+     "fp": 0,
+     "fn": 0,
+     "provider_labels": 0,
+     "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 1,
+     "precision": null,
+     "recall": null
+    }
+   },
+   "total": {
+    "labels": 67,
+    "tp": 33,
+    "fp": 4,
+    "fn": 34,
+    "provider_labels": 26,
+    "provider_agree": 22,
+    "duplicates": 1,
+    "optional_hit": 6,
+    "precision": 0.891892,
+    "recall": 0.492537
+   }
+  }
+ },
+ "repos": {
+  "ai-async-openai": {
+   "labels": 2,
+   "tp": 2,
+   "fp": 0,
+   "fn": 0,
+   "provider_labels": 1,
+   "provider_agree": 1,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "ai-github-mcp-server": {
+   "labels": 2,
+   "tp": 1,
+   "fp": 0,
+   "fn": 1,
+   "provider_labels": 0,
+   "provider_agree": 0,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.5
+  },
+  "ai-go-openai": {
+   "labels": 7,
+   "tp": 2,
+   "fp": 0,
+   "fn": 5,
+   "provider_labels": 2,
+   "provider_agree": 2,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.285714
+  },
+  "ai-langchain-anthropic": {
+   "labels": 10,
+   "tp": 6,
+   "fp": 1,
+   "fn": 4,
+   "provider_labels": 5,
+   "provider_agree": 4,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 0.857143,
+   "recall": 0.6
+  },
+  "ai-langchain-chroma": {
+   "labels": 6,
+   "tp": 2,
+   "fp": 0,
+   "fn": 4,
+   "provider_labels": 2,
+   "provider_agree": 1,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.333333
+  },
+  "ai-langchain-openai": {
+   "labels": 6,
+   "tp": 3,
+   "fp": 1,
+   "fn": 3,
+   "provider_labels": 2,
+   "provider_agree": 1,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 0.75,
+   "recall": 0.5
+  },
+  "ai-langchain-openai-js": {
+   "labels": 6,
+   "tp": 3,
+   "fp": 0,
+   "fn": 3,
+   "provider_labels": 2,
+   "provider_agree": 1,
+   "duplicates": 1,
+   "optional_hit": 2,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.5
+  },
+  "ai-rig-core": {
+   "labels": 28,
+   "tp": 14,
+   "fp": 1,
+   "fn": 14,
+   "provider_labels": 12,
+   "provider_agree": 12,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 0.933333,
+   "recall": 0.5
+  },
+  "synthetic-negatives": {
+   "labels": 0,
+   "tp": 0,
+   "fp": 1,
+   "fn": 0,
+   "provider_labels": 0,
+   "provider_agree": 0,
+   "duplicates": 0,
+   "optional_hit": 4,
+   "split": "train",
+   "precision": 0.0,
+   "recall": null
+  }
+ }
+}

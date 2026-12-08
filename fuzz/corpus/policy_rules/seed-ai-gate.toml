@@ -1,0 +1,40 @@
+schema_version = 1
+name = "AI gate"
+
+[ai]
+approved_hosts = ["ai-gateway.internal.example"]
+approved_mcp_servers = ["@modelcontextprotocol/server-github"]
+
+[[rule]]
+id = "ai.no-direct-provider"
+description = "Code reaches AI providers only through the gateway"
+paths = ["src/**"]
+match = { asset = ["ai-endpoint"], approved = false }
+severity = "high"
+
+[[rule]]
+id = "ai.sdk-must-use-gateway"
+description = "AI SDK clients set a base URL that points at the gateway"
+match = { asset = ["ai-sdk"], route = ["default-provider", "other-host"], provider = ["open*"] }
+severity = "medium"
+
+[[rule]]
+id = "ai.mcp-approved-only"
+description = "Only approved MCP servers"
+match = { asset = ["mcp-server"], approved = false, host = ["*.example"] }
+severity = "medium"
+
+[[rule]]
+id = "fixture-keys"
+description = "Fake keys in test fixtures"
+action = "waive"
+paths = ["tests/fixtures/**"]
+match = { asset = ["ai-credential"] }
+until = 2027-06-30
+
+[[rule]]
+id = "waive-src"
+description = "Every AI asset under src (never a credential)"
+action = "waive"
+paths = ["src/**"]
+match = { provider = ["*"] }

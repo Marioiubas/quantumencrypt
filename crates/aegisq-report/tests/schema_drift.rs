@@ -54,6 +54,11 @@ fn report_ai_schema_is_current() {
 }
 
 #[test]
+fn inventory_feed_schema_is_current() {
+    check("experimental/aegisq-inventory.v1.schema.json", &aegisq_report::schema::inventory());
+}
+
+#[test]
 fn diff_schema_is_current() {
     check("aegisq-diff.v1.schema.json", &aegisq_report::schema::diff());
 }

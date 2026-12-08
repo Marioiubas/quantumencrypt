@@ -1,0 +1,60 @@
+# AI corpus labels: see tests/corpus/README.md, section "AI corpus", for the method.
+# Hand-written; optional labels noted "reference (mechanical)" were added by the
+# reference rule applied to Python code identifiers before any scan.
+schema_version = 1
+repo = "ai-anthropic-sdk-go"
+files = [
+    "option/requestoption.go",
+    "config/federation.go",
+    "bedrock/bedrock.go",
+    "vertex/vertex.go",
+]
+
+[[label]]
+file = "bedrock/bedrock.go"
+line = 271
+kind = "ai-endpoint"
+provider = "aws-bedrock"
+note = "bedrock-runtime.<region>.amazonaws.com in a format string"
+
+[[label]]
+file = "config/federation.go"
+line = 49
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "default base URL constant"
+
+[[label]]
+file = "option/requestoption.go"
+line = 629
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "default base URL"
+
+[[label]]
+file = "vertex/vertex.go"
+line = 106
+kind = "ai-endpoint"
+provider = "google-vertex"
+note = "Vertex AI global host"
+
+[[label]]
+file = "vertex/vertex.go"
+line = 108
+kind = "ai-endpoint"
+provider = "google-vertex"
+note = "Vertex AI multi-region host"
+
+[[label]]
+file = "vertex/vertex.go"
+line = 110
+kind = "ai-endpoint"
+provider = "google-vertex"
+note = "Vertex AI multi-region host"
+
+[[label]]
+file = "vertex/vertex.go"
+line = 112
+kind = "ai-endpoint"
+provider = "google-vertex"
+note = "<region>-aiplatform.googleapis.com in a format string"
