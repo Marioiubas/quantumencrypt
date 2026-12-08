@@ -330,14 +330,18 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
         }
         let rel = relative(&base, entry.path());
         // A named KMS export is read through its allow-list only, even
-        // when an exclude pattern matches it.
-        if take_kms_export(&mut exports, entry.path()) {
-            stats.files_seen += 1;
-            findings.extend(read_kms_export(entry.path(), &rel, opts, &mut stats, &mut session));
-            warnings.append(&mut session.warnings);
-            continue;
-        }
+        // when an exclude pattern matches it. A named file that turns out
+        // not to be an export gets the ordinary rules below, so naming a
+        // file never hides what the scan would otherwise report in it.
         stats.files_seen += 1;
+        if take_kms_export(&mut exports, entry.path()) {
+            let read = read_kms_export(entry.path(), &rel, opts, &mut stats, &mut session);
+            warnings.append(&mut session.warnings);
+            if let Some(found) = read {
+                findings.extend(found);
+                continue;
+            }
+        }
         if excludes.is_match(&rel) {
             stats.skipped_excluded += 1;
             continue;
@@ -439,33 +443,40 @@ fn read_kms_exports<'a>(
 ) {
     for x in exports {
         stats.files_seen += 1;
-        findings.extend(read_kms_export(&x.canonical, &x.display, opts, stats, session));
+        findings.extend(read_kms_export(&x.canonical, &x.display, opts, stats, session).unwrap_or_default());
         warnings.append(&mut session.warnings);
     }
 }
 
 /// Read one named export, within the text size cap, through
-/// [`kms::cli_json::scan_export`] only.
-fn read_kms_export(path: &Path, rel: &str, opts: &ScanOptions, stats: &mut ScanStats, session: &mut binary::Session) -> Vec<Finding> {
+/// [`kms::cli_json::scan_export`] only. `None`: the file was read but is not
+/// an export, so the caller may give it the ordinary rules instead.
+fn read_kms_export(
+    path: &Path,
+    rel: &str,
+    opts: &ScanOptions,
+    stats: &mut ScanStats,
+    session: &mut binary::Session,
+) -> Option<Vec<Finding>> {
     use std::io::Read;
     let mut bytes = Vec::new();
     let read = std::fs::File::open(path).and_then(|f| f.take(opts.max_file_bytes.saturating_add(1)).read_to_end(&mut bytes));
     if let Err(e) = read {
         session.warn(rel, e);
-        return Vec::new();
+        return Some(Vec::new());
     }
     if bytes.len() as u64 > opts.max_file_bytes {
         stats.skipped_too_large += 1;
         session.warn(rel, format_args!("KMS export larger than {} bytes; not read", opts.max_file_bytes));
-        return Vec::new();
+        return Some(Vec::new());
     }
     match kms::cli_json::scan_export(rel, &bytes, session) {
         Some(found) => {
             stats.files_scanned += 1;
             *stats.by_kind.entry(found.kind.into()).or_default() += 1;
-            found.findings
+            Some(found.findings)
         }
-        None => Vec::new(),
+        None => None,
     }
 }
 
@@ -665,6 +676,25 @@ mod tests {
     #[test]
     fn missing_root_is_an_error() {
         assert!(scan(Path::new("/definitely/not/here"), &ScanOptions::default()).is_err());
+    }
+
+    /// `--kms-export` never hides a finding: a named file in the tree that
+    /// is not an export gets the ordinary rules, so its private-key header is
+    /// still reported (it cannot be waived by naming the file).
+    #[test]
+    fn a_named_file_that_is_not_an_export_keeps_the_ordinary_rules() {
+        let tree = tempfile::tempdir().unwrap();
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\nTEST ONLY\n-----END RSA PRIVATE KEY-----\n";
+        std::fs::write(tree.path().join("id_rsa.json"), pem).unwrap();
+        let opts = ScanOptions { kms_exports: vec![tree.path().join("id_rsa.json")], ..Default::default() };
+        let r = scan(tree.path(), &opts).unwrap();
+        assert!(
+            r.findings.iter().any(|f| f.location.path == "id_rsa.json" && f.detector.starts_with("pem.private-key")),
+            "{:?}",
+            r.findings
+        );
+        assert_eq!(r.stats.files_seen, 1);
+        assert!(r.warnings.iter().any(|w| w.contains("not a recognised")), "{:?}", r.warnings);
     }
 
     /// `--kms-export`: a named file is read once, through the export
