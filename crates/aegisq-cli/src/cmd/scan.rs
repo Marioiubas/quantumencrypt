@@ -1,6 +1,7 @@
 //! `aegisq scan`: discovery over a directory or file.
 
 use super::{emit, now_utc, parse_priority, resolve_policy, OutputArgs, PolicyArgs};
+use aegisq_discovery::binary::oci;
 use aegisq_discovery::{scan, ScanOptions};
 use aegisq_policy::assess_all;
 use aegisq_report::Report;
@@ -13,7 +14,13 @@ use time::OffsetDateTime;
 #[derive(clap::Args)]
 pub struct ScanArgs {
     /// Directory or file to scan.
-    path: PathBuf,
+    #[arg(required_unless_present = "image")]
+    path: Option<PathBuf>,
+    /// Scan a container image at a local path instead: an OCI image layout
+    /// (a directory, or a tarball of one) or a `docker save` tarball. Images
+    /// are never pulled: export one first (docker save, skopeo copy).
+    #[arg(long, value_name = "PATH", conflicts_with = "path")]
+    image: Option<String>,
     #[command(flatten)]
     out: OutputArgs,
     #[command(flatten)]
@@ -75,7 +82,13 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     // Validate output flags before doing any work.
     parse_priority(&a.out.min_priority)?;
     a.out.fail_on.as_deref().map(parse_priority).transpose()?;
-    let (policy, policy_path) = resolve_policy(&a.policy, Some(&a.path))?;
+    // A registry reference or URL is refused before anything is read.
+    let image = a.image.as_deref().map(oci::check_local).transpose()?;
+    let target = match (&image, &a.path) {
+        (Some(p), _) | (None, Some(p)) => p.clone(),
+        (None, None) => bail!("a path to scan, or --image, is required"),
+    };
+    let (policy, policy_path) = resolve_policy(&a.policy, Some(&target))?;
     let (now, reproducible) = scan_clock(a.reproducible)?;
 
     let opts = ScanOptions {
@@ -86,11 +99,14 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         syntax_analysis: !a.no_syntax,
         ..Default::default()
     };
-    let result = scan(&a.path, &opts)?;
-    let subject = std::fs::canonicalize(&a.path)
+    let result = match image {
+        Some(path) => oci::scan_image(&path, &opts)?,
+        None => scan(&target, &opts)?,
+    };
+    let subject = std::fs::canonicalize(&target)
         .ok()
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| a.path.display().to_string());
+        .unwrap_or_else(|| target.display().to_string());
     let assessed = assess_all(result.findings, &policy);
     let policy_source = policy_path.map(|p| p.display().to_string());
     let report = Report::new(

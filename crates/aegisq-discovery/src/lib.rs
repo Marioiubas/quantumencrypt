@@ -13,9 +13,11 @@
 //! [`binary`] recognises artefacts by magic bytes before the binary-file skip
 //! and reads them in memory, bounded by [`binary::Limits`]: JAR, WAR and EAR
 //! archives (class-file constants, key stores by magic, and members through
-//! the rules above) and ELF/PE executables (linked crypto libraries and
-//! imports, PEM headers in read-only data). Its image-layer module, and
-//! [`kms`] (Terraform and cloud CLI exports: key specs only), are hooks whose
+//! the rules above), ELF/PE executables (linked crypto libraries and
+//! imports, PEM headers in read-only data), and tar archives and container
+//! images (OCI layouts and `docker save` tarballs, layer by layer, with
+//! whiteouts applied; [`binary::oci::scan_image`] for `scan --image`).
+//! [`kms`] (Terraform and cloud CLI exports: key specs only) is a hook whose
 //! modules find nothing yet.
 //!
 //! The scanner never writes, never executes project code, never makes network
@@ -412,7 +414,7 @@ mod tests {
             let mut session = binary::Session::new(OffsetDateTime::UNIX_EPOCH, true, binary::Limits::default());
             let found = scan_bytes_in(name, &bytes, &mut stats, &mut session);
             assert_eq!(session.recognised, 1, "{name}: the hook saw it");
-            // The modules are stubs: today's behaviour, a skipped binary file.
+            // Bare headers that their modules cannot read: a skipped binary file.
             assert!(found.is_empty(), "{name}: {found:?}");
             assert_eq!(stats.skipped_binary, 1, "{name}");
             assert_eq!(stats.files_scanned, 0, "{name}");
@@ -435,23 +437,25 @@ mod tests {
         std::fs::write(root.join("key.json"), r#"{"KeyMetadata": {"KeySpec": "RSA_2048", "KeyUsage": "ENCRYPT_DECRYPT"}}"#).unwrap();
         let r = scan(root, &ScanOptions::default()).unwrap();
         assert!(r.findings.is_empty(), "{:?}", r.findings);
-        // The zip sample is a bare local header (07-01 reads zip archives), and
-        // the ELF and PE samples are bare headers (07-02 reads executables):
-        // each says it cannot be read and stays skipped as binary.
+        // The zip sample is a bare local header (07-01 reads zip archives),
+        // the ELF and PE samples are bare headers (07-02 reads executables),
+        // and the tar and gzip samples are a header without a checksum and a
+        // truncated stream (07-03 reads tar and gzip): each says it cannot be
+        // read and stays skipped as binary.
         let mut unreadable: Vec<&str> = r.warnings.iter().map(|w| w.split(':').next().unwrap()).collect();
         unreadable.sort_unstable();
-        assert_eq!(unreadable, ["app.exe", "app.jar", "libapp.so"], "{:?}", r.warnings);
+        assert_eq!(unreadable, ["app.exe", "app.jar", "layer.tar", "layer.tar.gz", "libapp.so"], "{:?}", r.warnings);
         assert!(r.warnings.iter().any(|w| w.starts_with("app.jar: not a readable zip archive")), "{:?}", r.warnings);
         assert_eq!(r.stats.files_seen, 7);
         assert_eq!(r.stats.skipped_binary, 5);
         assert_eq!(r.stats.files_scanned, 0);
         assert!(r.stats.by_kind.is_empty(), "{:?}", r.stats.by_kind);
 
-        // Zip archives and executables are read past the text size cap; the
-        // tar and gzip samples are still skipped as too large.
+        // Artefacts are read past the text size cap; the two text files are
+        // skipped as too large.
         let small = ScanOptions { max_file_bytes: 4, ..Default::default() };
         let r = scan(root, &small).unwrap();
-        assert_eq!(r.stats.skipped_too_large, 4);
+        assert_eq!(r.stats.skipped_too_large, 2);
     }
 
     #[test]

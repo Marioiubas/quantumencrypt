@@ -58,7 +58,10 @@ pub(crate) fn scan(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session:
     }
 }
 
-fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
+/// Scan one member read from an archive or an image layer (a class file, a
+/// key store, or anything else through the rules for files on disk) with
+/// `depth` archives around it.
+pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
     let Member { label, bytes } = member;
     if is_class_file(&bytes) {
         match ConstantPool::parse(&bytes) {

@@ -12,10 +12,12 @@ It is deterministic, so re-running it leaves the seeds unchanged.
 """
 
 import base64
+import gzip
 import json
 import pathlib
 import re
 import struct
+import tarfile
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -334,6 +336,19 @@ def main():
         for name in sorted(jar.namelist()):
             if name.endswith((".jar", ".class", ".p12", ".jks")):
                 write("jar", name.replace("/", "-"), jar.read(name))
+    # oci: both image fixtures, each layer on its own (a plain tar archive),
+    # and one layer gzip-compressed (fuzz_oci reads gzip input by its magic).
+    oci = ROOT / "examples" / "artefacts" / "oci"
+    for name in ("bank-image.oci.tar", "bank-image.docker.tar"):
+        write("oci", name, (oci / name).read_bytes())
+    layers = []
+    with tarfile.open(oci / "bank-image.docker.tar") as image:
+        for member in sorted(image.getmembers(), key=lambda m: m.name):
+            if member.isfile() and member.name.endswith("/layer.tar"):
+                layers.append(image.extractfile(member).read())
+    for i, layer in enumerate(layers):
+        write("oci", f"layer-{i + 1}.tar", layer)
+    write("oci", "layer-1.tar.gz", gzip.compress(layers[0], mtime=0))
 
 
 if __name__ == "__main__":

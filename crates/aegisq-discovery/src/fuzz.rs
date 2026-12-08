@@ -357,6 +357,36 @@ pub fn fuzz_jar(data: &[u8]) {
     }
 }
 
+/// Tar archives, gzip-compressed tar and container images (`binary::oci`):
+/// tar headers, GNU long names, PAX records, links, whiteouts, image
+/// manifests and layer members, within the same scaled-down limits as
+/// [`fuzz_jar`]. Input that starts with the gzip magic is read as a gzip
+/// stream, anything else as a tar archive.
+pub fn fuzz_oci(data: &[u8]) {
+    let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
+    session.honor_suppressions = true;
+    let mut stats = ScanStats::default();
+    let findings = crate::scan_bytes_in("fuzz.tar", data, &mut stats, &mut session);
+    check_jar_findings(&findings);
+    if !data.starts_with(&[0x1f, 0x8b]) {
+        // Tar member data is stored as is, so a key body in the input is
+        // visible here; it must reach no finding.
+        check_no_body_leak(&String::from_utf8_lossy(data), &findings);
+    }
+    assert_eq!(session.depth, 0, "depth restored after the walk");
+    assert!(session.budget.decompressed() <= JAR_LIMITS.max_decompressed_bytes);
+    for w in &session.warnings {
+        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
+    }
+    if session.handled > 0 {
+        for f in &findings {
+            let p = &f.location.path;
+            assert!(p.starts_with("fuzz.tar!"), "member finding outside the archive: {p:?}");
+            assert!(!p.chars().any(char::is_control), "control character in a member path: {p:?}");
+        }
+    }
+}
+
 /// [`check_findings`] for archive members, where key stores are also
 /// private-key findings (`jar.keystore`), reported from their magic only. A
 /// private key's evidence is its PEM header line or the key store's format.
@@ -437,6 +467,7 @@ mod tests {
             fuzz_ast_rust(data);
             fuzz_ast_wrappers(data);
             fuzz_jar(data);
+            fuzz_oci(data);
             fuzz_elf_pe(data);
         }
     }
@@ -470,6 +501,25 @@ mod tests {
         // A truncated archive and a bare class header fail cleanly.
         fuzz_jar(&jar[..jar.len() / 2]);
         fuzz_jar(b"\xca\xfe\xba\xbe\0\0\0\x34\0\x05\x01\0\x03RSA");
+    }
+
+    /// Both image fixtures pass the checks and yield findings from config
+    /// files, certificates, the JAR and the ELF, so the target reaches layer
+    /// members of every kind; truncated and gzip-wrapped forms fail cleanly.
+    #[test]
+    fn oci_target_reaches_layer_members() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/artefacts/oci/");
+        for name in ["bank-image.oci.tar", "bank-image.docker.tar"] {
+            let image = std::fs::read(format!("{dir}{name}")).unwrap();
+            fuzz_oci(&image);
+            let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
+            let findings = crate::scan_bytes_in("fuzz.tar", &image, &mut ScanStats::default(), &mut session);
+            for detector in ["jar.class-constant", "pem.private-key", crate::binary::elf_pe::DETECTOR_LIBRARY] {
+                assert!(findings.iter().any(|f| f.detector == detector), "{name}: no {detector} finding");
+            }
+            fuzz_oci(&image[..image.len() / 2]);
+            fuzz_oci(&crate::binary::oci::tests::gz(&image));
+        }
     }
 
     /// Negative control: a private-key finding from another detector is caught.

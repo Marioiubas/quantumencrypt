@@ -63,6 +63,7 @@ GATED = (
     GatedPath("G-SEC", "crates/aegisq-discovery/src/binary/elf_pe.rs", "ELF/PE reader: tables and read-only data only, caps, PEM header only"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/binary/archive.rs", "in-memory zip walker: limits, no extraction, no decryption"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/binary/jar.rs", "class-file constant pool, nesting, key stores by magic only"),
+    GatedPath("G-SEC", "crates/aegisq-discovery/src/binary/oci.rs", "tar/gzip walker and image manifests: limits, links never followed"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/allow.rs", "probe allow-list semantics"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/lib.rs", "probe network behaviour"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/tls.rs", "TLS handshakes with untrusted servers"),

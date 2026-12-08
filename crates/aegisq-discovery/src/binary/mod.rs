@@ -12,9 +12,9 @@
 //! | [`elf_pe`] | ELF and PE executables and libraries | 07-02 |
 //! | [`oci`] | tar and gzip: OCI layouts, `docker save` images, layers | 07-03 |
 //!
-//! [`jar`] walks zip archives with the in-memory walker in `archive.rs`
-//! and [`elf_pe`] reads executables; [`oci`] is still a stub that returns
-//! nothing. Invariants every module keeps
+//! [`jar`] walks zip archives with the in-memory walker in `archive.rs`,
+//! [`elf_pe`] reads executables, and [`oci`] walks tar streams and container
+//! images (also from `aegisq scan --image`). Invariants every module keeps
 //! (THREAT_MODEL T31, T32): nothing is extracted to disk and entry paths are
 //! never used as file-system paths; links are recorded, never followed;
 //! private keys and key stores are reported by header, magic or OID prefix
@@ -242,7 +242,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn stub_modules_handle_nothing_yet() {
+    fn bare_headers_are_unreadable_and_not_handled() {
         let mut stats = ScanStats::default();
         let mut session = Session::new(OffsetDateTime::UNIX_EPOCH, false, Limits::default());
         for bytes in [b"\x7fELF\x02\x01\x01\0".to_vec(), pe_header(), tar_header(), vec![0x1f, 0x8b, 8, 0]] {
@@ -250,11 +250,27 @@ pub(crate) mod tests {
         }
         assert_eq!(session.recognised, 4);
         assert_eq!(session.handled, 0);
-        // elf_pe (07-02) parses ELF and PE: these bare headers are unreadable.
-        assert_eq!(session.warnings.len(), 2, "{:?}", session.warnings);
+        // elf_pe (07-02) parses ELF and PE, oci (07-03) tar and gzip: these
+        // bare headers are unreadable (the tar header has no checksum).
+        assert_eq!(session.warnings.len(), 4, "{:?}", session.warnings);
         assert!(session.warnings.iter().all(|w| w.starts_with("a.bin: not a readable ")), "{:?}", session.warnings);
+        assert!(session.warnings[2].starts_with("a.bin: not a readable tar archive"), "{:?}", session.warnings);
+        assert!(session.warnings[3].starts_with("a.bin: not a readable gzip stream"), "{:?}", session.warnings);
         assert!(ArtefactKind::Elf.reads_large_files() && ArtefactKind::Pe.reads_large_files());
-        assert!(!ArtefactKind::Tar.reads_large_files());
+        assert!(ArtefactKind::Tar.reads_large_files() && ArtefactKind::Gzip.reads_large_files());
+    }
+
+    #[test]
+    fn tar_and_gzip_archives_are_handled() {
+        let mut stats = ScanStats::default();
+        let mut session = Session::new(OffsetDateTime::UNIX_EPOCH, false, Limits::default());
+        let tar = oci::tests::tar_of(&[("a.txt", oci::tests::E::File(b"hello"))]);
+        assert_eq!(dispatch("a.tar", &tar, &mut stats, &mut session).expect("handled").kind, "tar");
+        let gz = oci::tests::gz(&tar);
+        assert_eq!(dispatch("a.tar.gz", &gz, &mut stats, &mut session).expect("handled").kind, "gzip");
+        assert_eq!(dispatch("i.tar", &oci::tests::oci_tar(&[gz]), &mut stats, &mut session).expect("handled").kind, "image");
+        assert_eq!(session.handled, 3);
+        assert!(session.warnings.is_empty(), "{:?}", session.warnings);
     }
 
     #[test]

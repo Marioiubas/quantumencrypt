@@ -187,6 +187,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "oci"
+path = "fuzz_targets/oci.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "elf_pe"
 path = "fuzz_targets/elf_pe.rs"
 test = false

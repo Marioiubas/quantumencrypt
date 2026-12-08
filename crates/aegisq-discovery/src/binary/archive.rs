@@ -43,13 +43,14 @@ pub(crate) struct Member {
 }
 
 /// Warnings about one archive, capped at [`MAX_WARNINGS_PER_ARCHIVE`].
-struct Warnings {
+#[derive(Default)]
+pub(crate) struct Warnings {
     emitted: usize,
     dropped: usize,
 }
 
 impl Warnings {
-    fn warn(&mut self, session: &mut Session, label: &str, message: impl Display) {
+    pub(crate) fn warn(&mut self, session: &mut Session, label: &str, message: impl Display) {
         if self.emitted < MAX_WARNINGS_PER_ARCHIVE {
             self.emitted += 1;
             session.warn(label, message);
@@ -58,7 +59,7 @@ impl Warnings {
         }
     }
 
-    fn finish(self, session: &mut Session, archive: &str) {
+    pub(crate) fn finish(self, session: &mut Session, archive: &str) {
         if self.dropped > 0 {
             session.warn(archive, format!("{} more warnings about this archive not shown", self.dropped));
         }
@@ -94,7 +95,7 @@ pub(crate) fn member_label(archive: &str, raw_name: &[u8]) -> String {
 
 /// Error text from the zip reader, as one bounded line without control
 /// characters.
-fn clean(e: impl Display) -> String {
+pub(crate) fn clean(e: impl Display) -> String {
     let s: String = e.to_string().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     if s.chars().count() > 160 {
         s.chars().take(157).collect::<String>() + "..."
@@ -140,7 +141,7 @@ pub(crate) fn walk_zip(
     visit: &mut dyn FnMut(Member, &mut Session),
 ) -> Result<(), String> {
     let mut zip = ZipIterable::try_new(Cursor::new(bytes), zip::read::Config::default()).map_err(clean)?;
-    let mut warnings = Warnings { emitted: 0, dropped: 0 };
+    let mut warnings = Warnings::default();
     let files = zip.files().map_err(clean)?;
     while let Some(entry) = files.next() {
         let entry = match entry {
