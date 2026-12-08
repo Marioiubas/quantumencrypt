@@ -1413,6 +1413,19 @@
           "maxItems": 4096,
           "type": "array"
         },
+        "hide_destinations": {
+          "default": null,
+          "description": "Project policies only: org destinations this project does not use. A destination that an org flow or limit reroutes to, or that the org kill switch falls back to, cannot be hidden.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "kill_switch": {
           "anyOf": [
             {
@@ -1442,7 +1455,7 @@
         },
         "level": {
           "$ref": "#/$defs/PolicyLevel",
-          "description": "\"org\" or \"project\". An org policy has no parent; a project policy names its parent's SHA-256 in `extends`."
+          "description": "\"org\" or \"project\". An org policy has no parent; a project policy names its parent's SHA-256 in `extends`. \"effective\" is written only by `aegisq policy resolve`."
         },
         "limit": {
           "description": "Velocity limits.",
@@ -1473,11 +1486,22 @@
         },
         "project": {
           "default": null,
-          "description": "Project policies: the project's name, as in mode scopes and waiver scopes.",
+          "description": "Project and effective policies: the project's name, as in mode scopes and waiver scopes.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "resolved_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolvedFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Effective policies only: the SHA-256 of the org and project files they were resolved from."
         },
         "schema_version": {
           "const": 2,
@@ -1522,10 +1546,11 @@
       "type": "object"
     },
     "PolicyLevel": {
-      "description": "Level of a data policy. Only two levels exist in this version; the\nenvironment level is deferred.",
+      "description": "Level of a data policy. Only two levels of inheritance exist in this\nversion (the environment level is deferred). `effective` marks the output\nof `aegisq policy resolve`: an org policy with one project's tightenings\napplied, naming the SHA-256 of both files in `resolved_from`. An\neffective policy is never a parent.",
       "enum": [
         "org",
-        "project"
+        "project",
+        "effective"
       ],
       "type": "string"
     },
@@ -1614,6 +1639,27 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ResolvedFrom": {
+      "additionalProperties": false,
+      "description": "The files an effective policy was resolved from.",
+      "properties": {
+        "child_sha256": {
+          "description": "SHA-256 of the project policy file, 64 hexadecimal digits.",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "type": "string"
+        },
+        "parent_sha256": {
+          "description": "SHA-256 of the org policy file, 64 hexadecimal digits.",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "parent_sha256",
+        "child_sha256"
+      ],
       "type": "object"
     },
     "Retention": {

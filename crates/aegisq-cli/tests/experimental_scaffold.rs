@@ -8,7 +8,8 @@
 //!   refuses to run (exit 2) and writes nothing, so a build with the feature
 //!   never silently ignores a flag the user gave. The workstream that
 //!   implements a stub replaces its case here with real tests (`--ai` and
-//!   `--aibom`: W1-01, tests/ai_manifests.rs).
+//!   `--aibom`: W1-01, tests/ai_manifests.rs; `policy resolve`: W1-05,
+//!   tests/policy_resolve.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -89,11 +90,11 @@ fn data_policy_subcommands_are_stubs_that_refuse_to_run() {
     let policy = policy_file(&tmp);
     let out = tmp.path().join("out");
     let out = out.to_str().unwrap();
-    expect_usage_error(&["policy", "resolve", "--parent", &policy, &policy, "--output", out], "not implemented yet");
     expect_usage_error(&["policy", "test", "--policy", &policy, &policy, "--output", out], "not implemented yet");
     assert!(!Path::new(out).exists(), "a stub wrote its output file");
     // The arguments the design documents are required. (`policy lint` is
-    // implemented by W1-04 and tested in tests/policy_lint.rs.)
+    // implemented by W1-04 and tested in tests/policy_lint.rs; `policy
+    // resolve` by W1-05, in tests/policy_resolve.rs.)
     expect_usage_error(&["policy", "lint"], "required");
     expect_usage_error(&["policy", "resolve", &policy], "required");
     expect_usage_error(&["policy", "test", &policy], "required");

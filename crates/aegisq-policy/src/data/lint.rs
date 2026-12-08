@@ -141,7 +141,7 @@ impl LintReport {
 /// Why a document cannot be linted against the parent it was given.
 #[derive(Debug, thiserror::Error)]
 pub enum LintError {
-    #[error("an org policy has no parent; lint it without --parent")]
+    #[error("an org or effective policy has no parent; lint it without --parent")]
     OrgWithParent,
     #[error("--parent must be an org data policy (kind = \"aegisq-policy\", level = \"org\")")]
     ParentNotOrg,
@@ -234,8 +234,10 @@ fn lint_waiver_file(w: &WaiverDocument, org: Option<&DataPolicy>, as_of: Date) -
 
 fn lint_policy(p: &DataPolicy, parent: Option<&DataPolicy>, as_of: Date) -> Result<LintReport, LintError> {
     let org = match (p.level(), parent) {
-        (Level::Org, Some(_)) => return Err(LintError::OrgWithParent),
-        (Level::Org, None) => Some(p),
+        (Level::Org | Level::Effective, Some(_)) => return Err(LintError::OrgWithParent),
+        // An effective policy is an org policy with a project's tightenings
+        // applied: it is linted as one.
+        (Level::Org | Level::Effective, None) => Some(p),
         (Level::Project, Some(parent)) => {
             let expected = p.extends_sha256().unwrap_or_default();
             if expected != parent.sha256 {
@@ -248,7 +250,7 @@ fn lint_policy(p: &DataPolicy, parent: Option<&DataPolicy>, as_of: Date) -> Resu
     let mut cx = Ctx { as_of, findings: Vec::new(), org };
     let f = &p.file;
 
-    if p.level() == Level::Org && f.default_class.is_none() {
+    if matches!(p.level(), Level::Org | Level::Effective) && f.default_class.is_none() {
         cx.push(
             Severity::Error,
             "missing-default-class",
@@ -273,7 +275,7 @@ fn lint_policy(p: &DataPolicy, parent: Option<&DataPolicy>, as_of: Date) -> Resu
     for d in &f.destination {
         statuses.push(destination_status(&mut cx, d));
     }
-    if let (Level::Org, Some(k)) = (p.level(), &f.kill_switch) {
+    if let (Level::Org | Level::Effective, Some(k)) = (p.level(), &f.kill_switch) {
         if k.operators.as_ref().is_none_or(Vec::is_empty) {
             cx.push(
                 Severity::Warning,
@@ -344,6 +346,7 @@ fn references(cx: &mut Ctx, p: &DataPolicy) {
     for w in &f.waiver {
         dest(&format!("waiver '{}'", w.id), &mut w.grant.destination.iter().flatten());
     }
+    dest("hide_destinations", &mut f.hide_destinations.iter().flatten());
 
     let mut cat = |loc: &str, cats: &mut dyn Iterator<Item = &String>| {
         for c in cats {

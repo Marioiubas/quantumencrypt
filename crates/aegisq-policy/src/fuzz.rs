@@ -117,6 +117,8 @@ pub fn fuzz_config(data: &[u8]) {
 /// project never carries waivers; every destination declaration past its
 /// `review_by` reads as `unknown` retention and training use; lint findings
 /// are bounded and free of control characters; and the lint JSON renders.
+/// A project is then resolved against the design example's org, and an org
+/// with a project that changes nothing (`data::resolve`, without the pin).
 pub fn fuzz_data_policy(data: &[u8]) {
     use crate::data::format::{self, Document, Level, Retention, TrainingUse};
     use crate::data::lint;
@@ -156,6 +158,41 @@ pub fn fuzz_data_policy(data: &[u8]) {
             let _ = report.to_json();
         }
     }
+    if let Document::Policy(p) = &doc {
+        match p.level() {
+            Level::Project => check_resolved(ORG_POLICY, data),
+            Level::Org => check_resolved(data, MINIMAL_PROJECT),
+            Level::Effective => {
+                let refused = crate::data::resolve::resolve_unpinned(data, MINIMAL_PROJECT);
+                assert!(refused.is_err(), "an effective policy was resolved as a parent");
+            }
+        }
+    }
+}
+
+/// The org policy of the design example: the parent a fuzzed project is
+/// resolved against.
+const ORG_POLICY: &[u8] = include_bytes!("../tests/data_policy/org.policy.toml");
+
+/// A project that changes nothing: the child a fuzzed org is resolved with.
+const MINIMAL_PROJECT: &[u8] = b"schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"project\"\nproject = \"fuzz\"\n\
+extends = { sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\" }\n";
+
+/// `data::resolve`: an effective policy is written deterministically, names
+/// the digest of its own bytes and parses back as an effective policy.
+fn check_resolved(parent: &[u8], child: &[u8]) {
+    use crate::data::format::{self, Document, Level};
+    use crate::data::resolve;
+    let Ok(r) = resolve::resolve_unpinned(parent, child) else { return };
+    assert_eq!(r.sha256, rules::sha256_hex(r.text.as_bytes()));
+    assert!(r.text.starts_with(resolve::EFFECTIVE_HEADER));
+    assert_eq!(r.policy.level(), Level::Effective);
+    match format::parse(r.text.as_bytes()) {
+        Ok(Document::Policy(p)) => assert_eq!(p.level(), Level::Effective),
+        _ => panic!("the effective policy does not parse back"),
+    }
+    let again = resolve::resolve_unpinned(parent, child).expect("resolving is deterministic");
+    assert_eq!(again.text, r.text, "resolving twice wrote different bytes");
 }
 
 #[cfg(test)]
@@ -175,6 +212,18 @@ mod tests {
             fuzz_config(data);
             fuzz_data_policy(data);
         }
+    }
+
+    #[test]
+    fn the_resolve_checks_are_not_vacuous() {
+        // Both fixed sides resolve, so a fuzzed org or project reaches the
+        // effective-policy checks; the fixtures themselves pass them.
+        let support = include_bytes!("../tests/data_policy/support.policy.toml");
+        assert!(crate::data::resolve::resolve_unpinned(ORG_POLICY, MINIMAL_PROJECT).is_ok());
+        assert!(crate::data::resolve::resolve_unpinned(ORG_POLICY, support).is_ok());
+        fuzz_data_policy(ORG_POLICY);
+        fuzz_data_policy(support);
+        fuzz_data_policy(include_bytes!("../tests/data_policy/support.effective.toml"));
     }
 
     #[test]

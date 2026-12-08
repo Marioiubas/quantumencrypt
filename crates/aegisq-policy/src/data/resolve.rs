@@ -1,0 +1,1261 @@
+//! Org -> project inheritance of the unified data policy: `aegisq policy
+//! resolve` (docs/design/data-policy.md sections 6 and 14; docs/PLAN_2.0.md
+//! W1-05-policy-resolve). Experimental and UNREVIEWED; a G-SEC path, because
+//! a resolver bug silently loosens a project (threat rows P24 and G9).
+//!
+//! [`resolve`] takes the bytes of an org policy and of a project policy that
+//! pins the org's SHA-256 in `extends`, and writes one **effective policy**:
+//! a document of `level = "effective"` with the project's tightenings applied
+//! to the org policy and the SHA-256 of both files in `resolved_from`. The
+//! parent is the file the caller read; nothing is fetched. The output is a
+//! pure function of the two inputs, so the effective policy and its SHA-256
+//! are byte-identical across runs and machines.
+//!
+//! Nothing is resolved unless every check passes; every refusal is reported
+//! at once. The checks are in two layers.
+//!
+//! **The closed list (section 6.2).** A project may only use the elements
+//! the design's table lists, in the direction it lists: raise
+//! `default_class`; add categories; add source bindings and raise bound
+//! classes; map labels to higher classes; raise a detector's `raises_to` and
+//! add categories; narrow a destination (`deployments`, `endpoints`,
+//! `tls.server_names` to subsets, `review_by` earlier, every other attribute
+//! unchanged) or hide one with `hide_destinations`; add flows; raise modes;
+//! lower velocity limits and add `deny` or `warn` limits; make a kill-switch
+//! fallback `deny`; lengthen Mosca times, raise the TLS minimum, narrow the
+//! TLS groups and add `deny` crypto rules. Anything else is refused,
+//! including `[class]`, `[discovery]`, `labels.label_asserters` (removing an
+//! asserter removes a class raise, which can lower an outcome), a flow with
+//! `declassifies_to`, a new destination, and `[crypto]` thresholds, scopes
+//! and CRQC curves. A destination that any org flow or limit reroutes to,
+//! or that the org kill switch falls back to, cannot be hidden. Waivers and
+//! kill-switch operators in a project file are already refused by the
+//! parser (P25, G10).
+//!
+//! **Outcomes, not syntax (P24, G9).** For every set of facts, the effective
+//! decision must be at least as restrictive as the org's (`deny > reroute >
+//! allow-with-transform > warn > allow`, and no matching flow is `deny`).
+//! Two checks establish it, both exhaustive over the facts the flows can
+//! tell apart:
+//!
+//! * *Coverage.* With the same classified facts, the effective flows decide
+//!   at least as restrictively as the org's flows, on every date (a
+//!   destination whose declaration lapses earlier in the effective policy is
+//!   checked in each window). In practice: a project's non-deny flow must
+//!   only match cells some org flow already decides, since otherwise it
+//!   turns the org's default deny into something weaker.
+//! * *Classification.* A project changes how data is classified only by
+//!   raising: each change maps facts `F` to `T(F)` with a class floor and
+//!   added categories or source ids. For each change, the effective flows
+//!   must decide `T(F)` at least as restrictively as `F`, for every `F`. A
+//!   higher class is not always a stricter outcome: in an org that reroutes
+//!   `restricted` data to an internal model but has no rule for
+//!   `confidential` data to some destination, raising `default_class` to
+//!   `restricted` turns a default deny into a reroute, and is refused.
+//!   A new binding must assign at least the class of every org binding it
+//!   may overlap and, unless an org binding covers it, at least the
+//!   effective `default_class` (the class the org would have assigned).
+//!
+//! Chained, the two give `effective(T_n(...T_1(F))) >= effective(F) >=
+//! org(F)` for the facts the org would have produced. The fact model is the
+//! one of section 3 with these semantics, which the decision engine (W1-06)
+//! must share: a flow key left out matches anything; a list matches when the
+//! fact's value is in it (class, destination, with `*external` for every
+//! destination whose kind is not `internal-model`, operation) or when the
+//! fact's set shares a value with it (categories, sources, detections); a
+//! data part's class is the maximum of its bindings, label and detector
+//! raises, with `default_class` only when no binding or label applies; a
+//! flow whose `require` is not met denies. The search for a counterexample
+//! is exact for those semantics (matching is monotone in the fact sets, so a
+//! counterexample exists only if one built from at most one witness value
+//! per list exists) and bounded by [`MAX_CHECK_STEPS`]: a pair of policies
+//! too large to check is refused, never resolved unchecked. Built-in
+//! invariants (credential egress, kill switch, unknown destination, TEE) are
+//! left out of the comparison: they only add denies, on both sides alike.
+//!
+//! In the effective policy the org's entries come first, in file order,
+//! with the project's overrides in place and its additions after them.
+//! Hidden destinations are removed with every org reference to them; org
+//! waivers scoped to another project are left out. Every message is built
+//! from validated ids, names and fixed text.
+
+use super::format::{
+    self, Class, DataPolicy, Destination, Document, Flow, FlowMatch, FormatError, Level, Mode, ModeScope, OnExceed, Operation, SourceMatch,
+    TlsVersion, EXTERNAL_SET,
+};
+use crate::rules::Action;
+use globset::GlobBuilder;
+use std::collections::{BTreeSet, HashSet};
+use std::fmt;
+use time::Date;
+
+/// The search for a counterexample stops, and the pair is refused, after
+/// this many flow evaluations.
+pub const MAX_CHECK_STEPS: u64 = 50_000_000;
+
+/// The first lines of every effective policy.
+pub const EFFECTIVE_HEADER: &str = "# Effective data policy written by `aegisq policy resolve` (experimental, UNREVIEWED).\n\
+# Do not edit it: resolve the org and project files again. resolved_from names their SHA-256.\n";
+
+const OPERATIONS: [Operation; 5] =
+    [Operation::LlmChat, Operation::LlmEmbed, Operation::McpToolCall, Operation::ToolResult, Operation::RagRetrieve];
+
+/// One reason a project cannot be resolved against its org.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// A stable kebab-case code, such as `binding-below-default`.
+    pub code: &'static str,
+    /// The element of the project policy, such as `source 'x'`.
+    pub location: String,
+    pub message: String,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}: {}", self.code, self.location, self.message)
+    }
+}
+
+/// Why nothing was resolved. Every variant is an exit-2 error in the CLI.
+#[derive(Debug, thiserror::Error)]
+pub enum ResolveError {
+    #[error("org policy: {0}")]
+    Parent(FormatError),
+    #[error("project policy: {0}")]
+    Child(FormatError),
+    #[error("the parent must be an org data policy (kind = \"aegisq-policy\", level = \"org\")")]
+    ParentNotOrg,
+    #[error("the child must be a project data policy (kind = \"aegisq-policy\", level = \"project\")")]
+    ChildNotProject,
+    #[error("the org policy's SHA-256 is {actual}, but the project pins {expected} in extends.sha256; nothing was resolved")]
+    ParentDigest { expected: String, actual: String },
+    #[error("the org policy sets no default_class, so what a project binding replaces cannot be judged; nothing was resolved")]
+    NoDefaultClass,
+    #[error("the project policy goes beyond what its org policy allows; nothing was resolved:\n{}", list(.0))]
+    Refused(Vec<Refusal>),
+    #[error("the policies are too large to check every outcome (more than {MAX_CHECK_STEPS} evaluations); nothing was resolved")]
+    TooComplex,
+    #[error("internal error: the effective policy does not load ({0}); nothing was written")]
+    Internal(String),
+}
+
+fn list(r: &[Refusal]) -> String {
+    r.iter().map(|r| format!("  {r}")).collect::<Vec<_>>().join("\n")
+}
+
+/// A resolved project.
+#[derive(Debug)]
+pub struct Resolved {
+    /// The effective policy, as written.
+    pub text: String,
+    /// Lower-case hex SHA-256 of `text`.
+    pub sha256: String,
+    /// `text`, parsed back.
+    pub policy: Box<DataPolicy>,
+    pub parent_sha256: String,
+    pub child_sha256: String,
+}
+
+/// Resolve the project policy `child` against the org policy `parent` (the
+/// bytes of each file, as read).
+pub fn resolve(parent: &[u8], child: &[u8]) -> Result<Resolved, ResolveError> {
+    let (p, c) = load(parent, child)?;
+    let expected = c.extends_sha256().unwrap_or_default();
+    if expected != p.sha256 {
+        return Err(ResolveError::ParentDigest { expected, actual: p.sha256.clone() });
+    }
+    resolve_loaded(parent, &p, child, &c)
+}
+
+/// [`resolve`] without the `extends.sha256` pin, for the fuzz target only:
+/// a fuzzer cannot produce a matching digest.
+#[doc(hidden)]
+pub fn resolve_unpinned(parent: &[u8], child: &[u8]) -> Result<Resolved, ResolveError> {
+    let (p, c) = load(parent, child)?;
+    resolve_loaded(parent, &p, child, &c)
+}
+
+fn load(parent: &[u8], child: &[u8]) -> Result<(Box<DataPolicy>, Box<DataPolicy>), ResolveError> {
+    let p = match format::parse(parent).map_err(ResolveError::Parent)? {
+        Document::Policy(p) if p.level() == Level::Org => p,
+        _ => return Err(ResolveError::ParentNotOrg),
+    };
+    let c = match format::parse(child).map_err(ResolveError::Child)? {
+        Document::Policy(c) if c.level() == Level::Project => c,
+        _ => return Err(ResolveError::ChildNotProject),
+    };
+    Ok((p, c))
+}
+
+fn resolve_loaded(parent: &[u8], p: &DataPolicy, child: &[u8], c: &DataPolicy) -> Result<Resolved, ResolveError> {
+    let Some(org_default) = p.file.default_class else { return Err(ResolveError::NoDefaultClass) };
+    let default = c.file.default_class.map_or(org_default, |d| d.max(org_default));
+    let mut refusals = Vec::new();
+    closed_list(p, c, default, &mut refusals);
+    if !refusals.is_empty() {
+        return Err(ResolveError::Refused(refusals));
+    }
+
+    // The parser has accepted both files, so both are UTF-8 TOML tables.
+    let table = |b: &[u8]| -> Result<toml::Table, ResolveError> {
+        let text = std::str::from_utf8(b).map_err(|e| ResolveError::Internal(e.to_string()))?;
+        toml::from_str(text).map_err(|e| ResolveError::Internal(e.to_string()))
+    };
+    let effective = merge(table(parent)?, &table(child)?, p, c, default);
+    let body = toml::to_string(&effective).map_err(|e| ResolveError::Internal(e.to_string()))?;
+    let text = format!("{EFFECTIVE_HEADER}{body}");
+    let e = match format::parse(text.as_bytes()) {
+        Ok(Document::Policy(e)) if e.level() == Level::Effective => e,
+        Ok(_) => return Err(ResolveError::Internal("not an effective data policy".into())),
+        Err(err) => return Err(ResolveError::Internal(err.to_string())),
+    };
+
+    let mut checker = Checker { steps: 0 };
+    checker.outcomes(p, c, &e, &mut refusals)?;
+    if !refusals.is_empty() {
+        return Err(ResolveError::Refused(refusals));
+    }
+    Ok(Resolved { sha256: e.sha256.clone(), text, policy: e, parent_sha256: p.sha256.clone(), child_sha256: c.sha256.clone() })
+}
+
+// ---------------------------------------------------------------------------
+// The closed list
+
+fn refuse(out: &mut Vec<Refusal>, code: &'static str, location: impl Into<String>, message: impl Into<String>) {
+    out.push(Refusal { code, location: location.into(), message: message.into() });
+}
+
+/// Destinations the org reroutes to or falls back to: never hidden.
+fn protected(p: &DataPolicy) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    out.extend(p.file.flow.iter().filter_map(|f| f.reroute_to.as_deref()));
+    out.extend(p.file.limit.iter().filter_map(|l| l.reroute_to.as_deref()));
+    if let Some(k) = &p.file.kill_switch {
+        out.extend(k.fallback.iter().flatten().map(|(_, t)| t.as_str()).filter(|t| *t != "deny"));
+    }
+    out
+}
+
+fn as_set<T: Ord + Clone>(v: &Option<Vec<T>>) -> Option<BTreeSet<T>> {
+    v.as_ref().map(|v| v.iter().cloned().collect())
+}
+
+fn mode_label(m: Option<Mode>) -> &'static str {
+    m.unwrap_or(Mode::Observe).label()
+}
+
+fn tls_rank(v: TlsVersion) -> u8 {
+    match v {
+        TlsVersion::V1_2 => 2,
+        TlsVersion::V1_3 => 3,
+    }
+}
+
+/// The org's fallback while a switch is active for `key` (a destination id
+/// or `default`).
+fn fallback_of<'a>(p: &'a DataPolicy, key: &str) -> &'a str {
+    let fb = p.file.kill_switch.as_ref().and_then(|k| k.fallback.as_ref());
+    fb.and_then(|m| m.get(key).or_else(|| m.get("default"))).map_or("deny", String::as_str)
+}
+
+fn closed_list(p: &DataPolicy, c: &DataPolicy, default: Class, out: &mut Vec<Refusal>) {
+    let f = &c.file;
+    let org_default = p.file.default_class.unwrap_or(Class::Restricted);
+
+    if Class::ALL.iter().any(|k| f.class.get(*k).is_some()) {
+        refuse(out, "org-only-element", "class", "class settings belong to the org policy");
+    }
+    if f.discovery.is_some() {
+        refuse(out, "org-only-element", "discovery", "discovery settings belong to the org policy");
+    }
+    if let Some(d) = f.default_class {
+        if d < org_default {
+            refuse(
+                out,
+                "default-class-lowered",
+                "default_class",
+                format!("{} is below the org's {}; a project may only raise it", d.label(), org_default.label()),
+            );
+        }
+    }
+
+    // Destinations: hide, narrow, never add.
+    let hidden: BTreeSet<&str> = f.hide_destinations.iter().flatten().map(String::as_str).collect();
+    let keep = protected(p);
+    for h in &hidden {
+        if p.destination(h).is_none() {
+            refuse(out, "unknown-destination", "hide_destinations", format!("destination '{h}' is not declared by the org"));
+        } else if keep.contains(h) {
+            refuse(
+                out,
+                "hidden-protected-destination",
+                "hide_destinations",
+                format!("destination '{h}' is an org reroute or kill-switch fallback target and cannot be hidden"),
+            );
+        }
+    }
+    for d in &f.destination {
+        let loc = format!("destination '{}'", d.id);
+        let Some(o) = p.destination(&d.id) else {
+            refuse(out, "new-destination", loc, "a project cannot add a destination (new egress); the org declares destinations");
+            continue;
+        };
+        if hidden.contains(d.id.as_str()) {
+            refuse(out, "hidden-and-narrowed", &loc, "a destination is either hidden or narrowed, not both");
+        }
+        narrow_destination(o, d, &loc, out);
+    }
+    let visible = |id: &str| id == EXTERNAL_SET || (p.destination(id).is_some() && !hidden.contains(id));
+    let refs = |loc: String, ids: &mut dyn Iterator<Item = &String>, out: &mut Vec<Refusal>| {
+        for id in ids {
+            if !visible(id) {
+                refuse(out, "unknown-destination", &loc, format!("destination '{id}' is not an org destination this project keeps"));
+            }
+        }
+    };
+
+    // Classification: categories, labels, sources, detectors.
+    if f.labels.as_ref().is_some_and(|l| l.label_asserters.is_some()) {
+        refuse(
+            out,
+            "org-only-element",
+            "labels.label_asserters",
+            "label asserters belong to the org policy (removing one removes a class raise, which can lower an outcome)",
+        );
+    }
+    let org_map = p.file.labels.as_ref().and_then(|l| l.map.as_ref());
+    for (label, class) in f.labels.iter().flat_map(|l| l.map.iter().flatten()) {
+        // Label values are not shown: only their position in the map.
+        match org_map.and_then(|m| m.get(label)) {
+            Some(o) if class < o => refuse(
+                out,
+                "label-lowered",
+                "labels.map",
+                format!("a label the org maps to {} is mapped to {}; a project may only raise it", o.label(), class.label()),
+            ),
+            None if *class < default => refuse(
+                out,
+                "label-below-default",
+                "labels.map",
+                format!("a new label mapped to {} would replace default_class {} for the data it labels", class.label(), default.label()),
+            ),
+            _ => {}
+        }
+    }
+    for s in &f.source {
+        let loc = format!("source '{}'", s.id);
+        if let Some(o) = p.file.source.iter().find(|o| o.id == s.id) {
+            let same = o.matcher.keys().iter().zip(s.matcher.keys().iter()).all(|((_, a), (_, b))| as_set(a) == as_set(b));
+            if !same {
+                refuse(out, "binding-match-changed", &loc, "a binding with an org id keeps the org's match; give a new id for new sources");
+            }
+            if s.class < o.class {
+                refuse(
+                    out,
+                    "binding-lowered",
+                    &loc,
+                    format!("the org binds it to {}; a project may only raise it (here {})", o.class.label(), s.class.label()),
+                );
+            }
+            let had: BTreeSet<&String> = o.categories.iter().flatten().collect();
+            if !had.iter().all(|k| s.categories.iter().flatten().any(|x| x == *k)) {
+                refuse(out, "binding-categories-removed", &loc, "a project may add categories to an org binding, not remove them");
+            }
+            continue;
+        }
+        for o in p.file.source.iter().filter(|o| overlaps(&o.matcher, &s.matcher)) {
+            if s.class < o.class {
+                refuse(
+                    out,
+                    "binding-below-parent",
+                    &loc,
+                    format!(
+                        "it may match sources the org binds to {} in source '{}', and assigns {}",
+                        o.class.label(),
+                        o.id,
+                        s.class.label()
+                    ),
+                );
+            }
+        }
+        if s.class < default && !p.file.source.iter().any(|o| covers(&o.matcher, &s.matcher)) {
+            refuse(
+                out,
+                "binding-below-default",
+                &loc,
+                format!(
+                    "it assigns {} to sources no org binding covers, which the org classifies as default_class {}",
+                    s.class.label(),
+                    default.label()
+                ),
+            );
+        }
+    }
+    for d in &f.detector {
+        let loc = format!("detector '{}'", d.name);
+        if let Some(o) = p.file.detector.iter().find(|o| o.name == d.name) {
+            if d.raises_to < o.raises_to {
+                refuse(
+                    out,
+                    "detector-lowered",
+                    &loc,
+                    format!("the org raises to {}; a project may only raise it (here {})", o.raises_to.label(), d.raises_to.label()),
+                );
+            }
+            if !o.adds.iter().flatten().all(|k| d.adds.iter().flatten().any(|x| x == k)) {
+                refuse(out, "detector-categories-removed", &loc, "a project may add categories to an org detector, not remove them");
+            }
+        }
+    }
+
+    // Flows.
+    let org_flows: BTreeSet<&str> = p.file.flow.iter().map(|x| x.id.as_str()).collect();
+    for fl in &f.flow {
+        let loc = format!("flow '{}'", fl.id);
+        if org_flows.contains(fl.id.as_str()) {
+            refuse(out, "duplicate-flow", &loc, "the org has a flow with this id; a project adds flows and cannot replace the org's");
+        }
+        if fl.declassifies_to.is_some() {
+            refuse(out, "declassification", &loc, "declassifies_to lowers a class; only the org policy may declassify");
+        }
+        refs(loc, &mut fl.matcher.destination.iter().flatten().chain(fl.reroute_to.iter()), out);
+    }
+
+    // Modes.
+    let org_mode = p.file.mode.as_ref();
+    let org_default_mode = org_mode.and_then(|m| m.default).unwrap_or(Mode::Observe);
+    if let Some(m) = &f.mode {
+        if let Some(d) = m.default {
+            if d < org_default_mode {
+                refuse(
+                    out,
+                    "mode-lowered",
+                    "mode.default",
+                    format!("{} is below the org's {}; a project may only raise it", d.label(), mode_label(Some(org_default_mode))),
+                );
+            }
+        }
+        for (i, s) in m.scopes.iter().flatten().enumerate() {
+            let loc = format!("mode.scopes[{i}]");
+            let floor = org_mode
+                .and_then(|m| m.scopes.as_ref())
+                .into_iter()
+                .flatten()
+                .filter(|o| scopes_overlap(o, s))
+                .map(|o| o.mode)
+                .fold(org_default_mode, Mode::max);
+            if s.mode < floor {
+                refuse(
+                    out,
+                    "mode-lowered",
+                    &loc,
+                    format!("{} is below {}, the org's mode for requests this scope may cover", s.mode.label(), floor.label()),
+                );
+            }
+            refs(loc, &mut s.destination.iter(), out);
+        }
+    }
+
+    // Limits.
+    for l in &f.limit {
+        let loc = format!("limit '{}'", l.id);
+        refs(loc.clone(), &mut l.matcher.destination.iter().flatten().chain(l.reroute_to.iter()), out);
+        let Some(o) = p.file.limit.iter().find(|o| o.id == l.id) else {
+            if !matches!(l.on_exceed, OnExceed::Deny | OnExceed::Warn) {
+                refuse(out, "limit-action", &loc, "a new project limit may deny or warn; reroute and kill belong to the org");
+            }
+            continue;
+        };
+        let (a, b) = (&o.matcher, &l.matcher);
+        if as_set(&a.class) != as_set(&b.class)
+            || as_set(&a.categories) != as_set(&b.categories)
+            || as_set(&a.destination) != as_set(&b.destination)
+            || as_set(&a.operation) != as_set(&b.operation)
+            || o.window != l.window
+        {
+            refuse(out, "limit-changed", &loc, "a limit with an org id keeps the org's match and window and may only lower its maxima");
+        }
+        let stricter = l.on_exceed == o.on_exceed && l.reroute_to == o.reroute_to
+            || (l.on_exceed == OnExceed::Deny && matches!(o.on_exceed, OnExceed::Warn | OnExceed::Reroute));
+        if !stricter {
+            refuse(out, "limit-action", &loc, "on_exceed may stay as the org sets it or become deny (from warn or reroute)");
+        }
+        let raised = [
+            ("max_distinct_entities", o.max_distinct_entities, l.max_distinct_entities),
+            ("max_requests", o.max_requests, l.max_requests),
+            ("max_bytes", o.max_bytes.map(|b| b.0), l.max_bytes.map(|b| b.0)),
+            ("max_tool_calls", o.max_tool_calls, l.max_tool_calls),
+        ];
+        for (key, org, mine) in raised {
+            if let (Some(org), Some(mine)) = (org, mine) {
+                if mine > org {
+                    refuse(out, "limit-raised", &loc, format!("{key} {mine} is above the org's {org}; a project may only lower it"));
+                }
+            }
+        }
+    }
+
+    // Kill switch.
+    for (key, target) in f.kill_switch.iter().flat_map(|k| k.fallback.iter().flatten()) {
+        let loc = format!("kill_switch.fallback.{key}");
+        if key != "default" {
+            refs(loc.clone(), &mut std::iter::once(key), out);
+        }
+        let org = fallback_of(p, key);
+        if target != "deny" && target != org {
+            refuse(
+                out,
+                "fallback-loosened",
+                &loc,
+                format!("the org falls back to '{org}'; a project may keep that or make it deny, here '{target}'"),
+            );
+        }
+    }
+
+    // Crypto posture.
+    if let Some(k) = &f.crypto {
+        if k.thresholds.is_some() || k.scope.is_some() {
+            refuse(out, "org-only-element", "crypto", "crypto thresholds and scopes belong to the org policy");
+        }
+        if let Some(m) = &k.mosca {
+            if m.crqc_cdf.is_some() {
+                refuse(out, "org-only-element", "crypto.mosca.crqc_cdf", "the CRQC curve belongs to the org policy");
+            }
+            let om = p.file.crypto.as_ref().and_then(|c| c.mosca.as_ref());
+            let pairs = [
+                ("data_lifetime_years", om.and_then(|o| o.data_lifetime_years), m.data_lifetime_years),
+                ("migration_years", om.and_then(|o| o.migration_years), m.migration_years),
+                ("signature_validity_years", om.and_then(|o| o.signature_validity_years), m.signature_validity_years),
+            ];
+            for (key, org, mine) in pairs {
+                match (org, mine) {
+                    (_, None) => {}
+                    (Some(org), Some(mine)) if mine >= org => {}
+                    (Some(_), Some(_)) => {
+                        refuse(out, "crypto-loosened", format!("crypto.mosca.{key}"), "a project may only lengthen the org's Mosca times")
+                    }
+                    (None, Some(_)) => refuse(
+                        out,
+                        "crypto-loosened",
+                        format!("crypto.mosca.{key}"),
+                        "the org does not set it, so a project value cannot be judged against the default",
+                    ),
+                }
+            }
+        }
+        if let Some(t) = &k.tls {
+            let ot = p.file.crypto.as_ref().and_then(|c| c.tls.as_ref());
+            if let Some(v) = t.min_version {
+                let org = ot.and_then(|o| o.min_version);
+                if v != TlsVersion::V1_3 && org.is_none_or(|o| tls_rank(v) < tls_rank(o)) {
+                    refuse(out, "crypto-loosened", "crypto.tls.min_version", "a project may only raise the org's TLS minimum");
+                }
+            }
+            if let Some(g) = &t.allowed_groups {
+                let ok = ot.and_then(|o| o.allowed_groups.as_ref()).is_some_and(|og| g.iter().all(|x| og.contains(x)));
+                if !ok {
+                    refuse(out, "crypto-loosened", "crypto.tls.allowed_groups", "a project may only narrow the org's allowed TLS groups");
+                }
+            }
+        }
+    }
+    if let Some(rules) = &c.crypto_rules {
+        let org_ids: BTreeSet<&str> = p.crypto_rules.iter().flat_map(|r| r.rules().iter()).map(|r| r.id.as_str()).collect();
+        for r in rules.rules() {
+            let loc = format!("crypto.rule '{}'", r.id);
+            if r.action != Action::Deny {
+                refuse(out, "crypto-waiver", &loc, "a project may add deny rules; a waive rule loosens the org's crypto rules");
+            }
+            if org_ids.contains(r.id.as_str()) {
+                refuse(out, "duplicate-rule", &loc, "the org has a crypto rule with this id");
+            }
+        }
+    }
+}
+
+fn narrow_destination(o: &Destination, d: &Destination, loc: &str, out: &mut Vec<Refusal>) {
+    let same = o.kind == d.kind
+        && o.provider == d.provider
+        && o.api == d.api
+        && o.region == d.region
+        && as_set(&Some(o.jurisdictions.clone())) == as_set(&Some(d.jurisdictions.clone()))
+        && o.retention == d.retention
+        && o.training_use == d.training_use
+        && o.tee == d.tee
+        && o.credential_ref == d.credential_ref
+        && o.declared_by == d.declared_by
+        && o.declared_on == d.declared_on
+        && o.evidence == d.evidence;
+    if !same {
+        refuse(
+            out,
+            "destination-changed",
+            loc,
+            "a project may narrow deployments, endpoints and server names and shorten review_by; every other attribute stays the org's",
+        );
+    }
+    let subset = |a: &[String], b: &[String]| b.iter().all(|x| a.contains(x));
+    let deployments_ok = match (&o.deployments, &d.deployments) {
+        (Some(a), Some(b)) => subset(a, b),
+        (Some(_), None) => false,
+        (None, _) => true,
+    };
+    if !deployments_ok || !subset(&o.endpoints, &d.endpoints) || !subset(&o.tls.server_names, &d.tls.server_names) {
+        refuse(out, "destination-widened", loc, "deployments, endpoints and server names may only be narrowed to subsets of the org's");
+    }
+    if d.review_by > o.review_by {
+        refuse(out, "destination-widened", loc, "review_by may only be shortened (the declaration lapses no later than the org's)");
+    }
+}
+
+fn literal(g: &str) -> bool {
+    !g.contains(['*', '?', '[', ']', '{', '}', '\\'])
+}
+
+/// The kind of source a match key describes: an MCP tool, a file path, a
+/// database object, a bucket or a vector collection. A source is of one kind.
+fn source_kind(key: &str) -> u8 {
+    match key {
+        "mcp_server" | "tool" => 0,
+        "path" => 1,
+        "db" | "schema" | "table" | "column" => 2,
+        "bucket" => 3,
+        _ => 4,
+    }
+}
+
+fn kinds(m: &SourceMatch) -> BTreeSet<u8> {
+    m.keys().iter().filter(|(_, v)| v.is_some()).map(|(k, _)| source_kind(k)).collect()
+}
+
+/// Whether some source may match both bindings: false when they name
+/// different kinds of source, or a key both name lists literal values with
+/// none in common. This only adds the check that a project binding is not
+/// below an org binding it may overlap; [`covers`] decides what the org
+/// would assign by default.
+fn overlaps(a: &SourceMatch, b: &SourceMatch) -> bool {
+    if kinds(a).is_disjoint(&kinds(b)) {
+        return false;
+    }
+    a.keys().iter().zip(b.keys().iter()).all(|((_, x), (_, y))| match (x, y) {
+        (Some(x), Some(y)) if x.iter().chain(y.iter()).all(|g| literal(g)) => x.iter().any(|v| y.contains(v)),
+        _ => true,
+    })
+}
+
+/// Whether every source `inner` matches is also matched by `outer`: every
+/// key `outer` names, `inner` names too, with values that are `outer`'s own
+/// globs or literals that one of them matches.
+fn covers(outer: &SourceMatch, inner: &SourceMatch) -> bool {
+    outer.keys().iter().zip(inner.keys().iter()).all(|((_, o), (_, i))| match (o, i) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(o), Some(i)) => i.iter().all(|v| {
+            o.contains(v)
+                || (literal(v)
+                    && o.iter()
+                        .any(|g| GlobBuilder::new(g).literal_separator(false).build().is_ok_and(|g| g.compile_matcher().is_match(v))))
+        }),
+    })
+}
+
+fn scopes_overlap(a: &ModeScope, b: &ModeScope) -> bool {
+    fn ok<T: PartialEq>(x: &Option<T>, y: &Option<T>) -> bool {
+        match (x, y) {
+            (Some(x), Some(y)) => x == y,
+            _ => true,
+        }
+    }
+    ok(&a.project, &b.project) && ok(&a.env, &b.env) && ok(&a.class, &b.class) && ok(&a.destination, &b.destination)
+}
+
+// ---------------------------------------------------------------------------
+// The effective document
+
+fn arr<'a>(t: &'a toml::Table, key: &str) -> &'a [toml::Value] {
+    t.get(key).and_then(toml::Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn str_of<'a>(v: &'a toml::Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(toml::Value::as_str)
+}
+
+/// Remove `hidden` ids from the string list at `path` of `entry` (a table).
+/// Returns false when the list was given and is now empty: the entry
+/// applied only to hidden destinations.
+fn prune(entry: &mut toml::Value, path: &[&str], hidden: &BTreeSet<&str>) -> bool {
+    let mut v = entry;
+    for p in path {
+        match v.get_mut(*p) {
+            Some(next) => v = next,
+            None => return true,
+        }
+    }
+    let Some(a) = v.as_array_mut() else { return true };
+    a.retain(|x| x.as_str().is_none_or(|s| !hidden.contains(s)));
+    !a.is_empty()
+}
+
+fn merge(mut e: toml::Table, child: &toml::Table, p: &DataPolicy, c: &DataPolicy, default: Class) -> toml::Table {
+    use toml::Value;
+    let f = &c.file;
+    let hidden: BTreeSet<&str> = f.hide_destinations.iter().flatten().map(String::as_str).collect();
+    let project = f.project.clone().unwrap_or_default();
+
+    e.insert("level".into(), Value::String("effective".into()));
+    e.insert("project".into(), Value::String(project.clone()));
+    let mut from = toml::Table::new();
+    from.insert("parent_sha256".into(), Value::String(p.sha256.clone()));
+    from.insert("child_sha256".into(), Value::String(c.sha256.clone()));
+    e.insert("resolved_from".into(), Value::Table(from));
+    for key in ["name", "description"] {
+        if let Some(v) = child.get(key) {
+            e.insert(key.into(), v.clone());
+        }
+    }
+    e.insert("default_class".into(), Value::String(default.label().into()));
+
+    // Categories: the org's, then the project's new ones.
+    let mut names: Vec<String> = p.categories().to_vec();
+    for n in c.categories() {
+        if !names.contains(n) {
+            names.push(n.clone());
+        }
+    }
+    if !names.is_empty() {
+        let mut t = toml::Table::new();
+        t.insert("names".into(), Value::Array(names.into_iter().map(Value::String).collect()));
+        e.insert("categories".into(), Value::Table(t));
+    }
+
+    // Labels: the org's asserters; the map with the project's raises.
+    if let Some(m) = child.get("labels").and_then(|l| l.get("map")).and_then(Value::as_table) {
+        let labels = e.entry("labels").or_insert_with(|| Value::Table(toml::Table::new()));
+        if let Some(l) = labels.as_table_mut() {
+            let map = l.entry("map").or_insert_with(|| Value::Table(toml::Table::new()));
+            if let Some(map) = map.as_table_mut() {
+                for (k, v) in m {
+                    map.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+
+    // Arrays of tables keyed by an id: overrides in place, additions after.
+    let keyed = |e: &mut toml::Table, key: &str, id: &str, drop: &dyn Fn(&mut Value) -> bool, merge_fields: bool| {
+        let mut out: Vec<Value> = Vec::new();
+        for v in arr(e, key) {
+            let mut v = v.clone();
+            if str_of(&v, id).is_some_and(|i| key == "destination" && hidden.contains(i)) || !drop(&mut v) {
+                continue;
+            }
+            out.push(v);
+        }
+        for v in arr(child, key) {
+            let my = str_of(v, id);
+            match out.iter_mut().find(|o| str_of(o, id).is_some() && str_of(o, id) == my) {
+                Some(o) if merge_fields => {
+                    if let (Some(o), Some(v)) = (o.as_table_mut(), v.as_table()) {
+                        for (k, x) in v {
+                            o.insert(k.clone(), x.clone());
+                        }
+                    }
+                }
+                Some(o) => *o = v.clone(),
+                None => out.push(v.clone()),
+            }
+        }
+        if out.is_empty() {
+            e.remove(key);
+        } else {
+            e.insert(key.into(), Value::Array(out));
+        }
+    };
+    let keep = |_: &mut Value| true;
+    keyed(&mut e, "source", "id", &keep, false);
+    keyed(&mut e, "detector", "name", &keep, false);
+    keyed(&mut e, "destination", "id", &keep, false);
+    keyed(&mut e, "flow", "id", &|v| prune(v, &["match", "destination"], &hidden), false);
+    keyed(&mut e, "limit", "id", &|v| prune(v, &["match", "destination"], &hidden), true);
+
+    // Modes: the stricter default; the org's scopes, then the project's.
+    let org_default = p.file.mode.as_ref().and_then(|m| m.default);
+    let mine = f.mode.as_ref().and_then(|m| m.default);
+    let mut mode = e.get("mode").and_then(Value::as_table).cloned().unwrap_or_default();
+    if let Some(d) = mine {
+        mode.insert("default".into(), Value::String(d.max(org_default.unwrap_or(Mode::Observe)).label().into()));
+    }
+    let mut scopes: Vec<Value> =
+        arr(&mode, "scopes").iter().filter(|s| str_of(s, "destination").is_none_or(|d| !hidden.contains(d))).cloned().collect();
+    if let Some(m) = child.get("mode").and_then(Value::as_table) {
+        scopes.extend(arr(m, "scopes").iter().cloned());
+    }
+    if scopes.is_empty() {
+        mode.remove("scopes");
+    } else {
+        mode.insert("scopes".into(), Value::Array(scopes));
+    }
+    if !mode.is_empty() {
+        e.insert("mode".into(), Value::Table(mode));
+    }
+
+    // Kill switch: the org's operators; fallbacks with the project's denies.
+    let child_fb = child.get("kill_switch").and_then(|k| k.get("fallback")).and_then(Value::as_table);
+    if let Some(k) = e.get_mut("kill_switch").and_then(Value::as_table_mut) {
+        if let Some(fb) = k.get_mut("fallback").and_then(Value::as_table_mut) {
+            fb.retain(|key, _| !hidden.iter().any(|h| *h == key));
+        }
+    }
+    if let Some(cf) = child_fb {
+        let k = e.entry("kill_switch").or_insert_with(|| Value::Table(toml::Table::new()));
+        if let Some(k) = k.as_table_mut() {
+            let fb = k.entry("fallback").or_insert_with(|| Value::Table(toml::Table::new()));
+            if let Some(fb) = fb.as_table_mut() {
+                for (key, v) in cf {
+                    fb.insert(key.clone(), v.clone());
+                }
+            }
+        }
+    }
+
+    // Waivers: the org's, for this project.
+    let waivers: Vec<Value> = arr(&e, "waiver")
+        .iter()
+        .filter(|w| w.get("scope").and_then(|s| s.get("project")).and_then(Value::as_str).is_none_or(|s| s == project))
+        .cloned()
+        .filter_map(|mut w| prune(&mut w, &["grant", "destination"], &hidden).then_some(w))
+        .collect();
+    if waivers.is_empty() {
+        e.remove("waiver");
+    } else {
+        e.insert("waiver".into(), Value::Array(waivers));
+    }
+
+    // Crypto: the project's longer times, higher minimum, narrower groups and added deny rules.
+    if let Some(cc) = child.get("crypto").and_then(Value::as_table) {
+        let crypto = e.entry("crypto").or_insert_with(|| Value::Table(toml::Table::new()));
+        if let Some(crypto) = crypto.as_table_mut() {
+            for key in ["mosca", "tls"] {
+                if let Some(t) = cc.get(key).and_then(Value::as_table) {
+                    let into = crypto.entry(key).or_insert_with(|| Value::Table(toml::Table::new()));
+                    if let Some(into) = into.as_table_mut() {
+                        for (k, v) in t {
+                            into.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+            }
+            let mut rules: Vec<Value> = arr(crypto, "rule").to_vec();
+            rules.extend(arr(cc, "rule").iter().cloned());
+            if !rules.is_empty() {
+                crypto.insert("rule".into(), Value::Array(rules));
+            }
+        }
+    }
+    e
+}
+
+// ---------------------------------------------------------------------------
+// The outcome checks
+
+/// A data part's facts, as the flows see them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Fact<'a> {
+    class: Class,
+    categories: BTreeSet<&'a str>,
+    sources: BTreeSet<&'a str>,
+    detected: BTreeSet<&'a str>,
+}
+
+impl Fact<'_> {
+    fn none() -> Self {
+        Fact { class: Class::Public, categories: BTreeSet::new(), sources: BTreeSet::new(), detected: BTreeSet::new() }
+    }
+}
+
+/// A change of classification: a class floor and added categories and
+/// source ids, for the facts it can apply to. `pre` is what the org's own
+/// classification already put into those facts (the class is a minimum,
+/// the sets are subsets): an org binding that covers a new binding, the org
+/// binding or detector a project raises, the label mapping it replaces.
+struct Change<'a> {
+    why: String,
+    floor: Class,
+    categories: BTreeSet<&'a str>,
+    sources: BTreeSet<&'a str>,
+    pre: Fact<'a>,
+}
+
+impl<'a> Change<'a> {
+    fn new(why: impl Into<String>, floor: Class) -> Self {
+        Change { why: why.into(), floor, categories: BTreeSet::new(), sources: BTreeSet::new(), pre: Fact::none() }
+    }
+
+    fn apply(&self, f: &Fact<'a>) -> Fact<'a> {
+        Fact {
+            class: f.class.max(self.floor),
+            categories: f.categories.union(&self.categories).copied().collect(),
+            sources: f.sources.union(&self.sources).copied().collect(),
+            detected: f.detected.clone(),
+        }
+    }
+}
+
+/// One side of a comparison: flows judged against a policy's destinations,
+/// each before (`false`) or after (`true`) its declaration lapses.
+struct Side<'a> {
+    policy: &'a DataPolicy,
+    flows: Vec<&'a Flow>,
+}
+
+impl<'a> Side<'a> {
+    fn new(policy: &'a DataPolicy) -> Self {
+        Side { policy, flows: policy.file.flow.iter().collect() }
+    }
+
+    /// The flow's outcome for requests to `dest`: deny when its require is not met.
+    fn outcome(&self, f: &Flow, dest: &str, lapsed: bool) -> u8 {
+        if let (Some(req), Some(d)) = (&f.require, self.policy.destination(dest)) {
+            let as_of = if lapsed { d.review_by.0.next_day().unwrap_or(Date::MAX) } else { d.review_by.0 };
+            if !req.met_by(d, as_of) {
+                return format::Outcome::Deny.restrictiveness();
+            }
+        }
+        f.outcome.restrictiveness()
+    }
+}
+
+fn single(m: &FlowMatch, class: Class, dest: &Destination, op: Operation) -> bool {
+    m.class.as_ref().is_none_or(|c| c.contains(&class))
+        && m.destination.as_ref().is_none_or(|d| d.iter().any(|x| *x == dest.id || (x == EXTERNAL_SET && dest.is_external())))
+        && m.operation.as_ref().is_none_or(|o| o.contains(&op))
+}
+
+fn any_of(list: &Option<Vec<String>>, set: &BTreeSet<&str>) -> bool {
+    list.as_ref().is_none_or(|l| l.iter().any(|x| set.contains(x.as_str())))
+}
+
+fn matches(m: &FlowMatch, f: &Fact, dest: &Destination, op: Operation) -> bool {
+    single(m, f.class, dest, op)
+        && any_of(&m.categories, &f.categories)
+        && any_of(&m.source, &f.sources)
+        && any_of(&m.detected, &f.detected)
+}
+
+fn outcome_label(r: u8) -> &'static str {
+    match r {
+        0 => "allow",
+        1 => "warn",
+        2 => "allow-with-transform",
+        3 => "reroute",
+        _ => "deny",
+    }
+}
+
+fn op_label(op: Operation) -> &'static str {
+    match op {
+        Operation::LlmChat => "llm.chat",
+        Operation::LlmEmbed => "llm.embed",
+        Operation::McpToolCall => "mcp.tool_call",
+        Operation::ToolResult => "tool.result",
+        Operation::RagRetrieve => "rag.retrieve",
+    }
+}
+
+fn describe(f: &Fact, dest: &str, op: Operation) -> String {
+    let mut s = format!("{} data", f.class.label());
+    for (what, set) in [("categories", &f.categories), ("sources", &f.sources), ("detected", &f.detected)] {
+        if !set.is_empty() {
+            s.push_str(&format!(" with {what} [{}]", set.iter().copied().collect::<Vec<_>>().join(", ")));
+        }
+    }
+    format!("{s} sent to '{dest}' for {}", op_label(op))
+}
+
+struct Checker {
+    steps: u64,
+}
+
+/// A counterexample: the facts, and both decisions.
+struct Violation {
+    fact: String,
+    before: u8,
+    after: u8,
+}
+
+impl Checker {
+    fn outcomes(&mut self, p: &DataPolicy, c: &DataPolicy, e: &DataPolicy, out: &mut Vec<Refusal>) -> Result<(), ResolveError> {
+        let org = Side::new(p);
+        let eff = Side::new(e);
+        let identity = Change::new("", Class::Public);
+
+        // Coverage: the effective flows against the org's, same facts.
+        if let Some(v) = self.search(&eff, &org, &identity, true)? {
+            refuse(
+                out,
+                "flow-loosens",
+                "flow",
+                format!(
+                    "for {}, the org decides {} but the effective policy decides {}; a project flow may not weaken the org's decision (a cell no org flow decides is denied)",
+                    v.fact,
+                    outcome_label(v.before),
+                    outcome_label(v.after)
+                ),
+            );
+        }
+
+        // Classification: each change the project makes.
+        for ch in changes(p, c) {
+            if let Some(v) = self.search(&eff, &eff, &ch, false)? {
+                refuse(
+                    out,
+                    "classification-loosens",
+                    ch.why.clone(),
+                    format!(
+                        "it changes {}: the effective policy decides {} before the change and {} after it; raising a class or adding a category must not weaken a decision",
+                        v.fact,
+                        outcome_label(v.before),
+                        outcome_label(v.after)
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Find facts `F` where `a` decides `change(F)` less restrictively than
+    /// `b` decides `F`. `paired` compares the effective policy (`a`) with
+    /// the org (`b`), whose destinations may lapse later.
+    fn search(&mut self, a: &Side, b: &Side, change: &Change, paired: bool) -> Result<Option<Violation>, ResolveError> {
+        for dest in &a.policy.file.destination {
+            let mut windows = vec![(false, false), (true, true)];
+            if paired && b.policy.destination(&dest.id).is_some_and(|o| dest.review_by < o.review_by) {
+                windows.push((true, false));
+            }
+            for (lapsed_a, lapsed_b) in windows {
+                for class in Class::ALL.into_iter().filter(|c| *c >= change.pre.class) {
+                    for op in OPERATIONS {
+                        if let Some(v) = self.cell(a, b, change, dest, class, op, lapsed_a, lapsed_b)? {
+                            return Ok(Some(v));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cell(
+        &mut self,
+        a: &Side,
+        b: &Side,
+        change: &Change,
+        dest: &Destination,
+        class: Class,
+        op: Operation,
+        lapsed_a: bool,
+        lapsed_b: bool,
+    ) -> Result<Option<Violation>, ResolveError> {
+        let after = class.max(change.floor);
+        let b_flows: Vec<Option<&Flow>> =
+            std::iter::once(None).chain(b.flows.iter().filter(|f| single(&f.matcher, class, dest, op)).map(|f| Some(*f))).collect();
+        let a_flows: Vec<&Flow> = a.flows.iter().filter(|f| single(&f.matcher, after, dest, op)).copied().collect();
+        let mut seen: HashSet<Fact> = HashSet::new();
+        for fb in &b_flows {
+            for g in &a_flows {
+                // At most one witness value per list of `fb` and of `g`: if a
+                // counterexample exists, one of these is one (module docs).
+                let none = vec![None];
+                let m = fb.map(|f| &f.matcher);
+                let (bc, bs, bd) = match m {
+                    Some(m) => (pick(&m.categories), pick(&m.source), pick(&m.detected)),
+                    None => (none.clone(), none.clone(), none.clone()),
+                };
+                let gc = pick_g(&g.matcher.categories, &change.categories);
+                let gs = pick_g(&g.matcher.source, &change.sources);
+                let gd = pick(&g.matcher.detected);
+                for c1 in &bc {
+                    for c2 in &gc {
+                        for s1 in &bs {
+                            for s2 in &gs {
+                                for d1 in &bd {
+                                    for d2 in &gd {
+                                        let pre = &change.pre;
+                                        let fact = Fact {
+                                            class,
+                                            categories: pair(&pre.categories, *c1, *c2),
+                                            sources: pair(&pre.sources, *s1, *s2),
+                                            detected: pair(&pre.detected, *d1, *d2),
+                                        };
+                                        if !seen.insert(fact.clone()) {
+                                            continue;
+                                        }
+                                        let moved = change.apply(&fact);
+                                        let before = self.decide(b, &fact, dest, op, lapsed_b)?;
+                                        let after = self.decide(a, &moved, dest, op, lapsed_a)?;
+                                        if after < before {
+                                            return Ok(Some(Violation { fact: describe(&fact, &dest.id, op), before, after }));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The most restrictive outcome of the matching flows; deny when none matches.
+    fn decide(&mut self, side: &Side, f: &Fact, dest: &Destination, op: Operation, lapsed: bool) -> Result<u8, ResolveError> {
+        self.steps += side.flows.len() as u64 + 1;
+        if self.steps > MAX_CHECK_STEPS {
+            return Err(ResolveError::TooComplex);
+        }
+        let mut best: Option<u8> = None;
+        for fl in &side.flows {
+            if matches(&fl.matcher, f, dest, op) {
+                let o = side.outcome(fl, &dest.id, lapsed);
+                best = Some(best.map_or(o, |b| b.max(o)));
+            }
+        }
+        Ok(best.unwrap_or(format::Outcome::Deny.restrictiveness()))
+    }
+}
+
+/// The witness values of a list: each of its values, or none when the
+/// list is left out (it matches anything).
+fn pick(l: &Option<Vec<String>>) -> Vec<Option<&str>> {
+    match l {
+        None => vec![None],
+        Some(l) => l.iter().map(|x| Some(x.as_str())).collect(),
+    }
+}
+
+/// As [`pick`], for a list of the flow judged after the change: no witness
+/// is needed when the change itself adds one of its values.
+fn pick_g<'a>(l: &'a Option<Vec<String>>, added: &BTreeSet<&str>) -> Vec<Option<&'a str>> {
+    match l {
+        Some(v) if v.iter().any(|x| added.contains(x.as_str())) => vec![None],
+        _ => pick(l),
+    }
+}
+
+fn pair<'a>(pre: &BTreeSet<&'a str>, x: Option<&'a str>, y: Option<&'a str>) -> BTreeSet<&'a str> {
+    pre.iter().copied().chain(x).chain(y).collect()
+}
+
+/// Every classification change the project makes, with the facts the org
+/// already gives the data it applies to.
+fn changes<'a>(p: &'a DataPolicy, c: &'a DataPolicy) -> Vec<Change<'a>> {
+    let strings = |l: &'a Option<Vec<String>>| -> BTreeSet<&'a str> { l.iter().flatten().map(String::as_str).collect() };
+    let mut out = Vec::new();
+    let f = &c.file;
+    if let (Some(d), Some(o)) = (f.default_class, p.file.default_class) {
+        if d > o {
+            let mut ch = Change::new("default_class", d);
+            ch.pre.class = o;
+            out.push(ch);
+        }
+    }
+    for s in &f.source {
+        let mut ch = Change::new(format!("source '{}'", s.id), s.class);
+        ch.categories = strings(&s.categories);
+        match p.file.source.iter().find(|o| o.id == s.id) {
+            Some(o) => {
+                // An org binding restated unchanged changes nothing.
+                if o.class == s.class && strings(&o.categories) == ch.categories {
+                    continue;
+                }
+                ch.pre = Fact {
+                    class: o.class,
+                    categories: strings(&o.categories),
+                    sources: BTreeSet::from([o.id.as_str()]),
+                    detected: BTreeSet::new(),
+                };
+            }
+            None => {
+                ch.sources = BTreeSet::from([s.id.as_str()]);
+                // Every org binding that covers it applies to the same data.
+                for o in p.file.source.iter().filter(|o| covers(&o.matcher, &s.matcher)) {
+                    ch.pre.class = ch.pre.class.max(o.class);
+                    ch.pre.categories.extend(strings(&o.categories));
+                    ch.pre.sources.insert(o.id.as_str());
+                }
+            }
+        }
+        out.push(ch);
+    }
+    for d in &f.detector {
+        let mut ch = Change::new(format!("detector '{}'", d.name), d.raises_to);
+        ch.categories = strings(&d.adds);
+        ch.pre.detected.insert(d.name.as_str());
+        if let Some(o) = p.file.detector.iter().find(|o| o.name == d.name) {
+            if o.raises_to == d.raises_to && strings(&o.adds) == ch.categories {
+                continue;
+            }
+            ch.pre.class = o.raises_to;
+            ch.pre.categories = strings(&o.adds);
+        }
+        out.push(ch);
+    }
+    let org_map = p.file.labels.as_ref().and_then(|l| l.map.as_ref());
+    for (label, class) in f.labels.iter().flat_map(|l| l.map.iter().flatten()) {
+        let old = org_map.and_then(|m| m.get(label)).copied();
+        if old == Some(*class) {
+            continue;
+        }
+        let mut ch = Change::new("labels.map", *class);
+        ch.pre.class = old.unwrap_or(Class::Public);
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(pairs: &[(&str, &[&str])]) -> SourceMatch {
+        let mut s = SourceMatch::default();
+        for (k, v) in pairs {
+            let v = Some(v.iter().map(|x| x.to_string()).collect());
+            match *k {
+                "mcp_server" => s.mcp_server = v,
+                "tool" => s.tool = v,
+                "db" => s.db = v,
+                "table" => s.table = v,
+                _ => unreachable!(),
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn binding_overlap_and_cover() {
+        let crm = m(&[("mcp_server", &["crm"]), ("tool", &["get_customer", "search_customers"])]);
+        let notes = m(&[("mcp_server", &["crm"]), ("tool", &["get_notes"])]);
+        let all_crm = m(&[("mcp_server", &["crm"])]);
+        let one = m(&[("mcp_server", &["crm"]), ("tool", &["get_customer"])]);
+        assert!(!overlaps(&crm, &notes), "disjoint literal tools");
+        assert!(overlaps(&crm, &all_crm));
+        assert!(covers(&all_crm, &notes) && covers(&crm, &one));
+        assert!(!covers(&crm, &all_crm) && !covers(&crm, &notes));
+        let cards = m(&[("db", &["payments"]), ("table", &["cards*"])]);
+        let visa = m(&[("db", &["payments"]), ("table", &["cards_visa"])]);
+        let star = m(&[("db", &["payments"]), ("table", &["card*"])]);
+        assert!(covers(&cards, &visa) && overlaps(&cards, &visa));
+        assert!(!covers(&cards, &star), "a glob is covered only by the same glob");
+        assert!(overlaps(&cards, &star), "globs may always overlap");
+    }
+
+    #[test]
+    fn scope_overlap() {
+        let s =
+            |project: Option<&str>, mode| ModeScope { project: project.map(Into::into), env: None, class: None, destination: None, mode };
+        assert!(scopes_overlap(&s(Some("a"), Mode::Warn), &s(None, Mode::Warn)));
+        assert!(!scopes_overlap(&s(Some("a"), Mode::Warn), &s(Some("b"), Mode::Warn)));
+    }
+}

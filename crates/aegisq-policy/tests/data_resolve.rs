@@ -1,0 +1,947 @@
+//! Org -> project inheritance (docs/PLAN_2.0.md W1-05-policy-resolve;
+//! docs/design/data-policy.md section 6): the effective policy, the closed
+//! list of section 6.2, the outcome-based check of threat rows P24 and P25,
+//! and differential tests over generated facts.
+//!
+//! Fixtures are synthetic: every host is under `.invalid`, every name is
+//! made up.
+
+use aegisq_policy::data::format::{self, Class, DataPolicy, Document, Level};
+use aegisq_policy::data::resolve::{self, ResolveError, Resolved};
+use aegisq_policy::rules::sha256_hex;
+use std::path::Path;
+
+const UPDATE_VAR: &str = "AEGISQ_UPDATE_SCHEMAS";
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data_policy").join(name)).unwrap()
+}
+
+fn org() -> String {
+    fixture("org.policy.toml")
+}
+
+/// The org fixture with `from` replaced by `to` (which must occur).
+fn org_with(from: &str, to: &str) -> String {
+    let o = org();
+    assert!(o.contains(from), "the org fixture lacks {from:?}");
+    o.replacen(from, to, 1)
+}
+
+/// A project policy pinned to `org`, with `body` after its header.
+fn project(org: &str, body: &str) -> String {
+    format!(
+        "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"project\"\nname = \"Support\"\nproject = \"support\"\n\
+         extends = {{ sha256 = \"{}\" }}\n{body}",
+        sha256_hex(org.as_bytes())
+    )
+}
+
+fn ok(org: &str, child: &str) -> Resolved {
+    match resolve::resolve(org.as_bytes(), child.as_bytes()) {
+        Ok(r) => r,
+        Err(e) => panic!("{e}\n--- child:\n{child}"),
+    }
+}
+
+/// The codes of every refusal.
+fn refused(org: &str, child: &str) -> Vec<&'static str> {
+    match resolve::resolve(org.as_bytes(), child.as_bytes()) {
+        Ok(r) => panic!("resolved:\n{}\n--- child:\n{child}", r.text),
+        Err(ResolveError::Refused(r)) => r.iter().map(|r| r.code).collect(),
+        Err(e) => panic!("refused, but not by a check: {e}"),
+    }
+}
+
+fn refused_with(org: &str, child: &str, code: &str) -> String {
+    let codes = refused(org, child);
+    assert!(codes.contains(&code), "expected {code}, got {codes:?}\n--- child:\n{child}");
+    resolve::resolve(org.as_bytes(), child.as_bytes()).unwrap_err().to_string()
+}
+
+fn policy(text: &str) -> Box<DataPolicy> {
+    match format::parse(text.as_bytes()).unwrap() {
+        Document::Policy(p) => p,
+        Document::Waivers(_) => panic!("a waiver file"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The effective policy
+
+#[test]
+fn the_design_example_resolves_to_an_effective_policy() {
+    let org = org();
+    let support = fixture("support.policy.toml");
+    let r = ok(&org, &support);
+    assert!(r.text.starts_with(resolve::EFFECTIVE_HEADER), "{}", r.text);
+    assert!(r.text.contains("UNREVIEWED"));
+    assert_eq!(r.sha256, sha256_hex(r.text.as_bytes()));
+    assert_eq!(r.parent_sha256, sha256_hex(org.as_bytes()));
+    assert_eq!(r.child_sha256, sha256_hex(support.as_bytes()));
+
+    let e = &r.policy;
+    assert_eq!(e.level(), Level::Effective);
+    assert_eq!(e.file.project.as_deref(), Some("support"));
+    let from = e.file.resolved_from.as_ref().unwrap();
+    assert_eq!((from.parent_sha256.as_str(), from.child_sha256.as_str()), (r.parent_sha256.as_str(), r.child_sha256.as_str()));
+    assert!(e.file.extends.is_none());
+    // The project's warn raises the org's observe; the org's scope stays.
+    let mode = e.file.mode.as_ref().unwrap();
+    assert_eq!(mode.default, Some(format::Mode::Warn));
+    assert_eq!(mode.scopes.as_ref().unwrap().len(), 1);
+    // The org's flows first, then the project's.
+    let flows: Vec<&str> = e.file.flow.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(
+        flows,
+        ["public-internal-anywhere-declared", "conf-pii-to-eu-llm-redacted", "restricted-stays-internal", "support-no-source-code-out"]
+    );
+    // The same limit id lowers the maximum and keeps the org's other maxima.
+    assert_eq!(e.file.limit.len(), 1);
+    assert_eq!(e.file.limit[0].max_distinct_entities, Some(50));
+    assert_eq!(e.file.limit[0].max_bytes.map(|b| b.0), Some(50_000_000));
+    // Everything else is the org's.
+    assert_eq!(e.file.default_class, Some(Class::Confidential));
+    assert_eq!(e.file.destination.len(), 3);
+    assert_eq!(e.waiver_file_sha256(), policy(&org).waiver_file_sha256());
+    assert!(e.crypto_rules.is_some() && e.crypto_policy.is_some());
+    assert_eq!(e.file.kill_switch.as_ref().unwrap().operators.as_ref().unwrap().len(), 1);
+}
+
+#[test]
+fn the_effective_policy_and_its_digest_are_byte_identical_across_runs() {
+    let org = org();
+    let support = fixture("support.policy.toml");
+    let first = ok(&org, &support);
+    for _ in 0..5 {
+        let again = ok(&org, &support);
+        assert_eq!(again.text, first.text);
+        assert_eq!(again.sha256, first.sha256);
+    }
+    // Pinned: a change to the writer shows up here and must be reviewed.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data_policy/support.effective.toml");
+    if std::env::var_os(UPDATE_VAR).is_some_and(|v| v == "1") {
+        std::fs::write(&path, &first.text).unwrap();
+    }
+    let pinned = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(
+        first.text,
+        pinned,
+        "the effective policy changed; review it and regenerate {} with {UPDATE_VAR}=1 cargo test -p aegisq-policy --test data_resolve",
+        path.display()
+    );
+}
+
+#[test]
+fn an_effective_policy_lints_like_an_org_and_is_never_a_parent() {
+    let org = org();
+    let r = ok(&org, &fixture("support.policy.toml"));
+    let doc = format::parse(r.text.as_bytes()).unwrap();
+    let report = aegisq_policy::data::lint::lint(&doc, None, aegisq_policy::rules::parse_date("2027-01-01").unwrap()).unwrap();
+    assert_eq!(report.errors, 0, "{}", report.to_json());
+    assert!(aegisq_policy::data::lint::lint(&doc, Some(&doc), aegisq_policy::rules::parse_date("2027-01-01").unwrap()).is_err());
+    // Neither side of resolve accepts it.
+    let child = project(&r.text, "");
+    assert!(matches!(resolve::resolve(r.text.as_bytes(), child.as_bytes()), Err(ResolveError::ParentNotOrg)));
+    assert!(matches!(resolve::resolve(org.as_bytes(), r.text.as_bytes()), Err(ResolveError::ChildNotProject)));
+}
+
+#[test]
+fn an_effective_policy_needs_its_provenance() {
+    let org = org();
+    let r = ok(&org, &fixture("support.policy.toml"));
+    for (from, to) in
+        [("level = \"effective\"", "level = \"org\""), ("[resolved_from]", "[resolved_from_x]"), ("project = \"support\"", "")]
+    {
+        let text = r.text.replacen(from, to, 1);
+        assert!(format::parse(text.as_bytes()).is_err(), "accepted with {from:?} -> {to:?}");
+    }
+    // resolved_from and hide_destinations belong to their own levels.
+    let o = org_with("default_class = \"confidential\"", "default_class = \"confidential\"\nhide_destinations = [\"anthropic-us\"]");
+    assert!(format::parse(o.as_bytes()).unwrap_err().to_string().contains("hide_destinations belongs to a project policy"));
+    let c = project(&org, &format!("[resolved_from]\nparent_sha256 = \"{0}\"\nchild_sha256 = \"{0}\"\n", "0".repeat(64)));
+    assert!(format::parse(c.as_bytes()).unwrap_err().to_string().contains("resolved_from belongs to an effective policy"));
+}
+
+#[test]
+fn an_empty_project_changes_nothing_but_its_name_and_provenance() {
+    let org = org();
+    let r = ok(&org, &project(&org, ""));
+    let e = &r.policy;
+    let o = policy(&org);
+    assert_eq!(e.file.flow.len(), o.file.flow.len());
+    assert_eq!(e.file.source.len(), o.file.source.len());
+    assert_eq!(e.file.destination.len(), o.file.destination.len());
+    assert_eq!(e.file.mode.as_ref().unwrap().default, o.file.mode.as_ref().unwrap().default);
+    assert_eq!(e.file.name.as_deref(), Some("Support"));
+}
+
+// ---------------------------------------------------------------------------
+// Pins
+
+#[test]
+fn the_parent_must_be_the_pinned_org() {
+    let org = org();
+    let child = project(&org, "");
+    let other = org_with("name = \"Corp", "name = \"Other corp");
+    match resolve::resolve(other.as_bytes(), child.as_bytes()) {
+        Err(ResolveError::ParentDigest { expected, actual }) => {
+            assert_eq!(expected, sha256_hex(org.as_bytes()));
+            assert_eq!(actual, sha256_hex(other.as_bytes()));
+        }
+        other => panic!("{other:?}"),
+    }
+    // An org as the child, a project as the parent, a waiver file as either.
+    assert!(matches!(resolve::resolve(org.as_bytes(), org.as_bytes()), Err(ResolveError::ChildNotProject)));
+    assert!(matches!(resolve::resolve(child.as_bytes(), child.as_bytes()), Err(ResolveError::ParentNotOrg)));
+    let waivers = fixture("waivers.toml");
+    assert!(matches!(resolve::resolve(waivers.as_bytes(), child.as_bytes()), Err(ResolveError::ParentNotOrg)));
+    // Malformed input fails cleanly, as a parse error of the right file.
+    assert!(matches!(resolve::resolve(b"\xff", child.as_bytes()), Err(ResolveError::Parent(_))));
+    assert!(matches!(resolve::resolve(org.as_bytes(), b"kind = 3"), Err(ResolveError::Child(_))));
+    // An org without default_class cannot be judged.
+    let bare = org_with("default_class = \"confidential\"\n", "");
+    assert!(matches!(resolve::resolve(bare.as_bytes(), project(&bare, "").as_bytes()), Err(ResolveError::NoDefaultClass)));
+}
+
+// ---------------------------------------------------------------------------
+// P25: a project cannot waive the policy that restricts it
+
+#[test]
+fn p25_a_waiver_in_a_project_file_is_refused() {
+    let org = org();
+    let child = project(
+        &org,
+        "[[waiver]]\nid = \"self\"\nloosens = \"flow\"\ngrant = { class = [\"internal\"], destination = [\"anthropic-us\"], outcome = \"allow\" }\n\
+         approved_by = \"Someone\"\nreason = \"x\"\ngranted_on = 2027-01-01\nuntil = 2027-01-31\n",
+    );
+    let e = resolve::resolve(org.as_bytes(), child.as_bytes()).unwrap_err();
+    assert!(matches!(e, ResolveError::Child(_)), "{e}");
+    assert!(e.to_string().contains("a project policy cannot waive"), "{e}");
+    let child = project(&org, "[kill_switch]\noperators = [\"oidc:me@corp.invalid\"]\n");
+    assert!(matches!(resolve::resolve(org.as_bytes(), child.as_bytes()), Err(ResolveError::Child(_))));
+}
+
+#[test]
+fn org_waivers_reach_only_the_project_they_name() {
+    let base =
+        org_with("[waivers]\nmax_days = 90\nfile_sha256 = \"cdaf105068501813625df5d9dc98856efa483ffd9526e8cc16806e52902805b6\"\n", "");
+    let waiver = |id: &str, project: &str| {
+        format!(
+            "\n[[waiver]]\nid = \"{id}\"\nloosens = \"flow\"\ngrant = {{ class = [\"internal\"], destination = [\"anthropic-us\"], outcome = \"allow\" }}\n\
+             scope = {{ project = \"{project}\" }}\napproved_by = \"A person\"\nreason = \"evaluation\"\ngranted_on = 2027-01-01\nuntil = 2027-01-31\n"
+        )
+    };
+    let org = format!("{base}{}{}", waiver("for-support", "support"), waiver("for-payments", "payments"));
+    let r = ok(&org, &project(&org, ""));
+    let ids: Vec<&str> = r.policy.file.waiver.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["for-support"]);
+}
+
+// ---------------------------------------------------------------------------
+// P24: loosening through inheritance
+
+#[test]
+fn p24_a_binding_below_the_default_class_is_refused() {
+    let org = org();
+    // No org binding covers crm/get_notes: the org classifies it as
+    // confidential (default_class), and the project says internal.
+    let child =
+        project(&org, "[[source]]\nid = \"crm-notes\"\nmatch = { mcp_server = [\"crm\"], tool = [\"get_notes\"] }\nclass = \"internal\"\n");
+    let msg = refused_with(&org, &child, "binding-below-default");
+    assert!(msg.contains("source 'crm-notes'") && msg.contains("default_class confidential"), "{msg}");
+    // Raised default_class counts.
+    let child = project(
+        &org,
+        "default_class = \"restricted\"\n[[source]]\nid = \"crm-notes\"\nmatch = { mcp_server = [\"crm\"], tool = [\"get_notes\"] }\nclass = \"confidential\"\n",
+    );
+    assert!(refused(&org, &child).contains(&"binding-below-default"));
+    // At the default class, and inside an org binding at that binding's
+    // class, a new binding is fine.
+    let child = project(
+        &org,
+        "[[source]]\nid = \"crm-notes\"\nmatch = { mcp_server = [\"crm\"], tool = [\"get_notes\"] }\nclass = \"confidential\"\n",
+    );
+    ok(&org, &child);
+    let child = project(
+        &org,
+        "[[source]]\nid = \"crm-one\"\nmatch = { mcp_server = [\"crm\"], tool = [\"get_customer\"] }\nclass = \"confidential\"\ncategories = [\"pii\"]\n",
+    );
+    ok(&org, &child);
+}
+
+#[test]
+fn p24_a_binding_below_an_overlapping_org_binding_is_refused() {
+    let org = org();
+    // payments-db binds payments.cards* to restricted; a project binding of
+    // the whole payments database to confidential covers those tables.
+    let child = project(&org, "[[source]]\nid = \"payments-all\"\nmatch = { db = [\"payments\"] }\nclass = \"confidential\"\n");
+    let msg = refused_with(&org, &child, "binding-below-parent");
+    assert!(msg.contains("source 'payments-db'") && msg.contains("restricted"), "{msg}");
+    // An org id keeps its match and may only be raised.
+    let child = project(
+        &org,
+        "[[source]]\nid = \"payments-db\"\nmatch = { db = [\"payments\"], table = [\"cards*\"] }\nclass = \"confidential\"\n",
+    );
+    assert!(refused(&org, &child).contains(&"binding-lowered"));
+    let child = project(
+        &org,
+        "[[source]]\nid = \"payments-db\"\nmatch = { db = [\"payments\"] }\nclass = \"restricted\"\ncategories = [\"pci\"]\n",
+    );
+    assert!(refused(&org, &child).contains(&"binding-match-changed"));
+    let child =
+        project(&org, "[[source]]\nid = \"crm-customers\"\nmatch = { mcp_server = [\"crm\"], tool = [\"get_customer\", \"search_customers\"] }\nclass = \"confidential\"\ncategories = [\"pii\"]\n");
+    assert!(refused(&org, &child).contains(&"binding-categories-removed"));
+    // Restated unchanged (the order of globs does not matter), it resolves.
+    let child = project(
+        &org,
+        "[[source]]\nid = \"payments-db\"\nmatch = { table = [\"cards*\"], db = [\"payments\"] }\nclass = \"restricted\"\ncategories = [\"pci\"]\n",
+    );
+    ok(&org, &child);
+}
+
+#[test]
+fn p24_hiding_a_reroute_or_fallback_target_is_refused() {
+    let org = org();
+    // internal-llm is the target of restricted-stays-internal and of the
+    // kill-switch fallback for openai-eu-gpt.
+    let msg = refused_with(&org, &project(&org, "hide_destinations = [\"internal-llm\"]\n"), "hidden-protected-destination");
+    assert!(msg.contains("'internal-llm'"), "{msg}");
+    // Only a fallback target.
+    let o = org_with("outcome = \"reroute\"\nreroute_to = \"internal-llm\"", "outcome = \"deny\"");
+    assert!(refused(&o, &project(&o, "hide_destinations = [\"internal-llm\"]\n")).contains(&"hidden-protected-destination"));
+    // Only a reroute target of a limit.
+    let o = org_with("fallback = { default = \"deny\", \"openai-eu-gpt\" = \"internal-llm\" }", "fallback = { default = \"deny\" }")
+        .replacen("outcome = \"reroute\"\nreroute_to = \"internal-llm\"", "outcome = \"deny\"", 1)
+        .replacen(
+            "max_bytes = \"50MB\"\non_exceed = \"deny\"",
+            "max_bytes = \"50MB\"\non_exceed = \"reroute\"\nreroute_to = \"internal-llm\"",
+            1,
+        );
+    assert!(refused(&o, &project(&o, "hide_destinations = [\"internal-llm\"]\n")).contains(&"hidden-protected-destination"));
+    // Nothing reroutes to it any more: it may be hidden, with every reference.
+    let o = org_with("fallback = { default = \"deny\", \"openai-eu-gpt\" = \"internal-llm\" }", "fallback = { default = \"deny\" }")
+        .replacen("outcome = \"reroute\"\nreroute_to = \"internal-llm\"", "outcome = \"deny\"", 1);
+    let r = ok(&o, &project(&o, "hide_destinations = [\"internal-llm\"]\n"));
+    assert!(r.policy.destination("internal-llm").is_none());
+    assert!(!r.text.contains("internal-llm"), "{}", r.text);
+    // Hiding an unprotected destination removes it and its references.
+    let r = ok(&org, &project(&org, "hide_destinations = [\"anthropic-us\"]\n"));
+    assert!(r.policy.destination("anthropic-us").is_none() && !r.text.contains("anthropic-us"));
+    // A project cannot hide what the org does not declare, nor refer to what it hid.
+    assert!(refused(&org, &project(&org, "hide_destinations = [\"nowhere\"]\n")).contains(&"unknown-destination"));
+    let child = project(
+        &org,
+        "hide_destinations = [\"anthropic-us\"]\n[[flow]]\nid = \"x\"\nmatch = { destination = [\"anthropic-us\"] }\noutcome = \"deny\"\n",
+    );
+    assert!(refused(&org, &child).contains(&"unknown-destination"));
+}
+
+#[test]
+fn p24_unlisted_elements_are_refused() {
+    let org = org();
+    let cases: &[(&str, &str)] = &[
+        ("[class.restricted]\nwaivable = true\n", "org-only-element"),
+        ("[discovery.ai]\napproved_hosts = [\"other.corp.invalid\"]\n", "org-only-element"),
+        ("[labels]\nlabel_asserters = [\"spiffe://corp/ns/support/sa/agent\"]\n", "org-only-element"),
+        ("[crypto.thresholds]\nhigh = 0.1\n", "org-only-element"),
+        ("[[crypto.scope]]\nname = \"x\"\npaths = [\"**\"]\n", "org-only-element"),
+        ("[crypto.mosca]\ncrqc_cdf = [[5.0, 0.5]]\n", "org-only-element"),
+        (
+            "[[destination]]\nid = \"new-llm\"\nkind = \"llm\"\nprovider = \"x\"\napi = \"openai-chat\"\ndeployments = [\"m\"]\n\
+             endpoints = [\"new.example.invalid:443\"]\ntls = { server_names = [\"new.example.invalid\"] }\nregion = \"eu\"\n\
+             jurisdictions = [\"eu\"]\nretention = \"zdr-contracted\"\ntraining_use = \"excluded-by-contract\"\n\
+             declared_by = \"x\"\ndeclared_on = 2026-11-30\nreview_by = 2027-11-30\n",
+            "new-destination",
+        ),
+        (
+            "[[flow]]\nid = \"declassify\"\nmatch = { class = [\"public\"], destination = [\"internal-llm\"] }\n\
+             transform = { kind = \"redact\" }\ndeclassifies_to = \"public\"\noutcome = \"allow-with-transform\"\n",
+            "declassification",
+        ),
+        ("[[flow]]\nid = \"restricted-stays-internal\"\nmatch = { class = [\"restricted\"] }\noutcome = \"deny\"\n", "duplicate-flow"),
+        ("[[crypto.rule]]\nid = \"waive-sha1\"\ndescription = \"x\"\naction = \"waive\"\npaths = [\"**\"]\n", "crypto-waiver"),
+    ];
+    for (body, code) in cases {
+        let codes = refused(&org, &project(&org, body));
+        assert!(codes.contains(code), "{body}: expected {code}, got {codes:?}");
+    }
+}
+
+#[test]
+fn p24_destinations_may_only_narrow() {
+    let org = org();
+    let decl = |endpoints: &str, deployments: &str, review_by: &str, retention: &str| {
+        format!(
+            "[[destination]]\nid = \"openai-eu-gpt\"\nkind = \"llm\"\nprovider = \"openai\"\napi = \"openai-chat\"\n\
+             deployments = [{deployments}]\nendpoints = [{endpoints}]\ntls = {{ server_names = [\"api.example-provider.invalid\"] }}\n\
+             region = \"eu-west\"\njurisdictions = [\"eu\"]\nretention = \"{retention}\"\ntraining_use = \"excluded-by-contract\"\n\
+             credential_ref = \"openai-eu-prod\"\ndeclared_by = \"Procurement, contract C-2027-014\"\ndeclared_on = 2026-11-30\n\
+             review_by = {review_by}\nevidence = \"https://contracts.corp.invalid/C-2027-014\"\n"
+        )
+    };
+    let same = decl("\"api.example-provider.invalid:443\"", "\"gpt-example-2027-01\"", "2027-11-30", "zdr-contracted");
+    ok(&org, &project(&org, &same));
+    let shorter = decl("\"api.example-provider.invalid:443\"", "\"gpt-example-2027-01\"", "2027-06-30", "zdr-contracted");
+    let r = ok(&org, &project(&org, &shorter));
+    assert_eq!(aegisq_policy::rules::format_date(r.policy.destination("openai-eu-gpt").unwrap().review_by.0), "2027-06-30");
+    for (body, code) in [
+        (decl("\"api.example-provider.invalid:443\"", "\"gpt-example-2027-01\"", "2028-11-30", "zdr-contracted"), "destination-widened"),
+        (
+            decl(
+                "\"api.example-provider.invalid:443\", \"api2.example-provider.invalid:443\"",
+                "\"gpt-example-2027-01\"",
+                "2027-11-30",
+                "zdr-contracted",
+            ),
+            "destination-widened",
+        ),
+        (decl("\"api.example-provider.invalid:443\"", "\"gpt-other\"", "2027-11-30", "zdr-contracted"), "destination-widened"),
+        (decl("\"api.example-provider.invalid:443\"", "\"gpt-example-2027-01\"", "2027-11-30", "days:30"), "destination-changed"),
+    ] {
+        assert!(refused(&org, &project(&org, &body)).contains(&code), "{body}");
+    }
+}
+
+#[test]
+fn p24_a_project_flow_cannot_weaken_an_org_decision() {
+    let org = org();
+    // The org has no rule for confidential data without pii to
+    // anthropic-us: it is denied by default. A project allow, warn or
+    // reroute there would loosen it.
+    for outcome in ["outcome = \"allow\"", "outcome = \"warn\"", "outcome = \"reroute\"\nreroute_to = \"internal-llm\""] {
+        let child = project(
+            &org,
+            &format!("[[flow]]\nid = \"conf-to-anthropic\"\nmatch = {{ class = [\"confidential\"], destination = [\"anthropic-us\"] }}\n{outcome}\n"),
+        );
+        let msg = refused_with(&org, &child, "flow-loosens");
+        assert!(msg.contains("confidential data") && msg.contains("'anthropic-us'") && msg.contains("org decides deny"), "{msg}");
+    }
+    // A flow without a class is as wide as every class.
+    let child = project(&org, "[[flow]]\nid = \"warn-all\"\nmatch = { destination = [\"*external\"] }\noutcome = \"warn\"\n");
+    assert!(refused(&org, &child).contains(&"flow-loosens"));
+    // Warn where the org allows, and deny anywhere, are tightening.
+    let child = project(
+        &org,
+        "[[flow]]\nid = \"warn-public\"\nmatch = { class = [\"public\", \"internal\"], destination = [\"anthropic-us\"] }\noutcome = \"warn\"\n\
+         [[flow]]\nid = \"deny-all\"\nmatch = { categories = [\"phi\"] }\noutcome = \"deny\"\n",
+    );
+    ok(&org, &child);
+    // A transform-allow inside the org's cell, with a stricter require.
+    let child = project(
+        &org,
+        "[[flow]]\nid = \"conf-pii-redact-eu\"\nmatch = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"openai-eu-gpt\"] }\n\
+         require = { jurisdictions = [\"eu\"], training_use = [\"excluded-by-contract\"] }\ntransform = { kind = \"drop-field\" }\noutcome = \"allow-with-transform\"\n",
+    );
+    ok(&org, &child);
+    // The same flow for every category is wider than the org's cell.
+    let child = project(
+        &org,
+        "[[flow]]\nid = \"conf-redact-eu\"\nmatch = { class = [\"confidential\"], destination = [\"openai-eu-gpt\"] }\n\
+         transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
+    );
+    assert!(refused(&org, &child).contains(&"flow-loosens"));
+}
+
+#[test]
+fn p24_an_org_require_that_lapses_later_is_checked_in_every_window() {
+    // An org flow that allows only while retention reads as unknown (after
+    // the declaration lapses): shortening review_by would make it allow
+    // earlier, which loosens the decision between the two dates.
+    let org =
+        org_with("require = { retention = [\"zdr-contracted\"], jurisdictions = [\"eu\"] }", "require = { retention = [\"unknown\"] }");
+    let shorter = "[[destination]]\nid = \"openai-eu-gpt\"\nkind = \"llm\"\nprovider = \"openai\"\napi = \"openai-chat\"\n\
+         deployments = [\"gpt-example-2027-01\"]\nendpoints = [\"api.example-provider.invalid:443\"]\n\
+         tls = { server_names = [\"api.example-provider.invalid\"] }\nregion = \"eu-west\"\njurisdictions = [\"eu\"]\n\
+         retention = \"zdr-contracted\"\ntraining_use = \"excluded-by-contract\"\ncredential_ref = \"openai-eu-prod\"\n\
+         declared_by = \"Procurement, contract C-2027-014\"\ndeclared_on = 2026-11-30\nreview_by = 2027-06-30\n\
+         evidence = \"https://contracts.corp.invalid/C-2027-014\"\n";
+    assert!(refused(&org, &project(&org, shorter)).contains(&"flow-loosens"));
+    // With the fixture's require, shortening only denies earlier.
+    let org = self::org();
+    ok(&org, &project(&org, shorter));
+}
+
+#[test]
+fn p24_a_higher_class_that_meets_a_weaker_rule_is_refused() {
+    let org = org();
+    // In the org, confidential data without pii to openai-eu-gpt is denied
+    // by default, but restricted data is rerouted to internal-llm. Raising
+    // default_class to restricted would turn that deny into a reroute.
+    let msg = refused_with(&org, &project(&org, "default_class = \"restricted\"\n"), "classification-loosens");
+    assert!(msg.contains("default_class") && msg.contains("deny before the change and reroute after"), "{msg}");
+    // A binding that adds pii to confidential data meets the redact rule.
+    let child = project(
+        &org,
+        "[[source]]\nid = \"tickets\"\nmatch = { mcp_server = [\"tickets\"] }\nclass = \"confidential\"\ncategories = [\"pii\"]\n",
+    );
+    let msg = refused_with(&org, &child, "classification-loosens");
+    assert!(msg.contains("source 'tickets'") && msg.contains("allow-with-transform after"), "{msg}");
+    // A detector raised to restricted, a label mapped higher: the same.
+    let child = project(&org, "[[detector]]\nname = \"email\"\nraises_to = \"restricted\"\nadds = [\"pii\"]\n");
+    assert!(refused(&org, &child).contains(&"classification-loosens"));
+    let child = project(&org, "[labels]\nmap = { \"Corp-Confidential\" = \"restricted\" }\n");
+    assert!(refused(&org, &child).contains(&"classification-loosens"));
+    // With a deny for restricted data in the project, the raise holds:
+    // each change is judged against the effective flows.
+    let child = project(
+        &org,
+        "default_class = \"restricted\"\n[[flow]]\nid = \"restricted-nowhere\"\nmatch = { class = [\"restricted\"] }\noutcome = \"deny\"\n",
+    );
+    ok(&org, &child);
+    // Raising internal data to confidential only denies more.
+    let child = project(&org, "[[source]]\nid = \"wiki\"\nmatch = { path = [\"wiki/**\"] }\nclass = \"confidential\"\n");
+    ok(&org, &child);
+}
+
+#[test]
+fn p24_labels_detectors_modes_limits_and_fallbacks_only_tighten() {
+    let org = org();
+    let cases: &[(&str, &str)] = &[
+        ("default_class = \"internal\"\n", "default-class-lowered"),
+        ("[labels]\nmap = { \"Corp-Restricted\" = \"confidential\" }\n", "label-lowered"),
+        ("[labels]\nmap = { \"Corp-Public\" = \"public\" }\n", "label-below-default"),
+        ("[[detector]]\nname = \"email\"\nraises_to = \"internal\"\nadds = [\"pii\"]\n", "detector-lowered"),
+        ("[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\n", "detector-categories-removed"),
+        ("[mode]\nscopes = [{ project = \"payments\", mode = \"warn\" }]\n", "mode-lowered"),
+        ("[mode]\nscopes = [{ env = \"prod\", mode = \"warn\" }]\n", "mode-lowered"),
+        (
+            "[[limit]]\nid = \"pii-entities-per-hour\"\nmatch = { categories = [\"pii\"], destination = [\"*external\"] }\nwindow = \"1h\"\nmax_distinct_entities = 500\non_exceed = \"deny\"\n",
+            "limit-raised",
+        ),
+        (
+            "[[limit]]\nid = \"pii-entities-per-hour\"\nmatch = { categories = [\"pii\"], destination = [\"*external\"] }\nwindow = \"1m\"\nmax_distinct_entities = 50\non_exceed = \"deny\"\n",
+            "limit-changed",
+        ),
+        (
+            "[[limit]]\nid = \"pii-entities-per-hour\"\nmatch = { categories = [\"pii\"], destination = [\"*external\"] }\nwindow = \"1h\"\nmax_distinct_entities = 50\non_exceed = \"warn\"\n",
+            "limit-action",
+        ),
+        (
+            "[[limit]]\nid = \"tool-calls\"\nmatch = { destination = [\"*external\"] }\nwindow = \"1h\"\nmax_tool_calls = 5\non_exceed = \"reroute\"\nreroute_to = \"internal-llm\"\n",
+            "limit-action",
+        ),
+        ("[kill_switch]\nfallback = { \"openai-eu-gpt\" = \"anthropic-us\" }\n", "fallback-loosened"),
+        ("[kill_switch]\nfallback = { default = \"internal-llm\" }\n", "fallback-loosened"),
+        ("[crypto.mosca]\nmigration_years = 2\n", "crypto-loosened"),
+        ("[crypto.mosca]\nsignature_validity_years = 20\n", "crypto-loosened"),
+        ("[crypto.tls]\nmin_version = \"1.2\"\n", "crypto-loosened"),
+        ("[crypto.tls]\nallowed_groups = [\"x25519\", \"ffdhe2048\"]\n", "crypto-loosened"),
+        ("[[crypto.rule]]\nid = \"no-sha1\"\ndescription = \"x\"\nmatch = { family = [\"sha1\"] }\nseverity = \"low\"\n", "duplicate-rule"),
+    ];
+    for (body, code) in cases {
+        let codes = refused(&org, &project(&org, body));
+        assert!(codes.contains(code), "{body}: expected {code}, got {codes:?}");
+    }
+    // And the tightening counterparts resolve.
+    let child = project(
+        &org,
+        "[labels]\nmap = { \"Corp-Confidential\" = \"confidential\" }\n\
+         [mode]\ndefault = \"fail-closed\"\nscopes = [{ project = \"payments\", mode = \"fail-closed\" }, { env = \"prod\", mode = \"fail-closed\" }]\n\
+         [[limit]]\nid = \"pii-entities-per-hour\"\nmatch = { destination = [\"*external\"], categories = [\"pii\"] }\nwindow = \"1h\"\nmax_requests = 10\non_exceed = \"deny\"\n\
+         [[limit]]\nid = \"tool-calls\"\nmatch = { destination = [\"*external\"] }\nwindow = \"1h\"\nmax_tool_calls = 5\non_exceed = \"deny\"\n\
+         [kill_switch]\nfallback = { \"openai-eu-gpt\" = \"deny\", default = \"deny\" }\n\
+         [crypto.mosca]\ndata_lifetime_years = 25\nmigration_years = 6\n\
+         [crypto.tls]\nmin_version = \"1.3\"\nallowed_groups = [\"x25519\"]\n\
+         [[crypto.rule]]\nid = \"no-md5\"\ndescription = \"No MD5\"\nmatch = { family = [\"md5\"] }\nseverity = \"high\"\n",
+    );
+    let r = ok(&org, &child);
+    let e = &r.policy.file;
+    let limit = e.limit.iter().find(|l| l.id == "pii-entities-per-hour").unwrap();
+    assert_eq!((limit.max_distinct_entities, limit.max_requests), (Some(200), Some(10)));
+    assert_eq!(e.limit.len(), 2);
+    assert_eq!(e.mode.as_ref().unwrap().default, Some(format::Mode::FailClosed));
+    assert_eq!(e.kill_switch.as_ref().unwrap().fallback.as_ref().unwrap()["openai-eu-gpt"], "deny");
+    assert_eq!(r.policy.crypto_rules.as_ref().unwrap().rules().len(), 2);
+    assert_eq!(e.crypto.as_ref().unwrap().mosca.as_ref().unwrap().data_lifetime_years, Some(25.0));
+}
+
+#[test]
+fn every_refusal_is_reported_at_once_and_names_only_validated_ids() {
+    let org = org();
+    let marker = "MARKER-do-not-print-7f3a";
+    let child = project(
+        &org,
+        &format!(
+            "description = \"{marker}\"\ndefault_class = \"public\"\n[class.public]\ndescription = \"{marker}\"\n\
+             [labels]\nmap = {{ \"{marker}\" = \"public\" }}\n"
+        ),
+    );
+    let e = resolve::resolve(org.as_bytes(), child.as_bytes()).unwrap_err();
+    let ResolveError::Refused(r) = &e else { panic!("{e}") };
+    assert!(r.len() >= 3, "{e}");
+    let text = e.to_string();
+    for window in marker.as_bytes().windows(8) {
+        assert!(!text.contains(std::str::from_utf8(window).unwrap()), "{text}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Differential tests over generated facts
+//
+// A reference model, written apart from the resolver: classify a concrete
+// raw input (a source, a label, detector hits) with a policy's bindings,
+// labels, detectors and default_class, then decide with its flows (most
+// restrictive match, default deny, a require that is not met denies). For
+// every generated project the resolver accepts, the effective decision is
+// at least as restrictive as the org's for every raw input, destination,
+// operation and date. A negative control shows the model finds loosenings.
+
+mod model {
+    use aegisq_policy::data::format::{Class, DataPolicy, Destination, Operation, EXTERNAL_SET};
+    use globset::Glob;
+    use std::collections::BTreeSet;
+    use time::Date;
+
+    pub const OPS: [Operation; 5] =
+        [Operation::LlmChat, Operation::LlmEmbed, Operation::McpToolCall, Operation::ToolResult, Operation::RagRetrieve];
+
+    /// A raw input: where a data part came from and what detectors saw.
+    #[derive(Clone, Debug)]
+    pub struct Raw {
+        pub server: Option<&'static str>,
+        pub tool: Option<&'static str>,
+        pub label: Option<&'static str>,
+        pub hits: Vec<&'static str>,
+    }
+
+    pub struct Facts {
+        pub class: Class,
+        pub categories: BTreeSet<String>,
+        pub sources: BTreeSet<String>,
+    }
+
+    fn glob_any(globs: &Option<Vec<String>>, value: Option<&str>) -> bool {
+        match (globs, value) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(g), Some(v)) => {
+                g.iter().any(|g| if g.contains('*') { Glob::new(g).unwrap().compile_matcher().is_match(v) } else { g == v })
+            }
+        }
+    }
+
+    pub fn classify(p: &DataPolicy, raw: &Raw) -> Facts {
+        let mut provenance: Vec<Class> = Vec::new();
+        let mut categories = BTreeSet::new();
+        let mut sources = BTreeSet::new();
+        for s in &p.file.source {
+            let m = &s.matcher;
+            let only_mcp = m.path.is_none() && m.db.is_none() && m.schema.is_none() && m.table.is_none();
+            let only_mcp = only_mcp && m.column.is_none() && m.bucket.is_none() && m.collection.is_none();
+            if only_mcp && glob_any(&m.mcp_server, raw.server) && glob_any(&m.tool, raw.tool) {
+                provenance.push(s.class);
+                categories.extend(s.categories.iter().flatten().cloned());
+                sources.insert(s.id.clone());
+            }
+        }
+        if let (Some(l), Some(map)) = (raw.label, p.file.labels.as_ref().and_then(|l| l.map.as_ref())) {
+            if let Some(c) = map.get(l) {
+                provenance.push(*c);
+            }
+        }
+        let mut class = if provenance.is_empty() { p.file.default_class.unwrap() } else { *provenance.iter().max().unwrap() };
+        for d in &p.file.detector {
+            if raw.hits.contains(&d.name.as_str()) {
+                class = class.max(d.raises_to);
+                categories.extend(d.adds.iter().flatten().cloned());
+            }
+        }
+        Facts { class, categories, sources }
+    }
+
+    fn dest_ok(list: &Option<Vec<String>>, d: &Destination) -> bool {
+        list.as_ref().is_none_or(|l| l.iter().any(|x| *x == d.id || (x == EXTERNAL_SET && d.is_external())))
+    }
+
+    fn any(list: &Option<Vec<String>>, set: &BTreeSet<String>) -> bool {
+        list.as_ref().is_none_or(|l| l.iter().any(|x| set.contains(x)))
+    }
+
+    /// Restrictiveness of the decision; 4 is deny. A destination the policy
+    /// does not declare is denied.
+    pub fn decide(p: &DataPolicy, raw: &Raw, dest: &str, op: Operation, as_of: Date) -> u8 {
+        let Some(d) = p.destination(dest) else { return 4 };
+        let f = classify(p, raw);
+        let hits: BTreeSet<String> = raw.hits.iter().map(|h| h.to_string()).collect();
+        let mut best: Option<u8> = None;
+        for fl in &p.file.flow {
+            let m = &fl.matcher;
+            let matched = m.class.as_ref().is_none_or(|c| c.contains(&f.class))
+                && dest_ok(&m.destination, d)
+                && m.operation.as_ref().is_none_or(|o| o.contains(&op))
+                && any(&m.categories, &f.categories)
+                && any(&m.source, &f.sources)
+                && any(&m.detected, &hits);
+            if matched {
+                let o = match &fl.require {
+                    Some(r) if !r.met_by(d, as_of) => 4,
+                    _ => fl.outcome.restrictiveness(),
+                };
+                best = Some(best.map_or(o, |b: u8| b.max(o)));
+            }
+        }
+        best.unwrap_or(4)
+    }
+}
+
+/// A small deterministic generator (xorshift), so failures reproduce.
+struct Gen(u64);
+
+impl Gen {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn pick<'a>(&mut self, xs: &[&'a str]) -> &'a str {
+        xs[self.below(xs.len())]
+    }
+    fn some<'a>(&mut self, xs: &[&'a str]) -> Vec<&'a str> {
+        let mut out: Vec<&str> = xs.iter().copied().filter(|_| self.below(2) == 0).collect();
+        if out.is_empty() {
+            out.push(self.pick(xs));
+        }
+        out
+    }
+}
+
+const CLASSES: [&str; 4] = ["public", "internal", "confidential", "restricted"];
+const CATEGORIES: [&str; 3] = ["pii", "pci", "source-code"];
+const SERVERS: [&str; 3] = ["crm", "tickets", "wiki"];
+const TOOLS: [&str; 4] = ["get", "search", "put", "g*"];
+const LABELS: [&str; 2] = ["L-high", "L-low"];
+const DETECTORS: [&str; 2] = ["email", "iban"];
+const DESTS: [&str; 3] = ["ext-a", "ext-b", "internal-llm"];
+const OUTCOMES: [&str; 4] = ["allow", "warn", "deny", "reroute"];
+
+fn quoted(xs: &[&str]) -> String {
+    xs.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(", ")
+}
+
+fn gen_match(g: &mut Gen, with_source: &[&str]) -> String {
+    let mut keys = Vec::new();
+    if g.below(3) > 0 {
+        let classes = if g.below(3) > 0 { vec![g.pick(&CLASSES)] } else { g.some(&CLASSES) };
+        keys.push(format!("class = [{}]", quoted(&classes)));
+    }
+    if g.below(3) == 0 {
+        keys.push(format!("categories = [{}]", quoted(&g.some(&CATEGORIES))));
+    }
+    if g.below(3) > 0 {
+        let d = if g.below(4) == 0 { vec!["*external"] } else { g.some(&DESTS) };
+        keys.push(format!("destination = [{}]", quoted(&d)));
+    }
+    if g.below(4) == 0 {
+        keys.push(format!("operation = [{}]", quoted(&g.some(&["llm.chat", "mcp.tool_call"]))));
+    }
+    if !with_source.is_empty() && g.below(4) == 0 {
+        keys.push(format!("source = [{}]", quoted(&g.some(with_source))));
+    }
+    if g.below(5) == 0 {
+        keys.push(format!("detected = [{}]", quoted(&g.some(&DETECTORS))));
+    }
+    format!("{{ {} }}", keys.join(", "))
+}
+
+fn gen_flow(g: &mut Gen, id: &str, sources: &[&str]) -> String {
+    let outcome = g.pick(&OUTCOMES);
+    let mut s = format!("[[flow]]\nid = \"{id}\"\nmatch = {}\n", gen_match(g, sources));
+    if g.below(5) == 0 {
+        s.push_str("require = { retention = [\"zdr-contracted\"] }\n");
+    }
+    if outcome == "reroute" {
+        s.push_str("outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n");
+    } else {
+        s.push_str(&format!("outcome = \"{outcome}\"\n"));
+    }
+    s
+}
+
+fn gen_source(g: &mut Gen, id: &str) -> String {
+    let mut m = format!("mcp_server = [{}]", quoted(&g.some(&SERVERS)));
+    if g.below(2) == 0 {
+        m.push_str(&format!(", tool = [{}]", quoted(&g.some(&TOOLS))));
+    }
+    let mut s = format!("[[source]]\nid = \"{id}\"\nmatch = {{ {m} }}\nclass = \"{}\"\n", g.pick(&CLASSES));
+    if g.below(2) == 0 {
+        s.push_str(&format!("categories = [{}]\n", quoted(&g.some(&CATEGORIES))));
+    }
+    s
+}
+
+fn destination(id: &str, kind: &str, retention: &str, review_by: &str) -> String {
+    format!(
+        "[[destination]]\nid = \"{id}\"\nkind = \"{kind}\"\nprovider = \"made-up\"\napi = \"openai-chat\"\ndeployments = [\"m-1\"]\n\
+         endpoints = [\"{id}.example.invalid:443\"]\ntls = {{ server_names = [\"{id}.example.invalid\"] }}\nregion = \"eu-west\"\n\
+         jurisdictions = [\"eu\"]\nretention = \"{retention}\"\ntraining_use = \"excluded-by-contract\"\ndeclared_by = \"Test\"\n\
+         declared_on = 2026-01-01\nreview_by = {review_by}\n"
+    )
+}
+
+fn gen_org(g: &mut Gen) -> String {
+    let mut s = format!(
+        "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"org\"\nname = \"Generated\"\ndefault_class = \"{}\"\n\
+         [categories]\nnames = [{}]\n[labels]\nmap = {{ \"L-high\" = \"restricted\", \"L-low\" = \"internal\" }}\n",
+        g.pick(&["internal", "confidential", "confidential"]),
+        quoted(&CATEGORIES)
+    );
+    s.push_str(&destination("ext-a", "llm", "zdr-contracted", "2027-06-30"));
+    s.push_str(&destination("ext-b", "llm", "days:30", "2027-06-30"));
+    s.push_str(&destination("internal-llm", "internal-model", "days:0", "2027-06-30"));
+    let n = 1 + g.below(2);
+    let sources: Vec<String> = (0..n).map(|i| format!("org-src-{i}")).collect();
+    for id in &sources {
+        s.push_str(&gen_source(g, id));
+    }
+    s.push_str("[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\nadds = [\"pii\"]\n");
+    let refs: Vec<&str> = sources.iter().map(String::as_str).collect();
+    for i in 0..(2 + g.below(4)) {
+        s.push_str(&gen_flow(g, &format!("org-flow-{i}"), &refs));
+    }
+    s
+}
+
+fn gen_child(g: &mut Gen, org: &str) -> String {
+    let mut body = String::new();
+    if g.below(4) == 0 {
+        body.push_str(&format!("default_class = \"{}\"\n", g.pick(&CLASSES)));
+    }
+    if g.below(3) == 0 {
+        body.push_str(&format!("[labels]\nmap = {{ \"{}\" = \"{}\" }}\n", g.pick(&LABELS), g.pick(&CLASSES)));
+    }
+    if g.below(2) == 0 {
+        if g.below(2) == 0 {
+            body.push_str(&gen_source(g, "child-src"));
+        } else {
+            // A source no org binding names: the org classifies it by default_class.
+            body.push_str(&format!(
+                "[[source]]\nid = \"child-src\"\nmatch = {{ mcp_server = [\"billing\"] }}\nclass = \"{}\"\n",
+                g.pick(&CLASSES)
+            ));
+        }
+    }
+    if g.below(4) == 0 {
+        let name = g.pick(&DETECTORS);
+        body.push_str(&format!("[[detector]]\nname = \"{name}\"\nraises_to = \"{}\"\nadds = [\"pii\"]\n", g.pick(&CLASSES)));
+    }
+    if g.below(4) == 0 {
+        body.push_str(&destination("ext-a", "llm", "zdr-contracted", "2027-03-31"));
+    }
+    let sources = ["org-src-0", "child-src"];
+    for i in 0..g.below(3) {
+        body.push_str(&gen_flow(g, &format!("child-flow-{i}"), &sources));
+    }
+    project(org, &body)
+}
+
+fn raws() -> Vec<model::Raw> {
+    let mut out = Vec::new();
+    let servers = [None, Some("crm"), Some("tickets"), Some("wiki"), Some("billing")];
+    let tools = [None, Some("get"), Some("gather"), Some("put")];
+    let labels = [None, Some("L-high"), Some("L-low")];
+    let hits: [&[&str]; 3] = [&[], &["email"], &["email", "iban"]];
+    for server in servers {
+        for tool in tools {
+            if server.is_none() && tool.is_some() {
+                continue;
+            }
+            for label in labels {
+                for h in hits {
+                    out.push(model::Raw { server, tool, label, hits: h.to_vec() });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every raw input, destination, operation and date where `after` decides
+/// less restrictively than `before`, up to `limit`.
+fn loosenings(before: &DataPolicy, after: &DataPolicy, limit: usize) -> Vec<String> {
+    let dates = ["2027-01-01", "2027-04-15", "2027-08-01"].map(|d| aegisq_policy::rules::parse_date(d).unwrap());
+    let mut out = Vec::new();
+    for raw in raws() {
+        for dest in DESTS {
+            for op in model::OPS {
+                for as_of in dates {
+                    let (b, a) = (model::decide(before, &raw, dest, op, as_of), model::decide(after, &raw, dest, op, as_of));
+                    if a < b {
+                        out.push(format!("{raw:?} to {dest} for {op:?} on {as_of}: {b} -> {a}"));
+                        if out.len() >= limit {
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn differential_every_resolved_project_is_at_least_as_restrictive_as_its_org() {
+    let mut g = Gen(0x9e37_79b9_7f4a_7c15);
+    let (mut resolved, mut refused_n, mut caught) = (0, 0, 0);
+    for case in 0..600 {
+        let org = gen_org(&mut g);
+        let child = gen_child(&mut g, &org);
+        let parent = policy(&org);
+        match resolve::resolve(org.as_bytes(), child.as_bytes()) {
+            Ok(r) => {
+                resolved += 1;
+                let bad = loosenings(&parent, &r.policy, 3);
+                assert!(bad.is_empty(), "case {case}: resolved, but loosens:\n{}\n--- org:\n{org}\n--- child:\n{child}", bad.join("\n"));
+            }
+            Err(ResolveError::Refused(_)) => {
+                refused_n += 1;
+                // Negative control: the naive merge of a refused project
+                // (the effective policy written without the outcome checks)
+                // loosens in the model often enough to show the model bites.
+                if let Some(naive) = naive_merge(&org, &child) {
+                    if !loosenings(&parent, &naive, 1).is_empty() {
+                        caught += 1;
+                    }
+                }
+            }
+            Err(e) => panic!("case {case}: {e}\n--- org:\n{org}\n--- child:\n{child}"),
+        }
+    }
+    assert!(resolved >= 100 && refused_n >= 50, "resolved {resolved}, refused {refused_n}: the generator needs tuning");
+    eprintln!("differential: {resolved} resolved, {refused_n} refused, {caught} of them loosen when merged without checks");
+    assert!(caught >= 20, "the model found a loosening in only {caught} of {refused_n} refused projects");
+}
+
+/// The org with the project's sources, detectors, labels, default_class
+/// and flows appended, as a resolver without checks would: the negative
+/// control of the differential test.
+fn naive_merge(org: &str, child: &str) -> Option<Box<DataPolicy>> {
+    let mut o: toml::Table = toml::from_str(org).ok()?;
+    let c: toml::Table = toml::from_str(child).ok()?;
+    for key in ["source", "flow"] {
+        if let Some(extra) = c.get(key).and_then(|v| v.as_array()) {
+            let arr = o.entry(key).or_insert_with(|| toml::Value::Array(vec![])).as_array_mut()?;
+            arr.extend(extra.iter().cloned());
+        }
+    }
+    if let Some(d) = c.get("detector").and_then(|v| v.as_array()) {
+        o.insert("detector".into(), toml::Value::Array(d.clone()));
+    }
+    if let Some(d) = c.get("default_class") {
+        o.insert("default_class".into(), d.clone());
+    }
+    if let Some(m) = c.get("labels").and_then(|l| l.get("map")).and_then(|m| m.as_table()) {
+        let map = o.get_mut("labels")?.get_mut("map")?.as_table_mut()?;
+        for (k, v) in m {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    match format::parse(toml::to_string(&o).ok()?.as_bytes()).ok()? {
+        Document::Policy(p) => Some(p),
+        Document::Waivers(_) => None,
+    }
+}

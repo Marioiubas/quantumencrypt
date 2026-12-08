@@ -76,6 +76,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] AI assets from dependency manifests and the CycloneDX AIBOM (`scan --ai`, `--aibom`; W1-01, `experimental-ai`, UNREVIEWED)
   - [x] AI credentials, endpoints and MCP configuration (`scan --ai`; W1-02, `experimental-ai`, UNREVIEWED)
   - [x] The unified data-policy document and `aegisq policy lint` (W1-04, `experimental-data-policy`, UNREVIEWED)
+  - [x] Org to project inheritance with the outcome-based tightening check, `aegisq policy resolve` (W1-05, `experimental-data-policy`, UNREVIEWED)
 
 ## Explicit non-goals
 

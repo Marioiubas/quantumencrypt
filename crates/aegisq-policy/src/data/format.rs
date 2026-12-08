@@ -27,8 +27,9 @@
 //!
 //! What this module does not do: cross-references between a project and its
 //! parent, and the checks of `aegisq policy lint`, are in
-//! [`super::lint`]; inheritance resolution and the decision engine are later
-//! workstreams. Transform kinds `pseudonymize` and `tokenize`, `rehydrate_to`,
+//! [`super::lint`]; inheritance resolution, which writes the documents of
+//! `level = "effective"`, is in [`super::resolve`]; the decision engine is a
+//! later workstream. Transform kinds `pseudonymize` and `tokenize`, `rehydrate_to`,
 //! SPKI pins and per-destination TLS group requirements are deferred until
 //! their reviews (G-CRYPTO or G-SEC) and are refused.
 //!
@@ -133,14 +134,18 @@ impl Class {
     }
 }
 
-/// Level of a data policy. Only two levels exist in this version; the
-/// environment level is deferred.
+/// Level of a data policy. Only two levels of inheritance exist in this
+/// version (the environment level is deferred). `effective` marks the output
+/// of `aegisq policy resolve`: an org policy with one project's tightenings
+/// applied, naming the SHA-256 of both files in `resolved_from`. An
+/// effective policy is never a parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 #[schemars(rename = "PolicyLevel")]
 pub enum Level {
     Org,
     Project,
+    Effective,
 }
 
 impl Level {
@@ -148,6 +153,7 @@ impl Level {
         match self {
             Level::Org => "org",
             Level::Project => "project",
+            Level::Effective => "effective",
         }
     }
 }
@@ -579,7 +585,7 @@ pub struct PolicyFile {
     /// Always "aegisq-policy".
     #[schemars(extend("const" = "aegisq-policy"))]
     pub kind: String,
-    /// "org" or "project". An org policy has no parent; a project policy names its parent's SHA-256 in `extends`.
+    /// "org" or "project". An org policy has no parent; a project policy names its parent's SHA-256 in `extends`. "effective" is written only by `aegisq policy resolve`.
     pub level: Level,
     /// A name for people, shown in every output.
     #[serde(default)]
@@ -590,9 +596,16 @@ pub struct PolicyFile {
     /// Project policies: the SHA-256 of the org policy file. The parent is given to AegisQ as a file and never fetched.
     #[serde(default)]
     pub extends: Option<Extends>,
-    /// Project policies: the project's name, as in mode scopes and waiver scopes.
+    /// Project and effective policies: the project's name, as in mode scopes and waiver scopes.
     #[serde(default)]
     pub project: Option<String>,
+    /// Effective policies only: the SHA-256 of the org and project files they were resolved from.
+    #[serde(default)]
+    pub resolved_from: Option<ResolvedFrom>,
+    /// Project policies only: org destinations this project does not use. A destination that an org flow or limit reroutes to, or that the org kill switch falls back to, cannot be hidden.
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 256))]
+    pub hide_destinations: Option<Vec<String>>,
     /// The class of data no other source classifies. Every org policy must set it (lint); a project may only raise it.
     #[serde(default)]
     pub default_class: Option<Class>,
@@ -654,6 +667,19 @@ pub struct Extends {
     /// SHA-256 of the org policy file, 64 hexadecimal digits.
     #[schemars(regex(pattern = r"^[0-9a-fA-F]{64}$"))]
     pub sha256: String,
+}
+
+/// The files an effective policy was resolved from.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ResolvedFrom")]
+pub struct ResolvedFrom {
+    /// SHA-256 of the org policy file, 64 hexadecimal digits.
+    #[schemars(regex(pattern = r"^[0-9a-fA-F]{64}$"))]
+    pub parent_sha256: String,
+    /// SHA-256 of the project policy file, 64 hexadecimal digits.
+    #[schemars(regex(pattern = r"^[0-9a-fA-F]{64}$"))]
+    pub child_sha256: String,
 }
 
 /// The four classes. No other class exists.
@@ -780,7 +806,8 @@ pub struct SourceMatch {
 }
 
 impl SourceMatch {
-    fn keys(&self) -> [(&'static str, &Option<Vec<String>>); 9] {
+    /// Every key with its globs, in a fixed order.
+    pub fn keys(&self) -> [(&'static str, &Option<Vec<String>>); 9] {
         [
             ("mcp_server", &self.mcp_server),
             ("tool", &self.tool),
@@ -1389,11 +1416,20 @@ struct Header {
 
 /// Read a document of at most [`MAX_POLICY_BYTES`].
 pub fn read_file(path: &Path) -> Result<Document, FormatError> {
+    parse(&read_bytes(path)?)
+}
+
+/// Read the bytes of a document, refusing files over [`MAX_POLICY_BYTES`]
+/// without reading past the cap.
+pub fn read_bytes(path: &Path) -> Result<Vec<u8>, FormatError> {
     let io = |e| FormatError::Io(path.display().to_string(), e);
     let file = std::fs::File::open(path).map_err(io)?;
     let mut bytes = Vec::new();
     file.take(MAX_POLICY_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(io)?;
-    parse(&bytes)
+    if bytes.len() > MAX_POLICY_BYTES {
+        return Err(FormatError::TooLarge { limit: MAX_POLICY_BYTES });
+    }
+    Ok(bytes)
 }
 
 /// Parse and validate a document's bytes.
@@ -2022,10 +2058,35 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
             return Err(invalid("a project policy needs extends = { sha256 = \"...\" }, the SHA-256 of its org policy"))
         }
         (Level::Project, _, None) => return Err(invalid("a project policy needs project = \"<name>\"")),
+        (Level::Effective, Some(_), _) => {
+            return Err(invalid("an effective policy names its files in resolved_from; extends belongs to a project policy"))
+        }
+        (Level::Effective, _, None) => return Err(invalid("an effective policy needs project = \"<name>\"")),
         _ => {}
     }
     if let Some(e) = &f.extends {
         hex64("extends.sha256", &e.sha256)?;
+    }
+    match (f.level, &f.resolved_from) {
+        (Level::Effective, Some(r)) => {
+            hex64("resolved_from.parent_sha256", &r.parent_sha256)?;
+            hex64("resolved_from.child_sha256", &r.child_sha256)?;
+        }
+        (Level::Effective, None) => {
+            return Err(invalid("an effective policy needs resolved_from, the SHA-256 of the files aegisq policy resolve read"))
+        }
+        (_, Some(_)) => return Err(invalid("resolved_from belongs to an effective policy, written by aegisq policy resolve")),
+        _ => {}
+    }
+    if let Some(h) = &f.hide_destinations {
+        if f.level != Level::Project {
+            return Err(invalid("hide_destinations belongs to a project policy"));
+        }
+        destination_refs("hide_destinations", &f.hide_destinations)?;
+        if h.iter().any(|d| d == EXTERNAL_SET) {
+            return Err(invalid("hide_destinations names destination ids, not sets"));
+        }
+        unique("hidden destination", h.iter().map(String::as_str))?;
     }
     scope_name("project", &f.project)?;
     if f.level == Level::Project && (!f.waiver.is_empty() || f.waivers.is_some()) {

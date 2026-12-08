@@ -227,6 +227,8 @@ The rule is: for every set of facts, the child's decision is at least as restric
 
 Reroute in a child is tightening only if the reroute target is a destination the parent already allows for that cell; lint checks this.
 
+**As built (W1-05, UNREVIEWED).** `crates/aegisq-policy/src/data/resolve.rs` implements the two-level case. The effective policy is a TOML document with `level = "effective"` and `resolved_from = { parent_sha256, child_sha256 }`; it lints like an org policy and is never accepted as a parent. A project hides parent destinations with `hide_destinations = [...]`. The table above is applied as a closed list, and every merged result is then checked by outcome: the effective flows must decide at least as restrictively as the org's for the same facts (including when a destination's `require` lapses), and each class a child assigns (`default_class`, source bindings, detectors, labels) must not make any decision less restrictive than the org's. Two cells are stricter than the table: removing a `label_asserters` entry is refused, because it removes a class raise, and a child flow may not use `declassifies_to`. Because flows need not be monotone in the class (a rule may allow `confidential` and not `internal`), raising a class can loosen a decision; the resolver refuses such a raise rather than accept it, and names the cell.
+
 ### 6.3 Waivers
 
 A waiver is the only way to loosen.
