@@ -2643,6 +2643,7 @@
       "ast.go": 2,
       "ast.java": 1,
       "ast.python": 2,
+      "ast.typescript": 1,
       "config.ssh": 1,
       "config.tls": 2,
       "go": 2,
@@ -2660,7 +2661,7 @@
     "skipped_excluded": 0,
     "skipped_too_large": 0,
     "suppressed": 0,
-    "syntax_analysed": 5,
+    "syntax_analysed": 6,
     "syntax_fallbacks": 0
   },
   "warnings": []

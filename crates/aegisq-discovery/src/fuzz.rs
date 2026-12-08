@@ -6,10 +6,11 @@
 //! `fuzz/` call these, and `crates/aegisq-cli/tests/fuzz_corpus.rs` replays
 //! the committed corpora through them on stable Rust.
 //!
-//! Only line rules run here: the tree-sitter path (`ast`) is not fuzzed by
-//! these targets.
+//! Only line rules run here, except in `fuzz_ast_ts`, which drives the
+//! tree-sitter path (`ast`) for TypeScript, TSX and JavaScript when the `ast`
+//! feature is on.
 
-use crate::{deps, material, protocols, suppress, ScanStats};
+use crate::{ast, deps, material, protocols, suppress, ScanStats};
 use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
 use time::macros::datetime;
 use time::OffsetDateTime;
@@ -171,6 +172,55 @@ pub fn fuzz_suppress(data: &[u8]) {
     }
 }
 
+/// File names `fuzz_ast_ts` dispatches on: one per grammar of `ast/typescript.rs`.
+const TS_FILES: &[&str] = &["fuzz.ts", "fuzz.tsx", "fuzz.js"];
+
+/// Syntax analysis of TypeScript, TSX and JavaScript (`ast::analyze`: the
+/// tree-sitter parse, the walks, call and option-bag rendering) and the
+/// rules that run on its output. The first byte picks the grammar; the rest
+/// is the file. Every rendered line is bounded, its ranges lie inside it on
+/// character boundaries and it sits on a line of the file; findings are
+/// redacted and located on a line of the file. Without the `ast` feature
+/// only the line rules run.
+pub fn fuzz_ast_ts(data: &[u8]) {
+    let Some((&pick, rest)) = data.split_first() else { return };
+    let name = TS_FILES[pick as usize % TS_FILES.len()];
+    let text = String::from_utf8_lossy(rest);
+    let rows = text.split('\n').count();
+    let ext = name.rsplit('.').next().unwrap_or_default();
+    let grammar = ast::Grammar::for_extension(ext).expect("a TS/JS extension");
+    assert!(grammar.is_enabled(), "{name}: grammar not enabled");
+    if let Some(analysis) = ast::analyze(grammar, &text) {
+        check_analysis(&analysis, rows);
+    }
+    let mut stats = ScanStats::default();
+    let findings = crate::scan_bytes_with(name, rest, NOW, true, &mut stats);
+    check_findings(&findings);
+    for f in &findings {
+        assert!(f.location.line.is_some_and(|l| (1..=rows).contains(&l)), "finding outside the file: {:?}", f.location.line);
+    }
+}
+
+/// What every syntax analysis of a file with `rows` lines must satisfy.
+fn check_analysis(a: &ast::Analysis, rows: usize) {
+    for (row, calls) in &a.calls {
+        assert!(*row < rows, "rendered line at row {row} of a {rows}-line file");
+        for c in calls {
+            let len = c.text.len();
+            assert!(len <= ast::MAX_CALL_TEXT, "rendered line of {len} bytes");
+            assert!(c.callee_end <= len, "callee end {} past {len}", c.callee_end);
+            for r in c.keys.iter().chain(&c.strings) {
+                assert!(r.start <= r.end && r.end <= len, "range {r:?} outside {len} bytes");
+                assert!(c.text.is_char_boundary(r.start) && c.text.is_char_boundary(r.end), "range {r:?} splits a character");
+                if c.keys.contains(r) {
+                    assert!(c.accepts(r.start) || c.strings.iter().any(|s| s.contains(&r.start)), "key {r:?} not accepted");
+                }
+            }
+            assert!(c.resolved.iter().all(|r| r.line >= 1 && r.line <= rows), "constant bound outside the file");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,7 +269,29 @@ mod tests {
             fuzz_config_ssh(data);
             fuzz_manifest(data);
             fuzz_suppress(data);
+            fuzz_ast_ts(data);
         }
+    }
+
+    /// Each grammar of `fuzz_ast_ts` is reached, and real TS/JS input yields
+    /// rendered lines and findings that pass the checks.
+    #[test]
+    fn ast_ts_picks_each_grammar_and_checks_real_input() {
+        let src = b"const BITS = 1024;\ngenerateKeyPairSync('rsa', {\n  modulusLength: BITS,\n});\nconst e = <p>{createHash('md5')}</p>;\n";
+        for pick in 0..TS_FILES.len() as u8 {
+            let mut data = vec![pick];
+            data.extend_from_slice(src);
+            fuzz_ast_ts(&data);
+        }
+    }
+
+    /// Negative control: a rendered line placed past the end of the file is caught.
+    #[cfg(feature = "ast")]
+    #[test]
+    #[should_panic(expected = "rendered line at row")]
+    fn the_analysis_check_catches_a_line_outside_the_file() {
+        let a = ast::analyze(ast::Grammar::JavaScript, "f(\n1)\n").expect("parses");
+        check_analysis(&a, 0);
     }
 
     #[test]

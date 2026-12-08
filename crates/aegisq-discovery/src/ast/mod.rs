@@ -18,6 +18,14 @@
 //!    a string literal or comment (`print("hashlib.md5(")`, `# rsa.generate…`)
 //!    is discarded. In a rendered call, a match must also start in the callee,
 //!    not in the arguments.
+//! 4. **Option bags** (grammars with object literals: TypeScript and
+//!    JavaScript). An object literal passed directly to a call is part of the
+//!    call's logical line: its property values resolve like arguments, and a
+//!    match may also start at one of its property keys. A multi-line object
+//!    literal anywhere else is a logical line of its own, matched only at its
+//!    keys. The keys of a rendered option bag are left out of physical-line
+//!    matching, so `{ name: "RSA-PSS", modulusLength: 2048 }` written over
+//!    several lines gives one RSA-2048 finding, not one per line.
 //!
 //! # Layout
 //!
@@ -33,7 +41,7 @@
 //! | `python.rs` | Python | yes |
 //! | `java.rs` | Java | yes |
 //! | `go.rs` | Go | yes |
-//! | `typescript.rs` | TypeScript, TSX, JavaScript | not yet |
+//! | `typescript.rs` | TypeScript, TSX, JavaScript | yes |
 //! | `csharp.rs` | C# | not yet |
 //! | `rust.rs` | Rust | not yet |
 //!
@@ -64,7 +72,7 @@ use std::time::Duration;
 pub const PARSE_BUDGET: Duration = Duration::from_millis(750);
 /// Rendered calls longer than this are not scanned (mirrors the line limit).
 #[cfg_attr(not(feature = "ast"), allow(dead_code))]
-const MAX_CALL_TEXT: usize = 2000;
+pub(crate) const MAX_CALL_TEXT: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grammar {
@@ -200,6 +208,25 @@ trait Syntax: Sync {
         None
     }
 
+    /// Object-literal kinds: "option bags" such as `{ modulusLength: BITS }`.
+    /// Their property values are resolved like direct arguments, and a rule
+    /// match may start at one of their property keys. An option bag passed
+    /// directly as a call argument is matched as part of its call; any other
+    /// is rendered as a logical line of its own when it spans lines or has a
+    /// resolvable property. Either way, its keys are then left out of
+    /// physical-line matching, so each property is reported once.
+    fn is_option_bag(&self, _kind: &str) -> bool {
+        false
+    }
+
+    /// For a property of an option bag, its key and value nodes
+    /// (`modulusLength: BITS`). A shorthand property (`{ modulusLength }`)
+    /// is its own key and value.
+    #[cfg(feature = "ast")]
+    fn property<'t>(&self, _n: tree_sitter::Node<'t>) -> Option<(tree_sitter::Node<'t>, tree_sitter::Node<'t>)> {
+        None
+    }
+
     /// The constant-assignment matcher: record the bindings and shadowing
     /// introduced by node `n` (see `Ctx::bind_or_poison` and
     /// `Ctx::poison_identifiers`).
@@ -226,13 +253,17 @@ pub(crate) fn rule_tables() -> Vec<&'static [Rule]> {
     out
 }
 
-/// A call rendered as one logical line.
+/// A call (or an option bag) rendered as one logical line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CallText {
     pub text: String,
     /// Offset in `text` where the argument list starts. Matches must start
-    /// before it.
+    /// before it, or in one of `keys`. Zero for an option bag rendered on
+    /// its own.
     pub callee_end: usize,
+    /// Ranges of `text` that are property keys of option bags (see
+    /// `Syntax::is_option_bag`) where a match may also start.
+    pub keys: Vec<Range<usize>>,
     /// Ranges of `text` that are string literals.
     pub strings: Vec<Range<usize>>,
     /// Identifiers replaced by their constant values.
@@ -242,7 +273,7 @@ pub struct CallText {
 impl CallText {
     /// Whether a rule match starting at `offset` belongs to this call.
     pub fn accepts(&self, offset: usize) -> bool {
-        offset < self.callee_end && !self.strings.iter().any(|r| r.contains(&offset))
+        (offset < self.callee_end || self.keys.iter().any(|r| r.contains(&offset))) && !self.strings.iter().any(|r| r.contains(&offset))
     }
 }
 
@@ -259,15 +290,24 @@ pub struct Resolved {
 pub struct Analysis {
     /// Sorted, non-overlapping byte ranges of string literals and comments.
     inert: Vec<Range<usize>>,
+    /// Sorted, non-overlapping byte ranges of option-bag property keys that
+    /// a rendered logical line in `calls` is matched at instead.
+    consumed: Vec<Range<usize>>,
     /// Rendered calls by 0-based start line, in source order.
     pub calls: BTreeMap<usize, Vec<CallText>>,
 }
 
 impl Analysis {
-    /// Whether byte `offset` of the file lies in a string literal or comment.
+    /// Whether a physical-line match starting at byte `offset` of the file is
+    /// dropped: the offset lies in a string literal or comment, or in an
+    /// option-bag property key that a rendered logical line is matched at
+    /// instead (see [`CallText::keys`]).
     pub fn is_inert(&self, offset: usize) -> bool {
-        let i = self.inert.partition_point(|r| r.end <= offset);
-        self.inert.get(i).is_some_and(|r| r.start <= offset)
+        let within = |ranges: &[Range<usize>]| {
+            let i = ranges.partition_point(|r| r.end <= offset);
+            ranges.get(i).is_some_and(|r| r.start <= offset)
+        };
+        within(&self.inert) || within(&self.consumed)
     }
 }
 
@@ -382,24 +422,75 @@ mod engine {
             args.parent() == Some(call)
         }
 
-        /// Whether any direct argument of `call` is a resolvable identifier.
-        /// Cheap: looks only at the argument list's own children.
-        fn has_resolvable_argument(&self, call: Node, bindings: &Bindings) -> bool {
-            let Some(args) = call.child_by_field_name("arguments") else { return false };
-            named_children(args).into_iter().any(|a| {
-                let ident =
-                    if a.kind() == "identifier" { Some(a) } else { self.spec.named_argument_value(a).filter(|v| v.kind() == "identifier") };
-                ident.is_some_and(|i| bindings.get(self.text(i)).is_some())
-            })
+        /// The segment for `call`: its argument list and the option bags
+        /// passed directly in it. `None` if it has no argument list.
+        fn call_segment<'t>(&self, call: Node<'t>) -> Option<Segment<'t>> {
+            let args = call.child_by_field_name("arguments")?;
+            let bags = named_children(args).into_iter().filter(|a| self.spec.is_option_bag(a.kind())).collect();
+            Some(Segment { node: call, args: Some(args), bags })
         }
 
-        /// Render `call` as one logical line.
-        fn render(&self, call: Node, bindings: &Bindings) -> Option<CallText> {
-            let args = call.child_by_field_name("arguments")?;
-            let mut out = CallText { text: String::new(), callee_end: usize::MAX, strings: vec![], resolved: vec![] };
+        /// Whether option bag `bag` is passed directly as a call argument.
+        fn is_call_argument(&self, bag: Node) -> bool {
+            bag.parent().is_some_and(|p| self.spec.is_argument_list(p.kind()) && p.parent().is_some_and(|c| self.spec.is_call(c.kind())))
+        }
+
+        /// The (key, value) pairs of the properties of `seg`'s option bags.
+        fn properties<'t>(&self, seg: &Segment<'t>) -> Vec<(Node<'t>, Node<'t>)> {
+            seg.bags.iter().flat_map(|b| named_children(*b)).filter_map(|p| self.spec.property(p)).collect()
+        }
+
+        /// Whether identifier `leaf` is the value of a (non-shorthand)
+        /// property of one of `seg`'s option bags.
+        fn is_bag_value(&self, leaf: Node, seg: &Segment) -> bool {
+            let Some(prop) = leaf.parent() else { return false };
+            prop.parent().is_some_and(|bag| seg.bags.contains(&bag))
+                && self.spec.property(prop).is_some_and(|(k, v)| v == leaf && k != leaf)
+        }
+
+        /// Whether any direct argument of the call, or any property value of
+        /// its option bags, is a resolvable identifier. Cheap: looks only at
+        /// the argument list's and the bags' own children.
+        fn has_resolvable_argument(&self, seg: &Segment, bindings: &Bindings) -> bool {
+            let bound = |n: Node| bindings.get(self.text(n)).is_some();
+            let direct = seg.args.is_some_and(|args| {
+                named_children(args).into_iter().any(|a| {
+                    let ident = if a.kind() == "identifier" {
+                        Some(a)
+                    } else {
+                        self.spec.named_argument_value(a).filter(|v| v.kind() == "identifier")
+                    };
+                    ident.is_some_and(bound)
+                })
+            });
+            direct || self.properties(seg).into_iter().any(|(k, v)| (k == v || v.kind() == "identifier") && bound(v))
+        }
+
+        /// Render `seg` as one logical line. Also returns the file byte
+        /// ranges of the option-bag keys the rendering is matched at. `None`
+        /// if the text grows past [`MAX_CALL_TEXT`] or the budget runs out.
+        fn render(&self, seg: &Segment, bindings: &Bindings, started: Instant) -> Option<(CallText, Vec<Range<usize>>)> {
+            let args_start = seg.args.map(|a| a.start_byte());
+            let callee_end = if args_start.is_some() { usize::MAX } else { 0 };
+            let mut out = CallText { text: String::new(), callee_end, keys: vec![], strings: vec![], resolved: vec![] };
+            // Keys a match may start at: atomic, unquoted property keys. A key
+            // missing from the source (error recovery) has no text to match.
+            let keys: Vec<Range<usize>> = self
+                .properties(seg)
+                .into_iter()
+                .map(|(k, _)| k)
+                .filter(|k| k.child_count() == 0 && !self.spec.is_string(k.kind()) && !k.byte_range().is_empty())
+                .map(|k| k.byte_range())
+                .collect();
+            let mut consumed = Vec::new();
             let mut prev_end: Option<usize> = None;
-            let mut stack = vec![call];
+            let mut stack = vec![seg.node];
+            let mut visited = 0usize;
             while let Some(n) = stack.pop() {
+                visited += 1;
+                if visited.is_multiple_of(1024) && started.elapsed() > PARSE_BUDGET {
+                    return None;
+                }
                 let kind = n.kind();
                 if self.spec.is_comment(kind) {
                     continue;
@@ -411,26 +502,49 @@ mod engine {
                     stack.extend(children.into_iter().rev());
                     continue;
                 }
-                if out.callee_end == usize::MAX && n.start_byte() >= args.start_byte() {
+                let in_args = args_start.is_some_and(|s| n.start_byte() >= s);
+                if out.callee_end == usize::MAX && in_args {
                     out.callee_end = out.text.len();
                 }
                 if prev_end.is_some_and(|e| n.start_byte() > e) {
                     out.text.push(' ');
-                    if out.callee_end == out.text.len() - 1 && n.start_byte() >= args.start_byte() {
+                    if out.callee_end == out.text.len() - 1 && in_args {
                         out.callee_end = out.text.len();
                     }
                 }
-                let piece = match (kind, bindings.get(self.text(n))) {
-                    ("identifier", Some((value, line))) if self.is_direct_argument(n, call) => {
-                        out.resolved.push(Resolved { name: self.text(n).to_string(), value: value.to_string(), line });
-                        value
+                let text = self.text(n);
+                let is_key = keys.contains(&n.byte_range());
+                let shorthand = is_key && self.spec.property(n) == Some((n, n));
+                let resolved = match bindings.get(text) {
+                    Some((value, line))
+                        if shorthand
+                            || (kind == "identifier"
+                                && (self.is_bag_value(n, seg) || (seg.args.is_some() && self.is_direct_argument(n, seg.node)))) =>
+                    {
+                        out.resolved.push(Resolved { name: text.to_string(), value: value.to_string(), line });
+                        Some(value)
                     }
-                    _ => self.text(n),
+                    _ => None,
                 };
-                let start = out.text.len();
-                out.text.push_str(piece);
-                if self.spec.is_string(kind) || piece.starts_with(['"', '\'', '`']) {
-                    out.strings.push(start..out.text.len());
+                fn push(out: &mut CallText, piece: &str, string: bool) {
+                    let start = out.text.len();
+                    out.text.push_str(piece);
+                    if string || piece.starts_with(['"', '\'', '`']) {
+                        out.strings.push(start..out.text.len());
+                    }
+                }
+                if is_key {
+                    let start = out.text.len();
+                    out.text.push_str(text);
+                    out.keys.push(start..out.text.len());
+                    consumed.push(n.byte_range());
+                    if let Some(value) = resolved {
+                        // A shorthand property `{ bits }` reads as `bits: 1024`.
+                        out.text.push_str(": ");
+                        push(&mut out, value, false);
+                    }
+                } else {
+                    push(&mut out, resolved.unwrap_or(text), self.spec.is_string(kind));
                 }
                 prev_end = Some(n.end_byte());
                 if out.text.len() > MAX_CALL_TEXT {
@@ -440,8 +554,17 @@ mod engine {
             if out.callee_end == usize::MAX {
                 out.callee_end = out.text.len();
             }
-            Some(out)
+            Some((out, consumed))
         }
+    }
+
+    /// A call, or an option bag that is not a call argument, to render as
+    /// one logical line: its argument list (`None` for an option bag), and
+    /// the option bags whose property keys a match may start at.
+    struct Segment<'t> {
+        node: Node<'t>,
+        args: Option<Node<'t>>,
+        bags: Vec<Node<'t>>,
     }
 
     pub(in crate::ast) fn named_children(n: Node) -> Vec<Node> {
@@ -474,8 +597,14 @@ mod engine {
         let mut bindings = Bindings::default();
         let mut inert: Vec<Range<usize>> = Vec::new();
         let mut calls: Vec<Node> = Vec::new();
+        let mut bags: Vec<Node> = Vec::new();
         let mut stack = vec![tree.root_node()];
+        let mut visited = 0usize;
         while let Some(n) = stack.pop() {
+            visited += 1;
+            if visited.is_multiple_of(4096) && started.elapsed() > PARSE_BUDGET {
+                return None;
+            }
             let kind = n.kind();
             if spec.is_string(kind) || spec.is_comment(kind) {
                 inert.push(n.byte_range());
@@ -485,26 +614,55 @@ mod engine {
             if spec.is_call(kind) {
                 calls.push(n);
             }
+            if spec.is_option_bag(kind) {
+                bags.push(n);
+            }
             let mut c = n.walk();
             stack.extend(n.children(&mut c));
         }
         inert.sort_by_key(|r| r.start);
 
-        // Pass 2: render calls that span lines or use a resolvable constant.
-        let mut out = Analysis { inert, calls: BTreeMap::new() };
-        calls.sort_by_key(|n| n.start_byte());
-        for call in calls {
-            let multiline = call.end_position().row > call.start_position().row;
-            if !multiline && !ctx.has_resolvable_argument(call, &bindings) {
-                continue;
+        // Pass 2: render calls (and option bags outside calls) that span
+        // lines or use a resolvable constant. The option bags of a call that
+        // cannot be rendered are rendered on their own.
+        let mut queue: Vec<Segment> = calls.into_iter().filter_map(|c| ctx.call_segment(c)).collect();
+        let mut standalone: Vec<Node> = bags.into_iter().filter(|b| !ctx.is_call_argument(*b)).collect();
+        let mut rendered: Vec<(usize, usize, CallText)> = Vec::new();
+        let mut consumed: Vec<Range<usize>> = Vec::new();
+        for round in 0..2 {
+            for seg in std::mem::take(&mut queue) {
+                let multiline = seg.node.end_position().row > seg.node.start_position().row;
+                if !multiline && !ctx.has_resolvable_argument(&seg, &bindings) {
+                    continue;
+                }
+                if started.elapsed() > PARSE_BUDGET {
+                    return None;
+                }
+                let Some((text, keys)) = ctx.render(&seg, &bindings, started) else {
+                    if started.elapsed() > PARSE_BUDGET {
+                        return None;
+                    }
+                    if seg.args.is_some() {
+                        standalone.extend(seg.bags);
+                    }
+                    continue;
+                };
+                if multiline || !text.resolved.is_empty() {
+                    rendered.push((seg.node.start_byte(), seg.node.start_position().row, text));
+                    consumed.extend(keys);
+                }
             }
-            if started.elapsed() > PARSE_BUDGET {
-                return None;
+            if round == 0 {
+                queue = std::mem::take(&mut standalone).into_iter().map(|b| Segment { node: b, args: None, bags: vec![b] }).collect();
             }
-            let Some(rendered) = ctx.render(call, &bindings) else { continue };
-            if multiline || !rendered.resolved.is_empty() {
-                out.calls.entry(call.start_position().row).or_default().push(rendered);
-            }
+        }
+        consumed.sort_by_key(|r| r.start);
+        consumed.dedup();
+
+        let mut out = Analysis { inert, consumed, calls: BTreeMap::new() };
+        rendered.sort_by_key(|(start, _, _)| *start);
+        for (_, row, text) in rendered {
+            out.calls.entry(row).or_default().push(text);
         }
         Some(out)
     }
@@ -635,7 +793,7 @@ mod tests {
         }
         assert_eq!(Grammar::for_extension("kt"), None);
         assert_eq!(Grammar::for_extension("c"), None);
-        for g in [Grammar::Python, Grammar::Java, Grammar::Go] {
+        for g in [Grammar::Python, Grammar::Java, Grammar::Go, Grammar::TypeScript, Grammar::Tsx, Grammar::JavaScript] {
             assert!(g.is_enabled(), "{g:?}");
         }
     }

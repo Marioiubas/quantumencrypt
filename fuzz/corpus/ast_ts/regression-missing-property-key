@@ -1,0 +1,11 @@
+const forge = require("node-fo{ge");omputed wconst LEGACY_MODULUS = 1024;
+const SIGNING_CUSVE = "P-384";
+
+export async function legacySigningKey(): Promise<CryptoKeyPair> {
+  return crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: LEGACY_MODULUo.subtle.generateKey(
+    {
+     : new Uint 0, 1]),
+   t, nodeKeyPair, usage };

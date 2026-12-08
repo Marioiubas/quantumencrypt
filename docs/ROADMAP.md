@@ -17,7 +17,8 @@ The order follows the vision document's recommendation: get the inventory right 
 ## v0.2 Discovery depth
 
 - [x] **Syntax-aware source analysis** (tree-sitter) for Python, Java and Go: multi-line calls, intra-file constant propagation (`KEY_SIZE = 1024; ... key_size=KEY_SIZE`), and no matches inside strings or comments. See `examples/syntax-cases`
-- [ ] Extend syntax analysis to TypeScript/JavaScript, Rust and C#; follow constants across files and simple wrappers (`def make_key(bits): return rsa.generate_private_key(key_size=bits)`)
+- [x] Syntax analysis for TypeScript/TSX and JavaScript: WebCrypto algorithm objects, Node `crypto`, jose and node-forge, with multi-line calls and object literals, constants and no matches in strings, template literals or comments. See `examples/syntax-cases/ts` and `examples/syntax-cases/js`
+- [ ] Extend syntax analysis to Rust and C#; follow constants across files and simple wrappers (`def make_key(bits): return rsa.generate_private_key(key_size=bits)`)
 - [x] **Authorised live probes** (`aegisq probe`). TLS 1.3 handshakes per group and as a PQ-capable client, recording the negotiated group, suite and certificate chain and flagging silent downgrade to classical groups; TLS 1.2 acceptance; SSH KEXINIT offers. Only allow-listed `host:port` entries are contacted
 - [ ] Probe extensions: QUIC/HTTP3, STARTTLS (SMTP, LDAP, PostgreSQL), TLS 1.0/1.1 detection, SSH host-key capture, and probing through a SOCKS proxy for segmented networks
 - [ ] **Binary and archive scanning**: JAR/WAR class constants, ELF/PE imports of libcrypto, container image layers

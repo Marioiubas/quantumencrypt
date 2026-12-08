@@ -25,6 +25,9 @@ BANK = ROOT / "examples" / "simulated-bank"
 # the first byte of those targets' inputs picks the file kind.
 MANIFESTS = ["Cargo.toml", "package.json", "pyproject.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "requirements.txt"]
 SUPPRESS_FILES = ["fuzz.py", "Fuzz.java", "fuzz.go", "fuzz.ts", "fuzz.pem", "sshd_config", "nginx.conf", "Cargo.toml"]
+# Must match TS_FILES in crates/aegisq-discovery/src/fuzz.rs: the first byte of
+# ast_ts inputs picks the grammar.
+TS_FILES = ["fuzz.ts", "fuzz.tsx", "fuzz.js"]
 
 
 def read(rel):
@@ -233,6 +236,18 @@ def main():
         b'[[rule]]\nid = "legacy-ssh"\ndescription = "Exception"\naction = "waive"\npaths = ["infra/ssh/**"]\nuntil = 2027-09-30\n',
     )
     write("policy_config", "aegisq.toml", read("examples/simulated-bank/aegisq.toml"))
+
+    # TypeScript, TSX and JavaScript source: first byte = index into TS_FILES.
+    cases = ROOT / "examples" / "syntax-cases"
+    for path in sorted((cases / "ts").iterdir()) + sorted((cases / "js").iterdir()):
+        kind = {".ts": "fuzz.ts", ".tsx": "fuzz.tsx"}.get(path.suffix, "fuzz.js")
+        write("ast_ts", path.name, bytes([TS_FILES.index(kind)]) + path.read_bytes())
+    write("ast_ts", "signer.ts", bytes([TS_FILES.index("fuzz.ts")]) + read("examples/simulated-bank/services/custody/src/signer.ts"))
+    write(
+        "ast_ts",
+        "unterminated.js",
+        bytes([TS_FILES.index("fuzz.js")]) + b"const a = `${f({ modulusLength: B,\n/* createHash('md5') \n'\xc3\xa9\nnew X(\n",
+    )
 
 
 if __name__ == "__main__":

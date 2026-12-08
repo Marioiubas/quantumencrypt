@@ -56,6 +56,7 @@ GATED = (
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/python.rs", "Python grammar: node kinds and constant bindings"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/java.rs", "Java grammar: node kinds and constant bindings"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/go.rs", "Go grammar: node kinds and constant bindings"),
+    GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/typescript.rs", "TS/TSX/JS grammars: node kinds, constant bindings, option bags"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/allow.rs", "probe allow-list semantics"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/lib.rs", "probe network behaviour"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/tls.rs", "TLS handshakes with untrusted servers"),

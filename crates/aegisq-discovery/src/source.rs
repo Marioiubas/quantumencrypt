@@ -76,7 +76,7 @@ pub(crate) enum Algo {
     Capture,
     /// Identify `template` with `{alg}` replaced by the `alg` capture group.
     Template(&'static str),
-    /// RSA with the key size in the `bits` capture group.
+    /// RSA with the key size in the `bits` (or `bits2`) capture group.
     RsaBits,
     /// A generic EC key on the curve in the `alg` capture group.
     EcCurve,
@@ -259,7 +259,16 @@ static RULES: &[Rule] = &[
     ),
     rule!("js.keypair.ec", JS, r#"generateKeyPair(?:Sync)?\(\s*['"]ec['"]"#, Algo::Fixed(ecdsa_unknown), UNK, H),
     rule!("js.rsa.modulus", JS, r"modulusLength\s*:\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, M),
-    rule!("js.namedcurve", JS, r#"namedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]"#, Algo::EcCurve, UNK, M),
+    // The first two alternatives capture nothing, so a WebCrypto ECDH curve
+    // is not also reported as an ECDSA key (js.webcrypto.ecdh.curve reports it).
+    rule!(
+        "js.namedcurve",
+        JS,
+        r#"\bname\s*:\s*['"]ECDH['"][^{}]*?\bnamedCurve\s*:\s*['"][\w-]+['"]|\bnamedCurve\s*:\s*['"][\w-]+['"][^{}]*?\bname\s*:\s*['"]ECDH['"]|namedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]"#,
+        Algo::EcCurve,
+        UNK,
+        M
+    ),
     rule!("js.sign", JS, r#"create(?:Sign|Verify)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::KeyDependentSignature, AUTH, H),
     rule!("js.hash", JS, r#"createHash\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, INT, H),
     rule!("js.hmac", JS, r#"createHmac\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hmac-{alg}"), INT, H),
@@ -407,7 +416,7 @@ fn algorithms_for(c: &Compiled, caps: &regex::Captures) -> Vec<(Algorithm, bool)
             let s = t.replace("{alg}", cap.unwrap_or(""));
             alg::identify_all(&s).into_iter().map(|a| (a, false)).collect()
         }
-        Algo::RsaBits => vec![(alg::rsa(get("bits").and_then(|b| b.parse().ok())), false)],
+        Algo::RsaBits => vec![(alg::rsa(get("bits").or_else(|| get("bits2")).and_then(|b| b.parse().ok())), false)],
         Algo::EcCurve => cap.map(|c| vec![(alg::ec_public_key(c), false)]).unwrap_or_default(),
         Algo::KeyDependentSignature => {
             let v = cap.map(alg::identify_all).unwrap_or_default();

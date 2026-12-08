@@ -38,6 +38,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-discovery/src/ast/python.rs` | The Python grammar: which nodes are calls, strings and comments, and which assignments bind constants (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/java.rs` | The Java grammar, as for Python (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/go.rs` | The Go grammar, as for Python (T5b) |
+| `G-SEC` | `crates/aegisq-discovery/src/ast/typescript.rs` | The TypeScript, TSX and JavaScript grammars, as for Python, and which object literals are matched as option bags (T5b) |
 | `G-SEC` | `crates/aegisq-probe/src/allow.rs` | Allow-list semantics: which endpoints the probe may contact (T13) |
 | `G-SEC` | `crates/aegisq-probe/src/lib.rs` | Probe network behaviour: what is sent, to whom, how often (T8, T13) |
 | `G-SEC` | `crates/aegisq-probe/src/tls.rs` | TLS handshakes with untrusted servers, and the certificate verifier that skips trust validation (T14, T15) |

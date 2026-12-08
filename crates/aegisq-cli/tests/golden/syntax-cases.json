@@ -51,24 +51,24 @@
     "scopes": []
   },
   "summary": {
-    "total": 7,
+    "total": 31,
     "by_priority": {
-      "critical": 4,
-      "high": 1,
-      "info": 2,
-      "low": 0,
+      "critical": 16,
+      "high": 4,
+      "info": 5,
+      "low": 6,
       "medium": 0
     },
     "by_status": {
-      "classically-broken": 4,
-      "quantum-resistant": 2,
-      "quantum-vulnerable": 1
+      "classically-broken": 16,
+      "quantum-resistant": 5,
+      "quantum-vulnerable": 10
     },
     "by_asset": {
-      "algorithm": 7
+      "algorithm": 31
     },
-    "action_required": 5,
-    "pq_safe": 2,
+    "action_required": 26,
+    "pq_safe": 5,
     "suppressed": 0
   },
   "findings": [
@@ -110,6 +110,121 @@
         "recommendation": "Replace with AES-256-GCM or ChaCha20-Poly1305"
       },
       "fingerprint": "60578074fee6f5e6"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "js/forge.js",
+        "line": 7
+      },
+      "evidence": "forge.pki.rsa.generateKeyPair({ bits: 1024, e: 0x10001, })",
+      "detector": "js.forge.rsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved KEY_BITS = 1024 (line 4)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "04b46b95a263d12a"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "MD5",
+        "family": "md5",
+        "primitive": "hash",
+        "parameter_set": "128",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.2.5"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "js/forge.js",
+        "line": 14
+      },
+      "evidence": "const md = forge.md.md5.create();",
+      "detector": "js.forge.md",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "d3593c5419d210ca"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1536",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1536",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "js/forge.js",
+        "line": 21
+      },
+      "evidence": "crypto.generateKeyPairSync(\"rsa\", { modulusLength: 1536 })",
+      "detector": "js.node.keypair.rsa.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved modulusLength = 1536 (line 19)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "3b1f43c0fcf52fc4"
     },
     {
       "asset": {
@@ -194,6 +309,308 @@
         "type": "algorithm"
       },
       "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "ts/Fingerprint.tsx",
+        "line": 4
+      },
+      "evidence": "const digest = createHash(\"sha1\").update(id).digest(\"hex\");",
+      "detector": "js.hash",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "b2eb880ce9aa9125"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "ts/node-crypto.ts",
+        "line": 9
+      },
+      "evidence": "generateKeyPairSync(\"rsa\", { modulusLength: 1024, publicKeyEncoding: { type: \"spki\", format: \"pem\" }, privateKeyEncoding: { type: \"pkcs8\", format: \"pem\" }, })",
+      "detector": "js.node.keypair.rsa.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved RSA_BITS = 1024 (line 3)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "82ef447bdaecd8a9"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "ts/node-crypto.ts",
+        "line": 21
+      },
+      "evidence": "createSign( \"RSA-SHA1\", )",
+      "detector": "js.sign",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "fdee51459e6c9ac2"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "3DES",
+        "family": "triple-des",
+        "primitive": "block-cipher",
+        "parameter_set": "168",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "ts/node-crypto.ts",
+        "line": 27
+      },
+      "evidence": "createCipheriv(\"des-ede3-cbc\", key, randomBytes(8))",
+      "detector": "js.cipher",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved CIPHER = \"des-ede3-cbc\" (line 5)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with AES-256-GCM or ChaCha20-Poly1305"
+      },
+      "fingerprint": "c8d575bfa5518163"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "ts/node-crypto.ts",
+        "line": 35
+      },
+      "evidence": "createHash(\"sha1\") .update(data) .digest(\"hex\")",
+      "detector": "js.hash",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "bb240c96282257ab"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "MD5",
+        "family": "md5",
+        "primitive": "hash",
+        "parameter_set": "128",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.2.5"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "ts/node-crypto.ts",
+        "line": 41
+      },
+      "evidence": "return `${createHash(\"md5\").update(id).digest(\"hex\")}`;",
+      "detector": "js.hash",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "ed3aba3ddf33a69b"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "ts/webcrypto.ts",
+        "line": 6
+      },
+      "evidence": "crypto.subtle.generateKey( { name: \"RSASSA-PKCS1-v1_5\", modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]), hash: \"SHA-1\", }, false, [\"sign\", \"ve...",
+      "detector": "js.webcrypto.rsa-sig.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved LEGACY_MODULUS = 1024 (line 2)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "ee94bc07b0acf826"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "ts/webcrypto.ts",
+        "line": 34
+      },
+      "evidence": "return crypto.subtle.digest(\"SHA-1\", data);",
+      "detector": "js.webcrypto.digest",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "4e43e5215818dc7b"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
         "name": "RSA-1024",
         "family": "rsa",
         "primitive": "pke",
@@ -227,6 +644,45 @@
         "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
       },
       "fingerprint": "d2115d1a58eda851"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "ts/webcrypto.ts",
+        "line": 6
+      },
+      "evidence": "crypto.subtle.generateKey( { name: \"RSASSA-PKCS1-v1_5\", modulusLength: 1024, publicExponent: new Uint8Array([1, 0, 1]), hash: \"SHA-1\", }, false, [\"sign\", \"ve...",
+      "detector": "js.webcrypto.hash",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved LEGACY_MODULUS = 1024 (line 2)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 90,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "de30309a8c24184b"
     },
     {
       "asset": {
@@ -268,6 +724,418 @@
         "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
       },
       "fingerprint": "30c79a1cc414a3ac"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH-secp256k1",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "secg/secp256k1",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "ts/node-crypto.ts",
+        "line": 31
+      },
+      "evidence": "createECDH(\"secp256k1\")",
+      "detector": "js.ecdh",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved CURVE = \"secp256k1\" (line 4)"
+      ],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "a7be3bc15a008753"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH-P256",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "ts/webcrypto.ts",
+        "line": 19
+      },
+      "evidence": "return crypto.subtle.generateKey({ name: \"ECDH\", namedCurve: \"P-256\" }, false, [\"deriveBits\"]);",
+      "detector": "js.webcrypto.ecdh.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "90bae4b3243ca600"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-2048",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "2048",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "ts/webcrypto.ts",
+        "line": 26
+      },
+      "evidence": "{ name: \"RSA-OAEP\", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: \"SHA-256\", }",
+      "detector": "js.webcrypto.rsa-oaep.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
+      },
+      "fingerprint": "a631c3c9fe204d47"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-P256",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "js/jose.mjs",
+        "line": 7
+      },
+      "evidence": "const { privateKey } = await jose.generateKeyPair(\"ES256\");",
+      "detector": "js.jose.keypair",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "84ce21036fd99572"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "js/jose.mjs",
+        "line": 8
+      },
+      "evidence": "new jose.SignJWT(payload) .setIssuedAt() .setProtectedHeader({ alg: \"RS256\" })",
+      "detector": "js.jose",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved ALG = \"RS256\" (line 4)"
+      ],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "91374acd0047da21"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "js/jose.mjs",
+        "line": 22
+      },
+      "evidence": "return jose.importSPKI(pem, \"PS384\");",
+      "detector": "js.jose.import",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "e96c413ecb3c7e8c"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-P256",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "ts/node-crypto.ts",
+        "line": 17
+      },
+      "evidence": "return generateKeyPairSync(\"ec\", { namedCurve: \"P-256\" });",
+      "detector": "js.node.keypair.ec.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "e14e98ec55cf12dc"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "ts/node-crypto.ts",
+        "line": 21
+      },
+      "evidence": "createSign( \"RSA-SHA1\", )",
+      "detector": "js.sign",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "6cfdef1269ff2b51"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-P384",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-384",
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "ts/webcrypto.ts",
+        "line": 23
+      },
+      "evidence": "crypto.subtle.importKey(\"jwk\", jwk, { name: \"ECDSA\", namedCurve: \"P-384\" }, false, [\"verify\"])",
+      "detector": "js.namedcurve",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved SIGNING_CURVE = \"P-384\" (line 3)"
+      ],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "52b6bd47bf17d133"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "HMAC-SHA-256",
+        "family": "hmac",
+        "primitive": "mac",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": null
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "js/jose.mjs",
+        "line": 15
+      },
+      "evidence": "jwt.sign(payload, secret, { algorithm: \"HS256\", expiresIn: \"1h\", })",
+      "detector": "js.jose",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "8846c80bc9a0552d"
     },
     {
       "asset": {
@@ -342,24 +1210,102 @@
         "recommendation": "No action"
       },
       "fingerprint": "c2bc3ec56b8f9f2d"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-256",
+        "family": "sha2",
+        "primitive": "hash",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 2,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "ts/webcrypto.ts",
+        "line": 26
+      },
+      "evidence": "{ name: \"RSA-OAEP\", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: \"SHA-256\", }",
+      "detector": "js.webcrypto.hash",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "f2710009d1ef2dfb"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-384",
+        "family": "sha2",
+        "primitive": "hash",
+        "parameter_set": "384",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 4,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.2.2"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "ts/webcrypto.ts",
+        "line": 41
+      },
+      "evidence": "export const sha = crypto.subtle.digest(\"SHA-384\", new Uint8Array(0)); // was crypto.subtle.digest(\"SHA-1\", ...)",
+      "detector": "js.webcrypto.digest",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "fa9e7c4e807db607"
     }
   ],
   "stats": {
     "by_kind": {
       "ast.go": 1,
       "ast.java": 1,
+      "ast.javascript": 2,
       "ast.python": 1,
+      "ast.tsx": 1,
+      "ast.typescript": 2,
       "go": 1,
+      "javascript": 5,
       "jvm": 1,
       "python": 1
     },
-    "files_scanned": 3,
-    "files_seen": 4,
+    "files_scanned": 8,
+    "files_seen": 9,
     "skipped_binary": 0,
     "skipped_excluded": 0,
     "skipped_too_large": 0,
     "suppressed": 0,
-    "syntax_analysed": 3,
+    "syntax_analysed": 8,
     "syntax_fallbacks": 0
   },
   "warnings": []
