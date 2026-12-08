@@ -158,3 +158,17 @@ They are a starting point, not a ruling:
 - The rule file is capped at 1 MiB, 4096 rules and 256 values per list, with caps on every string; control characters are rejected in rule text. The report is capped at 256 MiB.
 - Whoever controls the rule file controls the gate. A waiver can hide any finding but a private key, so keep the rule file under review, and pin it with `--policy-sha256` where the rules must not change with the code under test. See T26 in [THREAT_MODEL.md](THREAT_MODEL.md).
 - `policy check` makes no network access and reads only the two files it is given.
+
+## Unified data-policy document (experimental)
+
+Behind the non-default `experimental-data-policy` feature, outside the stability contract and **UNREVIEWED**, AegisQ reads a second policy format: the unified data-policy document of [design/data-policy.md](design/data-policy.md) (`kind = "aegisq-policy"`, `schema_version = 2`). It carries data-in-use policy (classes, categories, source bindings, built-in detector names, destinations, flows, modes, velocity limits, a kill-switch declaration, waivers) beside crypto posture (`[crypto]`, with the keys and meaning of `aegisq.toml` and of `[[rule]]` above) and `[discovery.ai]`. Waivers live only in the org policy or in a separate waiver file (`kind = "aegisq-policy-waivers"`) whose SHA-256 the org pins in `[waivers] file_sha256`; a waiver in a project file is refused. The format is published as `schemas/aegisq-policy.v2.schema.json`; [crates/aegisq-policy/tests/data_policy/](../crates/aegisq-policy/tests/data_policy/) holds a synthetic org policy, project policy and waiver file.
+
+```sh
+aegisq policy lint org.policy.toml --as-of 2027-01-01
+aegisq policy lint support.policy.toml --parent org.policy.toml
+aegisq policy lint waivers.toml --parent org.policy.toml --format json
+```
+
+`policy lint` exits 0 when it finds no error, 1 when it finds one, and 2 when the document does not parse (unknown keys, caps, wildcards, a waiver in a project file) or when `--parent` is not the org policy the document pins. Errors: references to destinations, categories, sources or limits that are not declared; an org policy without `default_class`; a flow that declassifies a class whose `declassifiable_by` does not list its transform; a waiver longer than `max_days` or naming a class whose `waivable` is false. Warnings: lapsed declarations, allow rules that rest on a detector alone, rules a deny rule always overrides, flows whose `require` no matched destination meets, declassification of `restricted`, expired and soon-expiring waivers, destinations that require a TEE (unreachable until attestation is designed and approved). After a destination's `review_by`, its declared `retention` and `training_use` read as `unknown`, in the output and for every rule that requires them. A project policy linted without `--parent` gets a warning that its references were not checked.
+
+Declared attributes (retention, training use, region, jurisdictions) are the operator's word; AegisQ never verifies them. Transform kinds `pseudonymize` and `tokenize`, SPKI pins and per-destination TLS groups are refused until their reviews. v1 rule files and `aegisq.toml` keep loading unchanged; `policy check` does not read the unified document yet. Inheritance resolution (`policy resolve`) and the decision engine (`policy test`) are later workstreams.

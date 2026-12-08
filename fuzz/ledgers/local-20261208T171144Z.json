@@ -1,0 +1,12 @@
+{
+  "commit": "63f49634bdffad69f11dbee945bbf26a5e62bb0427c1ddf0527613b5073f4e85",
+  "event": "local",
+  "run_id": "local-20261208T171144Z",
+  "targets": {
+    "data_policy": {
+      "exit_status": 0,
+      "seconds": 301
+    }
+  },
+  "total_cpu_hours": 0.084
+}

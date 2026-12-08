@@ -63,6 +63,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-bench/src/providers/external.rs` | The out-of-process provider protocol: the child process started by `bench kat --provider-cmd` and the parser of its responses (T29) |
 | `G-SEC` | `crates/aegisq-report/src/cbom_in.rs` | The CBOM reader behind CBOM input to `aegisq diff` and `aegisq policy check`, including the rule that key-material values are never read (T27) |
 | `G-SEC` | `crates/aegisq-policy/src/rules.rs` | The policy rule parser behind `aegisq policy check`, and the invariant that no rule can waive a private-key finding (T26) |
+| `G-SEC` | `crates/aegisq-policy/src/data/format.rs` | The parser of the unified data-policy document and waiver file (`experimental-data-policy`): unknown keys, caps, exact hosts, and the refusal of waivers in project files (T37) |
 | `G-CRYPTO` | `crates/aegisq-report/src/attest.rs` | In-toto statements over reports, SSHSIG signature verification through `ssh-key`, and the allowed-signers parser (`experimental-signing`, T28) |
 | `G-CRYPTO` | `crates/aegisq-cli/src/cmd/attest.rs` | `aegisq attest`, `aegisq verify` and the check behind `diff --require-signed`: which bytes are verified and which failures exit 1 or 2 (`experimental-signing`, T28) |
 

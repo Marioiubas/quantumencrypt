@@ -152,6 +152,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "data_policy"
+path = "fuzz_targets/data_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ast_ts"
 path = "fuzz_targets/ast_ts.rs"
 test = false

@@ -111,15 +111,69 @@ pub fn fuzz_config(data: &[u8]) {
     }
 }
 
+/// `data::format::parse`: a unified data-policy document or waiver file
+/// (`schema_version = 2`). A document that parses is linted on several dates,
+/// alone and against itself as parent: its SHA-256 is that of the input; a
+/// project never carries waivers; every destination declaration past its
+/// `review_by` reads as `unknown` retention and training use; lint findings
+/// are bounded and free of control characters; and the lint JSON renders.
+pub fn fuzz_data_policy(data: &[u8]) {
+    use crate::data::format::{self, Document, Level, Retention, TrainingUse};
+    use crate::data::lint;
+    let Ok(doc) = format::parse(data) else { return };
+    assert_eq!(doc.sha256(), rules::sha256_hex(data));
+    if let Document::Policy(p) = &doc {
+        if p.level() == Level::Project {
+            assert!(p.file.waiver.is_empty() && p.file.waivers.is_none(), "a project policy carries waivers");
+            assert!(p.file.kill_switch.as_ref().is_none_or(|k| k.operators.is_none()), "a project names kill-switch operators");
+        }
+        for d in &p.file.destination {
+            assert!(format::valid_destination_id(&d.id));
+            assert!(d.endpoints.iter().all(|e| format::valid_endpoint(e)), "an endpoint is not exact");
+            assert!(d.tls.server_names.iter().all(|n| format::valid_host(n)), "a server name is not exact");
+        }
+        for h in p.file.discovery.iter().flat_map(|d| d.ai.iter()).flat_map(|a| a.approved_hosts.iter().flatten()) {
+            assert!(format::valid_host(h), "an approved host is not exact");
+        }
+    }
+    for as_of in DATES {
+        for parent in [None, Some(&doc)] {
+            let Ok(report) = lint::lint(&doc, parent, as_of) else { continue };
+            for f in &report.findings {
+                assert!(f.message.chars().count() <= 1024 && f.location.chars().count() <= 256, "a lint finding is too long");
+                assert!(!f.message.chars().chain(f.location.chars()).any(char::is_control), "a lint finding has control characters");
+            }
+            if let Document::Policy(p) = &doc {
+                for d in &p.file.destination {
+                    if as_of > d.review_by.0 {
+                        assert_eq!(d.effective_retention(as_of), Retention::Unknown);
+                        assert_eq!(d.effective_training_use(as_of), TrainingUse::Unknown);
+                        let s = report.destinations.iter().find(|s| s.id == d.id).expect("every destination is listed");
+                        assert!(s.lapsed && s.retention == "unknown" && s.training_use == "unknown");
+                    }
+                }
+            }
+            let _ = report.to_json();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn entry_points_accept_empty_and_arbitrary_input() {
-        for data in [&b""[..], b"\xff", b"schema_version = 1\n", b"[mosca]\nmigration_years = 3\n"] {
+        for data in [
+            &b""[..],
+            b"\xff",
+            b"schema_version = 1\n",
+            b"[mosca]\nmigration_years = 3\n",
+            b"schema_version = 2\nkind = \"aegisq-policy\"\n",
+        ] {
             fuzz_rules(data);
             fuzz_config(data);
+            fuzz_data_policy(data);
         }
     }
 

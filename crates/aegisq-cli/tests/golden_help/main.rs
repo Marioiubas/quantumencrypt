@@ -246,6 +246,11 @@ fn top_level_help_documents_the_exit_codes() {
 
 #[test]
 fn published_schemas_are_pinned() {
+    // The unified data-policy document is version 2 of the policy input
+    // format (`schema_version = 2`), behind the non-default
+    // experimental-data-policy feature and outside the stability contract
+    // (docs/PLAN_2.0.md W1-04). Pinned here all the same, so a change shows.
+    const EXPERIMENTAL_SCHEMAS: &[&str] = &["aegisq-policy.v2.schema.json"];
     let dir = repo().join("schemas");
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
@@ -259,7 +264,7 @@ fn published_schemas_are_pinned() {
     for name in &files {
         let bytes = std::fs::read(dir.join(name)).unwrap();
         let doc: Value = serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("schemas/{name}: {e}"));
-        assert!(name.contains(".v1."), "schemas/{name}: every 1.x schema is version 1");
+        assert!(name.contains(".v1.") || EXPERIMENTAL_SCHEMAS.contains(&name.as_str()), "schemas/{name}: every 1.x schema is version 1");
         assert_eq!(doc["$schema"], "https://json-schema.org/draft/2020-12/schema", "schemas/{name}");
         got.push_str(&format!("{}  schemas/{name}\n", hex(&Sha256::digest(&bytes))));
     }

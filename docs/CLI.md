@@ -450,10 +450,11 @@ Check a data-policy document (schema_version = 2) for errors and lapsed declarat
 Usage: aegisq policy lint [OPTIONS] <POLICY>
 
 Arguments:
-  <POLICY>  Data-policy document (TOML, kind = "aegisq-policy", schema_version = 2)
+  <POLICY>  Data-policy document (TOML, kind = "aegisq-policy", schema_version = 2) or waiver file (kind = "aegisq-policy-waivers")
 
 Options:
       --parent <FILE>    The org policy the document inherits from, for the checks against it. Read from this path only, never fetched
+      --as-of <DATE>     Judge review_by and waiver dates as of this date (YYYY-MM-DD). Defaults to today (UTC)
   -f, --format <FORMAT>  Output format [default: text] [possible values: text, json]
   -o, --output <OUTPUT>  Write the output to this file instead of stdout
   -h, --help             Print help

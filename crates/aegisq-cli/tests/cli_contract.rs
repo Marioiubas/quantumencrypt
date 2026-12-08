@@ -347,7 +347,14 @@ fn data_policy_flags_are_pinned() {
     // Outside the contract while experimental-data-policy is off by default.
     assert_interface(
         &["policy", "lint"],
-        &["arg <POLICY>", "--parent <value>", "-f, --format <value> default=text values=text|json", "-o, --output <value>", HELP],
+        &[
+            "arg <POLICY>",
+            "--parent <value>",
+            "--as-of <value>",
+            "-f, --format <value> default=text values=text|json",
+            "-o, --output <value>",
+            HELP,
+        ],
     );
     assert_interface(&["policy", "resolve"], &["arg <CHILD>", "--parent <value>", "--parent-sha256 <value>", "-o, --output <value>", HELP]);
     assert_interface(

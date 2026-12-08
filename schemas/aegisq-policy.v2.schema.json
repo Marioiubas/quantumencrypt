@@ -1,0 +1,2158 @@
+{
+  "$defs": {
+    "Action": {
+      "description": "What a rule does with the findings it matches.",
+      "oneOf": [
+        {
+          "const": "deny",
+          "description": "Matching findings are violations (after the deadline, if any).",
+          "type": "string"
+        },
+        {
+          "const": "waive",
+          "description": "Matching findings are exempt from deny rules (until the expiry, if any).",
+          "type": "string"
+        }
+      ]
+    },
+    "AssetSelector": {
+      "description": "Kinds of asset a rule can match.",
+      "oneOf": [
+        {
+          "enum": [
+            "algorithm",
+            "certificate",
+            "protocol",
+            "private-key",
+            "public-key",
+            "library"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "key-material",
+          "description": "Private and public keys.",
+          "type": "string"
+        }
+      ]
+    },
+    "ByteCount": {
+      "description": "A byte count: a positive integer, or a string like \"50MB\" (B, KB, MB, GB, KiB, MiB, GiB).",
+      "oneOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "pattern": "^[0-9]{1,12}(B|KB|MB|GB|KiB|MiB|GiB)$",
+          "type": "string"
+        }
+      ]
+    },
+    "Categories": {
+      "additionalProperties": false,
+      "description": "Org categories.",
+      "properties": {
+        "names": {
+          "description": "Category names: 1-64 of `a-z 0-9 -`, starting with a letter or digit.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "type": "object"
+    },
+    "ClassSettings": {
+      "additionalProperties": false,
+      "description": "Settings of one class.",
+      "properties": {
+        "declassifiable_by": {
+          "description": "Transform kinds that may lower this class for a destination check. Left out: none may.",
+          "items": {
+            "$ref": "#/$defs/TransformKind"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "description": {
+          "default": null,
+          "description": "What the class means in this org.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "require": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Require"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Destination attributes every flow for this class requires."
+        },
+        "waivable": {
+          "default": null,
+          "description": "Whether waivers may name this class (default true; `false` is recommended for restricted).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Classes": {
+      "additionalProperties": false,
+      "description": "The four classes. No other class exists.",
+      "properties": {
+        "confidential": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "internal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "public": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restricted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClassSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Crypto": {
+      "additionalProperties": false,
+      "description": "Crypto posture, with the keys and meaning of `aegisq.toml` and the v1\nrule file.",
+      "properties": {
+        "mosca": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CryptoMosca"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As `[mosca]` in aegisq.toml."
+        },
+        "rule": {
+          "description": "As [[rule]] in a v1 rule file (aegisq-policy-rules.v1); aegisq.private-key is still built in.",
+          "items": {
+            "$ref": "#/$defs/Rule"
+          },
+          "maxItems": 4096,
+          "type": "array"
+        },
+        "scope": {
+          "description": "As `[[scope]]` in aegisq.toml.",
+          "items": {
+            "$ref": "#/$defs/CryptoScope"
+          },
+          "maxItems": 4096,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "thresholds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CryptoThresholds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As `[thresholds]` in aegisq.toml."
+        },
+        "tls": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CryptoTls"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Minimum TLS version and allowed groups for the gateway's own TLS.",
+          "writeOnly": true
+        }
+      },
+      "type": "object"
+    },
+    "CryptoMosca": {
+      "additionalProperties": false,
+      "description": "`[crypto.mosca]`.",
+      "properties": {
+        "crqc_cdf": {
+          "description": "`[years, cumulative probability]` points.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "format": "double",
+                "type": "number"
+              },
+              {
+                "format": "double",
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "data_lifetime_years": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "migration_years": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "signature_validity_years": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CryptoScope": {
+      "additionalProperties": false,
+      "description": "`[[crypto.scope]]`.",
+      "properties": {
+        "data_lifetime_years": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "migration_years": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "signature_validity_years": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "paths"
+      ],
+      "type": "object"
+    },
+    "CryptoThresholds": {
+      "additionalProperties": false,
+      "description": "`[crypto.thresholds]`.",
+      "properties": {
+        "high": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "medium": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "CryptoTls": {
+      "additionalProperties": false,
+      "description": "`[crypto.tls]`. Group names are IANA TLS Supported Groups names; which\ngroups to allow, and what counts as hybrid, is a G-CRYPTO decision this\nparser does not make.",
+      "properties": {
+        "allowed_groups": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "min_version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TlsVersion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "DataClass": {
+      "description": "The four fixed data classes, in increasing order of sensitivity.",
+      "enum": [
+        "public",
+        "internal",
+        "confidential",
+        "restricted"
+      ],
+      "type": "string"
+    },
+    "Date": {
+      "description": "A calendar date, YYYY-MM-DD. In TOML, a local date (2027-06-30) or a string (\"2027-06-30\").",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "type": "string"
+    },
+    "Destination": {
+      "additionalProperties": false,
+      "description": "A declared destination. Contractual attributes are operator-declared,\nnever verified, and lapse after `review_by`.",
+      "properties": {
+        "api": {
+          "$ref": "#/$defs/DestinationApi",
+          "description": "The wire schema the gateway parses."
+        },
+        "credential_ref": {
+          "default": null,
+          "description": "Name of the credential the gateway injects; never a value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "declared_by": {
+          "description": "Who declared the contractual attributes.",
+          "type": "string"
+        },
+        "declared_on": {
+          "$ref": "#/$defs/PolicyDate",
+          "description": "When they were declared."
+        },
+        "deployments": {
+          "default": null,
+          "description": "Exact model or deployment ids. Required for `llm` and `embedding`.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "endpoints": {
+          "description": "Exact `host:port`, optionally followed by a path prefix (`host:443/v1`). No wildcards, schemes or userinfo.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array"
+        },
+        "evidence": {
+          "default": null,
+          "description": "An https link to the contract, for people. Never fetched.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Stable id: 1-64 of `a-z 0-9 -`.",
+          "pattern": "^[a-z0-9-]{1,64}$",
+          "type": "string"
+        },
+        "jurisdictions": {
+          "description": "Operator-declared legal jurisdictions.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/DestinationKind"
+        },
+        "provider": {
+          "description": "Free text for people (`openai`, `anthropic`, `self-hosted`, ...).",
+          "type": "string"
+        },
+        "region": {
+          "description": "Operator-declared processing region.",
+          "type": "string"
+        },
+        "retention": {
+          "$ref": "#/$defs/Retention",
+          "description": "Declared retention."
+        },
+        "review_by": {
+          "$ref": "#/$defs/PolicyDate",
+          "description": "After this date the declaration lapses: retention and training_use read as unknown."
+        },
+        "tee": {
+          "$ref": "#/$defs/TeeRequirement",
+          "default": "none",
+          "description": "`required` is unreachable until attestation is designed and approved."
+        },
+        "tls": {
+          "$ref": "#/$defs/DestinationTls",
+          "description": "Expected TLS identity."
+        },
+        "training_use": {
+          "$ref": "#/$defs/TrainingUse",
+          "description": "Declared training use."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "provider",
+        "api",
+        "endpoints",
+        "tls",
+        "region",
+        "jurisdictions",
+        "retention",
+        "training_use",
+        "declared_by",
+        "declared_on",
+        "review_by"
+      ],
+      "type": "object"
+    },
+    "DestinationApi": {
+      "description": "Wire schema the gateway parses for a destination.",
+      "enum": [
+        "openai-chat",
+        "openai-responses",
+        "anthropic-messages",
+        "gemini-generate",
+        "mcp"
+      ],
+      "type": "string"
+    },
+    "DestinationKind": {
+      "description": "Kind of destination.",
+      "enum": [
+        "llm",
+        "embedding",
+        "mcp-server",
+        "tool-http",
+        "vector-db",
+        "internal-model"
+      ],
+      "type": "string"
+    },
+    "DestinationTls": {
+      "additionalProperties": false,
+      "description": "A destination's TLS identity. SPKI pins and TLS group requirements are\ndeferred until their reviews and are refused.",
+      "properties": {
+        "server_names": {
+          "description": "Expected certificate names: exact DNS names, no wildcards.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "server_names"
+      ],
+      "type": "object"
+    },
+    "DetectorConfig": {
+      "additionalProperties": false,
+      "description": "A built-in detector and what a hit does.",
+      "properties": {
+        "adds": {
+          "default": null,
+          "description": "Categories a hit adds.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "A built-in detector name. There are no user-defined detectors in this version.",
+          "type": "string"
+        },
+        "raises_to": {
+          "$ref": "#/$defs/DataClass",
+          "description": "The class a hit raises the part to (never lowers)."
+        }
+      },
+      "required": [
+        "name",
+        "raises_to"
+      ],
+      "type": "object"
+    },
+    "Discovery": {
+      "additionalProperties": false,
+      "description": "`[discovery]`.",
+      "properties": {
+        "ai": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryAi"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DiscoveryAi": {
+      "additionalProperties": false,
+      "description": "`[discovery.ai]`: exact approved hosts and MCP servers. No wildcard or\npattern of any kind.",
+      "properties": {
+        "approved_hosts": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "approved_mcp_servers": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "EnforcementMode": {
+      "description": "Enforcement mode, in increasing order of strictness.",
+      "enum": [
+        "observe",
+        "warn",
+        "transform",
+        "fail-closed"
+      ],
+      "type": "string"
+    },
+    "Extends": {
+      "additionalProperties": false,
+      "description": "The pin of a project's parent.",
+      "properties": {
+        "sha256": {
+          "description": "SHA-256 of the org policy file, 64 hexadecimal digits.",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256"
+      ],
+      "type": "object"
+    },
+    "Family": {
+      "description": "Algorithm family. Parameters (key size, curve, mode) live on [`Algorithm`].",
+      "enum": [
+        "rsa",
+        "dsa",
+        "dh",
+        "ecdsa",
+        "ecdh",
+        "ed-dsa",
+        "xdh",
+        "ml-kem",
+        "ml-dsa",
+        "slh-dsa",
+        "fn-dsa",
+        "hybrid-kem",
+        "aes",
+        "cha-cha20",
+        "des",
+        "triple-des",
+        "rc4",
+        "blowfish",
+        "md5",
+        "sha1",
+        "sha2",
+        "sha3",
+        "blake",
+        "hmac",
+        "kdf",
+        "other"
+      ],
+      "type": "string"
+    },
+    "Flow": {
+      "additionalProperties": false,
+      "description": "A flow rule.",
+      "properties": {
+        "declassifies_to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataClass"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The class used for the destination check after the transform. Never applies to session taint."
+        },
+        "description": {
+          "default": null,
+          "description": "What the rule is for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Unique id. `aegisq.*` is reserved.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "match": {
+          "$ref": "#/$defs/FlowMatch",
+          "description": "Which requests the rule covers. Every key given must match; keys left out match anything."
+        },
+        "outcome": {
+          "$ref": "#/$defs/FlowOutcome"
+        },
+        "require": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Require"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Destination attributes the rule requires; if they are not met the rule denies."
+        },
+        "reroute_to": {
+          "default": null,
+          "description": "Required with outcome reroute: a declared destination id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowTransform"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Required with outcome allow-with-transform."
+        }
+      },
+      "required": [
+        "id",
+        "match",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "FlowMatch": {
+      "additionalProperties": false,
+      "description": "What a flow matches.",
+      "properties": {
+        "categories": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "class": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/DataClass"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "destination": {
+          "default": null,
+          "description": "Destination ids, or `*external`.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "detected": {
+          "default": null,
+          "description": "Built-in detector names. A rule that allows on a detector alone is flagged by lint.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "operation": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/Operation"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "source": {
+          "default": null,
+          "description": "Source binding ids.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FlowOutcome": {
+      "description": "Outcome of a flow rule. [`Outcome::restrictiveness`] orders them:\n`deny > reroute > allow-with-transform > warn > allow`.",
+      "enum": [
+        "allow",
+        "warn",
+        "allow-with-transform",
+        "reroute",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "FlowTransform": {
+      "additionalProperties": false,
+      "description": "The transform a flow applies.",
+      "properties": {
+        "categories": {
+          "default": null,
+          "description": "Categories the transform applies to; left out: all.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/TransformKind"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Grant": {
+      "additionalProperties": false,
+      "description": "What a waiver grants.",
+      "properties": {
+        "categories": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "class": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/DataClass"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "destination": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": null,
+          "description": "loosens = \"limit\": the limit id loosened.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnforcementMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "loosens = \"mode\": the mode granted."
+        },
+        "operation": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/Operation"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlowOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "loosens = \"flow\": the outcome granted (allow, warn or allow-with-transform)."
+        }
+      },
+      "type": "object"
+    },
+    "KillSwitch": {
+      "additionalProperties": false,
+      "description": "The kill-switch declaration. Its state lives outside the policy.",
+      "properties": {
+        "fallback": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null,
+          "description": "Fallback while a switch is active: `default` and per-destination entries, each \"deny\" or a declared destination id.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "operators": {
+          "default": null,
+          "description": "Org policies only: principals that may set and lift a switch.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Labels": {
+      "additionalProperties": false,
+      "description": "Label asserters and the label map.",
+      "properties": {
+        "label_asserters": {
+          "default": null,
+          "description": "Principals (`spiffe://...` or `oidc:...`) allowed to assert labels. Asserted labels only raise a class.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "map": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DataClass"
+          },
+          "default": null,
+          "description": "Label value to class.",
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Limit": {
+      "additionalProperties": false,
+      "description": "A velocity limit.",
+      "properties": {
+        "id": {
+          "description": "Unique id. A project may reuse an org limit's id to lower it.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "match": {
+          "$ref": "#/$defs/LimitMatch"
+        },
+        "max_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ByteCount"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_distinct_entities": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_requests": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_tool_calls": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "on_exceed": {
+          "$ref": "#/$defs/LimitAction"
+        },
+        "reroute_to": {
+          "default": null,
+          "description": "Required with on_exceed = \"reroute\".",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "window": {
+          "$ref": "#/$defs/Window"
+        }
+      },
+      "required": [
+        "id",
+        "match",
+        "window",
+        "on_exceed"
+      ],
+      "type": "object"
+    },
+    "LimitAction": {
+      "description": "What a velocity limit does when exceeded.",
+      "enum": [
+        "deny",
+        "warn",
+        "reroute",
+        "kill"
+      ],
+      "type": "string"
+    },
+    "LimitMatch": {
+      "additionalProperties": false,
+      "description": "What a limit counts.",
+      "properties": {
+        "categories": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "class": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/DataClass"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "destination": {
+          "default": null,
+          "description": "Destination ids, or `*external`.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "operation": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/Operation"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Match": {
+      "additionalProperties": false,
+      "description": "What a rule matches. Keys left out match anything.",
+      "properties": {
+        "algorithm": {
+          "default": null,
+          "description": "Globs over the algorithm name (`RSA-2048`, `ECDSA-P256`, `RSA*`), case-insensitive.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "asset": {
+          "default": null,
+          "description": "Kind of asset. `key-material` means private and public keys.",
+          "items": {
+            "$ref": "#/$defs/AssetSelector"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "family": {
+          "default": null,
+          "description": "Algorithm family, as in the JSON report (`rsa`, `ecdh`, `ml-kem`, ...). Certificates match on their signature and key algorithms.",
+          "items": {
+            "$ref": "#/$defs/Family"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "status": {
+          "default": null,
+          "description": "Effective quantum status, as in the JSON report (`quantum-vulnerable`, `hybrid`, ...).",
+          "items": {
+            "$ref": "#/$defs/QuantumStatus"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "usage": {
+          "default": null,
+          "description": "What the cryptography is used for (`key-establishment`, `authentication`, ...).",
+          "items": {
+            "$ref": "#/$defs/Usage"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ModeScope": {
+      "additionalProperties": false,
+      "description": "One scope's mode.",
+      "properties": {
+        "class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataClass"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "destination": {
+          "default": null,
+          "description": "A declared destination id.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "env": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/EnforcementMode"
+        },
+        "project": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "ModeSettings": {
+      "additionalProperties": false,
+      "description": "Enforcement modes.",
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnforcementMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The mode of every scope no entry names."
+        },
+        "scopes": {
+          "description": "Per-scope modes; the strictest mode of the scopes a request falls in applies.",
+          "items": {
+            "$ref": "#/$defs/ModeScope"
+          },
+          "maxItems": 4096,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Operation": {
+      "description": "Operations a flow can name.",
+      "enum": [
+        "llm.chat",
+        "llm.embed",
+        "mcp.tool_call",
+        "tool.result",
+        "rag.retrieve"
+      ],
+      "type": "string"
+    },
+    "PolicyDate": {
+      "description": "A calendar date, YYYY-MM-DD. In TOML, a local date (2027-06-30) or a string (\"2027-06-30\").",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "type": "string"
+    },
+    "PolicyFile": {
+      "additionalProperties": false,
+      "description": "A unified data policy (`kind = \"aegisq-policy\"`, `schema_version = 2`).",
+      "properties": {
+        "categories": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Categories"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Org categories (tags beside the class). `credentials` is built in."
+        },
+        "class": {
+          "$ref": "#/$defs/Classes",
+          "description": "Descriptions and settings of the four fixed classes."
+        },
+        "crypto": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Crypto"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Crypto posture: the `aegisq.toml` keys and `policy check` rules, with the same meaning."
+        },
+        "default_class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataClass"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The class of data no other source classifies. Every org policy must set it (lint); a project may only raise it."
+        },
+        "description": {
+          "default": null,
+          "description": "What the policy is for.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "destination": {
+          "description": "Declared destinations.",
+          "items": {
+            "$ref": "#/$defs/Destination"
+          },
+          "maxItems": 4096,
+          "type": "array"
+        },
+        "detector": {
+          "description": "Built-in detectors and the class they raise to.",
+          "items": {
+            "$ref": "#/$defs/DetectorConfig"
+          },
+          "maxItems": 4096,
+          "type": "array"
+        },
+        "discovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Discovery"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Discovery settings."
+        },
+        "extends": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Extends"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Project policies: the SHA-256 of the org policy file. The parent is given to AegisQ as a file and never fetched."
+        },
+        "flow": {
+          "description": "Flow rules (class x destination x transform x outcome).",
+          "items": {
+            "$ref": "#/$defs/Flow"
+          },
+          "maxItems": 4096,
+          "type": "array"
+        },
+        "kill_switch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KillSwitch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who may set the kill switch, and the fallback per destination."
+        },
+        "kind": {
+          "const": "aegisq-policy",
+          "description": "Always \"aegisq-policy\".",
+          "type": "string"
+        },
+        "labels": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Labels"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which principals may assert labels, and how labels map to classes."
+        },
+        "level": {
+          "$ref": "#/$defs/PolicyLevel",
+          "description": "\"org\" or \"project\". An org policy has no parent; a project policy names its parent's SHA-256 in `extends`."
+        },
+        "limit": {
+          "description": "Velocity limits.",
+          "items": {
+            "$ref": "#/$defs/Limit"
+          },
+          "maxItems": 4096,
+          "type": "array"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModeSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Enforcement modes."
+        },
+        "name": {
+          "default": null,
+          "description": "A name for people, shown in every output.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "default": null,
+          "description": "Project policies: the project's name, as in mode scopes and waiver scopes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema_version": {
+          "const": 2,
+          "description": "Version of the format. Always 2.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "description": "Source bindings: data from a matching source gets this class and these categories.",
+          "items": {
+            "$ref": "#/$defs/SourceBinding"
+          },
+          "maxItems": 4096,
+          "type": "array"
+        },
+        "waiver": {
+          "description": "Org policies: waivers. Refused in a project policy.",
+          "items": {
+            "$ref": "#/$defs/Waiver"
+          },
+          "maxItems": 4096,
+          "type": "array"
+        },
+        "waivers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaiverSettings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Org policies: waiver settings."
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "level"
+      ],
+      "type": "object"
+    },
+    "PolicyLevel": {
+      "description": "Level of a data policy. Only two levels exist in this version; the\nenvironment level is deferred.",
+      "enum": [
+        "org",
+        "project"
+      ],
+      "type": "string"
+    },
+    "Priority": {
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "type": "string"
+    },
+    "QuantumStatus": {
+      "description": "What a CRQC (or today's classical cryptanalysis) does to an algorithm.\n\nOrdered from most to least urgent so that sorting puts the worst first.",
+      "oneOf": [
+        {
+          "const": "classically-broken",
+          "description": "Broken or deprecated under *classical* attack today (MD5, SHA-1, DES,\nRC4, RSA-1024, AES-ECB...). Fix regardless of quantum timelines.",
+          "type": "string"
+        },
+        {
+          "const": "quantum-vulnerable",
+          "description": "Broken in polynomial time by Shor's algorithm on a CRQC\n(RSA, finite-field DH/DSA, all elliptic-curve schemes).",
+          "type": "string"
+        },
+        {
+          "const": "reduced-margin",
+          "description": "Survives known quantum attacks but with a reduced margin; review\nagainst policy (e.g. AES-128 where CNSA 2.0-style AES-256 is required).",
+          "type": "string"
+        },
+        {
+          "const": "hybrid",
+          "description": "Classical + post-quantum hybrid (e.g. X25519MLKEM768).",
+          "type": "string"
+        },
+        {
+          "const": "quantum-resistant",
+          "description": "Standardised post-quantum algorithm, or symmetric/hash primitive with\nadequate margin against Grover-type attacks.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Not enough information to classify.",
+          "type": "string"
+        }
+      ]
+    },
+    "Require": {
+      "additionalProperties": false,
+      "description": "Destination attributes a flow or class requires.",
+      "properties": {
+        "jurisdictions": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "retention": {
+          "items": {
+            "$ref": "#/$defs/Retention"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "training_use": {
+          "default": null,
+          "items": {
+            "$ref": "#/$defs/TrainingUse"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Retention": {
+      "description": "Declared retention: zdr-contracted, unknown, or days:N. Operator-declared, never verified by AegisQ.",
+      "pattern": "^(zdr-contracted|unknown|days:[0-9]{1,5})$",
+      "type": "string"
+    },
+    "Rule": {
+      "additionalProperties": false,
+      "description": "One rule. `id` and `description` are required; a deny rule also needs a\n`severity`, and every rule needs at least one of `scope`, `paths` and\n`match`.",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/Action",
+          "default": "deny",
+          "description": "`deny` (default): matching findings are violations. `waive`: matching findings are exempt from deny rules."
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Deny rules: the deadline. Matches are violations only on dates after it, and pending until then."
+        },
+        "description": {
+          "description": "What the rule requires, for people.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "description": "Unique identifier: 1-64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit. `aegisq.*` is reserved.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "match": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Match"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the finding must be. Every key given must match; within a key, any value may."
+        },
+        "paths": {
+          "default": null,
+          "description": "Globs over the finding's path relative to the scan root; any may match.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "quote": {
+          "default": null,
+          "description": "The sentence of the source the rule is based on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retrieved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the source was read."
+        },
+        "scope": {
+          "default": null,
+          "description": "Glob over the name of the policy scope (`aegisq.toml` `[[scope]]`) a finding fell into, case-insensitive. A finding outside every scope never matches.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Priority"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Deny rules: the severity of a violation (required)."
+        },
+        "source": {
+          "default": null,
+          "description": "A link to the source of the rule, for people (http or https). Never fetched.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Date"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Waive rules: the last date on which the waiver applies."
+        },
+        "verified_by": {
+          "default": null,
+          "description": "Who checked the rule against its source. Filled in by a person, never by a tool.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "description"
+      ],
+      "type": "object"
+    },
+    "SourceBinding": {
+      "additionalProperties": false,
+      "description": "A source binding.",
+      "properties": {
+        "categories": {
+          "default": null,
+          "description": "Categories added to data from these sources.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "class": {
+          "$ref": "#/$defs/DataClass",
+          "description": "The class of data from these sources."
+        },
+        "id": {
+          "description": "Unique id. `aegisq.*` is reserved.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "match": {
+          "$ref": "#/$defs/SourceMatch",
+          "description": "Which sources the binding covers. Every key given must match; within a key, any glob may."
+        }
+      },
+      "required": [
+        "id",
+        "match",
+        "class"
+      ],
+      "type": "object"
+    },
+    "SourceMatch": {
+      "additionalProperties": false,
+      "description": "What a source binding matches: globs over source names (never over hosts).",
+      "properties": {
+        "bucket": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "collection": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "column": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "db": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "mcp_server": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "schema": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "table": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "tool": {
+          "default": null,
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TeeRequirement": {
+      "description": "Whether a destination must run in a trusted execution environment.\n`required` is P2: until attestation is designed and approved, such a\ndestination is unreachable (fail closed).",
+      "enum": [
+        "none",
+        "required"
+      ],
+      "type": "string"
+    },
+    "TlsVersion": {
+      "description": "Minimum TLS version for `[crypto.tls]`.",
+      "enum": [
+        "1.2",
+        "1.3"
+      ],
+      "type": "string"
+    },
+    "TrainingUse": {
+      "description": "Declared training use of data sent to a destination.",
+      "enum": [
+        "excluded-by-contract",
+        "opt-out-configured",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "TransformKind": {
+      "description": "Transform kinds this version accepts. `pseudonymize` and `tokenize` are\ndeferred until their G-CRYPTO review and are refused.",
+      "enum": [
+        "redact",
+        "drop-field"
+      ],
+      "type": "string"
+    },
+    "Usage": {
+      "description": "What the cryptography is *used for*. This, not the algorithm alone,\ndecides which quantum threat applies:\n\n* confidentiality uses (key establishment, encryption) are exposed to\n  *harvest now, decrypt later*: traffic recorded today is broken later;\n* authentication uses (signatures) are exposed only while a vulnerable key\n  is still trusted after a CRQC exists.",
+      "oneOf": [
+        {
+          "const": "key-establishment",
+          "description": "Key agreement / key transport (TLS, SSH, VPN handshakes, key wrapping).",
+          "type": "string"
+        },
+        {
+          "const": "data-encryption",
+          "description": "Encryption of data at rest or in transit.",
+          "type": "string"
+        },
+        {
+          "const": "authentication",
+          "description": "Digital signatures for authentication (certificates, tokens, mTLS).",
+          "type": "string"
+        },
+        {
+          "const": "transaction-signing",
+          "description": "Signatures that authorise value transfer (payments, blockchain transactions).",
+          "type": "string"
+        },
+        {
+          "const": "code-or-document-signing",
+          "description": "Code, firmware or document signing with long-lived verification needs.",
+          "type": "string"
+        },
+        {
+          "const": "integrity",
+          "description": "Hashing / integrity.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Not determinable from the evidence.",
+          "type": "string"
+        }
+      ]
+    },
+    "Waiver": {
+      "additionalProperties": false,
+      "description": "A waiver: the only way to loosen.",
+      "properties": {
+        "approved_by": {
+          "description": "The named human who approved it. Filled in by a person, never by a tool; a record, not authentication.",
+          "type": "string"
+        },
+        "grant": {
+          "$ref": "#/$defs/Grant",
+          "description": "What the waiver allows."
+        },
+        "granted_on": {
+          "$ref": "#/$defs/PolicyDate",
+          "description": "When it was granted."
+        },
+        "id": {
+          "description": "Unique id. `aegisq.*` is reserved.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "type": "string"
+        },
+        "loosens": {
+          "$ref": "#/$defs/WaiverLoosens"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaiverScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it applies."
+        },
+        "ticket": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until": {
+          "$ref": "#/$defs/PolicyDate",
+          "description": "The last date it applies; at most max_days after granted_on."
+        }
+      },
+      "required": [
+        "id",
+        "loosens",
+        "grant",
+        "approved_by",
+        "reason",
+        "granted_on",
+        "until"
+      ],
+      "type": "object"
+    },
+    "WaiverFile": {
+      "additionalProperties": false,
+      "description": "An org-pinned waiver file (`kind = \"aegisq-policy-waivers\"`).",
+      "properties": {
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "const": "aegisq-policy-waivers",
+          "description": "Always \"aegisq-policy-waivers\".",
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schema_version": {
+          "const": 2,
+          "description": "Version of the format. Always 2.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "waiver": {
+          "items": {
+            "$ref": "#/$defs/Waiver"
+          },
+          "maxItems": 4096,
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "WaiverLoosens": {
+      "description": "What a waiver loosens.",
+      "enum": [
+        "flow",
+        "mode",
+        "limit",
+        "destination"
+      ],
+      "type": "string"
+    },
+    "WaiverScope": {
+      "additionalProperties": false,
+      "description": "Where a waiver applies.",
+      "properties": {
+        "env": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WaiverSettings": {
+      "additionalProperties": false,
+      "description": "Waiver settings (org policies only).",
+      "properties": {
+        "file_sha256": {
+          "default": null,
+          "description": "SHA-256 of the separate waiver file, if waivers live there.",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_days": {
+          "default": null,
+          "description": "Longest allowed waiver, from granted_on to until (default 90, at most 366).",
+          "format": "uint32",
+          "maximum": 366,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Window": {
+      "description": "A counting window: a positive number followed by s, m, h or d, at most 31 days.",
+      "pattern": "^[0-9]{1,7}[smhd]$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The TOML documents read by `aegisq policy lint`, `resolve` and `test` (feature experimental-data-policy), described as JSON (TOML dates as YYYY-MM-DD strings): a data policy (kind aegisq-policy) or an org-pinned waiver file (kind aegisq-policy-waivers). Unknown keys are rejected. AegisQ checks more than this schema can say (exact hosts, id references, dates in order, waiver placement). Generated from the Rust types; outside the stability contract until reviewed.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/PolicyFile"
+    },
+    {
+      "$ref": "#/$defs/WaiverFile"
+    }
+  ],
+  "title": "AegisQ data policy, schema_version 2 (experimental, UNREVIEWED)"
+}

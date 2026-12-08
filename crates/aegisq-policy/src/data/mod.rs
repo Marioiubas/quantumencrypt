@@ -1,0 +1,17 @@
+//! The unified data-policy document (`kind = "aegisq-policy"`,
+//! `schema_version = 2`; docs/design/data-policy.md).
+//!
+//! Experimental and UNREVIEWED: the CLI exposes it only with the non-default
+//! `experimental-data-policy` feature, outside the stability contract.
+//!
+//! * [`format`] parses and validates one document: a data policy (org or
+//!   project level) or an org-pinned waiver file. A G-SEC path: it is a new
+//!   parser of untrusted input.
+//! * [`lint`] runs the checks of `aegisq policy lint` over a parsed
+//!   document, optionally against its parent.
+//!
+//! Nothing here reads the network, the clock or any file other than the one
+//! it is given; the evaluation date is always an argument.
+
+pub mod format;
+pub mod lint;

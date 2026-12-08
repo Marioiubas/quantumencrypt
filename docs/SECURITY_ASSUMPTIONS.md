@@ -121,3 +121,10 @@ Experimental libraries are flagged. The Open Quantum Safe maintainers explicitly
 - **It cannot prevent bypass.** It is static detection. Keeping workloads from calling AI providers directly needs network controls outside AegisQ (egress policy, an egress gateway, DNS policy) and no provider credentials on workloads. A gate on AI assets is a CI hygiene control, never the only bypass control.
 - **Provider names are attributions, not facts.** A provider is named from the rule table by package name. Nothing about a provider's data retention, region or training terms is recorded or implied.
 - **It is unreviewed.** The feature is off by default and outside the stability contract until an independent human review is recorded; its output is labelled UNREVIEWED.
+
+## 10. What `aegisq policy lint` shows (experimental-data-policy, UNREVIEWED)
+
+- **A well-formed policy, not a correct one.** Lint checks that a data-policy document parses, that its references resolve, that waivers stay within the org's limits and sit in an org-controlled file, and which declarations have lapsed on the lint date. It cannot tell whether the classes, flows and destinations express what the organisation intends.
+- **Declarations are not verified.** A destination's retention, training use, region and jurisdictions are what the operator declared. AegisQ treats them as lapsed (`unknown`) after `review_by`, and never calls a destination "verified".
+- **`approved_by` is a record, not authentication.** The parser cannot check that the named person approved a waiver; code-owner review of the org and waiver files is the control.
+- **No enforcement yet.** Nothing in the CLI enforces a data policy; the gateway that would is a separate, unbuilt project ([PLAN_2.0.md](PLAN_2.0.md)).

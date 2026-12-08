@@ -1,0 +1,23 @@
+# Synthetic project data policy for tests. No real data. extends pins the
+# SHA-256 of org.policy.toml.
+schema_version = 2
+kind = "aegisq-policy"
+level = "project"
+name = "Support project (test fixture)"
+extends = { sha256 = "36ed6d12d7337a8e09e4cbb8c4780bf3a83f94de901783b49e38d56d324bafe6" }
+project = "support"
+
+[mode]
+default = "warn"
+
+[[flow]]
+id = "support-no-source-code-out"
+match = { categories = ["source-code"], destination = ["*external"] }
+outcome = "deny"
+
+[[limit]]
+id = "pii-entities-per-hour"
+match = { categories = ["pii"], destination = ["*external"] }
+window = "1h"
+max_distinct_entities = 50
+on_exceed = "deny"

@@ -72,7 +72,9 @@ These depend on mature, validated providers, and each needs independent cryptogr
 - **Vault**: envelope re-encryption of stored data with ML-KEM (CMS KEMRecipientInfo, RFC 9936)
 - **Chain**: signature-size and fee simulator for PQ transaction signatures; custody migration planning
 - **Studio**: web UI over the CBOM and its diffs
-- **After 1.0, privacy infrastructure**: AI gateway, data-in-use policy, AIBOM, vault and audit ledger, planned in [PLAN_2.0.md](PLAN_2.0.md). Built so far, behind the non-default `experimental-ai` feature and UNREVIEWED: AI assets from dependency manifests and the CycloneDX AIBOM (`scan --ai`, `--aibom`; W1-01). Everything else is design only, and nothing is reviewed
+- **After 1.0, privacy infrastructure**: AI gateway, data-in-use policy, AIBOM, vault and audit ledger, planned in [PLAN_2.0.md](PLAN_2.0.md). Nothing is reviewed; built so far, behind non-default experimental features:
+  - [x] AI assets from dependency manifests and the CycloneDX AIBOM (`scan --ai`, `--aibom`; W1-01, `experimental-ai`, UNREVIEWED)
+  - [x] The unified data-policy document and `aegisq policy lint` (W1-04, `experimental-data-policy`, UNREVIEWED)
 
 ## Explicit non-goals
 

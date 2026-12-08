@@ -299,6 +299,11 @@ def main():
     )
     write("policy_config", "aegisq.toml", read("examples/simulated-bank/aegisq.toml"))
 
+    # Unified data-policy documents (experimental-data-policy): org, project
+    # and waiver file, synthetic.
+    for name in ("org.policy.toml", "support.policy.toml", "waivers.toml"):
+        write("data_policy", name, read("crates/aegisq-policy/tests/data_policy/" + name))
+
     # Rust syntax analysis: the syntax cases, and small inputs that stress the
     # grammar (deep nesting, nested block comments, unterminated raw strings,
     # macros, method chains).

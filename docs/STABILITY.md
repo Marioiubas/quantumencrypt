@@ -52,7 +52,10 @@ per gate and error class) and by the pinned top-level help.
   the Rust types) are published in `schemas/`:
   `aegisq-report.v1.schema.json`, `aegisq-diff.v1.schema.json`,
   `aegisq-bench.v1.schema.json`, `aegisq-policy-check.v1.schema.json`, and
-  `aegisq-policy-rules.v1.schema.json` for rule files. Adding an optional
+  `aegisq-policy-rules.v1.schema.json` for rule files. (The experimental
+  `aegisq-policy.v2.schema.json`, for the unified data-policy document of
+  the non-default `experimental-data-policy` feature, is outside this
+  contract until reviewed.) Adding an optional
   field is a minor change (the schemas allow unknown properties, so 1.x
   consumers keep validating newer 1.x output); renaming, removing or retyping
   a field needs `schema_version` "2" and a major release. Enforced by the

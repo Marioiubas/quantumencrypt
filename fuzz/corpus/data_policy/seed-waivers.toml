@@ -1,0 +1,16 @@
+# Synthetic waiver file for tests. No real data. Pinned by org.policy.toml
+# (waivers.file_sha256); a test fails with the new pin if this file changes.
+schema_version = 2
+kind = "aegisq-policy-waivers"
+name = "Corp waivers (test fixture)"
+
+[[waiver]]
+id = "support-eval-anthropic-2027q1"
+loosens = "flow"
+grant = { class = ["internal"], destination = ["anthropic-us"], operation = ["llm.chat"], outcome = "allow" }
+scope = { project = "support" }
+approved_by = "Example Approver"
+ticket = "SEC-481"
+reason = "Two-week model evaluation on internal tickets"
+granted_on = 2027-01-17
+until = 2027-01-31
