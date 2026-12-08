@@ -83,6 +83,9 @@ GATED = (
     GatedPath("G-SEC", "crates/aegisq-policy/src/rules.rs", "policy rule parser and the private-key waiver invariant"),
     GatedPath("G-SEC", "crates/aegisq-policy/src/data/format.rs", "data-policy parser: unknown keys, caps, exact hosts, waiver placement"),
     GatedPath("G-SEC", "crates/aegisq-policy/src/data/resolve.rs", "data-policy resolver: closed list, merge, outcome-based tightening check"),
+    GatedPath("G-SEC", "crates/aegisq-policy/src/data/engine.rs", "data-policy decision engine: classification, flows, built-in invariants, modes"),
+    GatedPath("G-SEC", "crates/aegisq-policy/src/data/fixture.rs", "policy test fixture parser: caps, credential-shape refusal"),
+    GatedPath("G-SEC", "crates/aegisq-policy/src/data/replay.rs", "policy test replay: coverage, baseline loosening gate"),
     GatedPath("G-CRYPTO", "crates/aegisq-report/src/attest.rs", "in-toto statements, SSHSIG verification and allowed signers"),
     GatedPath("G-CRYPTO", "crates/aegisq-cli/src/cmd/attest.rs", "attest, verify and diff --require-signed"),
 )

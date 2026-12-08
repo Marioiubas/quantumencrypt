@@ -9,7 +9,8 @@
 //!   never silently ignores a flag the user gave. The workstream that
 //!   implements a stub replaces its case here with real tests (`--ai` and
 //!   `--aibom`: W1-01, tests/ai_manifests.rs; `policy resolve`: W1-05,
-//!   tests/policy_resolve.rs; `--inventory-feed`: W1-03, tests/ai_gate.rs).
+//!   tests/policy_resolve.rs; `--inventory-feed`: W1-03, tests/ai_gate.rs;
+//!   `policy test`: W1-06, tests/policy_test.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -61,16 +62,13 @@ fn data_policy_subcommands_do_not_exist_without_the_feature() {
 
 #[cfg(feature = "experimental-data-policy")]
 #[test]
-fn data_policy_subcommands_are_stubs_that_refuse_to_run() {
+fn data_policy_subcommands_require_their_arguments() {
     let tmp = tempfile::tempdir().unwrap();
     let policy = policy_file(&tmp);
-    let out = tmp.path().join("out");
-    let out = out.to_str().unwrap();
-    expect_usage_error(&["policy", "test", "--policy", &policy, &policy, "--output", out], "not implemented yet");
-    assert!(!Path::new(out).exists(), "a stub wrote its output file");
     // The arguments the design documents are required. (`policy lint` is
     // implemented by W1-04 and tested in tests/policy_lint.rs; `policy
-    // resolve` by W1-05, in tests/policy_resolve.rs.)
+    // resolve` by W1-05, in tests/policy_resolve.rs; `policy test` by W1-06,
+    // in tests/policy_test.rs.)
     expect_usage_error(&["policy", "lint"], "required");
     expect_usage_error(&["policy", "resolve", &policy], "required");
     expect_usage_error(&["policy", "test", &policy], "required");

@@ -1,0 +1,709 @@
+//! Parser of `aegisq policy test` fixture files (docs/design/data-policy.md
+//! section 11.1). Experimental and UNREVIEWED; a G-SEC path: a new parser
+//! of untrusted input, and the guard that keeps real credentials out of
+//! committed fixtures (threat row P15).
+//!
+//! A fixture file is TOML: `schema_version = 1`, an optional
+//! `kind = "aegisq-policy-fixtures"`, an optional `policy_sha256` that pins
+//! the (effective) policy the cases were written for, and `[[case]]`
+//! entries, each a set of request facts and the expected decision:
+//!
+//! ```toml
+//! [[case]]
+//! id = "credential-never-leaves"
+//! operation = "llm.chat"
+//! destination = "openai-eu-gpt"
+//! parts = [{ role = "user", detections = [{ detector = "aws-access-key-id", count = 1 }] }]
+//! expect = { outcome = "deny", rule = "aegisq.credential-egress" }
+//! ```
+//!
+//! Fixtures carry **no real data**. Detector results are given as facts
+//! (`detections`), so a fixture never needs text that looks like a
+//! credential. Before anything else is parsed, the whole file is checked
+//! against the credential shapes of [`CREDENTIAL_SHAPES`]; a file with a
+//! match is refused, and the error names only the shape (a built-in
+//! credential detector name) and the case id, or the line when the match is
+//! outside a case's text. Neither the matched text, any part of it, its
+//! length nor a hash of it is reported. TOML errors are reported by message
+//! and line only, never with the source excerpt the parser would quote.
+//!
+//! `text` fields are accepted for readability and for the credential check;
+//! they are dropped after parsing and never reach the decision engine,
+//! which decides on facts only (content detectors are the gateway's,
+//! enforcement track W1-12).
+//!
+//! Bounds: 1 MiB per file, 4096 cases per file, 256 parts per case,
+//! 64 KiB per text, short strings capped, control characters refused
+//! (except newlines and tabs in `text`), unknown keys refused at every level.
+
+use super::engine::{Counters, Detection, Drift, Facts, Part, Scope, SourceFacts, Taint};
+use super::format::{
+    is_builtin_detector, valid_destination_id, valid_id, Class, Mode, Operation, Outcome, PolicyDate, Transform, CREDENTIAL_DETECTORS,
+};
+use crate::rules::sha256_hex;
+use regex::Regex;
+use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::Path;
+use std::sync::LazyLock;
+use time::Date;
+
+/// The fixture format's version.
+pub const FIXTURE_SCHEMA_VERSION: i64 = 1;
+/// The optional `kind` of a fixture file.
+pub const FIXTURE_KIND: &str = "aegisq-policy-fixtures";
+/// Largest fixture file read.
+pub const MAX_FIXTURE_BYTES: usize = 1024 * 1024;
+/// Most cases in one file.
+pub const MAX_CASES: usize = 4096;
+/// Most parts in one case.
+pub const MAX_PARTS: usize = 256;
+const MAX_TEXT: usize = 64 * 1024;
+const MAX_SHORT: usize = 256;
+const MAX_LIST: usize = 256;
+
+/// Why a fixture file cannot be used. Every variant is an exit-2 error in
+/// the CLI. Messages carry validated ids, fixed text, shape names and line
+/// numbers only.
+#[derive(Debug, thiserror::Error)]
+pub enum FixtureError {
+    #[error("cannot read fixture file {0}: {1}")]
+    Io(String, std::io::Error),
+    #[error("fixture file is larger than {limit} bytes")]
+    TooLarge { limit: usize },
+    #[error("invalid fixture file: {0}")]
+    Invalid(String),
+    #[error("fixture file refused: {0}; fixtures must carry no real data (give detector results as `detections` facts instead of text)")]
+    Credential(String),
+}
+
+fn invalid(msg: impl Into<String>) -> FixtureError {
+    FixtureError::Invalid(msg.into())
+}
+
+// ---------------------------------------------------------------------------
+// Credential shapes
+
+/// Credential shapes a fixture must not contain, named by the built-in
+/// credential detector they stand for. They are deliberately broad: a
+/// false positive costs a rephrased fixture; a false negative commits a
+/// key. Every pattern is linear-time (`regex`).
+pub static CREDENTIAL_SHAPES: &[(&str, &str)] = &[
+    ("openssh-private-key", r"-----BEGIN OPENSSH PRIVATE KEY-----"),
+    ("private-key-pem", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    ("aws-access-key-id", r"(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?:[^A-Za-z0-9]|$)"),
+    ("jwt", r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    (
+        "provider-api-key",
+        r"(?:^|[^A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|r8_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|xox[abprs]-[A-Za-z0-9-]{10,}|[sr]k_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,})",
+    ),
+    ("bearer-token", r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}"),
+    ("connection-string-password", r"[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@"),
+    (
+        "webhook-token",
+        r"hooks\.slack\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+|discord(?:app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+",
+    ),
+    (
+        "code-secret-assignment",
+        r#"(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key)\s*[:=]\s*["']?[^\s"',;]{8,}"#,
+    ),
+    ("dotenv", r"(?m)^\s*(?:export\s+)?[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\s*=\s*\S{8,}"),
+];
+
+static SHAPE_RES: LazyLock<Vec<Regex>> =
+    LazyLock::new(|| CREDENTIAL_SHAPES.iter().map(|(_, re)| Regex::new(re).expect("credential shape")).collect());
+
+/// The names of the shapes `text` matches, in table order. Only names are
+/// returned: never the matched text.
+pub fn credential_shapes(text: &str) -> Vec<&'static str> {
+    CREDENTIAL_SHAPES.iter().zip(SHAPE_RES.iter()).filter(|(_, re)| re.is_match(text)).map(|((n, _), _)| *n).collect()
+}
+
+/// The 1-based lines of `text` where any shape matches, with the shape.
+fn credential_lines(text: &str) -> Vec<(usize, &'static str)> {
+    let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    let line = |off: usize| starts.partition_point(|s| *s <= off);
+    let mut out = BTreeSet::new();
+    for ((name, _), re) in CREDENTIAL_SHAPES.iter().zip(SHAPE_RES.iter()) {
+        for m in re.find_iter(text).take(MAX_LIST) {
+            out.insert((line(m.start()), *name));
+        }
+    }
+    out.into_iter().collect()
+}
+
+// ---------------------------------------------------------------------------
+// The file
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFile {
+    schema_version: i64,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    policy_sha256: Option<String>,
+    #[serde(default)]
+    case: Vec<RawCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCase {
+    id: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    as_of: Option<PolicyDate>,
+    #[serde(default)]
+    principal: Option<String>,
+    #[serde(default)]
+    scope: Option<RawScope>,
+    operation: Operation,
+    destination: String,
+    #[serde(default)]
+    parts: Vec<RawPart>,
+    #[serde(default)]
+    session_taint: Option<RawTaint>,
+    #[serde(default)]
+    kill_switch: Vec<String>,
+    #[serde(default)]
+    drift: Vec<Drift>,
+    #[serde(default)]
+    counters: Option<RawCounters>,
+    #[serde(default)]
+    transform_fails: bool,
+    #[serde(default)]
+    unreachable: Vec<String>,
+    expect: RawExpect,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawScope {
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    env: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Role {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPart {
+    #[serde(default)]
+    #[allow(dead_code)]
+    role: Option<Role>,
+    #[serde(default)]
+    source: Option<RawSource>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    asserted_label: Option<String>,
+    #[serde(default)]
+    detections: Vec<RawDetection>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSource {
+    #[serde(default)]
+    mcp_server: Option<String>,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    db: Option<String>,
+    #[serde(default)]
+    schema: Option<String>,
+    #[serde(default)]
+    table: Option<String>,
+    #[serde(default)]
+    column: Option<String>,
+    #[serde(default)]
+    bucket: Option<String>,
+    #[serde(default)]
+    collection: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawDetection {
+    detector: String,
+    count: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTaint {
+    class: Class,
+    #[serde(default)]
+    categories: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCounters {
+    #[serde(default)]
+    requests: Option<u64>,
+    #[serde(default)]
+    bytes: Option<u64>,
+    #[serde(default)]
+    distinct_entities: Option<u64>,
+    #[serde(default)]
+    tool_calls: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawExpect {
+    outcome: Outcome,
+    #[serde(default)]
+    would_be: Option<Outcome>,
+    #[serde(default)]
+    rule: Option<String>,
+    #[serde(default)]
+    transform: Option<String>,
+    #[serde(default)]
+    reroute_to: Option<String>,
+    #[serde(default)]
+    mode: Option<Mode>,
+    #[serde(default)]
+    class: Option<Class>,
+    #[serde(default)]
+    effective_class: Option<Class>,
+}
+
+/// What a case expects. Fields left out are not checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Expect {
+    pub outcome: Outcome,
+    pub would_be: Option<Outcome>,
+    /// The deciding rule id.
+    pub rule: Option<String>,
+    /// A transform kind, or `None` for "none".
+    pub transform: Option<Option<super::format::TransformKind>>,
+    pub reroute_to: Option<String>,
+    pub mode: Option<Mode>,
+    pub class: Option<Class>,
+    pub effective_class: Option<Class>,
+}
+
+/// One case: its facts (without the evaluation date, when the case gives
+/// none) and its expectation.
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub id: String,
+    /// The case's own `as_of`; otherwise the run's date applies.
+    pub as_of: Option<Date>,
+    /// The facts; `as_of` is a placeholder until [`Case::facts`] fills it in.
+    facts: Facts,
+    /// Categories the case names (taint), for checking against the policy.
+    pub categories: Vec<String>,
+    pub expect: Expect,
+}
+
+impl Case {
+    /// The facts, evaluated on the case's own date or `default_as_of`.
+    pub fn facts(&self, default_as_of: Date) -> Facts {
+        Facts { as_of: self.as_of.unwrap_or(default_as_of), ..self.facts.clone() }
+    }
+
+    pub fn destination(&self) -> &str {
+        &self.facts.destination
+    }
+}
+
+/// A parsed fixture file.
+#[derive(Clone, Debug)]
+pub struct FixtureFile {
+    /// Lower-case hex SHA-256 of the bytes read.
+    pub sha256: String,
+    pub policy_sha256: Option<String>,
+    pub cases: Vec<Case>,
+}
+
+/// Read a fixture file of at most [`MAX_FIXTURE_BYTES`].
+pub fn read_file(path: &Path) -> Result<FixtureFile, FixtureError> {
+    let io = |e| FixtureError::Io(path.display().to_string(), e);
+    let file = std::fs::File::open(path).map_err(io)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FIXTURE_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(io)?;
+    parse(&bytes)
+}
+
+fn line_of(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())].matches('\n').count() + 1
+}
+
+/// A TOML error by message and line only: `toml` would quote the source.
+fn toml_error(text: &str, e: &toml::de::Error) -> FixtureError {
+    let at = e.span().map(|s| format!(" (line {})", line_of(text, s.start))).unwrap_or_default();
+    // serde messages quote keys and values between backticks or double
+    // quotes. Keep a short plain token only where it comes from the schema
+    // (the names after "expected", a missing field); replace anything else,
+    // which may be the input, and cap the message.
+    let mut msg = String::new();
+    for (i, piece) in e.message().split(['"', '`']).enumerate() {
+        if i % 2 == 0 {
+            msg.push_str(&piece.replace(|c: char| c.is_control(), " "));
+        } else if (msg.contains("expected") || msg.ends_with("missing field "))
+            && !piece.is_empty()
+            && piece.len() <= 32
+            && piece.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        {
+            msg.push_str(&format!("`{piece}`"));
+        } else {
+            msg.push_str("(value)");
+        }
+    }
+    let msg: String = msg.trim().chars().take(512).collect();
+    invalid(format!("{msg}{at}"))
+}
+
+fn short(what: &str, s: &str) -> Result<(), FixtureError> {
+    if s.is_empty() || s.chars().count() > MAX_SHORT || s.chars().any(char::is_control) {
+        return Err(invalid(format!("{what} must be 1-{MAX_SHORT} characters without control characters")));
+    }
+    Ok(())
+}
+
+fn token(what: &str, s: &str) -> Result<(), FixtureError> {
+    if valid_id(s) {
+        Ok(())
+    } else {
+        Err(invalid(format!("{what} must be 1-64 of A-Z a-z 0-9 . _ - and start with a letter or digit")))
+    }
+}
+
+fn dest_id(what: &str, s: &str) -> Result<(), FixtureError> {
+    if valid_destination_id(s) {
+        Ok(())
+    } else {
+        Err(invalid(format!("{what} must be a destination id (1-64 of a-z 0-9 -)")))
+    }
+}
+
+fn principal(what: &str, p: &str) -> Result<(), FixtureError> {
+    let ok = (p.strip_prefix("spiffe://").is_some_and(|r| !r.is_empty() && !r.starts_with('/'))
+        || p.strip_prefix("oidc:").is_some_and(|r| !r.is_empty()))
+        && p.len() <= MAX_SHORT
+        && !p.chars().any(|c| c.is_whitespace() || c.is_control());
+    if ok {
+        Ok(())
+    } else {
+        Err(invalid(format!("{what} is not a principal (spiffe://trust-domain/path or oidc:subject)")))
+    }
+}
+
+/// Parse and validate a fixture file's bytes.
+pub fn parse(bytes: &[u8]) -> Result<FixtureFile, FixtureError> {
+    if bytes.len() > MAX_FIXTURE_BYTES {
+        return Err(FixtureError::TooLarge { limit: MAX_FIXTURE_BYTES });
+    }
+    let sha256 = sha256_hex(bytes);
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid("the file is not UTF-8"))?;
+
+    // Credential shapes anywhere in the raw file, before any parser can
+    // quote it, and in every decoded string value (TOML escapes such as
+    // `\n` or `\u0041` would hide a shape from the raw scan).
+    let hits = credential_lines(text);
+    let by_case = toml::from_str::<toml::Table>(text).ok().map(|t| cases_with_shapes(&t)).unwrap_or_default();
+    if !hits.is_empty() || !by_case.is_empty() {
+        // Attribute to cases when the file parses; never show the text.
+        let msg = if by_case.is_empty() {
+            let list: Vec<String> = hits.iter().take(8).map(|(l, n)| format!("'{n}' on line {l}")).collect();
+            format!("credential-shaped text ({})", list.join(", "))
+        } else {
+            let list: Vec<String> = by_case
+                .iter()
+                .take(8)
+                .map(|(id, n)| if id == "(file)" { format!("'{n}' outside any case") } else { format!("'{n}' in case '{id}'") })
+                .collect();
+            format!("credential-shaped text ({})", list.join(", "))
+        };
+        return Err(FixtureError::Credential(msg));
+    }
+
+    let raw: RawFile = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
+    if raw.schema_version != FIXTURE_SCHEMA_VERSION {
+        return Err(invalid(format!("schema_version must be {FIXTURE_SCHEMA_VERSION}")));
+    }
+    if raw.kind.as_deref().is_some_and(|k| k != FIXTURE_KIND) {
+        return Err(invalid(format!("kind must be \"{FIXTURE_KIND}\"")));
+    }
+    if let Some(d) = &raw.description {
+        if d.chars().count() > MAX_TEXT || d.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+            return Err(invalid("description is too long or contains control characters"));
+        }
+    }
+    let policy_sha256 = match &raw.policy_sha256 {
+        Some(h) if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) => Some(h.to_ascii_lowercase()),
+        Some(_) => return Err(invalid("policy_sha256 must be 64 hexadecimal digits")),
+        None => None,
+    };
+    if raw.case.is_empty() {
+        return Err(invalid("the file has no [[case]]"));
+    }
+    if raw.case.len() > MAX_CASES {
+        return Err(invalid(format!("more than {MAX_CASES} cases")));
+    }
+    let mut seen = BTreeSet::new();
+    let mut cases = Vec::with_capacity(raw.case.len());
+    for c in raw.case {
+        token("case id", &c.id)?;
+        if !seen.insert(c.id.clone()) {
+            return Err(invalid(format!("duplicate case id '{}'", c.id)));
+        }
+        cases.push(case(c)?);
+    }
+    Ok(FixtureFile { sha256, policy_sha256, cases })
+}
+
+/// Case ids whose string values match a credential shape, with the shape.
+fn cases_with_shapes(t: &toml::Table) -> Vec<(String, &'static str)> {
+    fn strings<'a>(v: &'a toml::Value, out: &mut Vec<&'a str>) {
+        match v {
+            toml::Value::String(s) => out.push(s),
+            toml::Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+            toml::Value::Table(t) => t.values().for_each(|x| strings(x, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    // Values outside the cases (a file `description`, unknown keys).
+    let mut top = Vec::new();
+    for (k, v) in t {
+        if k != "case" || !v.is_array() {
+            strings(v, &mut top);
+        }
+    }
+    let mut names = BTreeSet::new();
+    for s in top {
+        names.extend(credential_shapes(s));
+    }
+    for n in names {
+        out.push(("(file)".to_string(), n));
+    }
+    for c in t.get("case").and_then(toml::Value::as_array).into_iter().flatten() {
+        let id = c.get("id").and_then(toml::Value::as_str).filter(|i| valid_id(i)).unwrap_or("(no valid id)");
+        let mut all = Vec::new();
+        strings(c, &mut all);
+        let mut names = BTreeSet::new();
+        for s in all {
+            names.extend(credential_shapes(s));
+        }
+        for n in names {
+            out.push((id.to_string(), n));
+        }
+    }
+    out
+}
+
+fn case(c: RawCase) -> Result<Case, FixtureError> {
+    let ctx = format!("case '{}'", c.id);
+    if let Some(d) = &c.description {
+        if d.chars().count() > MAX_TEXT || d.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t') {
+            return Err(invalid(format!("{ctx}: description is too long or contains control characters")));
+        }
+    }
+    if let Some(p) = &c.principal {
+        principal(&format!("{ctx}: principal"), p)?;
+    }
+    let scope = match c.scope {
+        Some(s) => {
+            if let Some(p) = &s.project {
+                token(&format!("{ctx}: scope.project"), p)?;
+            }
+            if let Some(e) = &s.env {
+                token(&format!("{ctx}: scope.env"), e)?;
+            }
+            Scope { project: s.project, env: s.env }
+        }
+        None => Scope::default(),
+    };
+    dest_id(&format!("{ctx}: destination"), &c.destination)?;
+    if c.parts.len() > MAX_PARTS {
+        return Err(invalid(format!("{ctx}: more than {MAX_PARTS} parts")));
+    }
+    let mut parts = Vec::with_capacity(c.parts.len());
+    for (i, p) in c.parts.into_iter().enumerate() {
+        let pctx = format!("{ctx}: parts[{i}]");
+        if let Some(t) = &p.text {
+            if t.len() > MAX_TEXT || t.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t' | '\r')) {
+                return Err(invalid(format!("{pctx}: text is longer than {MAX_TEXT} bytes or contains control characters")));
+            }
+        }
+        for (k, v) in [("label", &p.label), ("asserted_label", &p.asserted_label)] {
+            if let Some(v) = v {
+                short(&format!("{pctx}: {k}"), v)?;
+            }
+        }
+        let source = match p.source {
+            Some(s) => {
+                let f = SourceFacts {
+                    mcp_server: s.mcp_server,
+                    tool: s.tool,
+                    path: s.path,
+                    db: s.db,
+                    schema: s.schema,
+                    table: s.table,
+                    column: s.column,
+                    bucket: s.bucket,
+                    collection: s.collection,
+                };
+                let keys = [
+                    ("mcp_server", &f.mcp_server),
+                    ("tool", &f.tool),
+                    ("path", &f.path),
+                    ("db", &f.db),
+                    ("schema", &f.schema),
+                    ("table", &f.table),
+                    ("column", &f.column),
+                    ("bucket", &f.bucket),
+                    ("collection", &f.collection),
+                ];
+                if keys.iter().all(|(_, v)| v.is_none()) {
+                    return Err(invalid(format!("{pctx}: source names no key")));
+                }
+                for (k, v) in keys {
+                    if let Some(v) = v {
+                        short(&format!("{pctx}: source.{k}"), v)?;
+                    }
+                }
+                Some(f)
+            }
+            None => None,
+        };
+        if p.detections.len() > MAX_LIST {
+            return Err(invalid(format!("{pctx}: more than {MAX_LIST} detections")));
+        }
+        let mut detections = Vec::with_capacity(p.detections.len());
+        for d in p.detections {
+            if !is_builtin_detector(&d.detector) {
+                return Err(invalid(format!(
+                    "{pctx}: detections name a detector that is not built in (credential detectors: {})",
+                    CREDENTIAL_DETECTORS.join(", ")
+                )));
+            }
+            detections.push(Detection { detector: d.detector, count: d.count });
+        }
+        // The text is dropped here: the engine decides on facts only.
+        parts.push(Part { source, label: p.label, asserted_label: p.asserted_label, detections });
+    }
+    let mut categories = Vec::new();
+    let session_taint = match c.session_taint {
+        Some(t) => {
+            if t.categories.len() > MAX_LIST {
+                return Err(invalid(format!("{ctx}: session_taint has more than {MAX_LIST} categories")));
+            }
+            for cat in &t.categories {
+                token(&format!("{ctx}: session_taint.categories"), cat)?;
+            }
+            categories.extend(t.categories.iter().cloned());
+            Some(Taint { class: t.class, categories: t.categories })
+        }
+        None => None,
+    };
+    for (k, list) in [("kill_switch", &c.kill_switch), ("unreachable", &c.unreachable)] {
+        if list.len() > MAX_LIST {
+            return Err(invalid(format!("{ctx}: {k} has more than {MAX_LIST} entries")));
+        }
+        for d in list {
+            if !(k == "kill_switch" && d == "*") {
+                dest_id(&format!("{ctx}: {k}"), d)?;
+            }
+        }
+    }
+    if c.drift.len() > MAX_LIST {
+        return Err(invalid(format!("{ctx}: drift has more than {MAX_LIST} entries")));
+    }
+    let counters = c
+        .counters
+        .map(|k| Counters { requests: k.requests, bytes: k.bytes, distinct_entities: k.distinct_entities, tool_calls: k.tool_calls })
+        .unwrap_or_default();
+
+    let e = c.expect;
+    if let Some(r) = &e.rule {
+        let ok = valid_id(r) || r.strip_prefix("aegisq.").is_some_and(valid_id);
+        if !ok {
+            return Err(invalid(format!("{ctx}: expect.rule is not a rule id")));
+        }
+    }
+    let transform = match e.transform.as_deref() {
+        None => None,
+        Some("none") => Some(None),
+        Some(t) => {
+            let parsed: Transform = toml::Value::String(t.to_string())
+                .try_into()
+                .map_err(|_| invalid(format!("{ctx}: expect.transform must be none, redact or drop-field")))?;
+            Some(Some(parsed.0))
+        }
+    };
+    if let Some(r) = &e.reroute_to {
+        dest_id(&format!("{ctx}: expect.reroute_to"), r)?;
+    }
+    let expect = Expect {
+        outcome: e.outcome,
+        would_be: e.would_be,
+        rule: e.rule,
+        transform,
+        reroute_to: e.reroute_to,
+        mode: e.mode,
+        class: e.class,
+        effective_class: e.effective_class,
+    };
+    let facts = Facts {
+        as_of: Date::MIN,
+        principal: c.principal,
+        scope,
+        operation: c.operation,
+        destination: c.destination,
+        parts,
+        session_taint,
+        kill_switch: c.kill_switch,
+        drift: c.drift,
+        counters,
+        transform_fails: c.transform_fails,
+        unreachable: c.unreachable,
+    };
+    Ok(Case { id: c.id, as_of: c.as_of.map(|d| d.0), facts, categories, expect })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shapes_have_unique_known_names() {
+        let mut names = BTreeSet::new();
+        for (n, _) in CREDENTIAL_SHAPES {
+            assert!(CREDENTIAL_DETECTORS.contains(n), "{n} is not a built-in credential detector");
+            assert!(names.insert(*n));
+        }
+        assert_eq!(SHAPE_RES.len(), CREDENTIAL_SHAPES.len());
+    }
+
+    #[test]
+    fn a_toml_error_does_not_quote_the_source() {
+        let marker = "Zq7 marker value Zq7";
+        let text = format!("schema_version = 1\n[[case]]\nid = \"a\"\noperation = \"{marker}\"\n");
+        let err = parse(text.as_bytes()).unwrap_err().to_string();
+        assert!(!err.contains("marker value") && !err.contains("Zq7"), "{err}");
+        assert!(err.contains("line 4"), "{err}");
+    }
+}

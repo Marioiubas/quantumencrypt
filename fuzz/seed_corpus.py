@@ -303,6 +303,9 @@ def main():
     # and waiver file, synthetic.
     for name in ("org.policy.toml", "support.policy.toml", "waivers.toml"):
         write("data_policy", name, read("crates/aegisq-policy/tests/data_policy/" + name))
+    # The same target reads its input as an `aegisq policy test` fixture file.
+    for name in ("support.fixtures.toml", "org.fixtures.toml"):
+        write("data_policy", name, read("examples/data-policy/" + name))
 
     # Rust syntax analysis: the syntax cases, and small inputs that stress the
     # grammar (deep nesting, nested block comments, unterminated raw strings,

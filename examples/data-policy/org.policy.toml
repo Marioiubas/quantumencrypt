@@ -1,0 +1,149 @@
+# Example org data policy for `aegisq policy test` (docs/design/data-policy.md
+# sections 11 and 12, with the transform kinds of the first version: redact
+# and drop-field). Synthetic: every host is under .invalid, every name is made
+# up. Experimental and UNREVIEWED (`--features experimental-data-policy`).
+schema_version = 2
+kind = "aegisq-policy"
+level = "org"
+name = "Example Corp data policy"
+default_class = "confidential"
+
+[class.public]
+description = "Published material"
+[class.internal]
+description = "Internal, low harm if disclosed"
+[class.confidential]
+description = "Customer and business data"
+declassifiable_by = ["redact"]
+[class.restricted]
+description = "Regulated data, secrets of the business"
+waivable = false
+declassifiable_by = []
+require = { jurisdictions = ["eu"] }
+
+[categories]
+names = ["pii", "pci", "source-code", "customer-content"]
+
+[labels]
+label_asserters = ["spiffe://corp/ns/platform/sa/doc-connector"]
+map = { "Corp-Restricted" = "restricted", "Corp-Confidential" = "confidential", "Corp-Internal" = "internal" }
+
+[[source]]
+id = "crm-customers"
+match = { mcp_server = ["crm"], tool = ["get_customer", "search_customers"] }
+class = "confidential"
+categories = ["pii", "customer-content"]
+
+[[source]]
+id = "payments-db"
+match = { db = ["payments"], table = ["cards*"] }
+class = "restricted"
+categories = ["pci"]
+
+[[detector]]
+name = "email"
+raises_to = "confidential"
+adds = ["pii"]
+
+[[destination]]
+id = "openai-eu-gpt"
+kind = "llm"
+provider = "openai"
+api = "openai-chat"
+deployments = ["gpt-example-2027-01"]
+endpoints = ["api.example-provider.invalid:443"]
+tls = { server_names = ["api.example-provider.invalid"] }
+region = "eu-west"
+jurisdictions = ["eu"]
+retention = "zdr-contracted"
+training_use = "excluded-by-contract"
+credential_ref = "openai-eu-prod"
+declared_by = "Procurement, contract C-2027-014"
+declared_on = 2026-11-30
+review_by = 2027-11-30
+evidence = "https://contracts.corp.invalid/C-2027-014"
+
+[[destination]]
+id = "anthropic-us"
+kind = "llm"
+provider = "anthropic"
+api = "anthropic-messages"
+deployments = ["model-example-2027"]
+endpoints = ["api.other-provider.invalid:443/v1"]
+tls = { server_names = ["api.other-provider.invalid"] }
+region = "us-east"
+jurisdictions = ["us"]
+retention = "days:30"
+training_use = "excluded-by-contract"
+declared_by = "Procurement, contract C-2027-020"
+declared_on = 2026-11-30
+review_by = 2027-05-30
+
+[[destination]]
+id = "internal-llm"
+kind = "internal-model"
+provider = "self-hosted"
+api = "openai-chat"
+deployments = ["corp-llm-8b"]
+endpoints = ["llm.internal.corp.invalid:8443"]
+tls = { server_names = ["llm.internal.corp.invalid"] }
+region = "eu-central"
+jurisdictions = ["eu"]
+retention = "days:0"
+training_use = "excluded-by-contract"
+declared_by = "Platform team"
+declared_on = 2026-11-30
+review_by = 2027-11-30
+
+[[flow]]
+id = "public-internal-anywhere-declared"
+match = { class = ["public", "internal"], destination = ["*external"] }
+outcome = "allow"
+
+[[flow]]
+id = "conf-pii-to-eu-llm-redacted"
+match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"] }
+require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
+transform = { kind = "redact", categories = ["pii"] }
+declassifies_to = "internal"
+outcome = "allow-with-transform"
+
+[[flow]]
+id = "restricted-stays-internal"
+match = { class = ["restricted"], destination = ["*external"] }
+outcome = "reroute"
+reroute_to = "internal-llm"
+
+[[flow]]
+id = "anything-to-internal-model"
+match = { destination = ["internal-llm"] }
+outcome = "allow"
+
+[mode]
+default = "observe"
+scopes = [{ project = "payments", mode = "fail-closed" }]
+
+[[limit]]
+id = "pii-entities-per-hour"
+match = { categories = ["pii"], destination = ["*external"] }
+window = "1h"
+max_distinct_entities = 200
+on_exceed = "deny"
+
+[kill_switch]
+operators = ["oidc:security-oncall@corp.invalid"]
+fallback = { default = "deny", "openai-eu-gpt" = "internal-llm" }
+
+[waivers]
+max_days = 90
+
+[[waiver]]
+id = "support-eval-anthropic-2027q1"
+loosens = "flow"
+grant = { class = ["confidential"], destination = ["anthropic-us"], operation = ["llm.chat"], outcome = "warn" }
+scope = { project = "support" }
+approved_by = "Example Approver"
+ticket = "SEC-0000"
+reason = "Synthetic example: a short model evaluation, with a warning on each request"
+granted_on = 2027-01-15
+until = 2027-03-31

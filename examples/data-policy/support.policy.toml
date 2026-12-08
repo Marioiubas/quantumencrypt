@@ -1,0 +1,24 @@
+# Example project data policy: the support project of org.policy.toml, which
+# it pins by SHA-256. It raises the mode to `transform`, denies source code to
+# external destinations and lowers the PII limit. Synthetic.
+schema_version = 2
+kind = "aegisq-policy"
+level = "project"
+name = "Example support project"
+extends = { sha256 = "0c2d7dc5edb415bfe8176c0095447e64217b587df7ef3c97590a1f67294bede9" }
+project = "support"
+
+[mode]
+default = "transform"
+
+[[flow]]
+id = "support-no-source-code-out"
+match = { categories = ["source-code"], destination = ["*external"] }
+outcome = "deny"
+
+[[limit]]
+id = "pii-entities-per-hour"
+match = { categories = ["pii"], destination = ["*external"] }
+window = "1h"
+max_distinct_entities = 50
+on_exceed = "deny"

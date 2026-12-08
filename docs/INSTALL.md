@@ -79,7 +79,7 @@ The features can also be combined one by one:
 | `bench` | `aegisq bench kat` and `aegisq bench sizes` (AWS-LC and RustCrypto providers) | a C compiler and CMake (AWS-LC) |
 | `experimental-signing` | `aegisq attest`, `aegisq verify` and `diff --require-signed` (pure Rust); outside the stability contract, UNREVIEWED | nothing extra |
 | `experimental-ai` | Development builds of `dev/2.x` only: `scan --ai` and `--aibom` (AI assets from dependency manifests and a CycloneDX AIBOM; experimental, heuristic, outside the stability contract, UNREVIEWED; [PLAN_2.0.md](PLAN_2.0.md) W1-01) and `--inventory-feed` (W1-03, not implemented yet: it refuses to run with exit 2) | nothing extra |
-| `experimental-data-policy` | Development builds of `dev/2.x` only: `aegisq policy lint`, `policy resolve` and `policy test` ([PLAN_2.0.md](PLAN_2.0.md) W1-04 to W1-06). Experimental and UNREVIEWED; `policy test` is not implemented yet and refuses to run with exit 2 | nothing extra |
+| `experimental-data-policy` | Development builds of `dev/2.x` only: `aegisq policy lint`, `policy resolve` and `policy test` ([PLAN_2.0.md](PLAN_2.0.md) W1-04 to W1-06). Experimental and UNREVIEWED | nothing extra |
 
 For example, a scanner with syntax analysis but without the network-capable `probe`:
 

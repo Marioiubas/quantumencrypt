@@ -171,9 +171,15 @@ pub fn fuzz_config(data: &[u8]) {
 /// are bounded and free of control characters; and the lint JSON renders.
 /// A project is then resolved against the design example's org, and an org
 /// with a project that changes nothing (`data::resolve`, without the pin).
+/// An org or effective policy decides the example fixtures (`data::engine`):
+/// deterministically, `fail-closed` enforces `would_be`, and credentials
+/// are always denied. The same bytes are also read as a fixture file of
+/// `aegisq policy test` (`data::fixture`) and replayed against the example
+/// effective policy (`data::replay`).
 pub fn fuzz_data_policy(data: &[u8]) {
     use crate::data::format::{self, Document, Level, Retention, TrainingUse};
     use crate::data::lint;
+    check_fixture(data);
     let Ok(doc) = format::parse(data) else { return };
     assert_eq!(doc.sha256(), rules::sha256_hex(data));
     if let Document::Policy(p) = &doc {
@@ -217,6 +223,88 @@ pub fn fuzz_data_policy(data: &[u8]) {
             Level::Effective => {
                 let refused = crate::data::resolve::resolve_unpinned(data, MINIMAL_PROJECT);
                 assert!(refused.is_err(), "an effective policy was resolved as a parent");
+            }
+        }
+        if p.level() != Level::Project {
+            check_decisions(p);
+        }
+    }
+}
+
+/// The example fixtures of `aegisq policy test`, with the org and project
+/// they test.
+const FIXTURES: &[u8] = include_bytes!("../../../examples/data-policy/support.fixtures.toml");
+const EXAMPLE_ORG: &[u8] = include_bytes!("../../../examples/data-policy/org.policy.toml");
+const EXAMPLE_PROJECT: &[u8] = include_bytes!("../../../examples/data-policy/support.policy.toml");
+
+static EXAMPLE_CASES: LazyLock<Vec<crate::data::fixture::Case>> =
+    LazyLock::new(|| crate::data::fixture::parse(FIXTURES).expect("the example fixtures parse").cases);
+
+static EFFECTIVE: LazyLock<Box<crate::data::format::DataPolicy>> =
+    LazyLock::new(|| crate::data::resolve::resolve(EXAMPLE_ORG, EXAMPLE_PROJECT).expect("the example project resolves").policy);
+
+/// `data::engine`: invariants that hold for every policy.
+fn check_decisions(p: &crate::data::format::DataPolicy) {
+    use crate::data::engine;
+    use crate::data::format::{Mode, Outcome};
+    for c in EXAMPLE_CASES.iter() {
+        for as_of in [DATES[1], DATES[3]] {
+            let mut f = c.facts(as_of);
+            let d = engine::evaluate(p, &f);
+            assert_eq!(engine::evaluate(p, &f), d, "evaluation is not deterministic");
+            assert!(d.rules.len() <= 4096 && d.waivers.len() <= 4096);
+            if d.mode == Mode::FailClosed {
+                assert_eq!(d.outcome, d.would_be, "fail-closed did not enforce would_be");
+            }
+            if d.outcome == Outcome::Reroute {
+                assert!(d.reroute_to.is_some(), "a reroute without a target");
+            }
+            let _ = serde_json::to_string(&d);
+            f.parts.push(engine::Part {
+                detections: vec![engine::Detection { detector: "private-key-pem".into(), count: 1 }],
+                ..Default::default()
+            });
+            let d = engine::evaluate(p, &f);
+            assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::CREDENTIAL_EGRESS), "a credential was not denied");
+        }
+    }
+}
+
+/// `data::fixture` and `data::replay`: a fixture file that parses has
+/// valid ids and replays; a refused one never quotes credential-shaped
+/// text.
+fn check_fixture(data: &[u8]) {
+    use crate::data::fixture::{self, FixtureError};
+    use crate::data::replay;
+    match fixture::parse(data) {
+        Ok(file) => {
+            assert!(!file.cases.is_empty() && file.cases.len() <= fixture::MAX_CASES);
+            assert!(file.cases.iter().all(|c| crate::data::format::valid_id(&c.id)));
+            let p = &**EFFECTIVE;
+            let info = replay::PolicyInfo { file: None, sha256: p.sha256.clone(), level: "effective", name: None, parent: None };
+            let fixtures = [("fuzz".to_string(), file)];
+            let run = |baseline: Option<&[u8]>| {
+                replay::run(replay::Run {
+                    policy: p,
+                    policy_info: info.clone(),
+                    fixtures: &fixtures,
+                    as_of: DATES[1],
+                    baseline: baseline.map(|b| (b, None)),
+                    require_coverage: true,
+                    fail_on_change: Some(replay::FailOnChange::Any),
+                })
+            };
+            if let Ok(report) = run(None) {
+                let json = report.to_json();
+                let again = run(Some(json.as_bytes())).expect("a report is a valid baseline");
+                assert!(!again.change_gate_failed(), "a run changed against its own report");
+            }
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            assert!(msg.chars().count() <= 4096 && !msg.contains('\n'), "a fixture error is unbounded or multi-line");
+            if let FixtureError::Credential(_) = e {
+                assert!(fixture::credential_shapes(&msg).is_empty(), "a refusal quotes a credential shape");
             }
         }
     }

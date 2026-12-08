@@ -78,6 +78,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] AI rules and the built-in `aegisq.ai-credential` rule in `policy check`, the inventory feed (`scan --inventory-feed`) and the AI corpus gate (W1-03, `experimental-ai`, UNREVIEWED; human spot-check of the AI labels pending)
   - [x] The unified data-policy document and `aegisq policy lint` (W1-04, `experimental-data-policy`, UNREVIEWED)
   - [x] Org to project inheritance with the outcome-based tightening check, `aegisq policy resolve` (W1-05, `experimental-data-policy`, UNREVIEWED)
+  - [x] The decision engine and `aegisq policy test`: fixture replay, coverage and the decision-diff gate (W1-06, `experimental-data-policy`, UNREVIEWED)
 
 ## Explicit non-goals
 

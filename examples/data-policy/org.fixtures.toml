@@ -1,0 +1,74 @@
+# Example `aegisq policy test` fixtures for the org policy alone, which runs
+# in `observe` mode except for the payments project (`fail-closed`).
+# Synthetic: no real data. Run:
+#
+#   aegisq policy test --policy examples/data-policy/org.policy.toml \
+#       examples/data-policy/org.fixtures.toml --as-of 2027-02-01
+schema_version = 1
+kind = "aegisq-policy-fixtures"
+
+[[case]]
+id = "observe-forwards-and-records-a-would-be-deny"
+scope = { project = "marketing" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+expect = { outcome = "allow", would_be = "deny", mode = "observe", rule = "aegisq.default-deny" }
+
+[[case]]
+id = "observe-still-blocks-credentials"
+scope = { project = "marketing" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", detections = [{ detector = "provider-api-key", count = 1 }] }]
+expect = { outcome = "deny", would_be = "deny", mode = "observe", rule = "aegisq.credential-egress" }
+
+[[case]]
+id = "observe-enforces-the-kill-switch"
+scope = { project = "marketing" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user", label = "Corp-Internal" }]
+kill_switch = ["*"]
+expect = { outcome = "deny", mode = "observe", rule = "aegisq.kill-switch" }
+
+[[case]]
+id = "observe-records-an-unknown-destination"
+scope = { project = "marketing" }
+operation = "llm.chat"
+destination = "unlisted-provider"
+expect = { outcome = "allow", would_be = "deny", rule = "aegisq.unknown-destination" }
+
+[[case]]
+id = "payments-is-fail-closed"
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user" }]
+expect = { outcome = "deny", mode = "fail-closed" }
+
+[[case]]
+id = "a-listed-asserter-raises-the-class"
+principal = "spiffe://corp/ns/platform/sa/doc-connector"
+scope = { project = "payments" }
+operation = "rag.retrieve"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", label = "Corp-Internal", asserted_label = "Corp-Restricted" }]
+expect = { outcome = "reroute", reroute_to = "internal-llm", class = "restricted" }
+
+[[case]]
+id = "an-unlisted-principal-cannot-assert-a-label"
+principal = "spiffe://corp/ns/payments/sa/agent"
+scope = { project = "payments" }
+operation = "rag.retrieve"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", label = "Corp-Internal", asserted_label = "Corp-Restricted" }]
+expect = { outcome = "allow", class = "internal", rule = "public-internal-anywhere-declared" }
+
+[[case]]
+id = "the-email-detector-raises-internal-data"
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Internal", detections = [{ detector = "email", count = 2 }] }]
+expect = { outcome = "allow-with-transform", class = "confidential", effective_class = "internal", transform = "redact" }

@@ -1,0 +1,169 @@
+# Example `aegisq policy test` fixtures for the support project
+# (docs/design/data-policy.md section 11.1). Synthetic: no real data. Run:
+#
+#   aegisq policy test --policy examples/data-policy/support.policy.toml \
+#       --parent examples/data-policy/org.policy.toml \
+#       examples/data-policy/support.fixtures.toml --as-of 2027-02-01 --require-coverage
+#
+# The project runs in `transform` mode, so `outcome` is what the gateway
+# would do and `would_be` the decision before the mode. Detector results are
+# facts (`detections`); text is only checked for credential shapes, and a
+# fixture whose text looks like a credential is refused.
+schema_version = 1
+kind = "aegisq-policy-fixtures"
+
+# The three examples of section 11.1 (with redact in place of pseudonymize,
+# which is deferred until its G-CRYPTO review).
+
+[[case]]
+id = "crm-pii-to-eu-llm-is-redacted"
+as_of = 2027-02-01
+principal = "spiffe://corp/ns/support/sa/triage-agent"
+scope = { project = "support", env = "prod" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [
+  { role = "user", source = { mcp_server = "crm", tool = "get_customer" } },
+  { role = "user", text = "Customer jane@example.invalid asked about invoice 42" },
+]
+expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "redact", effective_class = "internal" }
+
+[[case]]
+id = "restricted-session-cannot-call-web-tool"
+scope = { project = "support" }
+operation = "mcp.tool_call"
+destination = "web-search"
+session_taint = { class = "restricted" }
+expect = { outcome = "deny", rule = "aegisq.unknown-destination" }
+
+[[case]]
+id = "credential-never-leaves"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", detections = [{ detector = "aws-access-key-id", count = 1 }] }]
+expect = { outcome = "deny", rule = "aegisq.credential-egress" }
+
+# Transform and reroute failures deny in `transform` mode (section 7.1, P27).
+
+[[case]]
+id = "transform-failure-denies"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { mcp_server = "crm", tool = "search_customers" } }]
+transform_fails = true
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.transform-failed", mode = "transform" }
+
+[[case]]
+id = "restricted-card-data-is-rerouted"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { db = "payments", table = "cards_2027" } }]
+expect = { outcome = "reroute", reroute_to = "internal-llm", rule = "restricted-stays-internal", class = "restricted" }
+
+[[case]]
+id = "reroute-to-a-killed-target-denies"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { db = "payments", table = "cards_2027" } }]
+kill_switch = ["internal-llm"]
+expect = { outcome = "deny", rule = "aegisq.reroute-failed" }
+
+[[case]]
+id = "unreachable-reroute-target-denies"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { db = "payments", table = "cards_2027" } }]
+unreachable = ["internal-llm"]
+expect = { outcome = "deny", rule = "aegisq.reroute-failed" }
+
+# Built-in invariants and the default deny.
+
+[[case]]
+id = "kill-switch-falls-back-to-internal-model"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Internal" }]
+kill_switch = ["openai-eu-gpt"]
+expect = { outcome = "reroute", reroute_to = "internal-llm", rule = "aegisq.kill-switch" }
+
+[[case]]
+id = "drift-denies"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Internal" }]
+drift = ["redirect"]
+expect = { outcome = "deny", rule = "aegisq.destination-drift" }
+
+[[case]]
+id = "confidential-without-a-rule-is-denied"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user" }]
+expect = { outcome = "deny", rule = "aegisq.default-deny", class = "confidential" }
+
+[[case]]
+id = "lapsed-declaration-denies"
+as_of = 2027-12-15
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+expect = { outcome = "deny", rule = "conf-pii-to-eu-llm-redacted" }
+
+# The project's own rules.
+
+[[case]]
+id = "too-many-pii-entities-in-the-window"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+counters = { distinct_entities = 60 }
+expect = { outcome = "deny", rule = "pii-entities-per-hour" }
+
+[[case]]
+id = "source-code-deny-is-replaced-by-a-transform-in-transform-mode"
+description = "Section 7.1: in transform mode a would-be deny is denied only if no transform or reroute rule applies."
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+session_taint = { class = "confidential", categories = ["source-code"] }
+expect = { outcome = "allow-with-transform", would_be = "deny", rule = "conf-pii-to-eu-llm-redacted", transform = "redact" }
+
+[[case]]
+id = "source-code-to-an-external-model-is-denied"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user", label = "Corp-Internal" }]
+session_taint = { class = "internal", categories = ["source-code"] }
+expect = { outcome = "deny", rule = "support-no-source-code-out" }
+
+# The org's waiver for the support project.
+
+[[case]]
+id = "evaluation-waiver-warns"
+as_of = 2027-02-01
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user" }]
+expect = { outcome = "warn", would_be = "warn" }
+
+[[case]]
+id = "evaluation-waiver-has-expired"
+as_of = 2027-04-01
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user" }]
+expect = { outcome = "deny", rule = "aegisq.default-deny" }
