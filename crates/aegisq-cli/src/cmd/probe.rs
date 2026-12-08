@@ -17,8 +17,9 @@ pub struct ProbeArgs {
     /// with host, port and protocol). Nothing outside it is ever contacted.
     #[arg(long, value_name = "FILE")]
     allow_list: PathBuf,
-    /// Probe only these allow-listed endpoints (`tls://host:port`, `ssh://host:port`
-    /// or `host:port`). Default: every entry.
+    /// Probe only these allow-listed endpoints (`tls://host:port`, `ssh://host:port`,
+    /// `smtp-starttls://`, `ldap-starttls://`, `postgres-starttls://` or `host:port`).
+    /// Default: every entry.
     targets: Vec<String>,
     /// Connect, read and write timeout per connection, in seconds (1 to 60).
     #[arg(long, default_value_t = 5)]
@@ -46,8 +47,10 @@ pub fn run(a: ProbeArgs) -> Result<ExitCode> {
     let targets = match list.select(&a.targets) {
         Ok(t) => t,
         Err(e) => {
-            if let (Some(log), AllowListError::NotAllowed(request)) = (audit.as_mut(), &e) {
-                log.record(&Contact::refused(request)).context("writing the audit log")?;
+            if let (Some(log), AllowListError::NotAllowed(_)) = (audit.as_mut(), &e) {
+                for request in list.unlisted(&a.targets) {
+                    log.record(&Contact::refused(&request)).context("writing the audit log")?;
+                }
             }
             return Err(e.into());
         }

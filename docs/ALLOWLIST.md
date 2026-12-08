@@ -36,7 +36,7 @@ password_env = "AEGISQ_DMZ_PASS"  # never the credentials themselves
 
 | Key | Required | Meaning |
 |---|---|---|
-| `host` | yes | One host name (labels of letters, digits and inner hyphens, at most 253 characters) or one IPv4 or IPv6 address (an IPv6 address may be written in brackets). Compared in lower case. |
+| `host` | yes | One host name (labels of letters, digits and inner hyphens, at most 253 characters) or one IPv4 or IPv6 address (an IPv6 address may be written in brackets). Compared in lower case; an IP address is kept in its canonical spelling (RFC 5952 for IPv6), so `2001:DB8:0:0::A` and `2001:db8::a` are one endpoint, and a request matches whichever spelling it uses. |
 | `port` | yes | 1 to 65535. |
 | `protocol` | yes | One of the protocol values below. |
 | `address` | no | An IPv4 or IPv6 address: the only address the probe contacts for this target (the *pin*). |
@@ -75,7 +75,7 @@ passed to the TLS handshake, and TLS 1.0/1.1 acceptance is not tested.
 | `name` | yes | 1 to 64 characters of letters, digits, `.`, `_` and `-`, starting with a letter or digit. Unique within the file. |
 | `protocol` | yes | `socks5` (RFC 1928). |
 | `host`, `port`, `address` | `host` and `port` | Validated exactly as for targets. The proxy is contacted at one address by the same rule as a target. |
-| `username_env`, `password_env` | no, but both or neither | Names of environment variables (letters, digits and `_`, not starting with a digit, at most 128 characters) that hold the RFC 1929 username and password. Without them the proxy is used without authentication. |
+| `username_env`, `password_env` | no, but both or neither | Names of environment variables (letters, digits and `_`, not starting with a digit, at most 128 characters) that hold the RFC 1929 username and password. Without them the proxy is used without authentication. A proxy with credentials must have an `address` pin or an IP address as its `host` (refused at load otherwise): RFC 1929 sends the credentials in clear text, so the address they go to must not be decided by a DNS answer. |
 
 The proxy itself must be an allow-list entry: a target can only go through a
 proxy declared as a `[[proxy]]` entry in the same file, which is validated
@@ -170,10 +170,11 @@ ASSOCIATE or GSSAPI authentication.
 
 `aegisq probe --audit-log FILE` appends one JSON object per line to `FILE` for
 every target the run processes, including failures and skipped targets, and
-for a command-line request the allow-list refuses. The file is opened before
+for each command-line request the allow-list refuses. The file is opened before
 any target is contacted (if it cannot be opened, the run stops with exit
 code 2 and contacts nothing), in append mode, created owner-only (0600) on
-Unix, and never through a symbolic link. A target that is contacted gets two
+Unix (an existing file keeps its mode: set it yourself if the log is shared),
+and never through a symbolic link. A target that is contacted gets two
 lines: an `attempt` line once its address is chosen and before any connection
 is opened, and a final line when it is finished, before the next target is
 started. If a line cannot be written the run stops at once with exit code 2:

@@ -422,6 +422,24 @@ fn a_proxy_that_is_not_an_allow_list_entry_is_rejected() {
 }
 
 #[test]
+fn a_proxy_with_credentials_must_not_be_found_by_dns() {
+    let target = "\n[[target]]\nhost = \"a.example\"\nport = 443\nprotocol = \"tls\"\nproxy = \"dmz\"\n";
+    let named = PROXY.replace("PORT", "1080").replace("host = \"127.0.0.1\"", "host = \"socks.corp.example\"");
+    let err = AllowList::from_toml(&format!("{named}{target}")).unwrap_err().to_string();
+    assert!(err.contains("address pin"), "{err}");
+    // A pin, or an IP address as the host, is accepted.
+    let pinned = named.replace("port = 1080", "port = 1080\naddress = \"10.20.0.9\"");
+    assert!(AllowList::from_toml(&format!("{pinned}{target}")).is_ok());
+    for ip in ["10.20.0.9", "[::1]"] {
+        let by_ip = named.replace("socks.corp.example", ip);
+        assert!(AllowList::from_toml(&format!("{by_ip}{target}")).is_ok(), "{ip}");
+    }
+    // Without credentials a named, unpinned proxy is still allowed.
+    let open = named.replace("username_env = \"AEGISQ_TEST_SOCKS_USER\"\n", "").replace("password_env = \"AEGISQ_TEST_SOCKS_PASS\"\n", "");
+    assert!(AllowList::from_toml(&format!("{open}{target}")).is_ok());
+}
+
+#[test]
 fn credentials_in_the_allow_list_are_refused_without_echoing_them() {
     for key in ["password", "username"] {
         let text = format!(

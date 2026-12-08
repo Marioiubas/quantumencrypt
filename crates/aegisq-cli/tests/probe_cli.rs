@@ -225,14 +225,16 @@ fn audit_log_records_every_contact_and_appends() {
     assert!(!fs.is_empty());
     assert!(fs.iter().all(|f| f["address"] == "127.0.0.1"), "{fs:?}");
 
-    // A second run appends; a refused request is recorded and exits 2.
-    let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", log.to_str().unwrap(), "tls://192.0.2.7:443"]);
+    // A second run appends; every refused request is recorded and the run exits 2.
+    let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", log.to_str().unwrap(), "tls://192.0.2.7:443", "tls://192.0.2.8:443"]);
     assert_eq!(out.status.code(), Some(2));
     let lines = audit_lines(&log);
-    assert_eq!(lines.len(), 7);
-    assert_eq!(lines[6]["target"], "tls://192.0.2.7:443");
-    assert_eq!(lines[6]["outcome"], "refused");
-    assert!(lines[6]["address"].is_null());
+    assert_eq!(lines.len(), 8);
+    for (line, target) in [(6, "tls://192.0.2.7:443"), (7, "tls://192.0.2.8:443")] {
+        assert_eq!(lines[line]["target"], target);
+        assert_eq!(lines[line]["outcome"], "refused");
+        assert!(lines[line]["address"].is_null());
+    }
 }
 
 /// The audit log is opened before anything is contacted: if it cannot be,

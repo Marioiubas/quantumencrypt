@@ -186,11 +186,11 @@ pub struct AllowList {
 fn validate_host(host: &str) -> Result<String, String> {
     let h = host.trim();
     let bare = h.trim_start_matches('[').trim_end_matches(']');
-    if bare.parse::<IpAddr>().is_ok() {
-        // Lower case, like host names, so `select` (which compares in lower
-        // case) finds IPv6 entries written with upper-case hex. The address
-        // is the same; nothing else is normalised.
-        return Ok(bare.to_ascii_lowercase());
+    if let Ok(ip) = bare.parse::<IpAddr>() {
+        // The canonical spelling (RFC 5952 for IPv6: lower case, shortest
+        // form), so one address written two ways is one endpoint, and
+        // `select` finds it however the request spells it.
+        return Ok(ip.to_string());
     }
     if h.is_empty() || h.len() > 253 {
         return Err("host must be 1 to 253 characters".into());
@@ -294,6 +294,13 @@ fn proxy_from(e: ProxyEntry) -> Result<Proxy, String> {
             ));
         }
     }
+    // Credentials go to whatever answers at the proxy's address in clear
+    // text, so that address must not be decided by a DNS answer.
+    if e.username_env.is_some() && address.is_none() && host.parse::<IpAddr>().is_err() {
+        return Err("a proxy with credentials needs an address pin or an IP address as its host: \
+                    the credentials must not go wherever a DNS answer points"
+            .into());
+    }
     Ok(Proxy {
         name: e.name,
         protocol: e.protocol,
@@ -380,8 +387,7 @@ impl AllowList {
         }
         let mut out = Vec::new();
         for r in requested {
-            let lower = r.trim().to_ascii_lowercase();
-            let matches: Vec<&Target> = self.targets.iter().filter(|t| t.to_string() == lower || t.authority() == lower).collect();
+            let matches = self.matching(r);
             if matches.is_empty() {
                 return Err(AllowListError::NotAllowed(r.clone()));
             }
@@ -393,6 +399,31 @@ impl AllowList {
         }
         Ok(out)
     }
+
+    /// The requests that match no entry, in the order given, so every
+    /// refused request can be recorded, not only the first.
+    pub fn unlisted(&self, requested: &[String]) -> Vec<String> {
+        requested.iter().filter(|r| self.matching(r).is_empty()).cloned().collect()
+    }
+
+    fn matching(&self, request: &str) -> Vec<&Target> {
+        let wanted = canonical_request(request);
+        self.targets.iter().filter(|t| t.to_string() == wanted || t.authority() == wanted).collect()
+    }
+}
+
+/// A request in lower case, with a bracketed IPv6 address in its canonical
+/// spelling, to compare with entries (whose IP hosts are canonical).
+fn canonical_request(request: &str) -> String {
+    let lower = request.trim().to_ascii_lowercase();
+    if let (Some(open), Some(close)) = (lower.find('['), lower.find(']')) {
+        if open < close {
+            if let Ok(ip) = lower[open + 1..close].parse::<std::net::Ipv6Addr>() {
+                return format!("{}{}{}", &lower[..=open], ip, &lower[close..]);
+            }
+        }
+    }
+    lower
 }
 
 #[cfg(test)]
@@ -400,6 +431,25 @@ mod tests {
     use super::*;
 
     const LIST: &str = "[[target]]\nhost = \"Online.Bank.example\"\nport = 443\nprotocol = \"tls\"\n\n[[target]]\nhost = \"10.0.0.5\"\nport = 22\nprotocol = \"ssh\"\n\n[[target]]\nhost = \"::1\"\nport = 8443\nprotocol = \"tls\"\n";
+
+    #[test]
+    fn one_ipv6_address_written_two_ways_is_one_endpoint() {
+        let long = "[[target]]\nhost = \"2001:DB8:0:0:0:0:0:A\"\nport = 443\nprotocol = \"tls\"\n";
+        let a = AllowList::from_toml(long).unwrap();
+        assert_eq!(a.targets[0].host, "2001:db8::a");
+        assert_eq!(a.select(&["tls://[2001:db8::a]:443".into()]).unwrap().len(), 1);
+        assert_eq!(a.select(&["[2001:0db8:0000::000a]:443".into()]).unwrap().len(), 1);
+        // The same endpoint twice with different pins is refused however it is spelled.
+        let twice = format!("{long}address = \"2001:db8::a\"\n\n[[target]]\nhost = \"2001:db8::a\"\nport = 443\nprotocol = \"tls\"\naddress = \"2001:db8::b\"\n");
+        assert!(AllowList::from_toml(&twice).is_err());
+    }
+
+    #[test]
+    fn every_unlisted_request_is_named() {
+        let a = AllowList::from_toml(LIST).unwrap();
+        let asked: Vec<String> = ["10.0.0.5:22", "a.example:443", "tls://[::1]:8443", "10.0.0.5:23"].map(String::from).into();
+        assert_eq!(a.unlisted(&asked), ["a.example:443", "10.0.0.5:23"]);
+    }
 
     #[test]
     fn parses_and_selects_exact_entries() {
@@ -419,11 +469,12 @@ mod tests {
     fn ipv6_entries_in_upper_case_can_be_selected() {
         let a = AllowList::from_toml("[[target]]\nhost = \"2001:DB8::A\"\nport = 22\nprotocol = \"ssh\"\n").unwrap();
         assert_eq!(a.targets[0].to_string(), "ssh://[2001:db8::a]:22");
-        for r in ["ssh://[2001:db8::a]:22", "SSH://[2001:DB8::A]:22", "[2001:db8::a]:22"] {
+        // The same address in any spelling names the entry (since 0.8).
+        for r in ["ssh://[2001:db8::a]:22", "SSH://[2001:DB8::A]:22", "[2001:db8::a]:22", "ssh://[2001:db8:0::a]:22"] {
             assert_eq!(a.select(&[r.into()]).unwrap(), a.targets, "{r}");
         }
-        // Still exact: another address, or the same one in another spelling, is refused.
-        for r in ["ssh://[2001:db8::b]:22", "ssh://[2001:db8:0::a]:22", "ssh://[2001:db8::a]:2222"] {
+        // Still exact: another address or port is refused.
+        for r in ["ssh://[2001:db8::b]:22", "ssh://[2001:db8::a]:2222"] {
             assert!(matches!(a.select(&[r.into()]), Err(AllowListError::NotAllowed(_))), "{r}");
         }
     }

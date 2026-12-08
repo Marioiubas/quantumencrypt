@@ -815,6 +815,15 @@ Amendment after 08-01 (lead): the allow-list v2 and its QA fixes are integrated 
 - Hosts that look numeric but are not standard IP addresses are refused at load (`validate_host`); keep that when touching allow.rs.
 - Deferred QA nits (lead, before 09-01): an existing audit file keeps its mode; only the first refused request is logged; IPv6 literal spellings are not canonicalised (`2001:db8::a` vs its long form).
 
+Amended at the v0.8 close (lead):
+- All five workstreams are integrated (`ade55af`, `0378ddc`, `2c0e8b1`, `d136663`, `413f6cf`, `ad27636`). Integration decision: the TLS 1.0/1.1 check runs for `tls` targets only, since running it through STARTTLS was never tested; STARTTLS summaries say so. `not_supported_yet()` is gone; `skipped` now means only unusable proxy credentials.
+- A second-agent security review of the v0.8 probe diff found nothing must-fix. Its two should-fix items are fixed: the TLS 1.0/1.1 reply must arrive whole within one timeout (a trickling server could hold a connection for days), and a `[[proxy]]` with credentials must be pinned or written as an IP address (a spoofed DNS answer could otherwise receive the clear-text RFC 1929 credentials). Nits left: the SMTP reply parser re-parses from the start on each read (bounded CPU), and credential bytes are not zeroised.
+- The deferred 08-01 nits: every refused request is now logged, and IP hosts are kept in canonical spelling (one IPv6 address written two ways is one endpoint). An existing audit file keeps its mode; this is documented rather than changed, because changing an operator's file is surprising.
+- Lead decisions: an unpinned proxied target whose host is an IP address is sent as ATYP IPv4/IPv6 (resolved_by `literal`), as ALLOWLIST.md says; `legacy.rs`, `socks.rs` and `starttls/` join G-SEC. `Finding.address` stays in the native JSON report only: CBOM and SARIF do not carry it in 1.0 (adding it later is additive).
+- ROADMAP: STARTTLS, TLS 1.0/1.1 and SOCKS5 are checked; QUIC/HTTP3 and SSH host-key capture stay open for after 1.0.
+- For 09-02: the new fuzz targets (`smtp_reply`, `server_hello`, `ldap_ber`, `socks_reply`) join the sustained campaign.
+- Version 0.8.0 and CHANGELOG; ready-to-tag note; then 0.9.0-dev.
+
 ### 08-01-allowlist-semantics: Allow-list v2 semantics, single-address connect, audit log (security-critical, run alone)
 
 First write docs/ALLOWLIST.md, the allow-list specification:

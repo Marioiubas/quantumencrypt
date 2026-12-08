@@ -6,7 +6,11 @@ No version has been tagged yet. The entries below name the commits each version 
 
 ## [Unreleased]
 
-Development towards 0.8.0. The workspace version is `0.8.0-dev`.
+Development towards 0.9.0. The workspace version is `0.9.0-dev`.
+
+## [0.8.0] - 2026-12-08
+
+Probe coverage for the protocols banks run: STARTTLS for SMTP, LDAP and PostgreSQL, TLS 1.0/1.1 acceptance, and targets reached through an allow-listed SOCKS5 proxy. The allow-list is now specified ([docs/ALLOWLIST.md](docs/ALLOWLIST.md)): one IP address per entry, chosen once, with an optional pin, the address recorded in findings, and an append-only audit log with a line written before every contact. Every plaintext byte the probe sends is listed in docs/THREAT_MODEL.md (T8) and asserted by tests. Human review of the new G-SEC paths (`aegisq-probe` `allow.rs`, `lib.rs`, `legacy.rs`, `socks.rs` and `starttls/`) is pending ([docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md)). CI could not run on this release because GitHub Actions jobs were refused for account billing; `scripts/verify.sh` passed locally.
 
 ### Added
 
@@ -22,6 +26,9 @@ Development towards 0.8.0. The workspace version is `0.8.0-dev`.
 
 - `aegisq probe` contacts exactly one IP address per allow-list entry: the pin, the host itself when it is an address, or the first address its name resolves to, resolved once per target. Before, every handshake re-resolved the name and connected to the first address that accepted, so one entry could reach several hosts. A target whose address refuses is now reported unreachable instead of being tried on the next address. Warnings about a target name the address.
 - Allow-list parse errors give a line and column without quoting the source line.
+- A `[[proxy]]` with `username_env`/`password_env` must have an `address` pin or an IP address as its host; otherwise the allow-list is refused at load (exit 2), so a DNS answer cannot send the clear-text SOCKS5 credentials to another host.
+- An IPv6 host is kept in its canonical spelling, so one address written two ways is one endpoint and a request in either spelling selects it; with `--audit-log`, every unlisted request is recorded as `refused`, not only the first.
+- The TLS 1.0/1.1 check gives the server one timeout for its whole reply, not one per read, so a server trickling bytes cannot stall the run.
 
 ## [0.7.0] - 2026-12-08
 

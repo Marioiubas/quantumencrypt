@@ -41,6 +41,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, TcpStream};
+use std::time::{Duration, Instant};
 
 /// The largest record body read: 2^14 bytes, the TLS plaintext limit.
 pub const MAX_RECORD: usize = 16 * 1024;
@@ -330,6 +331,28 @@ fn server_hello(offered: Version, body: &[u8]) -> Verdict {
     }
 }
 
+/// Reply budget when the stream carries no read timeout (connections made by
+/// the probe always do).
+const DEFAULT_REPLY_BUDGET: Duration = Duration::from_secs(10);
+
+/// A reader that fails with `TimedOut` once `until` has passed, setting the
+/// socket's read timeout to the time left before every read.
+struct ByDeadline<'a> {
+    s: &'a mut TcpStream,
+    until: Instant,
+}
+
+impl Read for ByDeadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.s.set_read_timeout(Some(left))?;
+        self.s.read(buf)
+    }
+}
+
 /// Offer `version` over one fresh connection from `connect` and judge the
 /// reply. Never fails: a connection that cannot be made or used is
 /// [`Verdict::Unknown`].
@@ -341,7 +364,11 @@ pub fn probe_version(version: Version, host: &str, connect: &mut dyn FnMut() -> 
     if let Err(e) = sock.write_all(&client_hello(version, host)).and_then(|()| sock.flush()) {
         return Verdict::Unknown(format!("could not send the ClientHello: {}", aegisq_core::finding::redact(&e.to_string())));
     }
-    let verdict = read_server_hello(version, &mut sock);
+    // The whole reply must arrive within one timeout, not one timeout per
+    // read: a server trickling a byte at a time would otherwise hold the
+    // probe for days.
+    let budget = sock.read_timeout().ok().flatten().unwrap_or(DEFAULT_REPLY_BUDGET);
+    let verdict = read_server_hello(version, &mut ByDeadline { s: &mut sock, until: Instant::now() + budget });
     let _ = sock.shutdown(std::net::Shutdown::Both);
     verdict
 }
@@ -354,6 +381,35 @@ pub fn probe(host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trickling_reply_is_cut_off_at_one_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut hello = [0u8; 512];
+            let _ = c.read(&mut hello);
+            // A valid header promising 16 KiB, then one byte every 100 ms.
+            let _ = c.write_all(&[22, 3, 1, 0x40, 0]);
+            for _ in 0..40 {
+                if c.write_all(&[2]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let started = Instant::now();
+        let verdict = probe_version(Version::Tls10, "bank.example", &mut || {
+            let s = TcpStream::connect(addr)?;
+            s.set_read_timeout(Some(Duration::from_millis(500)))?;
+            Ok(s)
+        });
+        let took = started.elapsed();
+        assert!(matches!(&verdict, Verdict::Unknown(r) if r.contains("no reply within the timeout")), "{verdict:?}");
+        assert!(took < Duration::from_secs(2), "took {took:?}");
+        let _ = server.join();
+    }
 
     fn judge(offered: Version, data: &[u8]) -> Verdict {
         read_server_hello(offered, &mut &data[..])
