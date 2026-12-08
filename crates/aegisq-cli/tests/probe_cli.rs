@@ -164,7 +164,18 @@ fn audit_log_records_every_contact_and_appends() {
     let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", log.to_str().unwrap(), "--format", "json"]);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
 
-    let lines = audit_lines(&log);
+    let all = audit_lines(&log);
+    assert_eq!(all.len(), 5, "{all:?}");
+    // A contacted target has an attempt line, with the same address, ahead
+    // of its final line; a skipped one has only the final line.
+    let attempts: Vec<&Value> = all.iter().filter(|l| l["outcome"] == "attempt").collect();
+    assert_eq!(attempts.len(), 2, "{all:?}");
+    assert_eq!(all[0]["outcome"], "attempt");
+    assert_eq!(all[0]["target"], format!("ssh://127.0.0.1:{port}"));
+    assert_eq!(all[0]["address"], "127.0.0.1");
+    assert_eq!(all[2]["outcome"], "attempt");
+    assert_eq!(all[2]["target"], format!("tls://127.0.0.1:{closed}"));
+    let lines: Vec<Value> = all.iter().filter(|l| l["outcome"] != "attempt").cloned().collect();
     assert_eq!(lines.len(), 3, "{lines:?}");
     let get = |i: usize, k: &str| lines[i][k].clone();
     assert_eq!(get(0, "target"), format!("ssh://127.0.0.1:{port}"));
@@ -177,7 +188,7 @@ fn audit_log_records_every_contact_and_appends() {
     assert!(get(1, "detail").as_str().is_some_and(|d| !d.is_empty()));
     assert_eq!(get(2, "outcome"), "skipped");
     assert!(get(2, "address").is_null());
-    for l in &lines {
+    for l in &all {
         let ts = l["timestamp"].as_str().unwrap();
         assert!(ts.ends_with('Z') && ts.len() == 20, "{ts}");
         assert!(l.get("user").is_some() && l.get("proxy").is_some());
@@ -198,10 +209,10 @@ fn audit_log_records_every_contact_and_appends() {
     let out = aegisq(&["probe", "--allow-list", &list, "--audit-log", log.to_str().unwrap(), "tls://192.0.2.7:443"]);
     assert_eq!(out.status.code(), Some(2));
     let lines = audit_lines(&log);
-    assert_eq!(lines.len(), 4);
-    assert_eq!(lines[3]["target"], "tls://192.0.2.7:443");
-    assert_eq!(lines[3]["outcome"], "refused");
-    assert!(lines[3]["address"].is_null());
+    assert_eq!(lines.len(), 6);
+    assert_eq!(lines[5]["target"], "tls://192.0.2.7:443");
+    assert_eq!(lines[5]["outcome"], "refused");
+    assert!(lines[5]["address"].is_null());
 }
 
 /// The audit log is opened before anything is contacted: if it cannot be,

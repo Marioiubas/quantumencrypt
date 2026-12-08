@@ -141,8 +141,12 @@ every target the run processes, including failures and skipped targets, and
 for a command-line request the allow-list refuses. The file is opened before
 any target is contacted (if it cannot be opened, the run stops with exit
 code 2 and contacts nothing), in append mode, created owner-only (0600) on
-Unix, and never through a symbolic link. Each line is written when its target
-is finished, before the next target is started. Existing lines are never
+Unix, and never through a symbolic link. A target that is contacted gets two
+lines: an `attempt` line once its address is chosen and before any connection
+is opened, and a final line when it is finished, before the next target is
+started. If a line cannot be written the run stops at once with exit code 2:
+an attempt that cannot be recorded is not made, so an interrupted run or a
+full disk never leaves a contact unrecorded. Existing lines are never
 rewritten.
 
 | Field | Value |
@@ -153,7 +157,7 @@ rewritten.
 | `address` | The IP address contacted, or `null` when none was (skipped, refused, unresolved, or resolved by a proxy) |
 | `resolved_by` | `pin`, `literal` (`host` is an address), `dns`, `proxy`, or `null` |
 | `proxy` | The proxy entry's `name`, or `null` |
-| `outcome` | `ok` (at least one handshake or KEXINIT succeeded), `failed` (connected, but no handshake succeeded), `unreachable` (the TCP connection failed), `unresolved` (the name resolved to no address), `skipped` (not contacted), or `refused` (not in the allow-list) |
+| `outcome` | `attempt` (about to contact `address`; a final line follows unless the run was interrupted), `ok` (at least one handshake or KEXINIT succeeded), `failed` (connected, but no handshake succeeded), `unreachable` (the TCP connection failed), `unresolved` (the name resolved to no address), `skipped` (not contacted), or `refused` (not in the allow-list) |
 | `detail` | A redacted reason, or `null` |
 
 Credentials never appear in the audit log.

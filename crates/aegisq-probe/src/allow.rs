@@ -201,6 +201,23 @@ fn validate_host(host: &str) -> Result<String, String> {
     if h.contains('*') {
         return Err(format!("'{h}' contains a wildcard; list each host explicitly"));
     }
+    // `getaddrinfo` reads numeric shorthand the way `inet_aton` does
+    // (`010.0.0.1` is 8.0.0.1, `127.1` and `2130706433` are 127.0.0.1), so
+    // a host that is not a standard IP address but looks numeric would be
+    // contacted at an address the operator did not write (T34). An IPv4
+    // address must be four decimal octets; a host name's last label is
+    // never all digits.
+    let numeric = |l: &str| {
+        let hex = l.strip_prefix("0x").or_else(|| l.strip_prefix("0X"));
+        match hex {
+            Some(x) => x.chars().all(|c| c.is_ascii_hexdigit()),
+            None => !l.is_empty() && l.chars().all(|c| c.is_ascii_digit()),
+        }
+    };
+    let last = h.trim_end_matches('.').rsplit('.').next().unwrap_or("");
+    if numeric(last) || h.split('.').filter(|l| !l.is_empty()).all(numeric) {
+        return Err(format!("'{h}' is neither a standard IP address nor a host name; write an IPv4 address as four decimal octets"));
+    }
     let ok = h.split('.').all(|label| {
         !label.is_empty()
             && label.len() <= 63
@@ -268,9 +285,13 @@ fn proxy_from(e: ProxyEntry) -> Result<Proxy, String> {
         (Some(_), None) | (None, Some(_)) => return Err("give both username_env and password_env, or neither".into()),
         _ => {}
     }
-    for v in [&e.username_env, &e.password_env].into_iter().flatten() {
-        if !valid_env_name(v) {
-            return Err(format!("{v:?} is not an environment variable name (letters, digits and '_', not starting with a digit)"));
+    // The value is not shown: the likeliest mistake is a credential written
+    // where its variable's name belongs.
+    for (key, v) in [("username_env", &e.username_env), ("password_env", &e.password_env)] {
+        if v.as_deref().is_some_and(|v| !valid_env_name(v)) {
+            return Err(format!(
+                "{key} must name an environment variable (letters, digits and '_', not starting with a digit); its value is not shown"
+            ));
         }
     }
     Ok(Proxy {

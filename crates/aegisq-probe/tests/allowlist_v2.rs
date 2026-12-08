@@ -313,10 +313,13 @@ fn every_target_reaches_the_audit_callback() {
         Ok(())
     })
     .unwrap();
-    assert_eq!(seen, r.contacts);
+    // An attempt record precedes every contact; only final records are kept.
+    let finals: Vec<Contact> = seen.iter().filter(|c| c.outcome != Outcome::Attempt).cloned().collect();
+    assert_eq!(finals, r.contacts);
     let outcomes: Vec<Outcome> = seen.iter().map(|c| c.outcome).collect();
-    assert_eq!(outcomes, [Outcome::Ok, Outcome::Unreachable, Outcome::Skipped]);
-    assert_eq!(seen[1].target, format!("tls://127.0.0.1:{closed}"));
+    assert_eq!(outcomes, [Outcome::Attempt, Outcome::Ok, Outcome::Attempt, Outcome::Unreachable, Outcome::Skipped]);
+    assert_eq!(seen[2].target, format!("tls://127.0.0.1:{closed}"));
+    assert_eq!(seen[2].address, seen[3].address);
     assert_eq!(served.load(Ordering::SeqCst), 1, "the smtp-starttls stub contacts nothing");
 
     let mut n = 0;
@@ -327,7 +330,7 @@ fn every_target_reaches_the_audit_callback() {
     .unwrap_err();
     assert_eq!(err.to_string(), "disk full");
     assert_eq!(n, 1, "no target is started after the audit log fails");
-    assert_eq!(served.load(Ordering::SeqCst), 2);
+    assert_eq!(served.load(Ordering::SeqCst), 1, "an attempt that cannot be recorded is not made");
 }
 
 // --- Protocol values and proxies --------------------------------------------
@@ -424,6 +427,36 @@ fn credentials_in_the_allow_list_are_refused_without_echoing_them() {
         let err = AllowList::from_toml(&text).unwrap_err().to_string();
         assert!(err.contains("_env"), "{err}");
         assert!(!err.contains("hunter2-literal"), "the credential was echoed: {err}");
+    }
+    // A credential written where its variable's name belongs is refused
+    // without being echoed either.
+    for key in ["username_env", "password_env"] {
+        let text = format!(
+            "{}\n[[target]]\nhost = \"a.example\"\nport = 443\nprotocol = \"tls\"\nproxy = \"dmz\"\n",
+            PROXY.replace("PORT", "1080").replace(
+                &format!("{key} = \"AEGISQ_TEST_SOCKS_{}\"", if key == "username_env" { "USER" } else { "PASS" }),
+                &format!("{key} = \"hunter2-literal!\"")
+            )
+        );
+        let err = AllowList::from_toml(&text).unwrap_err().to_string();
+        assert!(err.contains(key), "{err}");
+        assert!(!err.contains("hunter2"), "the credential was echoed: {err}");
+    }
+}
+
+/// `getaddrinfo` reads numeric shorthand like `inet_aton` (`010.0.0.1` is
+/// 8.0.0.1), so a host that is not a standard address but looks numeric is
+/// refused rather than contacted at an address nobody wrote (T34).
+#[test]
+fn numeric_shorthand_hosts_are_refused() {
+    for host in ["010.0.0.1", "127.1", "0x7f.1", "2130706433", "10.1", "0x7f000001", "1.2.3.4.5", "example.123"] {
+        let text = format!("[[target]]\nhost = \"{host}\"\nport = 22\nprotocol = \"ssh\"\n");
+        let err = AllowList::from_toml(&text).expect_err(host).to_string();
+        assert!(err.contains("four decimal octets"), "{host}: {err}");
+    }
+    for host in ["10.0.0.1", "123.example", "0xcafe.example", "1password.example", "a1.b2.example"] {
+        let text = format!("[[target]]\nhost = \"{host}\"\nport = 22\nprotocol = \"ssh\"\n");
+        assert!(AllowList::from_toml(&text).is_ok(), "{host}");
     }
 }
 

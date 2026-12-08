@@ -92,6 +92,10 @@ pub enum ResolvedBy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
+    /// About to contact the address: written ahead of any connection, so a
+    /// run that is interrupted, or whose audit log fails, never leaves a
+    /// contact unrecorded. A final line for the same target follows.
+    Attempt,
     /// At least one TLS handshake or SSH KEXINIT succeeded.
     Ok,
     /// The address accepted a connection but no handshake succeeded.
@@ -208,9 +212,13 @@ pub fn probe(targets: &[Target], opts: &ProbeOptions) -> ProbeResult {
     probe_with(targets, opts, &mut |_| Ok(())).expect("the no-op audit callback never fails")
 }
 
-/// [`probe`], calling `on_contact` as each target is finished and before the
-/// next one is started (the audit log). An error from `on_contact` stops the
-/// run: no further target is contacted.
+/// [`probe`], calling `on_contact` (the audit log) for each target: with an
+/// [`Outcome::Attempt`] record after its address is chosen and before any
+/// connection is opened, and again with the final record once it is
+/// finished, before the next target is started. An error from `on_contact`
+/// stops the run at once: an attempt that cannot be recorded is not made,
+/// and no further target is contacted. Only final records are kept in
+/// [`ProbeResult::contacts`].
 pub fn probe_with(
     targets: &[Target],
     opts: &ProbeOptions,
@@ -219,7 +227,7 @@ pub fn probe_with(
     let timeout = opts.timeout.min(MAX_TIMEOUT);
     let mut r = ProbeResult { stats: ProbeStats { targets: targets.len(), ..Default::default() }, ..Default::default() };
     for t in targets {
-        let c = probe_one(t, opts, timeout, &mut r);
+        let c = probe_one(t, opts, timeout, &mut r, on_contact)?;
         on_contact(&c)?;
         r.contacts.push(c);
     }
@@ -238,7 +246,13 @@ fn fail(r: &mut ProbeResult, c: &mut Contact, t: &Target, ip: IpAddr, outcome: O
     c.detail = Some(why);
 }
 
-fn probe_one(t: &Target, opts: &ProbeOptions, timeout: Duration, r: &mut ProbeResult) -> Contact {
+fn probe_one(
+    t: &Target,
+    opts: &ProbeOptions,
+    timeout: Duration,
+    r: &mut ProbeResult,
+    on_contact: &mut dyn FnMut(&Contact) -> std::io::Result<()>,
+) -> std::io::Result<Contact> {
     let mut c = Contact {
         target: t.to_string(),
         address: None,
@@ -250,7 +264,7 @@ fn probe_one(t: &Target, opts: &ProbeOptions, timeout: Duration, r: &mut ProbeRe
     if let Some(why) = not_supported_yet(t) {
         r.warnings.push(format!("{t}: not probed: {why}"));
         c.detail = Some(why);
-        return c;
+        return Ok(c);
     }
     let (addr, how) = match route(t, opts.resolver.as_ref()) {
         Ok(x) => x,
@@ -259,12 +273,13 @@ fn probe_one(t: &Target, opts: &ProbeOptions, timeout: Duration, r: &mut ProbeRe
             r.warnings.push(format!("{t}: {e}"));
             c.outcome = Outcome::Unresolved;
             c.detail = Some(e);
-            return c;
+            return Ok(c);
         }
     };
     let ip = addr.ip();
     c.address = Some(ip);
     c.resolved_by = Some(how);
+    on_contact(&Contact { outcome: Outcome::Attempt, ..c.clone() })?;
     let mut conn = || connect_to(addr, timeout);
     let mut found = Vec::new();
     match t.protocol {
@@ -303,7 +318,7 @@ fn probe_one(t: &Target, opts: &ProbeOptions, timeout: Duration, r: &mut ProbeRe
         f.address = Some(ip.to_string());
         r.findings.push(f);
     }
-    c
+    Ok(c)
 }
 
 impl tls::TlsObservation {
