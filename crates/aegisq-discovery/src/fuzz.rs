@@ -368,7 +368,16 @@ fn check_jar_findings(findings: &[Finding]) {
         assert!(!has_secret_like_run(e), "evidence is not redacted: {e:?}");
         let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
         match f.detector.as_str() {
-            "pem.private-key" => assert!(e.starts_with("-----BEGIN ") && e.ends_with("PRIVATE KEY-----"), "evidence {e:?}"),
+            "pem.private-key" => {
+                // The header line; from an executable member (binary::elf_pe),
+                // after `<section> at offset 0x<hex>: `.
+                let header = match e.find("-----BEGIN ") {
+                    Some(0) => e.as_str(),
+                    Some(i) if e[..i].contains(" at offset 0x") && e[..i].ends_with(": ") => &e[i..],
+                    _ => panic!("evidence {e:?}"),
+                };
+                assert!(header.ends_with("PRIVATE KEY-----") && header.matches("-----").count() == 2, "evidence {e:?}");
+            }
             "jar.keystore" => assert!(e.ends_with("at offset 0)") && private, "key store evidence {e:?}"),
             d => assert!(!private, "private-key finding from detector {d}"),
         }
@@ -430,6 +439,21 @@ mod tests {
             fuzz_jar(data);
             fuzz_elf_pe(data);
         }
+    }
+
+    /// An executable inside a JAR goes through `binary::elf_pe`, whose PEM
+    /// findings name the section and offset before the header line; the
+    /// JAR checks accept that evidence and still see header-only keys.
+    #[test]
+    fn jar_target_accepts_executable_members() {
+        let elf = include_bytes!("../../../examples/artefacts/bin/openssl-keygen");
+        let jar = crate::binary::archive::tests::zip_of(&[("lib/openssl-keygen", elf, true)]);
+        fuzz_jar(&jar);
+        let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
+        let findings = crate::scan_bytes_in("fuzz.jar", &jar, &mut ScanStats::default(), &mut session);
+        let key = findings.iter().find(|f| f.detector == "pem.private-key").expect("the fixture's PEM header");
+        assert!(key.evidence.contains(" at offset 0x") && key.evidence.ends_with("PRIVATE KEY-----"), "{}", key.evidence);
+        assert!(findings.iter().any(|f| f.detector == crate::binary::elf_pe::DETECTOR_LIBRARY), "{findings:?}");
     }
 
     /// The JAR fixture passes the checks and yields class, key-store and
