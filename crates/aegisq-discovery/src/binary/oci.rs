@@ -143,6 +143,7 @@ pub fn scan_image(path: &Path, opts: &ScanOptions) -> Result<ScanResult, ImageEr
 
     let mut session = Session::new(opts.now, opts.syntax_analysis, opts.limits);
     session.honor_suppressions = opts.honor_suppressions;
+    session.include_tfstate = opts.include_tfstate;
     session.budget.start_artefact();
     session.recognised += 1;
     let limits = opts.limits;

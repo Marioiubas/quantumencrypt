@@ -36,10 +36,11 @@ Finding fingerprints (`aegisq_core::fingerprint`) use FNV-1a, which is not crypt
 ## Known gaps before a G-SEC review can be recorded
 
 - Every parser of untrusted input on a gated path has a fuzz target ([fuzz/README.md](../fuzz/README.md)); what is missing is the human review itself, recorded in `docs/reviews/LEDGER.toml`.
-- The threat model rows exist for every gated path (T1, T5, T5b, T8, T12 to T15, T19, T26 to T30).
+- The threat model rows exist for every gated path (T1, T5, T5b, T8, T12 to T15, T19, T26 to T33).
 
 ## Pending classification changes
 
 Changes that moved an algorithm into `hybrid-pq` or `quantum-resistant` and still await human cryptographic review. Each entry names the commit (with its `REVIEW-NEEDED` line) and the algorithms.
 
+- v0.7 (workstream 07-04): cloud KMS key-spec names (`aegisq_core::kms_names`, section `kms_names` of the snapshot) map onto algorithms already in the table. 29 names map to `quantum-resistant` algorithms: AWS `SYMMETRIC_DEFAULT`, `HMAC_256/384/512`, `ML_DSA_44/65/87` and `ML_KEM_512/768/1024`; Google Cloud `GOOGLE_SYMMETRIC_ENCRYPTION`, `AES_256_GCM/CBC/CTR`, `AES_256_KWP`, `HMAC_SHA256/384/512`, `ML_KEM_768/1024`, `PQ_SIGN_ML_DSA_44/65/87` (and their `_EXTERNAL_MU` forms) and `PQ_SIGN_SLH_DSA_SHA2_128S` (and `PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256`); Azure `oct` 256. No name maps to `hybrid-pq` (Google Cloud `KEM_XWING` is left unclassified).
 - The whole table as of v0.4 (the first snapshot): it has never had independent human review. That includes every `hybrid-pq` and `quantum-resistant` entry, for example X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, sntrup761x25519-sha512, ML-KEM, ML-DSA, SLH-DSA, FN-DSA, AES-192/256, ChaCha20-Poly1305, SHA-256 and longer, SHA-3, BLAKE2/3, the KDFs and UMAC-128.

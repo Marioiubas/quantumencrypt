@@ -37,6 +37,12 @@ pub struct ScanArgs {
     /// Use line rules only: no tree-sitter parsing of Python, Java or Go.
     #[arg(long)]
     no_syntax: bool,
+    /// Also read Terraform state (*.tfstate) for KMS and TLS key specs,
+    /// through the same attribute allow-list as .tf files. State can hold
+    /// secrets and private keys in plain text, so it is skipped by default;
+    /// no other value from it reaches the report.
+    #[arg(long)]
+    include_tfstate: bool,
     /// Byte-identical output for the same input: the clock (report time and
     /// certificate lifetimes) is fixed to SOURCE_DATE_EPOCH, or to
     /// 1970-01-01T00:00:00Z when it is unset, and the CBOM serial number is
@@ -97,6 +103,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         now,
         honor_suppressions: !a.no_suppressions,
         syntax_analysis: !a.no_syntax,
+        include_tfstate: a.include_tfstate,
         ..Default::default()
     };
     let result = match image {

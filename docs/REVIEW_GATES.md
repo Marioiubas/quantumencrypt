@@ -46,6 +46,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-discovery/src/binary/archive.rs` | The in-memory zip walker for JAR, WAR and EAR archives: entry, decompressed-byte and ratio limits, encrypted members skipped, entry names never used as paths (T31) |
 | `G-SEC` | `crates/aegisq-discovery/src/binary/jar.rs` | The class-file constant-pool parser, nested-archive depth, and key stores recognised by magic bytes or DER prefix only (T31, T32) |
 | `G-SEC` | `crates/aegisq-discovery/src/binary/oci.rs` | The in-memory tar and gzip walker and the OCI and `docker save` image readers: tar header checksums, long-name and PAX caps, entry, decompressed-byte and ratio limits, manifest size and count caps, links recorded and never followed, entry names and digests never used as paths, local paths only (T31, T32) |
+| `G-SEC` | `crates/aegisq-discovery/src/kms/terraform.rs` | Terraform `.tf` and state parsing: the resource and attribute allow-list, values kept only as plausible key-spec names, state skipped unless `--include-tfstate`, parse errors reported by position only (T33) |
 | `G-SEC` | `crates/aegisq-probe/src/allow.rs` | Allow-list semantics: which endpoints the probe may contact (T13) |
 | `G-SEC` | `crates/aegisq-probe/src/lib.rs` | Probe network behaviour: what is sent, to whom, how often (T8, T13) |
 | `G-SEC` | `crates/aegisq-probe/src/tls.rs` | TLS handshakes with untrusted servers, and the certificate verifier that skips trust validation (T14, T15) |

@@ -414,9 +414,89 @@ fn check_jar_findings(findings: &[Finding]) {
     }
 }
 
+/// `kms::terraform`: the HCL parser (`hcl::edit`) and the resource
+/// allow-list over a `.tf` file, and the same bytes as Terraform state read
+/// with `include_tfstate` (through `crate::scan_bytes_in`, so no other rule
+/// reads state). Besides `check_findings`: every finding comes from a
+/// `terraform.<type>` detector for an allow-listed type, its evidence names
+/// only that type's allow-listed attributes, every quoted value in it is a
+/// plausible key-spec name, findings from state have no line, and warnings
+/// are bounded and free of control characters.
+pub fn fuzz_hcl(data: &[u8]) {
+    use crate::binary::{Limits, Session};
+    use crate::kms::terraform;
+    let text = String::from_utf8_lossy(data);
+    let mut session = Session::new(NOW, false, Limits::default());
+    let tf = terraform::scan("fuzz.tf", "fuzz.tf", &text, &mut session).map(|s| s.findings).unwrap_or_default();
+    check_terraform_findings(&tf, false);
+
+    session.include_tfstate = true;
+    let mut stats = ScanStats::default();
+    let state = crate::scan_bytes_in("fuzz.tfstate", data, &mut stats, &mut session);
+    check_terraform_findings(&state, true);
+    for w in &session.warnings {
+        assert!(!w.chars().any(char::is_control) && w.len() <= 256, "unbounded or control characters in a warning: {w:?}");
+    }
+}
+
+/// What every Terraform finding satisfies (see `fuzz_hcl`).
+fn check_terraform_findings(findings: &[Finding], from_state: bool) {
+    use crate::kms::terraform::{ALLOWED, MAX_RESOURCES};
+    check_findings(findings);
+    assert!(findings.len() <= MAX_RESOURCES, "{} findings", findings.len());
+    for f in findings {
+        let rtype = f.detector.strip_prefix("terraform.").unwrap_or_else(|| panic!("unexpected detector {}", f.detector));
+        let (_, allowed) = ALLOWED.iter().find(|(t, _)| *t == rtype).unwrap_or_else(|| panic!("type {rtype} is not allow-listed"));
+        assert!(f.evidence.starts_with(rtype), "evidence {:?}", f.evidence);
+        assert_eq!(f.location.line.is_none(), from_state, "line {:?}", f.location.line);
+        // `<address>: attr = value, attr = value`, possibly cut at 160 characters.
+        let mut pieces = f.evidence.split(" = ");
+        let mut before = pieces.next().unwrap_or_default();
+        for after in pieces {
+            let attr = before.rsplit([' ', ',']).next().unwrap_or_default();
+            assert!(allowed.contains(&attr), "attribute {attr:?} outside the allow-list in {:?}", f.evidence);
+            before = after;
+        }
+        for (i, quoted) in f.evidence.split('"').enumerate() {
+            if i % 2 == 1 && !quoted.ends_with("...") {
+                // Evidence redaction can mask a long run inside a plausible name
+                // (`ECC_NIST_[REDACTED]`); the mask hides text, it adds none.
+                let unmasked = quoted.replace("[REDACTED]", "");
+                let plausible = unmasked.len() <= 64 && unmasked.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:+-".contains(&b));
+                assert!(plausible, "implausible value {quoted:?} in {:?}", f.evidence);
+            }
+        }
+        for n in &f.notes {
+            assert!(!n.chars().any(char::is_control) && n.len() <= 512, "unbounded or control characters in a note: {n:?}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hcl_checks_real_input_and_catches_a_value_outside_the_allow_list() {
+        fuzz_hcl(b"resource \"aws_kms_key\" \"k\" {\n  key_spec = \"RSA_2048\"\n  policy = \"x\"\n}\n");
+        fuzz_hcl(
+            br#"{"version": 4, "resources": [{"mode": "managed", "type": "tls_private_key", "name": "k",
+            "instances": [{"attributes": {"algorithm": "RSA", "private_key_pem": "-----BEGIN RSA PRIVATE KEY-----"}}]}]}"#,
+        );
+        fuzz_hcl(b"resource \"aws_kms_key\" {{{");
+        // Found by fuzzing: redaction masks the long run inside a plausible name.
+        fuzz_hcl(b"resource \"aws_kms_key\" \"k\" {\n  key_spec = \"ECC_NIST_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef\"\n}\n");
+        let mut f = Finding::new(
+            AssetKind::Algorithm,
+            None,
+            Usage::Unknown,
+            Location { path: "a.tf".into(), line: Some(1) },
+            "terraform.aws_kms_key",
+        );
+        f.evidence = "aws_kms_key.k: policy = \"x\"".into();
+        let caught = std::panic::catch_unwind(|| check_terraform_findings(&[f], false));
+        assert!(caught.is_err(), "an attribute outside the allow-list must fail the check");
+    }
 
     #[test]
     fn body_lines_are_only_key_like_lines_inside_private_key_blocks() {

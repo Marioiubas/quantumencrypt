@@ -350,6 +350,12 @@ def main():
         write("oci", f"layer-{i + 1}.tar", layer)
     write("oci", "layer-1.tar.gz", gzip.compress(layers[0], mtime=0))
 
+    # hcl: each Terraform fixture (also read as state, which it is not), the
+    # state fixture (also read as HCL, which it is not), and malformed input.
+    for name in ["aws.tf", "gcp.tf", "azure.tf", "tls.tf", "terraform.tfstate"]:
+        write("hcl", name, read(f"examples/kms/terraform/{name}"))
+    write("hcl", "unterminated.tf", b'resource "aws_kms_key" "k" {\n  key_spec = "RSA_2048\n  policy = <<EOT\n')
+    write("hcl", "nested.tf", b"a = " + b"[" * 80 + b"\n")
 
 if __name__ == "__main__":
     main()

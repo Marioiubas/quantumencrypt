@@ -199,3 +199,10 @@ path = "fuzz_targets/elf_pe.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hcl"
+path = "fuzz_targets/hcl.rs"
+test = false
+doc = false
+bench = false

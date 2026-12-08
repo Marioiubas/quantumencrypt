@@ -1,5 +1,6 @@
 //! Classification snapshot: the full table of what AegisQ calls each
-//! algorithm, rendered from `aegisq_core::algorithm` and compared with
+//! algorithm, rendered from `aegisq_core::algorithm` (and the cloud KMS
+//! key-spec names of `aegisq_core::kms_names`) and compared with
 //! `tests/snapshots/classification.txt`.
 //!
 //! The table is what a reviewer signs off (docs/REVIEW_GATES.md, gate
@@ -19,6 +20,7 @@
 //! classification does not invalidate a human review.
 
 use aegisq_core::algorithm::{self as alg, Algorithm, Family, QuantumStatus};
+use aegisq_core::kms_names;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -432,13 +434,20 @@ fn render() -> String {
         by_oid.push(format!("{oid} -> {}", names_of(&found)));
         all.extend(found);
     }
+    let mut by_kms_name = Vec::new();
+    for (provider, name) in kms_names::known_names() {
+        let found = kms_names::identify_spelled(provider, name);
+        let to = found.as_ref().map(|a| format!("{} ({})", a.name, a.status.label())).unwrap_or_else(|| "(none)".to_string());
+        by_kms_name.push(format!("{} {:?} -> {to}", provider.label(), name));
+        all.extend(found);
+    }
     let rows: BTreeSet<String> = all.iter().map(row).collect();
 
     let mut out = String::new();
     out.push_str(
         "# AegisQ classification snapshot (generated; do not edit by hand).\n\
          #\n\
-         # Rendered from crates/aegisq-core/src/algorithm.rs by\n\
+         # Rendered from crates/aegisq-core/src/algorithm.rs and kms_names.rs by\n\
          # crates/aegisq-core/tests/classification_snapshot.rs. Regenerate with\n\
          #   AEGISQ_UPDATE_SNAPSHOT=1 cargo test -p aegisq-core --test classification_snapshot\n\
          # A change that moves an algorithm into hybrid-pq or quantum-resistant\n\
@@ -460,6 +469,11 @@ fn render() -> String {
     }
     out.push_str("\n## from_oid: OID -> algorithms\n\n");
     for l in &by_oid {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str("\n## kms_names: provider key-spec name -> algorithm\n\n");
+    for l in &by_kms_name {
         out.push_str(l);
         out.push('\n');
     }
@@ -507,6 +521,28 @@ fn newly_safe(before: &str, after: &str) -> Vec<String> {
     out
 }
 
+/// Lines of the `kms_names` section that are new in `after` and map a
+/// provider name to a `hybrid-pq` or `quantum-resistant` algorithm: a new
+/// path to a safe classification, even when the algorithm itself is not new.
+fn newly_safe_mappings(before: &str, after: &str) -> Vec<String> {
+    let section = |snapshot: &str| -> BTreeSet<String> {
+        let mut in_section = false;
+        let mut out = BTreeSet::new();
+        for line in snapshot.lines() {
+            if line.starts_with("## ") {
+                in_section = line.starts_with("## kms_names");
+                continue;
+            }
+            if in_section && !line.trim().is_empty() {
+                out.insert(line.to_string());
+            }
+        }
+        out
+    };
+    let old = section(before);
+    section(after).into_iter().filter(|l| !old.contains(l) && SAFE_LABELS.iter().any(|s| l.ends_with(&format!(" ({s})")))).collect()
+}
+
 fn join(set: &BTreeSet<String>) -> String {
     set.iter().cloned().collect::<Vec<_>>().join("/")
 }
@@ -526,10 +562,11 @@ fn drift_message(expected: &str, actual: &str) -> String {
         msg.push_str(&l);
         msg.push('\n');
     }
-    let safe = newly_safe(expected, actual);
+    let mut safe = newly_safe(expected, actual);
+    safe.extend(newly_safe_mappings(expected, actual));
     if !safe.is_empty() {
         msg.push_str(
-            "\nREVIEW NEEDED: this change makes AegisQ call these algorithms hybrid-pq or quantum-resistant.\n\
+            "\nREVIEW NEEDED: this change makes AegisQ call these algorithms (or KMS key-spec names) hybrid-pq or quantum-resistant.\n\
              The commit must carry a `REVIEW-NEEDED:` line and add an entry to docs/REVIEW_STATUS.md\n\
              (gate G-CRYPTO in docs/REVIEW_GATES.md):\n",
         );
@@ -636,4 +673,25 @@ fn other_changes_are_drift_but_not_flagged_for_review() {
     // An unchanged table has no drift at all.
     assert!(changed_lines(BEFORE, BEFORE).is_empty());
     assert!(newly_safe(BEFORE, BEFORE).is_empty());
+}
+
+#[test]
+fn a_new_kms_name_mapped_to_a_safe_algorithm_is_flagged_for_review() {
+    let before = "## Algorithms\n\nML-DSA-65 | MlDsa | signature | quantum-resistant | L3\n\n\
+                  ## kms_names: provider key-spec name -> algorithm\n\n\
+                  aws \"RSA_2048\" -> RSA-2048 (quantum-vulnerable)\n";
+    // Positive: a new name that maps to an algorithm already in the table.
+    let added = format!("{before}aws \"ML_DSA_65\" -> ML-DSA-65 (quantum-resistant)\n");
+    assert!(newly_safe(before, &added).is_empty(), "the algorithm itself is not new");
+    assert_eq!(newly_safe_mappings(before, &added), ["aws \"ML_DSA_65\" -> ML-DSA-65 (quantum-resistant)"]);
+    assert!(drift_message(before, &added).contains("REVIEW NEEDED"));
+    // Negative: a new name that maps to a vulnerable or no algorithm, and an
+    // unchanged section.
+    let vulnerable = format!("{before}gcp \"EC_SIGN_P256_SHA256\" -> ECDSA-P256 (quantum-vulnerable)\ngcp \"KEM_XWING\" -> (none)\n");
+    assert!(newly_safe_mappings(before, &vulnerable).is_empty());
+    assert!(!drift_message(before, &vulnerable).contains("REVIEW NEEDED"));
+    assert!(newly_safe_mappings(&added, &added).is_empty());
+    // The rendered section uses the format these checks read.
+    let rendered = render();
+    assert!(rendered.contains("\naws \"ML_DSA_65\" -> ML-DSA-65 (quantum-resistant)\n"), "kms_names section format changed");
 }

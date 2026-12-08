@@ -25,7 +25,7 @@ The order follows the vision document's recommendation: get the inventory right 
 - [x] **Authorised live probes** (`aegisq probe`). TLS 1.3 handshakes per group and as a PQ-capable client, recording the negotiated group, suite and certificate chain and flagging silent downgrade to classical groups; TLS 1.2 acceptance; SSH KEXINIT offers. Only allow-listed `host:port` entries are contacted
 - [ ] Probe extensions: QUIC/HTTP3, STARTTLS (SMTP, LDAP, PostgreSQL), TLS 1.0/1.1 detection, SSH host-key capture, and probing through a SOCKS proxy for segmented networks
 - [x] **Binary and archive scanning**: JAR/WAR class constants, ELF/PE imports of libcrypto, container image layers. In v0.7: JAR, WAR and EAR archives (class-file constants, key stores by magic, nested archives and text members; `examples/artefacts/jar`), ELF and PE executables (linked crypto libraries and imports; `examples/artefacts/bin`), and container images from local files (`aegisq scan --image` with an OCI layout or a `docker save` tarball, every layer's files through the same rules, whiteouts noted; `examples/artefacts/oci`). Registry pulls, zstd layers and Mach-O are not supported
-- [ ] **Cloud KMS and HSM inventories** from exported configuration (key specs only, never key material)
+- [ ] **Cloud KMS and HSM inventories** from exported configuration (key specs only, never key material). Terraform `.tf` files (and state with `--include-tfstate`) are read in v0.7 (`examples/kms/terraform`); cloud CLI exports are still to come
 - [x] Suppression with an `aegisq:ignore` comment and a reason; suppressed findings stay visible (JSON, CBOM, Markdown, SARIF `inSource`)
 - [x] Stable finding fingerprints that survive line moves (also emitted as SARIF `partialFingerprints`)
 

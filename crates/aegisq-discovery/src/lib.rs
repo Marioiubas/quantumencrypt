@@ -17,8 +17,10 @@
 //! imports, PEM headers in read-only data), and tar archives and container
 //! images (OCI layouts and `docker save` tarballs, layer by layer, with
 //! whiteouts applied; [`binary::oci::scan_image`] for `scan --image`).
-//! [`kms`] (Terraform and cloud CLI exports: key specs only) is a hook whose
-//! modules find nothing yet.
+//! [`kms`] reads key specs (never key material) from Terraform `.tf`
+//! files, and from Terraform state only with
+//! [`ScanOptions::include_tfstate`]; its cloud CLI export module finds
+//! nothing yet.
 //!
 //! The scanner never writes, never executes project code, never makes network
 //! connections, and never decodes private key material.
@@ -84,6 +86,11 @@ pub struct ScanOptions {
     pub syntax_analysis: bool,
     /// Caps on archives, image layers and executables ([`binary::Limits`]).
     pub limits: binary::Limits,
+    /// Read Terraform state (`*.tfstate`, `*.tfstate.backup`) for key specs,
+    /// through the same attribute allow-list as `.tf` files
+    /// ([`kms::terraform`]). Off by default: state can hold secrets and
+    /// private keys in plain text, so state files are skipped with a warning.
+    pub include_tfstate: bool,
 }
 
 impl Default for ScanOptions {
@@ -96,6 +103,7 @@ impl Default for ScanOptions {
             honor_suppressions: true,
             syntax_analysis: true,
             limits: binary::Limits::default(),
+            include_tfstate: false,
         }
     }
 }
@@ -168,6 +176,26 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
     let ext = Path::new(file_name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     let mut kinds: Vec<&'static str> = Vec::new();
     let mut out = Vec::new();
+
+    // Terraform state can hold secrets and private keys in plain text: no
+    // rule reads it, and only the KMS allow-list does with --include-tfstate.
+    if kms::terraform::is_state_file(file_name) {
+        if !session.include_tfstate {
+            stats.skipped_excluded += 1;
+            session.warn(
+                rel_path,
+                "Terraform state skipped: it can hold secrets and private keys in plain text \
+                 (--include-tfstate reads key specs from it through an allow-list)",
+            );
+            return out;
+        }
+        if let Some(found) = kms::terraform::scan_state(rel_path, &String::from_utf8_lossy(bytes), session) {
+            stats.files_scanned += 1;
+            *stats.by_kind.entry(found.kind.into()).or_default() += 1;
+            out = found.findings;
+        }
+        return out;
+    }
 
     let looks_pem = bytes.starts_with(b"-----") || bytes.windows(11).take(4096).any(|w| w == b"-----BEGIN ");
     if matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert")) && !looks_pem {
@@ -266,6 +294,7 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     let mut warnings = Vec::new();
     let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
     session.honor_suppressions = opts.honor_suppressions;
+    session.include_tfstate = opts.include_tfstate;
     // For a single file, report paths relative to its directory.
     let base = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
 
@@ -436,7 +465,9 @@ mod tests {
         std::fs::write(root.join("main.tf"), "resource \"aws_kms_key\" \"k\" {\n  customer_master_key_spec = \"RSA_2048\"\n}\n").unwrap();
         std::fs::write(root.join("key.json"), r#"{"KeyMetadata": {"KeySpec": "RSA_2048", "KeyUsage": "ENCRYPT_DECRYPT"}}"#).unwrap();
         let r = scan(root, &ScanOptions::default()).unwrap();
-        assert!(r.findings.is_empty(), "{:?}", r.findings);
+        // 07-04 reads Terraform: main.tf's key is the only finding.
+        let found: Vec<(&str, &str)> = r.findings.iter().map(|f| (f.location.path.as_str(), f.detector.as_str())).collect();
+        assert_eq!(found, [("main.tf", "terraform.aws_kms_key")]);
         // The zip sample is a bare local header (07-01 reads zip archives),
         // the ELF and PE samples are bare headers (07-02 reads executables),
         // and the tar and gzip samples are a header without a checksum and a
@@ -448,8 +479,8 @@ mod tests {
         assert!(r.warnings.iter().any(|w| w.starts_with("app.jar: not a readable zip archive")), "{:?}", r.warnings);
         assert_eq!(r.stats.files_seen, 7);
         assert_eq!(r.stats.skipped_binary, 5);
-        assert_eq!(r.stats.files_scanned, 0);
-        assert!(r.stats.by_kind.is_empty(), "{:?}", r.stats.by_kind);
+        assert_eq!(r.stats.files_scanned, 1);
+        assert_eq!(r.stats.by_kind.keys().collect::<Vec<_>>(), ["terraform"], "{:?}", r.stats.by_kind);
 
         // Artefacts are read past the text size cap; the two text files are
         // skipped as too large.
@@ -476,6 +507,47 @@ mod tests {
         assert!(r.warnings.is_empty(), "{:?}", r.warnings);
         let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(entries, ["app.jar"], "nothing was written next to the archive");
+    }
+
+    /// T33: Terraform state is skipped by default, before any rule reads it,
+    /// and read only through the KMS allow-list with `include_tfstate`.
+    #[test]
+    fn terraform_state_is_skipped_unless_included() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = concat!(
+            r#"{"version": 4, "resources": [{"mode": "managed", "type": "tls_private_key", "name": "k", "instances": [{"attributes": "#,
+            r#"{"algorithm": "RSA", "rsa_bits": 2048, "private_key_pem": "-----BEGIN RSA PRIVATE KEY-----\nQUVHSVNRLUZBS0UtS0VZLUJPRFk0\n"#,
+            r#"-----END RSA PRIVATE KEY-----\n", "password": "AEGISQ-FAKE-SECRET"}}]}]}"#,
+            "\n"
+        );
+        for name in ["terraform.tfstate", "terraform.tfstate.backup"] {
+            std::fs::write(dir.path().join(name), state).unwrap();
+        }
+        let r = scan(dir.path(), &ScanOptions::default()).unwrap();
+        assert!(r.findings.is_empty(), "{:?}", r.findings);
+        assert_eq!(r.stats.skipped_excluded, 2);
+        assert_eq!(r.stats.files_scanned, 0);
+        assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
+        assert!(r.warnings[0].starts_with("terraform.tfstate: Terraform state skipped"), "{:?}", r.warnings);
+
+        let opts = ScanOptions { include_tfstate: true, ..Default::default() };
+        let r = scan(dir.path(), &opts).unwrap();
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert_eq!(r.stats.by_kind.get("terraform-state"), Some(&2));
+        let rows: Vec<(&str, &str, &str)> = r
+            .findings
+            .iter()
+            .map(|f| (f.location.path.as_str(), f.detector.as_str(), f.algorithm.as_ref().unwrap().name.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("terraform.tfstate", "terraform.tls_private_key", "RSA-2048"),
+                ("terraform.tfstate.backup", "terraform.tls_private_key", "RSA-2048"),
+            ]
+        );
+        let all = format!("{:?}", r.findings);
+        assert!(!all.contains("QUVHSVNR") && !all.contains("AEGISQ") && !all.contains("BEGIN"), "{all}");
     }
 
     #[test]

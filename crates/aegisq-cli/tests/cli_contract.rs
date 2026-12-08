@@ -232,7 +232,15 @@ fn top_level_commands_are_pinned() {
 fn scan_flags_are_pinned() {
     let mut expected = vec!["arg [PATH]", "--image <value>"];
     expected.extend_from_slice(OUTPUT_AND_POLICY);
-    expected.extend(["--exclude <value>", "--include-vendored", "--no-suppressions", "--no-syntax", "--reproducible", HELP]);
+    expected.extend([
+        "--exclude <value>",
+        "--include-vendored",
+        "--no-suppressions",
+        "--no-syntax",
+        "--include-tfstate",
+        "--reproducible",
+        HELP,
+    ]);
     assert_interface(&["scan"], &expected);
 }
 

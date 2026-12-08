@@ -125,6 +125,9 @@ pub struct Session {
     pub now: OffsetDateTime,
     pub syntax: bool,
     pub honor_suppressions: bool,
+    /// Read Terraform state (`*.tfstate`) through the KMS allow-list
+    /// (`--include-tfstate`); off by default, when state files are skipped.
+    pub include_tfstate: bool,
     pub budget: Budget,
     pub depth: u32,
     /// Files and members recognised as artefacts by [`sniff`].
@@ -142,6 +145,7 @@ impl Session {
             now,
             syntax,
             honor_suppressions: false,
+            include_tfstate: false,
             budget: Budget::new(limits),
             depth: 0,
             recognised: 0,

@@ -101,6 +101,7 @@ fn targets() -> Vec<Target> {
         target("jar", "aegisq_discovery::fuzz::fuzz_jar", Some(discovery::fuzz_jar)),
         target("oci", "aegisq_discovery::fuzz::fuzz_oci", Some(discovery::fuzz_oci)),
         target("elf_pe", "aegisq_discovery::fuzz::fuzz_elf_pe", Some(discovery::fuzz_elf_pe)),
+        target("hcl", "aegisq_discovery::fuzz::fuzz_hcl", Some(discovery::fuzz_hcl)),
     ]
 }
 
