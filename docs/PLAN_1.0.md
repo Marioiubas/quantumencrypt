@@ -1073,6 +1073,13 @@ Exit criteria:
 - The owner pushes the v1.0.0-rc.1 tag; the release workflow produces a draft release; `gh attestation verify` succeeds on its artefacts. The agents verify this and report.
 - The review packet is handed to the owner. The agents stop here, apart from fixes the reviewers ask for (each fix produces rc.N+1).
 
+Amended at the v0.9 close (lead):
+- Integrated as `ec0463b` (09-01), `ef476fa` (09-02), `4bddb56` (09-03) and `6ee946f` (09-04); each workstream returned `partial` only for criteria that need GitHub Actions, plus the items below.
+- 09-02's `jar` and `oci` targets found that a private-key finding's evidence was the whole line of its PEM header, so text sharing that line (short body fragments included) could reach reports, against T1. The agent stopped as the Never list requires; the lead fixed it (`8d669b1`: the evidence is the header match alone), kept both crash inputs as regression corpus, and fuzzed both targets a further 361 s each with no crash. `material.rs` is a G-SEC path, so the fix awaits the same human review as the rest of it.
+- Lead fixes at the close: SARIF now declares the `AQ000` rule its results already used; the summaries say "post-quantum or hybrid" rather than "post-quantum safe"; `fuzz/ledger.py` records libFuzzer's fuzzing seconds rather than wall time including the build; three tests no longer leak a temporary directory per run (the cause of the disk exhaustion during the workstreams).
+- Not met locally and left open: a C# corpus package (no reachable source); man pages checked for roff structure only (no roff renderer); the empty `docs/review/1.0-signoff.md`, which the Never list reserves for the owner (its template is section 13 of the packet).
+- `scripts/verify.sh --full` passed at `ee99a9a`; the version was set to 1.0.0-rc.1 in `f64be83`, and the packet records both. Exit criteria 1 and 3 (CI, scheduled jobs and the dry run green on one commit; the owner's tag, the draft release and `gh attestation verify`) wait for the owner to restore GitHub Actions. The agents stop at 1.0.0-rc.1.
+
 ## v1.0
 
 Human-gated release. Independent human review signs off the threat model, the classification taxonomy, the probe allow-list semantics, the timeline dates and the experimental signing design. The owner creates the v1.0.0 tag and publishes the release.
