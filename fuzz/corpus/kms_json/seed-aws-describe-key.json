@@ -1,0 +1,25 @@
+{
+    "KeyMetadata": {
+        "AWSAccountId": "000000000000",
+        "KeyId": "0b1e7f7c-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+        "Arn": "arn:aws:kms:eu-west-1:000000000000:key/0b1e7f7c-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
+        "CreationDate": "2026-03-02T10:15:00+00:00",
+        "Enabled": true,
+        "Description": "AEGISQ-FAKE-DESCRIPTION signs outbound payment instructions",
+        "KeyUsage": "SIGN_VERIFY",
+        "KeyState": "Enabled",
+        "Origin": "AWS_KMS",
+        "KeyManager": "CUSTOMER",
+        "CustomerMasterKeySpec": "RSA_3072",
+        "KeySpec": "RSA_3072",
+        "SigningAlgorithms": [
+            "RSASSA_PSS_SHA_256",
+            "RSASSA_PKCS1_V1_5_SHA_256"
+        ],
+        "MultiRegion": false,
+        "Plaintext": "QUVHSVNRLUZBS0UtQVdTLVBMQUlOVEVYVC1EQVRBLUtFWQ",
+        "CiphertextBlob": "QUVHSVNRLUZBS0UtQVdTLUNJUEhFUlRFWFQtQkxPQg"
+    },
+    "Plaintext": "QUVHSVNRLUZBS0UtQVdTLVBMQUlOVEVYVC1EQVRBLUtFWQ",
+    "CiphertextBlob": "QUVHSVNRLUZBS0UtQVdTLUNJUEhFUlRFWFQtQkxPQg"
+}

@@ -109,7 +109,10 @@ impl Value {
     }
 }
 
-fn plausible_name(s: &str) -> bool {
+/// Whether a value looks like a key-spec name: at most 64 characters of
+/// letters, digits and `_.:+-`, starting with a letter or digit. Also used
+/// by [`super::cli_json`].
+pub(super) fn plausible_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_NAME
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:+-".contains(&b))

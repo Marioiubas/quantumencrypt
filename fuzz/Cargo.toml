@@ -206,3 +206,10 @@ path = "fuzz_targets/hcl.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "kms_json"
+path = "fuzz_targets/kms_json.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,64 @@
+[
+    {
+        "KeyMetadata": {
+            "AWSAccountId": "000000000000",
+            "KeyId": "1c2d3e4f-0000-4000-8000-000000000001",
+            "Arn": "arn:aws:kms:eu-west-1:000000000000:key/1c2d3e4f-0000-4000-8000-000000000001",
+            "Enabled": true,
+            "Description": "AEGISQ-FAKE-DESCRIPTION core banking database",
+            "KeyUsage": "ENCRYPT_DECRYPT",
+            "KeyState": "Enabled",
+            "Origin": "AWS_KMS",
+            "KeyManager": "CUSTOMER",
+            "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+            "KeySpec": "SYMMETRIC_DEFAULT",
+            "EncryptionAlgorithms": ["SYMMETRIC_DEFAULT"],
+            "MultiRegion": false
+        }
+    },
+    {
+        "KeyMetadata": {
+            "KeyId": "mrk-1c2d3e4f00004000800000000000002a",
+            "Arn": "arn:aws:kms:eu-west-1:000000000000:key/mrk-1c2d3e4f00004000800000000000002a",
+            "Description": "partner key agreement",
+            "KeyUsage": "KEY_AGREEMENT",
+            "KeyState": "Enabled",
+            "Origin": "AWS_KMS",
+            "KeySpec": "ECC_NIST_P256",
+            "KeyAgreementAlgorithms": ["ECDH"],
+            "MultiRegion": true
+        }
+    },
+    {
+        "KeyMetadata": {
+            "KeyId": "1c2d3e4f-0000-4000-8000-000000000003",
+            "KeyUsage": "SIGN_VERIFY",
+            "KeyState": "Enabled",
+            "Origin": "AWS_KMS",
+            "KeySpec": "ML_DSA_65",
+            "SigningAlgorithms": ["ML_DSA_SHAKE_256"]
+        }
+    },
+    {
+        "KeyMetadata": {
+            "KeyId": "1c2d3e4f-0000-4000-8000-000000000004",
+            "KeyUsage": "GENERATE_VERIFY_MAC",
+            "KeyState": "PendingDeletion",
+            "DeletionDate": "2027-01-01T00:00:00+00:00",
+            "Origin": "EXTERNAL",
+            "KeySpec": "HMAC_256",
+            "MacAlgorithms": ["HMAC_SHA_256"]
+        }
+    },
+    {
+        "KeyMetadata": {
+            "KeyId": "1c2d3e4f-0000-4000-8000-000000000005",
+            "KeyUsage": "SIGN_VERIFY",
+            "KeyState": "Enabled",
+            "Origin": "AWS_KMS",
+            "KeySpec": "SM2"
+        },
+        "Plaintext": "QUVHSVNRLUZBS0UtQVdTLVBMQUlOVEVYVC1EQVRBLUtFWQ",
+        "CiphertextBlob": "QUVHSVNRLUZBS0UtQVdTLUNJUEhFUlRFWFQtQkxPQg"
+    }
+]

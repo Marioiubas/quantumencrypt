@@ -4,7 +4,7 @@
 //! | Module | Files | Workstream |
 //! |---|---|---|
 //! | [`terraform`] | Terraform `.tf` files (`*.tfstate` only with `--include-tfstate`, dispatched by `crate::scan_bytes_in`) | 07-04 |
-//! | [`cli_json`] | AWS, GCP and Azure CLI JSON exports, recognised by shape | 07-05 |
+//! | [`cli_json`] | AWS, GCP and Azure CLI JSON exports: `.json` files recognised by shape, and files named with `--kms-export` (dispatched by `crate::scan`) | 07-05 |
 //!
 //! [`scan`] runs on the text of every file the scan reads, after the
 //! dependency manifests. A module answers `None` when the file is not one it
@@ -15,8 +15,9 @@
 //! warning, never a panic.
 //!
 //! [`terraform`] reads `aws_kms_key`, `google_kms_crypto_key`,
-//! `azurerm_key_vault_key` and `tls_private_key` resources; [`cli_json`] is
-//! still a stub that returns nothing. Provider algorithm names map into the
+//! `azurerm_key_vault_key` and `tls_private_key` resources; [`cli_json`] reads
+//! `aws kms describe-key`, `gcloud kms keys list` and `az keyvault key show`
+//! output. Provider algorithm names map into the
 //! taxonomy through `aegisq_core::kms_names`.
 
 pub mod cli_json;
@@ -40,7 +41,7 @@ mod tests {
     use crate::binary::Limits;
 
     #[test]
-    fn terraform_files_are_dispatched_and_the_cli_json_stub_handles_nothing_yet() {
+    fn terraform_and_json_files_are_dispatched_by_extension() {
         let mut session = Session::new(time::OffsetDateTime::UNIX_EPOCH, false, Limits::default());
         let tf = "resource \"aws_kms_key\" \"k\" {\n  customer_master_key_spec = \"RSA_2048\"\n}\n";
         let aws = r#"{"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048", "KeyUsage": "ENCRYPT_DECRYPT"}}"#;
@@ -48,7 +49,12 @@ mod tests {
         assert_eq!(found.kind, "terraform");
         assert_eq!(found.findings.len(), 1);
         assert_eq!(found.findings[0].algorithm.as_ref().unwrap().name, "RSA-2048");
-        assert!(scan("key.json", Some("json"), "key.json", aws, &mut session).is_none());
+        let found = scan("key.json", Some("json"), "key.json", aws, &mut session).expect("an export is handled");
+        assert_eq!(found.kind, "kms-cli");
+        assert_eq!(found.findings[0].detector, "kms-cli.aws");
+        assert_eq!(found.findings[0].algorithm.as_ref().unwrap().name, "RSA-2048");
+        // An export under another extension is read only with --kms-export.
+        assert!(scan("key.txt", Some("txt"), "key.txt", aws, &mut session).is_none());
         assert!(scan("main.py", Some("py"), "main.py", tf, &mut session).is_none());
         // State is never read here: crate::scan_bytes_in decides on it.
         assert!(scan("terraform.tfstate", Some("tfstate"), "terraform.tfstate", "{}", &mut session).is_none());

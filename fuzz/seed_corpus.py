@@ -357,5 +357,14 @@ def main():
     write("hcl", "unterminated.tf", b'resource "aws_kms_key" "k" {\n  key_spec = "RSA_2048\n  policy = <<EOT\n')
     write("hcl", "nested.tf", b"a = " + b"[" * 80 + b"\n")
 
+    # kms_json: each CLI export fixture, one in UTF-16 with a byte-order mark
+    # (as PowerShell writes), a truncated export and deep nesting.
+    cli = ROOT / "examples" / "kms" / "cli"
+    for name in sorted(p.name for p in cli.iterdir() if p.suffix in (".json", ".txt")):
+        write("kms_json", name, (cli / name).read_bytes())
+    write("kms_json", "azure-key-show.utf16.json", b"\xff\xfe" + (cli / "azure-key-show.json").read_text().encode("utf-16-le"))
+    write("kms_json", "truncated.json", b'{"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048", "Plaint')
+    write("kms_json", "nested.json", b'{"KeyMetadata": ' + b"[" * 80 + b"\n")
+
 if __name__ == "__main__":
     main()

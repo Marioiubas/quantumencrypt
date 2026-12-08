@@ -102,6 +102,7 @@ fn targets() -> Vec<Target> {
         target("oci", "aegisq_discovery::fuzz::fuzz_oci", Some(discovery::fuzz_oci)),
         target("elf_pe", "aegisq_discovery::fuzz::fuzz_elf_pe", Some(discovery::fuzz_elf_pe)),
         target("hcl", "aegisq_discovery::fuzz::fuzz_hcl", Some(discovery::fuzz_hcl)),
+        target("kms_json", "aegisq_discovery::fuzz::fuzz_kms_json", Some(discovery::fuzz_kms_json)),
     ]
 }
 

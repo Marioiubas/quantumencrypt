@@ -1,0 +1,57 @@
+[
+  {
+    "createTime": "2026-02-01T09:00:00.000000Z",
+    "destroyScheduledDuration": "86400s",
+    "labels": {
+      "owner": "AEGISQ-FAKE-LABEL"
+    },
+    "name": "projects/simulated-bank/locations/europe-west2/keyRings/payments/cryptoKeys/ledger-dek",
+    "nextRotationTime": "2026-05-02T09:00:00Z",
+    "primary": {
+      "algorithm": "GOOGLE_SYMMETRIC_ENCRYPTION",
+      "createTime": "2026-02-01T09:00:00.000000Z",
+      "name": "projects/simulated-bank/locations/europe-west2/keyRings/payments/cryptoKeys/ledger-dek/cryptoKeyVersions/1",
+      "protectionLevel": "SOFTWARE",
+      "state": "ENABLED"
+    },
+    "purpose": "ENCRYPT_DECRYPT",
+    "rotationPeriod": "7776000s",
+    "versionTemplate": {
+      "algorithm": "GOOGLE_SYMMETRIC_ENCRYPTION",
+      "protectionLevel": "SOFTWARE"
+    }
+  },
+  {
+    "createTime": "2026-02-01T09:00:00.000000Z",
+    "name": "projects/simulated-bank/locations/europe-west2/keyRings/payments/cryptoKeys/swift-signing",
+    "purpose": "ASYMMETRIC_SIGN",
+    "versionTemplate": {
+      "algorithm": "EC_SIGN_P384_SHA384",
+      "protectionLevel": "HSM"
+    }
+  },
+  {
+    "name": "projects/simulated-bank/locations/europe-west2/keyRings/archive/cryptoKeys/statement-archive",
+    "purpose": "ASYMMETRIC_DECRYPT",
+    "versionTemplate": {
+      "algorithm": "RSA_DECRYPT_OAEP_4096_SHA256",
+      "protectionLevel": "HSM"
+    }
+  },
+  {
+    "name": "projects/simulated-bank/locations/europe-west2/keyRings/payments/cryptoKeys/pq-pilot",
+    "purpose": "ASYMMETRIC_SIGN",
+    "versionTemplate": {
+      "algorithm": "PQ_SIGN_ML_DSA_65",
+      "protectionLevel": "SOFTWARE"
+    }
+  },
+  {
+    "name": "projects/simulated-bank/locations/europe-west2/keyRings/payments/cryptoKeys/hybrid-kem",
+    "purpose": "KEY_ENCAPSULATION",
+    "versionTemplate": {
+      "algorithm": "KEM_XWING",
+      "protectionLevel": "SOFTWARE"
+    }
+  }
+]

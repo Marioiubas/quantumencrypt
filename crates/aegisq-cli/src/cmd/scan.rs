@@ -2,7 +2,7 @@
 
 use super::{emit, now_utc, parse_priority, resolve_policy, OutputArgs, PolicyArgs};
 use aegisq_discovery::binary::oci;
-use aegisq_discovery::{scan, ScanOptions};
+use aegisq_discovery::{scan, scan_kms_exports, ScanOptions};
 use aegisq_policy::assess_all;
 use aegisq_report::Report;
 use anyhow::{bail, Context, Result};
@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 #[derive(clap::Args)]
 pub struct ScanArgs {
     /// Directory or file to scan.
-    #[arg(required_unless_present = "image")]
+    #[arg(required_unless_present_any = ["image", "kms_export"])]
     path: Option<PathBuf>,
     /// Scan a container image at a local path instead: an OCI image layout
     /// (a directory, or a tarball of one) or a `docker save` tarball. Images
@@ -43,6 +43,14 @@ pub struct ScanArgs {
     /// no other value from it reaches the report.
     #[arg(long)]
     include_tfstate: bool,
+    /// Also read FILE as a cloud KMS CLI export (aws kms describe-key,
+    /// gcloud kms keys list --format=json, az keyvault key show), whatever
+    /// its name or encoding: for exports that are not saved as .json, which
+    /// are recognised by shape. Only key specs and usage are read, through
+    /// a field allow-list. Repeatable; without PATH, only these files are
+    /// read.
+    #[arg(long, value_name = "FILE", conflicts_with = "image")]
+    kms_export: Vec<PathBuf>,
     /// Byte-identical output for the same input: the clock (report time and
     /// certificate lifetimes) is fixed to SOURCE_DATE_EPOCH, or to
     /// 1970-01-01T00:00:00Z when it is unset, and the CBOM serial number is
@@ -90,9 +98,9 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     a.out.fail_on.as_deref().map(parse_priority).transpose()?;
     // A registry reference or URL is refused before anything is read.
     let image = a.image.as_deref().map(oci::check_local).transpose()?;
-    let target = match (&image, &a.path) {
-        (Some(p), _) | (None, Some(p)) => p.clone(),
-        (None, None) => bail!("a path to scan, or --image, is required"),
+    let target = match (&image, &a.path, a.kms_export.first()) {
+        (Some(p), _, _) | (None, Some(p), _) | (None, None, Some(p)) => p.clone(),
+        (None, None, None) => bail!("a path to scan, --image or --kms-export is required"),
     };
     let (policy, policy_path) = resolve_policy(&a.policy, Some(&target))?;
     let (now, reproducible) = scan_clock(a.reproducible)?;
@@ -104,11 +112,13 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         honor_suppressions: !a.no_suppressions,
         syntax_analysis: !a.no_syntax,
         include_tfstate: a.include_tfstate,
+        kms_exports: a.kms_export.clone(),
         ..Default::default()
     };
-    let result = match image {
-        Some(path) => oci::scan_image(&path, &opts)?,
-        None => scan(&target, &opts)?,
+    let result = match (image, &a.path) {
+        (Some(path), _) => oci::scan_image(&path, &opts)?,
+        (None, Some(path)) => scan(path, &opts)?,
+        (None, None) => scan_kms_exports(&opts)?,
     };
     let subject = std::fs::canonicalize(&target)
         .ok()

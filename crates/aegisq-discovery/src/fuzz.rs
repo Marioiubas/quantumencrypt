@@ -439,6 +439,66 @@ pub fn fuzz_hcl(data: &[u8]) {
     }
 }
 
+/// `kms::cli_json`: the bytes as a `.json` file (recognised by shape,
+/// through `scan_bytes_in`) and as a file named with `--kms-export`
+/// (decoded from UTF-8 or UTF-16, through `scan_export`), both into typed
+/// structures that name only the allow-listed fields. Besides
+/// `check_findings`: findings come only from the three `kms-cli.<provider>`
+/// detectors, without a line; evidence is `key <identifier or #n>` followed
+/// by that provider's allow-listed fields only, every quoted value is a
+/// plausible key-spec name; at most `MAX_KEYS` findings; warnings bounded
+/// and free of control characters.
+pub fn fuzz_kms_json(data: &[u8]) {
+    use crate::binary::{Limits, Session};
+    use crate::kms::cli_json;
+    let mut session = Session::new(NOW, false, Limits::default());
+    let auto = crate::scan_bytes_in("fuzz.json", data, &mut ScanStats::default(), &mut session);
+    // Other rules also read a `.json` file (manifests, PEM headers).
+    let auto: Vec<Finding> = auto.into_iter().filter(|f| f.detector.starts_with("kms-cli.")).collect();
+    check_kms_json_findings(&auto);
+    let named = cli_json::scan_export("fuzz.out", data, &mut session).map(|s| s.findings).unwrap_or_default();
+    check_kms_json_findings(&named);
+    if !auto.is_empty() {
+        assert_eq!(auto.len(), named.len(), "auto-detected and named reads disagree");
+    }
+    for w in &session.warnings {
+        assert!(!w.chars().any(char::is_control) && w.len() <= 256, "unbounded or control characters in a warning: {w:?}");
+    }
+}
+
+/// What every KMS CLI export finding satisfies (see `fuzz_kms_json`).
+fn check_kms_json_findings(findings: &[Finding]) {
+    use crate::kms::cli_json::{ALLOWED, MAX_KEYS};
+    check_findings(findings);
+    assert!(findings.len() <= MAX_KEYS, "{} findings", findings.len());
+    for f in findings {
+        let (_, allowed) = ALLOWED.iter().find(|(d, _)| *d == f.detector).unwrap_or_else(|| panic!("unexpected detector {}", f.detector));
+        assert!(f.location.line.is_none(), "line {:?}", f.location.line);
+        // `key <id>: field = value, field = value`, possibly cut at 160 characters.
+        let (head, fields) = f.evidence.split_once(": ").unwrap_or((&f.evidence, ""));
+        let id = head.strip_prefix("key ").unwrap_or_else(|| panic!("evidence {:?}", f.evidence));
+        let id_ok = id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_/#[]".contains(&b)) && id.len() <= 2 * 64 + 1;
+        assert!(id_ok, "identifier {id:?} in {:?}", f.evidence);
+        let mut pieces = fields.split(" = ");
+        let mut before = pieces.next().unwrap_or_default();
+        for after in pieces {
+            let field = before.rsplit([' ', ',']).next().unwrap_or_default();
+            assert!(allowed.contains(&field), "field {field:?} outside the allow-list in {:?}", f.evidence);
+            before = after;
+        }
+        for (i, quoted) in fields.split('"').enumerate() {
+            if i % 2 == 1 && !quoted.ends_with("...") {
+                let unmasked = quoted.replace("[REDACTED]", "");
+                let plausible = unmasked.len() <= 64 && unmasked.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:+-".contains(&b));
+                assert!(plausible, "implausible value {quoted:?} in {:?}", f.evidence);
+            }
+        }
+        for n in &f.notes {
+            assert!(!n.chars().any(char::is_control) && n.len() <= 512, "unbounded or control characters in a note: {n:?}");
+        }
+    }
+}
+
 /// What every Terraform finding satisfies (see `fuzz_hcl`).
 fn check_terraform_findings(findings: &[Finding], from_state: bool) {
     use crate::kms::terraform::{ALLOWED, MAX_RESOURCES};
@@ -496,6 +556,21 @@ mod tests {
         f.evidence = "aws_kms_key.k: policy = \"x\"".into();
         let caught = std::panic::catch_unwind(|| check_terraform_findings(&[f], false));
         assert!(caught.is_err(), "an attribute outside the allow-list must fail the check");
+    }
+
+    #[test]
+    fn kms_json_checks_real_input_and_catches_a_field_outside_the_allow_list() {
+        fuzz_kms_json(br#"{"KeyMetadata": {"KeyId": "mrk-1c2d3e4f00004000800000000000002a", "KeySpec": "RSA_2048", "Plaintext": "x"}}"#);
+        fuzz_kms_json(br#"[{"name": "projects/p/locations/l/keyRings/r/cryptoKeys/k", "purpose": "MAC", "versionTemplate": {"algorithm": "HMAC_SHA256"}}]"#);
+        fuzz_kms_json(
+            br#"{"key": {"kty": "EC", "crv": "P-256", "keyOps": ["sign"], "d": "x", "kid": "https://v.vault.azure.net/keys/k"}}"#,
+        );
+        fuzz_kms_json(b"{\"KeyMetadata\": [[[[");
+        fuzz_kms_json(b"\xff\xfe{\0}\0");
+        let mut f = Finding::new(AssetKind::Algorithm, None, Usage::Unknown, Location { path: "k.json".into(), line: None }, "kms-cli.aws");
+        f.evidence = "key k: KeySpec = \"RSA_2048\", Plaintext = \"x\"".into();
+        let caught = std::panic::catch_unwind(|| check_kms_json_findings(&[f]));
+        assert!(caught.is_err(), "a field outside the allow-list must fail the check");
     }
 
     #[test]

@@ -238,6 +238,7 @@ fn scan_flags_are_pinned() {
         "--no-suppressions",
         "--no-syntax",
         "--include-tfstate",
+        "--kms-export <value>",
         "--reproducible",
         HELP,
     ]);

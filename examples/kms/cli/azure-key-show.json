@@ -1,0 +1,36 @@
+{
+  "attributes": {
+    "created": "2026-02-01T09:00:00+00:00",
+    "enabled": true,
+    "exportable": false,
+    "recoverableDays": 90,
+    "recoveryLevel": "Recoverable+Purgeable",
+    "updated": "2026-02-01T09:00:00+00:00"
+  },
+  "key": {
+    "crv": null,
+    "d": "QUVHSVNRLUZBS0UtQVpVUkUtUlNBLUQ",
+    "dp": "QUVHSVNRLUZBS0UtQVpVUkUtUlNBLUQ",
+    "dq": "QUVHSVNRLUZBS0UtQVpVUkUtUlNBLUQ",
+    "e": "AQAB",
+    "k": null,
+    "keyOps": [
+      "wrapKey",
+      "unwrapKey"
+    ],
+    "kid": "https://simulated-bank-kv.vault.azure.net/keys/card-vault-kek/0123456789abcdef0123456789abcdef",
+    "kty": "RSA-HSM",
+    "n": "QUVHSVNRLUZBS0UtQVpVUkUtUlNBLU4tUFVCTElDLU1PRFVMVVM",
+    "p": "QUVHSVNRLUZBS0UtQVpVUkUtUlNBLVA",
+    "q": "QUVHSVNRLUZBS0UtQVpVUkUtUlNBLVE",
+    "qi": "QUVHSVNRLUZBS0UtQVpVUkUtUlNBLVE",
+    "t": null,
+    "x": null,
+    "y": null
+  },
+  "managed": null,
+  "releasePolicy": null,
+  "tags": {
+    "owner": "AEGISQ-FAKE-TAG"
+  }
+}

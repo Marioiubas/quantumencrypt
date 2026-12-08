@@ -19,8 +19,9 @@
 //! whiteouts applied; [`binary::oci::scan_image`] for `scan --image`).
 //! [`kms`] reads key specs (never key material) from Terraform `.tf`
 //! files, and from Terraform state only with
-//! [`ScanOptions::include_tfstate`]; its cloud CLI export module finds
-//! nothing yet.
+//! [`ScanOptions::include_tfstate`], and from AWS, Google Cloud and Azure
+//! CLI JSON exports: `.json` files recognised by shape, and files named in
+//! [`ScanOptions::kms_exports`] (`--kms-export`).
 //!
 //! The scanner never writes, never executes project code, never makes network
 //! connections, and never decodes private key material.
@@ -91,6 +92,12 @@ pub struct ScanOptions {
     /// ([`kms::terraform`]). Off by default: state can hold secrets and
     /// private keys in plain text, so state files are skipped with a warning.
     pub include_tfstate: bool,
+    /// Files to read as cloud CLI KMS exports whatever their name or
+    /// encoding ([`kms::cli_json::scan_export`]), only through its field
+    /// allow-list and by no other rule. A file inside the scanned tree is
+    /// read once, at its place in the walk; the others after the walk, under
+    /// the path as given.
+    pub kms_exports: Vec<PathBuf>,
 }
 
 impl Default for ScanOptions {
@@ -104,6 +111,7 @@ impl Default for ScanOptions {
             syntax_analysis: true,
             limits: binary::Limits::default(),
             include_tfstate: false,
+            kms_exports: Vec::new(),
         }
     }
 }
@@ -139,6 +147,8 @@ pub enum ScanError {
     NoSuchRoot(String),
     #[error("invalid exclude pattern: {0}")]
     BadPattern(String),
+    #[error("KMS export {0} is not a readable file")]
+    NoSuchKmsExport(String),
 }
 
 fn relative(root: &Path, p: &Path) -> String {
@@ -289,6 +299,7 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
         return Err(ScanError::NoSuchRoot(root.display().to_string()));
     }
     let excludes = build_excludes(&opts.exclude)?;
+    let mut exports = resolve_kms_exports(&opts.kms_exports)?;
     let mut stats = ScanStats::default();
     let mut findings = Vec::new();
     let mut warnings = Vec::new();
@@ -317,8 +328,16 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
         if !entry.file_type().is_file() {
             continue;
         }
-        stats.files_seen += 1;
         let rel = relative(&base, entry.path());
+        // A named KMS export is read through its allow-list only, even
+        // when an exclude pattern matches it.
+        if take_kms_export(&mut exports, entry.path()) {
+            stats.files_seen += 1;
+            findings.extend(read_kms_export(entry.path(), &rel, opts, &mut stats, &mut session));
+            warnings.append(&mut session.warnings);
+            continue;
+        }
+        stats.files_seen += 1;
         if excludes.is_match(&rel) {
             stats.skipped_excluded += 1;
             continue;
@@ -353,8 +372,101 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
             Err(e) => warnings.push(format!("{rel}: {e}")),
         }
     }
+    read_kms_exports(exports.iter().filter(|x| !x.done), opts, &mut stats, &mut session, &mut findings, &mut warnings);
 
     Ok(ScanResult { root: root.to_path_buf(), findings, stats, warnings })
+}
+
+/// Read only the files of [`ScanOptions::kms_exports`], as KMS CLI exports,
+/// each reported under the path as given: `aegisq scan --kms-export` without
+/// a scan root. `root` of the result is the first export.
+pub fn scan_kms_exports(opts: &ScanOptions) -> Result<ScanResult, ScanError> {
+    let exports = resolve_kms_exports(&opts.kms_exports)?;
+    let root = opts.kms_exports.first().cloned().unwrap_or_default();
+    let mut stats = ScanStats::default();
+    let mut findings = Vec::new();
+    let mut warnings = Vec::new();
+    let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
+    read_kms_exports(exports.iter(), opts, &mut stats, &mut session, &mut findings, &mut warnings);
+    Ok(ScanResult { root, findings, stats, warnings })
+}
+
+/// A file named with `--kms-export`.
+struct KmsExport {
+    canonical: PathBuf,
+    /// The path as given, with `/` separators, for files outside the tree.
+    display: String,
+    /// Read during the walk.
+    done: bool,
+}
+
+/// Each export once, by canonical path. A missing file, or one that is not
+/// a regular file, is an error before anything is read.
+fn resolve_kms_exports(paths: &[PathBuf]) -> Result<Vec<KmsExport>, ScanError> {
+    let mut out: Vec<KmsExport> = Vec::new();
+    for p in paths {
+        let display = p.to_string_lossy().replace('\\', "/");
+        let canonical = std::fs::canonicalize(p).ok().filter(|c| c.is_file()).ok_or_else(|| ScanError::NoSuchKmsExport(display.clone()))?;
+        if !out.iter().any(|x| x.canonical == canonical) {
+            out.push(KmsExport { canonical, display, done: false });
+        }
+    }
+    Ok(out)
+}
+
+/// Mark and return whether `path`, met in the walk, is a named export.
+fn take_kms_export(exports: &mut [KmsExport], path: &Path) -> bool {
+    if exports.iter().all(|x| x.done) {
+        return false;
+    }
+    let Ok(canonical) = std::fs::canonicalize(path) else { return false };
+    match exports.iter_mut().find(|x| !x.done && x.canonical == canonical) {
+        Some(x) => {
+            x.done = true;
+            true
+        }
+        None => false,
+    }
+}
+
+fn read_kms_exports<'a>(
+    exports: impl Iterator<Item = &'a KmsExport>,
+    opts: &ScanOptions,
+    stats: &mut ScanStats,
+    session: &mut binary::Session,
+    findings: &mut Vec<Finding>,
+    warnings: &mut Vec<String>,
+) {
+    for x in exports {
+        stats.files_seen += 1;
+        findings.extend(read_kms_export(&x.canonical, &x.display, opts, stats, session));
+        warnings.append(&mut session.warnings);
+    }
+}
+
+/// Read one named export, within the text size cap, through
+/// [`kms::cli_json::scan_export`] only.
+fn read_kms_export(path: &Path, rel: &str, opts: &ScanOptions, stats: &mut ScanStats, session: &mut binary::Session) -> Vec<Finding> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(opts.max_file_bytes.saturating_add(1)).read_to_end(&mut bytes));
+    if let Err(e) = read {
+        session.warn(rel, e);
+        return Vec::new();
+    }
+    if bytes.len() as u64 > opts.max_file_bytes {
+        stats.skipped_too_large += 1;
+        session.warn(rel, format_args!("KMS export larger than {} bytes; not read", opts.max_file_bytes));
+        return Vec::new();
+    }
+    match kms::cli_json::scan_export(rel, &bytes, session) {
+        Some(found) => {
+            stats.files_scanned += 1;
+            *stats.by_kind.entry(found.kind.into()).or_default() += 1;
+            found.findings
+        }
+        None => Vec::new(),
+    }
 }
 
 /// Whether a file over the text size cap is still read: an artefact whose
@@ -456,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn the_scaffold_leaves_artefact_and_kms_scans_unchanged() {
+    fn artefacts_terraform_and_kms_exports_on_disk() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         for (name, bytes) in artefact_samples() {
@@ -465,9 +577,9 @@ mod tests {
         std::fs::write(root.join("main.tf"), "resource \"aws_kms_key\" \"k\" {\n  customer_master_key_spec = \"RSA_2048\"\n}\n").unwrap();
         std::fs::write(root.join("key.json"), r#"{"KeyMetadata": {"KeySpec": "RSA_2048", "KeyUsage": "ENCRYPT_DECRYPT"}}"#).unwrap();
         let r = scan(root, &ScanOptions::default()).unwrap();
-        // 07-04 reads Terraform: main.tf's key is the only finding.
+        // 07-04 reads Terraform and 07-05 cloud CLI exports: one key each.
         let found: Vec<(&str, &str)> = r.findings.iter().map(|f| (f.location.path.as_str(), f.detector.as_str())).collect();
-        assert_eq!(found, [("main.tf", "terraform.aws_kms_key")]);
+        assert_eq!(found, [("key.json", "kms-cli.aws"), ("main.tf", "terraform.aws_kms_key")]);
         // The zip sample is a bare local header (07-01 reads zip archives),
         // the ELF and PE samples are bare headers (07-02 reads executables),
         // and the tar and gzip samples are a header without a checksum and a
@@ -479,8 +591,8 @@ mod tests {
         assert!(r.warnings.iter().any(|w| w.starts_with("app.jar: not a readable zip archive")), "{:?}", r.warnings);
         assert_eq!(r.stats.files_seen, 7);
         assert_eq!(r.stats.skipped_binary, 5);
-        assert_eq!(r.stats.files_scanned, 1);
-        assert_eq!(r.stats.by_kind.keys().collect::<Vec<_>>(), ["terraform"], "{:?}", r.stats.by_kind);
+        assert_eq!(r.stats.files_scanned, 2);
+        assert_eq!(r.stats.by_kind.keys().collect::<Vec<_>>(), ["kms-cli", "terraform"], "{:?}", r.stats.by_kind);
 
         // Artefacts are read past the text size cap; the two text files are
         // skipped as too large.
@@ -553,5 +665,49 @@ mod tests {
     #[test]
     fn missing_root_is_an_error() {
         assert!(scan(Path::new("/definitely/not/here"), &ScanOptions::default()).is_err());
+    }
+
+    /// `--kms-export`: a named file is read once, through the export
+    /// allow-list only (here a PEM private-key header in it is not reported
+    /// by the PEM rule), even when excluded; other named files after the walk.
+    #[test]
+    fn named_kms_exports_are_read_once_and_only_as_exports() {
+        let tree = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let aws = r#"{"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048", "KeyUsage": "SIGN_VERIFY", "Description": "-----BEGIN RSA PRIVATE KEY-----"}}"#;
+        std::fs::write(tree.path().join("keys.out"), aws).unwrap();
+        std::fs::write(tree.path().join("keys.json"), aws).unwrap();
+        std::fs::write(other.path().join("outside.txt"), aws).unwrap();
+        std::fs::write(other.path().join("big.txt"), format!("[{}]", " ".repeat(64))).unwrap();
+        let exports = vec![
+            tree.path().join("keys.out"),
+            tree.path().join("keys.json"),
+            other.path().join("outside.txt"),
+            tree.path().join("keys.out"),
+        ];
+        let opts = ScanOptions { kms_exports: exports.clone(), exclude: vec!["keys.*".into()], ..Default::default() };
+        let r = scan(tree.path(), &opts).unwrap();
+        let outside = other.path().join("outside.txt").to_string_lossy().replace('\\', "/");
+        let found: Vec<(&str, &str)> = r.findings.iter().map(|f| (f.location.path.as_str(), f.detector.as_str())).collect();
+        assert_eq!(found, [("keys.json", "kms-cli.aws"), ("keys.out", "kms-cli.aws"), (outside.as_str(), "kms-cli.aws")]);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert_eq!((r.stats.files_seen, r.stats.files_scanned, r.stats.skipped_excluded), (3, 3, 0));
+        assert_eq!(r.stats.by_kind.keys().collect::<Vec<_>>(), ["kms-cli"]);
+
+        // Without a root, over the size cap, and missing.
+        let only = ScanOptions { kms_exports: vec![other.path().join("big.txt")], max_file_bytes: 64, ..Default::default() };
+        let r = scan_kms_exports(&only).unwrap();
+        assert_eq!(r.findings.len(), 0, "{:?}", r.findings);
+        assert_eq!(r.stats.skipped_too_large, 1);
+        assert!(r.warnings[0].ends_with("big.txt: KMS export larger than 64 bytes; not read"), "{:?}", r.warnings);
+        let only = ScanOptions { kms_exports: vec![exports[0].clone()], ..Default::default() };
+        let r = scan_kms_exports(&only).unwrap();
+        assert_eq!(r.findings.len(), 1);
+        assert_eq!(r.root, exports[0]);
+        for missing in [tree.path().join("nope.json"), tree.path().to_path_buf()] {
+            let opts = ScanOptions { kms_exports: vec![missing], ..Default::default() };
+            assert!(matches!(scan(tree.path(), &opts), Err(ScanError::NoSuchKmsExport(_))));
+            assert!(matches!(scan_kms_exports(&opts), Err(ScanError::NoSuchKmsExport(_))));
+        }
     }
 }

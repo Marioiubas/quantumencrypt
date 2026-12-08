@@ -1,0 +1,24 @@
+[
+  {
+    "attributes": {
+      "created": "2026-02-01T09:00:00+00:00",
+      "enabled": true,
+      "recoveryLevel": "Recoverable+Purgeable"
+    },
+    "kid": "https://simulated-bank-kv.vault.azure.net/keys/card-vault-kek",
+    "managed": null,
+    "name": "card-vault-kek",
+    "tags": {
+      "owner": "AEGISQ-FAKE-TAG"
+    }
+  },
+  {
+    "attributes": {
+      "enabled": true
+    },
+    "kid": "https://simulated-bank-kv.vault.azure.net/keys/customer-token-signing",
+    "managed": null,
+    "name": "customer-token-signing",
+    "tags": null
+  }
+]

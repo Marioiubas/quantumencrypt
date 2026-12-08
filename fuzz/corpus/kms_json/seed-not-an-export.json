@@ -1,0 +1,9 @@
+{
+  "name": "kms-runbook",
+  "description": "Run aws kms describe-key and save {\"KeyMetadata\": {\"KeyId\": \"k\", \"KeySpec\": \"RSA_2048\"}} next to this file",
+  "steps": [
+    "gcloud kms keys list --format=json shows projects/p/locations/l/keyRings/r/cryptoKeys/k with purpose ASYMMETRIC_SIGN",
+    {"kid": "not a key vault identifier", "kty": "RSA"}
+  ],
+  "KeyId": "documentation-only"
+}

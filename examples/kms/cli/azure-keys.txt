@@ -1,0 +1,37 @@
+[
+  {
+    "attributes": {
+      "enabled": true
+    },
+    "key": {
+      "crv": "P-256K",
+      "d": "QUVHSVNRLUZBS0UtQVpVUkUtRUMtRA",
+      "keyOps": [
+        "sign",
+        "verify"
+      ],
+      "kid": "https://simulated-bank-kv.vault.azure.net/keys/customer-token-signing/fedcba9876543210fedcba9876543210",
+      "kty": "EC",
+      "x": "QUVHSVNRLUZBS0UtQVpVUkUtRUMtWA",
+      "y": "QUVHSVNRLUZBS0UtQVpVUkUtRUMtWQ"
+    },
+    "managed": null,
+    "tags": {}
+  },
+  {
+    "attributes": {
+      "enabled": true
+    },
+    "key": {
+      "k": "QUVHSVNRLUZBS0UtQVpVUkUtT0NULUs",
+      "keyOps": [
+        "encrypt",
+        "decrypt"
+      ],
+      "kid": "https://simulated-bank-hsm.managedhsm.azure.net/keys/statement-dek/00112233445566778899aabbccddeeff",
+      "kty": "oct-HSM"
+    },
+    "managed": null,
+    "tags": {}
+  }
+]
