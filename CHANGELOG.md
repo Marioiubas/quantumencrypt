@@ -6,9 +6,11 @@ No version has been tagged yet. The entries below name the commits each version 
 
 ## [Unreleased]
 
+Development towards 0.7.0. The workspace version is `0.7.0-dev`.
+
 ## [0.6.0] - 2026-12-08
 
-Source depth: syntax-aware rules for TypeScript/TSX/JavaScript, C# and Rust, one-level in-file wrapper following in every parsed language, and precision and recall on a labelled corpus of pinned real-world packages with a no-regression gate. The corpus labels await the owner's 50-label spot-check, and the new gated paths (`ast/*.rs`, `ast/wrappers.rs`) await human review ([docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md)).
+Source depth: syntax-aware rules for TypeScript/TSX/JavaScript, C# and Rust, one-level in-file wrapper following in every parsed language, and precision and recall on a labelled corpus of pinned real-world packages with a no-regression gate. The corpus labels await the owner's 50-label spot-check, and the new gated paths (`ast/*.rs`, `ast/wrappers.rs`) await human review ([docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md)). Commit 7f609b4.
 
 ### Added
 
