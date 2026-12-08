@@ -72,6 +72,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
 - **Vault**: envelope re-encryption of stored data with ML-KEM (CMS KEMRecipientInfo, RFC 9936)
 - **Chain**: signature-size and fee simulator for PQ transaction signatures; custody migration planning
 - **Studio**: web UI over the CBOM and its diffs
+- **After 1.0, privacy infrastructure**: AI gateway, data-in-use policy, AIBOM, vault and audit ledger, planned in [PLAN_2.0.md](PLAN_2.0.md) (design only; nothing built or reviewed)
 
 ## Explicit non-goals
 

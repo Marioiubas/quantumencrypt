@@ -1,0 +1,682 @@
+# Design: data-in-use policy (an extension of aegisq-policy)
+
+Status: **UNREVIEWED design proposal (P0a)**. Nothing here is built. It is written for the owner and for the independent human reviewers of the P0a threat-model and architecture review. It changes no code, no schema and no existing document. Everything it proposes stays outside the 1.0 stability contract ([STABILITY.md](../STABILITY.md)) until a later release adopts it explicitly. Items marked **G-CRYPTO (proposal, not approved)** or **G-SEC** need the human review that [REVIEW_GATES.md](../REVIEW_GATES.md) describes before any code.
+
+Related designs in the same round: the component map and gateway ([privacy-architecture.md](privacy-architecture.md)), custody and the audit ledger ([vault-and-ledger.md](vault-and-ledger.md)), transforms and DLP ([pseudonymization-dlp.md](pseudonymization-dlp.md)), AIBOM discovery ([aibom.md](aibom.md)) and the threat model ([privacy-threat-model.md](privacy-threat-model.md), rows P1 to P81 and gaps G1 to G28). This document defines only the *policy*: the data model, the decision function and the files that carry them. Enforcement belongs to the gateway; evidence belongs to aegisq-report.
+
+## 1. Purpose and non-goals
+
+AegisQ today evaluates an organisation's crypto-migration rules against scan reports ([POLICY.md](../POLICY.md)). The owner's new objective is to let a business control how its data is stored, transmitted, accessed and processed, including when it uses external AI providers. Post-quantum encryption in transit does not stop a conventional provider from reading plaintext during inference. So the business needs a way to say, as data: *which* data may go *where*, *in what form*, under *which* enforcement mode.
+
+This document extends aegisq-policy with that model, so one engine decides both crypto posture and data-in-use posture.
+
+Goals:
+
+- One policy file format, org -> project inheritance, the same waiver discipline as `policy check`.
+- A pure decision function: given a policy and a set of request facts, it returns a decision and the rule ids behind it. No I/O, no clock except a given `as_of`, no network.
+- Offline testability: `aegisq policy test` replays fixtures in CI, as `aegisq diff` compares reports.
+- Earliest buildable pieces ship in the `aegisq` CLI as additive 1.x features, with no gateway.
+
+Non-goals:
+
+- The policy engine does not see the network. It cannot prevent bypass. Bypass is prevented, partly, by network controls outside AegisQ and detected by AIBOM scans and by the gateway project's egress canary, which is separate from `aegisq probe` (whose 1.x allow-list semantics do not change); see [privacy-architecture.md](privacy-architecture.md) section 8 and section 13 below.
+- The policy engine does not verify provider promises. Zero data retention (ZDR), retention periods, training use and processing region are contractual facts the operator declares. AegisQ never calls a destination "verified ZDR".
+- No policy file contains a secret value. Credentials are referenced by name; custody is the vault's job.
+- No expression language, includes, URLs that are fetched, or code in policy files, as today.
+
+## 2. Principles
+
+1. **Data only, typed, unknown keys rejected.** Same as rule files today (T26 in [THREAT_MODEL.md](../THREAT_MODEL.md)).
+2. **Default deny for data in motion.** A flow that no rule allows is denied. A destination that is not declared is unknown, and unknown is denied.
+3. **Provenance first, content second.** A fail-closed decision rests primarily on where the data came from (labels, source bindings, taint). Content detectors (DLP, classifiers) can only *raise* a class or add a category; they never lower one, and a fail-closed outcome is never justified by a detector alone being silent. Detectors are probabilistic; provenance is a recorded fact (lead note 4).
+4. **Declared, not verified.** Destination attributes that the gateway cannot measure are labelled `declared` with who declared them and until when.
+5. **Children only tighten.** A project can restrict what its org allows, never widen it, except through an expiring, named, logged waiver.
+6. **Every decision is explainable and reproducible.** A decision names its rule ids and the facts it used, and the same policy and facts give the same decision on any machine.
+7. **No plaintext in decisions.** Decision records carry classes, categories, rule ids, destination ids and counts, never prompt or tool content.
+
+## 3. The decision model
+
+```
+decision = evaluate(effective_policy, facts, as_of)
+```
+
+`facts` is everything the gateway (or a test fixture) supplies:
+
+| Fact | Example | Trusted because |
+|---|---|---|
+| `principal` | `spiffe://corp/ns/support/sa/triage-agent`, or an OIDC subject | The gateway authenticated it (mTLS/SPIFFE, OIDC workload identity) |
+| `scope` | `org=corp`, `project=support`, `env=prod` | Derived from the principal's registration, never from a client header |
+| `operation` | `llm.chat`, `llm.embed`, `mcp.tool_call`, `tool.result`, `rag.retrieve` | The gateway parsed the request to a known schema |
+| `destination` | `openai-eu-gpt` (a declared destination id) | Matched from exact host, port, path and TLS identity |
+| `source_labels` | `{class = "confidential", categories = ["pii"]}` per input part | Connector metadata, data-store labels, or an authenticated upstream allowed to assert labels |
+| `session_taint` | high-water class and category set of the session | The gateway's session table (section 8) |
+| `detections` | `[{detector = "email", count = 3}, {detector = "aws-access-key-id", count = 1}]` | Content detectors; counts and names only, never values |
+| `counters` | requests, bytes, distinct entities in the window | The gateway's counters (section 9) |
+| `kill_switch` | active switches | The operator's control channel (section 9) |
+| `drift` | `redirect`, `san-changed`, `region-header-mismatch`, `model-id-mismatch` | Gateway observation of the destination response |
+
+The output:
+
+| Field | Meaning |
+|---|---|
+| `outcome` | `allow`, `allow-with-transform`, `reroute`, `warn`, `deny` |
+| `would_be` | The outcome before the enforcement mode was applied (so observe mode still records "would deny") |
+| `effective_class` | The class used for the destination check, after any declassifying transform. Session taint never uses this value (section 5.3) |
+| `transform` | `none`, `redact`, `pseudonymize`, `tokenize`, `drop-field` and its parameters |
+| `reroute_to` | A destination id, when rerouted |
+| `rules` | Every rule id that matched, the deciding one first |
+| `waivers` | Waiver ids applied |
+| `mode` | The mode in force for this scope: `observe`, `warn`, `transform` or `fail-closed` (section 7). `transform` is the owner's "redact/reroute" step; every design in this round uses these four identifiers |
+
+Because the function is pure, the CLI can run it without a gateway. That is what makes linting, inheritance resolution and `policy test` buildable first.
+
+## 4. Data classes
+
+### 4.1 The four classes
+
+The classes are fixed and ordered: `public < internal < confidential < restricted`. They are not configurable, so every org and every tool that reads a decision means the same thing. An org gives each class a description and may add *categories*: orthogonal tags such as `pii`, `phi`, `pci`, `credentials`, `source-code`, `customer-content`, `legal-privilege`. Categories let a rule say "confidential PII may go to destination X only pseudonymized" without inventing new classes.
+
+`credentials` is a built-in category with a built-in invariant (section 4.4).
+
+### 4.2 How data gets a class
+
+Each input part (a message, an attachment, a tool result, a retrieved chunk) gets a class from every applicable source below. Its class is the **maximum** of all of them. Only an explicit declassifying transform (section 5.3) lowers the class *for a given destination check*, and the original class is kept for rehydration and audit.
+
+| Order | Source | Example | Notes |
+|---|---|---|---|
+| 1 | Authoritative label | A document label from a labelling system, a DB column tag, a bucket tag, read by a connector | Connector-specific; the policy names which label values map to which class |
+| 2 | Source binding in policy | `[[source]] match = { mcp_server = "crm", tool = "get_customer" }`, `class = "restricted"`; path globs, DB schema/table/column, bucket, vector-DB collection | The main mechanism in W1 |
+| 3 | Principal or scope default | Project `support` defaults to `confidential` | Applies when nothing more specific exists |
+| 4 | Session taint | The session already holds restricted data | Section 8 |
+| 5 | Asserted label | An authenticated upstream sets a label header | Accepted only from principals the policy lists in `label_asserters`; such a label can raise, never lower |
+| 6 | Content detectors | An e-mail address, an IBAN, a key pattern | Second line only: raises class, adds categories |
+| - | Nothing applies | | `default_class`, which the org MUST set; this design recommends `confidential` |
+
+A request from an ordinary client can never lower its own class. A header like `x-aegisq-class: public` from a workload is ignored unless the workload is a listed label asserter, and even then it cannot lower a class established by rows 1 to 4.
+
+### 4.3 Detectors as a second line
+
+Detectors run on content after provenance. Their results are names and counts. A detector hit can:
+
+- raise the effective class to the class the policy assigns to that detector;
+- add a category;
+- trigger a transform (for example, redact matches) in modes that allow transforms.
+
+A detector miss never allows anything a provenance class would deny. Lint warns when a flow rule's only condition is a detector (`match.detected` without a class or source condition) and the rule is an allow, because such a rule makes a detector miss an allow.
+
+### 4.4 Built-in invariant: detected or source-bound credentials are denied
+
+As `aegisq.private-key` is built in for `policy check`, a built-in rule `aegisq.credential-egress` denies any outbound part that carries the `credentials` category (from a source binding or a credential detector) to any destination, in every mode above observe. No waiver can name it, and no rule can use an `aegisq.*` id. Detection records only the provider or pattern name and the location (message index, field path), never the value, consistent with T1. Whether observe mode also blocks this is an owner decision (section 15).
+
+Residual risk: the invariant fires only on credentials that a detector recognises or that come from a bound source. A key that is encoded, split across parts or fields, or in a format no detector knows, passes unseen ([pseudonymization-dlp.md](pseudonymization-dlp.md) sections 4.1 and 4.3; threat rows P22 and G8). The primary control is credential brokering: workloads hold no provider keys ([privacy-architecture.md](privacy-architecture.md) section 7).
+
+## 5. Destinations and destination policies
+
+### 5.1 Destinations are typed records
+
+A destination is not a hostname. It is a record that the org declares once and that every flow rule refers to by id.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Stable id, `[a-z0-9-]{1,64}` |
+| `kind` | yes | `llm`, `embedding`, `mcp-server`, `tool-http`, `vector-db`, `internal-model` |
+| `provider` | yes | Free text for people (`openai`, `anthropic`, `google`, `azure-openai`, `self-hosted`) |
+| `api` | yes | Wire schema the gateway parses: `openai-chat`, `openai-responses`, `anthropic-messages`, `gemini-generate`, `mcp`. The gateway refuses requests whose fields it does not know (lead note 8) |
+| `deployments` | yes for `llm`/`embedding` | Exact model or deployment ids allowed. A response naming another model is drift |
+| `endpoints` | yes | Exact `host:port` and optional path prefixes. No wildcards |
+| `tls.server_names` | yes | Expected certificate names (checked as for any TLS client) |
+| `tls.spki_pins` | no | Optional SPKI SHA-256 pins with an expiry. **G-SEC** (pinning breaks on provider key rotation; it is a policy choice, not a new construction) |
+| `region` | yes | Operator-declared processing region, for example `eu-west` |
+| `jurisdictions` | yes | Operator-declared legal jurisdictions, for example `["eu"]` |
+| `retention` | yes | Declared: `zdr-contracted`, `days:N`, or `unknown` |
+| `training_use` | yes | Declared: `excluded-by-contract`, `opt-out-configured`, `unknown` |
+| `tee` | no | `none` (default) or `required`. `required` is P2; until attestation is designed and approved, a destination with `tee = "required"` is unreachable (fail closed) |
+| `credential_ref` | no | Name of the credential the gateway injects, never a value (custody design) |
+| `declared_by`, `declared_on`, `review_by` | yes | Who declared the contractual attributes, when, and the date after which the declaration lapses |
+| `evidence` | no | An https link to the contract or DPA. Shown to people, never fetched |
+
+After `review_by`, the declaration lapses: `retention` and `training_use` are read as `unknown`, so rules that require `zdr-contracted` stop allowing that destination. Lapsing is visible in lint and in `policy test` output for an `as_of` past the date.
+
+### 5.2 Drift
+
+The gateway reports drift facts; the policy decides what they mean. Drift signals the gateway can observe:
+
+- an HTTP redirect away from a declared endpoint (the gateway never follows it);
+- a certificate whose names differ from `tls.server_names`, or a pin mismatch;
+- a response header that names a region or model differing from the declaration (where a provider sends one; provider-specific and best effort);
+- a response that names a model id outside `deployments`.
+
+Default: any drift is `deny` for that request and raises a `destination-drift` event. A policy can relax this to `warn` per destination only in observe or warn mode. Drift detection supports evidence that traffic went to the declared endpoint. It does not show where the provider processed or stored data.
+
+### 5.3 Destination policies (flows)
+
+A flow rule is a cell of the matrix **class x destination x transform x mode**:
+
+```toml
+[[flow]]
+id = "conf-pii-to-eu-llm-pseudonymized"
+match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"], operation = ["llm.chat"] }
+require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
+transform = { kind = "pseudonymize", categories = ["pii"], rehydrate_to = ["principal"] }
+outcome = "allow-with-transform"
+```
+
+Evaluation:
+
+1. Collect every flow rule whose `match` holds for the facts.
+2. A rule's `require` checks destination attributes (declared, not lapsed). A rule whose `require` fails is a deny for that request.
+3. Combine by restrictiveness: `deny > reroute > allow-with-transform > warn > allow`. The most restrictive matching outcome wins. Rule order does not matter. This avoids "first match" surprises and makes inheritance monotone (section 6).
+4. No matching rule: `deny` (rule id `aegisq.default-deny`).
+5. Built-in invariants (credential egress, kill switch, unknown destination, TEE-required-but-unavailable) are applied after, and cannot be overridden.
+
+**Declassifying transforms.** `pseudonymize`, `redact` and `tokenize` may lower the *effective* class for the destination check when the policy says so (`declassifies_to`). The org decides, per class, whether any transform may declassify it; this design recommends that `restricted` is never declassified by pseudonymization alone, because surrogates leak equality and frequency and models leak context around them (lead note 3). Transforms are described in the pseudonymization design. Two policy-level constraints:
+
+- `rehydrate_to` lists sinks cleared to receive original values. Rehydration happens only for surrogates minted in the same session for the same principal, and only into a sink cleared for the original class. The policy names sinks; the gateway enforces them (confused-deputy risk).
+- **Taint records the pre-transform class (normative).** Session taint (section 8) MUST record the class and categories of the data *before* any transform. Only the destination check of the current request uses `declassifies_to`. A later tool call or output in the same session is checked against the original class (threat rows P31, G15).
+- The policy names a transform kind, not a cryptographic construction. If format-preserving encryption (FF1/FF3-1) is ever proposed as a transform kind, it is **G-CRYPTO (proposal, not approved)**; the recommended default is random surrogates from a local, ephemeral session table.
+
+**Reroute.** `outcome = "reroute"` with `reroute_to = "internal-llm"` sends the request to another declared destination, which is then itself checked (no reroute chains beyond one hop; a rerouted request that would itself be rerouted is denied). If the reroute target is missing, hidden, killed or unreachable, the request is denied in every enforcing mode (section 7.1).
+
+### 5.4 Data residency
+
+Residency is a destination attribute (`region`, `jurisdictions`) plus a flow requirement (`require.jurisdictions`). An org can set a class-wide requirement:
+
+```toml
+[class.restricted]
+require = { jurisdictions = ["eu"], retention = ["zdr-contracted"] }
+```
+
+which every flow for that class inherits. Enforcement means pinning traffic to the declared endpoints of destinations whose declarations meet the requirement, plus drift detection. It does not show where the provider processed the data. Reports say "declared region", never "data stayed in region".
+
+## 6. Org -> project inheritance
+
+### 6.1 Files and resolution
+
+- An **org policy** (`level = "org"`) defines classes' descriptions, categories, destinations, source bindings, flows, modes, limits and crypto posture.
+- A **project policy** (`level = "project"`) names its parent by SHA-256: `extends = { sha256 = "..." }`. The CLI and gateway are given both files; the parent is never fetched. A hash mismatch is an error (exit 2), as `--policy-sha256` is today.
+- An optional third level (`environment`) follows the same rules. Deeper chains are refused (owner decision).
+
+`aegisq policy resolve` produces the **effective policy**: a single fully expanded file with its own SHA-256 and the hashes of the files it came from. The gateway loads only effective policies.
+
+### 6.2 What a child may do
+
+The rule is: for every set of facts, the child's decision is at least as restrictive as the parent's. A purely structural check is not enough (threat rows P24, G9): a child that adds a source binding can assign a class lower than the one the parent would have assigned through `default_class`, and a child that hides a destination can remove the target of a parent reroute or kill-switch fallback. The resolver therefore checks outcomes, not only syntax:
+
+- **Outcome-based binding check.** A child binding MUST NOT assign a class lower than the class the parent policy would assign to the same source, `default_class` included.
+- **Reroute and fallback targets are protected.** A child MUST NOT hide a destination that any parent flow uses as `reroute_to` or that the parent `[kill_switch]` uses as a fallback.
+- **Closed list.** Any element not listed in the table below is refused in a child policy (exit 2), not ignored.
+- The resolver is **G-SEC**: fuzz target, differential tests that compare parent and child decisions over generated facts, and human review.
+
+| Element | Child may | Child may not |
+|---|---|---|
+| Classes and categories | Add categories (they only add conditions) | Change class order or descriptions' meaning |
+| `default_class` | Raise it | Lower it |
+| Source bindings | Add bindings whose class is at least what the parent would assign; raise a bound class | Lower a parent binding's class; add a binding below the parent's effective class for that source (including `default_class`) |
+| Destinations | Remove (hide) parent destinations that no parent flow or fallback uses as a target; narrow `deployments`, `endpoints`; shorten `review_by` | Add a new destination; widen any list; change declared attributes; hide a reroute or fallback target |
+| `[labels]` | Remove entries from `label_asserters`; map a label to a higher class | Add a label asserter; map a label to a lower class |
+| `[[detector]]` | Raise `raises_to`; add categories | Remove a detector; lower `raises_to` |
+| `[kill_switch]` | Set a stricter fallback (`deny` in place of a reroute) | Add, remove or change operators (org file only); change a fallback to a less restrictive one |
+| `[mode].scopes` | Raise the mode of a scope | Lower or remove a scope's mode |
+| Flows | Add `deny` and `reroute` rules; add flows with outcome `warn` or stricter for cells the parent allows; add stricter `require` | Add an `allow` or `allow-with-transform` rule for a cell the parent does not allow |
+| Transforms | Require a stronger transform (`redact` over `pseudonymize`) | Remove a transform the parent requires |
+| Modes | Raise the mode for its scope | Lower the mode |
+| Velocity limits | Lower limits | Raise limits |
+| Crypto posture | Longer Mosca data lifetime and migration time; earlier deadlines; fewer allowed TLS groups; more deny rules | The reverse |
+
+"Add a new destination" is listed as forbidden because a new destination is new egress. A project that needs one asks the org owners, or uses a waiver.
+
+Reroute in a child is tightening only if the reroute target is a destination the parent already allows for that cell; lint checks this.
+
+### 6.3 Waivers
+
+A waiver is the only way to loosen.
+
+```toml
+[[waiver]]
+id = "support-eval-anthropic-2027q1"
+loosens = "flow"                     # flow | mode | limit | destination
+grant = { class = ["internal"], destination = ["anthropic-us"], operation = ["llm.chat"], outcome = "allow" }
+scope = { project = "support" }
+approved_by = "Jane Doe"             # a named human; tools never fill this
+ticket = "SEC-481"
+reason = "Two-week model evaluation on internal tickets"
+until = 2027-01-31                   # required
+```
+
+Rules:
+
+- **Where waivers may live.** A loosening waiver is accepted only from the org file, or from a separate waiver file whose SHA-256 the org file pins (`waivers.file_sha256`). A waiver found in a project file is refused (exit 2), because the project is the party being restricted (threat rows P25, G10). The approval control is code-owner review of the org or waiver file by the org's owners, enforced by the repository host, not by the parser.
+- `until` is required and at most `org.waivers.max_days` (default 90) after the waiver's `granted_on`.
+- `approved_by` is filled in by a person, never by a tool or agent, as with `verified_by` today. It is a record of who approved, not authentication: the parser cannot check that the named person approved.
+- The org can forbid waivers per class (`[class.restricted] waivable = false`, recommended).
+- No waiver can touch built-in invariants or the kill switch.
+- Every decision that a waiver changed names the waiver id; lint and `policy test` list waivers that expire within 14 days.
+- Expired waivers stop applying on `until + 1`; the policy still loads, with a warning.
+
+## 7. Progressive enforcement modes
+
+### 7.1 Modes
+
+Each scope (org, project, environment, and optionally destination or class) has a mode. The mode decides what happens to a decision; the decision is always computed and recorded.
+
+| Mode | Would-be `deny` | Would-be `allow-with-transform` | Would-be `reroute` | Built-in invariants |
+|---|---|---|---|---|
+| `observe` | Forwarded; recorded as would-deny | Forwarded untransformed; recorded | Forwarded to original; recorded | Authentication, kill switch and unparseable requests enforced (section 7.3; privacy-architecture.md section 9) |
+| `warn` | Forwarded; warning returned to client and recorded | Forwarded untransformed; warning | Forwarded to original; warning | All enforced |
+| `transform` | Denied only if no transform or reroute rule applies; else transformed or rerouted | Transformed; transform failure denies | Rerouted; reroute failure denies | All enforced |
+| `fail-closed` | Denied | Transformed; transform failure denies | Rerouted; reroute failure denies | All enforced |
+
+The mode in force is the strictest of the modes of the scopes the request falls in. A mode is never lowered automatically (for example on errors or load); lowering a mode is a policy change that goes through review.
+
+In `transform` mode, a would-be deny with no applicable transform is still denied. **Any transform error or unavailable reroute target denies the request in both enforcing modes (`transform` and `fail-closed`) (normative).** A fallback to forwarding the original would be a fail-open path that an attacker can trigger on purpose: by filling the session table, sending malformed input, or getting the reroute target hidden or killed (threat rows P27, G12). Warn-and-forward applies only in `observe` and `warn`. The difference between `transform` and `fail-closed` is only in the would-be-deny column: `transform` lets an applicable transform or reroute rule turn a deny into an allow-with-transform or a reroute; `fail-closed` denies.
+
+### 7.2 Readiness to move up
+
+Moving a scope from one mode to the next is an owner or org-policy decision, supported by measurements the gateway records without plaintext. Suggested readiness criteria (thresholds are org settings, these are starting points):
+
+| Measure | Definition | observe -> warn | warn -> transform | transform -> fail-closed |
+|---|---|---|---|---|
+| Coverage | Share of AI egress for the scope that passes through the gateway, estimated from network flow logs and AIBOM bypass findings | Known | >= 95% | >= 99%, and direct egress blocked by network controls |
+| Provenance coverage | Share of input parts whose class comes from rows 1-3 of section 4.2, not from defaults or detectors | Measured | >= 80% | >= 95% |
+| Would-deny rate | Would-be denies per 1,000 requests | Measured | Stable over 2 weeks | Stable, each cause triaged |
+| False positives | Sampled would-denies a reviewer judged wrong (reviewing metadata and, only with authorisation, the source data at its origin) | Sampled | <= 5% | <= 1% |
+| Transform failure rate | Transforms that failed or rehydrations that missed | n/a | Measured | <= 0.1% |
+| Unknown destinations | Requests to undeclared destinations | Listed | Each declared or blocked | Zero for 2 weeks |
+| Fixtures | `policy test` fixtures covering each flow rule of the scope | Some | Every rule | Every rule and every built-in invariant |
+| Open waivers | Count and age | Listed | Each has an owner | Reviewed |
+| Time in mode | Minimum | 2 weeks | 2 weeks | 4 weeks |
+
+`policy test --readiness REPORT.json` (a later addition, not in the first CLI slice) could compare a gateway's exported metrics against these thresholds.
+
+### 7.3 Requests the gateway cannot parse
+
+A request the gateway cannot parse to a known schema, or that carries fields outside the known schema, is denied in every mode, observe included (lead note 8). The reasoning: a request that cannot be parsed cannot be classified or even observed, and forwarding it would be blind pass-through. Operators in observe mode see these as errors to fix (extend the schema, or point the client elsewhere). This is an owner decision; the alternative (forward in observe mode, flagged) makes observe mode easier to adopt but means observe mode measures nothing about those requests.
+
+## 8. Session taint
+
+### 8.1 Semantics
+
+A **session** is a gateway-minted id bound to one principal. A client-supplied conversation id is accepted only as a key within that principal's sessions, so one principal cannot attach to another's session. Session ids are opaque, at least 128 bits from the operating system's CSPRNG, always checked against the authenticated principal, never sufficient alone to authorise anything, and never logged in clear ([pseudonymization-dlp.md](pseudonymization-dlp.md) section 2.2).
+
+**Taint is not a client right to reset (normative; threat rows P29, G14).**
+
+- Agent principals MUST present a gateway-minted session. A request from an agent principal without one is denied in enforcing modes.
+- A new session for a principal starts at that principal's **taint floor**: the highest class that entered any of the principal's sessions within a configured period (`taint.floor_period`, default 24 hours, an org setting). The floor is a class and category set per principal; it holds no content.
+- Stored session taint applies whatever history the client resends; omitting earlier messages does not lower it.
+- Lowering taint below the floor is the `declassify` operation of section 8.2: logged, policy-permitted, by a listed principal, never a client right.
+
+**Taint** is the session's high-water mark: the maximum class and the union of categories of everything that entered the model's context in that session: prompts, attachments, system prompts, retrieved chunks, tool results.
+
+- Taint is monotone within a session. It never decreases, except by ending the session.
+- Model output inherits the session's taint.
+- Tool calls the model emits carry the session's taint as their class. A tool call to an external destination is checked as an egress flow with that class.
+- A child agent or sub-session started from a tainted session inherits the taint.
+- Rehydration of surrogates is limited to sinks cleared for the original class, regardless of taint.
+
+**Stateless APIs.** Most chat APIs resend the whole conversation each request. The gateway classifies every part present, and the request's taint is the maximum over all parts plus the stored session taint. Parts already classified in this session can be recognised from an ephemeral, session-scoped table keyed by a keyed hash of the part (so that, for example, a restricted tool result pasted back by the client keeps its class). The keyed hash is **G-CRYPTO (proposal, not approved)**; a plain hash of a low-entropy part is not hiding. Exact-match recognition depends on canonicalising the text first (whitespace, Unicode normalisation), shared with the DLP normaliser; the canonicalisation is part of the same G-CRYPTO item. If the owner chooses a principal-scoped table (section 15), it keeps keyed hashes of restricted content beyond the session: it counts as restricted derived data, and its key lifetime and destruction follow the vault rules ([vault-and-ledger.md](vault-and-ledger.md) section 1.10).
+
+**Stateful APIs.** Where a provider keeps the thread (assistant threads, server-side conversation state), the gateway keeps taint per provider thread id, and a thread id it has not seen is treated as `default_class` tainted.
+
+### 8.2 Granularity and over-tainting
+
+Taint through an LLM can only be coarse: session or context-window granularity (lead note 9). The gateway cannot know which output tokens depend on which input. So the model is deliberately conservative: once restricted data enters a session, every later output and tool call in that session is restricted.
+
+Trade-off:
+
+| Effect | Consequence | Mitigation |
+|---|---|---|
+| Over-tainting | A long agent session that read one restricted record can no longer call any external tool | Split work into short sessions; run restricted lookups in a dedicated sub-session whose output is a minimal, policy-classified result; reroute tainted sessions to an internal model |
+| Explicit declassification | A person decides an output is safe | `declassify` is a separate, logged operation by a principal listed in `declassifiers`, naming the session and the new class; never automatic; never for `restricted` unless the org allows it |
+| Under-tainting | A client starts a new session to shed taint, then pastes restricted output into it | The principal taint floor (section 8.1) carries the class into the new session for the floor period. The keyed-hash table additionally catches verbatim reuse after the floor period only if the owner chooses a principal-scoped table. A different principal (another workload or user) and paraphrase are not caught. This is a stated residual risk |
+
+## 9. Velocity limits and the provider kill switch
+
+### 9.1 Exfiltration velocity limits
+
+Limits are declared in the policy and counted by the gateway, keyed by (principal, destination, class), without plaintext.
+
+```toml
+[[limit]]
+id = "pii-entities-per-hour"
+match = { categories = ["pii"], destination = ["*external"] }   # "*external": every destination whose kind is not internal-model
+window = "1h"
+max_distinct_entities = 200       # distinct pseudonymized values; counted via the session table
+max_requests = 2000
+max_bytes = "50MB"
+on_exceed = "deny"                # deny | warn | reroute | kill
+```
+
+Counters: requests, request bytes, tool calls, distinct entities pseudonymized, rehydrations, and denied attempts (a burst of denials is itself a signal). Distinct-entity counting across sessions needs a keyed representation of entity values; that is **G-CRYPTO (proposal, not approved)** and the counter is session-scoped until approved. A limit's `on_exceed` follows the mode table: in observe mode it is recorded only. `kill` sets the kill switch for that principal and destination (section 9.2) and is allowed only if the owner approves automatic switches (section 15).
+
+### 9.2 Kill switch
+
+A kill switch stops traffic to a destination, a provider, a deployment, a category of destination or everything, at once.
+
+- Its *state* lives outside the policy file, because it must act faster than a policy review: an operator command to the gateway over its authenticated control channel. The channel is mTLS with an allow-list of operator SPIFFE IDs (**G-SEC**), and it MUST NOT depend on the policy bundle it controls: a gateway with a missing or invalid bundle still accepts kill-switch commands.
+- **Persistence (normative; threat rows P28, G13).** Switch state is persisted durably and read before the gateway serves any request. If the state cannot be read, the gateway keeps the last-known active switches active (fail to active) and denies traffic to destinations whose state is unknown in enforcing modes. Every set and lift is recorded in the audit ledger.
+- The *policy* declares who may set and lift it (`kill_switch.operators`, principals) and the fallback per destination (`deny` or `reroute_to`).
+- An active switch applies in every mode, cannot be waived, and only tightens. Setting and lifting it are recorded.
+- A switch can be set automatically by a velocity limit with `on_exceed = "kill"` (section 9.1), scoped to that principal and destination (owner decision).
+- `policy test` fixtures can state `kill_switch = ["openai-eu-gpt"]` to test fallbacks.
+
+## 10. One file for crypto posture and data posture
+
+Today crypto posture lives in two files: `aegisq.toml` (Mosca parameters, thresholds, scopes) and the `policy check` rule file. The unified file carries both under `[crypto]`, so inheritance, waivers, hashing and testing are the same for both.
+
+| Today | Unified file | Notes |
+|---|---|---|
+| `aegisq.toml` `[mosca]`, `[thresholds]`, `[[scope]]` | `[crypto.mosca]`, `[crypto.thresholds]`, `[[crypto.scope]]` | Same keys and meaning |
+| Rule file `[[rule]]` | `[[crypto.rule]]` | Same keys; `aegisq.private-key` still built in |
+| (none) | `[crypto.tls]` `allowed_groups`, `min_version` | Applied by the gateway to its own TLS, and checkable against `aegisq probe` reports |
+| (none) | `destination.tls.require_groups` | Per destination, for example require a hybrid group where the provider offers one |
+| Rule file `[ai]` approved lists and AIBOM `match` keys ([aibom.md](aibom.md) section 6) | `[discovery.ai]` (`approved_hosts`, `approved_mcp_servers`, exact entries only) and `[[discovery.rule]]` | Same grammar and meaning as the v1 rule file additions; in a gateway deployment the approved hosts for code are the gateway's own hosts |
+
+TLS group names are the names in the IANA TLS Supported Groups registry. Which groups an org should allow, and what AegisQ calls hybrid among them, is classification and is **G-CRYPTO (proposal, not approved)**, as the classification snapshot is today. A hybrid group that is still an Internet-Draft is named with "(reference to confirm)" in examples until its registration is final.
+
+Compatibility: `aegisq.toml` and rule files with `schema_version = 1` keep working unchanged in every 1.x release. A 1.x `policy check` that learns the unified format reads only `[crypto]` and ignores nothing silently: other sections are parsed and validated, so a malformed data section is an error, not skipped. A 1.x binary that predates the unified format refuses it (unknown keys, exit 2), which fails closed.
+
+Mosca inheritance: a child can lengthen data lifetime (X) and migration time (Y), and shift the CRQC distribution earlier (each CDF point's probability >= the parent's), never the reverse. Mosca inputs remain estimates; inheritance stops a project from shortening them to pass a gate.
+
+## 11. `aegisq policy test`
+
+### 11.1 Fixtures
+
+A fixture is a set of request facts and an expected decision. Fixtures are TOML, small, and contain **no real data**: content, where needed for detector rules, is synthetic.
+
+```toml
+schema_version = 1
+policy_sha256 = "..."        # optional pin of the effective policy
+
+[[case]]
+id = "crm-pii-to-eu-llm-is-pseudonymized"
+as_of = 2027-02-01
+principal = "spiffe://corp/ns/support/sa/triage-agent"
+scope = { project = "support", env = "prod" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [
+  { role = "user", source = { mcp_server = "crm", tool = "get_customer" } },
+  { role = "user", text = "Customer jane@example.invalid asked about invoice 42" },
+]
+expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-pseudonymized", transform = "pseudonymize" }
+
+[[case]]
+id = "restricted-session-cannot-call-web-tool"
+operation = "mcp.tool_call"
+destination = "web-search"
+session_taint = { class = "restricted" }
+expect = { outcome = "deny" }
+
+[[case]]
+id = "credential-never-leaves"
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", detections = [{ detector = "aws-access-key-id", count = 1 }] }]
+expect = { outcome = "deny", rule = "aegisq.credential-egress" }
+```
+
+`detections` can be given directly as facts, so a fixture never needs to contain anything that looks like a real credential. The fixture parser runs the credential detectors over `text` fields and refuses a fixture whose text matches one (reporting only the pattern name and the case id), so a real key is not committed by accident.
+
+### 11.2 Command
+
+```
+aegisq policy test --policy EFFECTIVE_OR_PROJECT.toml [--parent ORG.toml]
+    FIXTURES.toml... [--as-of DATE] [--policy-sha256 HEX]
+    [--format text|json|sarif|markdown] [--output FILE]
+    [--baseline DECISIONS.json] [--fail-on-change loosening|any]
+```
+
+- Exit 0: every case got its expected decision. Exit 1: at least one did not, or (with `--baseline`) a decision changed in the forbidden direction. Exit 2: usage, parse or pin errors. Same codes as `diff` and `policy check`.
+- **Coverage.** The output lists flow rules, limits, waivers and built-in invariants that no case exercised. `--require-coverage` makes uncovered rules exit 1.
+- **Decision diff.** `--baseline` compares this run's decisions with a stored decision file from the base branch and classifies each changed case as tightening or loosening (by the restrictiveness order). A pull request that loosens any decision is visible in review, as `aegisq diff` shows new findings. `--fail-on-change loosening` gates on it.
+- **The baseline cannot be edited by the change it gates (threat rows P26, G11).** CI MUST read the baseline and the fixtures it was computed from out of the protected base branch, never from the pull request tree. A case that is removed or renamed counts as a change in the forbidden direction. CI SHOULD run with `--require-coverage`, and the repository SHOULD require code-owner review on policy, fixture and baseline files, as for pinned rule files today (T10, T26).
+- No network access, no file reads beyond the files named, outputs created 0600, as today.
+
+## 12. TOML schema sketch
+
+The sketch below is illustrative. Key names will change in review.
+
+```toml
+# org.policy.toml
+schema_version = 2
+kind = "aegisq-policy"
+level = "org"
+name = "Corp data and crypto policy"
+default_class = "confidential"
+
+[class.public]
+description = "Published material"
+[class.internal]
+description = "Internal, low harm if disclosed"
+[class.confidential]
+description = "Customer and business data"
+[class.restricted]
+description = "Regulated data, secrets of the business"
+waivable = false
+declassifiable_by = []                      # no transform lowers restricted
+require = { jurisdictions = ["eu"], retention = ["zdr-contracted"] }
+
+[categories]
+names = ["pii", "phi", "pci", "source-code", "customer-content"]   # "credentials" is built in
+
+[labels]
+label_asserters = ["spiffe://corp/ns/platform/sa/doc-connector"]
+map = { "Corp-Restricted" = "restricted", "Corp-Confidential" = "confidential" }
+
+[[source]]
+id = "crm-customers"
+match = { mcp_server = ["crm"], tool = ["get_customer", "search_customers"] }
+class = "confidential"
+categories = ["pii", "customer-content"]
+
+[[source]]
+id = "payments-db"
+match = { db = ["payments"], table = ["cards*"] }
+class = "restricted"
+categories = ["pci"]
+
+[[detector]]
+name = "email"                              # built-in detector names only; no user regex in v1 of the format
+raises_to = "confidential"
+adds = ["pii"]
+
+[[destination]]
+id = "openai-eu-gpt"
+kind = "llm"
+provider = "openai"
+api = "openai-chat"
+deployments = ["gpt-example-2027-01"]       # placeholder id
+endpoints = ["api.example-provider.invalid:443"]   # placeholder host
+tls = { server_names = ["api.example-provider.invalid"] }
+region = "eu-west"
+jurisdictions = ["eu"]
+retention = "zdr-contracted"
+training_use = "excluded-by-contract"
+credential_ref = "openai-eu-prod"
+declared_by = "Procurement, contract C-2027-014"
+declared_on = 2026-11-30
+review_by = 2027-11-30
+evidence = "https://contracts.corp.invalid/C-2027-014"
+
+[[destination]]
+id = "internal-llm"
+kind = "internal-model"
+provider = "self-hosted"
+api = "openai-chat"
+deployments = ["corp-llm-8b"]
+endpoints = ["llm.internal.corp.invalid:8443"]
+tls = { server_names = ["llm.internal.corp.invalid"] }
+region = "eu-central"
+jurisdictions = ["eu"]
+retention = "days:0"
+training_use = "excluded-by-contract"
+declared_by = "Platform team"
+declared_on = 2026-11-30
+review_by = 2027-05-30
+
+[[flow]]
+id = "public-internal-anywhere-declared"
+match = { class = ["public", "internal"], destination = ["*external"] }
+outcome = "allow"
+
+[[flow]]
+id = "conf-pii-to-eu-llm-pseudonymized"
+match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"] }
+require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
+transform = { kind = "pseudonymize", categories = ["pii"], rehydrate_to = ["principal"] }
+declassifies_to = "internal"
+outcome = "allow-with-transform"
+
+[[flow]]
+id = "restricted-stays-internal"
+match = { class = ["restricted"], destination = ["*external"] }
+outcome = "reroute"
+reroute_to = "internal-llm"
+
+[mode]
+default = "observe"
+scopes = [{ project = "payments", mode = "fail-closed" }]
+
+[[limit]]
+id = "pii-entities-per-hour"
+match = { categories = ["pii"], destination = ["*external"] }
+window = "1h"
+max_distinct_entities = 200
+on_exceed = "deny"
+
+[kill_switch]
+operators = ["oidc:security-oncall@corp.invalid"]
+fallback = { default = "deny", "openai-eu-gpt" = "internal-llm" }
+
+[waivers]
+max_days = 90
+
+[crypto.mosca]
+data_lifetime_years = 10
+migration_years = 5
+
+[crypto.tls]
+min_version = "1.3"
+allowed_groups = ["x25519", "secp256r1"]    # hybrid group choice: G-CRYPTO, to be added after review
+
+[[crypto.rule]]
+id = "no-sha1"
+description = "No SHA-1, anywhere"
+match = { family = ["sha1"] }
+severity = "critical"
+```
+
+```toml
+# support.policy.toml
+schema_version = 2
+kind = "aegisq-policy"
+level = "project"
+name = "Support project"
+extends = { sha256 = "<sha-256 of org.policy.toml>" }
+project = "support"
+
+[mode]
+default = "warn"                            # raises org observe
+
+[[flow]]
+id = "support-no-source-code-out"
+match = { categories = ["source-code"], destination = ["*external"] }
+outcome = "deny"
+
+[[limit]]
+id = "pii-entities-per-hour"                # same id: overrides with a lower limit only
+match = { categories = ["pii"], destination = ["*external"] }
+window = "1h"
+max_distinct_entities = 50
+on_exceed = "deny"
+```
+
+Format rules carried over from rule files: data only; no includes; no fetched URLs; unknown keys rejected at every level; size caps (1 MiB file, bounded counts and strings); control characters rejected; dates as TOML local dates; ids `[A-Za-z0-9._-]{1,64}`, `aegisq.*` reserved. Wildcards are only the named sets (`*external`), never globs over hosts.
+
+## 13. What the policy layer can and cannot guarantee
+
+| Claim | Holds when | Does not hold when |
+|---|---|---|
+| A flow the policy denies does not reach the destination | Traffic passes through the gateway in `transform` or `fail-closed` mode | The workload has a direct route and provider credentials, or a cloud identity allowed to invoke a cloud-hosted model (bypass). Prevented only by network and IAM controls outside AegisQ (egress NetworkPolicy or egress gateway, cloud egress firewall, DNS policy, deny of model-invocation permissions to every identity but the gateway's) and by credential brokering; detected by AIBOM scans and the gateway's egress canary |
+| A destination's ZDR, retention and region match the policy | Never shown by AegisQ | Always operator-declared; AegisQ pins endpoints and detects drift only |
+| Classes are right | Provenance labels and bindings are right | Unlabelled sources fall to `default_class` and detectors, which miss |
+| Taint stops leaks via the model | Within a session, verbatim and derived output, conservatively | Paraphrased reuse across sessions; deliberate splitting by a principal |
+| `policy test` passes means the policy is right | The fixtures express the org's intent | Fixtures and policy written by the same mistaken person |
+
+## 14. What ships first, in the CLI, with no gateway
+
+These are additive 1.x features: new subcommands and a new file format accepted alongside the old ones. They make no network access and no security claim beyond "this policy file is well formed and does what these fixtures say". They start behind a non-default feature (`experimental-data-policy`, name for the owner) and outside the stability contract until reviewed.
+
+| Piece | Command | Gate | Notes |
+|---|---|---|---|
+| Parser and schema for the unified file | (library) | G-SEC: new parser of untrusted input; fuzz target, threat-model row, human review | Published schema `aegisq-policy.v2.schema.json` (name to decide) |
+| Lint | `aegisq policy lint FILE [--parent FILE]` | G0 for messages; G-SEC for the tightening check | Unknown destinations in flows, detector-only allow rules, lapsed declarations, waivers without `until` or past `max_days`, unreachable rules, `restricted` declassification, missing `default_class` |
+| Inheritance resolution | `aegisq policy resolve --parent ORG CHILD` | G-SEC | Writes the effective policy and its SHA-256; refuses any loosening not covered by a waiver |
+| Decision engine | (library) | G-SEC | Pure function of section 3 |
+| Policy test | `aegisq policy test` | G-SEC for the fixture parser | Section 11 |
+| Explain | `aegisq policy explain --case ID` | G0 | Optional: prints the matching rules for one case |
+| `policy check` reads `[crypto]` of a unified file | existing command | G-SEC (parser change of a gated path, `rules.rs`) | v1 files unchanged |
+
+### MVP for Wave 1 (P0)
+
+- The unified format with classes, categories, source bindings for MCP tools, paths and data stores, built-in detector names, destinations, flows with outcomes `allow`, `deny`, `reroute`, `warn`, and transform kinds `redact` and `drop-field` only; modes; waivers (org-controlled files only); kill-switch declaration; org -> project inheritance (two levels) with the outcome-based check of section 6.2.
+- CLI: `lint`, `resolve`, `test` with coverage and baseline decision diff.
+- Gateway (separate design) consumes effective policies only.
+
+### Deferred
+
+| Item | Wave | Why |
+|---|---|---|
+| `pseudonymize` transform and `rehydrate_to` | W1-late at the earliest, otherwise W2 (P1) | Depends on the pseudonymization design and its G-CRYPTO review; the same timing as [privacy-architecture.md](privacy-architecture.md) section 14 |
+| `tokenize` transform (persistent, vault-backed) | W2 (P1) | Depends on the vault design and its G-CRYPTO review |
+| Keyed-hash part recognition and cross-session entity counting | W2 | G-CRYPTO |
+| User-defined detectors (regexes) | W2 | Regex denial of service and false-positive control; G-SEC |
+| Environment level of inheritance | W2 | Two levels first |
+| `tee = "required"` destinations that are reachable | W3 (P2) | Attestation-bound key release design and G-CRYPTO review |
+| Readiness reports from gateway metrics | W2 | Needs the gateway's metric format |
+| Policy signatures | After review | G-CRYPTO; until then pin by SHA-256 |
+| Differential-privacy and synthetic-data transform kinds | W3 | Research |
+
+## 15. Decisions for the owner
+
+1. **Fixed four classes plus org categories**, or org-defined classes? Recommended: fixed four.
+2. **Unknown default class**: require every org to set `default_class`, recommended `confidential`.
+3. **Credential egress in observe mode**: block even in observe (recommended; a leaked credential cannot be recalled), or record only.
+4. **Unparseable requests in observe mode**: deny in every mode (recommended), or forward flagged in observe only.
+5. **`transform` mode on transform failure**: deny (fail-closed default, adopted after review finding P27). Confirm; warn-and-forward remains only in `observe` and `warn`.
+6. **Can `restricted` ever be declassified** by a transform or by a human `declassify` operation? Recommended: not by transforms; by humans only if the org explicitly enables it.
+7. **Projects adding destinations**: forbidden without a waiver (recommended), or allowed for `internal-model` destinations only.
+8. **Waiver maximum** (90 days proposed) and whether waivers need two approvers for `confidential`.
+9. **Inheritance depth**: two levels in W1, three later.
+10. **Velocity limit may set the kill switch** automatically for one principal and destination.
+11. **Format naming**: `schema_version = 2` with `kind = "aegisq-policy"` alongside v1 rule files, and the feature name `experimental-data-policy`.
+12. **Taint table scope**: session-scoped (privacy-preserving, weaker) or principal-scoped (catches pasting across sessions, keeps more state). The principal taint floor of section 8.1 applies either way; its default period (24 hours proposed) is also an owner decision.
+
+## 16. Review gates
+
+### G-CRYPTO (proposal, not approved)
+
+| Item | Section |
+|---|---|
+| Keyed hash of message parts for taint recognition (key custody, lifetime, canonicalisation before the MAC, and why a plain hash is not hiding) | 8.1 |
+| Keyed representation of entity values for cross-session distinct-entity counting | 9.1 |
+| Allowed TLS groups and what counts as hybrid; any per-destination `require_groups` | 10 |
+| Any format-preserving encryption transform (FF1/FF3-1) if ever proposed; random session surrogates are the recommended alternative | 5.3 |
+| Surrogate generation (randomness source, length, collision handling with real values) | 5.3, pseudonymization design |
+| Policy file signatures, if added instead of SHA-256 pinning | 14 |
+| Keyed tags in decision records shared with the audit ledger | [vault-and-ledger.md](vault-and-ledger.md) section 2.3 |
+| `tee = "required"` and attestation binding | 5.1, attestation design (P2) |
+
+### G-SEC
+
+| Item | Section |
+|---|---|
+| Parser of the unified policy file, fixture files and decision baseline files (fuzz targets, size caps, unknown keys rejected) | 12, 11 |
+| Inheritance resolver and the tightening check: a bug here silently loosens a project | 6 |
+| Decision engine combination order and built-in invariants | 5.3, 4.4 |
+| Label ingestion from connectors and asserted headers (who may assert, raise-only) | 4.2 |
+| Destination matching: exact host, port, path, TLS identity; optional SPKI pins; drift signals | 5.1, 5.2 |
+| Kill-switch control channel (mTLS, operator SPIFFE ID allow-list), its persistence and fail-to-active behaviour | 9.2 |
+| Credential detector: names and locations only, never values, including in fixtures and lint output | 4.4, 11.1 |
+| Change to `policy check` to read `[crypto]` (touches `crates/aegisq-policy/src/rules.rs`, a gated path) | 10 |
+| New threat-model rows in the same commit as each feature. They are proposed as P-rows in [privacy-threat-model.md](privacy-threat-model.md) (P21 label spoofing; P24 to P28 inheritance, waivers, `policy test` baselines, transform failure and kill switch; P15 secrets in fixtures) and take the next free T-number only when integrated into THREAT_MODEL.md | 14 |

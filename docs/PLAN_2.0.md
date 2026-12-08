@@ -1,0 +1,405 @@
+# Plan after 1.0: enforceable privacy infrastructure
+
+Produced on 2026-12-08 by a design swarm of agents (architecture, policy, data protection, custody, AIBOM, a threat-model reviewer, a cryptography reviewer and a synthesiser). It is a plan, not a commitment. Decisions marked for the owner have defaults that apply until the owner says otherwise. Nothing in it is built, and nothing in it has had human review.
+
+The designs it schedules are in [docs/design/](design/):
+
+| Design | Covers |
+|---|---|
+| [privacy-architecture.md](design/privacy-architecture.md) | The one-spine component map, the gateway request lifecycle, wire compatibility, identity, credential brokering, egress patterns, fail-closed semantics, hybrid TLS, deployment model, repository split |
+| [data-policy.md](design/data-policy.md) | Data classes, destinations, flows, modes, org -> project inheritance, waivers, taint, velocity limits, kill switch, `aegisq policy test` |
+| [pseudonymization-dlp.md](design/pseudonymization-dlp.md) | Redaction, reversible session-scoped pseudonymization, rehydration, detectors, streaming DLP, MCP and tool gating, exfiltration guardrails, RAG |
+| [vault-and-ledger.md](design/vault-and-ledger.md) | Credential custody, customer-managed keys, envelope encryption, crypto-shredding, attestation-bound key release (P2), the audit ledger |
+| [aibom.md](design/aibom.md) | AI and shadow-AI discovery in `aegisq scan --ai` |
+| [privacy-threat-model.md](design/privacy-threat-model.md) | Rows P1 to P93, gaps G1 to G40, inconsistencies X1 to X12 |
+
+## Goal
+
+Let a business control how its data is stored, transmitted, accessed and processed, including when it uses external AI infrastructure. Post-quantum encryption protects data in transit and at rest; it cannot stop a conventional AI provider from reading plaintext during inference, because the provider must decrypt the prompt to run the model. So AegisQ grows from a read-only inventory tool into enforceable privacy infrastructure with one spine:
+
+- `aegisq-discovery`: one asset graph, CBOM (crypto) plus AIBOM (AI SDKs, endpoints, MCP servers, vector stores, stray AI keys);
+- `aegisq-policy`: one policy engine for crypto posture and data-in-use posture, with org -> project inheritance;
+- `aegisq-gateway`: one enforcement plane for AI traffic (identity, egress, hybrid TLS, credential injection, classification, DLP, pseudonymization, taint, MCP gating, fail-closed routing);
+- `aegisq-vault`: custody (credential brokering, customer-managed keys, envelope encryption, attestation-bound key release later);
+- `aegisq-report`: evidence (reports, AIBOM, policy-test results, audit ledger export and verification).
+
+Three ways to reduce exposure, in wave order: do not send the data (classify, deny, redact, pseudonymize); send it only where it is allowed (declared destinations, pinning, drift detection, egress controls); send it only to hardware that can prove what runs on it (confidential inference, research grade).
+
+## Non-goals
+
+- AegisQ does not make a provider trustworthy. Zero data retention, retention periods, training use and processing region are contractual facts an operator declares. AegisQ pins endpoints and detects drift; it never calls a destination "verified ZDR".
+- AegisQ alone does not prevent bypass. A proxy enforces policy only on traffic that reaches it. Prevention needs network and IAM controls outside AegisQ and no provider credentials on workloads; AegisQ adds detection.
+- Classifiers and DLP are not exact. Fail-closed decisions rest on provenance labels and taint; content detection is a second line that can only raise a class.
+- The audit ledger is evidence that supports an assessment. It is not a "mathematical proof of compliance" and never says that an organisation meets a regulation.
+- No hosted service. The gateway and vault are deployed by the customer in the customer's accounts. A service hosted by AegisQ for many organisations stays excluded, as PLAN_1.0 excludes a hosted Studio.
+- No new cryptography. AegisQ composes established primitives through maintained libraries, and every composition is a G-CRYPTO proposal until a human approves it.
+- MPC and homomorphic encryption are research topics, not deliverables.
+
+## Scale, stated plainly
+
+This is far larger than the 1.0 inventory tool. 1.0 took ten milestones for an offline, read-only CLI. The gateway and vault are an online enforcement plane that holds plaintext and credentials on the request path. Realistic expectations, all to be revised after P0a:
+
+| Wave | What it delivers | Rough duration |
+|---|---|---|
+| W1 (P0) | An enforceable AI boundary for two provider APIs and MCP over HTTP, with offline policy tooling and AIBOM in the existing CLI | Two to three quarters, of which the offline CLI pieces are the first one |
+| W2 (P1) | Deep data control and unified crypto: vault with customer-managed keys, envelopes, rotation, crypto-shredding, more APIs, attachments, RAG controls | Two to four quarters after W1 |
+| W3 (P2/P3) | Hardware-rooted privacy in use: attestation-bound key release and confidential inference, design and review first | Open-ended; research grade |
+
+Every wave names an MVP and what it explicitly defers. Anything not in an MVP is not promised.
+
+## P0a and P0b
+
+The owner's P0 is split into two human gates. Agents can prepare for both; they cannot pass either.
+
+| Phase | What happens | Who | Gate before |
+|---|---|---|---|
+| **P0a** | Human review of the threat model ([privacy-threat-model.md](design/privacy-threat-model.md)) and the architecture of the five designs: trust boundaries, deployment model, fail-closed semantics, the repository split, and every G-CRYPTO proposal at design level | A named human security reviewer and a named human cryptographer, independent of the authors | Any gateway or vault code. Any code for a G-CRYPTO item |
+| **P0b** | Independent review of the implementation and the cryptography: the gateway and vault code, parsers, identity, credential handling, the ledger constructions, and a security assessment of a deployed test system | An independent human reviewer or firm chosen by the owner | Any production customer data passing the gateway |
+
+Rules:
+
+- P0a approval is recorded per design and per G-CRYPTO item, in the same way [REVIEW_GATES.md](REVIEW_GATES.md) records reviews (a named human, exact SHA-256 of the reviewed document, an owner entry in `docs/reviews/LEDGER.toml`). Approval of a design does not approve its implementation.
+- Work that needs no new cryptographic construction and only adds to the 1.x CLI can start before P0a (the "buildable now" list below), behind non-default `experimental-*` features, with its own G-SEC reviews.
+- Until P0b passes, the gateway is labelled `UNREVIEWED` in its output and documentation, and its documentation says it must not carry production customer data.
+- A second agent's review, a passing test suite or a fuzz campaign never counts as P0a or P0b.
+
+## Dependency on the 1.0 release
+
+State on 2026-12-08: version 1.0.0-rc.1 is frozen at commit `5862c1c` and awaits the human review of PLAN_1.0 workstream 10-01. GitHub Actions has refused to start some jobs because of the owner's account billing since 2026-12-08, so CI is blocked; `scripts/verify.sh` is the gate of record until Actions runs again (PLAN_1.0, carried-over rules of v0.6).
+
+How post-1.0 work avoids disturbing a 1.0 fix:
+
+1. **The rc stays where it is.** Nothing in this plan changes anything under `crates/`, `schemas/`, `tests/`, `scripts/`, `CHANGELOG.md`, `README.md` or the review packet until the owner has created a release branch.
+2. **The owner creates a release branch** (default name `release/1.0`) at `5862c1c`. Every `1.0.0-rc.N` fix is cut from that branch and lands only there first. Agents do not create this branch; it is an owner action, like tags.
+3. **Post-1.0 work lands on a separate development branch** (default `dev/2.x`, created by the owner from the same commit). The version on that branch moves to `1.1.0-dev`.
+4. **Fixes flow one way.** A fix landed on `release/1.0` is forward-ported to `dev/2.x` by the lead in its own commit. Nothing from `dev/2.x` is merged into `release/1.0`.
+5. **Design documents are the exception.** Files under `docs/design/` and this plan touch no code, schema or test, so they may sit on the rc branch without changing what the reviewer reviews. They are covered by the wording test (`crates/aegisq-cli/tests/wording.rs`), which must stay green.
+6. **1.x contract.** Everything that lands in this workspace after 1.0 is a minor, additive change under [STABILITY.md](STABILITY.md): new subcommands, new optional fields, new document kinds. No 1.x invariant is relaxed: private key bodies are never decoded or emitted, `scan` makes no network access, `probe` contacts only allow-listed endpoints, private-key findings cannot be suppressed or waived.
+7. **CI first.** Before the first post-1.0 code workstream integrates, CI must run again on GitHub, or the owner must record in writing that `scripts/verify.sh` stays the gate of record (workstream W1-07).
+
+## Where the code lives
+
+Default (owner decision 1): a split, as [privacy-architecture.md](design/privacy-architecture.md) section 13 recommends.
+
+| Track | Repository | Contents | Release |
+|---|---|---|---|
+| CLI track | This repository, `dev/2.x` | AIBOM in `aegisq-discovery`; the unified data-policy document, resolver, decision engine and `policy lint`/`resolve`/`test` in `aegisq-policy` and `aegisq-cli`; AIBOM and policy-test outputs and, after G-CRYPTO approval, `ledger verify` in `aegisq-report` | 1.x minor releases |
+| Enforcement track | A new repository the owner creates (default name `aegisq-gateway`) | `aegisq-gateway` and `aegisq-vault`, with their own threat model (starting from the P-rows), review gates, CI, release keys and versioning | Its own releases, pinned to tagged releases of `aegisq-core` and `aegisq-policy` |
+
+The shared decision engine has one implementation in `aegisq-policy`, used offline by `aegisq policy test` and online by the gateway, so fixture replays are faithful. Library crates stay `publish = false` until the owner decides on crates.io; the gateway repository depends on them by git tag.
+
+## Stability and wording rules for this track
+
+- New CLI features start behind non-default features: `experimental-ai` (AIBOM; promoted to `scan --ai` once reviewed), `experimental-data-policy` (unified policy file, `lint`, `resolve`, `test`), `experimental-ledger` (`ledger verify`). Names are owner decisions. Their output is outside the stability contract and labelled `UNREVIEWED` until reviewed.
+- The unified policy document is `kind = "aegisq-policy"`, `schema_version = 2`. v1 rule files and `aegisq.toml` keep loading with the same meaning in every 1.x release. A 1.0 binary refuses a v2 file with exit 2, which fails closed.
+- Mode identifiers are `observe`, `warn`, `transform` (the owner's "redact/reroute" step) and `fail-closed`, in every design.
+- Threat rows are P-rows in [privacy-threat-model.md](design/privacy-threat-model.md) until integrated. Each P-row becomes a T-row in [THREAT_MODEL.md](THREAT_MODEL.md), or in the gateway repository's threat model, in the same commit as its feature, taking the next free number then.
+- The wording rule of 1.0 applies to every new document, report and log line: no claim that anything is "quantum-safe", "compliant", "FIPS validated", "certified", "audited" or "production-ready". Use "supports evidence for" and "helps meet".
+
+## Development workflow
+
+The PLAN_1.0 workflow carries over for the CLI track: the lead integrates, at most two build agents in separate worktrees, a wave scaffold with all dependencies first, tests first, `scripts/verify.sh` before every handback, one logical commit per workstream, lead-only files, hard stops. Additions:
+
+- **Hard stops (added).** Stop and escalate, without proceeding, on: any gateway or vault code before P0a approval of its design; any code for a G-CRYPTO item before its approval is recorded; any change that would let a secret value, a credential, prompt text or response text reach an output, log or ledger field; any change that would weaken a 1.x invariant.
+- **Fixtures carry no real data.** Policy-test fixtures, DLP corpus entries and AIBOM fixtures are synthetic. A fixture whose text matches a credential pattern is refused by the parser.
+- **Canary tests.** Every workstream that handles secrets or content adds a canary test that runs every output format and fails if a marker, or any 8-character substring of it, appears (as 07-04 did for tfstate).
+- **Enforcement track.** The gateway repository adopts the same rules plus its own lead-only files. Its workflow is written when the owner creates it; this plan does not assume it.
+
+## W1: enforceable AI boundary (P0)
+
+**MVP.** A customer-deployed gateway for OpenAI Chat Completions and Anthropic Messages (text only, streaming and non-streaming) and MCP over HTTP (tools only), with mTLS/SPIFFE and OIDC identity required in every mode, credential brokering by reference, provenance labels plus deterministic DLP, `redact`, `drop-field` and deny, the four modes per scope, a persisted kill switch, decision records without content, and the offline policy tooling and AIBOM in the CLI. Reversible pseudonymization and the hash-chained ledger come in W1-late, only after their G-CRYPTO approval.
+
+**Explicitly deferred from W1.** Gemini; OpenAI Responses and Embeddings; file, batch and stateful APIs; provider-executed tools (denied); multimodal parts (rejected); stdio MCP; ML classifiers; fuzzy rehydration; rehydration of format-shaped surrogates; any FPE; the built-in secret store; envelopes; HSM; attestation.
+
+### Buildable now (CLI track; no cryptographic construction; additive to 1.x)
+
+These can start once the owner has created `dev/2.x`. Each is G0 or G-SEC.
+
+#### W1-00-scaffold: Feature flags, clap variants and string/comment distinction (lead)
+
+The lead alone adds the `experimental-ai` and `experimental-data-policy` features, the clap variants and stubs for `scan --ai`, `--aibom`, `--inventory-feed`, `policy lint`, `policy resolve` and `policy test`, and all new dependencies, so Cargo.lock is final for the wave. It also extends the shared syntax layer so endpoint and model rules can match inside string literals while comments stay excluded ([aibom.md](design/aibom.md) AI-00).
+
+Owns: `crates/aegisq-discovery/src/ast/mod.rs` (string/comment distinction), `crates/aegisq-cli/src/main.rs` (variants)  
+Depends on: owner creates `dev/2.x`  
+Gate: G-SEC (`ast/mod.rs` is a gated path)
+
+Acceptance:
+- Every 1.0 golden file (JSON, SARIF, CBOM) is byte-identical without the new flags.
+- `cli_contract.rs` pins the new flags; existing pinned help is unchanged when the features are off.
+- A comment containing a provider URL produces no string-literal match; a string literal does.
+
+#### W1-01-aibom-model: AI asset model, manifests and outputs
+
+`AiAsset` as an optional top-level `ai_assets` array; manifest rules for Cargo, npm, PyPI, Go and Maven/Gradle (AI SDKs, agent frameworks, vector databases, cloud model SDKs); SARIF rules AQ101 to AQ107; the CycloneDX AIBOM as a separate `--aibom` file; text and Markdown sections that print the limits. Workstreams AI-01, AI-02, AI-07 and AI-08 of [aibom.md](design/aibom.md).
+
+Owns: `crates/aegisq-discovery/src/ai/` (model, manifests), `crates/aegisq-report/src/aibom.rs`, AI golden files  
+Depends on: W1-00  
+Gate: G0 for the rule tables; G-SEC only where a manifest parser changes
+
+Acceptance:
+- Without `--ai`, every output and the published schemas are unchanged; with it, `ai_assets` validates against the regenerated schema as an additive change.
+- A 1.0.0 binary still reads a report produced with `--ai` (`diff` and `policy check` ignore `ai_assets`) by test.
+- Every AI rule writes a fixed evidence string, never a source excerpt.
+
+#### W1-02-aibom-secrets: AI credentials, endpoints and MCP configuration
+
+Credential patterns and key variable names in source, configuration and `.env` files, recording only provider, pattern ID and location; the endpoint URL normaliser (scheme, host, port only); the MCP configuration parser with a field allow-list. AI-03, AI-04 and AI-05.
+
+Owns: `crates/aegisq-discovery/src/ai/credentials.rs`, `ai/endpoint.rs`, `ai/mcp.rs`, fuzz targets `dotenv`, `ai_endpoint_url`, `mcp_config`  
+Depends on: W1-01  
+Gate: G-SEC (secret handling; three new parsers of untrusted input)
+
+Acceptance:
+- The canary test passes for every output format, including lines that combine an SDK constructor, a base URL and a key.
+- Inline `aegisq:ignore` does not suppress a credential finding.
+- Userinfo, path, query and fragment never reach output; `env` and `headers` values never reach output.
+- Each fuzz target runs 60 s without a crash; threat-model rows (from P77 to P81) land in the same commit.
+
+#### W1-03-aibom-gate: AIBOM policy hooks, corpus and inventory feed
+
+The additive v1 rule-file keys (`match.asset` AI values, `provider`, `host`, `route`, `approved`) and an `[ai]` table with exact hosts only; the built-in `aegisq.ai-credential` rule; the AI corpus with a no-regression gate; the JSON Lines inventory feed for IntelligenceOS (files only, never pushed by `scan`). AI-09, AI-10 and AI-11.
+
+Owns: `crates/aegisq-policy/src/rules.rs` (additive keys), `tests/corpus/labels/ai/`, `crates/aegisq-report/src/feed.rs`  
+Depends on: W1-02  
+Gate: G-SEC (`rules.rs` is gated); G0 for the feed
+
+Acceptance:
+- Every 1.0 rule file in `tests/compat/` loads with the same result; a new-key file on the 1.0 binary exits 2.
+- A wildcard in `approved_hosts` is rejected at load.
+- The corpus gate fails when one AI rule is removed (local check recorded).
+- The feed validates against its schema and is byte-identical under `--reproducible`.
+
+#### W1-04-policy-format: Unified data-policy document and `policy lint`
+
+The parser and published schema for `kind = "aegisq-policy"`, `schema_version = 2` ([data-policy.md](design/data-policy.md) section 12): classes, categories, source bindings, built-in detector names, destinations with declared attributes that lapse, flows, modes, waivers (org file or org-pinned waiver file only), kill-switch declaration, `[crypto]`, `[discovery.ai]`. `aegisq policy lint` for the checks of section 14.
+
+Owns: `crates/aegisq-policy/src/data/format.rs`, `crates/aegisq-cli/src/cmd/policy_lint.rs`, `schemas/aegisq-policy.v2.schema.json`, fuzz target `data_policy`  
+Depends on: W1-00  
+Gate: G-SEC (new parser of untrusted input)
+
+Acceptance:
+- Unknown keys are refused at every level; size caps hold; a waiver in a project file is refused with exit 2.
+- A destination declaration past `review_by` reads as `unknown` in lint output.
+- v1 rule files and `aegisq.toml` load unchanged.
+
+#### W1-05-policy-resolve: Org -> project inheritance with the outcome-based check
+
+`aegisq policy resolve`: two levels, parent pinned by SHA-256 and never fetched; the outcome-based tightening check (bindings may not assign a class below the parent's effective class, `default_class` included; reroute and fallback targets cannot be hidden; unlisted elements refused).
+
+Owns: `crates/aegisq-policy/src/data/resolve.rs`, `crates/aegisq-cli/src/cmd/policy_resolve.rs`  
+Depends on: W1-04  
+Gate: G-SEC (a resolver bug silently loosens a project)
+
+Acceptance:
+- Differential tests over generated facts show every child decision at least as restrictive as the parent's.
+- Each loosening in the data-policy threat rows P24 and P25 is refused by test.
+- The effective policy and its SHA-256 are byte-identical across runs.
+
+#### W1-06-policy-test: Decision engine and `aegisq policy test`
+
+The pure decision function of [data-policy.md](design/data-policy.md) section 3, with the restrictiveness order, default deny and the built-in invariants (`aegisq.credential-egress`, kill switch, unknown destination, TEE unavailable); `aegisq policy test` with fixtures, coverage, `--require-coverage`, and a baseline decision diff that flags loosening. CI reads the baseline from the protected base branch, and a removed or renamed case counts as a change.
+
+Owns: `crates/aegisq-policy/src/data/engine.rs`, `crates/aegisq-cli/src/cmd/policy_test.rs`, `examples/data-policy/`  
+Depends on: W1-05  
+Gate: G-SEC (engine and fixture parser)
+
+Acceptance:
+- The three fixture examples of section 11.1 pass; a fixture with credential-shaped text is refused, reporting only the pattern name and case id.
+- Exit codes 0, 1 and 2 as `diff` and `policy check`.
+- A transform or reroute failure in `transform` mode yields deny (fixture).
+- A loosening change exits 1 under `--fail-on-change loosening`.
+
+#### W1-07-ci: CI reliability (P0)
+
+Make the gate of record dependable while GitHub Actions is blocked: `scripts/verify.sh` stays the reference; new jobs for the experimental features, the AI corpus and the new fuzz targets are proposed as patches to the lead-only `ci.yml`; flaky tests are treated as blockers. If the owner decides to use another runner, its setup is a separate owner action.
+
+Owns: `scripts/verify.sh` (feature matrix), proposed `ci.yml` patch  
+Depends on: nothing  
+Gate: G0
+
+Acceptance:
+- `scripts/verify.sh` runs the default, no-default-features and all-experimental-features builds and tests locally.
+- The owner records which gate is of record (Actions or local) before the first W1 code integration.
+
+### Blocked on P0a human approval (enforcement track)
+
+None of these starts before the owner creates the gateway repository and P0a approves the relevant design. Each needs its own G-SEC review, and P0b before production customer data.
+
+#### W1-10-gateway-core: Identity, parsing, brokering, modes and decision records
+
+Authentication required in every mode (mTLS/SPIFFE terminated at the gateway or forwarded only from an authenticated hop; OIDC with an algorithm allow-list, issuer-bound JWKS, audience, replay cache); parse-to-known-schema for OpenAI Chat Completions and Anthropic Messages including SSE, with unknown fields denied in every mode and provider-executed features denied by default; credential brokering by reference (never for unauthenticated callers; keys in headers, bodies or query strings rejected); the decision engine from W1-06; `redact`, `drop-field`, deny, reroute; the four modes with deny on any transform or reroute failure; destination pinning and drift; kill switch with persisted state and an mTLS operator channel; decision records without content and without keyed tags.
+
+Depends on: P0a approval of privacy-architecture.md, data-policy.md and vault-and-ledger.md part 1; W1-06  
+Gate: G-SEC (parsers, identity, injection path, evaluator on the request path, kill-switch channel)
+
+Acceptance:
+- An unauthenticated request is denied in `observe` mode and no credential is injected (test).
+- A request with an unknown field is denied in every mode (test per API).
+- A key-shaped value in a query string is rejected and only its pattern name is recorded.
+- After a restart with unreadable kill-switch state, last-known active switches stay active.
+- Canary tests show no prompt text, response text or credential in any log, metric, trace or record.
+
+#### W1-11-mcp-proxy: MCP over HTTP, tools only
+
+Tool allow-lists per principal and project with `clearance`, `output_class`, `egress` and `rehydrate`; tool definitions pinned by SHA-256 over name, description, `inputSchema` and annotations, removed on change; shadowed tool names refused; arguments checked against the pinned schema; result DLP; tool credentials by (tenant, destination, principal) with no token passthrough; server-initiated requests denied.
+
+Depends on: W1-10  
+Gate: G-SEC
+
+Acceptance: a changed `inputSchema` property description removes the tool in every mode; a duplicate tool name across two servers is refused; the inbound client credential never reaches an MCP server (test).
+
+#### W1-12-dlp: Deterministic detectors, streaming DLP and guardrails
+
+Detectors for secrets, code secrets, email, phone, IP, cards (Luhn) and IBAN (mod-97), with normalisation and a linear-time engine; SSE sliding window and buffer-full modes; mid-stream halt semantics; markdown image and link guardrails; whole-buffered tool-call arguments; a synthetic DLP corpus with a regression baseline. Uninspectable parts default to `restricted` in both enforcing modes.
+
+Depends on: W1-10  
+Gate: G-SEC
+
+Acceptance: the corpus gate fails on a removed detector; a stream halted mid-way ends with a protocol error event and a record of partial delivery; a markdown image to a non-allow-listed host is neutralised.
+
+#### W1-13-egress: Egress deployment patterns and the egress canary
+
+Deployment guides for the sidecar, cluster egress gateway, VPC egress, cloud-IAM model services (deny model-invocation permissions to every identity but the gateway's) and developer laptops, each with what AegisQ can and cannot guarantee. An egress canary that checks, from inside a workload, that direct provider connections fail. The canary lives in the gateway repository; `aegisq probe` semantics do not change.
+
+Depends on: P0a approval of privacy-architecture.md section 8  
+Gate: G0 for the guides; G-SEC for the canary (new network behaviour)
+
+Acceptance: every guide has a "cannot guarantee" column; no document describes AegisQ alone as preventing bypass (wording review).
+
+#### W1-14-hybrid-tls: Hybrid TLS posture on every gateway leg
+
+rustls with aws-lc-rs on the client leg, the provider leg and the gateway's own legs (KMS, secret manager, ledger storage, MCP servers, control channels); `prefer` or `require` per leg, enforced on the negotiated group after the completed handshake (including HelloRetryRequest) and on the original handshake for resumptions; negotiated group recorded.
+
+Depends on: W1-10; G-CRYPTO approval of the group list and the `require` rules  
+Gate: G-CRYPTO (proposal, not approved) and G-SEC
+
+Acceptance: an interop matrix like 04-06 for each leg; a `require` leg against a classical-only server is denied; a resumption of a classical session is denied under `require`.
+
+### W1-late: blocked on G-CRYPTO approval
+
+#### W1-20-pseudonymization: Reversible session-scoped pseudonymization
+
+Tagged random surrogates (OS CSPRNG, at least 64 bits per identifier, per-session prefix, collision checks across turns), a per-replica memory-only session table bound to (session, principal), exact-match rehydration of tagged surrogates only, under the confused-deputy rule (same session and principal; cleared sink; never inside a URL; agent principals only when their tools pass the gateway), with the fixed per-stream order and prefix-suffix hold-back. Rehydration fidelity fixtures replayed by `policy test`.
+
+Depends on: W1-12; G-CRYPTO approval of surrogate generation; P0a approval of pseudonymization-dlp.md  
+Gate: G-CRYPTO (proposal, not approved) and G-SEC
+
+Acceptance: a surrogate from another session or principal is never rehydrated; a surrogate inside a link target is never rehydrated; a format-shaped surrogate is never rehydrated; table exhaustion redacts or denies, never forwards originals.
+
+#### W1-21-ledger: Keyed tags, hash chain, checkpoints and `ledger verify`
+
+Keyed tags with independent per-epoch keys (or a reviewed ratchet), preferably KMS-held MAC keys; a hash chain per stream with domain tags; checkpoints signed by the customer's KMS through a separate signer service; write-once storage anchoring; offline `aegisq ledger verify` behind `experimental-ledger` in this workspace, which rejects non-prefix gaps and never holds a raw tag key unless the owner records an exception.
+
+Depends on: W1-10; G-CRYPTO approval of C10 to C13 in vault-and-ledger.md; owner decision on "AegisQ requests signatures from a customer KMS"  
+Gate: G-CRYPTO (proposal, not approved) and G-SEC (`ledger verify` parser, fuzz target)
+
+Acceptance: flipping one byte in a record, removing a middle interval or reordering records makes `ledger verify` exit 1; output labelled `UNREVIEWED`; the no-plaintext canary passes over every record.
+
+## W2: deep data control and unified crypto (P1)
+
+**MVP.** The vault with customer-managed keys through AWS KMS first, the built-in wrapped store, envelope options E4 and E1 (E3 only if a reviewed composite exists), credential rotation, per-tenant crypto-shredding that covers every recipient; Gemini, OpenAI Responses and Embeddings; bounded attachment inspection; RAG pre-retrieval filtering and embedding destination rules; vault-backed `tokenize`; per-tenant ledger erasure keys and SIEM or IntelligenceOS export; a third inheritance level; readiness reports; migration tracking that joins CBOM, AIBOM and probe results over time.
+
+**Explicitly deferred from W2.** HSM; per-subject keys at scale; chunked streaming envelopes beyond a reviewed design; Merkle inclusion proofs; ML-DSA checkpoint signatures; OCR; audio and video; stdio MCP wrapper; data residency beyond declared attributes.
+
+| Id | Workstream | Owns | Depends on | Acceptance | Gate | Status |
+|---|---|---|---|---|---|---|
+| W2-01 | Vault CMK (AWS KMS, then Google Cloud KMS, Azure Key Vault) and the built-in store | Gateway repo `aegisq-vault` | W1-10 | No value-disclosure path in the admin API; rollback refused by the current-version check; KMS outage denies unwraps | G-CRYPTO (C1, C2), G-SEC (S1 to S4, S10) | Blocked on P0a and G-CRYPTO |
+| W2-02 | Envelope encryption: AuthEnvelopedData, ML-KEM recipient per RFC 9629 and RFC 9936, KMS recipient profile, split-object manifest | `aegisq-vault` | W2-01 | Objects open with the reviewed profile; an object with a second recipient is reported as not shreddable by CMK destruction alone; CMS parser fuzzed | G-CRYPTO (C3 to C5), G-SEC (S5) | Blocked on G-CRYPTO |
+| W2-03 | Rotation and crypto-shredding | `aegisq-vault` | W2-02 | Shred procedure destroys every recipient's key; shred events recorded; backups listed | G-CRYPTO (C6, C7) | Blocked on G-CRYPTO |
+| W2-04 | More wire APIs: Gemini, OpenAI Responses and Embeddings | Gateway repo | W1-10 | Unknown fields denied per API version; provider-executed features listed and denied by default | G-SEC | Blocked on P0a |
+| W2-05 | Attachments and ML detectors | Gateway repo | W1-12 | Bounds per format; C or C++ parsers out of process; ML detector timeouts yield the scope default class | G-SEC | Blocked on P0a |
+| W2-06 | RAG controls and embeddings | Gateway repo | W1-11, W2-05 | Filtering inside the vector query; no confidential or restricted text to external embedding APIs by default | G-SEC | Blocked on P0a |
+| W2-07 | `tokenize` (vault-backed, persistent) | `aegisq-vault`, gateway | W2-01 | No keyed or deterministic surrogate ships without approval | G-CRYPTO | Blocked on G-CRYPTO |
+| W2-08 | Ledger erasure keys, recoverable blocks, export interface | Gateway repo, `aegisq-report` | W1-21, W2-01 | Subject erasure covers tagged principal fields; export schema published | G-CRYPTO (C7, C10) | Blocked on G-CRYPTO |
+| W2-09 | Third inheritance level, readiness reports, policy signatures | `aegisq-policy`, CLI | W1-06 | Signatures behind a non-default feature until approved | G-SEC; G-CRYPTO for signatures | Inheritance and readiness buildable after W1-06; signatures blocked |
+| W2-10 | AIBOM depth: NuGet, model artefact files (pickle never loaded), binary-embedded endpoints | `aegisq-discovery` | W1-03 | Fuzz targets; canary test extended | G-SEC | Buildable (CLI track) |
+| W2-11 | Migration tracking and the IntelligenceOS interface | `aegisq-report` | W1-03 | `diff` over AIBOM and CBOM; documented JSON Lines formats only; no push from `scan` | G0 | Buildable (CLI track) |
+
+## W3: hardware-rooted privacy in use (P2/P3)
+
+**MVP.** Design and human review only for attestation-bound key release on Intel TDX, AMD SEV-SNP and NVIDIA confidential GPUs ([vault-and-ledger.md](design/vault-and-ledger.md) section 1.11): an injective report-data binding, launch-configuration and owner binding, event-log replay, policy and TCB checks, authenticated HPKE release, and customer-reproducible reference values. HSM access through an out-of-process PKCS#11 bridge. Compliance evidence export as formats only.
+
+**Explicitly deferred from W3.** Any key-release code before named human cryptographic review; RA-TLS; reachable `tee = "required"` destinations until review; confidential training; MPC and homomorphic encryption (research notes only); differential privacy and synthetic evaluation sandboxes (research).
+
+| Id | Workstream | Depends on | Acceptance | Gate | Status |
+|---|---|---|---|---|---|
+| W3-01 | Attestation-bound key release design for review, with vendor references confirmed | W2-01 | A named cryptographer approves or rejects each of C8 and C9 | G-CRYPTO | Design only |
+| W3-02 | HSM through an out-of-process PKCS#11 bridge | W2-01 | No FFI in the vault process; bridge protocol bounded and fuzzed | G-SEC; G-CRYPTO for wrapping | Blocked |
+| W3-03 | Confidential-inference destinations (`tee = "required"`) | W3-01 approval | Release refused for a measurement-only match; ComputeMesh endpoints as destinations through a documented evidence format | G-CRYPTO, G-SEC | Blocked |
+| W3-04 | Evidence export for assessments | W2-08 | Phrased as evidence that supports an assessment; never a statement of conformity | G0 | Blocked on W2-08 |
+| W3-05 | Research notes: MPC, homomorphic encryption, differential privacy, synthetic evaluation | none | Notes under `docs/research/`; no code | G0 | Research |
+
+## Integration with the owner's other products
+
+IntelligenceOS, ComputeMesh and CodeProof are the owner's other products and are not in this repository. AegisQ defines interfaces only and assumes nothing about their internals:
+
+| Product | Interface |
+|---|---|
+| IntelligenceOS | CycloneDX CBOM and AIBOM files; native report JSON; `policy check` and `policy test` JSON; the JSON Lines inventory feed; ledger export JSON Lines with no content fields. Optionally, a label file it produces, pinned by SHA-256 in policy, whose labels can only raise a class |
+| ComputeMesh | Its endpoints as gateway destinations with declared attributes; in W3, attestation evidence in a documented format |
+| CodeProof | SARIF 2.1.0 from AIBOM scans and `policy test`; reproducible-build reference values for approved inference images, as a format |
+
+Formats are agreed with those products' owners (owner decision 9).
+
+## Never
+
+Carried over from PLAN_1.0:
+
+- Inventing cryptographic algorithms or constructions: no hand-written primitives, KEM combiners, KDFs, key wrap, composite or dual-signature semantics, or TLS/SSH key exchanges.
+- Custody of real cryptocurrency or real assets, and ingesting wallet exports, balances, WIF, xprv or seed phrases.
+- Any code path that decodes, decrypts or emits a private-key body.
+- Network access from `aegisq scan`, including fetching policies, CBOMs, AIBOM rules or label files by URL.
+- Probe range or service discovery, wildcards, CIDR ranges, or contacting more than one address per allow-list entry; widening `probe` semantics to serve as the egress canary.
+- AegisQ generating, storing or holding long-lived signing keys.
+- Agents creating or pushing tags or release branches without the owner's written delegation; agents publishing releases or crates; agents editing review ledgers, allowed_signers, sign-off files or `verified_by` fields.
+- Counting agent-written reviews, second-agent QA, passing tests or fuzz hours as P0a, P0b or any human review gate.
+- Report, README or log wording such as "quantum-safe", "compliant", "FIPS validated", "certified", "audited" or "production-ready".
+- Enabling any G-CRYPTO feature by default without a human ledger entry.
+- Rust FFI (`unsafe`) to C providers, including PKCS#11 libraries; C code runs out of process only.
+- A hosted Studio, gateway, ledger or AIBOM store that keeps organisations' data or weakness maps.
+- RustCrypto ml-kem, ml-dsa or slh-dsa outside `aegisq-bench`.
+
+Added for the gateway and vault:
+
+- Logging, storing or exporting prompt or response plaintext, tool arguments or results, surrogate tables or secret values by default; any content-capture or request-mirroring feature.
+- Passing through unknown request fields or bytes the gateway has not parsed to a known schema, in any mode.
+- Failing open: forwarding the original request when a transform, reroute, classifier, policy load, ledger write or kill-switch read fails in an enforcing mode; lowering a mode automatically.
+- Accepting unauthenticated AI traffic in any mode, or injecting a brokered credential into an unauthenticated request.
+- Provider or tool credentials in workloads, agents, model context, tool definitions or tool arguments; forwarding a client's inbound credential upstream.
+- Recording a detected credential's value, any part of it, its length or any hash of it.
+- Shipping or enabling an unreviewed G-CRYPTO construction: format-preserving encryption, a home-made hybrid, an envelope profile, ledger keyed tags or chains, policy signatures, attestation binding.
+- Rehydrating a surrogate minted in another session or for another principal, into a URL or link target, or into a sink not cleared for the original class.
+- Approving a host by wildcard or pattern; patterns are for detection only.
+- Accepting a loosening waiver from the file of the party being restricted, or letting a tool or agent fill `approved_by`.
+- Calling a destination "verified ZDR", saying data "stayed in region", or describing the ledger as a "mathematical proof of compliance".
+- Treating a clean AIBOM, a silent detector or an empty ledger as proof of absence.
+- Production customer data through the gateway before P0b.
+
+## Risks
+
+- **Scope outruns review capacity.** Human reviewers are the bottleneck, as for 1.0. Mitigation: P0a reviews designs, not code; the buildable-now list needs only G-SEC reviews; each G-CRYPTO item is small and separately approvable.
+- **Provider APIs change faster than the gateway.** Rejecting unknown fields breaks traffic when providers add fields. Mitigation: a fast update path, a per-field allow-list recorded in the ledger that treats the field as content to inspect, and early warning from `observe` deployments. This is the intended fail-closed trade-off.
+- **A fail-closed gateway becomes a single point of failure.** Mitigation: N+1 replicas per zone, measured latency budgets, modes never lowered automatically, readiness criteria before moving a scope to `fail-closed`.
+- **Bypass makes enforcement claims hollow.** Mitigation: deployment guides with "cannot guarantee" columns, IAM deny for cloud model services, AIBOM and the egress canary for detection, and readiness criteria that require measured coverage.
+- **The gateway concentrates plaintext and credentials.** Mitigation: brokering by reference, short caches, zeroization, minimal process, per-tier deployments; stated as a residual risk, not solved.
+- **Over-tainting pushes operators to declassify broadly.** Mitigation: sub-sessions, reroute to internal models, logged `declassify` by listed principals, readiness metrics.
+- **Vendor attestation PKI and TCB churn.** Mitigation: W3 stays design-only until review; accepted TCB statuses are policy.
+- **CI stays blocked.** Mitigation: `scripts/verify.sh` as the gate of record, recorded by the owner, and no integration on an unknown CI state.
+- **The 1.0 review is delayed by this work.** Mitigation: the rc stays frozen, rc fixes live on `release/1.0`, and only design documents land before the release branch exists.
+
+## Decisions for the owner (defaults apply until answered)
+
+1. **Repository and track.** Default: CLI-track features in this repository on `dev/2.x`; gateway and vault in a new repository the owner creates. Alternative: new crates in this workspace after 1.0.
+2. **Release and development branches.** Default: the owner creates `release/1.0` and `dev/2.x` at `5862c1c`; rc fixes on `release/1.0`, forward-ported.
+3. **First protocol targets.** Default: OpenAI Chat Completions, Anthropic Messages and MCP over HTTP (tools only) in W1; Gemini, OpenAI Responses and Embeddings in W2.
+4. **Identity providers.** Default: SPIFFE/SPIRE X.509-SVIDs for services, OIDC workload identity for cloud workloads, the organisation's OIDC provider for users, RFC 8693 token exchange for delegation; sender-constrained tokens where the issuer supports them. Name the providers to test against first.
+5. **KMS targets.** Default: AWS KMS first, then Google Cloud KMS and Azure Key Vault in W2; HSM through an out-of-process PKCS#11 bridge in W3.
+6. **Licensing of new components.** Default: the same licence as this repository for the CLI-track features; the gateway repository's licence is the owner's choice before its first commit.
+7. **Deployment model.** Default: customer-deployed only; no hosted or multi-tenant service.
+8. **Fail-closed defaults.** Default: authentication and unknown-field denial in every mode, `observe` included; deny on transform or reroute failure in both enforcing modes; `observe` for new scopes and `fail-closed` for `restricted` scopes.
+9. **Interfaces to IntelligenceOS, ComputeMesh and CodeProof.** Default: file formats listed above, agreed with those products' owners.
+10. **Named reviewers for P0a and P0b**, and whether P0b includes an external security assessment of a deployed test system. Default: P0b requires both an implementation review and a crypto review by named humans.
+11. **Ledger signing.** Default: the ledger requests signatures from a customer KMS through a separate signer service and never holds the key; this amends the "AegisQ never signs" rule of [signing.md](design/signing.md) for the ledger only.
+12. **Pseudonymization timing.** Default: W1-late at the earliest, after G-CRYPTO approval, tagged surrogates only; FPE never scheduled.
+
+Each design document lists further, narrower decisions; the defaults there apply until answered.
