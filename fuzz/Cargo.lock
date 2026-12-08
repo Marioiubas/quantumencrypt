@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-bench"
-version = "1.0.0-rc.1"
+version = "1.1.0-dev"
 dependencies = [
  "aegisq-core",
  "aws-lc-rs",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-core"
-version = "1.0.0-rc.1"
+version = "1.1.0-dev"
 dependencies = [
  "schemars",
  "serde",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-discovery"
-version = "1.0.0-rc.1"
+version = "1.1.0-dev"
 dependencies = [
  "aegisq-core",
  "base64",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-policy"
-version = "1.0.0-rc.1"
+version = "1.1.0-dev"
 dependencies = [
  "aegisq-core",
  "globset",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-probe"
-version = "1.0.0-rc.1"
+version = "1.1.0-dev"
 dependencies = [
  "aegisq-core",
  "aegisq-discovery",
@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "aegisq-report"
-version = "1.0.0-rc.1"
+version = "1.1.0-dev"
 dependencies = [
  "aegisq-core",
  "aegisq-policy",

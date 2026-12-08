@@ -6,7 +6,7 @@ No version has been tagged yet. The entries below name the commits each version 
 
 ## [Unreleased]
 
-Nothing yet.
+Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev/2.x`. The workspace version is `1.1.0-dev`. New features start behind non-default `experimental-*` features and are outside the stability contract until reviewed.
 
 ## [1.0.0-rc.1] - 2026-12-08
 
