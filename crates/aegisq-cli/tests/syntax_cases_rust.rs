@@ -118,14 +118,14 @@ fn line_rules_alone_get_these_wrong() {
     let want = rows(&[
         (KEYS, 4, "RSA", "rs.rsa.pkcs1v15.encrypt"),
         // False positives from a string constant.
-        (KEYS, 8, "MD5", "rs.md5.compute"),
+        (KEYS, 8, "MD5", "rs.hash"),
         (KEYS, 8, "RSA-512", "rs.rsa.keygen"),
         // Key size unknown without the constants.
         (KEYS, 11, "RSA", "rs.rsa"),
         (KEYS, 15, "RSA", "rs.openssl.rsa"),
         (KEYS, 20, "RSA", "rs.rsa"),
         // The trailing comment counts as code.
-        (KEYS, 27, "MD5", "rs.md5.compute"),
+        (KEYS, 27, "MD5", "rs.hash"),
         (KEYS, 27, "RSA", "rs.rsa.pkcs1v15.encrypt"),
         (KEYS, 31, "RSA", "rs.rsa"),
         (KEYS, 37, "RSA", "rs.rsa"),

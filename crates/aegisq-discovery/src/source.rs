@@ -309,7 +309,7 @@ static RULES: &[Rule] = &[
     rule!("rs.mldsa", RS, r"\b(?P<alg>MlDsa44|MlDsa65|MlDsa87)\b", Algo::Capture, AUTH, H),
     rule!("rs.aesgcm", RS, r"\bAes(?P<alg>128|256)Gcm\b", Algo::Template("aes-{alg}-gcm"), ENC, H),
     rule!("rs.chacha", RS, r"\bChaCha20Poly1305\b", Algo::Fixed(alg::chacha20_poly1305), ENC, H),
-    rule!("rs.hash", RS, r"\b(?P<alg>Md5|Sha1|Sha256|Sha512)::(?:new|digest)\(|md5::compute\(", Algo::Capture, INT, H),
+    rule!("rs.hash", RS, r"\b(?:(?P<alg>Md5|Sha1|Sha256|Sha512)::(?:new|digest)|(?P<alg2>md5)::compute)\(", Algo::Capture, INT, H),
     rule!("rs.des", RS, r"des::(?:TdesEde3|Des)\b", Algo::Fixed(alg::triple_des), ENC, H),
     // ---------------- C / C++ (OpenSSL) ---------------------------------------
     rule!(

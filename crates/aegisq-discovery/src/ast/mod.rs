@@ -853,19 +853,19 @@ mod tests {
     /// Grammars that are enabled are skipped; their own workstreams add the
     /// cases that hold once they are on.
     #[test]
-    fn disabled_grammars_keep_line_rules() {
+    fn files_without_a_grammar_keep_line_rules() {
+        // Every grammar is enabled now, so this covers the languages that
+        // have none: syntax mode must leave their findings exactly as line
+        // rules give them, and never count them as analysed or fallen back.
         let now = time::OffsetDateTime::UNIX_EPOCH;
         let files = [
-            ("a.ts", "const h = crypto.createHash('sha1');\nlog(\"crypto.createHash('md5')\");\n"),
-            ("a.js", "const h = crypto.createHash('sha1');\nlog(\"crypto.createHash('md5')\");\n"),
-            ("A.cs", "var rsa = RSA.Create(2048);\nLog(\"MD5.Create()\");\n"),
-            ("a.rs", "let k = RsaPrivateKey::new(&mut rng, 2048)?;\nlet s = \"use p256::ecdsa::SigningKey;\";\n"),
+            ("a.c", "RSA_generate_key_ex(r, 1024, e, NULL);\n"),
+            ("a.rb", "k = OpenSSL::PKey::RSA.new(1024)\nd = OpenSSL::Digest::MD5.new\n"),
+            ("a.php", "$k = openssl_pkey_new(['private_key_bits' => 1024]);\n$h = md5($data);\n"),
         ];
         for (path, src) in files {
             let ext = path.rsplit('.').next().unwrap_or_default();
-            if Grammar::for_extension(ext).is_some_and(Grammar::is_enabled) {
-                continue;
-            }
+            assert!(Grammar::for_extension(ext).is_none(), "{path} has a grammar now; pick another language");
             let names = |syntax: bool| {
                 let mut stats = crate::ScanStats::default();
                 let f = crate::scan_bytes_with(path, src.as_bytes(), now, syntax, &mut stats);
@@ -874,7 +874,7 @@ mod tests {
             };
             let with = names(true);
             assert_eq!(with, names(false), "{path}");
-            assert_eq!(with.len(), 2, "{path}: {with:?}");
+            assert_eq!(with.len(), src.lines().count(), "{path}: {with:?}");
         }
     }
 }

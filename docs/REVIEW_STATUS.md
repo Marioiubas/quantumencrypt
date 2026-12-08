@@ -35,8 +35,8 @@ Finding fingerprints (`aegisq_core::fingerprint`) use FNV-1a, which is not crypt
 
 ## Known gaps before a G-SEC review can be recorded
 
-- No fuzz targets exist yet (the scaffold is workstream 05-06), so no G-SEC path meets its gate.
-- The threat model rows exist for every gated path (T1, T5, T5b, T8, T12 to T15, T19).
+- Every parser of untrusted input on a gated path has a fuzz target ([fuzz/README.md](../fuzz/README.md)); what is missing is the human review itself, recorded in `docs/reviews/LEDGER.toml`.
+- The threat model rows exist for every gated path (T1, T5, T5b, T8, T12 to T15, T19, T26 to T30).
 
 ## Pending classification changes
 

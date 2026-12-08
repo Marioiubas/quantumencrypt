@@ -24,6 +24,10 @@ Development towards 0.6.0. The workspace version is `0.6.0-dev`.
 - The tree-sitter TypeScript/TSX (0.23), JavaScript (0.25), C# (0.24) and Rust (0.24) grammars are added under the `ast` feature, with a test that each loads into tree-sitter 0.27 and parses a trivial file. Their modules and extension mappings are registered but not enabled, so `.ts`, `.js`, `.cs` and `.rs` files still get line rules only. Without default features the CLI still has no C dependencies.
 - Syntax analysis resolves the constant arguments of a call nested in a rendered multi-line call (the receiver of a method chain), and a resolved string literal with a prefix (`b"…"`, `@"…"`) counts as a string of the rendered line, so no rule match starts inside it. No finding on the existing syntax cases or the simulated bank changes.
 
+### Fixed
+
+- Line rules: `md5::compute(` in Rust is reported as MD5. The shared `rs.hash` rule named it without capturing the algorithm, so line rules dropped it; the Rust grammar's stopgap rule `rs.md5.compute` is gone and such findings now come from `rs.hash`.
+
 ## [0.5.0] - 2026-12-07
 
 Schemas and a CLI contract, policy as code, CBOM input, example timeline packs (unverified), experimental report signing (UNREVIEWED, off by default) and fuzzing. Commit 91390c4. Human review of the gated paths listed in [docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md) is still outstanding.

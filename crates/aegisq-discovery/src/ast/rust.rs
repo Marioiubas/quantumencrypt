@@ -169,8 +169,6 @@ static RULES: &[Rule] = &[
     rule!("rs.k256.use_list", RS, r"\bk256::\{[^;]*?\becdsa\b", Algo::Fixed(ecdsa_k1), AUTH, H),
     rule!("rs.k256.ecdh", RS, r"\bk256::(?:ecdh\b|\{[^;]*?\becdh\b)", Algo::Fixed(ecdh_k1), KEX, H),
     rule!("rs.ec.key", RS, r"\b(?P<alg>p256|p384|p521|k256)::(?:SecretKey|PublicKey|NonZeroScalar)\b", Algo::EcCurve, UNK, M),
-    // The shared `rs.hash` rule names `md5::compute(` but has no capture for it.
-    rule!("rs.md5.compute", RS, r"\bmd5::compute\(", Algo::Fixed(alg::md5), INT, H),
     rule!(
         "rs.hmac",
         RS,
