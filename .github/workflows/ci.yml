@@ -85,6 +85,10 @@ jobs:
       # docs/RELEASING.md), tested offline without cargo.
       - name: Release script tests
         run: python3 scripts/tests/test_release.py
+      # scripts/feature_matrix.py, which lists the experimental features the
+      # experimental job builds (offline, standard library only).
+      - name: Feature matrix script tests
+        run: python3 scripts/tests/test_feature_matrix.py
       # scripts/build_openssl.sh refuses a tampered pin before extracting
       # (no network or compiler needed; the build itself runs in
       # interop-openssl35).
@@ -192,6 +196,63 @@ jobs:
       - run: cargo +1.90 check --locked --workspace --all-targets
       - run: cargo +1.90 check --locked --workspace --all-targets --no-default-features
       - run: cargo +1.90 check --locked -p aegisq-cli --all-targets --features experimental-signing
+      # Every experimental-* feature of the CLI at once, as in the experimental job.
+      - name: Check with every experimental feature
+        run: |
+          experimental=$(cargo metadata --locked --format-version 1 --no-deps | python3 scripts/feature_matrix.py --qualified)
+          cargo +1.90 check --locked --workspace --all-targets --features "$experimental"
+          cargo +1.90 check --locked --workspace --all-targets --no-default-features --features "$experimental"
+
+  # Every experimental-* feature of the CLI at once (docs/PLAN_2.0.md,
+  # W1-07-ci), as scripts/verify.sh runs it: clippy and the workspace tests
+  # with default features (Go interop required) and without them, and no C
+  # dependencies without default features. scripts/feature_matrix.py reads the
+  # features from Cargo.toml, so a new one joins the job without a change
+  # here, and fails when there is none or when default features enable one.
+  experimental:
+    name: Experimental features (all at once)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # This repository uses Git's SHA-256 object format, which actions/checkout
+      # cannot fetch. The script is .github/actions/checkout-sha256/action.yml,
+      # repeated verbatim because a local action needs the repository on disk
+      # first (repo_hygiene.rs checks the copies are identical).
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='Checked out %H (%s)'
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: tools/interop/go-tls/go.mod
+          cache: false
+      - name: List the experimental features
+        run: |
+          metadata=$(cargo metadata --locked --format-version 1 --no-deps)
+          experimental=$(python3 scripts/feature_matrix.py --qualified <<<"$metadata")
+          experimental_cli=$(python3 scripts/feature_matrix.py <<<"$metadata")
+          echo "features: $experimental_cli"
+          echo "EXPERIMENTAL=$experimental" >> "$GITHUB_ENV"
+          echo "EXPERIMENTAL_CLI=$experimental_cli" >> "$GITHUB_ENV"
+      - run: cargo clippy --locked --workspace --all-targets --features "$EXPERIMENTAL" -- -D warnings
+      - run: cargo test --locked --workspace --features "$EXPERIMENTAL"
+        env:
+          AEGISQ_REQUIRE_INTEROP: "1"
+      - run: cargo clippy --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --all-targets --no-default-features --features "$EXPERIMENTAL" -- -D warnings
+      - run: cargo test --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --no-default-features --features "$EXPERIMENTAL"
+      - name: No C dependencies with every experimental feature
+        run: |
+          ! cargo tree -p aegisq-cli --no-default-features --features "$EXPERIMENTAL_CLI" -e normal --locked | grep -E ' (tree-sitter[a-z-]*|aws-lc-[a-z]+|ring|cc) v'
 
   deny:
     name: Advisories, licences, bans and sources (cargo-deny)
