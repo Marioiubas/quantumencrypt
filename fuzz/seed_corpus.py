@@ -356,6 +356,39 @@ def main():
         + b"package a\nconst b = 1024\nfunc k(bits int) { rsa.GenerateKey(rand.Reader, bits) }\n"
         + b"func o(x int) { k(x) }\nfunc f(bits ...int) { k(b); o(512); k(bits...) }\n",
     )
+    # Python, Java and Go syntax analysis, each with its own target: the
+    # syntax cases, the wrapper case, the simulated bank's files, and small
+    # inputs that stress the grammar (deep nesting, unterminated literals and
+    # comments).
+    own = {".py": "ast_python", ".java": "ast_java", ".go": "ast_go"}
+    for path in sorted(cases.iterdir()):
+        if path.is_file() and path.suffix in own:
+            write(own[path.suffix], path.name, path.read_bytes())
+    for path in sorted(wrappers.iterdir()):
+        if path.suffix in own:
+            write(own[path.suffix], f"wrappers-{path.name}", path.read_bytes())
+    for path in sorted(BANK.rglob("*")):
+        if path.is_file() and path.suffix in own:
+            write(own[path.suffix], f"bank-{path.name}", path.read_bytes())
+    write("ast_python", "nested.py", b"k = rsa.generate_private_key(key_size=" + b"g(" * 2000 + b"1024" + b")" * 2000 + b")\n")
+    write(
+        "ast_python",
+        "unterminated.py",
+        b'B = 1024\ns = """hashlib.md5(x)\nk = rsa.generate_private_key(\n  key_size=B,\nt = f"{hashlib.sha1(b\'x\')!r:>{B}}"\n',
+    )
+    write("ast_java", "nested.java", b"class A { void f() { g.initialize(" + b"h(" * 2000 + b"1024" + b")" * 2000 + b"); } }\n")
+    write(
+        "ast_java",
+        "unterminated.java",
+        b'class A { static final String T = "DESede/CBC/PKCS5Padding";\n/* Cipher.getInstance("DES")\n'
+        b'String s = """\n  MessageDigest.getInstance("MD5")\nvoid f() { Cipher.getInstance(\n T\n',
+    )
+    write("ast_go", "nested.go", b"package a\nfunc f() { rsa.GenerateKey(rand.Reader, " + b"g(" * 2000 + b"1024" + b")" * 2000 + b") }\n")
+    write(
+        "ast_go",
+        "unterminated.go",
+        b"package a\nconst b = 1024\nvar s = `md5.Sum(x)\n/* sha1.New()\nfunc f() { rsa.GenerateKey(\n rand.Reader, b\n",
+    )
     write("ast_ts", "signer.ts", bytes([TS_FILES.index("fuzz.ts")]) + read("examples/simulated-bank/services/custody/src/signer.ts"))
     write(
         "ast_ts",

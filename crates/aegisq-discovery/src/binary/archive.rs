@@ -93,15 +93,20 @@ pub(crate) fn member_label(archive: &str, raw_name: &[u8]) -> String {
     out
 }
 
-/// Error text from the zip reader, as one bounded line without control
-/// characters.
+/// Error text from the zip, tar or gzip reader, as one line of at most 160
+/// bytes without control characters. The tar reader quotes header bytes, so
+/// the bound is in bytes, not characters (a replacement character is three).
 pub(crate) fn clean(e: impl Display) -> String {
+    const MAX: usize = 160;
     let s: String = e.to_string().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    if s.chars().count() > 160 {
-        s.chars().take(157).collect::<String>() + "..."
-    } else {
-        s
+    if s.len() <= MAX {
+        return s;
     }
+    let mut cut = MAX - 3;
+    while !s.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    s[..cut].to_string() + "..."
 }
 
 /// Inflate one member, charging the scan's budget chunk by chunk.
@@ -200,6 +205,21 @@ pub(crate) mod tests {
     use time::OffsetDateTime;
     use zip::write::SimpleFileOptions;
     use zip::CompressionMethod;
+
+    /// Found by fuzzing (kms_json, 09-02): the tar reader's error quotes a
+    /// header's bytes, and 160 replacement characters are 480 bytes. Error
+    /// text is bounded in bytes, on a character boundary.
+    #[test]
+    fn clean_bounds_error_text_in_bytes() {
+        let wide = "\u{fffd}".repeat(200);
+        let c = clean(&wide);
+        assert!(c.len() <= 160, "{} bytes", c.len());
+        assert!(c.ends_with("..."));
+        assert_eq!(clean("a\u{1}b"), "a b");
+        assert_eq!(clean("short"), "short");
+        let exact = "x".repeat(160);
+        assert_eq!(clean(&exact), exact);
+    }
 
     pub(crate) fn session(limits: Limits) -> Session {
         Session::new(OffsetDateTime::UNIX_EPOCH, false, limits)

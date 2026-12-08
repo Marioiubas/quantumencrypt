@@ -114,6 +114,9 @@ fn targets() -> Vec<Target> {
         target("server_hello", "aegisq_probe::fuzz::fuzz_server_hello", server_hello),
         target("ldap_ber", "aegisq_probe::fuzz::fuzz_ldap_ber", ldap_ber),
         target("socks_reply", "aegisq_probe::fuzz::fuzz_socks_reply", socks_reply),
+        target("ast_python", "aegisq_discovery::fuzz::fuzz_ast_python", Some(discovery::fuzz_ast_python)),
+        target("ast_java", "aegisq_discovery::fuzz::fuzz_ast_java", Some(discovery::fuzz_ast_java)),
+        target("ast_go", "aegisq_discovery::fuzz::fuzz_ast_go", Some(discovery::fuzz_ast_go)),
     ]
 }
 

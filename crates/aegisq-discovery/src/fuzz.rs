@@ -9,9 +9,9 @@
 //! The `ast_*` targets run the tree-sitter path (`ast`) for one family of
 //! grammars each (when the crate is built with the `ast` feature): `fuzz_ast_ts`
 //! for TypeScript, TSX and JavaScript, `fuzz_ast_csharp` for C#,
-//! `fuzz_ast_rust` for Rust, and `fuzz_ast_wrappers` for every parsed
-//! grammar (it is the one that drives Python, Java and Go). The others run
-//! line rules only.
+//! `fuzz_ast_rust` for Rust, `fuzz_ast_python`, `fuzz_ast_java` and
+//! `fuzz_ast_go` for those three, and `fuzz_ast_wrappers` for every parsed
+//! grammar with wrapper inputs. The others run line rules only.
 
 use crate::{ast, binary, deps, material, protocols, suppress, ScanStats};
 use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
@@ -262,12 +262,32 @@ pub fn fuzz_ast_rust(data: &[u8]) {
     check_syntax_scan(ast::Grammar::Rust, "fuzz.rs", data);
 }
 
+/// `ast::analyze` with the Python grammar (tree-sitter-python), and a `.py`
+/// scan with syntax analysis on, under the same checks as `fuzz_ast_ts`.
+/// Without the `ast` feature only the line rules run.
+pub fn fuzz_ast_python(data: &[u8]) {
+    check_syntax_scan(ast::Grammar::Python, "fuzz.py", data);
+}
+
+/// `ast::analyze` with the Java grammar (tree-sitter-java), and a `.java`
+/// scan with syntax analysis on, under the same checks as `fuzz_ast_ts`.
+/// Without the `ast` feature only the line rules run.
+pub fn fuzz_ast_java(data: &[u8]) {
+    check_syntax_scan(ast::Grammar::Java, "Fuzz.java", data);
+}
+
+/// `ast::analyze` with the Go grammar (tree-sitter-go), and a `.go` scan
+/// with syntax analysis on, under the same checks as `fuzz_ast_ts`. Without
+/// the `ast` feature only the line rules run.
+pub fn fuzz_ast_go(data: &[u8]) {
+    check_syntax_scan(ast::Grammar::Go, "fuzz.go", data);
+}
+
 /// File names `fuzz_ast_wrappers` dispatches on: one per parsed grammar.
 const WRAPPER_FILES: &[&str] = &["fuzz.py", "Fuzz.java", "fuzz.go", "fuzz.ts", "fuzz.tsx", "fuzz.js", "Fuzz.cs", "fuzz.rs"];
 
 /// Syntax analysis with wrapper following (`ast/wrappers.rs`) in every
-/// parsed grammar; the only target that drives the Python, Java and Go
-/// grammars. The first byte picks the grammar; the rest is the file. Besides
+/// parsed grammar. The first byte picks the grammar; the rest is the file. Besides
 /// the checks of the other `ast_*` targets, every value substituted into a
 /// rendered line, and the wrapper and parameter it is named after, is text
 /// of the file (see `check_resolved`). Without the `ast` feature only the
@@ -621,6 +641,9 @@ mod tests {
             fuzz_ast_csharp(data);
             fuzz_ast_rust(data);
             fuzz_ast_wrappers(data);
+            fuzz_ast_python(data);
+            fuzz_ast_java(data);
+            fuzz_ast_go(data);
             fuzz_jar(data);
             fuzz_oci(data);
             fuzz_elf_pe(data);
@@ -788,6 +811,33 @@ mod tests {
         if cfg!(feature = "ast") {
             assert_eq!(stats.syntax_analysed, 1);
             assert_eq!(names, ["RSA-1024"]);
+        }
+    }
+
+    /// The Python, Java and Go targets each scan their own grammar with
+    /// syntax analysis on, and find the algorithm of a call split over lines.
+    #[test]
+    fn the_python_java_and_go_targets_scan_with_syntax_analysis() {
+        type Case = (fn(&[u8]), &'static str, &'static [u8], &'static str);
+        let cases: [Case; 3] = [
+            (fuzz_ast_python, "fuzz.py", b"BITS = 1024\nk = rsa.generate_private_key(\n    key_size=BITS)\ns = \"hashlib.md5(x)\"\n", "RSA-1024"),
+            (
+                fuzz_ast_java,
+                "Fuzz.java",
+                b"class A {\n  static final int B = 1024;\n  void f() throws Exception {\n    KeyPairGenerator g = KeyPairGenerator.getInstance(\"RSA\");\n    g.initialize(\n      B);\n  }\n}\n",
+                "RSA",
+            ),
+            (fuzz_ast_go, "fuzz.go", b"package a\nconst b = 1024\nfunc f() { rsa.GenerateKey(\n rand.Reader, b) }\nvar s = \"md5.Sum(x)\"\n", "RSA-1024"),
+        ];
+        for (run, name, src, want) in cases {
+            run(src);
+            let mut stats = ScanStats::default();
+            let f = crate::scan_bytes_with(name, src, NOW, true, &mut stats);
+            let names: Vec<String> = f.into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect();
+            if cfg!(feature = "ast") {
+                assert_eq!(stats.syntax_analysed, 1, "{name}");
+                assert_eq!(names, [want], "{name}");
+            }
         }
     }
 

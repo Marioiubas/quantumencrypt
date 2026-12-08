@@ -2,26 +2,39 @@ name: Fuzz
 
 # Coverage-guided fuzzing of the parsers of untrusted input (fuzz/README.md).
 #
-# - Nightly (schedule) and on demand: every target for 10 minutes (600 s), with
-#   the corpus each target grows kept in the Actions cache between runs.
+# - Nightly (schedule) and on demand: every target for 30 minutes (1800 s),
+#   with the corpus each target grows kept in the Actions cache between runs.
+# - Weekly (the Sunday schedule, or on demand with minimise): the same run,
+#   then `cargo fuzz cmin` on each grown corpus, which is saved back to the
+#   cache and uploaded (fuzz-corpus-<target>) for the lead to review. Only
+#   seeds and crash regressions are committed to fuzz/corpus/ (fuzz/README.md).
 # - On push: a 30 s smoke run of the targets whose crates the push changed
 #   (fuzz/select_targets.py), or of every target when that cannot be told.
 #
 # Every run uploads each target's crash inputs (if any) and a run-hours ledger
-# (fuzz-run-hours) as artefacts. The committed corpora are also replayed on
-# stable Rust by crates/aegisq-cli/tests/fuzz_corpus.rs in ci.yml's test jobs.
+# (fuzz-run-hours, written by fuzz/ledger.py sum) as artefacts; the lead
+# regenerates fuzz/STATUS.md from the ledgers with fuzz/ledger.py status. The
+# committed corpora are also replayed on stable Rust by
+# crates/aegisq-cli/tests/fuzz_corpus.rs in ci.yml's test jobs.
 # cargo-fuzz needs a nightly toolchain, so fuzz/ is outside the workspace and
 # has its own Cargo.lock; every third-party action is pinned by commit SHA.
 
 on:
   schedule:
-    - cron: "41 2 * * *"
+    # Monday to Saturday: fuzz. Sunday: fuzz, then minimise the corpora.
+    - cron: "41 2 * * 1-6"
+    - cron: "41 2 * * 0"
   workflow_dispatch:
     inputs:
       seconds:
-        description: Seconds to fuzz each target
+        description: Seconds to fuzz each target (at most 3600)
         required: false
-        default: "600"
+        default: "1800"
+      minimise:
+        description: Minimise each grown corpus after fuzzing
+        type: boolean
+        required: false
+        default: false
   push:
 
 permissions:
@@ -39,6 +52,7 @@ jobs:
     outputs:
       targets: ${{ steps.pick.outputs.targets }}
       seconds: ${{ steps.pick.outputs.seconds }}
+      minimise: ${{ steps.pick.outputs.minimise }}
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
       # cannot fetch. The script is .github/actions/checkout-sha256/action.yml,
@@ -64,6 +78,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           SECONDS_INPUT: ${{ inputs.seconds }}
+          MINIMISE_INPUT: ${{ inputs.minimise }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           python3 -I fuzz/select_targets.py --self-test
           cargo metadata --format-version 1 --no-deps --locked > "$RUNNER_TEMP/metadata.json"
@@ -85,23 +101,29 @@ jobs:
               targets=$(python3 -I fuzz/select_targets.py --all "$RUNNER_TEMP/metadata.json")
             fi
           else
-            seconds="${SECONDS_INPUT:-600}"
+            seconds="${SECONDS_INPUT:-1800}"
             targets=$(python3 -I fuzz/select_targets.py --all "$RUNNER_TEMP/metadata.json")
           fi
-          if ! [[ "$seconds" =~ ^[0-9]{1,5}$ ]]; then
-            echo "error: seconds must be a whole number of seconds, got '$seconds'" >&2
+          if ! [[ "$seconds" =~ ^[0-9]{1,4}$ ]] || [ "$seconds" -gt 3600 ]; then
+            echo "error: seconds must be a whole number of seconds up to 3600, got '$seconds'" >&2
             exit 1
           fi
-          echo "targets: $targets, $seconds s each"
+          minimise=false
+          if [ "$SCHEDULE" = "41 2 * * 0" ] || [ "$MINIMISE_INPUT" = true ]; then
+            minimise=true
+          fi
+          echo "targets: $targets, $seconds s each, minimise: $minimise"
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
           echo "seconds=$seconds" >> "$GITHUB_OUTPUT"
+          echo "minimise=$minimise" >> "$GITHUB_OUTPUT"
 
   fuzz:
     name: Fuzz ${{ matrix.target }}
     needs: select
     if: needs.select.outputs.targets != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Up to 60 minutes of fuzzing, plus the build and a minimisation.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -157,6 +179,22 @@ jobs:
             "$TARGET" "$elapsed" "$status" "$GITHUB_EVENT_NAME" "$GITHUB_SHA" > "fuzz-out/run-time-$TARGET.json"
           cat "fuzz-out/run-time-$TARGET.json"
           exit "$status"
+      # Weekly: keep only the inputs that add coverage, so the cache stays
+      # small and each night starts from a minimal corpus.
+      - name: Minimise the grown corpus
+        if: needs.select.outputs.minimise == 'true' && github.event_name != 'push'
+        run: |
+          before=$(find "fuzz-grown/$TARGET" -type f | wc -l)
+          cargo +nightly fuzz cmin "$TARGET" "fuzz-grown/$TARGET"
+          echo "fuzz-grown/$TARGET: $before inputs before, $(find "fuzz-grown/$TARGET" -type f | wc -l) after"
+      - name: Upload the minimised corpus
+        if: needs.select.outputs.minimise == 'true' && github.event_name != 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-${{ matrix.target }}
+          path: fuzz-grown/${{ matrix.target }}/
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Upload crash inputs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -183,6 +221,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # This repository uses Git's SHA-256 object format, which actions/checkout
+      # cannot fetch. The script is .github/actions/checkout-sha256/action.yml,
+      # repeated verbatim because a local action needs the repository on disk
+      # first.
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='Checked out %H (%s)'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: fuzz-run-time-*
@@ -190,19 +242,8 @@ jobs:
           path: run-time
       - name: Sum the run time per target
         run: |
-          python3 -I - <<'EOF'
-          import json, os, pathlib
-          runs = [json.loads(p.read_text()) for p in sorted(pathlib.Path("run-time").glob("run-time-*.json"))]
-          ledger = {
-              "commit": os.environ["GITHUB_SHA"],
-              "event": os.environ["GITHUB_EVENT_NAME"],
-              "run_id": os.environ["GITHUB_RUN_ID"],
-              "targets": {r["target"]: {"seconds": r["seconds"], "exit_status": r["exit_status"]} for r in runs},
-              "total_cpu_hours": round(sum(r["seconds"] for r in runs) / 3600, 3),
-          }
-          pathlib.Path("fuzz-run-hours.json").write_text(json.dumps(ledger, indent=2, sort_keys=True) + "\n")
-          print(json.dumps(ledger, indent=2, sort_keys=True))
-          EOF
+          python3 -I fuzz/ledger.py sum run-time --run-id "$GITHUB_RUN_ID" --event "$GITHUB_EVENT_NAME" --commit "$GITHUB_SHA"
+          cp run-time/fuzz-run-hours.json fuzz-run-hours.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-run-hours

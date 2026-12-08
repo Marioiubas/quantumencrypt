@@ -1,0 +1,68 @@
+{
+  "commit": "55582dcda067d4e997c7a9fae59715c399a9ac608923fbb9bdc58396377010b0",
+  "event": "local",
+  "run_id": "local-20261208T075700Z",
+  "targets": {
+    "acvp_json": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "allow_list": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "ast_csharp": {
+      "exit_status": 0,
+      "seconds": 334
+    },
+    "ast_go": {
+      "exit_status": 0,
+      "seconds": 334
+    },
+    "ast_java": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "ast_python": {
+      "exit_status": 0,
+      "seconds": 334
+    },
+    "ast_rust": {
+      "exit_status": 0,
+      "seconds": 333
+    },
+    "ast_ts": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "ast_wrappers": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "attest_allowed_signers": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "attest_verify": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "cbom_in": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "config_ssh": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "config_tls": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "deps_manifest": {
+      "exit_status": 0,
+      "seconds": 331
+    }
+  },
+  "total_cpu_hours": 1.382
+}

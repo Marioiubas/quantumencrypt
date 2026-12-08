@@ -252,6 +252,10 @@ fn verify_sh_mirrors_the_ci_gates() {
         "tools/providers/openssl35/build.sh --sanitize",
         "openssl35_kat",
         "check_report.py",
+        "test_synth_repo.py",
+        "test_fuzz_ledger.py",
+        "scripts/synth_repo.py measure --aegisq",
+        "--lines 50000 --max-seconds 60 --max-rss-mib 512",
     ] {
         assert!(verify.contains(needle), "scripts/verify.sh lacks `{needle}`");
         assert!(ci.contains(needle), "ci.yml lacks `{needle}`");

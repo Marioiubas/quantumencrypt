@@ -1,0 +1,80 @@
+{
+  "commit": "55582dcda067d4e997c7a9fae59715c399a9ac608923fbb9bdc58396377010b0",
+  "event": "local",
+  "run_id": "local-20261208T090244Z",
+  "targets": {
+    "elf_pe": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "external_reply": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "hcl": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "jar": {
+      "exit_status": 77,
+      "seconds": 67
+    },
+    "kms_json": {
+      "exit_status": 77,
+      "seconds": 29
+    },
+    "ldap_ber": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "material_der": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "material_pem": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "material_ssh_keys": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "oci": {
+      "exit_status": 77,
+      "seconds": 150
+    },
+    "policy_config": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "policy_rules": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "probe_ssh": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "server_hello": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "smtp_reply": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "snapshot_json": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "socks_reply": {
+      "exit_status": 0,
+      "seconds": 331
+    },
+    "suppress_apply": {
+      "exit_status": 0,
+      "seconds": 331
+    }
+  },
+  "total_cpu_hours": 1.448
+}

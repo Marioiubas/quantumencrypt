@@ -11,8 +11,8 @@ lies in the crate its entry point lives in (fuzz_targets/<target>.rs calls
 aegisq_<crate>::fuzz::...), in any workspace crate that crate depends on, in
 its own fuzz_targets/<target>.rs or fuzz/corpus/<target>/, in a file outside
 its crate that its entry point embeds (EMBEDS), or anywhere that affects every
-target (the root or fuzz Cargo.toml and Cargo.lock, other files
-under fuzz/). With --all, or when the changed paths are unknown (an empty
+target (the root or fuzz Cargo.toml and Cargo.lock, other files under fuzz/
+except Markdown and the run-hours ledger tooling, NO_TARGET). With --all, or when the changed paths are unknown (an empty
 input), every target is picked.
 """
 
@@ -25,6 +25,9 @@ FUZZ = pathlib.Path(__file__).resolve().parent
 ROOT = FUZZ.parent
 ENTRY = re.compile(r"\b(aegisq_[a-z_]+)::fuzz::")
 EVERY_TARGET = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
+# Files under fuzz/ that no target builds or reads: the run-hours ledger
+# tooling and its ledgers (fuzz/ledger.py, fuzz/ledgers/).
+NO_TARGET = ("fuzz/ledger.py", "fuzz/ledgers/")
 # Paths outside its crate whose files a target's entry point embeds
 # (include_bytes!): the TEST ONLY signing fixtures.
 EMBEDS = {"attest_verify": ["crates/aegisq-cli/tests/fixtures/signing/"]}
@@ -80,7 +83,7 @@ def select(changed, metadata, fuzz_dir=FUZZ, root=ROOT):
             elif c.startswith("fuzz/fuzz_targets/") or c.startswith("fuzz/corpus/"):
                 if any(c == o or c.startswith(o) for o in own):
                     picked.add(t)
-            elif c.startswith("fuzz/") and not c.endswith(".md"):
+            elif c.startswith("fuzz/") and not c.endswith(".md") and not c.startswith(NO_TARGET):
                 picked.add(t)
             elif any(c.startswith(d) for d in dirs):
                 picked.add(t)
@@ -124,6 +127,8 @@ def self_test():
             (["fuzz/corpus/ssh/seed-x"], ["ssh"]),
             (["fuzz/fuzz_targets/pem.rs"], ["pem"]),
             (["fuzz/README.md"], []),
+            (["fuzz/STATUS.md", "fuzz/ledger.py", "fuzz/ledgers/local-20261208T000000Z.json"], []),
+            (["fuzz/seed_corpus.py"], ["pem", "rules", "ssh"]),
             (["fuzz/Cargo.lock"], ["pem", "rules", "ssh"]),
             (["Cargo.lock"], ["pem", "rules", "ssh"]),
             (["docs/ARCHITECTURE.md", "crates/aegisq-policy/src/fuzz.rs"], ["rules"]),

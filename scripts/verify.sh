@@ -3,7 +3,7 @@
 # .github/workflows/ci.yml. Every build agent runs this before handing back,
 # and the lead runs it again before integrating.
 #
-#   scripts/verify.sh          lint, test, pure-rust, msrv, deny, cbom
+#   scripts/verify.sh          lint, test, pure-rust, msrv, deny, cbom, perf
 #   scripts/verify.sh --full   also the acvp-full job (downloads the pinned
 #                              NIST ACVP vector sets), the interop-openssl35
 #                              job (builds the pinned OpenSSL 3.5 on first use)
@@ -13,7 +13,8 @@
 #
 # Needs: a Rust stable toolchain with rustfmt and clippy, the 1.90 toolchain
 # (rustup toolchain install 1.90), Go 1.24 or later, cargo-deny 0.22.3
-# (cargo install --locked cargo-deny@0.22.3) and python3 (3.11+) with venv;
+# (cargo install --locked cargo-deny@0.22.3), python3 (3.11+) with venv and
+# GNU time at /usr/bin/time (apt-get install time) for the performance smoke;
 # --full also needs curl and a C toolchain (gcc, make, perl) for OpenSSL.
 # The CBOM validator's pinned Python dependencies (scripts/requirements.txt)
 # are installed into target/verify-venv on first use; set AEGISQ_PYTHON to a
@@ -23,7 +24,7 @@
 
 set -euo pipefail
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
 full=0
 for arg in "$@"; do
@@ -44,6 +45,7 @@ command -v go >/dev/null || fail "go not found (gofmt, go vet, and the interop a
 command -v python3 >/dev/null || fail "python3 not found (the CBOM validator needs it)"
 cargo +1.90 --version >/dev/null 2>&1 || fail "Rust 1.90 not installed (rustup toolchain install 1.90)"
 cargo deny --version >/dev/null 2>&1 || fail "cargo-deny not installed (cargo install --locked cargo-deny@0.22.3)"
+[ -x /usr/bin/time ] || fail "GNU time not found at /usr/bin/time (apt-get install time); the performance smoke needs it"
 
 step "lint: rustfmt"
 cargo fmt --all --check
@@ -64,6 +66,10 @@ python3 scripts/check_review_gates.py
 
 step "lint: labelled corpus tooling tests (offline)"
 python3 scripts/tests/test_corpus.py
+
+step "lint: performance and fuzz ledger tooling tests"
+python3 scripts/tests/test_synth_repo.py
+python3 scripts/tests/test_fuzz_ledger.py
 
 step "lint: ACVP vector trimming tests"
 python3 scripts/tests/test_acvp_vectors.py
@@ -138,6 +144,12 @@ cargo run --locked --release -q -p aegisq-cli -- policy check --policy crates/ae
 step "policy packs: the example timeline packs against the rule schema, with a source on every entry"
 "$py" scripts/tests/test_check_policy_packs.py
 "$py" scripts/check_policy_packs.py
+
+step "perf: scan the pinned 50,000-line synthetic repository within the smoke bound (docs/PERFORMANCE.md)"
+cargo build --locked --release -p aegisq-cli
+target_dir=$(cargo metadata --locked --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
+python3 scripts/synth_repo.py measure --aegisq "$target_dir/release/aegisq" --lines 50000 --max-seconds 60 --max-rss-mib 512 \
+    --work "$out/perf" --record "$out/perf-50k.json" >/dev/null
 
 if [ "$full" = 1 ]; then
     step "acvp-full: known-answer tests on the full ACVP vector sets"

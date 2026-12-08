@@ -241,3 +241,24 @@ path = "fuzz_targets/socks_reply.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ast_python"
+path = "fuzz_targets/ast_python.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ast_java"
+path = "fuzz_targets/ast_java.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ast_go"
+path = "fuzz_targets/ast_go.rs"
+test = false
+doc = false
+bench = false

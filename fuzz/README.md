@@ -7,7 +7,8 @@ Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrust
 - Each crate that owns a parser has a `#[doc(hidden)] pub mod fuzz` with one `pub fn fuzz_*(data: &[u8])` per parser. The function runs the parser and checks the invariants that must hold for every input; a violation panics, which libFuzzer reports as a crash. These are not part of the library API.
 - `fuzz_targets/<target>.rs` is a one-line libFuzzer wrapper around that function, with `#![forbid(unsafe_code)]` (the `fuzz_target!` macro supplies the entry point libFuzzer calls).
 - `corpus/<target>/` holds committed inputs: `seed-*` files written from the repository's examples by `seed_corpus.py`, and `regression-*` files for every crash found. `crates/aegisq-cli/tests/fuzz_corpus.rs` replays them through the same functions on stable Rust in every `cargo test` run, and checks that every target has a corpus, a `fuzz_targets/` file that calls its entry point and a `[[bin]]` in `Cargo.toml`.
-- `.github/workflows/fuzz.yml` runs every target for 10 minutes each night (and on demand), and a 30-second smoke run of the targets whose crates a push changed (`select_targets.py`). It uploads crash inputs and a run-hours ledger as artefacts.
+- `.github/workflows/fuzz.yml` runs every target for 30 minutes each night (and on demand), keeping each target's grown corpus in the Actions cache, and a 30-second smoke run of the targets whose crates a push changed (`select_targets.py`). On Sundays it also minimises each grown corpus (`cargo fuzz cmin`), saves it back to the cache and uploads it (`fuzz-corpus-<target>`). Every run uploads crash inputs and a run-hours ledger (`fuzz-run-hours`, written by `ledger.py sum`) as artefacts.
+- `ledger.py` keeps the account of fuzzing time: `run` fuzzes every target locally and writes a ledger, `sum` turns a run's records into one, and `status` regenerates [STATUS.md](STATUS.md) from the ledgers kept in `ledgers/` (local runs, and the workflow's artefacts once downloaded). 1.0 needs 24 CPU-hours per target with no open crash.
 
 ## Targets
 
@@ -35,6 +36,9 @@ Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrust
 | `ast_ts` | `aegisq_discovery::fuzz::fuzz_ast_ts` | `ast::analyze` and the source rules for TypeScript, TSX and JavaScript (the first byte picks the grammar): the tree-sitter parse, the walks, call and object-literal rendering | Every rendered line is at most 2000 bytes, sits on a line of the file, and its key and string ranges lie inside it on character boundaries; findings are redacted and located on a line of the file |
 | `ast_csharp` | `aegisq_discovery::fuzz::fuzz_ast_csharp` | `ast::analyze` with tree-sitter-c-sharp (C runtime and grammar), then a `.cs` scan with syntax analysis | Rendered calls stay inside their own text; resolved constants come from lines of the file; evidence redacted; at most one analysis or fallback per file |
 | `ast_rust` | `aegisq_discovery::fuzz::fuzz_ast_rust` | `ast::analyze` with tree-sitter-rust (C runtime and grammar), then a `.rs` scan with syntax analysis | As for `ast_csharp` |
+| `ast_python` | `aegisq_discovery::fuzz::fuzz_ast_python` | `ast::analyze` with tree-sitter-python (C runtime and grammar), then a `.py` scan with syntax analysis | As for `ast_csharp` |
+| `ast_java` | `aegisq_discovery::fuzz::fuzz_ast_java` | `ast::analyze` with tree-sitter-java, then a `.java` scan with syntax analysis | As for `ast_csharp` |
+| `ast_go` | `aegisq_discovery::fuzz::fuzz_ast_go` | `ast::analyze` with tree-sitter-go, then a `.go` scan with syntax analysis | As for `ast_csharp` |
 | `ast_wrappers` | `aegisq_discovery::fuzz::fuzz_ast_wrappers` | `ast::analyze` with one-level wrapper following (`ast/wrappers.rs`) in every parsed grammar (the first byte picks Python, Java, Go, TypeScript, TSX, JavaScript, C# or Rust), then a scan with syntax analysis | As for `ast_csharp`, and every value substituted into a rendered line, and the wrapper and parameter a note names, is text of the file |
 | `jar` | `aegisq_discovery::fuzz::fuzz_jar` | `binary::jar` over the in-memory zip walker `binary::archive` (JAR, WAR, EAR): the central directory, inflation within scaled-down `binary::Limits`, class-file constant pools (also parsed on their own when the input starts with `CAFEBABE`), key-store magic, nested archives and text members | A private-key finding comes only from a PEM header line (`pem.private-key`) or a key store's magic or DER prefix (`jar.keystore`) and carries nothing else; evidence redacted; member paths and warnings free of control characters; the decompressed-byte cap holds and the nesting depth is restored |
 | `oci` | `aegisq_discovery::fuzz::fuzz_oci` | `binary::oci` with the `tar` crate and `flate2`: tar headers (checksums verified), GNU long names and PAX records, links and whiteouts, gzip inflation within scaled-down `binary::Limits`, OCI and `docker save` image manifests, and layer members through the same rules as the `jar` target (input starting with the gzip magic is read as gzip, anything else as tar) | As for `jar`, and in plain tar input no line of a private key's body reaches a private-key finding; member findings are labelled inside the archive (`fuzz.tar!...`) |
@@ -44,7 +48,7 @@ Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrust
 | `socks_reply` | `aegisq_probe::fuzz::fuzz_socks_reply` | `socks::connect`: the SOCKS5 client of a proxied target against a proxy played from the input (the first byte picks an IPv4 pin, an IPv6 pin or a host name, whether credentials are used, and the read size; the rest is everything the proxy sends) | The client sends only the documented greeting, then the RFC 1929 request only after the proxy chose it, then the CONNECT request only after an accepted method and credentials, exactly and in order; it reads at most 266 bytes and succeeds only after a success reply; errors are bounded, free of control characters and never repeat the credentials |
 | `elf_pe` | `aegisq_discovery::fuzz::fuzz_elf_pe` | `binary::elf_pe` with `object`: an ELF or PE file's library list, imports (with symbol versions) and read-only sections, and the PEM rules on headers found there | Only linked-library, imported-symbol and PEM findings, without a line; notes and warnings bounded, without control characters; no line of a private key's body reaches any finding |
 
-`fuzz/Cargo.toml` turns on `aegisq-report`'s `signing` feature, so the two `attest_*` targets build; `fuzz_corpus.rs` replays their corpora only with the CLI's `experimental-signing` feature (`cargo test -p aegisq-cli --features experimental-signing --test fuzz_corpus`). It also turns on `aegisq-discovery`'s `ast` feature, so the `ast_*` targets run the tree-sitter C parsers (`ast_ts` for TypeScript, TSX and JavaScript, `ast_csharp` for C#, `ast_rust` for Rust, `ast_wrappers` for all of them and Python, Java and Go, with wrapper following); the other discovery targets still run line rules only. The TLS handshake (rustls) is not fuzzed here.
+`fuzz/Cargo.toml` turns on `aegisq-report`'s `signing` feature, so the two `attest_*` targets build; `fuzz_corpus.rs` replays their corpora only with the CLI's `experimental-signing` feature (`cargo test -p aegisq-cli --features experimental-signing --test fuzz_corpus`). It also turns on `aegisq-discovery`'s `ast` feature, so the `ast_*` targets run the tree-sitter C parsers (`ast_ts` for TypeScript, TSX and JavaScript, `ast_csharp` for C#, `ast_rust` for Rust, `ast_python`, `ast_java` and `ast_go` for those three, and `ast_wrappers` for all eight grammars with wrapper following); the other discovery targets still run line rules only. The TLS handshake (rustls) is not fuzzed here.
 
 ## Running locally
 
@@ -58,6 +62,17 @@ cargo test -p aegisq-cli --test fuzz_corpus   # replay the committed corpora on 
 ```
 
 Give a scratch directory as the first corpus, as above: libFuzzer writes the inputs it finds to the first directory it is given, and `fuzz/corpus/` should hold only seeds and regressions.
+
+A local campaign over every target, with its run hours recorded:
+
+```sh
+cargo +nightly fuzz build
+python3 -I fuzz/ledger.py run --seconds 300 --jobs 3 --out /tmp/aegisq-fuzz-run   # --jobs at most the free cores
+cp /tmp/aegisq-fuzz-run/fuzz-run-hours.json fuzz/ledgers/<run_id>.json           # run_id is in the ledger
+python3 -I fuzz/ledger.py status --write fuzz/STATUS.md fuzz/ledgers/*.json
+```
+
+`run` exits 1 if any target crashed, with the inputs in `<out>/artifacts/<target>/`. To count the workflow's runs, download each run's `fuzz-run-hours` artefact into `ledgers/` (named `<event>-<run_id>.json`) and regenerate STATUS.md the same way; `scripts/tests/test_fuzz_ledger.py` fails while STATUS.md does not match the ledgers.
 
 ## When a target crashes
 

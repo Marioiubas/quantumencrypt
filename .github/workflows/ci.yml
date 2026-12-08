@@ -69,6 +69,13 @@ jobs:
       # scanner, and the committed manifest, labels and baseline.
       - name: Corpus tooling tests
         run: python3 scripts/tests/test_corpus.py
+      # The synthetic repository behind the scan performance bound (pinned
+      # workload, exact line count, the bound check) and the fuzz run-hours
+      # ledger (docs/PERFORMANCE.md, fuzz/STATUS.md).
+      - name: Performance and fuzz ledger tooling tests
+        run: |
+          python3 scripts/tests/test_synth_repo.py
+          python3 scripts/tests/test_fuzz_ledger.py
       # scripts/build_openssl.sh refuses a tampered pin before extracting
       # (no network or compiler needed; the build itself runs in
       # interop-openssl35).
@@ -253,6 +260,15 @@ jobs:
       # Normal mode: verified_by may still be empty (--release fails then).
       - run: '"$RUNNER_TEMP/venv/bin/python" scripts/tests/test_check_policy_packs.py'
       - run: '"$RUNNER_TEMP/venv/bin/python" scripts/check_policy_packs.py'
+      # Scan performance smoke (docs/PERFORMANCE.md): the pinned 50,000-line
+      # synthetic repository under /usr/bin/time -v, with a generous bound;
+      # .github/workflows/perf.yml holds the 1M-line bound.
+      - name: Scan performance smoke (50,000 lines)
+        timeout-minutes: 10
+        run: |
+          test -x /usr/bin/time || { sudo apt-get update -q && sudo apt-get install -y -q time; }
+          cargo build --locked --release -p aegisq-cli
+          python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --lines 50000 --max-seconds 60 --max-rss-mib 512 --record perf-50k.json
 
   acvp-full:
     name: Known-answer tests on the full ACVP vector sets

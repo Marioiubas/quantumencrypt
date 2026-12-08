@@ -388,7 +388,9 @@ The JSON Schemas are generated from the Rust types; after an intended format cha
 
 Shell completions and man pages are generated from the binary: `aegisq generate completions bash` (or zsh, fish, powershell, elvish) and `aegisq generate man --out-dir DIR`.
 
-`fuzz/` holds cargo-fuzz targets for the parsers of untrusted input (`cargo +nightly fuzz run <target>`; see [fuzz/README.md](fuzz/README.md)). Their committed corpora are replayed on stable by `cargo test`, through `crates/aegisq-cli/tests/fuzz_corpus.rs`.
+`fuzz/` holds cargo-fuzz targets for the parsers of untrusted input (`cargo +nightly fuzz run <target>`; see [fuzz/README.md](fuzz/README.md)). Their committed corpora are replayed on stable by `cargo test`, through `crates/aegisq-cli/tests/fuzz_corpus.rs`, and the hours each target has been fuzzed are in [fuzz/STATUS.md](fuzz/STATUS.md).
+
+`python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --lines 1000000` scans a deterministic synthetic repository under `/usr/bin/time -v` and records wall time and peak memory; [docs/PERFORMANCE.md](docs/PERFORMANCE.md) gives the bound and the measurements.
 
 Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actions are pinned by commit SHA.
 
@@ -396,6 +398,7 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model of the scanner](docs/THREAT_MODEL.md)
+- [Performance](docs/PERFORMANCE.md): the scan bound on a 1,000,000-line repository, and what a crash in a parser does
 - [Policy as code](docs/POLICY.md): the rule file format of `aegisq policy check`
 - [Stability contract](docs/STABILITY.md): what 1.x keeps compatible (CLI, exit codes, formats, fingerprints, config files) and how it is enforced
 - [Signed reports](docs/design/signing.md): design of `experimental-signing` (UNREVIEWED)

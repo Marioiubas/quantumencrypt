@@ -1,0 +1,12 @@
+{
+  "commit": "55582dcda067d4e997c7a9fae59715c399a9ac608923fbb9bdc58396377010b0",
+  "event": "local",
+  "run_id": "local-20261208T091233Z",
+  "targets": {
+    "kms_json": {
+      "exit_status": 0,
+      "seconds": 331
+    }
+  },
+  "total_cpu_hours": 0.092
+}
