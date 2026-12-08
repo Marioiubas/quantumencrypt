@@ -57,7 +57,8 @@ struct Fixtures {
 fn fixtures() -> &'static Fixtures {
     static F: OnceLock<Fixtures> = OnceLock::new();
     F.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
+        // Held by a static, so never dropped: keep it under the target directory.
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let bank = dir.path().join("bank.json");
         let partial = dir.path().join("bank-without-secrets.json");
         let rules = repo().join(RULES_FIXTURE);

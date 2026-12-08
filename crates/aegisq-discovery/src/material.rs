@@ -111,7 +111,10 @@ pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding
                     loc(path, i + 1),
                     "pem.private-key",
                 )
-                .with_evidence(line.trim())
+                // Only the header itself: the rest of the line can hold body
+                // text (a one-line PEM, JSON with escaped newlines, a string
+                // constant in a binary), so it is never recorded.
+                .with_evidence(c.get(0).map(|m| m.as_str()).unwrap_or_default())
                 .with_note("contents not read: AegisQ never decodes private key material"),
             );
         }
@@ -245,6 +248,27 @@ mod tests {
         assert!(!f[0].evidence.contains("not-a-real-key"));
         let f = scan_pem_text("k", "-----BEGIN OPENSSH PRIVATE KEY-----", OffsetDateTime::now_utc());
         assert_eq!(f[0].name(), "private key (OpenSSH)");
+    }
+
+    /// Regression for the jar and oci fuzz findings at the v0.9 close: text
+    /// that shares the header's line (body fragments of a one-line PEM, JSON
+    /// with escaped newlines, a string constant) must not reach the evidence.
+    /// The bodies here are TEST ONLY filler, not key material.
+    #[test]
+    fn private_key_evidence_is_the_header_and_nothing_else_on_its_line() {
+        let now = OffsetDateTime::now_utc();
+        for (text, header) in [
+            ("-----BEGIN PRIVATE KEY----- TESTONLYshort -----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----"),
+            (
+                r#"{"private_key": "-----BEGIN RSA PRIVATE KEY-----\nTESTONLYshort\n-----END RSA PRIVATE KEY-----\n"}"#,
+                "-----BEGIN RSA PRIVATE KEY-----",
+            ),
+            ("\": \"layers\"-----BEGIN EC PRIVATE KEY-----TESTONLYshort", "-----BEGIN EC PRIVATE KEY-----"),
+        ] {
+            let f = scan_pem_text("k", text, now);
+            assert_eq!(f.len(), 1, "{text}");
+            assert_eq!(f[0].evidence, header, "{text}");
+        }
     }
 
     #[test]

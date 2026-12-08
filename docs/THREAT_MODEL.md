@@ -28,7 +28,7 @@ This document covers **AegisQ itself** (`aegisq scan`, `aegisq probe` and `aegis
 
 | # | Threat | Mitigation in v0.1 |
 |---|---|---|
-| T1 | Private key material is exfiltrated through reports | Private keys are detected from the PEM/OpenSSH header line by regex. Their bodies are never base64-decoded or parsed. Evidence stores only the header line. The CBOM `related-crypto-material` component never carries `value`. An end-to-end test asserts a fixture key body does not appear in JSON or CBOM output |
+| T1 | Private key material is exfiltrated through reports | Private keys are detected from the PEM/OpenSSH header line by regex. Their bodies are never base64-decoded or parsed. Evidence stores only the header itself (the regex match), never the rest of its line, which can hold body text in a one-line PEM, JSON with escaped newlines or a string constant. The CBOM `related-crypto-material` component never carries `value`. An end-to-end test asserts a fixture key body does not appear in JSON or CBOM output |
 | T2 | Secrets in source lines are copied into evidence | `redact()` replaces long mixed alphanumeric/base64 runs with `[REDACTED]` and caps excerpts at 160 characters |
 | T3 | Terminal or report injection through crafted evidence (ANSI escapes, Markdown tables) | Control characters are stripped from evidence. Markdown cells escape pipes and newlines. JSON and SARIF are produced by a serialiser |
 | T4 | Denial of service through huge files or pathological input | Files over 2 MiB are skipped. Lines over 2,000 characters are skipped by source rules. The Rust `regex` crate guarantees linear-time matching (no catastrophic backtracking). Binary files are detected and skipped |

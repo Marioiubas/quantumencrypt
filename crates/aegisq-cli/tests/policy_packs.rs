@@ -48,7 +48,8 @@ fn bank() -> &'static str {
     static BANK: OnceLock<(tempfile::TempDir, String)> = OnceLock::new();
     &BANK
         .get_or_init(|| {
-            let dir = tempfile::tempdir().unwrap();
+            // Held by a static, so never dropped: keep it under the target directory.
+            let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
             let path = dir.path().join("bank.json").to_str().unwrap().to_string();
             expect(
                 &["scan", "examples/simulated-bank", "--reproducible", "--exclude", "secrets/**", "--format", "json", "--output", &path],

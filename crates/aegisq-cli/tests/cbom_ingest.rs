@@ -60,7 +60,9 @@ struct Bank {
 fn bank() -> &'static Bank {
     static B: OnceLock<Bank> = OnceLock::new();
     B.get_or_init(|| {
-        let dir = tempfile::tempdir().unwrap();
+        // A static is never dropped, so the directory outlives the run: keep
+        // it under the target directory, not the system temporary directory.
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let p = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
         let (json, cbom, jws, cws) = (p("bank.json"), p("bank.cdx.json"), p("bank-ws.json"), p("bank-ws.cdx.json"));
         expect(&["scan", "examples/simulated-bank", "--json", &json, "--cbom", &cbom, "--format", "json", "--output", &p("x.json")], 0);
