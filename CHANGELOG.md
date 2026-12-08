@@ -6,7 +6,24 @@ No version has been tagged yet. The entries below name the commits each version 
 
 ## [Unreleased]
 
-Development towards 1.0.0. The workspace version is `0.9.0-dev`.
+Nothing yet.
+
+## [1.0.0-rc.1] - 2026-12-08
+
+The first release candidate for 1.0: the command line, the exit codes, the native JSON, CBOM and SARIF formats, the fp1 fingerprints and the configuration files are frozen as the 1.x contract ([docs/STABILITY.md](docs/STABILITY.md)), with golden and compatibility tests that fail on any change; a sustained-fuzzing ledger and a scan performance bound; a release workflow that builds five targets with SBOMs, AegisQ's own CBOM, `SHA256SUMS` and owner-approved provenance into a draft release; complete user documentation; and the review packet for the human reviewers of 1.0 ([docs/review/1.0-packet.md](docs/review/1.0-packet.md)). It is a candidate, not 1.0: no part of AegisQ has had independent human review, 1.0.0 exists only after a named reviewer signs `docs/review/1.0-signoff.md` and the owner tags it, and AegisQ is not production-ready. The version is set in the commit after 0.9.0-dev that is titled "Set version 1.0.0-rc.1". `scripts/verify.sh --full` passed on the commit before it, whose code differs only in the version; GitHub Actions could not run any job (account billing), so the workflow dry run, the macOS, Windows and aarch64 builds, the attestation and the 24 CPU-hours of fuzzing per target wait for the owner.
+
+### Breaking since 0.x
+
+Every change below happened in a 0.x minor version; [docs/MIGRATING.md](docs/MIGRATING.md) explains each with what to do.
+
+- **Reports** carry `"schema_version": "1"` (0.4); `diff` and `policy check` refuse a report from another major version with exit 2. Findings, CBOM components and diff entries are in a canonical order (0.4).
+- **Files AegisQ writes** are created with mode 0600 on Unix, and an output path that is a symbolic link is refused with exit 2 (0.4).
+- **Exit codes** are 0 (success), 1 (a gate tripped) and 2 (usage, configuration or allow-list error) for every command, now part of the contract and printed by `aegisq --help`.
+- **Fingerprints**: the detectors for a WebCrypto `ECDH` curve and a .NET `ECDiffieHellman.Create` curve changed in 0.6, so those findings changed fingerprint once; fp1 is fixed for 1.x.
+- **CBOMs** carry `aegisq:fingerprint` and `aegisq:occurrenceIdentity` on every occurrence, and a library named by several manifests is one component with one occurrence per entry (0.5). CBOMs from before 0.5 are read best effort.
+- **New findings that are not new code**: syntax analysis of TypeScript, JavaScript, C# and Rust and wrapper following (0.6); JAR, WAR, EAR, ELF, PE and container images, and KMS key specs (0.7); TLS 1.0/1.1 acceptance and STARTTLS targets from `probe` (0.8). Against an older baseline they show as new; re-scan with 1.0 and keep that report as the baseline.
+- **`aegisq probe`** contacts exactly one IP address per allow-list entry, resolved once, and reports a refusing address as unreachable instead of trying the next (0.8). A proxy with credentials needs an `address` pin or an IP address as its host, or the allow-list is refused (0.8).
+- **Wording** of the text, Markdown and diff summaries: the count of hybrid and post-quantum findings is "post-quantum or hybrid" (was "post-quantum safe"). Human-readable wording stays outside the contract.
 
 ### Added
 
