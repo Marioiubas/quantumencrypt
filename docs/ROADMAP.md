@@ -24,7 +24,7 @@ The order follows the vision document's recommendation: get the inventory right 
 - [x] Follow simple wrappers within a file, one level deep, in every parsed language (`def make_key(bits): return rsa.generate_private_key(key_size=bits)` called as `make_key(1024)`). See `examples/syntax-cases/wrappers`
 - [x] **Authorised live probes** (`aegisq probe`). TLS 1.3 handshakes per group and as a PQ-capable client, recording the negotiated group, suite and certificate chain and flagging silent downgrade to classical groups; TLS 1.2 acceptance; SSH KEXINIT offers. Only allow-listed `host:port` entries are contacted
 - [ ] Probe extensions: QUIC/HTTP3, STARTTLS (SMTP, LDAP, PostgreSQL), TLS 1.0/1.1 detection, SSH host-key capture, and probing through a SOCKS proxy for segmented networks
-- [ ] **Binary and archive scanning**: JAR/WAR class constants, ELF/PE imports of libcrypto, container image layers
+- [ ] **Binary and archive scanning**: JAR/WAR class constants, ELF/PE imports of libcrypto, container image layers. JAR, WAR and EAR archives are read in v0.7 (class-file constants, key stores by magic, nested archives and text members; `examples/artefacts/jar`); ELF/PE and images are still to come
 - [ ] **Cloud KMS and HSM inventories** from exported configuration (key specs only, never key material)
 - [x] Suppression with an `aegisq:ignore` comment and a reason; suppressed findings stay visible (JSON, CBOM, Markdown, SARIF `inSource`)
 - [x] Stable finding fingerprints that survive line moves (also emitted as SARIF `partialFingerprints`)

@@ -55,6 +55,7 @@ dependencies = [
  "tempfile",
  "time",
  "uuid",
+ "zip",
 ]
 
 [[package]]

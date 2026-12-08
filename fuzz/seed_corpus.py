@@ -16,6 +16,7 @@ import json
 import pathlib
 import re
 import struct
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "fuzz" / "corpus"
@@ -321,6 +322,14 @@ def main():
         "unterminated.js",
         bytes([TS_FILES.index("fuzz.js")]) + b"const a = `${f({ modulusLength: B,\n/* createHash('md5') \n'\xc3\xa9\nnew X(\n",
     )
+    # jar: the JAR fixture, its nested JAR, and each class file and key store
+    # on its own (a class file is also parsed directly by fuzz_jar).
+    jar_path = ROOT / "examples" / "artefacts" / "jar" / "bank-payments.jar"
+    write("jar", "bank-payments.jar", jar_path.read_bytes())
+    with zipfile.ZipFile(jar_path) as jar:
+        for name in sorted(jar.namelist()):
+            if name.endswith((".jar", ".class", ".p12", ".jks")):
+                write("jar", name.replace("/", "-"), jar.read(name))
 
 
 if __name__ == "__main__":

@@ -12,14 +12,16 @@
 //! | [`elf_pe`] | ELF and PE executables and libraries | 07-02 |
 //! | [`oci`] | tar and gzip: OCI layouts, `docker save` images, layers | 07-03 |
 //!
-//! Every module is a stub in v0.7.0-dev's scaffold: none returns findings,
-//! so scan output is unchanged. Invariants every module keeps
+//! [`jar`] walks zip archives with the in-memory walker in `archive.rs`;
+//! [`elf_pe`] and [`oci`] are still stubs that return nothing. Invariants
+//! every module keeps
 //! (THREAT_MODEL T31, T32): nothing is extracted to disk and entry paths are
 //! never used as file-system paths; links are recorded, never followed;
 //! private keys and key stores are reported by header, magic or OID prefix
 //! only, never decoded, decrypted or tried with passwords; evidence is a
 //! member path and offset, never member bytes.
 
+pub(crate) mod archive;
 pub mod elf_pe;
 pub mod jar;
 pub mod limits;
@@ -243,15 +245,29 @@ pub(crate) mod tests {
     fn stub_modules_handle_nothing_yet() {
         let mut stats = ScanStats::default();
         let mut session = Session::new(OffsetDateTime::UNIX_EPOCH, false, Limits::default());
-        for bytes in
-            [b"PK\x03\x04\x14\0\0\0".to_vec(), b"\x7fELF\x02\x01\x01\0".to_vec(), pe_header(), tar_header(), vec![0x1f, 0x8b, 8, 0]]
-        {
+        for bytes in [b"\x7fELF\x02\x01\x01\0".to_vec(), pe_header(), tar_header(), vec![0x1f, 0x8b, 8, 0]] {
             assert!(dispatch("a.bin", &bytes, &mut stats, &mut session).is_none());
         }
-        assert_eq!(session.recognised, 5);
+        assert_eq!(session.recognised, 4);
         assert_eq!(session.handled, 0);
         assert!(session.warnings.is_empty());
-        assert!(!ArtefactKind::any_reads_large_files());
+        assert!(!ArtefactKind::Elf.reads_large_files() && !ArtefactKind::Tar.reads_large_files());
+    }
+
+    #[test]
+    fn zip_archives_are_handled_and_unreadable_ones_are_warned_about() {
+        let mut stats = ScanStats::default();
+        let mut session = Session::new(OffsetDateTime::UNIX_EPOCH, false, Limits::default());
+        let zip = archive::tests::zip_of(&[("a.txt", b"hello", true)]);
+        let found = dispatch("a.jar", &zip, &mut stats, &mut session).expect("handled");
+        assert_eq!(found.kind, "zip");
+        assert_eq!(session.handled, 1);
+        assert!(dispatch("b.jar", b"PK\x03\x04\x14\0\0\0", &mut stats, &mut session).is_none());
+        assert_eq!(session.recognised, 2);
+        assert_eq!(session.handled, 1);
+        assert_eq!(session.warnings.len(), 1, "{:?}", session.warnings);
+        assert!(session.warnings[0].starts_with("b.jar: not a readable zip archive"));
+        assert!(ArtefactKind::Zip.reads_large_files());
     }
 
     /// The scaffold's dependencies build with the features chosen in the

@@ -13,7 +13,7 @@
 //! grammar (it is the one that drives Python, Java and Go). The others run
 //! line rules only.
 
-use crate::{ast, deps, material, protocols, suppress, ScanStats};
+use crate::{ast, binary, deps, material, protocols, suppress, ScanStats};
 use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
 use time::macros::datetime;
 use time::OffsetDateTime;
@@ -283,6 +283,63 @@ fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
     assert!(stats.syntax_analysed + stats.syntax_fallbacks <= 1);
 }
 
+/// Caps for `fuzz_jar`: the default caps scaled down so an iteration stays
+/// fast; the depth, entry and ratio logic is the same.
+const JAR_LIMITS: binary::Limits = binary::Limits {
+    max_decompressed_bytes: 8 * 1024 * 1024,
+    max_entries: 2_000,
+    max_ratio: 100,
+    max_depth: 3,
+    max_text_member_bytes: 256 * 1024,
+    max_artefact_bytes: 4 * 1024 * 1024,
+};
+
+/// The in-memory zip walker and the JAR member rules (`binary::jar`): class
+/// constant pools, key-store magic, nested archives and text members. Input
+/// that starts with `CAFEBABE` is also parsed as a class file on its own.
+pub fn fuzz_jar(data: &[u8]) {
+    let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
+    session.honor_suppressions = true;
+    if data.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
+        if let Ok(pool) = binary::jar::ConstantPool::parse(data) {
+            check_jar_findings(&binary::jar::class_findings("fuzz.jar!A.class", &pool, &session));
+        }
+    }
+    let mut stats = ScanStats::default();
+    let findings = crate::scan_bytes_in("fuzz.jar", data, &mut stats, &mut session);
+    check_jar_findings(&findings);
+    assert_eq!(session.depth, 0, "depth restored after the walk");
+    assert!(session.budget.decompressed() <= JAR_LIMITS.max_decompressed_bytes);
+    for w in &session.warnings {
+        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
+    }
+    if session.handled > 0 {
+        for f in &findings {
+            let p = &f.location.path;
+            assert!(p.starts_with("fuzz.jar!"), "member finding outside the archive: {p:?}");
+            assert!(!p.chars().any(char::is_control), "control character in a member path: {p:?}");
+        }
+    }
+}
+
+/// [`check_findings`] for archive members, where key stores are also
+/// private-key findings (`jar.keystore`), reported from their magic only. A
+/// private key's evidence is its PEM header line or the key store's format.
+fn check_jar_findings(findings: &[Finding]) {
+    for f in findings {
+        let e = &f.evidence;
+        assert!(!e.chars().any(char::is_control), "control character in evidence: {e:?}");
+        assert!(e.chars().count() <= 160, "evidence longer than 160 characters: {e:?}");
+        assert!(!has_secret_like_run(e), "evidence is not redacted: {e:?}");
+        let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
+        match f.detector.as_str() {
+            "pem.private-key" => assert!(e.starts_with("-----BEGIN ") && e.ends_with("PRIVATE KEY-----"), "evidence {e:?}"),
+            "jar.keystore" => assert!(e.ends_with("at offset 0)") && private, "key store evidence {e:?}"),
+            d => assert!(!private, "private-key finding from detector {d}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,7 +392,38 @@ mod tests {
             fuzz_ast_csharp(data);
             fuzz_ast_rust(data);
             fuzz_ast_wrappers(data);
+            fuzz_jar(data);
         }
+    }
+
+    /// The JAR fixture passes the checks and yields class, key-store and
+    /// text-member findings, so the target reaches every member path.
+    #[test]
+    fn jar_target_reaches_every_kind_of_member() {
+        let jar = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/artefacts/jar/bank-payments.jar")).unwrap();
+        fuzz_jar(&jar);
+        let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
+        let findings = crate::scan_bytes_in("fuzz.jar", &jar, &mut ScanStats::default(), &mut session);
+        for detector in ["jar.class-constant", "jar.keystore", "pem.private-key"] {
+            assert!(findings.iter().any(|f| f.detector == detector), "no {detector} finding");
+        }
+        // A truncated archive and a bare class header fail cleanly.
+        fuzz_jar(&jar[..jar.len() / 2]);
+        fuzz_jar(b"\xca\xfe\xba\xbe\0\0\0\x34\0\x05\x01\0\x03RSA");
+    }
+
+    /// Negative control: a private-key finding from another detector is caught.
+    #[test]
+    #[should_panic(expected = "private-key finding from detector")]
+    fn the_jar_check_catches_a_private_key_from_a_constant() {
+        let f = Finding::new(
+            AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format: "PKCS#8".into() },
+            None,
+            Usage::Unknown,
+            Location { path: "fuzz.jar!A.class".into(), line: None },
+            "jar.class-constant",
+        );
+        check_jar_findings(&[f]);
     }
 
     /// Each grammar of `fuzz_ast_wrappers` is reached, and a wrapper called

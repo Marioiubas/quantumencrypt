@@ -178,3 +178,10 @@ path = "fuzz_targets/ast_wrappers.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "jar"
+path = "fuzz_targets/jar.rs"
+test = false
+doc = false
+bench = false

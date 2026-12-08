@@ -10,10 +10,12 @@
 //! | [`material`] | PEM/DER files, `authorized_keys`, `*.pub` | certificates, public keys, private-key headers |
 //! | [`deps`] | Cargo, npm, PyPI, Go, Maven/Gradle manifests | cryptographic libraries |
 //!
-//! Two hooks are in place for v0.7 and their modules are stubs that find
-//! nothing yet: [`binary`] (JAR/WAR/EAR, ELF/PE and image layers, recognised
-//! by magic bytes before the binary-file skip, bounded by [`binary::Limits`])
-//! and [`kms`] (Terraform and cloud CLI exports: key specs only).
+//! [`binary`] recognises artefacts by magic bytes before the binary-file skip
+//! and reads them in memory, bounded by [`binary::Limits`]: JAR, WAR and EAR
+//! archives (class-file constants, key stores by magic, and members through
+//! the rules above). Its ELF/PE and image-layer modules, and [`kms`]
+//! (Terraform and cloud CLI exports: key specs only), are hooks whose modules
+//! find nothing yet.
 //!
 //! The scanner never writes, never executes project code, never makes network
 //! connections, and never decodes private key material.
@@ -432,17 +434,39 @@ mod tests {
         std::fs::write(root.join("key.json"), r#"{"KeyMetadata": {"KeySpec": "RSA_2048", "KeyUsage": "ENCRYPT_DECRYPT"}}"#).unwrap();
         let r = scan(root, &ScanOptions::default()).unwrap();
         assert!(r.findings.is_empty(), "{:?}", r.findings);
-        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        // The zip sample is a bare local header (07-01 reads zip archives).
+        assert_eq!(r.warnings.len(), 1, "{:?}", r.warnings);
+        assert!(r.warnings[0].starts_with("app.jar: not a readable zip archive"), "{:?}", r.warnings);
         assert_eq!(r.stats.files_seen, 7);
         assert_eq!(r.stats.skipped_binary, 5);
         assert_eq!(r.stats.files_scanned, 0);
         assert!(r.stats.by_kind.is_empty(), "{:?}", r.stats.by_kind);
 
-        // No module reads past the text size cap yet: a large archive is
-        // still skipped as too large.
+        // Only zip archives are read past the text size cap so far: the other
+        // artefacts are still skipped as too large.
         let small = ScanOptions { max_file_bytes: 4, ..Default::default() };
         let r = scan(root, &small).unwrap();
-        assert_eq!(r.stats.skipped_too_large, 7);
+        assert_eq!(r.stats.skipped_too_large, 6);
+    }
+
+    #[test]
+    fn a_jar_on_disk_is_read_past_the_text_cap_and_its_members_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let class_free = binary::archive::tests::zip_of(&[
+            ("conf/k.pem", b"-----BEGIN EC PRIVATE KEY-----\nQUVHSVNR\n-----END EC PRIVATE KEY-----\n", true),
+            ("big.bin", &[7u8; 4096], false),
+        ]);
+        std::fs::write(dir.path().join("app.jar"), &class_free).unwrap();
+        let opts = ScanOptions { max_file_bytes: 1024, ..Default::default() };
+        let r = scan(dir.path(), &opts).unwrap();
+        assert_eq!(r.stats.skipped_too_large, 0);
+        assert_eq!(r.stats.files_scanned, 1);
+        assert_eq!(r.stats.by_kind.get("zip"), Some(&1));
+        assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
+        assert_eq!(r.findings[0].location.path, "app.jar!conf/k.pem");
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(entries, ["app.jar"], "nothing was written next to the archive");
     }
 
     #[test]
