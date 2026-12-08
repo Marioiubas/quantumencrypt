@@ -240,7 +240,7 @@ See [docs/SECURITY_ASSUMPTIONS.md](docs/SECURITY_ASSUMPTIONS.md) for the full mo
 
 To gate CI on the scan, add `--fail-on high`: the command exits with status 1 when any finding is at or above that priority. Status 2 means the scan itself failed.
 
-The JSON report, the `aegisq diff` JSON, the `aegisq policy check` JSON and the `aegisq bench kat` and `aegisq bench sizes` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed, and a test diffs the 0.4.0 report in `tests/compat/v0.4.0/` against the current output. Their JSON Schemas (draft 2020-12, generated from the Rust types) are published in `schemas/`: `aegisq-report.v1.schema.json`, `aegisq-diff.v1.schema.json`, `aegisq-bench.v1.schema.json` and `aegisq-policy-check.v1.schema.json` (and `aegisq-policy-rules.v1.schema.json` for rule files). They allow unknown properties, so a 1.x consumer keeps validating newer 1.x reports.
+The JSON report, the `aegisq diff` JSON, the `aegisq policy check` JSON and the `aegisq bench kat` and `aegisq bench sizes` JSON carry `"schema_version": "1"`. Adding a field keeps the number; renaming or removing one raises it. `aegisq diff` still reads reports written before the field existed, and a test diffs the 0.4.0 and 0.8.0 reports in `tests/compat/` against the current output. Their JSON Schemas (draft 2020-12, generated from the Rust types) are published in `schemas/`: `aegisq-report.v1.schema.json`, `aegisq-diff.v1.schema.json`, `aegisq-bench.v1.schema.json` and `aegisq-policy-check.v1.schema.json` (and `aegisq-policy-rules.v1.schema.json` for rule files). They allow unknown properties, so a 1.x consumer keeps validating newer 1.x reports.
 
 For byte-identical output from the same input (to commit reports, or to compare them as files), add `--reproducible`, or set [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/). The clock is fixed to `SOURCE_DATE_EPOCH`, or to 1970-01-01T00:00:00Z when it is unset. That clock also measures certificate lifetimes, so set it to the date you want to assess at. The CBOM serial number is then derived from the CBOM's content instead of being random.
 
@@ -384,7 +384,9 @@ python3 scripts/validate_cbom.py bank.cbom.json
 
 validates a CBOM against the CycloneDX schemas in `schemas/cyclonedx/` (it needs `pip install -r scripts/requirements.txt`). It never downloads a schema, and refuses to run if a schema's SHA-256 differs from `schemas/cyclonedx/SHA256SUMS`. `python3 scripts/validate_report.py bank.json` does the same for AegisQ's native JSON (scan, diff and bench reports) against `schemas/aegisq-*.v1.schema.json`.
 
-The JSON Schemas are generated from the Rust types; after an intended format change, regenerate them with `AEGISQ_UPDATE_SCHEMAS=1 cargo test -p aegisq-report -p aegisq-bench --test schema_drift` and review the diff. `crates/aegisq-cli/tests/cli_contract.rs` pins each subcommand's flags and the exit codes; a new flag is added to its lists in the same commit.
+The JSON Schemas are generated from the Rust types; after an intended format change, regenerate them with `AEGISQ_UPDATE_SCHEMAS=1 cargo test -p aegisq-report -p aegisq-bench --test schema_drift` and review the diff. `crates/aegisq-cli/tests/cli_contract.rs` pins each subcommand's flags and the exit codes; a new flag is added to its lists in the same commit. `crates/aegisq-cli/tests/golden_help/` pins the full `--help` text, the published schemas, the SARIF rule IDs and the fp1 fingerprints, and `config_compat.rs` loads the configuration files of earlier releases; after an intended change, regenerate the golden files with `AEGISQ_UPDATE_GOLDEN=1 cargo test -p aegisq-cli --test golden_help` ([docs/STABILITY.md](docs/STABILITY.md)).
+
+Shell completions and man pages are generated from the binary: `aegisq generate completions bash` (or zsh, fish, powershell, elvish) and `aegisq generate man --out-dir DIR`.
 
 `fuzz/` holds cargo-fuzz targets for the parsers of untrusted input (`cargo +nightly fuzz run <target>`; see [fuzz/README.md](fuzz/README.md)). Their committed corpora are replayed on stable by `cargo test`, through `crates/aegisq-cli/tests/fuzz_corpus.rs`.
 
@@ -395,6 +397,7 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model of the scanner](docs/THREAT_MODEL.md)
 - [Policy as code](docs/POLICY.md): the rule file format of `aegisq policy check`
+- [Stability contract](docs/STABILITY.md): what 1.x keeps compatible (CLI, exit codes, formats, fingerprints, config files) and how it is enforced
 - [Signed reports](docs/design/signing.md): design of `experimental-signing` (UNREVIEWED)
 - [Security assumptions and the risk model](docs/SECURITY_ASSUMPTIONS.md)
 - [Review status](docs/REVIEW_STATUS.md): which components use cryptography, and their human review state (none has had independent human review yet)

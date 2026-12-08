@@ -1,0 +1,13 @@
+Write an in-toto statement over a report, for signing outside AegisQ (experimental, UNREVIEWED)
+
+Usage: aegisq attest [OPTIONS] <REPORT>
+
+Arguments:
+  <REPORT>  Report to attest (any AegisQ output). The statement names the SHA-256 of its exact bytes
+
+Options:
+  -f, --format <FORMAT>  What to write: an in-toto Statement v1, the statement as the payload of an unsigned DSSE envelope, or the predicate alone (for `cosign attest-blob --predicate`) [default: statement] [possible values: statement, dsse, predicate]
+  -o, --output <OUTPUT>  Write to this file instead of stdout
+      --policy <POLICY>  Policy file the report was written or checked with; the statement records its SHA-256
+      --reproducible     Record that the report was written with --reproducible (declared by you, not checked)
+  -h, --help             Print help

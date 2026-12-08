@@ -8,6 +8,7 @@ pub mod attest;
 pub mod bench;
 pub mod classify;
 pub mod diff;
+pub mod generate;
 pub mod mosca;
 pub mod policy;
 #[cfg(feature = "probe")]
@@ -173,6 +174,39 @@ pub fn now_utc() -> OffsetDateTime {
     OffsetDateTime::now_utc().replace_nanosecond(0).expect("zero is a valid nanosecond")
 }
 
+/// The warning printed when a deprecated flag is used.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by `deprecated`, which nothing calls yet"))]
+pub fn deprecation_warning(flag: &str, since: &str, instead: Option<&str>) -> String {
+    let mut w = format!("aegisq: warning: {flag} is deprecated since {since} and will be removed in the next major release");
+    if let Some(new) = instead {
+        w.push_str(&format!("; use {new} instead"));
+    }
+    w
+}
+
+/// Pass a deprecated flag's value through, warning on stderr when it was
+/// given (docs/STABILITY.md, "Deprecating a flag"). A flag that is renamed
+/// or removed keeps working, listed in `--help` and in the pinned flag
+/// lists, for at least one minor release before the major release that
+/// removes it:
+///
+/// ```ignore
+/// /// Deprecated since 1.2.0: use --fail-on.
+/// #[arg(long)]
+/// gate: Option<String>,
+/// // ...
+/// let fail_on = deprecated(a.gate.take(), "--gate", "1.2.0", Some("--fail-on")).or(a.fail_on);
+/// ```
+///
+/// A switch passes `flag.then_some(())`. No flag is deprecated yet.
+#[cfg_attr(not(test), expect(dead_code, reason = "no flag is deprecated yet; remove this attribute with the first use"))]
+pub fn deprecated<T>(value: Option<T>, flag: &str, since: &str, instead: Option<&str>) -> Option<T> {
+    if value.is_some() {
+        eprintln!("{}", deprecation_warning(flag, since, instead));
+    }
+    value
+}
+
 /// Write the report in every requested format and apply the --fail-on gate.
 /// With `reproducible`, the CBOM serial number is derived from its content
 /// instead of being random.
@@ -213,4 +247,28 @@ pub fn emit(report: &Report, out: &OutputArgs, reproducible: bool) -> Result<Exi
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deprecation_warning_names_the_flag_the_release_and_the_replacement() {
+        assert_eq!(
+            deprecation_warning("--gate", "1.2.0", Some("--fail-on")),
+            "aegisq: warning: --gate is deprecated since 1.2.0 and will be removed in the next major release; use --fail-on instead"
+        );
+        assert_eq!(
+            deprecation_warning("--legacy", "1.3.0", None),
+            "aegisq: warning: --legacy is deprecated since 1.3.0 and will be removed in the next major release"
+        );
+    }
+
+    #[test]
+    fn a_deprecated_flag_keeps_its_value() {
+        assert_eq!(deprecated(Some(3), "--old", "1.2.0", Some("--new")), Some(3));
+        assert_eq!(deprecated(None::<u8>, "--old", "1.2.0", None), None);
+        assert_eq!(deprecated(Some(()), "--switch", "1.2.0", None), Some(()));
+    }
 }

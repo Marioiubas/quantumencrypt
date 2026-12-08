@@ -65,7 +65,7 @@ pub struct ScanArgs {
 /// not empty, fixes the clock and implies `--reproducible`; a malformed value
 /// is a usage error. `--reproducible` without it fixes the clock at the Unix
 /// epoch.
-fn scan_clock(reproducible: bool) -> Result<(OffsetDateTime, bool)> {
+pub(super) fn scan_clock(reproducible: bool) -> Result<(OffsetDateTime, bool)> {
     let raw = match std::env::var("SOURCE_DATE_EPOCH") {
         Ok(v) if v.is_empty() => None,
         Ok(v) => Some(v),

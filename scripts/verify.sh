@@ -124,7 +124,7 @@ cargo run --locked --release -q -p aegisq-cli -- scan examples/simulated-bank --
 "$py" scripts/validate_cbom.py "$out/bank.cbom.json"
 # The native JSON formats against schemas/aegisq-*.v1.schema.json: the bank's
 # report, a diff from the v0.4.0 compat report, both bench reports, a policy
-# check, and the v0.4.0 report itself.
+# check, and the v0.4.0 and v0.8.0 reports themselves.
 cargo run --locked --release -q -p aegisq-cli -- diff tests/compat/v0.4.0/simulated-bank.json "$out/bank.json" \
     --include-unchanged --format json --output "$out/bank.diff.json"
 cargo run --locked --release -q -p aegisq-cli -- bench kat --format json --output "$out/bench-kat.json"
@@ -133,7 +133,7 @@ cargo run --locked --release -q -p aegisq-cli -- bench sizes --format json --out
 cargo run --locked --release -q -p aegisq-cli -- policy check --policy crates/aegisq-cli/tests/policy/archive-key-transport.toml \
     "$out/bank.json" --as-of 2027-07-01 --format json --output "$out/bank.policy.json" || [ $? -eq 1 ]
 "$py" scripts/validate_report.py "$out/bank.json" "$out/bank.diff.json" "$out/bench-kat.json" "$out/bench-sizes.json" \
-    "$out/bank.policy.json" tests/compat/v0.4.0/simulated-bank.json
+    "$out/bank.policy.json" tests/compat/v0.4.0/simulated-bank.json tests/compat/v0.8.0/simulated-bank.json
 
 step "policy packs: the example timeline packs against the rule schema, with a source on every entry"
 "$py" scripts/tests/test_check_policy_packs.py

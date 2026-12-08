@@ -11,7 +11,12 @@ use clap::{Parser, Subcommand};
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "aegisq", version, about = "AegisQ: cryptographic inventory and post-quantum migration analysis")]
+#[command(
+    name = "aegisq",
+    version,
+    about = "AegisQ: cryptographic inventory and post-quantum migration analysis",
+    after_help = cmd::generate::exit_status_help()
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -47,6 +52,12 @@ enum Command {
     /// Verify an SSHSIG signature over a report against allowed signers (experimental, UNREVIEWED).
     #[cfg(feature = "experimental-signing")]
     Verify(cmd::attest::VerifyArgs),
+    /// Generate shell completions and man pages (for packagers; outside the stability contract).
+    #[command(hide = true)]
+    Generate {
+        #[command(subcommand)]
+        command: cmd::generate::GenerateCommand,
+    },
 }
 
 fn main() -> ExitCode {
@@ -65,6 +76,7 @@ fn main() -> ExitCode {
         Command::Attest(a) => cmd::attest::run_attest(a),
         #[cfg(feature = "experimental-signing")]
         Command::Verify(a) => cmd::attest::run_verify(a),
+        Command::Generate { command } => cmd::generate::run(command),
     };
     match r {
         Ok(code) => code,

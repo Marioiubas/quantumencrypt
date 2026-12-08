@@ -21,6 +21,8 @@ aegisq-probe = { workspace = true, optional = true }
 aegisq-report.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
+clap_mangen.workspace = true
 serde_json.workspace = true
 time.workspace = true
 uuid.workspace = true

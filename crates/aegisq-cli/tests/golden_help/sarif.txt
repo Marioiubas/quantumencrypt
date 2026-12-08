@@ -1,0 +1,25 @@
+# SARIF rule IDs (docs/STABILITY.md); regenerate with AEGISQ_UPDATE_GOLDEN=1
+
+[scan rules: id name]
+AQ001 classically-broken-cryptography
+AQ002 quantum-vulnerable-cryptography
+AQ003 reduced-quantum-margin
+AQ004 unclassified-cryptography
+
+[scan results: finding status -> ruleId]
+classically-broken AQ001
+hybrid AQ000
+quantum-resistant AQ000
+quantum-vulnerable AQ002
+reduced-margin AQ003
+unknown AQ004
+
+[scan partialFingerprints key]
+aegisqFindingHash/v1
+
+[policy check rules for crates/aegisq-cli/tests/policy/archive-key-transport.toml]
+aegisq.private-key
+archive-rsa-key-transport
+
+[policy check partialFingerprints key]
+aegisqFindingHash/v1

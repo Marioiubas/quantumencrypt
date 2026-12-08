@@ -1,0 +1,177 @@
+# Stability contract
+
+From 1.0.0, AegisQ follows [Semantic Versioning](https://semver.org/) for the
+interfaces listed here. Within 1.x, every listed interface keeps working as
+documented: a minor release may add to it, and only a major release may remove
+or rename anything. This document is the contract itself; each item names
+the test that enforces it, so an incompatible change fails the build before
+it can ship. It finalises the contract that [PLAN_1.0.md](PLAN_1.0.md)
+("Stability contract") set out.
+
+Before 1.0.0 (versions 0.x), a minor version may still change these
+interfaces; the CHANGELOG records every change.
+
+## What is covered
+
+### Command line
+
+The subcommands, their flags, short and long names, positional arguments,
+defaults and possible values, of:
+
+- `aegisq scan`, `aegisq probe`, `aegisq bench kat`, `aegisq bench sizes`,
+  `aegisq diff`, `aegisq policy check`, `aegisq classify` and `aegisq mosca`.
+
+Builds without the default features (`ast`, `probe`, `bench`) lack the
+`probe` and `bench` subcommands; `--no-syntax` stays accepted. `attest`,
+`verify` and `diff --require-signed`/`--allowed-signers` exist only with the
+non-default `experimental-signing` feature and are outside the contract
+until a human review of the signing design is recorded
+([REVIEW_STATUS.md](REVIEW_STATUS.md)).
+
+Enforced by `crates/aegisq-cli/tests/cli_contract.rs`, which pins every
+flag item by item, and `crates/aegisq-cli/tests/golden_help/`, which pins the
+full `--help` text of every subcommand. The help text of builds with other
+feature sets is pinned in `help/<command>@<features>.txt` where it differs.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success: nothing tripped a gate. |
+| 1 | A gate tripped: `--fail-on`, `diff --fail-on-new`, a `policy check` violation, a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
+| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, and an unsigned input under `--require-signed`. |
+
+`aegisq --help` prints this table. Enforced by `cli_contract.rs` (one case
+per gate and error class) and by the pinned top-level help.
+
+### Report formats
+
+- **Native JSON**: the `scan` and `probe` report, the `diff` JSON, the
+  `policy check` JSON and the `bench kat` and `bench sizes` JSON carry
+  `"schema_version": "1"`. Their JSON Schemas (draft 2020-12, generated from
+  the Rust types) are published in `schemas/`:
+  `aegisq-report.v1.schema.json`, `aegisq-diff.v1.schema.json`,
+  `aegisq-bench.v1.schema.json`, `aegisq-policy-check.v1.schema.json`, and
+  `aegisq-policy-rules.v1.schema.json` for rule files. Adding an optional
+  field is a minor change (the schemas allow unknown properties, so 1.x
+  consumers keep validating newer 1.x output); renaming, removing or retyping
+  a field needs `schema_version` "2" and a major release. Enforced by the
+  schema drift tests (`crates/aegisq-report/tests/schema_drift.rs`,
+  `crates/aegisq-bench/tests/schema_drift.rs`), which keep each schema equal
+  to its types, and by `golden_help/schemas.sha256`, which pins the schema
+  files themselves.
+- **CycloneDX 1.6 CBOM**: valid against the vendored, SHA-256-pinned schemas
+  in `schemas/cyclonedx/`, with the `aegisq:*` property names, including the
+  per-occurrence `aegisq:fingerprint` and `aegisq:occurrenceIdentity`.
+  Enforced by `scripts/validate_cbom.py` in CI and `scripts/verify.sh`, and
+  by `cli_contract.rs`, which checks that each compat CBOM's components and
+  property names are still written.
+- **SARIF 2.1.0**: the rule IDs (`AQ000` to `AQ004` for `scan` and `probe`,
+  `aegisq.private-key` and the policy's own rule IDs for `policy check`),
+  which finding status maps to which rule, and the `partialFingerprints` key
+  `aegisqFindingHash/v1`. Enforced by `golden_help/sarif.txt`.
+- **Determinism**: with `--reproducible` or `SOURCE_DATE_EPOCH`, JSON, SARIF
+  and CBOM output is byte-identical for the same input. Enforced by
+  `crates/aegisq-cli/tests/reproducible.rs` and its golden files.
+
+### Fingerprints (fp1)
+
+Each finding's fingerprint is fp1: 64-bit FNV-1a over its identity key
+(path, detector, asset name, algorithm and usage; never the line number),
+`#`, and its occurrence index among findings with the same key in the same
+file, written as 16 lower-case hex digits. `diff`, SARIF
+`partialFingerprints` and the CBOM's `aegisq:fingerprint` all use it, so a
+finding keeps its fingerprint across 1.x releases and suppressions, waivers
+and baselines keyed on it keep working. Enforced by
+`golden_help/main.rs` (known answers of the function, computed
+independently of the Rust code) and `golden_help/fp1-simulated-bank.txt`
+(the fingerprint of every finding in `examples/simulated-bank`; a new
+finding may be added, a pinned one may not change).
+
+### Earlier reports
+
+`aegisq diff` and `aegisq policy check` read the native JSON reports and
+CBOMs of every earlier release from 0.4.0 on. Each release's output for the
+simulated bank is kept in `tests/compat/<version>/` (0.4.0 and 0.8.0 so far),
+and `cli_contract.rs` diffs it against the current output and expects no
+change.
+
+### Configuration files
+
+- `aegisq.toml` (risk assumptions and scopes);
+- the probe allow-list ([ALLOWLIST.md](ALLOWLIST.md)): protocol values,
+  `[[proxy]]` entries, the address pin and the one-address-per-entry rule;
+- the policy rule file ([POLICY.md](POLICY.md)), with its own
+  `schema_version = 1`.
+
+Files written for 0.4.0 or later keep loading with the same meaning; unknown
+keys stay errors. Enforced by `crates/aegisq-cli/tests/config_compat.rs` over
+the files kept in `tests/compat/<version>/` (each release's files, byte for
+byte), and `crates/aegisq-probe/tests/allowlist_v2.rs`.
+
+### Invariants
+
+Never relaxed within 1.x: private-key bodies are never decoded or emitted;
+`scan` makes no network access; `probe` contacts only allow-listed endpoints,
+one address per entry; private-key findings cannot be suppressed or waived
+by policy.
+
+## What is not covered
+
+- The library crates' Rust APIs (every crate is `publish = false`).
+- Timing output of `bench`.
+- The wording of human-readable output: text and Markdown reports, warnings
+  and the prose of `--help` (the flags it documents are covered).
+- Anything behind an `experimental-*` feature.
+- `aegisq generate` (hidden): shell completions and man pages for packagers.
+
+## Changing a covered interface
+
+1. **Adding** a flag, subcommand, optional JSON field, SARIF rule or
+   protocol value is a minor change. Add it to the pinned lists in
+   `cli_contract.rs`, regenerate the golden files
+   (`AEGISQ_UPDATE_GOLDEN=1 cargo test -p aegisq-cli --test golden_help`,
+   once per feature set whose help changes, and
+   `AEGISQ_UPDATE_SCHEMAS=1 cargo test -p aegisq-report -p aegisq-bench --test schema_drift`)
+   and commit the reviewed diff with the change.
+2. **Rewording** help text is a minor change: regenerate the help goldens.
+3. **Removing or renaming** anything covered needs a major release, after at
+   least one minor release with a deprecation warning (below). A pinned fp1
+   fingerprint never changes within 1.x; if a finding is legitimately gone,
+   its line is removed from `fp1-simulated-bank.txt` in the commit that
+   explains why.
+4. **Each release** adds its simulated-bank report, CBOM and configuration
+   files to `tests/compat/v<version>/`, made with that release's binary,
+   and never edits an earlier directory's files.
+
+### Deprecating a flag
+
+A flag that will be renamed or removed keeps working, listed in `--help` and
+in `cli_contract.rs`, for at least one minor release, and warns on stderr
+when used. `deprecated` in `crates/aegisq-cli/src/cmd/mod.rs` does this:
+
+```rust
+/// Deprecated since 1.2.0: use --fail-on.
+#[arg(long)]
+gate: Option<String>,
+
+let fail_on = deprecated(a.gate.take(), "--gate", "1.2.0", Some("--fail-on")).or(a.fail_on);
+// aegisq: warning: --gate is deprecated since 1.2.0 and will be removed in the
+// next major release; use --fail-on instead
+```
+
+The warning goes to stderr only, so JSON, SARIF and CBOM output and the exit
+code are unchanged. No flag is deprecated yet.
+
+## Shell completions and man pages
+
+```bash
+aegisq generate completions bash > aegisq.bash   # also zsh, fish, powershell, elvish
+aegisq generate man --out-dir man1               # aegisq.1, aegisq-scan.1, ...
+```
+
+Both are generated from the command definition the binary parses, so they
+match its flags exactly. Man pages take their date from `SOURCE_DATE_EPOCH`
+when set (for reproducible packages), otherwise today's date. Files are
+written owner-only, never through a symbolic link; install them with the
+permissions your package needs (`install -m 644`).

@@ -1,0 +1,9 @@
+Classify algorithm, cipher-suite, group or OID names
+
+Usage: aegisq classify [NAMES]...
+
+Arguments:
+  [NAMES]...  Names such as RSA-2048, SHA256withECDSA, X25519MLKEM768, ecdh-sha2-nistp256, 1.3.101.112
+
+Options:
+  -h, --help  Print help

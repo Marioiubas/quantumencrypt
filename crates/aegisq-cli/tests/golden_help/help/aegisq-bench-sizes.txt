@@ -1,0 +1,8 @@
+Report the published key, ciphertext and signature sizes of ML-KEM, ML-DSA and SLH-DSA, check them against the providers' output, and count TLS 1.3 handshake bytes per key-exchange group (capacity-planning data, not a security property)
+
+Usage: aegisq bench sizes [OPTIONS]
+
+Options:
+  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json]
+  -o, --output <OUTPUT>  Write the report to this file instead of stdout
+  -h, --help             Print help

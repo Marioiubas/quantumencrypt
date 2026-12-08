@@ -244,9 +244,10 @@ jobs:
       # The native JSON formats against schemas/aegisq-*.v1.schema.json, which
       # are generated from the Rust types (the schema_drift tests keep them
       # current): the bank's report, a diff from the v0.4.0 compat report,
-      # both bench reports, a policy check, and the v0.4.0 report itself.
+      # both bench reports, a policy check, and the v0.4.0 and v0.8.0 reports
+      # themselves.
       - run: '"$RUNNER_TEMP/venv/bin/python" scripts/tests/test_validate_report.py'
-      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/validate_report.py bank.json bank.diff.json bench-kat.json bench-sizes.json bank.policy.json tests/compat/v0.4.0/simulated-bank.json'
+      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/validate_report.py bank.json bank.diff.json bench-kat.json bench-sizes.json bank.policy.json tests/compat/v0.4.0/simulated-bank.json tests/compat/v0.8.0/simulated-bank.json'
       # The example timeline packs (examples/policies/) against the rule file
       # schema, with a source, a retrieved date and a quote on every entry.
       # Normal mode: verified_by may still be empty (--release fails then).

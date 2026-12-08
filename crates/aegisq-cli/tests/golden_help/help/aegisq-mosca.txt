@@ -1,0 +1,9 @@
+Evaluate Mosca's inequality for given lifetimes
+
+Usage: aegisq mosca [OPTIONS] --data-lifetime <DATA_LIFETIME> --migration-years <MIGRATION_YEARS>
+
+Options:
+  -x, --data-lifetime <DATA_LIFETIME>      X: years the data must stay confidential
+  -y, --migration-years <MIGRATION_YEARS>  Y: years the migration will take
+      --config <CONFIG>                    Policy file providing the CRQC arrival curve
+  -h, --help                               Print help

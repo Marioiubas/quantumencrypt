@@ -1,0 +1,38 @@
+Probe allow-listed TLS and SSH endpoints for the key exchange they actually negotiate
+
+Usage: aegisq probe [OPTIONS] --allow-list <FILE> [TARGETS]...
+
+Arguments:
+  [TARGETS]...  Probe only these allow-listed endpoints (`tls://host:port`, `ssh://host:port`, `smtp-starttls://`, `ldap-starttls://`, `postgres-starttls://` or `host:port`). Default: every entry
+
+Options:
+      --allow-list <FILE>
+          Allow-list of endpoints you are authorised to probe (TOML, `[[target]]` entries with host, port and protocol). Nothing outside it is ever contacted
+      --timeout <TIMEOUT>
+          Connect, read and write timeout per connection, in seconds (1 to 60) [default: 5]
+      --audit-log <FILE>
+          Append one JSON line per target to FILE (time, user, target, address contacted, outcome), including failures and refused requests. Opened before anything is contacted; see docs/ALLOWLIST.md
+  -f, --format <FORMAT>
+          Output format for stdout (or --output) [default: text] [possible values: text, json, cbom, sarif, markdown]
+  -o, --output <OUTPUT>
+          Write the --format output to this file instead of stdout
+      --cbom <CBOM>
+          Also write a CycloneDX 1.6 CBOM to this file
+      --sarif <SARIF>
+          Also write SARIF 2.1.0 to this file
+      --markdown <MARKDOWN>
+          Also write a Markdown migration report to this file
+      --json <JSON>
+          Also write AegisQ JSON to this file
+      --min-priority <MIN_PRIORITY>
+          Hide findings below this priority in text output [default: low]
+      --fail-on <FAIL_ON>
+          Exit with status 1 if any finding is at or above this priority
+  -c, --config <CONFIG>
+          Policy file. `scan` defaults to <path>/aegisq.toml when present
+      --data-lifetime <DATA_LIFETIME>
+          Override the default data confidentiality lifetime X (years)
+      --migration-years <MIGRATION_YEARS>
+          Override the default migration time Y (years)
+  -h, --help
+          Print help

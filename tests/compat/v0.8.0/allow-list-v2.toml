@@ -1,0 +1,15 @@
+[[target]]
+host = "online.bank.example"   # one host name or IP address
+port = 443                      # 1 to 65535
+protocol = "tls"                # see "Protocol values"
+address = "203.0.113.10"        # optional: the one IP address to contact
+proxy = "dmz"                   # optional: the name of a [[proxy]] entry
+
+[[proxy]]
+name = "dmz"                    # referred to by targets
+protocol = "socks5"             # the only proxy protocol
+host = "10.20.0.9"
+port = 1080
+address = "10.20.0.9"           # optional, as for targets
+username_env = "AEGISQ_DMZ_USER"  # optional: names of environment variables,
+password_env = "AEGISQ_DMZ_PASS"  # never the credentials themselves
