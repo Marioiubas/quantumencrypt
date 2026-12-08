@@ -635,6 +635,13 @@ Exit criteria:
 - ROADMAP: AST extension checked; cross-file constants moved to post-1.0.
 - Version 0.6.0 and CHANGELOG; ready-to-tag note; then 0.7.0-dev.
 
+Amended at the v0.6 close (lead):
+- A container restart interrupted wave 4. The two build agents' uncommitted work was saved as WIP commits, and new agents finished 06-04 and 06-05 from it. The lead integrated both: 06-05 first, then 06-04 rebased onto it and checked against the corpus gate (numbers unchanged).
+- The `catch_unwind` the exit criteria assume did not exist. It was added at the close (`analyze_guarded` in aegisq-discovery's lib.rs), and T5b documents its limit.
+- The scheduled fuzz run is still deferred until `main` is the default branch (see the v0.5 amendment). The `ast_ts`, `ast_csharp`, `ast_rust` and `ast_wrappers` targets cover all six grammars; `ast_wrappers` is the only one for Python, Java and Go, so dedicated targets for those three are a 09-02 item.
+- C# is missing from the labelled corpus: NuGet ships compiled code, and GitHub archives were not reachable from the build sessions. This carries over to 09-02.
+- Review notes for the human G-SEC reviewer of `ast/mod.rs`: `is_direct_argument` (06-03) resolves identifiers passed to any nested call, not only to a method chain's receiver, which is wider than its stated intent. TS/JS options objects stored in a variable and passed by name are not followed.
+
 ## v0.7
 
 Inventory beyond source: JAR/WAR, ELF/PE imports, local OCI/docker-save images, and KMS inventories from Terraform `.tf` files and cloud CLI JSON exports. Everything is bounded, in memory, header-only for keys and network-free.
