@@ -940,6 +940,13 @@ Exit criteria:
 
 Release candidate: freeze the interfaces, run a sustained fuzz campaign and a performance bound, build a release pipeline that produces a draft release with provenance, write complete user docs, and prepare a review packet. The agents' end state is 1.0.0-rc.N handed to the owner.
 
+Amendment at the v0.9 start (lead): GitHub Actions has refused to start any job since 2026-12-08 (account billing), so no workflow can run on GitHub until the owner fixes it. The workstreams below write the workflows as planned, but their acceptance is split:
+- Agents do and verify locally: golden and compat tests (09-01); `scripts/synth_repo.py` and a local 1M-line scan measured with `/usr/bin/time -v`, recorded in docs/PERFORMANCE.md with the machine described (09-02); a short local fuzz pass (at least 5 minutes per target, crashes turned into regression tests first) with the hours recorded in fuzz/STATUS.md (09-02); release.yml checked with `actionlint` if available and a local build of the x86_64 Linux artefacts, SHA256SUMS, SBOM and self-CBOM through a script the workflow also calls, so the dry run's steps are exercised (09-03); all docs and the review packet (09-04).
+- Blocked on the owner, listed in the packet: the 24 CPU-hours per fuzz target, the scheduled fuzz and perf jobs being green on the default branch, the workflow_dispatch release dry run on GitHub, other platforms' builds, and `gh attestation verify` on a tagged rc.
+- `verify.sh --full` (acvp-full, OpenSSL 3.5, corpus) is run by the lead before the version is set to 1.0.0-rc.1.
+- Carry-overs for 09-02: dedicated Python/Java/Go AST fuzz targets, a C# corpus package, and the v0.7/v0.8 fuzz targets (`jar`, `elf_pe`, `oci`, `hcl`, `kms_json`, `smtp_reply`, `server_hello`, `ldap_ber`, `socks_reply`) in the campaign.
+- Integrators merge and run targeted checks; the lead runs the full `verify.sh`, pushes and cleans up (as in v0.7 and v0.8). Agents never create tags.
+
 ### 09-01-freeze: Interface freeze, config contracts, completions and man pages
 
 Finalise docs/STABILITY.md (the contract above).

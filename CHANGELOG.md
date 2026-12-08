@@ -6,7 +6,7 @@ No version has been tagged yet. The entries below name the commits each version 
 
 ## [Unreleased]
 
-Development towards 0.9.0. The workspace version is `0.9.0-dev`.
+Development towards 1.0.0. The workspace version is `0.9.0-dev`.
 
 ## [0.8.0] - 2026-12-08
 
