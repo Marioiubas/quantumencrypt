@@ -123,6 +123,7 @@ args = sys.argv[1:]
 pathlib.Path(os.environ["STUB_LOG"], name + ".argv").write_text(json.dumps(args))
 corpora = [a for a in args if not a.startswith("-")]
 pathlib.Path(corpora[0], "new-input").write_bytes(b"x")
+print("Done 1234 runs in 5 second(s)")
 if name == os.environ.get("STUB_CRASH"):
     prefix = [a for a in args if a.startswith("-artifact_prefix=")][0].split("=", 1)[1]
     pathlib.Path(prefix + "crash-1").write_bytes(b"boom")
@@ -163,6 +164,12 @@ class RunTest(unittest.TestCase):
         led = json.loads((out / "fuzz-run-hours.json").read_text())
         self.assertEqual(sorted(led["targets"]), ["jar", "oci"])
         self.assertEqual(led["event"], "local")
+        # The fuzzing time libFuzzer reports, not the wall time of the run.
+        self.assertEqual(led["targets"]["jar"]["seconds"], 5)
+
+    def test_fuzzing_seconds_come_from_the_last_libfuzzer_summary(self):
+        self.assertEqual(ledger.fuzzed_seconds(b"Compiling x\nDone 9 runs in 3 second(s)\nDone 99 runs in 361 second(s)\n"), 361)
+        self.assertIsNone(ledger.fuzzed_seconds(b"error: could not compile\n"))
 
     def test_a_crash_fails_the_run_and_keeps_the_input(self):
         out = pathlib.Path(self.tmp.name, "run")

@@ -15,7 +15,9 @@ accumulated fuzzing time, the runs, the open crashes (runs that did not exit
 0), and the progress towards the 24 CPU-hours per target that 1.0 needs.
 
 Each target is fuzzed by one libFuzzer process (one core), so a target's
-seconds are its CPU-seconds. `run` fuzzes up to --jobs targets at a time
+seconds are its CPU-seconds. They are the fuzzing time libFuzzer reports
+("Done N runs in S second(s)"), so the time `cargo fuzz run` spends building
+is not counted; wall time is used only when the log has no such line. `run` fuzzes up to --jobs targets at a time
 with `cargo +nightly fuzz run`, or with the binaries in --bin-dir; new
 corpus inputs go into the run directory, never into fuzz/corpus/, and crash
 inputs into <run>/artifacts/<target>/. Standard library only.
@@ -27,6 +29,7 @@ import datetime
 import hashlib
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -48,6 +51,15 @@ def commit():
         return "unknown"
 
 
+DONE = re.compile(rb"^Done \d+ runs in (\d+) second", re.M)
+
+
+def fuzzed_seconds(log):
+    """The fuzzing seconds of the last libFuzzer summary in a log, or None."""
+    found = DONE.findall(log)
+    return int(found[-1]) if found else None
+
+
 def fuzz_one(target, seconds, out, bin_dir, rev):
     grown = out / "corpus" / target
     artifacts = out / "artifacts" / target
@@ -62,7 +74,10 @@ def fuzz_one(target, seconds, out, bin_dir, rev):
     start = time.monotonic()
     with open(out / f"{target}.log", "wb") as log:
         status = subprocess.run(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
-    record = {"target": target, "seconds": int(time.monotonic() - start), "exit_status": status, "event": "local", "commit": rev}
+    seconds = fuzzed_seconds((out / f"{target}.log").read_bytes())
+    if seconds is None:
+        seconds = int(time.monotonic() - start)
+    record = {"target": target, "seconds": seconds, "exit_status": status, "event": "local", "commit": rev}
     (out / f"run-time-{target}.json").write_text(json.dumps(record, sort_keys=True) + "\n")
     return record
 

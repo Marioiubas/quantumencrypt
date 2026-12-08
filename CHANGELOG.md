@@ -26,6 +26,7 @@ Development towards 1.0.0. The workspace version is `0.9.0-dev`.
 
 - **Security:** a private-key finding's evidence was the whole trimmed line of its PEM header, so text that shares that line could reach every report format: body fragments of a one-line PEM, JSON with escaped newlines (such as a service-account key file), or a string constant in a class file or image layer. Base64 runs of 24 or more characters were redacted, but shorter fragments were not. The evidence is now the header alone (`-----BEGIN … PRIVATE KEY-----`). Found by the `jar` and `oci` fuzz targets (T1, T32).
 - SARIF output from `scan` and `probe` reported hybrid and post-quantum findings under rule `AQ000` without declaring it in `tool.driver.rules`; the rule is now declared.
+- `fuzz/ledger.py run` timed each target including the `cargo fuzz run` build, which overstated the CPU-hours of a run; it now records the fuzzing seconds libFuzzer reports. The three local ledgers recorded before this fix include up to about half a minute of build time per target.
 - Three integration tests kept a temporary directory in a static, which is never dropped, so every test run left one in the system temporary directory; they now use the target directory's.
 
 ## [0.8.0] - 2026-12-08

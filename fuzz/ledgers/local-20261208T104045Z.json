@@ -1,0 +1,16 @@
+{
+  "commit": "8d669b1da49ce99debdf936ef35c734d436817163d22d25e545c22c11494c692",
+  "event": "local",
+  "run_id": "local-20261208T104045Z",
+  "targets": {
+    "jar": {
+      "exit_status": 0,
+      "seconds": 361
+    },
+    "oci": {
+      "exit_status": 0,
+      "seconds": 361
+    }
+  },
+  "total_cpu_hours": 0.201
+}
