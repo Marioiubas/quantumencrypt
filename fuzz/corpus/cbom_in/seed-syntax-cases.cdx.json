@@ -298,6 +298,11 @@
             "additionalContext": "[js.ecdh] createECDH(\"secp256k1\")",
             "line": 31,
             "location": "ts/node-crypto.ts"
+          },
+          {
+            "additionalContext": "[js.ecdh] createECDH(\"secp256k1\")",
+            "line": 23,
+            "location": "wrappers/keys.ts"
           }
         ]
       },
@@ -325,7 +330,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "1"
+          "value": "2"
         },
         {
           "name": "aegisq:breachProbability",
@@ -346,6 +351,14 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"a7be3bc15a008753\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-secp256k1\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "6a91b856a99351a2"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"6a91b856a99351a2\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-secp256k1\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1412,6 +1425,36 @@
             "location": "rust/keys.rs"
           },
           {
+            "additionalContext": "[cs.rsa] static RSA Make(int bits) => RSA.Create(bits);",
+            "line": 7,
+            "location": "wrappers/KeyFactory.cs"
+          },
+          {
+            "additionalContext": "[jvm.keypairgen] KeyPairGenerator kpg = KeyPairGenerator.getInstance(\"RSA\");",
+            "line": 10,
+            "location": "wrappers/KeyFactory.java"
+          },
+          {
+            "additionalContext": "[py.crypto.rsa.keygen] return rsa.generate_private_key(public_exponent=65537, key_size=bits)",
+            "line": 8,
+            "location": "wrappers/keys.py"
+          },
+          {
+            "additionalContext": "[py.crypto.rsa.keygen] return rsa.generate_private_key(public_exponent=65537, key_size=bits)",
+            "line": 18,
+            "location": "wrappers/keys.py"
+          },
+          {
+            "additionalContext": "[rs.openssl.rsa] Rsa::generate(bits).unwrap()",
+            "line": 6,
+            "location": "wrappers/keys.rs"
+          },
+          {
+            "additionalContext": "[js.keypair] return generateKeyPairSync(\"rsa\", { modulusLength });",
+            "line": 6,
+            "location": "wrappers/keys.ts"
+          },
+          {
             "additionalContext": "[rs.rsa] RsaPrivateKey::new(rng, bits)",
             "line": 31,
             "location": "rust/keys.rs"
@@ -1420,6 +1463,11 @@
             "additionalContext": "[rs.rsa] RsaPrivateKey::new(rng, size)",
             "line": 37,
             "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[js.webcrypto] crypto.subtle.generateKey({ name: \"RSA-PSS\", modulusLength: bits, publicExponent: E, hash: \"SHA-256\" }, true, [\"sign\"]);",
+            "line": 10,
+            "location": "wrappers/keys.ts"
           },
           {
             "additionalContext": "[cs.bc.signer] internal static ISigner Signer() => SignerUtilities.GetSigner(\"SHA1withRSA\");",
@@ -1472,7 +1520,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "13"
+          "value": "20"
         },
         {
           "name": "aegisq:breachProbability",
@@ -1536,6 +1584,54 @@
         },
         {
           "name": "aegisq:fingerprint",
+          "value": "906d83e57ba08f26"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"906d83e57ba08f26\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "63775f5108879682"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"63775f5108879682\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "cccc706d699b175b"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"cccc706d699b175b\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "cccc6f6d699b15a8"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"cccc6f6d699b15a8\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "eb9e3eef369a4aeb"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"eb9e3eef369a4aeb\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "d092a2b8fa5106e8"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"d092a2b8fa5106e8\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
           "value": "a61df405fac72b61"
         },
         {
@@ -1549,6 +1645,14 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"a61df305fac729ae\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "b4a0897ebac1cf80"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"b4a0897ebac1cf80\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1672,9 +1776,44 @@
             "location": "ts/webcrypto.ts"
           },
           {
+            "additionalContext": "[cs.rsa.bits] RSA.Create(1024)",
+            "line": 17,
+            "location": "wrappers/KeyFactory.cs"
+          },
+          {
+            "additionalContext": "[go.rsa.keygen] rsa.GenerateKey(rand.Reader, 1024)",
+            "line": 20,
+            "location": "wrappers/keys.go"
+          },
+          {
+            "additionalContext": "[py.crypto.rsa.keygen.bits] rsa.generate_private_key(public_exponent=65537, key_size=1024)",
+            "line": 21,
+            "location": "wrappers/keys.py"
+          },
+          {
+            "additionalContext": "[py.crypto.rsa.keygen.bits] rsa.generate_private_key(public_exponent=65537, key_size=1024)",
+            "line": 22,
+            "location": "wrappers/keys.py"
+          },
+          {
+            "additionalContext": "[rs.openssl.rsa.bits] Rsa::generate(1024)",
+            "line": 15,
+            "location": "wrappers/keys.rs"
+          },
+          {
+            "additionalContext": "[js.node.keypair.rsa.bits] generateKeyPairSync(\"rsa\", { modulusLength: 1024 })",
+            "line": 21,
+            "location": "wrappers/keys.ts"
+          },
+          {
             "additionalContext": "[jvm.rsa.init] new RSAKeyGenParameterSpec(1024, RSAKeyGenParameterSpec.F4)",
             "line": 16,
             "location": "LegacyCrypto.java"
+          },
+          {
+            "additionalContext": "[jvm.rsa.init] new RSAKeyGenParameterSpec(1024, RSAKeyGenParameterSpec.F4)",
+            "line": 21,
+            "location": "wrappers/KeyFactory.java"
           }
         ]
       },
@@ -1702,7 +1841,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "12"
+          "value": "19"
         },
         {
           "name": "aegisq:usage",
@@ -1798,11 +1937,67 @@
         },
         {
           "name": "aegisq:fingerprint",
+          "value": "1ef58178a1581472"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"1ef58178a1581472\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "f299d17fa4cbc7a4"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"f299d17fa4cbc7a4\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "65b371aa2cf84881"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"65b371aa2cf84881\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "65b370aa2cf846ce"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"65b370aa2cf846ce\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "f1e10a5bcfbec5f1"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"f1e10a5bcfbec5f1\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "e521d27a6fc72066"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"e521d27a6fc72066\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
           "value": "d2115d1a58eda851"
         },
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"d2115d1a58eda851\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":90,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "4e6a712759fd9077"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"4e6a712759fd9077\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":90,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1887,7 +2082,9 @@
           "classicalSecurityLevel": 112,
           "cryptoFunctions": [
             "encrypt",
-            "decrypt"
+            "decrypt",
+            "sign",
+            "verify"
           ],
           "executionEnvironment": "unknown",
           "implementationPlatform": "unknown",
@@ -1919,6 +2116,26 @@
             "additionalContext": "[js.webcrypto.rsa-oaep.bits] { name: \"RSA-OAEP\", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: \"SHA-256\", }",
             "line": 26,
             "location": "ts/webcrypto.ts"
+          },
+          {
+            "additionalContext": "[cs.rsa.bits] RSA.Create(2048)",
+            "line": 18,
+            "location": "wrappers/KeyFactory.cs"
+          },
+          {
+            "additionalContext": "[go.rsa.keygen] rsa.GenerateKey(rand.Reader, 2048)",
+            "line": 21,
+            "location": "wrappers/keys.go"
+          },
+          {
+            "additionalContext": "[jvm.rsa.init] new RSAKeyGenParameterSpec(2048, RSAKeyGenParameterSpec.F4)",
+            "line": 22,
+            "location": "wrappers/KeyFactory.java"
+          },
+          {
+            "additionalContext": "[js.webcrypto.rsa-sig.bits] crypto.subtle.generateKey({ name: \"RSA-PSS\", modulusLength: 2048, publicExponent: E, hash: \"SHA-256\" }, true, [\"sign\"])",
+            "line": 22,
+            "location": "wrappers/keys.ts"
           }
         ]
       },
@@ -1946,7 +2163,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "4"
+          "value": "8"
         },
         {
           "name": "aegisq:breachProbability",
@@ -1958,7 +2175,7 @@
         },
         {
           "name": "aegisq:usage",
-          "value": "key-establishment,unknown"
+          "value": "authentication,key-establishment,unknown"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1991,6 +2208,38 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"a631c3c9fe204d47\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "9a5c3a4c9df6c03c"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"9a5c3a4c9df6c03c\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "6e263dfaed125756"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"6e263dfaed125756\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "cd684480ef2b7e3d"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"cd684480ef2b7e3d\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "ad2a3757c01c0b7e"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"ad2a3757c01c0b7e\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2021,6 +2270,16 @@
             "additionalContext": "[rs.rsa.keygen] RsaPrivateKey::new(rng, 3072)",
             "line": 42,
             "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[py.crypto.rsa.keygen.bits] rsa.generate_private_key(public_exponent=65537, key_size=3072)",
+            "line": 23,
+            "location": "wrappers/keys.py"
+          },
+          {
+            "additionalContext": "[rs.openssl.rsa.bits] Rsa::generate(3072)",
+            "line": 16,
+            "location": "wrappers/keys.rs"
           }
         ]
       },
@@ -2048,7 +2307,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "1"
+          "value": "3"
         },
         {
           "name": "aegisq:breachProbability",
@@ -2069,6 +2328,22 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"57363885081b369a\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "38806df3712b9fe3"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"38806df3712b9fe3\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "6f858ea59779fb53"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"6f858ea59779fb53\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2305,6 +2580,11 @@
             "additionalContext": "[js.webcrypto.hash] { name: \"RSA-OAEP\", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: \"SHA-256\", }",
             "line": 26,
             "location": "ts/webcrypto.ts"
+          },
+          {
+            "additionalContext": "[js.webcrypto.hash] crypto.subtle.generateKey({ name: \"RSA-PSS\", modulusLength: bits, publicExponent: E, hash: \"SHA-256\" }, true, [\"sign\"]);",
+            "line": 10,
+            "location": "wrappers/keys.ts"
           }
         ]
       },
@@ -2332,7 +2612,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "5"
+          "value": "6"
         },
         {
           "name": "aegisq:usage",
@@ -2377,6 +2657,14 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"f2710009d1ef2dfb\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "5a1b94ef4810accd"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"5a1b94ef4810accd\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2656,15 +2944,15 @@
       },
       {
         "name": "aegisq:summary.findings",
-        "value": "85"
+        "value": "107"
       },
       {
         "name": "aegisq:summary.critical",
-        "value": "28"
+        "value": "35"
       },
       {
         "name": "aegisq:summary.high",
-        "value": "18"
+        "value": "31"
       },
       {
         "name": "aegisq:summary.medium",
@@ -2672,15 +2960,15 @@
       },
       {
         "name": "aegisq:summary.low",
-        "value": "19"
+        "value": "20"
       },
       {
         "name": "aegisq:summary.actionRequired",
-        "value": "64"
+        "value": "85"
       },
       {
         "name": "aegisq:summary.pqSafe",
-        "value": "19"
+        "value": "20"
       },
       {
         "name": "aegisq:summary.suppressed",

@@ -1,6 +1,6 @@
 # Syntax cases
 
-Small Python, Java and Go files, TypeScript and JavaScript files under `ts/` and `js/`, C# files under `csharp/` and Rust files under `rust/`, with the patterns that line-based rules get wrong. The end-to-end tests `crates/aegisq-cli/tests/syntax_cases.rs`, `syntax_cases_ts.rs`, `syntax_cases_csharp.rs` and `syntax_cases_rust.rs` scan them with and without syntax analysis; for `ts/`, `js/`, `csharp/` and `rust/` the last three check the exact list of findings in both modes.
+Small Python, Java and Go files, TypeScript and JavaScript files under `ts/` and `js/`, C# files under `csharp/`, Rust files under `rust/` and wrapper functions in every grammar under `wrappers/`, with the patterns that line-based rules get wrong. The end-to-end tests `crates/aegisq-cli/tests/syntax_cases.rs`, `syntax_cases_ts.rs`, `syntax_cases_csharp.rs`, `syntax_cases_rust.rs` and `syntax_cases_wrappers.rs` scan them with and without syntax analysis; for `ts/`, `js/`, `csharp/`, `rust/` and `wrappers/` the last four check the exact list of findings in both modes.
 
 | File | Pattern | Line rules (`--no-syntax`) | Syntax analysis (default) |
 |---|---|---|---|
@@ -74,3 +74,21 @@ The line naming a parameter set or curve on its own (`PostQuantum.cs:8`, `MLKemA
 | `pq.rs:21` | `<MlKem768Params as ParameterSet>::K::USIZE // not p384::ecdsa::SigningKey` | ML-KEM-768 and ECDSA-P384 (false positive) | ML-KEM-768 |
 
 A call inside a macro's arguments (`vec![…]`, `assert_eq!(…)`) is a token tree to the grammar: its strings and comments are inert, but it is matched on its physical lines and its identifiers are not resolved. Paths to constants (`Self::BITS`, `consts::BITS`) are not resolved either. Private-key PEM headers inside string literals are still reported (by `pem.private-key`, not a source rule): a key pasted into a string is a leak whatever the syntax.
+
+## Wrappers (`wrappers/`)
+
+A function of the same file that passes its parameter straight into a key-size or curve argument is followed one level deep: a call to it with a literal or a constant reports the sized algorithm at the line of the call, with a note such as `syntax analysis resolved ARCHIVE_KEY_BITS = 1024 (line 4), make_key(bits) = 1024 (line 7)` (the second line number is the wrapper's definition). The wrapper's own body is reported as before. `crates/aegisq-cli/tests/syntax_cases_wrappers.rs` checks the exact list of findings in both modes.
+
+| File | Pattern | Line rules (`--no-syntax`) | Syntax analysis (default) |
+|---|---|---|---|
+| `keys.py:21-23` | `make_key(1024)`, `make_key(ARCHIVE_KEY_BITS)`, `make_key(bits=3072)` with `def make_key(bits): return rsa.generate_private_key(…, key_size=bits)` | missed | RSA-1024, RSA-1024, RSA-3072 |
+| `KeyFactory.java:21-22` | `generator(LEGACY_BITS)`, `this.generator(2048)` into `new RSAKeyGenParameterSpec(bits, …)` | missed | RSA-1024, RSA-2048 |
+| `keys.go:20-21` | `newKey(legacyBits)`, `newKey(2048)` into `rsa.GenerateKey(rand.Reader, bits)` | missed | RSA-1024, RSA-2048 |
+| `keys.ts:21-23` | `rsaKeys(LEGACY_MODULUS)` into `{ modulusLength }`; `signingKey(2048)` into a WebCrypto `RSA-PSS` object; `agreement("secp256k1")` into `createECDH(curve)` | missed | RSA-1024, RSA-2048 (its SHA-256 is reported once, in the body), ECDH-secp256k1 |
+| `KeyFactory.cs:17-18` | `Make(LegacyBits)`, `this.Make(bits: 2048)` into `RSA.Create(bits)` | missed | RSA-1024, RSA-2048 |
+| `keys.rs:15-16` | `generate(LEGACY_BITS)`, `generate(3072)` into `Rsa::generate(bits)` | missed | RSA-1024, RSA-3072 |
+| `keys.py:24`, `KeyFactory.java:23`, `keys.go:22`, `keys.ts:24`, `KeyFactory.cs:19`, `keys.rs:17` | a wrapper of the wrapper called with 512 (two levels) | nothing | nothing: one level only |
+| `keys.py:25` | `make_doubled_key(1024)`, whose body does `bits = bits * 2` | nothing | nothing: a reassigned parameter is never substituted |
+| `keys.py:26-27`, `KeyFactory.java:24`, `keys.go:23`, `keys.ts:25`, `KeyFactory.cs:20`, `keys.rs:18` | the wrapper call inside a string, template literal or comment | nothing | nothing |
+
+The value must be an integer or plain string literal, or a constant of the file; the wrapper must be defined once in the file and called by name (or through `self.`, `cls.`, `this.`, `Self::`). A body call is followed only if the value makes the rules report something they do not report without it, so a parameter that only carries data (`hashlib.md5(data)`) adds no finding at the call. At most 256 (wrapper, body call) pairs are followed per file, inside the 750 ms analysis budget. Wrappers in another file are not followed.

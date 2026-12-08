@@ -171,3 +171,10 @@ path = "fuzz_targets/ast_rust.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ast_wrappers"
+path = "fuzz_targets/ast_wrappers.rs"
+test = false
+doc = false
+bench = false

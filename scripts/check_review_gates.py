@@ -59,6 +59,7 @@ GATED = (
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/typescript.rs", "TS/TSX/JS grammars: node kinds, constant bindings, option bags"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/csharp.rs", "C# grammar: node kinds and constant bindings"),
     GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/rust.rs", "Rust grammar: node kinds and constant bindings"),
+    GatedPath("G-SEC", "crates/aegisq-discovery/src/ast/wrappers.rs", "One-level wrapper following: candidates, substitution, bounds"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/allow.rs", "probe allow-list semantics"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/lib.rs", "probe network behaviour"),
     GatedPath("G-SEC", "crates/aegisq-probe/src/tls.rs", "TLS handshakes with untrusted servers"),

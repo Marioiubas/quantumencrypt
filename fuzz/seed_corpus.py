@@ -28,6 +28,9 @@ SUPPRESS_FILES = ["fuzz.py", "Fuzz.java", "fuzz.go", "fuzz.ts", "fuzz.pem", "ssh
 # Must match TS_FILES in crates/aegisq-discovery/src/fuzz.rs: the first byte of
 # ast_ts inputs picks the grammar.
 TS_FILES = ["fuzz.ts", "fuzz.tsx", "fuzz.js"]
+# Must match WRAPPER_FILES in crates/aegisq-discovery/src/fuzz.rs: the first
+# byte of ast_wrappers inputs picks the grammar.
+WRAPPER_FILES = ["fuzz.py", "Fuzz.java", "fuzz.go", "fuzz.ts", "fuzz.tsx", "fuzz.js", "Fuzz.cs", "fuzz.rs"]
 
 
 def read(rel):
@@ -281,6 +284,37 @@ def main():
     for path in sorted((cases / "ts").iterdir()) + sorted((cases / "js").iterdir()):
         kind = {".ts": "fuzz.ts", ".tsx": "fuzz.tsx"}.get(path.suffix, "fuzz.js")
         write("ast_ts", path.name, bytes([TS_FILES.index(kind)]) + path.read_bytes())
+
+    # Wrapper following (ast/wrappers.rs) runs inside every grammar's
+    # analysis: seed each target that has a grammar with its wrapper case.
+    wrappers = cases / "wrappers"
+    write("ast_ts", "wrappers-keys.ts", bytes([TS_FILES.index("fuzz.ts")]) + (wrappers / "keys.ts").read_bytes())
+    write("ast_csharp", "wrappers-KeyFactory.cs", (wrappers / "KeyFactory.cs").read_bytes())
+    write("ast_rust", "wrappers-keys.rs", (wrappers / "keys.rs").read_bytes())
+    # ast_wrappers: first byte = index into WRAPPER_FILES. Every wrapper case,
+    # the Python, Java and Go syntax cases (no other target parses them), and
+    # nested definitions that each pass the parameter on.
+    kinds = {".py": "fuzz.py", ".java": "Fuzz.java", ".go": "fuzz.go", ".ts": "fuzz.ts", ".cs": "Fuzz.cs", ".rs": "fuzz.rs"}
+    for path in sorted(wrappers.iterdir()):
+        write("ast_wrappers", path.name, bytes([WRAPPER_FILES.index(kinds[path.suffix])]) + path.read_bytes())
+    for path in sorted(cases.iterdir()):
+        if path.is_file() and path.suffix in (".py", ".java", ".go"):
+            write("ast_wrappers", f"syntax-{path.name}", bytes([WRAPPER_FILES.index(kinds[path.suffix])]) + path.read_bytes())
+    write(
+        "ast_wrappers",
+        "nested.py",
+        bytes([WRAPPER_FILES.index("fuzz.py")])
+        + b"".join(b"    " * i + b"def k%d(bits):\n" % i for i in range(60))
+        + b"    " * 60
+        + b"return rsa.generate_private_key(key_size=bits)\nk0(1024)\nk59(512)\n",
+    )
+    write(
+        "ast_wrappers",
+        "wrapper-of-wrapper.go",
+        bytes([WRAPPER_FILES.index("fuzz.go")])
+        + b"package a\nconst b = 1024\nfunc k(bits int) { rsa.GenerateKey(rand.Reader, bits) }\n"
+        + b"func o(x int) { k(x) }\nfunc f(bits ...int) { k(b); o(512); k(bits...) }\n",
+    )
     write("ast_ts", "signer.ts", bytes([TS_FILES.index("fuzz.ts")]) + read("examples/simulated-bank/services/custody/src/signer.ts"))
     write(
         "ast_ts",

@@ -1,8 +1,7 @@
 //! Syntax-aware analysis built on tree-sitter.
 //!
 //! The pattern rules in [`crate::source`] see one physical line at a time.
-//! This module parses the whole file and gives them three things a line
-//! cannot:
+//! This module parses the whole file and gives them what a line cannot:
 //!
 //! 1. **Multi-line calls.** Every call that spans several lines is rendered
 //!    as one logical line, so `rsa.generate_private_key(\n    key_size=1024)`
@@ -27,6 +26,12 @@
 //!    keys. The keys of a rendered option bag are left out of physical-line
 //!    matching, so `{ name: "RSA-PSS", modulusLength: 2048 }` written over
 //!    several lines gives one RSA-2048 finding, not one per line.
+//! 5. **Wrappers, one level deep** (every grammar, `wrappers.rs`). When a
+//!    function of the file passes one of its parameters straight into a call
+//!    the rules recognise (`def make_key(bits): return
+//!    rsa.generate_private_key(key_size=bits)`), a call to it with a literal
+//!    or a constant (`make_key(1024)`) gets that body call, rendered with the
+//!    value, as a logical line of its own.
 //!
 //! # Layout
 //!
@@ -46,6 +51,9 @@
 //! | `csharp.rs` | C# | yes |
 //! | `rust.rs` | Rust | yes |
 //!
+//! `wrappers.rs` is not a grammar: it follows wrapper functions for all of
+//! them, after the calls are rendered and inside the same budget.
+//!
 //! A grammar that is not enabled is linked in (the `ast` feature) and maps
 //! file extensions, but no scanned file is parsed with it: those files keep
 //! line rules only, exactly as before the grammar was added.
@@ -62,6 +70,8 @@ mod java;
 mod python;
 mod rust;
 mod typescript;
+#[cfg(feature = "ast")]
+mod wrappers;
 
 use crate::source::{Lang, Rule};
 use std::collections::BTreeMap;
@@ -346,17 +356,36 @@ mod engine {
             self.0.insert(name.to_string(), Binding::Ambiguous);
         }
 
-        fn get(&self, name: &str) -> Option<(&str, usize)> {
+        pub(in crate::ast) fn get(&self, name: &str) -> Option<(&str, usize)> {
             match self.0.get(name) {
                 Some(Binding::Value(v, l)) => Some((v.as_str(), *l)),
                 _ => None,
             }
         }
+
+        /// Whether `name` is bound or poisoned at all.
+        pub(in crate::ast) fn mentions(&self, name: &str) -> bool {
+            self.0.contains_key(name)
+        }
+    }
+
+    /// Where [`Ctx::render`] looks up the value of an identifier: the
+    /// file's constants, or (for a wrapper, see `wrappers.rs`) those plus the
+    /// values of the wrapper's parameters at one call site.
+    pub(in crate::ast) trait Lookup {
+        /// The literal `name` is bound to and the 1-based line of the binding.
+        fn lookup(&self, name: &str) -> Option<(&str, usize)>;
+    }
+
+    impl Lookup for Bindings {
+        fn lookup(&self, name: &str) -> Option<(&str, usize)> {
+            self.get(name)
+        }
     }
 
     /// One file being analysed: its source and grammar.
     pub(in crate::ast) struct Ctx<'a> {
-        spec: &'static dyn Syntax,
+        pub(in crate::ast) spec: &'static dyn Syntax,
         src: &'a str,
     }
 
@@ -367,7 +396,7 @@ mod engine {
 
         /// The literal source text of `n` if it is a plain integer or string
         /// literal (no interpolation).
-        fn literal(&self, n: Node) -> Option<String> {
+        pub(in crate::ast) fn literal(&self, n: Node) -> Option<String> {
             let kind = n.kind();
             if self.spec.is_integer(kind) {
                 return Some(self.text(n).to_string());
@@ -427,7 +456,7 @@ mod engine {
 
         /// The segment for `call`: its argument list and the option bags
         /// passed directly in it. `None` if it has no argument list.
-        fn call_segment<'t>(&self, call: Node<'t>) -> Option<Segment<'t>> {
+        pub(in crate::ast) fn call_segment<'t>(&self, call: Node<'t>) -> Option<Segment<'t>> {
             let args = call.child_by_field_name("arguments")?;
             let bags = named_children(args).into_iter().filter(|a| self.spec.is_option_bag(a.kind())).collect();
             Some(Segment { node: call, args: Some(args), bags })
@@ -472,7 +501,12 @@ mod engine {
         /// Render `seg` as one logical line. Also returns the file byte
         /// ranges of the option-bag keys the rendering is matched at. `None`
         /// if the text grows past [`MAX_CALL_TEXT`] or the budget runs out.
-        fn render(&self, seg: &Segment, bindings: &Bindings, started: Instant) -> Option<(CallText, Vec<Range<usize>>)> {
+        pub(in crate::ast) fn render(
+            &self,
+            seg: &Segment,
+            bindings: &dyn Lookup,
+            started: Instant,
+        ) -> Option<(CallText, Vec<Range<usize>>)> {
             let args_start = seg.args.map(|a| a.start_byte());
             let callee_end = if args_start.is_some() { usize::MAX } else { 0 };
             let mut out = CallText { text: String::new(), callee_end, keys: vec![], strings: vec![], resolved: vec![] };
@@ -518,7 +552,7 @@ mod engine {
                 let text = self.text(n);
                 let is_key = keys.contains(&n.byte_range());
                 let shorthand = is_key && self.spec.property(n) == Some((n, n));
-                let resolved = match bindings.get(text) {
+                let resolved = match bindings.lookup(text) {
                     Some((value, line))
                         if shorthand
                             || (kind == "identifier"
@@ -568,10 +602,10 @@ mod engine {
     /// A call, or an option bag that is not a call argument, to render as
     /// one logical line: its argument list (`None` for an option bag), and
     /// the option bags whose property keys a match may start at.
-    struct Segment<'t> {
+    pub(in crate::ast) struct Segment<'t> {
         node: Node<'t>,
         args: Option<Node<'t>>,
-        bags: Vec<Node<'t>>,
+        pub(in crate::ast) bags: Vec<Node<'t>>,
     }
 
     pub(in crate::ast) fn named_children(n: Node) -> Vec<Node> {
@@ -605,6 +639,7 @@ mod engine {
         let mut inert: Vec<Range<usize>> = Vec::new();
         let mut calls: Vec<Node> = Vec::new();
         let mut bags: Vec<Node> = Vec::new();
+        let mut defs: Vec<Node> = Vec::new();
         let mut stack = vec![tree.root_node()];
         let mut visited = 0usize;
         while let Some(n) = stack.pop() {
@@ -624,6 +659,9 @@ mod engine {
             if spec.is_option_bag(kind) {
                 bags.push(n);
             }
+            if super::wrappers::is_definition(g, n) {
+                defs.push(n);
+            }
             let mut c = n.walk();
             stack.extend(n.children(&mut c));
         }
@@ -632,7 +670,7 @@ mod engine {
         // Pass 2: render calls (and option bags outside calls) that span
         // lines or use a resolvable constant. The option bags of a call that
         // cannot be rendered are rendered on their own.
-        let mut queue: Vec<Segment> = calls.into_iter().filter_map(|c| ctx.call_segment(c)).collect();
+        let mut queue: Vec<Segment> = calls.iter().filter_map(|c| ctx.call_segment(*c)).collect();
         let mut standalone: Vec<Node> = bags.into_iter().filter(|b| !ctx.is_call_argument(*b)).collect();
         let mut rendered: Vec<(usize, usize, CallText)> = Vec::new();
         let mut consumed: Vec<Range<usize>> = Vec::new();
@@ -665,6 +703,10 @@ mod engine {
         }
         consumed.sort_by_key(|r| r.start);
         consumed.dedup();
+
+        // Pass 3: calls to wrapper functions defined in the file, resolved
+        // one level deep (see `wrappers.rs`).
+        rendered.extend(super::wrappers::resolve(&ctx, g, &defs, &calls, &bindings, started)?);
 
         let mut out = Analysis { inert, consumed, calls: BTreeMap::new() };
         rendered.sort_by_key(|(start, _, _)| *start);

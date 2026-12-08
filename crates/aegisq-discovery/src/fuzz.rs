@@ -9,7 +9,9 @@
 //! The `ast_*` targets run the tree-sitter path (`ast`) for one family of
 //! grammars each (when the crate is built with the `ast` feature): `fuzz_ast_ts`
 //! for TypeScript, TSX and JavaScript, `fuzz_ast_csharp` for C#,
-//! `fuzz_ast_rust` for Rust. The others run line rules only.
+//! `fuzz_ast_rust` for Rust, and `fuzz_ast_wrappers` for every parsed
+//! grammar (it is the one that drives Python, Java and Go). The others run
+//! line rules only.
 
 use crate::{ast, deps, material, protocols, suppress, ScanStats};
 use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
@@ -225,15 +227,52 @@ pub fn fuzz_ast_rust(data: &[u8]) {
     check_syntax_scan(ast::Grammar::Rust, "fuzz.rs", data);
 }
 
+/// File names `fuzz_ast_wrappers` dispatches on: one per parsed grammar.
+const WRAPPER_FILES: &[&str] = &["fuzz.py", "Fuzz.java", "fuzz.go", "fuzz.ts", "fuzz.tsx", "fuzz.js", "Fuzz.cs", "fuzz.rs"];
+
+/// Syntax analysis with wrapper following (`ast/wrappers.rs`) in every
+/// parsed grammar; the only target that drives the Python, Java and Go
+/// grammars. The first byte picks the grammar; the rest is the file. Besides
+/// the checks of the other `ast_*` targets, every value substituted into a
+/// rendered line, and the wrapper and parameter it is named after, is text
+/// of the file (see `check_resolved`). Without the `ast` feature only the
+/// line rules run.
+pub fn fuzz_ast_wrappers(data: &[u8]) {
+    let Some((&pick, rest)) = data.split_first() else { return };
+    let name = WRAPPER_FILES[pick as usize % WRAPPER_FILES.len()];
+    let ext = name.rsplit('.').next().unwrap_or_default();
+    let grammar = ast::Grammar::for_extension(ext).expect("a parsed extension");
+    assert!(grammar.is_enabled(), "{name}: grammar not enabled");
+    check_syntax_scan(grammar, name, rest);
+}
+
+/// Every resolved value of a rendered line is text of the file, never made
+/// up: a constant's literal, or the literal or constant passed to a wrapper.
+/// A note named after a wrapper, `f(p)`, names a function and a parameter
+/// that occur in the file too.
+fn check_resolved(a: &ast::Analysis, text: &str) {
+    for c in a.calls.values().flatten() {
+        for r in &c.resolved {
+            assert!(text.contains(&r.value), "resolved value {:?} is not in the file", r.value);
+            let parts = r.name.strip_suffix(')').and_then(|n| n.split_once('('));
+            for part in parts.map_or_else(|| vec![r.name.as_str()], |(f, p)| vec![f, p]) {
+                assert!(!part.is_empty() && text.contains(part), "resolved name {:?} is not in the file", r.name);
+            }
+        }
+    }
+}
+
 /// The checks shared by the `ast_*` targets: `data` as one file of
-/// `grammar` through `ast::analyze` (see `check_analysis`) and a scan with
-/// syntax analysis on, whose findings pass `check_findings`, lie on a line of
-/// the file, and come from at most one analysis or fallback.
+/// `grammar` through `ast::analyze` (see `check_analysis` and
+/// `check_resolved`) and a scan with syntax analysis on, whose findings pass
+/// `check_findings`, lie on a line of the file, and come from at most one
+/// analysis or fallback.
 fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
     let text = String::from_utf8_lossy(data);
     let rows = text.split('\n').count();
     if let Some(a) = ast::analyze(grammar, &text) {
         check_analysis(&a, rows);
+        check_resolved(&a, &text);
     }
     let mut stats = ScanStats::default();
     let findings = crate::scan_bytes_with(name, data, NOW, true, &mut stats);
@@ -295,7 +334,44 @@ mod tests {
             fuzz_ast_ts(data);
             fuzz_ast_csharp(data);
             fuzz_ast_rust(data);
+            fuzz_ast_wrappers(data);
         }
+    }
+
+    /// Each grammar of `fuzz_ast_wrappers` is reached, and a wrapper called
+    /// with a literal and a constant is resolved where syntax analysis runs.
+    #[test]
+    fn ast_wrappers_picks_each_grammar_and_resolves_a_wrapper() {
+        let python = b"BITS = 1024\ndef make_key(bits):\n    return rsa.generate_private_key(key_size=bits)\nk = make_key(BITS)\nj = make_key(512)\n";
+        let mut data = vec![0u8];
+        data.extend_from_slice(python);
+        fuzz_ast_wrappers(&data);
+        for pick in 1..WRAPPER_FILES.len() as u8 {
+            let mut data = vec![pick];
+            data.extend_from_slice(python);
+            fuzz_ast_wrappers(&data);
+        }
+        let mut stats = ScanStats::default();
+        let f = crate::scan_bytes_with("fuzz.py", python, NOW, true, &mut stats);
+        let mut names: Vec<(usize, String)> = f.into_iter().filter_map(|f| Some((f.location.line?, f.algorithm?.name))).collect();
+        names.sort();
+        if cfg!(feature = "ast") {
+            assert_eq!(stats.syntax_analysed, 1);
+            let want = [(3, "RSA"), (4, "RSA-1024"), (5, "RSA-512")].map(|(l, n)| (l, n.to_string()));
+            assert_eq!(names, want);
+        }
+    }
+
+    /// Negative control: a resolved value that is not text of the file is caught.
+    #[cfg(feature = "ast")]
+    #[test]
+    #[should_panic(expected = "is not in the file")]
+    fn the_resolved_check_catches_a_made_up_value() {
+        let src = "def make_key(bits):\n    return rsa.generate_private_key(key_size=bits)\nmake_key(1024)\n";
+        let mut a = ast::analyze(ast::Grammar::Python, src).expect("parses");
+        let c = a.calls.values_mut().flatten().find(|c| !c.resolved.is_empty()).expect("a wrapper line");
+        c.resolved[0].value = "4096".into();
+        check_resolved(&a, src);
     }
 
     #[test]
