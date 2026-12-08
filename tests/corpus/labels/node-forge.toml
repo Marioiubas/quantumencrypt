@@ -1,0 +1,250 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Generated from a terse spec; one [[label]] per algorithm per site.
+schema_version = 1
+repo = "node-forge"
+files = [
+    "lib/ssh.js",
+    "lib/pbkdf2.js",
+    "lib/kem.js",
+    "lib/hmac.js",
+]
+
+[[label]]
+file = "lib/ssh.js"
+line = 12
+algorithm = "AES"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "lib/ssh.js"
+line = 13
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "lib/ssh.js"
+line = 14
+algorithm = "MD5"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "lib/ssh.js"
+line = 15
+algorithm = "SHA-1"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "lib/ssh.js"
+line = 32
+algorithm = "RSA"
+usage = "authentication"
+note = "PuTTY key type ssh-rsa"
+
+[[label]]
+file = "lib/ssh.js"
+line = 32
+algorithm = "SHA-1"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "lib/ssh.js"
+line = 33
+algorithm = "AES-256-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "lib/ssh.js"
+line = 69
+algorithm = "SHA-1"
+usage = "integrity"
+
+[[label]]
+file = "lib/ssh.js"
+line = 75
+algorithm = "SHA-1"
+usage = "integrity"
+
+[[label]]
+file = "lib/ssh.js"
+line = 76
+algorithm = "SHA-1"
+usage = "integrity"
+
+[[label]]
+file = "lib/ssh.js"
+line = 80
+algorithm = "AES-256-CBC"
+usage = "data-encryption"
+note = "40-byte SHA-1 output truncated by 8: a 32-byte key"
+
+[[label]]
+file = "lib/ssh.js"
+line = 99
+algorithm = "SHA-1"
+usage = "integrity"
+
+[[label]]
+file = "lib/ssh.js"
+line = 110
+end_line = 111
+algorithm = "HMAC-SHA-1"
+usage = "authentication"
+
+[[label]]
+file = "lib/ssh.js"
+line = 128
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "lib/ssh.js"
+line = 128
+algorithm = "SHA-1"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "lib/ssh.js"
+line = 152
+end_line = 153
+algorithm = "AES-128"
+usage = "data-encryption"
+note = "legacy PEM encryption of the private key"
+
+[[label]]
+file = "lib/ssh.js"
+line = 170
+algorithm = "MD5"
+usage = "integrity"
+note = "default fingerprint digest"
+
+[[label]]
+file = "lib/ssh.js"
+line = 172
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "lib/ssh.js"
+line = 172
+algorithm = "SHA-1"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "lib/ssh.js"
+line = 229
+algorithm = "SHA-1"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "lib/ssh.js"
+line = 230
+algorithm = "SHA-1"
+usage = "integrity"
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 11
+algorithm = "HMAC"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 38
+algorithm = "PBKDF2"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 47
+end_line = 49
+algorithm = "PBKDF2"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 49
+algorithm = "SHA-1"
+usage = "integrity"
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 52
+algorithm = "SHA-1"
+usage = "integrity"
+note = "default PBKDF2 hash on the Node.js path"
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 58
+algorithm = "PBKDF2"
+usage = "unknown"
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 60
+algorithm = "PBKDF2"
+usage = "unknown"
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 63
+algorithm = "PBKDF2"
+usage = "unknown"
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 70
+algorithm = "PBKDF2"
+usage = "unknown"
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 80
+algorithm = "SHA-1"
+usage = "integrity"
+note = "default PBKDF2 hash"
+
+[[label]]
+file = "lib/pbkdf2.js"
+line = 135
+algorithm = "HMAC"
+usage = "unknown"
+
+[[label]]
+file = "lib/kem.js"
+line = 22
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "lib/kem.js"
+line = 38
+algorithm = "RSA"
+usage = "key-establishment"
+note = "RSA-KEM"
+
+[[label]]
+file = "lib/hmac.js"
+line = 15
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "lib/hmac.js"
+line = 22
+algorithm = "HMAC"
+usage = "authentication"
+optional = true

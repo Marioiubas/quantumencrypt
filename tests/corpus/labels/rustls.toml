@@ -1,0 +1,920 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Generated from a terse spec; one [[label]] per algorithm per site.
+schema_version = 1
+repo = "rustls"
+files = [
+    "src/crypto/ring/kx.rs",
+    "src/crypto/aws_lc_rs/pq/mod.rs",
+    "src/crypto/ring/mod.rs",
+]
+
+[[label]]
+file = "src/crypto/ring/kx.rs"
+line = 81
+end_line = 93
+algorithm = "X25519"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/kx.rs"
+line = 96
+end_line = 101
+algorithm = "ECDH-P256"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/kx.rs"
+line = 104
+end_line = 109
+algorithm = "ECDH-P384"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/kx.rs"
+line = 160
+algorithm = "X25519"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/kx.rs"
+line = 167
+end_line = 168
+algorithm = "X25519"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/kx.rs"
+line = 172
+end_line = 173
+algorithm = "ECDH-P256"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/kx.rs"
+line = 177
+end_line = 178
+algorithm = "ECDH-P384"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 14
+end_line = 24
+algorithm = "X25519MLKEM768"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 15
+algorithm = "X25519"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 16
+algorithm = "ML-KEM-768"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 20
+end_line = 21
+algorithm = "ML-KEM-768"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 29
+end_line = 39
+algorithm = "SecP256r1MLKEM768"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 30
+algorithm = "ECDH-P256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 31
+algorithm = "ML-KEM-768"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 35
+end_line = 36
+algorithm = "ML-KEM-768"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 44
+end_line = 47
+algorithm = "ML-KEM-768"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 52
+end_line = 55
+algorithm = "ML-KEM-1024"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 59
+algorithm = "X25519"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 60
+algorithm = "ECDH-P256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 61
+algorithm = "ML-KEM-768"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/aws_lc_rs/pq/mod.rs"
+line = 62
+algorithm = "ML-KEM-768"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 75
+algorithm = "AES-256-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 75
+algorithm = "SHA-384"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 76
+algorithm = "AES-128-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 76
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 77
+algorithm = "ChaCha20-Poly1305"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 77
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 80
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 80
+algorithm = "ECDSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 80
+algorithm = "AES-256-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 80
+algorithm = "SHA-384"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 82
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 82
+algorithm = "ECDSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 82
+algorithm = "AES-128-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 82
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 84
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 84
+algorithm = "ECDSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 84
+algorithm = "ChaCha20-Poly1305"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 84
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 86
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 86
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 86
+algorithm = "AES-256-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 86
+algorithm = "SHA-384"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 88
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 88
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 88
+algorithm = "AES-128-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 88
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 90
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 90
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 90
+algorithm = "ChaCha20-Poly1305"
+usage = "data-encryption"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 90
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 97
+algorithm = "ECDH"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 97
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 97
+algorithm = "AES-128-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 97
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 98
+algorithm = "ECDH"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 98
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 98
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 98
+algorithm = "ChaCha20-Poly1305"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 98
+algorithm = "AES-128-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 98
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 99
+algorithm = "ECDH"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 99
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 99
+algorithm = "AES-256-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 99
+algorithm = "ChaCha20-Poly1305"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 99
+algorithm = "SHA-384"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 102
+algorithm = "AES-128-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 102
+algorithm = "ChaCha20-Poly1305"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 102
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 110
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 110
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 111
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 111
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 112
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 112
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 113
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 113
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 114
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 115
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 115
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 116
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 116
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 117
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 117
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 118
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 118
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 119
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 119
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 120
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 120
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 121
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 121
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 122
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 122
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 123
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 123
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 128
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 128
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 130
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 130
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 131
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 131
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 135
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 135
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 137
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 137
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 138
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 138
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 141
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 143
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 143
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 144
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 144
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 147
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 147
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 148
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 148
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 151
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 151
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 152
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 152
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 155
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 155
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 156
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 156
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 159
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 159
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 160
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 160
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 163
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 163
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 164
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 164
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 174
+algorithm = "ECDH-P256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 174
+algorithm = "X25519"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 182
+algorithm = "ECDH-P384"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 182
+algorithm = "X25519"
+usage = "key-establishment"
+
+[[label]]
+file = "src/crypto/ring/mod.rs"
+line = 182
+algorithm = "ECDH-P256"
+usage = "key-establishment"

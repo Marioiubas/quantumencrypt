@@ -1,0 +1,910 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Hand-written; optional labels marked "reference (mechanical)" were added by
+# the reference rule applied to code identifiers before any scan.
+schema_version = 1
+repo = "nimbus-jose-jwt"
+files = [
+    "crypto/impl/RSASSA.java",
+    "crypto/impl/ECDSA.java",
+    "crypto/impl/AESGCM.java",
+    "crypto/impl/RSA_OAEP_SHA2.java",
+    "crypto/impl/HMAC.java",
+]
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 24
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 25
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 26
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 38
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "class definition"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 52
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 56
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 58
+end_line = 59
+algorithm = "RSA"
+usage = "authentication"
+note = "RS256 SHA256withRSA"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 59
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 63
+end_line = 64
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 64
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 68
+end_line = 69
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 69
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 73
+end_line = 74
+algorithm = "RSA"
+usage = "authentication"
+note = "PS256 RSASSA-PSS"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 74
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 78
+end_line = 79
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 79
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 83
+end_line = 84
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 84
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 88
+end_line = 89
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 89
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 93
+end_line = 94
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 94
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 98
+end_line = 99
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 99
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 103
+end_line = 104
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 104
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 108
+end_line = 109
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 109
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 113
+end_line = 114
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 114
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 120
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "supported list reference"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 123
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 128
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 131
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 134
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+note = "Signature.getInstance(variable)"
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 136
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSASSA.java"
+line = 156
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 24
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 25
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 26
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 32
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 43
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "class definition"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 56
+algorithm = "EC"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 59
+algorithm = "EC"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 79
+end_line = 80
+algorithm = "ECDSA-P256"
+usage = "authentication"
+note = "P-256 -> ES256"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 81
+end_line = 82
+algorithm = "ECDSA-secp256k1"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 83
+end_line = 84
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 85
+end_line = 86
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 105
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 111
+end_line = 112
+algorithm = "ECDSA-P256"
+usage = "authentication"
+note = "SHA256withECDSA"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 112
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 113
+end_line = 114
+algorithm = "ECDSA-secp256k1"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 114
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 115
+end_line = 116
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 116
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 117
+end_line = 118
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 118
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 123
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 128
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 130
+algorithm = "Signature (key-dependent)"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 152
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "signature length"
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 156
+algorithm = "ECDSA-secp256k1"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 160
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 164
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 172
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 357
+algorithm = "EC"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 363
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 365
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/ECDSA.java"
+line = 406
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 28
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 45
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+note = "class definition"
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 109
+algorithm = "AES"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 117
+algorithm = "AES-GCM"
+usage = "data-encryption"
+note = "AES/GCM/NoPadding"
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 119
+algorithm = "AES-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 122
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 165
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 168
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 222
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 233
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 265
+algorithm = "AES"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 270
+algorithm = "AES-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 272
+algorithm = "AES-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 275
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/AESGCM.java"
+line = 295
+algorithm = "AES-GCM"
+usage = "data-encryption"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 27
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 34
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 36
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+note = "import"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 50
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+note = "class definition"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 56
+algorithm = "RSA"
+usage = "key-establishment"
+note = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 56
+algorithm = "SHA-256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 62
+algorithm = "RSA"
+usage = "key-establishment"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 62
+algorithm = "SHA-384"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 68
+algorithm = "RSA"
+usage = "key-establishment"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 68
+algorithm = "SHA-512"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 74
+algorithm = "SHA-256"
+usage = "key-establishment"
+note = "OAEP digest name"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 80
+algorithm = "SHA-384"
+usage = "key-establishment"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 85
+algorithm = "SHA-512"
+usage = "key-establishment"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 103
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 114
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 116
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 117
+algorithm = "SHA-256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 118
+algorithm = "SHA-256"
+usage = "key-establishment"
+optional = true
+note = "MGF1 hash"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 120
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 121
+algorithm = "SHA-384"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 122
+algorithm = "SHA-384"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 124
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 125
+algorithm = "SHA-512"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 126
+algorithm = "SHA-512"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 132
+algorithm = "RSA"
+usage = "key-establishment"
+note = "OAEP parameters"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 133
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 184
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 186
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 187
+algorithm = "SHA-256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 188
+algorithm = "SHA-256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 190
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 191
+algorithm = "SHA-384"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 192
+algorithm = "SHA-384"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 194
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 195
+algorithm = "SHA-512"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 196
+algorithm = "SHA-512"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 202
+algorithm = "RSA"
+usage = "key-establishment"
+note = "OAEP parameters"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 203
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 209
+algorithm = "AES"
+usage = "data-encryption"
+note = "unwrapped CEK is an AES key"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 212
+algorithm = "AES"
+usage = "data-encryption"
+
+[[label]]
+file = "crypto/impl/RSA_OAEP_SHA2.java"
+line = 229
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "crypto/impl/HMAC.java"
+line = 42
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+note = "class definition"

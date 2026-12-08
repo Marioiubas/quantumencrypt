@@ -1,0 +1,917 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Generated from a terse spec; one [[label]] per algorithm per site.
+schema_version = 1
+repo = "rustls-webpki"
+files = [
+    "src/ring_algs.rs",
+    "src/aws_lc_rs_algs.rs",
+]
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 48
+end_line = 52
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 48
+end_line = 52
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 55
+end_line = 59
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 55
+end_line = 59
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 62
+end_line = 66
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 62
+end_line = 66
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 69
+end_line = 73
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 69
+end_line = 73
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 77
+end_line = 81
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 77
+end_line = 81
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 85
+end_line = 89
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 85
+end_line = 89
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 93
+end_line = 97
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 93
+end_line = 97
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 111
+end_line = 118
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 111
+end_line = 118
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 132
+end_line = 139
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 132
+end_line = 139
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 153
+end_line = 160
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 153
+end_line = 160
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 164
+end_line = 168
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 164
+end_line = 168
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 175
+end_line = 180
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 175
+end_line = 180
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 187
+end_line = 192
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 187
+end_line = 192
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 199
+end_line = 204
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 199
+end_line = 204
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 207
+end_line = 211
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 222
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 222
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 223
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 223
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 224
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 226
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 226
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 228
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 228
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 230
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 230
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 232
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 232
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 234
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 234
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 236
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 236
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 238
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 238
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 240
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 240
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 241
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/ring_algs.rs"
+line = 241
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 30
+end_line = 33
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 30
+end_line = 33
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 30
+end_line = 33
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 58
+end_line = 62
+algorithm = "ML-DSA-44"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 65
+end_line = 69
+algorithm = "ML-DSA-65"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 72
+end_line = 76
+algorithm = "ML-DSA-87"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 79
+end_line = 83
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 79
+end_line = 83
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 86
+end_line = 90
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 86
+end_line = 90
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 93
+end_line = 97
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 93
+end_line = 97
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 100
+end_line = 104
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 100
+end_line = 104
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 107
+end_line = 111
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 107
+end_line = 111
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 114
+end_line = 118
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 114
+end_line = 118
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 121
+end_line = 125
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 121
+end_line = 125
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 128
+end_line = 132
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 128
+end_line = 132
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 135
+end_line = 139
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 135
+end_line = 139
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 142
+end_line = 146
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 142
+end_line = 146
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 149
+end_line = 153
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 149
+end_line = 153
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 156
+end_line = 160
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 156
+end_line = 160
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 173
+end_line = 180
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 173
+end_line = 180
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 193
+end_line = 200
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 193
+end_line = 200
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 213
+end_line = 220
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 213
+end_line = 220
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 223
+end_line = 227
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 223
+end_line = 227
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 233
+end_line = 238
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 233
+end_line = 238
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 244
+end_line = 249
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 244
+end_line = 249
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 255
+end_line = 260
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 255
+end_line = 260
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 263
+end_line = 267
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 279
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 279
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 280
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 280
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 281
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 281
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 282
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 282
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 283
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 283
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 284
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 285
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 285
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 286
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 286
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 287
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 287
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 288
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 288
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 289
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 289
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 290
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 290
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 291
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 291
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 293
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 293
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 294
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 294
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 295
+algorithm = "ML-DSA-44"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 296
+algorithm = "ML-DSA-65"
+usage = "authentication"
+
+[[label]]
+file = "src/aws_lc_rs_algs.rs"
+line = 297
+algorithm = "ML-DSA-87"
+usage = "authentication"

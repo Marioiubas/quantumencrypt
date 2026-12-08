@@ -1,0 +1,730 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Generated from a terse spec; one [[label]] per algorithm per site.
+schema_version = 1
+repo = "jose"
+files = [
+    "dist/webapi/key/generate_key_pair.js",
+    "dist/webapi/key/generate_secret.js",
+    "dist/webapi/lib/jws_algorithms.js",
+    "dist/webapi/lib/jwe_algorithms.js",
+]
+
+[[label]]
+file = "dist/webapi/key/generate_key_pair.js"
+line = 5
+algorithm = "RSA-2048"
+usage = "authentication"
+note = "default modulusLength"
+
+[[label]]
+file = "dist/webapi/key/generate_key_pair.js"
+line = 6
+algorithm = "RSA-2048"
+usage = "authentication"
+optional = true
+note = "minimum modulusLength check"
+
+[[label]]
+file = "dist/webapi/key/generate_key_pair.js"
+line = 15
+algorithm = "ECDH-P256"
+usage = "key-establishment"
+note = "default crv for ECDH-ES key pairs"
+
+[[label]]
+file = "dist/webapi/key/generate_key_pair.js"
+line = 16
+algorithm = "ECDH-P256"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_key_pair.js"
+line = 16
+algorithm = "ECDH-P384"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_key_pair.js"
+line = 16
+algorithm = "ECDH-P521"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_key_pair.js"
+line = 16
+algorithm = "X25519"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_key_pair.js"
+line = 22
+end_line = 26
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 7
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 8
+algorithm = "HMAC-SHA-384"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 9
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 10
+algorithm = "HMAC"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 12
+algorithm = "AES-128-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 12
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 13
+algorithm = "AES-192-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 13
+algorithm = "HMAC-SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 14
+algorithm = "AES-256-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 14
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 16
+algorithm = "AES-128-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 17
+algorithm = "AES-192-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 18
+algorithm = "AES-256-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 19
+algorithm = "AES-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 21
+algorithm = "AES-128-GCM"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 22
+algorithm = "AES-192-GCM"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 23
+algorithm = "AES-256-GCM"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 24
+algorithm = "AES-128-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 25
+algorithm = "AES-192-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 26
+algorithm = "AES-256-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/key/generate_secret.js"
+line = 27
+algorithm = "AES-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 5
+algorithm = "HMAC"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 9
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 11
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 15
+algorithm = "RSA-2048"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 20
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 23
+end_line = 24
+algorithm = "ECDSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 29
+end_line = 32
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 50
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 51
+algorithm = "HMAC-SHA-384"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 52
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 53
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 53
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 54
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 54
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 55
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 55
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 56
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 56
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 57
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 57
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 58
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 58
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 59
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 59
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 60
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 60
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 61
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 61
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 62
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 63
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 64
+algorithm = "ML-DSA-44"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 65
+algorithm = "ML-DSA-65"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jws_algorithms.js"
+line = 66
+algorithm = "ML-DSA-87"
+usage = "authentication"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 9
+algorithm = "RSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 11
+algorithm = "RSA"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 18
+algorithm = "ECDH"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 18
+algorithm = "ECDSA"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 21
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 23
+end_line = 24
+algorithm = "X25519"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 27
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 38
+algorithm = "AES-GCM"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 38
+algorithm = "AES-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 48
+algorithm = "PBKDF2"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 58
+algorithm = "AES-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 62
+algorithm = "RSA"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 62
+algorithm = "SHA-1"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 63
+algorithm = "RSA"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 63
+algorithm = "SHA-256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 64
+algorithm = "RSA"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 64
+algorithm = "SHA-384"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 65
+algorithm = "RSA"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 65
+algorithm = "SHA-512"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 66
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 67
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 67
+algorithm = "AES-128-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 68
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 68
+algorithm = "AES-192-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 69
+algorithm = "ECDH"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 69
+algorithm = "AES-256-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 70
+algorithm = "AES-128-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 71
+algorithm = "AES-192-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 72
+algorithm = "AES-256-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 73
+algorithm = "AES-128-GCM"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 74
+algorithm = "AES-192-GCM"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 75
+algorithm = "AES-256-GCM"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 76
+algorithm = "PBKDF2"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 76
+algorithm = "HMAC-SHA-256"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 76
+algorithm = "AES-128-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 77
+algorithm = "PBKDF2"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 77
+algorithm = "HMAC-SHA-384"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 77
+algorithm = "AES-192-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 78
+algorithm = "PBKDF2"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 78
+algorithm = "HMAC-SHA-512"
+usage = "key-establishment"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 78
+algorithm = "AES-256-KW"
+usage = "key-establishment"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 84
+algorithm = "AES-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 84
+algorithm = "AES-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 93
+algorithm = "AES-128-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 94
+algorithm = "AES-192-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 95
+algorithm = "AES-256-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 96
+algorithm = "AES-128-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 96
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 97
+algorithm = "AES-192-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 97
+algorithm = "HMAC-SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 98
+algorithm = "AES-256-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "dist/webapi/lib/jwe_algorithms.js"
+line = 98
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+optional = true

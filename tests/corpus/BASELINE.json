@@ -1,0 +1,268 @@
+{
+ "schema_version": 1,
+ "description": "Precision and recall of `aegisq scan` on tests/corpus, written by scripts/corpus_eval.py --update-baseline. CI fails when any split and language falls below these values.",
+ "aegisq_version": "0.6.0-dev",
+ "labels_sha256": "bd59d333389e9f32a975f54811f64612b51468cf74e90d8c815019d3c386f50d",
+ "splits": {
+  "holdout": {
+   "languages": {
+    "javascript": {
+     "labels": 3,
+     "tp": 0,
+     "fp": 0,
+     "fn": 3,
+     "exact": 0,
+     "usage_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": null,
+     "recall": 0.0
+    },
+    "rust": {
+     "labels": 41,
+     "tp": 5,
+     "fp": 0,
+     "fn": 36,
+     "exact": 5,
+     "usage_agree": 5,
+     "duplicates": 0,
+     "optional_hit": 6,
+     "precision": 1.0,
+     "recall": 0.121951
+    }
+   },
+   "total": {
+    "labels": 44,
+    "tp": 5,
+    "fp": 0,
+    "fn": 39,
+    "exact": 5,
+    "usage_agree": 5,
+    "duplicates": 0,
+    "optional_hit": 6,
+    "precision": 1.0,
+    "recall": 0.113636
+   }
+  },
+  "train": {
+   "languages": {
+    "go": {
+     "labels": 22,
+     "tp": 3,
+     "fp": 0,
+     "fn": 19,
+     "exact": 3,
+     "usage_agree": 3,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.136364
+    },
+    "java": {
+     "labels": 34,
+     "tp": 4,
+     "fp": 0,
+     "fn": 30,
+     "exact": 4,
+     "usage_agree": 4,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.117647
+    },
+    "javascript": {
+     "labels": 107,
+     "tp": 11,
+     "fp": 0,
+     "fn": 96,
+     "exact": 11,
+     "usage_agree": 9,
+     "duplicates": 1,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.102804
+    },
+    "python": {
+     "labels": 68,
+     "tp": 4,
+     "fp": 0,
+     "fn": 64,
+     "exact": 4,
+     "usage_agree": 4,
+     "duplicates": 0,
+     "optional_hit": 12,
+     "precision": 1.0,
+     "recall": 0.058824
+    },
+    "rust": {
+     "labels": 217,
+     "tp": 172,
+     "fp": 0,
+     "fn": 45,
+     "exact": 172,
+     "usage_agree": 166,
+     "duplicates": 63,
+     "optional_hit": 31,
+     "precision": 1.0,
+     "recall": 0.792627
+    },
+    "typescript": {
+     "labels": 11,
+     "tp": 1,
+     "fp": 2,
+     "fn": 10,
+     "exact": 1,
+     "usage_agree": 1,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 0.333333,
+     "recall": 0.090909
+    }
+   },
+   "total": {
+    "labels": 459,
+    "tp": 195,
+    "fp": 2,
+    "fn": 264,
+    "exact": 195,
+    "usage_agree": 187,
+    "duplicates": 64,
+    "optional_hit": 43,
+    "precision": 0.989848,
+    "recall": 0.424837
+   }
+  }
+ },
+ "repos": {
+  "authjs-core": {
+   "labels": 11,
+   "tp": 1,
+   "fp": 2,
+   "fn": 10,
+   "exact": 1,
+   "usage_agree": 1,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 0.333333,
+   "recall": 0.090909
+  },
+  "golang-jwt": {
+   "labels": 22,
+   "tp": 3,
+   "fp": 0,
+   "fn": 19,
+   "exact": 3,
+   "usage_agree": 3,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.136364
+  },
+  "jose": {
+   "labels": 85,
+   "tp": 9,
+   "fp": 0,
+   "fn": 76,
+   "exact": 9,
+   "usage_agree": 7,
+   "duplicates": 1,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.105882
+  },
+  "ml-kem": {
+   "labels": 20,
+   "tp": 20,
+   "fp": 0,
+   "fn": 0,
+   "exact": 20,
+   "usage_agree": 20,
+   "duplicates": 2,
+   "optional_hit": 25,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "nimbus-jose-jwt": {
+   "labels": 34,
+   "tp": 4,
+   "fp": 0,
+   "fn": 30,
+   "exact": 4,
+   "usage_agree": 4,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.117647
+  },
+  "node-forge": {
+   "labels": 22,
+   "tp": 2,
+   "fp": 0,
+   "fn": 20,
+   "exact": 2,
+   "usage_agree": 2,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.090909
+  },
+  "pyjwt": {
+   "labels": 68,
+   "tp": 4,
+   "fp": 0,
+   "fn": 64,
+   "exact": 4,
+   "usage_agree": 4,
+   "duplicates": 0,
+   "optional_hit": 12,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.058824
+  },
+  "rcgen": {
+   "labels": 62,
+   "tp": 44,
+   "fp": 0,
+   "fn": 18,
+   "exact": 44,
+   "usage_agree": 38,
+   "duplicates": 0,
+   "optional_hit": 4,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.709677
+  },
+  "rustls": {
+   "labels": 67,
+   "tp": 42,
+   "fp": 0,
+   "fn": 25,
+   "exact": 42,
+   "usage_agree": 42,
+   "duplicates": 5,
+   "optional_hit": 2,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.626866
+  },
+  "rustls-webpki": {
+   "labels": 68,
+   "tp": 66,
+   "fp": 0,
+   "fn": 2,
+   "exact": 66,
+   "usage_agree": 66,
+   "duplicates": 56,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 1.0,
+   "recall": 0.970588
+  }
+ }
+}

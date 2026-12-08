@@ -1,0 +1,868 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Hand-written; optional labels marked "reference (mechanical)" were added by
+# the reference rule applied to code identifiers before any scan.
+schema_version = 1
+repo = "golang-jwt"
+files = [
+    "ecdsa.go",
+    "rsa.go",
+    "rsa_pss.go",
+    "hmac.go",
+    "ed25519.go",
+]
+
+[[label]]
+file = "ecdsa.go"
+line = 5
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "ecdsa.go"
+line = 13
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ecdsa.go"
+line = 18
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "type definition"
+
+[[label]]
+file = "ecdsa.go"
+line = 27
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "declaration of the ES256 method"
+
+[[label]]
+file = "ecdsa.go"
+line = 28
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 29
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 34
+algorithm = "ECDSA-P256"
+usage = "authentication"
+note = "ES256 with crypto.SHA256, 256-bit curve"
+
+[[label]]
+file = "ecdsa.go"
+line = 34
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "hash inside ES256"
+
+[[label]]
+file = "ecdsa.go"
+line = 35
+end_line = 36
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "registration of the labelled method"
+
+[[label]]
+file = "ecdsa.go"
+line = 40
+algorithm = "ECDSA-P384"
+usage = "authentication"
+note = "ES384"
+
+[[label]]
+file = "ecdsa.go"
+line = 40
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 41
+end_line = 42
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 46
+algorithm = "ECDSA-P521"
+usage = "authentication"
+note = "ES512 on the 521-bit curve"
+
+[[label]]
+file = "ecdsa.go"
+line = 46
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 47
+end_line = 48
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 52
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "method receiver"
+
+[[label]]
+file = "ecdsa.go"
+line = 58
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 60
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "key type"
+
+[[label]]
+file = "ecdsa.go"
+line = 62
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 63
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ecdsa.go"
+line = 69
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ecdsa.go"
+line = 83
+algorithm = "ECDSA"
+usage = "authentication"
+note = "ecdsa.Verify"
+
+[[label]]
+file = "ecdsa.go"
+line = 87
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ecdsa.go"
+line = 92
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 94
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 96
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ecdsa.go"
+line = 97
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ecdsa.go"
+line = 111
+algorithm = "ECDSA"
+usage = "authentication"
+note = "ecdsa.Sign"
+
+[[label]]
+file = "ecdsa.go"
+line = 112
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "rsa.go"
+line = 6
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "rsa.go"
+line = 11
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "type definition"
+
+[[label]]
+file = "rsa.go"
+line = 18
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 19
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 20
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 25
+algorithm = "RSA"
+usage = "authentication"
+note = "RS256"
+
+[[label]]
+file = "rsa.go"
+line = 25
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 26
+end_line = 27
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 31
+algorithm = "RSA"
+usage = "authentication"
+note = "RS384"
+
+[[label]]
+file = "rsa.go"
+line = 31
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 32
+end_line = 33
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 37
+algorithm = "RSA"
+usage = "authentication"
+note = "RS512"
+
+[[label]]
+file = "rsa.go"
+line = 37
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 38
+end_line = 39
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 43
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 49
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 50
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 53
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 65
+algorithm = "RSA"
+usage = "authentication"
+note = "rsa.VerifyPKCS1v15"
+
+[[label]]
+file = "rsa.go"
+line = 70
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 71
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 75
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa.go"
+line = 88
+algorithm = "RSA"
+usage = "authentication"
+note = "rsa.SignPKCS1v15"
+
+[[label]]
+file = "rsa_pss.go"
+line = 6
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "rsa_pss.go"
+line = 10
+end_line = 12
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "type definition"
+
+[[label]]
+file = "rsa_pss.go"
+line = 17
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 22
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 23
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 24
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 29
+end_line = 33
+algorithm = "RSA"
+usage = "authentication"
+note = "PS256"
+
+[[label]]
+file = "rsa_pss.go"
+line = 32
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 34
+end_line = 39
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "PSS options"
+
+[[label]]
+file = "rsa_pss.go"
+line = 41
+end_line = 42
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 46
+end_line = 50
+algorithm = "RSA"
+usage = "authentication"
+note = "PS384"
+
+[[label]]
+file = "rsa_pss.go"
+line = 49
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 51
+end_line = 56
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 58
+end_line = 59
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 63
+end_line = 67
+algorithm = "RSA"
+usage = "authentication"
+note = "PS512"
+
+[[label]]
+file = "rsa_pss.go"
+line = 66
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 68
+end_line = 73
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 75
+end_line = 76
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 82
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 83
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 85
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 86
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "rsa_pss.go"
+line = 103
+algorithm = "RSA"
+usage = "authentication"
+note = "rsa.VerifyPSS"
+
+[[label]]
+file = "rsa_pss.go"
+line = 108
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 109
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 112
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "rsa_pss.go"
+line = 113
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "rsa_pss.go"
+line = 127
+algorithm = "RSA"
+usage = "authentication"
+note = "rsa.SignPSS"
+
+[[label]]
+file = "hmac.go"
+line = 5
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "hmac.go"
+line = 11
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+note = "type definition"
+
+[[label]]
+file = "hmac.go"
+line = 18
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 19
+algorithm = "HMAC-SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 20
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 26
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+note = "HS256"
+
+[[label]]
+file = "hmac.go"
+line = 27
+end_line = 28
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 32
+algorithm = "HMAC-SHA-384"
+usage = "authentication"
+note = "HS384"
+
+[[label]]
+file = "hmac.go"
+line = 33
+end_line = 34
+algorithm = "HMAC-SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 38
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+note = "HS512"
+
+[[label]]
+file = "hmac.go"
+line = 39
+end_line = 40
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 44
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 58
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 73
+algorithm = "HMAC"
+usage = "authentication"
+note = "hmac.New"
+
+[[label]]
+file = "hmac.go"
+line = 75
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+note = "hmac.Equal"
+
+[[label]]
+file = "hmac.go"
+line = 91
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "hmac.go"
+line = 97
+algorithm = "HMAC"
+usage = "authentication"
+note = "hmac.New"
+
+[[label]]
+file = "ed25519.go"
+line = 5
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "ed25519.go"
+line = 11
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ed25519.go"
+line = 16
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "type definition"
+
+[[label]]
+file = "ed25519.go"
+line = 20
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ed25519.go"
+line = 24
+end_line = 26
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "registration"
+
+[[label]]
+file = "ed25519.go"
+line = 30
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ed25519.go"
+line = 31
+algorithm = "Ed25519"
+usage = "authentication"
+note = "alg EdDSA"
+
+[[label]]
+file = "ed25519.go"
+line = 36
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ed25519.go"
+line = 37
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ed25519.go"
+line = 40
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ed25519.go"
+line = 44
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ed25519.go"
+line = 49
+algorithm = "Ed25519"
+usage = "authentication"
+note = "ed25519.Verify"
+
+[[label]]
+file = "ed25519.go"
+line = 50
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ed25519.go"
+line = 58
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ed25519.go"
+line = 59
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ed25519.go"
+line = 62
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "ed25519.go"
+line = 66
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "ed25519.go"
+line = 73
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"

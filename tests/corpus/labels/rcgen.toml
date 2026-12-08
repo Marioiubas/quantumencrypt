@@ -1,0 +1,1271 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Generated from a terse spec; one [[label]] per algorithm per site.
+schema_version = 1
+repo = "rcgen"
+files = [
+    "src/sign_algo.rs",
+    "src/key_pair.rs",
+    "examples/rsa-irc-openssl.rs",
+    "examples/rsa-irc.rs",
+    "examples/sign-leaf-with-ca.rs",
+    "examples/simple.rs",
+]
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 44
+end_line = 45
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 44
+end_line = 45
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 46
+end_line = 47
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 46
+end_line = 47
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 48
+end_line = 49
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 48
+end_line = 49
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 50
+end_line = 51
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 50
+end_line = 51
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 52
+end_line = 53
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 52
+end_line = 53
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 54
+end_line = 55
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 54
+end_line = 55
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 56
+end_line = 57
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 60
+end_line = 61
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 60
+end_line = 61
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 88
+algorithm = "RSA"
+usage = "authentication"
+note = "list of supported signature algorithms"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 88
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 89
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 89
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 90
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 90
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 92
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 92
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 93
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 93
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 95
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 95
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 96
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 119
+end_line = 126
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 119
+end_line = 126
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 129
+end_line = 136
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 129
+end_line = 136
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 139
+end_line = 146
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 139
+end_line = 146
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 154
+end_line = 167
+algorithm = "RSA"
+usage = "authentication"
+note = "RSASSA-PSS"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 154
+end_line = 167
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 170
+end_line = 177
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 170
+end_line = 177
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 180
+end_line = 187
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 180
+end_line = 187
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 191
+end_line = 198
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 191
+end_line = 198
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/sign_algo.rs"
+line = 201
+end_line = 209
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 12
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 14
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 20
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 20
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 20
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 22
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 22
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 35
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 38
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 41
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 78
+algorithm = "ECDSA-P256"
+usage = "authentication"
+note = "default key generation"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 78
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 92
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 93
+algorithm = "ECDSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 96
+algorithm = "ECDSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 103
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 104
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 107
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 115
+algorithm = "RSA-2048"
+usage = "authentication"
+note = "default RSA key size"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 120
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 134
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 136
+algorithm = "RSA-2048"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 137
+algorithm = "RSA-3072"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 138
+algorithm = "RSA-4096"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 149
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 153
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 157
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 229
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 230
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 231
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 231
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 232
+end_line = 236
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 232
+end_line = 236
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 237
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 237
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 238
+end_line = 242
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 238
+end_line = 242
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 243
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 243
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 244
+end_line = 245
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 244
+end_line = 245
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 246
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 246
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 247
+end_line = 248
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 247
+end_line = 248
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 249
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 249
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 250
+end_line = 251
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 250
+end_line = 251
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 252
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 252
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 253
+end_line = 254
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 253
+end_line = 254
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 257
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 257
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 258
+end_line = 262
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 258
+end_line = 262
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 333
+end_line = 337
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 341
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 342
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 343
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 343
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 344
+end_line = 347
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 344
+end_line = 347
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 348
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 348
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 349
+end_line = 352
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 349
+end_line = 352
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 353
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 353
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 354
+end_line = 357
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 354
+end_line = 357
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 358
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 358
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 359
+end_line = 360
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 359
+end_line = 360
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 361
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 361
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 362
+end_line = 363
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 362
+end_line = 363
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 364
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 364
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 365
+end_line = 366
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 365
+end_line = 366
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 367
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 367
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 368
+end_line = 369
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 368
+end_line = 369
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 425
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 432
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 438
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 440
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 560
+end_line = 561
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 562
+end_line = 565
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 562
+end_line = 565
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 566
+end_line = 569
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 566
+end_line = 569
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 570
+end_line = 574
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 570
+end_line = 574
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 587
+end_line = 591
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 593
+end_line = 594
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 595
+end_line = 598
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 595
+end_line = 598
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 599
+end_line = 602
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 599
+end_line = 602
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 603
+end_line = 606
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 603
+end_line = 606
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 607
+end_line = 611
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 607
+end_line = 611
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 630
+end_line = 636
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 643
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 645
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 647
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 778
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 778
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 785
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 786
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 786
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 787
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 787
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 789
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 789
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 791
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 791
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 808
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/key_pair.rs"
+line = 808
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 812
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/key_pair.rs"
+line = 812
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "examples/rsa-irc-openssl.rs"
+line = 11
+algorithm = "RSA-2048"
+usage = "authentication"
+
+[[label]]
+file = "examples/rsa-irc-openssl.rs"
+line = 19
+algorithm = "SHA-512"
+usage = "integrity"
+
+[[label]]
+file = "examples/rsa-irc.rs"
+line = 3
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "examples/rsa-irc.rs"
+line = 4
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "examples/rsa-irc.rs"
+line = 16
+end_line = 17
+algorithm = "RSA-2048"
+usage = "authentication"
+
+[[label]]
+file = "examples/rsa-irc.rs"
+line = 25
+algorithm = "SHA-512"
+usage = "integrity"

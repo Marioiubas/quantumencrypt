@@ -5,8 +5,11 @@
 #
 #   scripts/verify.sh          lint, test, pure-rust, msrv, deny, cbom
 #   scripts/verify.sh --full   also the acvp-full job (downloads the pinned
-#                              NIST ACVP vector sets) and the interop-openssl35
+#                              NIST ACVP vector sets), the interop-openssl35
 #                              job (builds the pinned OpenSSL 3.5 on first use)
+#                              and the corpus job (fetches the pinned corpus
+#                              archives on first use; AEGISQ_CORPUS_MIRROR
+#                              names a directory of them for offline use)
 #
 # Needs: a Rust stable toolchain with rustfmt and clippy, the 1.90 toolchain
 # (rustup toolchain install 1.90), Go 1.24 or later, cargo-deny 0.22.3
@@ -20,7 +23,7 @@
 
 set -euo pipefail
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 
 full=0
 for arg in "$@"; do
@@ -58,6 +61,9 @@ done
 step "lint: review gates (script tests; the check itself is advisory)"
 python3 scripts/tests/test_check_review_gates.py
 python3 scripts/check_review_gates.py
+
+step "lint: labelled corpus tooling tests (offline)"
+python3 scripts/tests/test_corpus.py
 
 step "lint: ACVP vector trimming tests"
 python3 scripts/tests/test_acvp_vectors.py
@@ -154,6 +160,12 @@ if [ "$full" = 1 ]; then
         --provider aws-lc-rs --provider-cmd "$harness" --provider-timeout 120 \
         --format json --output "$out/openssl35-kat.json"
     python3 -I tools/providers/openssl35/check_report.py "$out/openssl35-kat.json" --min-pass 1500
+
+    step "corpus: precision and recall on the labelled corpus, no regression from the baseline"
+    # Fetches into ~/.cache/aegisq/corpus (or AEGISQ_CORPUS_CACHE), verified by
+    # SHA-256, and reuses verified trees afterwards.
+    python3 scripts/corpus.py fetch ${AEGISQ_CORPUS_MIRROR:+--mirror "$AEGISQ_CORPUS_MIRROR"}
+    python3 scripts/corpus_eval.py --aegisq target/release/aegisq
 fi
 
 step "all gates passed"

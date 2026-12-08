@@ -1,0 +1,139 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Generated from a terse spec; one [[label]] per algorithm per site.
+schema_version = 1
+repo = "crypto-js"
+files = [
+    "pbkdf2.js",
+    "evpkdf.js",
+    "cipher-core.js",
+]
+
+[[label]]
+file = "pbkdf2.js"
+line = 4
+algorithm = "SHA-256"
+usage = "unknown"
+optional = true
+note = "module import"
+
+[[label]]
+file = "pbkdf2.js"
+line = 4
+algorithm = "HMAC"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "pbkdf2.js"
+line = 8
+algorithm = "SHA-256"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "pbkdf2.js"
+line = 8
+algorithm = "HMAC"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "pbkdf2.js"
+line = 23
+algorithm = "SHA-256"
+usage = "unknown"
+optional = true
+note = "alias of the library object"
+
+[[label]]
+file = "pbkdf2.js"
+line = 24
+algorithm = "HMAC"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "pbkdf2.js"
+line = 29
+algorithm = "PBKDF2"
+usage = "unknown"
+optional = true
+note = "the algorithm's own definition"
+
+[[label]]
+file = "pbkdf2.js"
+line = 39
+algorithm = "SHA-256"
+usage = "unknown"
+note = "default PBKDF2 hasher"
+
+[[label]]
+file = "pbkdf2.js"
+line = 75
+algorithm = "HMAC"
+usage = "unknown"
+note = "HMAC instantiated as the PRF"
+
+[[label]]
+file = "pbkdf2.js"
+line = 137
+algorithm = "PBKDF2"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "pbkdf2.js"
+line = 138
+algorithm = "PBKDF2"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "pbkdf2.js"
+line = 143
+algorithm = "PBKDF2"
+usage = "unknown"
+optional = true
+note = "export"
+
+[[label]]
+file = "evpkdf.js"
+line = 4
+algorithm = "SHA-1"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "evpkdf.js"
+line = 4
+algorithm = "HMAC"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "evpkdf.js"
+line = 8
+algorithm = "SHA-1"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "evpkdf.js"
+line = 8
+algorithm = "HMAC"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "evpkdf.js"
+line = 23
+algorithm = "MD5"
+usage = "unknown"
+optional = true
+
+[[label]]
+file = "evpkdf.js"
+line = 39
+algorithm = "MD5"
+usage = "unknown"
+note = "default EvpKDF hasher"

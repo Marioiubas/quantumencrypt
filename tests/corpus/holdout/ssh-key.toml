@@ -1,0 +1,2518 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Generated from a terse spec; one [[label]] per algorithm per site.
+schema_version = 1
+repo = "ssh-key"
+files = [
+    "src/algorithm.rs",
+    "src/private/ecdsa.rs",
+]
+
+[[label]]
+file = "src/algorithm.rs"
+line = 17
+algorithm = "SHA-256"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 17
+algorithm = "SHA-512"
+usage = "integrity"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 26
+algorithm = "DSA"
+usage = "authentication"
+note = "certificate key type identifier"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 29
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 29
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 32
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 32
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 35
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 35
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 38
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 41
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 41
+algorithm = "SHA-1"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 44
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 44
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 47
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 47
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 50
+algorithm = "ECDSA-P256"
+usage = "authentication"
+note = "FIDO security-key ECDSA"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 50
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 53
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 56
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 57
+algorithm = "ML-DSA-44"
+usage = "authentication"
+note = "composite ML-DSA-44 + Ed25519"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 57
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 60
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 61
+algorithm = "ML-DSA-87"
+usage = "authentication"
+note = "composite ML-DSA-87 + P-384"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 61
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 64
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 64
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 67
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 67
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 70
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 70
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 76
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 76
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 79
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 79
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 82
+algorithm = "SHA-256"
+usage = "integrity"
+note = "hash algorithm identifier"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 85
+algorithm = "SHA-512"
+usage = "integrity"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 88
+algorithm = "DSA"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 91
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 94
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 94
+algorithm = "SHA-1"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 97
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 97
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "src/algorithm.rs"
+line = 100
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 103
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 104
+algorithm = "ML-DSA-44"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 104
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 107
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 108
+algorithm = "ML-DSA-87"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 108
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 115
+algorithm = "DSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 118
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 120
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 125
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 128
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 140
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 140
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 143
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 146
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 147
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 147
+algorithm = "ML-DSA-44"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 150
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 151
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 151
+algorithm = "ML-DSA-87"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 206
+algorithm = "DSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 207
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 207
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 208
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 210
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 210
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 211
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 213
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 213
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 214
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 216
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 217
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 218
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 218
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 219
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 221
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 221
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 222
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 224
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 224
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 225
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 226
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 227
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 227
+algorithm = "ML-DSA-44"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 228
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 229
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 229
+algorithm = "ML-DSA-87"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 241
+algorithm = "DSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 242
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 243
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 243
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 244
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 244
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 245
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 245
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 247
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 248
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 249
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 250
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 250
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 251
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 251
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 253
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 253
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 254
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 255
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 256
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 256
+algorithm = "ML-DSA-44"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 257
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 258
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 258
+algorithm = "ML-DSA-87"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 275
+algorithm = "DSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 276
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 277
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 277
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 278
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 278
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 279
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 279
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 281
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 282
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 283
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 284
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 285
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 285
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 286
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 287
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 288
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 288
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 289
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 289
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 290
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 291
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 292
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 292
+algorithm = "ML-DSA-44"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 293
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 294
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 294
+algorithm = "ML-DSA-87"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 302
+algorithm = "DSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 303
+algorithm = "DSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 308
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 309
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 314
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 315
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 320
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 321
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 325
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 327
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 327
+algorithm = "ML-DSA-44"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 328
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 328
+algorithm = "ML-DSA-44"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 332
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 334
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 334
+algorithm = "ML-DSA-87"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 335
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 335
+algorithm = "ML-DSA-87"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 364
+algorithm = "DSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 365
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 365
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 366
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 368
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 368
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 369
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 371
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 371
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 372
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 374
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 374
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 375
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 377
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 377
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 378
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 380
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 381
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 382
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 382
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 383
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 384
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 385
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 385
+algorithm = "ML-DSA-44"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 386
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 387
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 387
+algorithm = "ML-DSA-87"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 398
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 400
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 403
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 406
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 409
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 428
+algorithm = "ECDSA-P256"
+usage = "authentication"
+note = "curve identifier string"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 429
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 430
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 438
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 439
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 440
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 445
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 451
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 452
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 453
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 457
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 459
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 465
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 470
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 471
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 472
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 484
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 487
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 508
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 509
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 517
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 518
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 527
+algorithm = "SHA-256"
+usage = "integrity"
+note = "digest computed"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 528
+algorithm = "SHA-512"
+usage = "integrity"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 552
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 553
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 566
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 567
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 571
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/algorithm.rs"
+line = 572
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 3
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 15
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 15
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 15
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 21
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 26
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 49
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 98
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 117
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 123
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 129
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 135
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 141
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 143
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 145
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 149
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 158
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 167
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 173
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 174
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 175
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 176
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 182
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 183
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 184
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 185
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 191
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 192
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 193
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 197
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 203
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 205
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 210
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 214
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 219
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 223
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 228
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 232
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 240
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 242
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 243
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 244
+algorithm = "ECDSA-P256"
+usage = "authentication"
+note = "key generation on the selected curve"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 246
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 251
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 252
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 253
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 255
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 260
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 261
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 262
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 264
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 269
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 269
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 269
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 279
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 286
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 288
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 289
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 290
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 298
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 299
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 300
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 308
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 309
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 310
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 315
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 318
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 322
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 323
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 324
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 328
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 329
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 330
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 337
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 339
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 345
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 349
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 350
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 351
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 352
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 354
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 355
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 356
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 358
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 359
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 360
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 366
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 368
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 371
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 372
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 373
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 380
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 383
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 384
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 385
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 392
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 393
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 394
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 398
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 399
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 401
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 402
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "reference"
+
+[[label]]
+file = "src/private/ecdsa.rs"
+line = 403
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "reference"

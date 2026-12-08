@@ -1,0 +1,118 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Hand-written; optional labels marked "reference (mechanical)" were added by
+# the reference rule applied to code identifiers before any scan.
+schema_version = 1
+repo = "authjs-core"
+files = [
+    "jwt.ts",
+    "lib/utils/web.ts",
+    "lib/actions/signin/authorization-url.ts",
+    "providers/bankid-no.ts",
+    "providers/line.ts",
+    "lib/actions/callback/oauth/csrf-token.ts",
+]
+
+[[label]]
+file = "jwt.ts"
+line = 39
+algorithm = "HKDF"
+usage = "key-establishment"
+optional = true
+note = "import"
+
+[[label]]
+file = "jwt.ts"
+line = 53
+algorithm = "AES-256-CBC"
+usage = "data-encryption"
+note = "enc A256CBC-HS512"
+
+[[label]]
+file = "jwt.ts"
+line = 53
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt.ts"
+line = 105
+algorithm = "AES-256-GCM"
+usage = "data-encryption"
+note = "A256GCM accepted"
+
+[[label]]
+file = "jwt.ts"
+line = 207
+algorithm = "AES-256-CBC"
+usage = "data-encryption"
+
+[[label]]
+file = "jwt.ts"
+line = 207
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt.ts"
+line = 210
+algorithm = "AES-256-GCM"
+usage = "data-encryption"
+
+[[label]]
+file = "jwt.ts"
+line = 216
+end_line = 217
+algorithm = "HKDF"
+usage = "key-establishment"
+note = "hkdf(\"sha256\", ...)"
+
+[[label]]
+file = "jwt.ts"
+line = 217
+algorithm = "SHA-256"
+usage = "unknown"
+note = "hash behind HKDF"
+
+[[label]]
+file = "lib/utils/web.ts"
+line = 102
+algorithm = "SHA-256"
+usage = "integrity"
+note = "subtle.digest"
+
+[[label]]
+file = "lib/actions/signin/authorization-url.ts"
+line = 97
+algorithm = "SHA-256"
+usage = "integrity"
+note = "PKCE S256 support check"
+
+[[label]]
+file = "lib/actions/signin/authorization-url.ts"
+line = 104
+algorithm = "SHA-256"
+usage = "integrity"
+note = "PKCE S256"
+
+[[label]]
+file = "providers/bankid-no.ts"
+line = 145
+algorithm = "RSA"
+usage = "authentication"
+note = "userinfo RS256"
+
+[[label]]
+file = "providers/bankid-no.ts"
+line = 145
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "providers/line.ts"
+line = 93
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+note = "id_token HS256"

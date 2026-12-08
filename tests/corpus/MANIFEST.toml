@@ -1,0 +1,185 @@
+# The labelled corpus: real, permissively licensed code that uses cryptography,
+# pinned by source archive URL and SHA-256 (and, where the registry records it,
+# the upstream commit). scripts/corpus.py fetches each archive, refuses it when
+# its SHA-256 differs, and extracts `root`; scripts/corpus_eval.py scans it and
+# compares the findings with tests/corpus/labels/<id>.toml (or holdout/<id>.toml
+# for split = "holdout"). See tests/corpus/README.md.
+#
+# Archives are registry source packages, each checked against the checksum its
+# registry publishes before it was pinned: crates.io `.crate` files (whose
+# SHA-256 is also the checksum crates.io publishes and Cargo.lock records; the
+# commit comes from the crate's .cargo_vcs_info.json), npm tarballs (whose
+# SHA-512 integrity the npm registry publishes; npm records no commit), a PyPI
+# sdist (PyPI publishes its SHA-256), a Go module zip from proxy.golang.org
+# (its dirhash is in the Go checksum database; the proxy's .info names the
+# commit) and a Maven Central sources jar (Maven Central publishes its
+# SHA-256). No file from these archives is copied into this repository: labels
+# hold only paths, line numbers, algorithm names and usages.
+#
+# Adding an entry: download the archive, check it against the registry's own
+# checksum, record its SHA-256 here, label it in a session that has not
+# written detection rules, and regenerate BASELINE.json in the same commit.
+# About 20% of the entries must be held out (corpus.py checks the fraction).
+
+schema_version = 1
+
+[[repo]]
+id = "rcgen"
+language = "rust"
+split = "train"
+url = "https://static.crates.io/crates/rcgen/rcgen-0.13.2.crate"
+sha256 = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
+format = "tar.gz"
+root = "rcgen-0.13.2"
+upstream = "https://github.com/rustls/rcgen"
+version = "0.13.2"
+commit = "447322c693d6ef6420ce61fdcdb6de516c04660a"
+path_in_vcs = "rcgen"
+license = "MIT OR Apache-2.0"
+
+[[repo]]
+id = "rustls"
+language = "rust"
+split = "train"
+url = "https://static.crates.io/crates/rustls/rustls-0.23.48.crate"
+sha256 = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
+format = "tar.gz"
+root = "rustls-0.23.48"
+upstream = "https://github.com/rustls/rustls"
+version = "0.23.48"
+commit = "caa8b108a545eebbb9e7425a501660f464389a82"
+path_in_vcs = "rustls"
+license = "Apache-2.0 OR ISC OR MIT"
+
+[[repo]]
+id = "rustls-webpki"
+language = "rust"
+split = "train"
+url = "https://static.crates.io/crates/rustls-webpki/rustls-webpki-0.103.17.crate"
+sha256 = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
+format = "tar.gz"
+root = "rustls-webpki-0.103.17"
+upstream = "https://github.com/rustls/webpki"
+version = "0.103.17"
+commit = "7d4f8d83cc13d3f4169ef774aebb6319a376e000"
+license = "ISC"
+
+[[repo]]
+id = "ml-kem"
+language = "rust"
+split = "train"
+url = "https://static.crates.io/crates/ml-kem/ml-kem-0.3.4.crate"
+sha256 = "84ca78b66f46050d49fa21693ae8adab2081d8101b65d8067316b6b70b64a0d1"
+format = "tar.gz"
+root = "ml-kem-0.3.4"
+upstream = "https://github.com/RustCrypto/KEMs"
+version = "0.3.4"
+commit = "6855b16a6cca9fc1c3eaea76776a7cd50ad67846"
+path_in_vcs = "ml-kem"
+license = "Apache-2.0 OR MIT"
+
+[[repo]]
+id = "ssh-key"
+language = "rust"
+split = "holdout"
+url = "https://static.crates.io/crates/ssh-key/ssh-key-0.7.0.crate"
+sha256 = "f6bea0e1abf950d9a4512167530a3610fedd97c2c818ef5e14063ee2a4655a27"
+format = "tar.gz"
+root = "ssh-key-0.7.0"
+upstream = "https://github.com/RustCrypto/SSH"
+version = "0.7.0"
+commit = "665e6e96d43032b3e35e44d2633c97ebaf76f473"
+path_in_vcs = "ssh-key"
+license = "Apache-2.0 OR MIT"
+
+[[repo]]
+id = "jose"
+language = "javascript"
+split = "train"
+url = "https://registry.npmjs.org/jose/-/jose-6.3.0.tgz"
+sha256 = "0f5824524e8de43a1f31300a098b45714c8538af6bf30ee6623c2fb63542aa03"
+format = "tar.gz"
+root = "package"
+upstream = "https://github.com/panva/jose"
+version = "6.3.0"
+license = "MIT"
+note = "npm integrity sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg=="
+
+[[repo]]
+id = "node-forge"
+language = "javascript"
+split = "train"
+url = "https://registry.npmjs.org/node-forge/-/node-forge-1.4.4.tgz"
+sha256 = "937c17038c0a56146b282bbd8e0790579f454718b27251ce34ba0832b6bec273"
+format = "tar.gz"
+root = "package"
+upstream = "https://github.com/digitalbazaar/forge"
+version = "1.4.4"
+license = "BSD-3-Clause OR GPL-2.0"
+note = "npm integrity sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg=="
+
+[[repo]]
+id = "crypto-js"
+language = "javascript"
+split = "holdout"
+url = "https://registry.npmjs.org/crypto-js/-/crypto-js-4.2.0.tgz"
+sha256 = "2d288a658b3eae000d7fadfdfdf5fe2bec3952cb19212360db8c7686c2b6ce09"
+format = "tar.gz"
+root = "package"
+upstream = "https://github.com/brix/crypto-js"
+version = "4.2.0"
+license = "MIT"
+note = "npm integrity sha512-KALDyEYgpY+Rlob/iriUtjV6d5Eq+Y191A5g4UqLAi8CyGP9N1+FdVbkc1SxKc2r4YAYqG8JzO2KGL+AizD70Q=="
+
+[[repo]]
+id = "pyjwt"
+language = "python"
+split = "train"
+url = "https://files.pythonhosted.org/packages/43/ea/5194e52748b0da83d71e082d75496eaec6e58f419f5e184786ded517e6a9/pyjwt-2.15.1.tar.gz"
+sha256 = "4f259e80cdfb6b3fc18a7de51fd1ef9ec79652f25019bae68975ca2468a34df8"
+format = "tar.gz"
+root = "pyjwt-2.15.1"
+upstream = "https://github.com/jpadilla/pyjwt"
+version = "2.15.1"
+license = "MIT"
+note = "PyPI sdist; PyPI publishes this SHA-256 for the file"
+
+[[repo]]
+id = "golang-jwt"
+language = "go"
+split = "train"
+url = "https://proxy.golang.org/github.com/golang-jwt/jwt/v5/@v/v5.4.0.zip"
+sha256 = "b8a02e647c3f688ef0deea29d5772d09e01f1f7414904b3250a20ad063fb68e1"
+format = "zip"
+root = "github.com/golang-jwt/jwt/v5@v5.4.0"
+upstream = "https://github.com/golang-jwt/jwt"
+version = "v5.4.0"
+commit = "2f702c793f349547eac16f36d8827195c4ba142e"
+license = "MIT"
+note = "Go module zip; its dirhash matches the Go checksum database entry h1:jJN4zDEjOuLrf58D7fEGYMrWDiGczMt+IavHmCc8lvM= and the proxy's .info names the commit"
+
+[[repo]]
+id = "nimbus-jose-jwt"
+language = "java"
+split = "train"
+url = "https://repo1.maven.org/maven2/com/nimbusds/nimbus-jose-jwt/10.11/nimbus-jose-jwt-10.11-sources.jar"
+sha256 = "f4775b7c99a7862cf0a76f599f6edda88206c42dce52366c24174a8d3b425fa8"
+format = "zip"
+root = "com/nimbusds/jose"
+upstream = "https://bitbucket.org/connect2id/nimbus-jose-jwt"
+version = "10.11"
+license = "Apache-2.0"
+note = "Maven Central sources jar; Maven Central publishes this SHA-256 (.sha256) and SHA-1 1049c0fc37be085ddb7e421950cb493ecae57f75; the POM's scm tag is 10.11"
+
+[[repo]]
+id = "authjs-core"
+language = "typescript"
+split = "train"
+url = "https://registry.npmjs.org/@auth/core/-/core-0.41.3.tgz"
+sha256 = "e2d37f710957a83811c88d65a22cbbcfda89cf811970786c5e33c1d13d2171b2"
+format = "tar.gz"
+root = "package/src"
+upstream = "https://github.com/nextauthjs/next-auth"
+version = "0.41.3"
+license = "ISC"
+note = "npm @auth/core, which ships its TypeScript sources; npm integrity sha512-sJ3JMHHkXMD3aOjopv7mOBTO1Ocw4b0fAEXJBz6k7YHLpYQI6C40jCUPc5fNvUKxXRXNE1/sRISA15UrwWJBTw=="

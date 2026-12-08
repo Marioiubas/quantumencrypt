@@ -31,6 +31,7 @@ Finding fingerprints (`aegisq_core::fingerprint`) use FNV-1a, which is not crypt
 | Data | Where | What a person checks | On by default | State |
 |---|---|---|---|---|
 | Example timeline packs (NIST IR 8547, CNSA 2.0, EU coordinated PQC roadmap) | `examples/policies/` | Each entry's date, quote and mapping against its source, then writes their name and the date into its `verified_by` (`scripts/check_policy_packs.py --release` fails until every entry has one) | No: examples, never loaded by default; every output labelled `UNREVIEWED` | no entry verified (15 entries); written by an agent from sources read on 2026-12-07 |
+| Corpus labels (precision and recall baseline) | `tests/corpus/labels/`, `tests/corpus/holdout/` | A random sample of 50 required labels against the pinned sources: that each line names the algorithm, with the right name and usage ([tests/corpus/README.md](../tests/corpus/README.md) shows how to draw the sample) | Not shipped; used by the `corpus` CI gate | pending: no label spot-checked (12 packages, 503 required labels); written by agent sessions that wrote no detection rules, on 2026-12-08 |
 
 ## Known gaps before a G-SEC review can be recorded
 

@@ -1,0 +1,1240 @@
+# Labels for tests/corpus: see tests/corpus/README.md for the method.
+# Hand-written; optional labels marked "reference (mechanical)" were added by
+# the reference rule applied to code identifiers before any scan.
+schema_version = 1
+repo = "pyjwt"
+files = [
+    "jwt/algorithms.py",
+]
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 4
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 42
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 43
+algorithm = "ECDSA-secp256k1"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 44
+algorithm = "ECDSA-P256"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 45
+algorithm = "ECDSA-P384"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 46
+algorithm = "ECDSA-P521"
+usage = "authentication"
+optional = true
+note = "import"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 47
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 48
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 49
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 50
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 51
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 53
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 54
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 55
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 57
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 58
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 59
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 61
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 62
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 63
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 64
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 65
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 66
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 67
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 68
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 69
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 89
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 90
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 92
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 92
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 97
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 97
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 97
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 97
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 101
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 101
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 101
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 101
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 127
+algorithm = "RSA"
+usage = "authentication"
+note = "requires_cryptography list"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 128
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 129
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 130
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 131
+algorithm = "ECDSA-secp256k1"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 132
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 133
+algorithm = "ECDSA-P521"
+usage = "authentication"
+note = "ES521"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 134
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 135
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 136
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 137
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 138
+algorithm = "Ed25519"
+usage = "authentication"
+note = "EdDSA"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 148
+algorithm = "HMAC-SHA-256"
+usage = "authentication"
+note = "HS256"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 148
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 149
+algorithm = "HMAC-SHA-384"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 149
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 150
+algorithm = "HMAC-SHA-512"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 150
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 156
+algorithm = "RSA"
+usage = "authentication"
+note = "RS256"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 156
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 157
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 157
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 158
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 158
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 159
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 159
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 160
+algorithm = "ECDSA-secp256k1"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 160
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 161
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 161
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 162
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 162
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 163
+end_line = 164
+algorithm = "ECDSA-P521"
+usage = "authentication"
+note = "ES512"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 164
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 166
+algorithm = "RSA"
+usage = "authentication"
+note = "PS256"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 166
+algorithm = "SHA-256"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 167
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 167
+algorithm = "SHA-384"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 168
+algorithm = "RSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 168
+algorithm = "SHA-512"
+usage = "authentication"
+optional = true
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 169
+algorithm = "Ed25519"
+usage = "authentication"
+note = "EdDSA"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 314
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+note = "class definition"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 320
+algorithm = "SHA-256"
+usage = "authentication"
+note = "hash for HMAC"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 321
+algorithm = "SHA-384"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 322
+algorithm = "SHA-512"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 494
+algorithm = "HMAC"
+usage = "authentication"
+note = "hmac.new"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 497
+algorithm = "HMAC"
+usage = "authentication"
+optional = true
+note = "hmac.compare_digest"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 502
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "class definition"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 508
+algorithm = "SHA-256"
+usage = "authentication"
+note = "hash for RSASSA"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 509
+algorithm = "SHA-384"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 510
+algorithm = "SHA-512"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 514
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 516
+algorithm = "RSA-2048"
+usage = "authentication"
+optional = true
+note = "minimum key size warning"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 543
+algorithm = "RSA"
+usage = "authentication"
+note = "ssh-rsa key prefix"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 546
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 552
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 557
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 580
+algorithm = "RSA"
+usage = "authentication"
+note = "kty RSA"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 597
+algorithm = "RSA"
+usage = "authentication"
+note = "kty RSA"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 622
+algorithm = "RSA"
+usage = "authentication"
+note = "kty RSA check"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 641
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 647
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 658
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 662
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 666
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 667
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 668
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 675
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 682
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 683
+algorithm = "RSA"
+usage = "authentication"
+note = "PKCS1v15 signature"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 686
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 688
+algorithm = "RSA"
+usage = "authentication"
+note = "PKCS1v15 verification"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 693
+algorithm = "ECDSA"
+usage = "authentication"
+optional = true
+note = "class definition"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 699
+algorithm = "SHA-256"
+usage = "authentication"
+note = "hash for ECDSA"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 700
+algorithm = "SHA-384"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 701
+algorithm = "SHA-512"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 705
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 711
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 743
+algorithm = "ECDSA"
+usage = "authentication"
+note = "ecdsa-sha2- key prefix"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 750
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 756
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 760
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 761
+algorithm = "ECDSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 774
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 777
+algorithm = "ECDSA"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 792
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 794
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 799
+end_line = 800
+algorithm = "ECDSA-P256"
+usage = "authentication"
+note = "crv P-256"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 801
+end_line = 802
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 803
+end_line = 804
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 805
+end_line = 806
+algorithm = "ECDSA-secp256k1"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 811
+algorithm = "EC"
+usage = "authentication"
+note = "kty EC"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 823
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 846
+algorithm = "EC"
+usage = "authentication"
+note = "kty EC check"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 856
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 858
+end_line = 860
+algorithm = "ECDSA-P256"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 865
+end_line = 867
+algorithm = "ECDSA-P384"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 872
+end_line = 874
+algorithm = "ECDSA-P521"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 879
+end_line = 881
+algorithm = "ECDSA-secp256k1"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 889
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 904
+algorithm = "EC"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 908
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "class definition"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 913
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 916
+end_line = 919
+algorithm = "RSA"
+usage = "authentication"
+note = "PSS with MGF1"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 924
+algorithm = "RSA"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 929
+end_line = 932
+algorithm = "RSA"
+usage = "authentication"
+note = "PSS with MGF1"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 950
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 951
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 952
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 953
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 984
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 984
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1015
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1015
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1033
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1033
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1038
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1038
+algorithm = "Ed448"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1051
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1051
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1063
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1063
+algorithm = "Ed448"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1094
+algorithm = "Ed25519"
+usage = "authentication"
+note = "supported curves"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1094
+algorithm = "Ed448"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1103
+end_line = 1104
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1105
+algorithm = "Ed448"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1107
+algorithm = "Ed25519"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1107
+algorithm = "Ed448"
+usage = "authentication"
+optional = true
+note = "reference (mechanical)"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1108
+end_line = 1109
+algorithm = "Ed25519"
+usage = "authentication"
+
+[[label]]
+file = "jwt/algorithms.py"
+line = 1111
+algorithm = "Ed448"
+usage = "authentication"
