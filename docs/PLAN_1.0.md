@@ -796,6 +796,14 @@ Exit criteria:
 - ROADMAP binary/archive and KMS items checked; HSM/PKCS#11 moved to post-1.0.
 - Version 0.7.0 and CHANGELOG; ready-to-tag note; then 0.8.0-dev.
 
+Amended at the v0.7 close (lead):
+- The threat rows are T31-T33, not T20-T22 (see the amendment at the top of v0.7).
+- From 2026-12-08 GitHub Actions refused to start any job for account billing, so CI confirmed nothing from `50dac00` onwards; every push in v0.7 was gated on a full local `scripts/verify.sh`. `--full` (acvp-full, OpenSSL 3.5, corpus) was not run in v0.7 and must run before 1.0.0-rc.
+- Integrator agents were cut off while `verify.sh` (30-60 minutes) was still running, twice. From 07-05 on, the integrator merges and runs targeted checks only, and the lead runs the full `verify.sh`, pushes and removes the worktrees.
+- Lead decisions: a file named with `--kms-export` that is not an export falls back to the ordinary rules (naming a file never hides a finding); key identifiers (AWS KeyId, GCP key ring and key, Azure key name), kept only when identifier-shaped, are allowed in KMS evidence so findings in one export can be told apart. Image findings are labelled `image!<layer digest>!<path>`, matching JAR labels, rather than the plan's `image:layer-digest:path`.
+- Deferred to after 1.0 (ROADMAP): images over 64 MiB (read in memory), zstd layers, layer digest verification, Terraform `.tf.json`, state over 2 MiB, BKS/UBER key stores, key stores on disk outside archives, static linking, `dlopen`, Mach-O, runtime algorithm strings in CNG/EVP calls, HSM and PKCS#11.
+- For 09-02: the new fuzz targets (`jar`, `elf_pe`, `oci`, `hcl`, `kms_json`) join the sustained campaign.
+
 ## v0.8
 
 Probe coverage for the protocols banks run (STARTTLS SMTP/LDAP/PostgreSQL, TLS 1.0/1.1 detection, SOCKS5), with allow-list semantics specified and tightened first: one address per entry, the resolved IP recorded, an optional address pin and an audit log.
