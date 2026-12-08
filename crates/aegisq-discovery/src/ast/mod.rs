@@ -17,7 +17,10 @@
 //! 3. **No matches inside strings or comments.** A rule match that starts in
 //!    a string literal or comment (`print("hashlib.md5(")`, `# rsa.generate…`)
 //!    is discarded. In a rendered call, a match must also start in the callee,
-//!    not in the arguments.
+//!    not in the arguments. The analysis still tells the two apart (see
+//!    [`Analysis::in_string_literal`]), so that string-only rules, such as
+//!    the AI endpoint and model-name rules, can match inside string literals
+//!    while comments stay excluded for every rule.
 //! 4. **Option bags** (grammars with object literals: TypeScript and
 //!    JavaScript). An object literal passed directly to a call is part of the
 //!    call's logical line: its property values resolve like arguments, and a
@@ -196,6 +199,14 @@ trait Syntax: Sync {
     /// start inside them are dropped.
     fn is_string(&self, kind: &str) -> bool;
 
+    /// The kinds among [`Self::is_string`] that are string literals proper,
+    /// where string-only rules may match ([`Analysis::string_literal_matches`]).
+    /// Inert kinds that are not literals (a regular-expression literal, JSX
+    /// text) are left out by the grammar.
+    fn is_string_literal(&self, kind: &str) -> bool {
+        self.is_string(kind)
+    }
+
     /// Comment kinds. Inert, and left out of rendered calls.
     fn is_comment(&self, kind: &str) -> bool;
 
@@ -301,6 +312,11 @@ pub struct Resolved {
 pub struct Analysis {
     /// Sorted, non-overlapping byte ranges of string literals and comments.
     inert: Vec<Range<usize>>,
+    /// The ranges of `inert` that are string literals proper
+    /// (`Syntax::is_string_literal`), sorted.
+    literals: Vec<Range<usize>>,
+    /// The ranges of `inert` that are comments, sorted.
+    comments: Vec<Range<usize>>,
     /// Sorted, non-overlapping byte ranges of option-bag property keys that
     /// a rendered logical line in `calls` is matched at instead.
     consumed: Vec<Range<usize>>,
@@ -314,12 +330,42 @@ impl Analysis {
     /// option-bag property key that a rendered logical line is matched at
     /// instead (see [`CallText::keys`]).
     pub fn is_inert(&self, offset: usize) -> bool {
-        let within = |ranges: &[Range<usize>]| {
-            let i = ranges.partition_point(|r| r.end <= offset);
-            ranges.get(i).is_some_and(|r| r.start <= offset)
-        };
-        within(&self.inert) || within(&self.consumed)
+        within(&self.inert, offset) || within(&self.consumed, offset)
     }
+
+    /// Whether byte `offset` of the file lies in a string literal. Never true
+    /// in a comment, a regular-expression literal or JSX text.
+    pub fn in_string_literal(&self, offset: usize) -> bool {
+        within(&self.literals, offset)
+    }
+
+    /// Whether byte `offset` of the file lies in a comment (doc comments
+    /// included).
+    pub fn in_comment(&self, offset: usize) -> bool {
+        within(&self.comments, offset)
+    }
+
+    /// The matches of `re` that lie wholly inside one string literal of
+    /// `src`, as byte ranges of `src`, in source order. For string-only
+    /// rules: a match in a comment, or one that runs past the end of its
+    /// literal, is not returned. `src` must be the text this analysis was
+    /// made from. A literal's range includes its quotes and prefix
+    /// (`"…"`, `b"…"`, `@"…"`); in an interpolated string each literal part
+    /// is a range of its own and the interpolated code is in none.
+    pub fn string_literal_matches(&self, src: &str, re: &regex::Regex) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        for r in &self.literals {
+            let Some(text) = src.get(r.clone()) else { continue };
+            out.extend(re.find_iter(text).map(|m| r.start + m.start()..r.start + m.end()));
+        }
+        out
+    }
+}
+
+/// Whether `offset` lies in one of `ranges` (sorted, non-overlapping).
+fn within(ranges: &[Range<usize>], offset: usize) -> bool {
+    let i = ranges.partition_point(|r| r.end <= offset);
+    ranges.get(i).is_some_and(|r| r.start <= offset)
 }
 
 #[cfg(feature = "ast")]
@@ -637,6 +683,8 @@ mod engine {
         // cannot exhaust the stack.
         let mut bindings = Bindings::default();
         let mut inert: Vec<Range<usize>> = Vec::new();
+        let mut literals: Vec<Range<usize>> = Vec::new();
+        let mut comments: Vec<Range<usize>> = Vec::new();
         let mut calls: Vec<Node> = Vec::new();
         let mut bags: Vec<Node> = Vec::new();
         let mut defs: Vec<Node> = Vec::new();
@@ -650,6 +698,11 @@ mod engine {
             let kind = n.kind();
             if spec.is_string(kind) || spec.is_comment(kind) {
                 inert.push(n.byte_range());
+                if spec.is_comment(kind) {
+                    comments.push(n.byte_range());
+                } else if spec.is_string_literal(kind) {
+                    literals.push(n.byte_range());
+                }
                 continue;
             }
             spec.collect_bindings(&ctx, n, &mut bindings);
@@ -666,6 +719,8 @@ mod engine {
             stack.extend(n.children(&mut c));
         }
         inert.sort_by_key(|r| r.start);
+        literals.sort_by_key(|r| r.start);
+        comments.sort_by_key(|r| r.start);
 
         // Pass 2: render calls (and option bags outside calls) that span
         // lines or use a resolvable constant. The option bags of a call that
@@ -708,7 +763,7 @@ mod engine {
         // one level deep (see `wrappers.rs`).
         rendered.extend(super::wrappers::resolve(&ctx, g, &defs, &calls, &bindings, started)?);
 
-        let mut out = Analysis { inert, consumed, calls: BTreeMap::new() };
+        let mut out = Analysis { inert, literals, comments, consumed, calls: BTreeMap::new() };
         rendered.sort_by_key(|(start, _, _)| *start);
         for (_, row, text) in rendered {
             out.calls.entry(row).or_default().push(text);
@@ -768,6 +823,64 @@ mod tests {
         assert!(a.is_inert(src.find("hashlib.md5(x)").unwrap()));
         assert!(a.is_inert(src.find("hashlib.sha1").unwrap()));
         assert!(!a.is_inert(src.find("hashlib.md5(b)").unwrap()));
+    }
+
+    /// String-only rules (AI endpoints and model names, docs/design/aibom.md
+    /// AI-00): a match inside a string literal counts, the same text in a
+    /// comment does not, in every grammar. Regular-expression literals and
+    /// JSX text are inert but are not string literals.
+    #[test]
+    fn string_only_rules_match_in_string_literals_and_not_in_comments() {
+        let re = regex::Regex::new(r"api\.openai\.com").unwrap();
+        let cases: [(Grammar, &str); 8] = [
+            (Grammar::Python, "# see https://api.openai.com/v1\nBASE = \"https://api.openai.com/v1\"\n"),
+            (
+                Grammar::Java,
+                "// https://api.openai.com/v1\n/* https://api.openai.com/v1 */\n/** https://api.openai.com/v1 */\nclass A { String u = \"https://api.openai.com/v1\"; }\n",
+            ),
+            (Grammar::Go, "package a\n// https://api.openai.com/v1\n/* https://api.openai.com/v1 */\nconst u = `https://api.openai.com/v1`\n"),
+            (Grammar::TypeScript, "// https://api.openai.com/v1\n/* https://api.openai.com/v1 */\nconst u: string = 'https://api.openai.com/v1';\n"),
+            (Grammar::Tsx, "// https://api.openai.com/v1\nconst e = <a>api.openai.com</a>;\nconst u = `https://api.openai.com/${p}`;\n"),
+            (
+                Grammar::JavaScript,
+                "// https://api.openai.com/v1\nconst r = /https:\\/\\/api.openai.com/;\nconst u = \"https://api.openai.com/v1\";\n",
+            ),
+            (Grammar::CSharp, "// https://api.openai.com/v1\n/// https://api.openai.com/v1\nclass A { string U = $\"https://api.openai.com/{v}\"; }\n"),
+            (
+                Grammar::Rust,
+                "// https://api.openai.com/v1\n/// https://api.openai.com/v1\n/* https://api.openai.com/v1 */\nconst U: &str = \"https://api.openai.com/v1\";\n",
+            ),
+        ];
+        let languages: std::collections::HashSet<Lang> = cases.iter().map(|(g, _)| g.lang()).collect();
+        assert_eq!(languages.len(), 6, "one case per grammar family: Python, Java, Go, TS/JS, C#, Rust");
+        for (g, src) in cases {
+            let a = analyze(g, src).unwrap_or_else(|| panic!("{g:?}: no analysis"));
+            let literal = src.rfind("api.openai.com").unwrap();
+            let got: Vec<usize> = a.string_literal_matches(src, &re).into_iter().map(|r| r.start).collect();
+            assert_eq!(got, vec![literal], "{g:?}: exactly the match in the string literal");
+            assert!(a.in_string_literal(literal) && !a.in_comment(literal), "{g:?}");
+            // Every other occurrence is a comment, a regex literal or JSX text:
+            // still inert for the crypto rules, never a string literal.
+            for (i, _) in src.match_indices("api.openai.com").filter(|(i, _)| *i != literal) {
+                assert!(!a.in_string_literal(i), "{g:?}: offset {i} is not in a string literal");
+                assert!(a.is_inert(i), "{g:?}: offset {i} stays inert");
+            }
+            let comment = src.find("api.openai.com").unwrap();
+            assert!(a.in_comment(comment), "{g:?}: the first occurrence is in a comment");
+        }
+    }
+
+    /// A string-only match must lie wholly inside one literal: text that
+    /// starts in a literal and runs past its end is no match.
+    #[test]
+    fn string_only_matches_stay_inside_one_literal() {
+        let re = regex::Regex::new(r"api\.openai\.com/v1\S*").unwrap();
+        let src = "u = \"https://api.openai.com/v1\" + path  # api.openai.com/v1/x\n";
+        let a = analyze(Grammar::Python, src).unwrap();
+        let got = a.string_literal_matches(src, &re);
+        assert_eq!(got.len(), 1);
+        assert_eq!(&src[got[0].clone()], "api.openai.com/v1\"");
+        assert!(a.string_literal_matches(src, &regex::Regex::new(r"\+ path").unwrap()).is_empty());
     }
 
     #[test]

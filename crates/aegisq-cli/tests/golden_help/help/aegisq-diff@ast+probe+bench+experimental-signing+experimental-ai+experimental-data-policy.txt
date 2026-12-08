@@ -1,0 +1,25 @@
+Compare two AegisQ JSON reports (from `scan --json`) to track migration progress
+
+Usage: aegisq diff [OPTIONS] <BEFORE> <AFTER>
+
+Arguments:
+  <BEFORE>  Earlier AegisQ JSON report or CycloneDX 1.6 CBOM
+  <AFTER>   Later AegisQ JSON report or CycloneDX 1.6 CBOM
+
+Options:
+  -f, --format <FORMAT>
+          Output format [default: text] [possible values: text, json, markdown]
+  -o, --output <OUTPUT>
+          Write the output to this file instead of stdout
+      --include-unchanged
+          Also list findings that did not change
+      --fail-on-new <FAIL_ON_NEW>
+          Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority
+      --reproducible
+          Accepted for symmetry with `scan --reproducible`. Diff output holds no clock or random values, so it is always byte-identical for the same two reports
+      --require-signed
+          Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an --allowed-signers key (experimental, UNREVIEWED)
+      --allowed-signers <ALLOWED_SIGNERS>
+          OpenSSH allowed-signers file for --require-signed
+  -h, --help
+          Print help

@@ -31,8 +31,8 @@
 //! The fp1 file only ever loses an entry when its finding is legitimately
 //! gone; an entry whose fingerprint changes is a break of fp1.
 //!
-//! Help text depends on the build's features (probe, bench and
-//! experimental-signing add subcommands and flags). The plain files record
+//! Help text depends on the build's features (probe, bench and the
+//! experimental-* features add subcommands and flags). The plain files record
 //! the default build; another build compares with `<command>@<features>.txt`
 //! where it differs, and the update mode writes such a file only then.
 
@@ -104,13 +104,15 @@ fn check(rel: &str, got: &str, what: &str) {
 // --help of every subcommand
 
 /// The features this build has that change the help text, or "" for the
-/// default build (ast, probe and bench; no experimental-signing).
+/// default build (ast, probe and bench; no experimental feature).
 fn variant() -> String {
     let on: Vec<&str> = [
         ("ast", cfg!(feature = "ast")),
         ("probe", cfg!(feature = "probe")),
         ("bench", cfg!(feature = "bench")),
         ("experimental-signing", cfg!(feature = "experimental-signing")),
+        ("experimental-ai", cfg!(feature = "experimental-ai")),
+        ("experimental-data-policy", cfg!(feature = "experimental-data-policy")),
     ]
     .iter()
     .filter(|(_, on)| *on)

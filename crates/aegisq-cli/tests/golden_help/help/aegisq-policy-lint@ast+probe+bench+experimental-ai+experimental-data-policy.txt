@@ -1,0 +1,12 @@
+Check a data-policy document (schema_version = 2) for errors and lapsed declarations (experimental, UNREVIEWED)
+
+Usage: aegisq policy lint [OPTIONS] <POLICY>
+
+Arguments:
+  <POLICY>  Data-policy document (TOML, kind = "aegisq-policy", schema_version = 2)
+
+Options:
+      --parent <FILE>    The org policy the document inherits from, for the checks against it. Read from this path only, never fetched
+  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json]
+  -o, --output <OUTPUT>  Write the output to this file instead of stdout
+  -h, --help             Print help

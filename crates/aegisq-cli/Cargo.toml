@@ -43,6 +43,14 @@ bench = ["dep:aegisq-bench"]
 # reports and verification of SSHSIG signatures made outside AegisQ. Off by default,
 # outside the stability contract, and UNREVIEWED until a human review is recorded.
 experimental-signing = ["aegisq-report/signing"]
+# AI and shadow-AI discovery (`scan --ai`, `--aibom`, `--inventory-feed`;
+# docs/design/aibom.md). Off by default, outside the stability contract, and
+# UNREVIEWED until a human review is recorded (docs/PLAN_2.0.md).
+experimental-ai = []
+# The unified data-policy document and `policy lint`, `policy resolve` and
+# `policy test` (docs/design/data-policy.md). Off by default, outside the
+# stability contract, and UNREVIEWED until a human review is recorded.
+experimental-data-policy = []
 
 [dev-dependencies]
 base64.workspace = true

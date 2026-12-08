@@ -58,6 +58,43 @@ pub struct ScanArgs {
     /// the same effect.
     #[arg(long)]
     reproducible: bool,
+    #[cfg(feature = "experimental-ai")]
+    #[command(flatten)]
+    ai: AiArgs,
+}
+
+/// AI and shadow-AI discovery (docs/design/aibom.md), behind the
+/// non-default `experimental-ai` feature. Scaffold only (PLAN_2.0 W1-00):
+/// every flag refuses to run until its workstream lands.
+#[cfg(feature = "experimental-ai")]
+#[derive(clap::Args)]
+struct AiArgs {
+    /// Also discover AI SDKs, endpoints, MCP servers and AI credentials (experimental, UNREVIEWED).
+    #[arg(long)]
+    ai: bool,
+    /// Also write a CycloneDX 1.6 AIBOM to this file (experimental, UNREVIEWED).
+    #[arg(long, value_name = "PATH")]
+    aibom: Option<PathBuf>,
+    /// Also write the crypto and AI inventory feed, as JSON Lines, to this file (experimental, UNREVIEWED).
+    #[arg(long, value_name = "PATH")]
+    inventory_feed: Option<PathBuf>,
+}
+
+#[cfg(feature = "experimental-ai")]
+impl AiArgs {
+    /// Refuse to run, before anything is read, while the flags are stubs.
+    fn refuse_stubs(&self) -> Result<()> {
+        let flag = if self.ai {
+            "--ai"
+        } else if self.aibom.is_some() {
+            "--aibom"
+        } else if self.inventory_feed.is_some() {
+            "--inventory-feed"
+        } else {
+            return Ok(());
+        };
+        bail!("{flag} is not implemented yet (experimental-ai scaffold, docs/PLAN_2.0.md W1-01 to W1-03)")
+    }
 }
 
 /// The scan clock, and whether output must be reproducible. SOURCE_DATE_EPOCH
@@ -93,6 +130,8 @@ pub(super) fn scan_clock(reproducible: bool) -> Result<(OffsetDateTime, bool)> {
 }
 
 pub fn run(a: ScanArgs) -> Result<ExitCode> {
+    #[cfg(feature = "experimental-ai")]
+    a.ai.refuse_stubs()?;
     // Validate output flags before doing any work.
     parse_priority(&a.out.min_priority)?;
     a.out.fail_on.as_deref().map(parse_priority).transpose()?;

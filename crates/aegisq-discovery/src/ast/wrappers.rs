@@ -370,6 +370,8 @@ fn reported(g: Grammar, call: &CallText) -> BTreeSet<String> {
     // its own `accepts`), never the text as a physical line.
     let a = Analysis {
         inert: std::iter::once(0..call.text.len().max(1)).collect(),
+        literals: vec![],
+        comments: vec![],
         consumed: vec![],
         calls: BTreeMap::from([(0, vec![call.clone()])]),
     };

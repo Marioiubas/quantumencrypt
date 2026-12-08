@@ -1,0 +1,16 @@
+Verify an SSHSIG signature over a report against allowed signers (experimental, UNREVIEWED)
+
+Usage: aegisq verify [OPTIONS] --allowed-signers <ALLOWED_SIGNERS> <REPORT>
+
+Arguments:
+  <REPORT>  Report whose signature to check
+
+Options:
+      --sig <SIG>
+          SSHSIG signature file (`ssh-keygen -Y sign -n aegisq-report`). Default: <report>.sig, or <statement>.sig with --statement
+      --allowed-signers <ALLOWED_SIGNERS>
+          OpenSSH allowed-signers file of the keys that may sign reports
+      --statement <STATEMENT>
+          In-toto statement from `aegisq attest` (or its DSSE envelope): the signature is over the statement, which must name the report's SHA-256
+  -h, --help
+          Print help

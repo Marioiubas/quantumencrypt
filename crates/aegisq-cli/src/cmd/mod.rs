@@ -11,6 +11,12 @@ pub mod diff;
 pub mod generate;
 pub mod mosca;
 pub mod policy;
+#[cfg(feature = "experimental-data-policy")]
+pub mod policy_lint;
+#[cfg(feature = "experimental-data-policy")]
+pub mod policy_resolve;
+#[cfg(feature = "experimental-data-policy")]
+pub mod policy_test;
 #[cfg(feature = "probe")]
 pub mod probe;
 pub mod scan;

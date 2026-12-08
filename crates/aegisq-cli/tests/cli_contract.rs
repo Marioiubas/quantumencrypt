@@ -240,8 +240,13 @@ fn scan_flags_are_pinned() {
         "--include-tfstate",
         "--kms-export <value>",
         "--reproducible",
-        HELP,
     ]);
+    // Outside the contract while experimental-ai is off by default (PLAN_2.0
+    // W1-00); listed so a change is still noticed.
+    if cfg!(feature = "experimental-ai") {
+        expected.extend(["--ai", "--aibom <value>", "--inventory-feed <value>"]);
+    }
+    expected.push(HELP);
     assert_interface(&["scan"], &expected);
 }
 
@@ -313,7 +318,14 @@ fn attest_and_verify_flags_are_pinned() {
 
 #[test]
 fn policy_flags_are_pinned() {
-    assert_interface(&["policy"], &["cmd check", "cmd help", HELP]);
+    let mut commands = vec!["cmd check"];
+    // Outside the contract while experimental-data-policy is off by default
+    // (PLAN_2.0 W1-00); listed so a change is still noticed.
+    if cfg!(feature = "experimental-data-policy") {
+        commands.extend(["cmd lint", "cmd resolve", "cmd test"]);
+    }
+    commands.extend(["cmd help", HELP]);
+    assert_interface(&["policy"], &commands);
     assert_interface(
         &["policy", "check"],
         &[
@@ -324,6 +336,33 @@ fn policy_flags_are_pinned() {
             "--policy-sha256 <value>",
             "-f, --format <value> default=text values=text|json|sarif|markdown",
             "-o, --output <value>",
+            HELP,
+        ],
+    );
+}
+
+#[cfg(feature = "experimental-data-policy")]
+#[test]
+fn data_policy_flags_are_pinned() {
+    // Outside the contract while experimental-data-policy is off by default.
+    assert_interface(
+        &["policy", "lint"],
+        &["arg <POLICY>", "--parent <value>", "-f, --format <value> default=text values=text|json", "-o, --output <value>", HELP],
+    );
+    assert_interface(&["policy", "resolve"], &["arg <CHILD>", "--parent <value>", "--parent-sha256 <value>", "-o, --output <value>", HELP]);
+    assert_interface(
+        &["policy", "test"],
+        &[
+            "arg <FIXTURES>...",
+            "--policy <value>",
+            "--parent <value>",
+            "--as-of <value>",
+            "--policy-sha256 <value>",
+            "-f, --format <value> default=text values=text|json|sarif|markdown",
+            "-o, --output <value>",
+            "--baseline <value>",
+            "--fail-on-change <value> values=loosening|any",
+            "--require-coverage",
             HELP,
         ],
     );

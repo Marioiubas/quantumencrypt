@@ -1,0 +1,13 @@
+Check AegisQ JSON reports against declarative policy rules (policy as code)
+
+Usage: aegisq policy <COMMAND>
+
+Commands:
+  check    Evaluate a policy rule file against an AegisQ JSON report or a CycloneDX 1.6 CBOM
+  lint     Check a data-policy document (schema_version = 2) for errors and lapsed declarations (experimental, UNREVIEWED)
+  resolve  Resolve a project data policy against its pinned org policy into the effective policy (experimental, UNREVIEWED)
+  test     Replay decision fixtures against a data policy offline (experimental, UNREVIEWED)
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

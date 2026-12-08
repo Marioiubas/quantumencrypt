@@ -22,6 +22,15 @@ use std::process::ExitCode;
 pub enum PolicyCommand {
     /// Evaluate a policy rule file against an AegisQ JSON report or a CycloneDX 1.6 CBOM.
     Check(CheckArgs),
+    /// Check a data-policy document (schema_version = 2) for errors and lapsed declarations (experimental, UNREVIEWED).
+    #[cfg(feature = "experimental-data-policy")]
+    Lint(super::policy_lint::LintArgs),
+    /// Resolve a project data policy against its pinned org policy into the effective policy (experimental, UNREVIEWED).
+    #[cfg(feature = "experimental-data-policy")]
+    Resolve(super::policy_resolve::ResolveArgs),
+    /// Replay decision fixtures against a data policy offline (experimental, UNREVIEWED).
+    #[cfg(feature = "experimental-data-policy")]
+    Test(super::policy_test::TestArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -59,6 +68,12 @@ pub struct CheckArgs {
 pub fn run(cmd: PolicyCommand) -> Result<ExitCode> {
     match cmd {
         PolicyCommand::Check(a) => check(a),
+        #[cfg(feature = "experimental-data-policy")]
+        PolicyCommand::Lint(a) => super::policy_lint::run(a),
+        #[cfg(feature = "experimental-data-policy")]
+        PolicyCommand::Resolve(a) => super::policy_resolve::run(a),
+        #[cfg(feature = "experimental-data-policy")]
+        PolicyCommand::Test(a) => super::policy_test::run(a),
     }
 }
 

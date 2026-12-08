@@ -317,6 +317,20 @@ fn check_resolved(a: &ast::Analysis, text: &str) {
     }
 }
 
+/// String-only matching (`Analysis::string_literal_matches`): every match
+/// is text of the file on character boundaries, starts and ends in a string
+/// literal, is inert for the other rules, and never lies in a comment.
+fn check_string_literal_matches(a: &ast::Analysis, text: &str) {
+    static ANY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[a-z0-9.:/-]+").expect("valid"));
+    for r in a.string_literal_matches(text, &ANY) {
+        assert!(r.start < r.end && r.end <= text.len(), "match {r:?} outside {} bytes", text.len());
+        assert!(text.is_char_boundary(r.start) && text.is_char_boundary(r.end), "match {r:?} splits a character");
+        for i in [r.start, r.end - 1] {
+            assert!(a.in_string_literal(i) && a.is_inert(i) && !a.in_comment(i), "offset {i} of match {r:?}");
+        }
+    }
+}
+
 /// The checks shared by the `ast_*` targets: `data` as one file of
 /// `grammar` through `ast::analyze` (see `check_analysis` and
 /// `check_resolved`) and a scan with syntax analysis on, whose findings pass
@@ -328,6 +342,7 @@ fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
     if let Some(a) = ast::analyze(grammar, &text) {
         check_analysis(&a, rows);
         check_resolved(&a, &text);
+        check_string_literal_matches(&a, &text);
     }
     let mut stats = ScanStats::default();
     let findings = crate::scan_bytes_with(name, data, NOW, true, &mut stats);

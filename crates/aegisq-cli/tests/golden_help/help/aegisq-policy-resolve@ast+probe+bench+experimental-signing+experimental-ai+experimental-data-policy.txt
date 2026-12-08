@@ -1,0 +1,12 @@
+Resolve a project data policy against its pinned org policy into the effective policy (experimental, UNREVIEWED)
+
+Usage: aegisq policy resolve [OPTIONS] --parent <FILE> <CHILD>
+
+Arguments:
+  <CHILD>  Project data-policy document to resolve
+
+Options:
+      --parent <FILE>        The org policy it inherits from. Read from this path only, never fetched
+      --parent-sha256 <HEX>  Refuse to run (exit 2) unless the org policy's SHA-256 is this (64 hex digits)
+  -o, --output <OUTPUT>      Write the effective policy to this file instead of stdout
+  -h, --help                 Print help

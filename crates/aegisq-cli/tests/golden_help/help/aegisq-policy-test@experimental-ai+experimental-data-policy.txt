@@ -1,0 +1,28 @@
+Replay decision fixtures against a data policy offline (experimental, UNREVIEWED)
+
+Usage: aegisq policy test [OPTIONS] --policy <FILE> <FIXTURES>...
+
+Arguments:
+  <FIXTURES>...  Fixture files (TOML): request facts and the expected decision of each case
+
+Options:
+      --policy <FILE>
+          Effective or project data policy to test
+      --parent <FILE>
+          The org policy a project policy inherits from. Read from this path only, never fetched
+      --as-of <AS_OF>
+          Evaluate dates as of this day (YYYY-MM-DD). Defaults to today (UTC)
+      --policy-sha256 <HEX>
+          Refuse to run (exit 2) unless the policy's SHA-256 is this (64 hex digits)
+  -f, --format <FORMAT>
+          Output format [default: text] [possible values: text, json, sarif, markdown]
+  -o, --output <OUTPUT>
+          Write the output to this file instead of stdout
+      --baseline <FILE>
+          Decisions of an earlier run, read from the protected base branch, to compare with
+      --fail-on-change <FAIL_ON_CHANGE>
+          Exit with status 1 when a decision changed against --baseline in this direction [possible values: loosening, any]
+      --require-coverage
+          Exit with status 1 when a flow rule, limit, waiver or built-in invariant is not exercised by any case
+  -h, --help
+          Print help

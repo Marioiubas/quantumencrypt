@@ -189,6 +189,12 @@ impl Syntax for TsJs {
         matches!(kind, "string" | "string_fragment" | "regex" | "jsx_text")
     }
 
+    /// Regular-expression literals and JSX text are inert, but they are
+    /// not string literals.
+    fn is_string_literal(&self, kind: &str) -> bool {
+        matches!(kind, "string" | "string_fragment")
+    }
+
     fn is_comment(&self, kind: &str) -> bool {
         matches!(kind, "comment" | "html_comment" | "hash_bang_line")
     }
