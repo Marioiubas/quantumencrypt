@@ -1,0 +1,300 @@
+//! Artefact analysis: archives (JAR, WAR, EAR), executables (ELF, PE) and
+//! container image layers, read in memory and bounded by [`Limits`].
+//!
+//! [`dispatch`] runs in `scan_bytes_in` before the binary-file early return:
+//! it recognises an artefact by its magic bytes ([`sniff`]) and hands it to
+//! its module. A module answers `None` when it does not handle the bytes, and
+//! the file then takes the existing path (counted as a skipped binary file).
+//!
+//! | Module | Artefacts | Workstream |
+//! |---|---|---|
+//! | [`jar`] | zip archives: JAR, WAR, EAR | 07-01 |
+//! | [`elf_pe`] | ELF and PE executables and libraries | 07-02 |
+//! | [`oci`] | tar and gzip: OCI layouts, `docker save` images, layers | 07-03 |
+//!
+//! Every module is a stub in v0.7.0-dev's scaffold: none returns findings,
+//! so scan output is unchanged. Invariants every module keeps
+//! (THREAT_MODEL T31, T32): nothing is extracted to disk and entry paths are
+//! never used as file-system paths; links are recorded, never followed;
+//! private keys and key stores are reported by header, magic or OID prefix
+//! only, never decoded, decrypted or tried with passwords; evidence is a
+//! member path and offset, never member bytes.
+
+pub mod elf_pe;
+pub mod jar;
+pub mod limits;
+pub mod oci;
+
+pub use limits::{Budget, LimitExceeded, Limits};
+
+use crate::ScanStats;
+use aegisq_core::Finding;
+use time::OffsetDateTime;
+
+/// An artefact format, recognised by its magic bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ArtefactKind {
+    /// A zip archive (local file header `PK\x03\x04`): JAR, WAR, EAR.
+    Zip,
+    /// An ELF object (`\x7fELF`).
+    Elf,
+    /// A PE image: an `MZ` header whose `e_lfanew` points at `PE\0\0`.
+    Pe,
+    /// A POSIX or GNU tar archive (`ustar` at offset 257).
+    Tar,
+    /// A gzip stream (`\x1f\x8b` and method 8, deflate).
+    Gzip,
+}
+
+impl ArtefactKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ArtefactKind::Zip => "zip",
+            ArtefactKind::Elf => "elf",
+            ArtefactKind::Pe => "pe",
+            ArtefactKind::Tar => "tar",
+            ArtefactKind::Gzip => "gzip",
+        }
+    }
+
+    /// Whether a file of this kind is read past the text size cap (up to
+    /// [`Limits::max_artefact_bytes`]). Each module turns this on once it
+    /// handles its format; until then such files stay skipped as too large.
+    pub fn reads_large_files(self) -> bool {
+        match self {
+            ArtefactKind::Zip => jar::READS_LARGE_FILES,
+            ArtefactKind::Elf | ArtefactKind::Pe => elf_pe::READS_LARGE_FILES,
+            ArtefactKind::Tar | ArtefactKind::Gzip => oci::READS_LARGE_FILES,
+        }
+    }
+
+    /// Whether any kind is read past the text size cap. The scan reads a
+    /// large file's header only when this is true.
+    pub fn any_reads_large_files() -> bool {
+        [ArtefactKind::Zip, ArtefactKind::Elf, ArtefactKind::Pe, ArtefactKind::Tar, ArtefactKind::Gzip]
+            .into_iter()
+            .any(ArtefactKind::reads_large_files)
+    }
+}
+
+/// How many leading bytes [`sniff`] looks at.
+pub const SNIFF_BYTES: usize = 4096;
+
+/// Recognise an artefact from its leading bytes (at most [`SNIFF_BYTES`] are
+/// read). Text rarely matches: the zip, ELF and gzip magics start with a byte
+/// that is not printable text, a PE needs its header structure, and a tar
+/// needs `ustar` at offset 257. A module still checks its format before it
+/// handles the bytes, and answers `None` otherwise.
+pub fn sniff(bytes: &[u8]) -> Option<ArtefactKind> {
+    let head = &bytes[..bytes.len().min(SNIFF_BYTES)];
+    if head.starts_with(b"PK\x03\x04") {
+        return Some(ArtefactKind::Zip);
+    }
+    if head.starts_with(b"\x7fELF") {
+        return Some(ArtefactKind::Elf);
+    }
+    if head.starts_with(&[0x1f, 0x8b, 0x08]) {
+        return Some(ArtefactKind::Gzip);
+    }
+    if head.starts_with(b"MZ") && head.len() >= 0x40 {
+        let lfanew = u32::from_le_bytes([head[0x3c], head[0x3d], head[0x3e], head[0x3f]]) as usize;
+        if lfanew >= 0x40 && head.get(lfanew..lfanew.saturating_add(4)) == Some(b"PE\0\0".as_slice()) {
+            return Some(ArtefactKind::Pe);
+        }
+    }
+    if head.get(257..262) == Some(b"ustar".as_slice()) {
+        return Some(ArtefactKind::Tar);
+    }
+    None
+}
+
+/// State shared by every file of one scan: the reference time, whether
+/// syntax analysis runs and `aegisq:ignore` comments are honoured, the
+/// [`Budget`], the nesting depth of the bytes being scanned (0 for a file on
+/// disk) and warnings for the scan result.
+///
+/// An archive walker scans a member by calling `crate::scan_bytes_in` with
+/// `depth` raised by one (after [`Budget::check_depth`]), so members get the
+/// same rules as files on disk. `scan` applies suppressions to a file's own
+/// text only, so a walker applies them to each text member
+/// (`crate::suppress::apply`) when `honor_suppressions` is set.
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub now: OffsetDateTime,
+    pub syntax: bool,
+    pub honor_suppressions: bool,
+    pub budget: Budget,
+    pub depth: u32,
+    /// Files and members recognised as artefacts by [`sniff`].
+    pub recognised: usize,
+    /// Files and members an artefact module handled (returned findings for).
+    pub handled: usize,
+    pub warnings: Vec<String>,
+}
+
+impl Session {
+    /// A session that does not apply suppressions (set `honor_suppressions`
+    /// to change that), at depth 0 with an empty budget.
+    pub fn new(now: OffsetDateTime, syntax: bool, limits: Limits) -> Self {
+        Session {
+            now,
+            syntax,
+            honor_suppressions: false,
+            budget: Budget::new(limits),
+            depth: 0,
+            recognised: 0,
+            handled: 0,
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Record a warning about `rel_path` (a path, or `archive!member`).
+    pub fn warn(&mut self, rel_path: &str, message: impl std::fmt::Display) {
+        self.warnings.push(format!("{rel_path}: {message}"));
+    }
+}
+
+/// Findings from an artefact or KMS module, with the `by_kind` label the
+/// file counts under.
+#[derive(Debug)]
+pub struct Scanned {
+    pub kind: &'static str,
+    pub findings: Vec<Finding>,
+}
+
+/// Hand an artefact to its module. `None` means the bytes are not an
+/// artefact, or their module does not handle them: the caller goes on as for
+/// any other file. A file on disk (depth 0) starts a new entry count.
+pub fn dispatch(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
+    let kind = sniff(bytes)?;
+    session.recognised += 1;
+    if session.depth == 0 {
+        session.budget.start_artefact();
+    }
+    let scanned = match kind {
+        ArtefactKind::Zip => jar::scan(rel_path, bytes, stats, session),
+        ArtefactKind::Elf | ArtefactKind::Pe => elf_pe::scan(kind, rel_path, bytes, stats, session),
+        ArtefactKind::Tar | ArtefactKind::Gzip => oci::scan(kind, rel_path, bytes, stats, session),
+    };
+    if scanned.is_some() {
+        session.handled += 1;
+    }
+    scanned
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A minimal PE header: `MZ`, `e_lfanew` = 0x40, `PE\0\0` there.
+    pub(crate) fn pe_header() -> Vec<u8> {
+        let mut b = vec![0u8; 0x80];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3c] = 0x40;
+        b[0x40..0x44].copy_from_slice(b"PE\0\0");
+        b
+    }
+
+    pub(crate) fn tar_header() -> Vec<u8> {
+        let mut b = vec![0u8; 512];
+        b[..5].copy_from_slice(b"a.txt");
+        b[257..263].copy_from_slice(b"ustar\0");
+        b
+    }
+
+    #[test]
+    fn sniffs_each_kind_by_magic() {
+        assert_eq!(sniff(b"PK\x03\x04\x14\0\0\0"), Some(ArtefactKind::Zip));
+        assert_eq!(sniff(b"\x7fELF\x02\x01\x01\0"), Some(ArtefactKind::Elf));
+        assert_eq!(sniff(&pe_header()), Some(ArtefactKind::Pe));
+        assert_eq!(sniff(&tar_header()), Some(ArtefactKind::Tar));
+        assert_eq!(sniff(&[0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0]), Some(ArtefactKind::Gzip));
+    }
+
+    #[test]
+    fn text_and_truncated_headers_are_not_artefacts() {
+        for text in [
+            &b"MZ is a DOS header, PK starts a zip, and ELF is a format\n"[..],
+            b"PK\x03",
+            b"\x7fEL",
+            b"MZ",
+            b"",
+            b"-----BEGIN CERTIFICATE-----\n",
+        ] {
+            assert_eq!(sniff(text), None, "{:?}", String::from_utf8_lossy(text));
+        }
+        // An MZ header whose e_lfanew points past the end, into the header,
+        // or at something other than PE\0\0.
+        let mut pe = pe_header();
+        pe[0x3c] = 0xff;
+        assert_eq!(sniff(&pe), None);
+        let mut pe = pe_header();
+        pe[0x3c] = 0x00;
+        assert_eq!(sniff(&pe), None);
+        let mut pe = pe_header();
+        pe[0x42] = b'X';
+        assert_eq!(sniff(&pe), None);
+        let mut pe = pe_header();
+        pe[0x3c..0x40].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(sniff(&pe), None, "no overflow");
+    }
+
+    #[test]
+    fn stub_modules_handle_nothing_yet() {
+        let mut stats = ScanStats::default();
+        let mut session = Session::new(OffsetDateTime::UNIX_EPOCH, false, Limits::default());
+        for bytes in
+            [b"PK\x03\x04\x14\0\0\0".to_vec(), b"\x7fELF\x02\x01\x01\0".to_vec(), pe_header(), tar_header(), vec![0x1f, 0x8b, 8, 0]]
+        {
+            assert!(dispatch("a.bin", &bytes, &mut stats, &mut session).is_none());
+        }
+        assert_eq!(session.recognised, 5);
+        assert_eq!(session.handled, 0);
+        assert!(session.warnings.is_empty());
+        assert!(!ArtefactKind::any_reads_large_files());
+    }
+
+    /// The scaffold's dependencies build with the features chosen in the
+    /// workspace Cargo.toml (pure Rust; deflate through miniz_oxide).
+    #[test]
+    fn artefact_dependencies_build_with_their_pure_rust_features() {
+        use std::io::{Read, Write};
+
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(b"hello").unwrap();
+        let gz = gz.finish().unwrap();
+        assert_eq!(sniff(&gz), Some(ArtefactKind::Gzip));
+        let mut out = String::new();
+        flate2::read::GzDecoder::new(gz.as_slice()).read_to_string(&mut out).unwrap();
+        assert_eq!(out, "hello");
+
+        let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zw.start_file("a.txt", deflated).unwrap();
+        zw.write_all(&[b'a'; 1000]).unwrap();
+        let bytes = zw.finish().unwrap().into_inner();
+        assert_eq!(sniff(&bytes), Some(ArtefactKind::Zip));
+        let mut za = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_slice())).unwrap();
+        let mut member = za.by_index(0).unwrap();
+        assert_eq!(member.compression(), zip::CompressionMethod::Deflated);
+        let mut text = Vec::new();
+        member.read_to_end(&mut text).unwrap();
+        assert_eq!(text, vec![b'a'; 1000]);
+
+        let mut tb = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_ustar();
+        header.set_size(2);
+        header.set_cksum();
+        tb.append_data(&mut header, "a.txt", &b"hi"[..]).unwrap();
+        let bytes = tb.into_inner().unwrap();
+        assert_eq!(sniff(&bytes), Some(ArtefactKind::Tar));
+        let mut ta = tar::Archive::new(bytes.as_slice());
+        assert_eq!(ta.entries().unwrap().count(), 1);
+
+        assert_eq!(object::FileKind::parse(&b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0"[..]).unwrap(), object::FileKind::Elf64);
+        assert!(object::FileKind::parse(&b"not an object"[..]).is_err());
+
+        let body: hcl::Body = hcl::from_str("resource \"aws_kms_key\" \"k\" {\n  key_spec = \"RSA_2048\"\n}\n").unwrap();
+        assert_eq!(body.blocks().count(), 1);
+    }
+}

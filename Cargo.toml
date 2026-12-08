@@ -28,7 +28,16 @@ anyhow = "1"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 globset = "0.4"
+# Artefact and KMS inventory (v0.7: binary/ and kms/ in aegisq-discovery). Pure
+# Rust only, so the CLI without default features stays free of C. Gzip layers
+# and zip deflate go through flate2's miniz_oxide backend only.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# Terraform .tf files.
+hcl-rs = "0.20"
 libc = "0.2"
+# ELF/PE headers, dynamic dependencies and symbol tables, read only: no
+# compression or write support, no Mach-O, XCOFF or GOFF.
+object = { version = "0.41", default-features = false, features = ["std", "read_core", "elf", "pe"] }
 regex = "1"
 # JSON Schemas of the native JSON formats (schemas/aegisq-*.v1.schema.json).
 schemars = "1.2"
@@ -38,6 +47,8 @@ sha2 = { version = "0.11", default-features = false }
 # SSHSIG verification of reports signed outside AegisQ (experimental-signing,
 # off by default). Verification only: Ed25519 and ECDSA P-256 public keys.
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
+# Layer tarballs of OCI and docker-save images, read from memory: no xattr.
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros"] }
 toml = "0.8"
@@ -55,6 +66,9 @@ tree-sitter-javascript = "0.25"
 tree-sitter-c-sharp = "0.24"
 tree-sitter-rust = "0.24"
 x509-parser = "0.16"
+# JAR, WAR and EAR archives: stored and deflated members only, inflated by
+# flate2 (above); no bzip2, zstd, lzma, deflate64, ppmd or AES.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 # SLH-DSA signing with the small ('s') parameter sets takes minutes in an
 # unoptimised build. Optimise, in dev and test builds too, the bench crate

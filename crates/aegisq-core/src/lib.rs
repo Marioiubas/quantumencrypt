@@ -4,6 +4,8 @@
 //!   protocol identifiers by classical strength and quantum exposure.
 //! * [`finding`] is the discovery data model shared by scanners, the risk
 //!   engine and the report writers.
+//! * [`kms_names`] maps cloud KMS key-spec names (AWS, Google Cloud, Azure,
+//!   Terraform) into the algorithm taxonomy.
 //! * [`sizes`] holds the published key, ciphertext and signature sizes of
 //!   the ML-KEM, ML-DSA and SLH-DSA parameter sets (constants only).
 //!
@@ -13,6 +15,7 @@
 
 pub mod algorithm;
 pub mod finding;
+pub mod kms_names;
 pub mod sizes;
 
 pub use algorithm::{identify, identify_all, Algorithm, Family, Primitive, QuantumStatus};

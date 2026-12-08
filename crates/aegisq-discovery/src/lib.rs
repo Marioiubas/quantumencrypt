@@ -10,6 +10,11 @@
 //! | [`material`] | PEM/DER files, `authorized_keys`, `*.pub` | certificates, public keys, private-key headers |
 //! | [`deps`] | Cargo, npm, PyPI, Go, Maven/Gradle manifests | cryptographic libraries |
 //!
+//! Two hooks are in place for v0.7 and their modules are stubs that find
+//! nothing yet: [`binary`] (JAR/WAR/EAR, ELF/PE and image layers, recognised
+//! by magic bytes before the binary-file skip, bounded by [`binary::Limits`])
+//! and [`kms`] (Terraform and cloud CLI exports: key specs only).
+//!
 //! The scanner never writes, never executes project code, never makes network
 //! connections, and never decodes private key material.
 //!
@@ -19,9 +24,11 @@
 #![forbid(unsafe_code)]
 
 pub mod ast;
+pub mod binary;
 pub mod deps;
 #[doc(hidden)]
 pub mod fuzz;
+pub mod kms;
 pub mod material;
 pub mod protocols;
 pub mod source;
@@ -70,6 +77,8 @@ pub struct ScanOptions {
     /// Parse source with tree-sitter (see [`ast`] for the grammars). Turn off to
     /// use line rules only and run no C parser on scanned files.
     pub syntax_analysis: bool,
+    /// Caps on archives, image layers and executables ([`binary::Limits`]).
+    pub limits: binary::Limits,
 }
 
 impl Default for ScanOptions {
@@ -81,6 +90,7 @@ impl Default for ScanOptions {
             now: OffsetDateTime::now_utc(),
             honor_suppressions: true,
             syntax_analysis: true,
+            limits: binary::Limits::default(),
         }
     }
 }
@@ -139,7 +149,16 @@ pub fn scan_bytes(rel_path: &str, bytes: &[u8], now: OffsetDateTime, stats: &mut
 }
 
 /// Scan a single file's bytes, optionally with syntax-aware source analysis.
+/// Artefact warnings are dropped; [`scan_bytes_in`] keeps them.
 pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax: bool, stats: &mut ScanStats) -> Vec<Finding> {
+    scan_bytes_in(rel_path, bytes, stats, &mut binary::Session::new(now, syntax, binary::Limits::default()))
+}
+
+/// Scan a single file's bytes, or an archive member's, within a scan's
+/// [`binary::Session`] (its time, syntax setting, limits, depth and
+/// warnings). `rel_path` is used for reporting only.
+pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut binary::Session) -> Vec<Finding> {
+    let (now, syntax) = (session.now, session.syntax);
     let file_name = rel_path.rsplit('/').next().unwrap_or(rel_path);
     let ext = Path::new(file_name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     let mut kinds: Vec<&'static str> = Vec::new();
@@ -154,6 +173,12 @@ pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax
         }
         return f;
     }
+    // Archives, executables and image layers, before the binary-file skip.
+    if let Some(found) = binary::dispatch(rel_path, bytes, stats, session) {
+        stats.files_scanned += 1;
+        *stats.by_kind.entry(found.kind.into()).or_default() += 1;
+        return found.findings;
+    }
     if is_binary(bytes) {
         stats.skipped_binary += 1;
         return out;
@@ -163,6 +188,10 @@ pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax
     if let Some(f) = deps::scan_manifest(file_name, rel_path, &text) {
         kinds.push("manifest");
         out.extend(f);
+    }
+    if let Some(found) = kms::scan(file_name, ext.as_deref(), rel_path, &text, session) {
+        kinds.push(found.kind);
+        out.extend(found.findings);
     }
     if let Some(lang) = ext.as_deref().and_then(source::Lang::from_extension) {
         kinds.push(lang.label());
@@ -230,6 +259,8 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     let mut stats = ScanStats::default();
     let mut findings = Vec::new();
     let mut warnings = Vec::new();
+    let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
+    session.honor_suppressions = opts.honor_suppressions;
     // For a single file, report paths relative to its directory.
     let base = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
 
@@ -259,7 +290,7 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
             continue;
         }
         match entry.metadata() {
-            Ok(m) if m.len() > opts.max_file_bytes => {
+            Ok(m) if m.len() > opts.max_file_bytes && !reads_large_artefact(entry.path(), m.len(), &session.budget) => {
                 stats.skipped_too_large += 1;
                 continue;
             }
@@ -272,11 +303,15 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
         match std::fs::read(entry.path()) {
             Ok(bytes) => {
                 let fallbacks = stats.syntax_fallbacks;
-                let mut found = scan_bytes_with(&rel, &bytes, opts.now, opts.syntax_analysis, &mut stats);
+                let handled = session.handled;
+                let mut found = scan_bytes_in(&rel, &bytes, &mut stats, &mut session);
                 if stats.syntax_fallbacks > fallbacks {
                     warnings.push(format!("{rel}: syntax analysis failed or exceeded its time budget; line rules only"));
                 }
-                if opts.honor_suppressions && !found.is_empty() {
+                warnings.append(&mut session.warnings);
+                // An artefact's own bytes carry no `aegisq:ignore` comments:
+                // its module applies them to each text member it scans.
+                if opts.honor_suppressions && !found.is_empty() && session.handled == handled {
                     stats.suppressed += suppress::apply(&String::from_utf8_lossy(&bytes), &mut found);
                 }
                 findings.extend(found);
@@ -286,6 +321,22 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     }
 
     Ok(ScanResult { root: root.to_path_buf(), findings, stats, warnings })
+}
+
+/// Whether a file over the text size cap is still read: an artefact whose
+/// module reads large files ([`binary::ArtefactKind::reads_large_files`]),
+/// within [`binary::Limits::max_artefact_bytes`]. Only its first bytes are
+/// read to tell.
+fn reads_large_artefact(path: &Path, len: u64, budget: &binary::Budget) -> bool {
+    use std::io::Read;
+    if !binary::ArtefactKind::any_reads_large_files() || budget.check_artefact(len).is_err() {
+        return false;
+    }
+    let mut head = Vec::with_capacity(binary::SNIFF_BYTES);
+    match std::fs::File::open(path).and_then(|f| f.take(binary::SNIFF_BYTES as u64).read_to_end(&mut head)) {
+        Ok(_) => binary::sniff(&head).is_some_and(binary::ArtefactKind::reads_large_files),
+        Err(_) => false,
+    }
 }
 
 /// Run syntax analysis so that a panic in AegisQ's own analysis code (a bug)
@@ -335,6 +386,63 @@ mod tests {
 
         let audit = ScanOptions { honor_suppressions: false, ..Default::default() };
         assert!(scan(dir.path(), &audit).unwrap().findings[0].suppressed.is_none());
+    }
+
+    fn artefact_samples() -> Vec<(&'static str, Vec<u8>)> {
+        let mut zip = b"PK\x03\x04\x14\0\0\0\x08\0".to_vec();
+        zip.extend_from_slice(b"-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----\n");
+        let mut elf = b"\x7fELF\x02\x01\x01\0".to_vec();
+        elf.extend_from_slice(b"\0\0\0\0\0\0\0\0libcrypto.so.3\0EVP_PKEY_keygen\0");
+        vec![
+            ("app.jar", zip),
+            ("libapp.so", elf),
+            ("app.exe", binary::tests::pe_header()),
+            ("layer.tar", binary::tests::tar_header()),
+            ("layer.tar.gz", vec![0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3]),
+        ]
+    }
+
+    #[test]
+    fn artefacts_reach_the_dispatch_hook_before_the_binary_skip() {
+        for (name, bytes) in artefact_samples() {
+            let mut stats = ScanStats::default();
+            let mut session = binary::Session::new(OffsetDateTime::UNIX_EPOCH, true, binary::Limits::default());
+            let found = scan_bytes_in(name, &bytes, &mut stats, &mut session);
+            assert_eq!(session.recognised, 1, "{name}: the hook saw it");
+            // The modules are stubs: today's behaviour, a skipped binary file.
+            assert!(found.is_empty(), "{name}: {found:?}");
+            assert_eq!(stats.skipped_binary, 1, "{name}");
+            assert_eq!(stats.files_scanned, 0, "{name}");
+        }
+        // Text is not an artefact, even when it names the magic bytes.
+        let mut stats = ScanStats::default();
+        let mut session = binary::Session::new(OffsetDateTime::UNIX_EPOCH, true, binary::Limits::default());
+        scan_bytes_in("notes.txt", b"MZ, PK and ELF headers\n", &mut stats, &mut session);
+        assert_eq!(session.recognised, 0);
+    }
+
+    #[test]
+    fn the_scaffold_leaves_artefact_and_kms_scans_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (name, bytes) in artefact_samples() {
+            std::fs::write(root.join(name), bytes).unwrap();
+        }
+        std::fs::write(root.join("main.tf"), "resource \"aws_kms_key\" \"k\" {\n  customer_master_key_spec = \"RSA_2048\"\n}\n").unwrap();
+        std::fs::write(root.join("key.json"), r#"{"KeyMetadata": {"KeySpec": "RSA_2048", "KeyUsage": "ENCRYPT_DECRYPT"}}"#).unwrap();
+        let r = scan(root, &ScanOptions::default()).unwrap();
+        assert!(r.findings.is_empty(), "{:?}", r.findings);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert_eq!(r.stats.files_seen, 7);
+        assert_eq!(r.stats.skipped_binary, 5);
+        assert_eq!(r.stats.files_scanned, 0);
+        assert!(r.stats.by_kind.is_empty(), "{:?}", r.stats.by_kind);
+
+        // No module reads past the text size cap yet: a large archive is
+        // still skipped as too large.
+        let small = ScanOptions { max_file_bytes: 4, ..Default::default() };
+        let r = scan(root, &small).unwrap();
+        assert_eq!(r.stats.skipped_too_large, 7);
     }
 
     #[test]

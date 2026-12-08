@@ -8,6 +8,10 @@ No version has been tagged yet. The entries below name the commits each version 
 
 Development towards 0.7.0. The workspace version is `0.7.0-dev`.
 
+### Added
+
+- Scaffold for artefact and KMS inventory (workstream 07-00). `aegisq-discovery` gains `binary/` (a magic-byte dispatch for zip, ELF, PE, tar and gzip that runs before the binary-file skip, with stub modules `jar.rs`, `elf_pe.rs` and `oci.rs`) and `kms/` (a hook for `.tf` and JSON files, with stub modules `terraform.rs` and `cli_json.rs`); `aegisq-core` gains a stub `kms_names` for cloud key-spec names. `binary::Limits` (in `ScanOptions.limits`) holds the caps every walker will enforce: 512 MiB decompressed per scan, 100,000 entries per artefact, a 100:1 ratio per member, nesting 3 deep, 2 MiB per text member and 64 MiB per artefact, each with a unit test. THREAT_MODEL rows T31 (archive bombs and path traversal), T32 (key material in binaries and layers) and T33 (secrets in KMS and Terraform exports) describe the design before any parser lands. New pure-Rust dependencies: `object` (ELF/PE reading only), `zip` (deflate through `flate2`/`miniz_oxide` only), `tar` (no xattr), `flate2` and `hcl-rs`; the CLI without default features still has no C dependency. Every stub returns nothing, so scan output is unchanged.
+
 ## [0.6.0] - 2026-12-08
 
 Source depth: syntax-aware rules for TypeScript/TSX/JavaScript, C# and Rust, one-level in-file wrapper following in every parsed language, and precision and recall on a labelled corpus of pinned real-world packages with a no-regression gate. The corpus labels await the owner's 50-label spot-check, and the new gated paths (`ast/*.rs`, `ast/wrappers.rs`) await human review ([docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md)). Commit 7f609b4.
