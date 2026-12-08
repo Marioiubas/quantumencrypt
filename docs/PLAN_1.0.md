@@ -803,6 +803,7 @@ Amended at the v0.7 close (lead):
 - Lead decisions: a file named with `--kms-export` that is not an export falls back to the ordinary rules (naming a file never hides a finding); key identifiers (AWS KeyId, GCP key ring and key, Azure key name), kept only when identifier-shaped, are allowed in KMS evidence so findings in one export can be told apart. Image findings are labelled `image!<layer digest>!<path>`, matching JAR labels, rather than the plan's `image:layer-digest:path`.
 - Deferred to after 1.0 (ROADMAP): images over 64 MiB (read in memory), zstd layers, layer digest verification, Terraform `.tf.json`, state over 2 MiB, BKS/UBER key stores, key stores on disk outside archives, static linking, `dlopen`, Mach-O, runtime algorithm strings in CNG/EVP calls, HSM and PKCS#11.
 - For 09-02: the new fuzz targets (`jar`, `elf_pe`, `oci`, `hcl`, `kms_json`) join the sustained campaign.
+- The release commit `16deca9` was pushed with a failing unit test (a wrong warning assertion in the lead's own test), because the wrapper's exit code was read instead of `verify.sh`'s. `217c1d7` fixes it and is the commit to tag v0.7.0. Rule from here: run `verify.sh` so the background task's exit status is `verify.sh`'s own, and read that status, not the log tail.
 
 ## v0.8
 

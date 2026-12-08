@@ -6,6 +6,8 @@ No version has been tagged yet. The entries below name the commits each version 
 
 ## [Unreleased]
 
+Development towards 0.8.0. The workspace version is `0.8.0-dev`.
+
 ## [0.7.0] - 2026-12-08
 
 Inventory beyond source: JAR, WAR and EAR archives, ELF and PE executables, local container images (`scan --image`) and KMS key specs from Terraform and cloud CLI exports (`--include-tfstate`, `--kms-export`). Everything is read in memory within `binary::Limits`, keys are reported from headers or magic bytes only, and nothing is fetched over the network. Human review of the new G-SEC paths (`binary/archive.rs`, `binary/jar.rs`, `binary/elf_pe.rs`, `binary/oci.rs`, `kms/terraform.rs`, `kms/cli_json.rs`) and G-CRYPTO review of the KMS names mapped to quantum-resistant algorithms are pending ([docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md)). CI could not run on this release because GitHub Actions jobs were refused for account billing; `scripts/verify.sh` passed locally.
