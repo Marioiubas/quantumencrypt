@@ -5,10 +5,11 @@
 //! panics, which libFuzzer reports as a crash. The cargo-fuzz targets in
 //! `fuzz/` call these, and `crates/aegisq-cli/tests/fuzz_corpus.rs` replays
 //! the committed corpora through them on stable Rust. Nothing here opens a
-//! connection: the SSH, SMTP, LDAP, PostgreSQL and ServerHello targets read
-//! from the input bytes.
+//! connection: the SSH, SMTP, LDAP, PostgreSQL, ServerHello and SOCKS5
+//! targets read from the input bytes.
 
 use crate::allow::{AllowList, Protocol, Target};
+use crate::socks::{self, Credentials, Destination, SocksError};
 use crate::ssh;
 use crate::starttls::{self, ldap, postgres, smtp, Plaintext, StarttlsError};
 use std::io::{Read, Write};
@@ -298,9 +299,135 @@ pub fn fuzz_ldap_ber(data: &[u8]) {
     }
 }
 
+/// A server played from one byte stream: reads return at most `chunk` bytes
+/// of it in order, whatever the client writes, and then end of stream.
+/// Records what the client sent. Suits binary protocols whose client reads
+/// exactly the length of each reply (SOCKS5).
+pub(crate) struct ByteServer<'a> {
+    data: &'a [u8],
+    chunk: usize,
+    pub sent: Vec<u8>,
+}
+
+impl<'a> ByteServer<'a> {
+    pub fn new(data: &'a [u8], chunk: usize) -> Self {
+        ByteServer { data, chunk: chunk.max(1), sent: Vec::new() }
+    }
+
+    /// Bytes not read yet.
+    pub fn remaining(&self) -> usize {
+        self.data.len()
+    }
+}
+
+impl Read for ByteServer<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.data.len().min(buf.len()).min(self.chunk);
+        buf[..n].copy_from_slice(&self.data[..n]);
+        self.data = &self.data[n..];
+        Ok(n)
+    }
+}
+
+impl Write for ByteServer<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.sent.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Plaintext for ByteServer<'_> {
+    fn limit_read(&mut self, _: Duration) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The credentials the `socks_reply` target authenticates with; no error
+/// may repeat them.
+const FUZZ_USER: &str = "fuzz-socks-user";
+const FUZZ_PASS: &str = "fuzz-socks-pass";
+
+/// A SOCKS5 proxy's replies, as `aegisq probe` reads them for a proxied
+/// target (`socks::connect`). The first byte picks the destination (bits 0
+/// and 1: an IPv4 pin, an IPv6 pin, or a host name for the proxy to
+/// resolve), whether credentials are used (bit 2) and the read size (bits 3
+/// to 7: 1 to 32 bytes); the rest is everything the proxy sends. The client
+/// sends nothing but the documented greeting, then the RFC 1929 request only
+/// after the proxy chose username and password, then the CONNECT request
+/// only after an acceptable method (and accepted credentials), in that
+/// order and exactly; it reads at most the two short replies and
+/// `socks::MAX_REPLY` bytes, and succeeds only after sending all of it and
+/// a reply of success; errors are bounded, free of control characters, and
+/// never repeat the credentials.
+pub fn fuzz_socks_reply(data: &[u8]) {
+    let Some((&mode, reply)) = data.split_first() else { return };
+    let dest = match mode & 3 {
+        0 => Destination::Ip(IpAddr::from([192, 0, 2, 10])),
+        1 => Destination::Ip(IpAddr::from([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0xa])),
+        _ => Destination::Domain("fuzz.example".into()),
+    };
+    let creds = (mode & 4 != 0).then(|| Credentials::new(FUZZ_USER, FUZZ_PASS).expect("valid fuzz credentials"));
+    let mut server = ByteServer::new(reply, usize::from(mode >> 3) + 1);
+    let result = socks::connect(&mut server, &dest, 443, creds.as_ref(), Duration::from_secs(1));
+    let consumed = reply.len() - server.remaining();
+    assert!(consumed <= 2 + 2 + socks::MAX_REPLY, "read {consumed} bytes of the replies");
+
+    let greeting = socks::greeting(creds.is_some()).to_vec();
+    let auth = creds.as_ref().map(socks::auth_request).unwrap_or_default();
+    let connect = socks::connect_request(&dest, 443).expect("a valid request");
+    let full = [&greeting[..], &auth, &connect].concat();
+    let allowed: Vec<Vec<u8>> = if auth.is_empty() {
+        vec![greeting.clone(), full.clone()]
+    } else {
+        vec![greeting.clone(), [&greeting[..], &auth].concat(), full.clone()]
+    };
+    assert!(allowed.contains(&server.sent), "the client sent {:?}", server.sent);
+    if !auth.is_empty() && server.sent.len() > greeting.len() {
+        assert_eq!(reply.get(..2), Some(&[socks::VERSION, socks::METHOD_USERNAME_PASSWORD][..]), "authenticated without being asked");
+    }
+    if server.sent == full {
+        let accepted = if auth.is_empty() { reply.get(..2) == Some(&[5, 0]) } else { reply.get(..4) == Some(&[5, 2, 1, 0]) };
+        assert!(accepted, "CONNECT sent without an accepted method and credentials");
+    }
+    match result {
+        Ok(()) => {
+            assert_eq!(server.sent, full, "succeeded without sending every request");
+            let at = if auth.is_empty() { 2 } else { 4 };
+            assert_eq!(reply.get(at..at + 2), Some(&[socks::VERSION, 0][..]), "succeeded on a refusal");
+        }
+        Err(e) => {
+            assert!(!matches!(e, SocksError::Credentials(_)), "valid credentials refused: {e}");
+            let text = e.to_string();
+            assert!(text.chars().count() <= 200, "error of {} characters", text.chars().count());
+            assert!(!text.chars().any(char::is_control), "control character in {text:?}");
+            assert!(!text.contains(FUZZ_USER) && !text.contains(FUZZ_PASS), "an error repeats the credentials: {text}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scripted_socks_sessions_satisfy_the_target() {
+        let ok_v4 = [5u8, 0, 0, 1, 10, 0, 0, 9, 4, 0x38];
+        // IPv4 pin, no credentials, reads of 1 byte.
+        fuzz_socks_reply(&[&[0][..], &[5, 0], &ok_v4].concat());
+        // Host name, credentials, reads of 32 bytes.
+        fuzz_socks_reply(&[&[0b1111_1110][..], &[5, 2, 1, 0], &ok_v4].concat());
+        // Refusals at each step.
+        for reply in [&[5u8, 0xff][..], &[5, 2, 1, 1], &[5, 2, 1, 0, 5, 2]] {
+            fuzz_socks_reply(&[&[6][..], reply].concat());
+        }
+        let mut s = ByteServer::new(&[5, 0, 5, 0, 0, 1, 1, 2, 3, 4, 0, 1], 3);
+        socks::connect(&mut s, &Destination::Domain("a.example".into()), 1, None, Duration::from_secs(1)).unwrap();
+        assert_eq!(s.remaining(), 0);
+    }
 
     #[test]
     fn a_scripted_smtp_session_reaches_tls() {
@@ -351,6 +478,7 @@ mod tests {
             fuzz_smtp_reply(data);
             fuzz_server_hello(data);
             fuzz_ldap_ber(data);
+            fuzz_socks_reply(data);
         }
     }
 

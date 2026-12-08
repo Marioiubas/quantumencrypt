@@ -9,6 +9,9 @@
 //! completes an SSH key exchange or a TLS 1.0/1.1 handshake ([`legacy`]
 //! reads only the ServerHello). For STARTTLS targets it sends only the
 //! fixed plaintext commands [`starttls`] documents before each handshake.
+//! A target with a `proxy` is reached through that allow-listed SOCKS5
+//! proxy ([`socks`]), contacted at its own one address, and its name is then
+//! resolved by the proxy unless it is pinned.
 //! Findings use the same data model as file discovery, so every report
 //! format, the risk engine and `aegisq diff` work on them unchanged; each
 //! also records the address contacted. The allow-list and these rules are
@@ -24,6 +27,7 @@ pub mod allow;
 #[doc(hidden)]
 pub mod fuzz;
 pub mod legacy;
+pub mod socks;
 pub mod ssh;
 pub mod starttls;
 pub mod tls;
@@ -31,7 +35,7 @@ pub mod tls;
 use aegisq_core::algorithm::{self as alg, Primitive};
 use aegisq_core::finding::redact;
 use aegisq_core::{AssetKind, Confidence, Finding, Location, ProtocolInfo, Usage};
-use allow::{Protocol, Target};
+use allow::{Protocol, Proxy, Target};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,11 +111,13 @@ pub enum Outcome {
     Ok,
     /// The address accepted a connection but no handshake succeeded.
     Failed,
-    /// The TCP connection to the address failed.
+    /// The TCP connection to the address failed, or the proxy did not
+    /// connect to the target.
     Unreachable,
-    /// The host name resolved to no address.
+    /// The host name (the target's, or its proxy's) resolved to no address.
     Unresolved,
-    /// The target was not contacted (protocol or proxy not supported yet).
+    /// The target was not contacted: its proxy's credentials could not be
+    /// read.
     Skipped,
     /// A command-line request the allow-list refused; nothing was contacted.
     Refused,
@@ -124,11 +130,15 @@ pub enum Outcome {
 pub struct Contact {
     /// `protocol://host:port`, as in reports.
     pub target: String,
-    /// The IP address contacted, if any.
+    /// The IP address contacted, if any: through a proxy, the address the
+    /// proxy was asked to connect to (the pin or IP host), or none when the
+    /// proxy resolved the name.
     pub address: Option<IpAddr>,
     pub resolved_by: Option<ResolvedBy>,
     /// The name of the proxy entry used, if any.
     pub proxy: Option<String>,
+    /// The one IP address of that proxy the probe connected to.
+    pub proxy_address: Option<IpAddr>,
     pub outcome: Outcome,
     /// Why the outcome is not `ok`, redacted.
     pub detail: Option<String>,
@@ -142,6 +152,7 @@ impl Contact {
             address: None,
             resolved_by: None,
             proxy: None,
+            proxy_address: None,
             outcome: Outcome::Refused,
             detail: Some("not in the allow-list".into()),
         }
@@ -161,27 +172,114 @@ fn location(t: &Target) -> Location {
     Location { path: t.to_string(), line: None }
 }
 
-/// The one address to contact for a direct (unproxied) target: the pin, the
-/// host itself when it is an IP address, or the first address its name
-/// resolves to. The name is resolved here, once, and never again for this
-/// target.
-fn route(t: &Target, resolver: Option<&Resolver>) -> Result<(SocketAddr, ResolvedBy), String> {
-    if let Some(ip) = t.address {
-        return Ok((SocketAddr::new(ip, t.port), ResolvedBy::Pin));
+/// The one address to contact for an allow-list entry (a direct target or a
+/// proxy): the pin, the host itself when it is an IP address, or the first
+/// address its name resolves to. The name is resolved here, once, and never
+/// again for this target.
+fn route_entry(host: &str, port: u16, pin: Option<IpAddr>, resolver: Option<&Resolver>) -> Result<(SocketAddr, ResolvedBy), String> {
+    if let Some(ip) = pin {
+        return Ok((SocketAddr::new(ip, port), ResolvedBy::Pin));
     }
-    if let Ok(ip) = t.host.parse::<IpAddr>() {
-        return Ok((SocketAddr::new(ip, t.port), ResolvedBy::Literal));
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok((SocketAddr::new(ip, port), ResolvedBy::Literal));
     }
     let resolved = match resolver {
-        Some(r) => r(&t.host, t.port),
-        None => (t.host.as_str(), t.port).to_socket_addrs().map(Iterator::collect),
+        Some(r) => r(host, port),
+        None => (host, port).to_socket_addrs().map(Iterator::collect),
     };
     match resolved {
         Ok(addrs) => match addrs.first() {
-            Some(a) => Ok((SocketAddr::new(a.ip(), t.port), ResolvedBy::Dns)),
+            Some(a) => Ok((SocketAddr::new(a.ip(), port), ResolvedBy::Dns)),
             None => Err("the name resolved to no address".into()),
         },
         Err(e) => Err(format!("could not resolve the name: {e}")),
+    }
+}
+
+/// How every connection for one target is made, decided once per target.
+struct Route<'a> {
+    /// The one address every TCP connection goes to: the target's, or its
+    /// proxy's.
+    connect: SocketAddr,
+    /// The target's address, when known: the address connected to, or for a
+    /// proxied target its pin or IP host. `None` when the proxy resolves the
+    /// name.
+    target: Option<IpAddr>,
+    resolved_by: ResolvedBy,
+    via: Option<Via<'a>>,
+}
+
+/// The SOCKS5 leg of a proxied target.
+struct Via<'a> {
+    proxy: &'a Proxy,
+    dest: socks::Destination,
+    /// Read from the environment for this target only; dropped with it.
+    creds: Option<socks::Credentials>,
+}
+
+/// Why a target has no route.
+enum NoRoute {
+    /// A name (the target's or its proxy's) did not resolve.
+    Unresolved(String),
+    /// The proxy's credentials could not be read; nothing was contacted.
+    Credentials(String),
+}
+
+/// The route for `t`: straight to its one address ([`route_entry`]), or to
+/// its proxy's one address and from there, by SOCKS5 CONNECT, to its pin or
+/// IP host (ATYP IPv4/IPv6), or else to its name, which only the proxy
+/// resolves (docs/ALLOWLIST.md). The proxy is always the allow-list's own
+/// entry for this target. Credentials are read from the environment here,
+/// just before the target is contacted.
+fn route<'a>(t: &'a Target, resolver: Option<&Resolver>) -> Result<Route<'a>, NoRoute> {
+    let Some(proxy) = &t.proxy else {
+        let (addr, how) = route_entry(&t.host, t.port, t.address, resolver).map_err(NoRoute::Unresolved)?;
+        return Ok(Route { connect: addr, target: Some(addr.ip()), resolved_by: how, via: None });
+    };
+    let (dest, target, resolved_by) = match (t.address, t.host.parse::<IpAddr>()) {
+        (Some(ip), _) => (socks::Destination::Ip(ip), Some(ip), ResolvedBy::Pin),
+        (None, Ok(ip)) => (socks::Destination::Ip(ip), Some(ip), ResolvedBy::Literal),
+        (None, Err(_)) => (socks::Destination::Domain(t.host.clone()), None, ResolvedBy::Proxy),
+    };
+    let creds = socks::Credentials::from_env(proxy).map_err(|e| NoRoute::Credentials(e.to_string()))?;
+    let (connect, _) = route_entry(&proxy.host, proxy.port, proxy.address, resolver)
+        .map_err(|e| NoRoute::Unresolved(format!("proxy '{}': {e}", proxy.name)))?;
+    Ok(Route { connect, target, resolved_by, via: Some(Via { proxy, dest, creds }) })
+}
+
+impl Route<'_> {
+    /// Open one connection for the target: a TCP connection to exactly
+    /// [`Route::connect`] ([`connect_to`]), then, through a proxy, the SOCKS5
+    /// exchange to the target.
+    fn open(&self, port: u16, timeout: Duration) -> std::io::Result<TcpStream> {
+        let mut s = connect_to(self.connect, timeout)?;
+        if let Some(v) = &self.via {
+            socks::connect(&mut s, &v.dest, port, v.creds.as_ref(), timeout).map_err(|e| std::io::Error::other(e.to_string()))?;
+            s.set_read_timeout(Some(timeout))?;
+        }
+        Ok(s)
+    }
+
+    /// How warnings name where the target was reached.
+    fn label(&self) -> String {
+        match (&self.via, self.target) {
+            (None, _) => self.connect.ip().to_string(),
+            (Some(v), Some(ip)) => format!("{ip} via proxy '{}' at {}", v.proxy.name, self.connect.ip()),
+            (Some(v), None) => format!("resolved by proxy '{}' at {}", v.proxy.name, self.connect.ip()),
+        }
+    }
+
+    /// The note every finding from a proxied target carries.
+    fn note(&self) -> Option<String> {
+        let v = self.via.as_ref()?;
+        let at = self.connect.ip();
+        Some(match self.target {
+            Some(ip) => format!("reached through SOCKS5 proxy '{}' at {at}, which was asked to connect to {ip}", v.proxy.name),
+            None => format!(
+                "reached through SOCKS5 proxy '{}' at {at}; the name was resolved by the proxy, so the target's address is not known",
+                v.proxy.name
+            ),
+        })
     }
 }
 
@@ -193,16 +291,6 @@ fn connect_to(addr: SocketAddr, timeout: Duration) -> std::io::Result<TcpStream>
     s.set_write_timeout(Some(timeout))?;
     s.set_nodelay(true)?;
     Ok(s)
-}
-
-/// Why a target is not contacted in this version, if it is not: a proxy
-/// (SOCKS5 support lands in workstream 08-05).
-fn not_supported_yet(t: &Target) -> Option<String> {
-    let p = t.proxy.as_ref()?;
-    Some(format!(
-        "connecting through a SOCKS5 proxy is not implemented in this version; nothing was sent to proxy '{}' or to the target",
-        p.name
-    ))
 }
 
 /// Probe every target in order. Targets must already have been checked
@@ -233,13 +321,14 @@ pub fn probe_with(
     Ok(r)
 }
 
-/// Record a failed contact: a warning naming the target and the address, and
-/// the outcome with a redacted reason.
-fn fail(r: &mut ProbeResult, c: &mut Contact, t: &Target, ip: IpAddr, outcome: Outcome, why: &str) {
+/// Record a failed contact: a warning naming the target and where it was
+/// reached (`at`: the address, and the proxy if any), and the outcome with a
+/// redacted reason.
+fn fail(r: &mut ProbeResult, c: &mut Contact, t: &Target, at: &str, outcome: Outcome, why: &str) {
     let why = redact(why);
     r.warnings.push(match outcome {
-        Outcome::Unreachable => format!("{t} ({ip}): could not connect: {why}"),
-        _ => format!("{t} ({ip}): {why}"),
+        Outcome::Unreachable => format!("{t} ({at}): could not connect: {why}"),
+        _ => format!("{t} ({at}): {why}"),
     });
     c.outcome = outcome;
     c.detail = Some(why);
@@ -257,65 +346,70 @@ fn probe_one(
         address: None,
         resolved_by: None,
         proxy: t.proxy.as_ref().map(|p| p.name.clone()),
+        proxy_address: None,
         outcome: Outcome::Skipped,
         detail: None,
     };
-    if let Some(why) = not_supported_yet(t) {
-        r.warnings.push(format!("{t}: not probed: {why}"));
-        c.detail = Some(why);
-        return Ok(c);
-    }
-    let (addr, how) = match route(t, opts.resolver.as_ref()) {
+    let path = match route(t, opts.resolver.as_ref()) {
         Ok(x) => x,
-        Err(e) => {
+        Err(NoRoute::Unresolved(e)) => {
             let e = redact(&e);
             r.warnings.push(format!("{t}: {e}"));
             c.outcome = Outcome::Unresolved;
             c.detail = Some(e);
             return Ok(c);
         }
+        Err(NoRoute::Credentials(e)) => {
+            let e = format!("{}; nothing was sent to the proxy or the target", redact(&e));
+            r.warnings.push(format!("{t}: not probed: {e}"));
+            c.detail = Some(e);
+            return Ok(c);
+        }
     };
-    let ip = addr.ip();
-    c.address = Some(ip);
-    c.resolved_by = Some(how);
+    let at = path.label();
+    c.address = path.target;
+    c.resolved_by = Some(path.resolved_by);
+    c.proxy_address = path.via.as_ref().map(|_| path.connect.ip());
     on_contact(&Contact { outcome: Outcome::Attempt, ..c.clone() })?;
     let mut found = Vec::new();
     match t.protocol {
-        Protocol::Tls | Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => match probe_tls(t, addr, timeout) {
-            Ok(obs) => {
-                r.stats.reachable += 1;
-                r.stats.tls_handshakes += obs.successes();
-                if obs.successes() == 0 {
-                    let why = format!("no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason());
-                    fail(r, &mut c, t, ip, Outcome::Failed, &why);
-                } else {
-                    c.outcome = Outcome::Ok;
-                }
-                found = tls_findings(t, &obs, opts.now);
-                // Plain TLS targets only: two more connections to the same
-                // address, TLS 1.0 then TLS 1.1 (STARTTLS targets are not
-                // checked for legacy versions; their summary says so).
-                if t.protocol == Protocol::Tls {
-                    let mut conn = || connect_to(addr, timeout);
-                    let old = legacy::probe(&t.host, &mut conn);
-                    for (v, verdict) in &old.results {
-                        if let legacy::Verdict::Unknown(why) = verdict {
-                            r.warnings.push(format!("{t} ({ip}): {} acceptance not determined: {}", v.label(), redact(why)));
+        Protocol::Tls | Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {
+            match probe_tls(t, &path, timeout) {
+                Ok(obs) => {
+                    r.stats.reachable += 1;
+                    r.stats.tls_handshakes += obs.successes();
+                    if obs.successes() == 0 {
+                        let why = format!("no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason());
+                        fail(r, &mut c, t, &at, Outcome::Failed, &why);
+                    } else {
+                        c.outcome = Outcome::Ok;
+                    }
+                    found = tls_findings(t, &obs, opts.now);
+                    // Plain TLS targets only: two more connections by the same
+                    // route, TLS 1.0 then TLS 1.1 (STARTTLS targets are not
+                    // checked for legacy versions; their summary says so).
+                    if t.protocol == Protocol::Tls {
+                        let mut conn = || path.open(t.port, timeout);
+                        let old = legacy::probe(&t.host, &mut conn);
+                        for (v, verdict) in &old.results {
+                            if let legacy::Verdict::Unknown(why) = verdict {
+                                r.warnings.push(format!("{t} ({at}): {} acceptance not determined: {}", v.label(), redact(why)));
+                            }
                         }
+                        if let Some(summary) = found.iter_mut().find(|f| f.detector == "probe.tls") {
+                            summary.notes.push(legacy_note(&old));
+                        }
+                        found.extend(legacy_findings(t, &old));
                     }
-                    if let Some(summary) = found.iter_mut().find(|f| f.detector == "probe.tls") {
-                        summary.notes.push(legacy_note(&old));
-                    }
-                    found.extend(legacy_findings(t, &old));
+                }
+                Err(TlsFailure::Unreachable(e)) => fail(r, &mut c, t, &at, Outcome::Unreachable, &e),
+                Err(TlsFailure::Starttls(e)) => {
+                    r.stats.reachable += 1;
+                    fail(r, &mut c, t, &at, Outcome::Failed, &e);
                 }
             }
-            Err(TlsFailure::Unreachable(e)) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e),
-            Err(TlsFailure::Starttls(e)) => {
-                r.stats.reachable += 1;
-                fail(r, &mut c, t, ip, Outcome::Failed, &e);
-            }
-        },
-        Protocol::Ssh => match connect_to(addr, timeout) {
+        }
+        Protocol::Ssh => match path.open(t.port, timeout) {
             Ok(s) => {
                 r.stats.reachable += 1;
                 match ssh::probe_stream(s) {
@@ -324,14 +418,16 @@ fn probe_one(
                         c.outcome = Outcome::Ok;
                         found = ssh_findings(t, &k);
                     }
-                    Err(e) => fail(r, &mut c, t, ip, Outcome::Failed, &e.to_string()),
+                    Err(e) => fail(r, &mut c, t, &at, Outcome::Failed, &e.to_string()),
                 }
             }
-            Err(e) => fail(r, &mut c, t, ip, Outcome::Unreachable, &e.to_string()),
+            Err(e) => fail(r, &mut c, t, &at, Outcome::Unreachable, &e.to_string()),
         },
     }
+    let note = path.note();
     for mut f in found {
-        f.address = Some(ip.to_string());
+        f.address = path.target.map(|ip| ip.to_string());
+        f.notes.extend(note.clone());
         r.findings.push(f);
     }
     Ok(c)
@@ -345,13 +441,13 @@ enum TlsFailure {
     Starttls(String),
 }
 
-/// The TLS handshakes of [`tls::probe`], each over a fresh connection to
-/// `addr`, upgraded first by the target's STARTTLS exchange if it has one.
-fn probe_tls(t: &Target, addr: SocketAddr, timeout: Duration) -> Result<tls::TlsObservation, TlsFailure> {
+/// The TLS handshakes of [`tls::probe`], each over a fresh connection by
+/// `path`, upgraded first by the target's STARTTLS exchange if it has one.
+fn probe_tls(t: &Target, path: &Route<'_>, timeout: Duration) -> Result<tls::TlsObservation, TlsFailure> {
     let mut starttls_error = None;
     let result = {
         let mut conn = || {
-            let s = connect_to(addr, timeout)?;
+            let s = path.open(t.port, timeout)?;
             starttls::upgrade(t.protocol, s, timeout).map_err(|e| {
                 let why = e.to_string();
                 starttls_error = Some(why.clone());

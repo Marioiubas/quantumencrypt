@@ -39,19 +39,20 @@ const fn target(name: &'static str, entry: &'static str, run: Option<Entry>) -> 
 }
 
 #[cfg(feature = "probe")]
-fn probe_entries() -> [Option<Entry>; 5] {
+fn probe_entries() -> [Option<Entry>; 6] {
     [
         Some(aegisq_probe::fuzz::fuzz_ssh_server),
         Some(aegisq_probe::fuzz::fuzz_allow_list),
         Some(aegisq_probe::fuzz::fuzz_smtp_reply),
         Some(aegisq_probe::fuzz::fuzz_server_hello),
         Some(aegisq_probe::fuzz::fuzz_ldap_ber),
+        Some(aegisq_probe::fuzz::fuzz_socks_reply),
     ]
 }
 
 #[cfg(not(feature = "probe"))]
-fn probe_entries() -> [Option<Entry>; 5] {
-    [None, None, None, None, None]
+fn probe_entries() -> [Option<Entry>; 6] {
+    [None; 6]
 }
 
 #[cfg(feature = "bench")]
@@ -79,7 +80,7 @@ fn targets() -> Vec<Target> {
     use aegisq_discovery::fuzz as discovery;
     use aegisq_policy::fuzz as policy;
     use aegisq_report::fuzz as report;
-    let [probe_ssh, allow_list, smtp_reply, server_hello, ldap_ber] = probe_entries();
+    let [probe_ssh, allow_list, smtp_reply, server_hello, ldap_ber, socks_reply] = probe_entries();
     let [acvp, external_reply] = bench_entries();
     let [allowed_signers, attest_verify] = signing_entries();
     vec![
@@ -112,6 +113,7 @@ fn targets() -> Vec<Target> {
         target("smtp_reply", "aegisq_probe::fuzz::fuzz_smtp_reply", smtp_reply),
         target("server_hello", "aegisq_probe::fuzz::fuzz_server_hello", server_hello),
         target("ldap_ber", "aegisq_probe::fuzz::fuzz_ldap_ber", ldap_ber),
+        target("socks_reply", "aegisq_probe::fuzz::fuzz_socks_reply", socks_reply),
     ]
 }
 

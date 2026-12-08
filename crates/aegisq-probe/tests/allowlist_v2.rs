@@ -357,8 +357,11 @@ fn starttls_protocols_load_and_are_selectable() {
 
 const PROXY: &str = "[[proxy]]\nname = \"dmz\"\nprotocol = \"socks5\"\nhost = \"127.0.0.1\"\nport = PORT\nusername_env = \"AEGISQ_TEST_SOCKS_USER\"\npassword_env = \"AEGISQ_TEST_SOCKS_PASS\"\n";
 
+/// Proxied targets load with their proxy entry. Since 08-05 they are probed
+/// through it (tests/socks5.rs); here the credential variables the proxy
+/// names are unset, so nothing is sent to the proxy or the target.
 #[test]
-fn proxied_targets_load_but_nothing_is_sent_yet() {
+fn proxied_targets_load_and_unset_credentials_send_nothing() {
     let (port, a, b) = pair(true, true);
     let (proxy_l, target_l) = (a.unwrap(), b.unwrap());
     let text = format!(

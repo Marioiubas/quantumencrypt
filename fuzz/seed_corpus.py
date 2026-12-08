@@ -192,6 +192,23 @@ def main():
     write("server_hello", "truncated", b"\x00" + server_hello(0x0301, 0xC013)[:30])
     write("server_hello", "http", b"\x00HTTP/1.1 400 Bad Request\r\n\r\n")
 
+    # A SOCKS5 proxy's replies: the first byte picks the destination (bits 0-1:
+    # IPv4 pin, IPv6 pin, host name), credentials (bit 2) and the read size
+    # (bits 3-7: 1 to 32 bytes), as in fuzz_socks_reply in
+    # crates/aegisq-probe/src/fuzz.rs; the rest is everything the proxy sends.
+    def socks_mode(dest, creds, chunk):
+        return bytes([dest | (4 if creds else 0) | ((chunk - 1) << 3)])
+
+    bound_v4 = b"\x05\x00\x00\x01\x0a\x14\x00\x09\x04\x38"
+    write("socks_reply", "ipv4-no-auth", socks_mode(0, False, 1) + b"\x05\x00" + bound_v4 + b"SSH-2.0-x\r\n")
+    write("socks_reply", "ipv6-auth", socks_mode(1, True, 7) + b"\x05\x02\x01\x00" + b"\x05\x00\x00\x04" + b"\x00" * 16 + b"\x01\xbb")
+    write("socks_reply", "domain-bound", socks_mode(2, False, 32) + b"\x05\x00" + b"\x05\x00\x00\x03\x0bproxy.local\x01\xbb")
+    write("socks_reply", "no-acceptable-method", socks_mode(0, True, 2) + b"\x05\xff")
+    write("socks_reply", "auth-rejected", socks_mode(2, True, 3) + b"\x05\x02\x01\x01")
+    write("socks_reply", "host-unreachable", socks_mode(2, False, 4) + b"\x05\x00" + b"\x05\x04\x00\x01" + b"\x00" * 6)
+    write("socks_reply", "truncated", socks_mode(0, False, 5) + b"\x05\x00\x05\x00\x00\x03\xc8abc")
+    write("socks_reply", "http", socks_mode(0, False, 32) + b"HTTP/1.1 400 Bad Request\r\n\r\n")
+
     # ELF and PE executables (examples/artefacts/bin/, made by its build.sh).
     for name in ["openssl-keygen", "plain", "cng-keygen.exe", "plain.exe"]:
         write("elf_pe", name, read(f"examples/artefacts/bin/{name}"))
