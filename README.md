@@ -29,7 +29,7 @@ sha256sum --ignore-missing -c SHA256SUMS
 gh attestation verify aegisq-<version>-x86_64-unknown-linux-gnu.tar.gz --repo marioiubas/quantumencrypt
 ```
 
-[docs/RELEASING.md](docs/RELEASING.md) describes the artefacts, how they are built (reproducibly, with build provenance) and the cosign signature over `SHA256SUMS`.
+[docs/INSTALL.md](docs/INSTALL.md) covers both builds, the features and shell completions, and [docs/VERIFYING_RELEASES.md](docs/VERIFYING_RELEASES.md) every check of a download; [docs/RELEASING.md](docs/RELEASING.md) describes the artefacts, how they are built (reproducibly, with build provenance) and the cosign signature over `SHA256SUMS`.
 
 ```bash
 ./target/release/aegisq scan examples/simulated-bank
@@ -394,7 +394,7 @@ python3 scripts/validate_cbom.py bank.cbom.json
 
 validates a CBOM against the CycloneDX schemas in `schemas/cyclonedx/` (it needs `pip install -r scripts/requirements.txt`). It never downloads a schema, and refuses to run if a schema's SHA-256 differs from `schemas/cyclonedx/SHA256SUMS`. `python3 scripts/validate_report.py bank.json` does the same for AegisQ's native JSON (scan, diff and bench reports) against `schemas/aegisq-*.v1.schema.json`.
 
-The JSON Schemas are generated from the Rust types; after an intended format change, regenerate them with `AEGISQ_UPDATE_SCHEMAS=1 cargo test -p aegisq-report -p aegisq-bench --test schema_drift` and review the diff. `crates/aegisq-cli/tests/cli_contract.rs` pins each subcommand's flags and the exit codes; a new flag is added to its lists in the same commit. `crates/aegisq-cli/tests/golden_help/` pins the full `--help` text, the published schemas, the SARIF rule IDs and the fp1 fingerprints, and `config_compat.rs` loads the configuration files of earlier releases; after an intended change, regenerate the golden files with `AEGISQ_UPDATE_GOLDEN=1 cargo test -p aegisq-cli --test golden_help` ([docs/STABILITY.md](docs/STABILITY.md)).
+The JSON Schemas are generated from the Rust types; after an intended format change, regenerate them with `AEGISQ_UPDATE_SCHEMAS=1 cargo test -p aegisq-report -p aegisq-bench --test schema_drift` and review the diff. `crates/aegisq-cli/tests/cli_contract.rs` pins each subcommand's flags and the exit codes; a new flag is added to its lists in the same commit. `crates/aegisq-cli/tests/golden_help/` pins the full `--help` text, the published schemas, the SARIF rule IDs and the fp1 fingerprints, and `config_compat.rs` loads the configuration files of earlier releases; after an intended change, regenerate the golden files with `AEGISQ_UPDATE_GOLDEN=1 cargo test -p aegisq-cli --test golden_help` ([docs/STABILITY.md](docs/STABILITY.md)). [docs/CLI.md](docs/CLI.md) is generated from the pinned help by `crates/aegisq-cli/tests/user_docs.rs` (regenerate it the same way with `--test user_docs`), and `crates/aegisq-cli/tests/wording.rs` fails when this README, the documents or report output claim what AegisQ never claims ([CONTRIBUTING.md](CONTRIBUTING.md#wording)).
 
 Shell completions and man pages are generated from the binary: `aegisq generate completions bash` (or zsh, fish, powershell, elvish) and `aegisq generate man --out-dir DIR`.
 
@@ -406,6 +406,10 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 
 ## Documentation
 
+- [Installing](docs/INSTALL.md): release archives, building from source, features, completions and man pages
+- [Command-line reference](docs/CLI.md): the `--help` of every command, generated from the binary's command definitions
+- [Verifying a release](docs/VERIFYING_RELEASES.md): checksums, build provenance and the signature over `SHA256SUMS`
+- [Migrating from 0.x](docs/MIGRATING.md): what changed before 1.0 for baselines, configuration and pipelines
 - [Architecture](docs/ARCHITECTURE.md)
 - [Threat model of the scanner](docs/THREAT_MODEL.md)
 - [Performance](docs/PERFORMANCE.md): the scan bound on a 1,000,000-line repository, and what a crash in a parser does
@@ -416,6 +420,7 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 - [Security assumptions and the risk model](docs/SECURITY_ASSUMPTIONS.md)
 - [Review status](docs/REVIEW_STATUS.md): which components use cryptography, and their human review state (none has had independent human review yet)
 - [Review gates](docs/REVIEW_GATES.md) and [contributing](CONTRIBUTING.md)
+- [1.0 review packet](docs/review/1.0-packet.md): what the named human reviewers of 1.0 review, and where each item stands
 - [Roadmap](docs/ROADMAP.md)
 - [Changelog](CHANGELOG.md)
 - [Review of the mathematical foundations in the vision document](docs/research/VISION_REVIEW.md)

@@ -31,8 +31,13 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
    for 6)          sshd_config)    private-key     Maven/Gradle)
                                    headers
         └──────────────┬──────────────────────────────┘
-                       │          aegisq-probe (allow-listed endpoints only):
-                       │          TLS handshakes per group, SSH KEXINIT
+                       │          aegisq-probe (allow-list entries only, one
+                       │          address each, resolved once or pinned; an
+                       │          optional SOCKS5 [[proxy]] entry): TLS 1.3/1.2
+                       │          handshakes per group, fixed TLS 1.0/1.1
+                       │          ClientHellos, STARTTLS for SMTP, LDAP and
+                       │          PostgreSQL, SSH KEXINIT; --audit-log line
+                       │          before each contact
                        │◄─────────────────────────────────────────────
                        ▼
           Finding { asset, algorithm, usage, location, evidence, detector }
@@ -50,7 +55,20 @@ AegisQ's long-term goal is a cryptographic-agility platform. Version 0.1 builds 
                        ▼
           aegisq diff, aegisq policy check: JSON reports or CBOMs (read
           back by cbom_in) → resolved / new / worsened / improved /
-          suppressed, matched by fingerprint; policy violations
+          suppressed, matched by fingerprint; policy violations, pending
+          deadlines and waivers from rule files (aegisq-policy rules)
+                       │
+                       ▼  experimental-signing only (off by default)
+          aegisq attest: in-toto statement naming the report's SHA-256,
+          signed outside AegisQ; aegisq verify and diff --require-signed
+          check SSHSIG signatures against an allowed-signers file
+
+   aegisq-bench (no findings, no scanned input):
+     ACVP vector sets (embedded, or --vectors) ─► kat::run_case ─► Provider:
+       aws-lc-rs · RustCrypto · --provider-cmd child process (JSON lines)
+       ─► passed / failed / skipped with a reason ─► text or bench JSON
+     bench sizes: published FIPS 203/204/205 sizes vs provider output;
+       in-memory rustls handshakes per group ─► byte counts
 ```
 
 ## Crates

@@ -1,0 +1,71 @@
+# Migrating from 0.x to 1.0
+
+Before 1.0, a minor version of AegisQ could change the command line, the report formats and the configuration files. From 1.0.0, the interfaces in [STABILITY.md](STABILITY.md) follow Semantic Versioning: within 1.x they only grow, and a flag that will go away first warns for at least one minor release. This page lists what changed across the 0.x versions that matters when you move a pipeline, a baseline or a configuration file to 1.0. The [CHANGELOG](../CHANGELOG.md) has every change, version by version.
+
+Versions 0.2 and 0.3 were never released separately (their commits still said `0.1.0`), and no 0.x version was tagged; the CHANGELOG names the commits each version corresponds to.
+
+## In short
+
+1. Re-scan with 1.0 and keep the new JSON report (`--json`) as your baseline. `aegisq diff` reads JSON reports and CBOMs from 0.4.0 on, but findings that 0.x could not see (below) appear as *new* against an older baseline.
+2. Keep your `aegisq.toml`, allow-lists and policy rule files: every file written for 0.4.0 or later loads with the same meaning.
+3. If `aegisq probe` targets have names that resolve to several addresses, check the one-address rule (0.8, below).
+4. Use `--reproducible` (or set `SOURCE_DATE_EPOCH`) where you compare or sign reports.
+
+## Reports and baselines
+
+- **`schema_version`** (0.4). Native JSON reports, diff JSON and bench JSON carry `"schema_version": "1"`, and `diff` and `policy check` refuse a report from another major version (exit 2). Reports from before 0.4 have no `schema_version`; `diff` still reads them, but only reports from 0.4.0 on are checked by test (`tests/compat/`), so re-scan rather than rely on older ones. The JSON Schemas are in `schemas/` and in each release ([STABILITY.md](STABILITY.md#report-formats)).
+- **Fingerprints** (fp1). Each finding's fingerprint is a hash of its path, detector, asset name, algorithm and usage, never its line number, and `diff`, SARIF `partialFingerprints` and the CBOM's `aegisq:fingerprint` all use it. It is fixed for 1.x. Before 1.0 a change of detector changed the fingerprint of the findings it made, so they showed as resolved and new: in 0.6, the curve of a WebCrypto `ECDH` key moved from `js.namedcurve` (reported as ECDSA) to `js.webcrypto.ecdh.curve`, and the curve passed to .NET `ECDiffieHellman.Create` from `cs.curve` to `cs.ecdh.curve`. Reports from 0.1.0 predate stable fingerprints.
+- **CBOM** (0.5). Every CBOM occurrence carries its finding's `aegisq:fingerprint` and `aegisq:occurrenceIdentity`, so `diff` and `policy check` read AegisQ's own CBOMs exactly like its JSON reports. CBOMs from earlier versions lack these properties and are read best effort, like other tools' CBOMs; diff the JSON report instead. Since 0.5, a library named by several manifests is one `library` component with one occurrence per manifest entry (before, only the first was kept).
+- **Ordering** (0.4). Findings, CBOM components and diff entries are in a canonical order, so output no longer depends on the order files were found. With `--reproducible` or `SOURCE_DATE_EPOCH`, JSON, SARIF and CBOM output is byte-identical for the same input.
+- **New findings that are not new code.** A scan with 1.0 sees more than 0.x did, and against an older baseline these appear as *new*:
+  - syntax analysis of TypeScript/TSX, JavaScript, C# and Rust (0.6), and wrapper functions followed one level deep in every parsed language (0.6);
+  - JAR, WAR and EAR archives, ELF and PE executables and local container images (0.7), found by their contents during a directory scan, and `scan --image` for an OCI layout or `docker save` tarball;
+  - KMS key specs from Terraform `.tf` files (and state with `--include-tfstate`) and from AWS, Google Cloud and Azure CLI JSON exports (`--kms-export`) (0.7);
+  - from `probe`, TLS 1.0 and 1.1 acceptance (`probe.tls.version` findings, 0.8) and STARTTLS targets (0.8).
+
+  Re-scanning with 1.0 and keeping that report as the baseline avoids reading these as regressions.
+
+## Output files
+
+Since 0.4, every file AegisQ writes (`--output`, `--json`, `--cbom`, `--sarif`, `--markdown`, and the output of `diff`, `bench` and `policy check`) is created with mode 0600 on Unix, and AegisQ refuses (exit 2) to write through a symbolic link at an output path; an existing regular file keeps its permissions. If a later step of your pipeline runs as another user, set the permissions you need after the scan.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success: nothing tripped a gate |
+| 1 | A gate tripped: `--fail-on`, `diff --fail-on-new`, a `policy check` violation, a failed known-answer test or size check, or a `verify` failure |
+| 2 | A usage, configuration or allow-list error, including a refused probe target, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an output path that is a symbolic link, and an unsigned input under `--require-signed` |
+
+From 1.0 this table is part of the contract and printed by `aegisq --help`. A CI job that treats any non-zero exit as a finding should tell 1 (findings) from 2 (the job is misconfigured).
+
+## The probe allow-list (0.8)
+
+Allow-lists written for earlier versions load unchanged, but `aegisq probe` now contacts **exactly one IP address per entry** ([ALLOWLIST.md](ALLOWLIST.md#one-address-per-target)): the entry's `address` pin, the host itself when it is an IP address, or the first address its name resolves to, resolved once. Before 0.8, every handshake re-resolved the name and connected to the first address that accepted, so one entry could reach several hosts, and a refused address was skipped for the next one. Now a target whose address refuses is reported unreachable.
+
+- To probe a particular host behind a name, pin it with `address = "..."`; the name is still sent as the TLS server name.
+- To probe several hosts, list each as its own entry (by IP address as `host`, which sends no server name, or by distinct names).
+- Findings record the address contacted (`address` in the JSON report), and `--audit-log FILE` appends a line per target, including one written before each contact.
+
+Also new in 0.8: the STARTTLS protocol values `smtp-starttls`, `ldap-starttls` and `postgres-starttls`, and `[[proxy]]` entries for SOCKS5. A proxy with credentials (`username_env`/`password_env`) must have an `address` pin or an IP address as its host, or the file is refused. Proxies are never taken from flags or the `*_PROXY` environment variables.
+
+## Policy rule files and timeline packs (0.5)
+
+`aegisq policy check` rule files carry `schema_version = 1` and are unchanged since they were introduced. The example timeline packs in `examples/policies/` are editable examples, never loaded by default and labelled UNREVIEWED; no entry has been verified by a person yet. Copy one, check it against its source, and pin your copy with `--policy-sha256`.
+
+## Building
+
+- Rust 1.90 or later is needed since 0.2 (tree-sitter 0.27).
+- `--no-default-features` builds the pure-Rust scanner, with no C code, no `probe` and no `bench`; `--no-syntax` turns syntax analysis off for one run of the full build.
+- Releases carry binaries for five targets ([INSTALL.md](INSTALL.md)); check them as described in [VERIFYING_RELEASES.md](VERIFYING_RELEASES.md).
+
+## What stays outside the contract
+
+- `attest`, `verify` and `diff --require-signed` (feature `experimental-signing`): they may change in any release until a human review of the signing design is recorded.
+- `aegisq generate` (completions and man pages), the wording of text and Markdown output and of `--help`, timings in `bench` output, and the Rust APIs of the library crates.
+
+See [STABILITY.md](STABILITY.md#what-is-not-covered).
+
+## After 1.0
+
+Within 1.x, a renamed or removed flag keeps working for at least one minor release and prints a deprecation warning on stderr (the exit code and the machine-readable output are unchanged), so a pipeline that watches stderr sees it coming. Report formats only gain optional fields; the schemas accept unknown fields, so a 1.x consumer keeps validating newer 1.x output.
