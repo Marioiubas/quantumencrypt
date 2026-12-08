@@ -1,6 +1,6 @@
 # Syntax cases
 
-Small Python, Java and Go files, TypeScript and JavaScript files under `ts/` and `js/`, and C# files under `csharp/`, with the patterns that line-based rules get wrong. The end-to-end tests `crates/aegisq-cli/tests/syntax_cases.rs`, `syntax_cases_ts.rs` and `syntax_cases_csharp.rs` scan them with and without syntax analysis; for `ts/`, `js/` and `csharp/` the last two check the exact list of findings in both modes.
+Small Python, Java and Go files, TypeScript and JavaScript files under `ts/` and `js/`, C# files under `csharp/` and Rust files under `rust/`, with the patterns that line-based rules get wrong. The end-to-end tests `crates/aegisq-cli/tests/syntax_cases.rs`, `syntax_cases_ts.rs`, `syntax_cases_csharp.rs` and `syntax_cases_rust.rs` scan them with and without syntax analysis; for `ts/`, `js/`, `csharp/` and `rust/` the last three check the exact list of findings in both modes.
 
 | File | Pattern | Line rules (`--no-syntax`) | Syntax analysis (default) |
 |---|---|---|---|
@@ -54,3 +54,23 @@ Object literals are read as option bags: a WebCrypto algorithm object or Node's 
 | `PostQuantum.cs:15` | `ECDiffieHellman.Create()` and `MLKem.GenerateKey(…)` inside a raw string `"""…"""` | ECDH and ML-KEM-768 (false positives) | nothing |
 
 The line naming a parameter set or curve on its own (`PostQuantum.cs:8`, `MLKemAlgorithm.MLKem1024`) is reported in both modes. BouncyCastle's algorithm-neutral `new KeyGenerationParameters(random, 1024)` is not attributed to RSA, because the generator it initialises is a different variable; `new RsaKeyPairGenerator()` is reported as RSA with the size unknown, and `RsaKeyGenerationParameters` carries the size.
+
+## Rust (`rust/`)
+
+| File | Pattern | Line rules (`--no-syntax`) | Syntax analysis (default) |
+|---|---|---|---|
+| `keys.rs:8` | `const NOTE: &str = "Never call RsaPrivateKey::new(&mut rng, 512) or md5::compute(data) again"` | RSA-512 and MD5 (false positives) | nothing |
+| `keys.rs:11` | `RsaPrivateKey::new(rng, LEGACY_BITS)`, `const LEGACY_BITS: usize = 1024` | RSA, size unknown | RSA-1024 |
+| `keys.rs:15` | `Rsa::generate(ARCHIVE_BITS)` with `.expect(…)` on the next line, `static ARCHIVE_BITS: u32 = 2048` | RSA, size unknown | RSA-2048 |
+| `keys.rs:20` | `RsaPrivateKey::new(` split over four lines | RSA, size unknown | RSA-1024 |
+| `keys.rs:27` | `key.encrypt(rng, Pkcs1v15Encrypt, data) // was md5::compute(data)` | RSA and MD5 (false positive) | RSA |
+| `keys.rs:31`, `:37` | a parameter, and a `let mut` changed by `*=` | RSA | RSA (never resolved) |
+| `keys.rs:42`, `:54` | an immutable `let modulus = 3072`; `LEGACY_BITS as u32` | RSA, size unknown | RSA-3072, RSA-1024 |
+| `keys.rs:58`, `:61` | `Dsa::generate(1024)` on a line inside a block comment; `Rsa::generate(768)` inside a raw string `r#"…"#` | DSA and RSA-768 (false positives) | nothing |
+| `tls.rs:9` | `kx_group::X25519, // … was kx_group::SECP384R1` | X25519 and ECDH-P384 (false positive) | X25519 |
+| `tls.rs:31` | `println!("offering kx_group::SECP256R1MLKEM768 and NamedGroup::secp256r1")` | SecP256r1MLKEM768 and ECDH-P256 (false positives) | nothing: the string argument of a macro is a string |
+| `tls.rs:35` | `ctx.set_groups_list(GROUPS)`, with `const GROUPS: &str = "X25519MLKEM768:X25519"` declared after it | missed | X25519MLKEM768, and X25519 as a fallback |
+| `pq.rs:18` | `"migrate x25519_dalek::StaticSecret to MlKem768 by 2030"` | X25519 and ML-KEM-768 (false positives) | nothing |
+| `pq.rs:21` | `<MlKem768Params as ParameterSet>::K::USIZE // not p384::ecdsa::SigningKey` | ML-KEM-768 and ECDSA-P384 (false positive) | ML-KEM-768 |
+
+A call inside a macro's arguments (`vec![…]`, `assert_eq!(…)`) is a token tree to the grammar: its strings and comments are inert, but it is matched on its physical lines and its identifiers are not resolved. Paths to constants (`Self::BITS`, `consts::BITS`) are not resolved either. Private-key PEM headers inside string literals are still reported (by `pem.private-key`, not a source rule): a key pasted into a string is a leak whatever the syntax.

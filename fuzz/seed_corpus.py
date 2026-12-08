@@ -255,6 +255,27 @@ def main():
     )
     write("policy_config", "aegisq.toml", read("examples/simulated-bank/aegisq.toml"))
 
+    # Rust syntax analysis: the syntax cases, and small inputs that stress the
+    # grammar (deep nesting, nested block comments, unterminated raw strings,
+    # macros, method chains).
+    for rs in sorted((ROOT / "examples" / "syntax-cases" / "rust").glob("*.rs")):
+        write("ast_rust", rs.name, rs.read_bytes())
+    write("ast_rust", "nested.rs", b"fn f() { RsaPrivateKey::new(r, " + b"g(" * 2000 + b"1024" + b")" * 2000 + b"); }\n")
+    write(
+        "ast_rust",
+        "unterminated.rs",
+        b'const B: usize = 1024;\n/* /* Rsa::generate(512) */\nlet s = r##"MessageDigest::md5()"#;\nRsa::generate(\n B\n',
+    )
+    write(
+        "ast_rust",
+        "literals.rs",
+        b"static mut M: u32 = 2048;\nconst G: &[u8] = b\"X25519\";\n"
+        b"fn f<'a, const N: usize>(x: &'a str) -> char {\n"
+        b"    let k = Rsa::generate(M as u32)\n        .unwrap();\n"
+        b'    println!("{} {:?}", Rsa::generate(N), vec![MessageDigest::sha1()]);\n'
+        b"    match x { b if b.len() > N => 'x', _ => '\\'' }\n}\n",
+    )
+
     # TypeScript, TSX and JavaScript source: first byte = index into TS_FILES.
     cases = ROOT / "examples" / "syntax-cases"
     for path in sorted((cases / "ts").iterdir()) + sorted((cases / "js").iterdir()):

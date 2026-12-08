@@ -51,24 +51,26 @@
     "scopes": []
   },
   "summary": {
-    "total": 51,
+    "total": 85,
     "by_priority": {
-      "critical": 22,
-      "high": 9,
-      "info": 10,
-      "low": 10,
-      "medium": 0
+      "critical": 28,
+      "high": 18,
+      "info": 19,
+      "low": 19,
+      "medium": 1
     },
     "by_status": {
-      "classically-broken": 22,
-      "quantum-resistant": 10,
-      "quantum-vulnerable": 19
+      "classically-broken": 28,
+      "hybrid-pq": 2,
+      "quantum-resistant": 17,
+      "quantum-vulnerable": 36,
+      "reduced-margin": 2
     },
     "by_asset": {
-      "algorithm": 51
+      "algorithm": 85
     },
-    "action_required": 41,
-    "pq_safe": 10,
+    "action_required": 64,
+    "pq_safe": 19,
     "suppressed": 0
   },
   "findings": [
@@ -494,6 +496,234 @@
         "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
       },
       "fingerprint": "591d3ac61bae35ec"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 11
+      },
+      "evidence": "RsaPrivateKey::new(rng, 1024)",
+      "detector": "rs.rsa.keygen",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved LEGACY_BITS = 1024 (line 6)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "e9c2d0fde635082c"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 20
+      },
+      "evidence": "RsaPrivateKey::new( rng, 1024, )",
+      "detector": "rs.rsa.keygen",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved LEGACY_BITS = 1024 (line 6)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "e9c2d1fde63509df"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 50
+      },
+      "evidence": "hash(MessageDigest::sha1(), data).unwrap()",
+      "detector": "rs.openssl.md",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "d28c7533cd783b13"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-1024",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 80,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 54
+      },
+      "evidence": "Rsa::generate(1024 as u32)",
+      "detector": "rs.openssl.rsa.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved LEGACY_BITS = 1024 (line 6)"
+      ],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "RSA below 2048 bits is classically weak; replace now. Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "b91a32aea2955fc3"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 12
+      },
+      "evidence": "const SCHEMES: &[SignatureScheme] = &[SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::RSA_PKCS1_SHA1];",
+      "detector": "rs.ring.rsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "b1c67bac8672b283"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "SHA-1",
+        "family": "sha1",
+        "primitive": "hash",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "classically-broken",
+        "oid": "1.3.14.3.2.26"
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 23
+      },
+      "evidence": "digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, cert)",
+      "detector": "rs.ring.digest",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "critical",
+        "score": 100,
+        "status": "classically-broken",
+        "exposure": null,
+        "scope": null,
+        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
+        "recommendation": "Replace with SHA-256 or SHA3-256"
+      },
+      "fingerprint": "6898a95c67bc21db"
     },
     {
       "asset": {
@@ -1167,6 +1397,301 @@
         "type": "algorithm"
       },
       "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 4
+      },
+      "evidence": "use rsa::{Pkcs1v15Encrypt, RsaPrivateKey};",
+      "detector": "rs.rsa.pkcs1v15.encrypt",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "RSA encryption with PKCS #1 v1.5 padding"
+      ],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
+      },
+      "fingerprint": "1127e388dd7c69cd"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-2048",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "2048",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 15
+      },
+      "evidence": "Rsa::generate(2048) .expect(\"archive key generation\")",
+      "detector": "rs.openssl.rsa.bits",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved ARCHIVE_BITS = 2048 (line 7)"
+      ],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "e988ac1357379d09"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 27
+      },
+      "evidence": "key.encrypt(rng, Pkcs1v15Encrypt, data).unwrap() // was md5::compute(data)",
+      "detector": "rs.rsa.pkcs1v15.encrypt",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "RSA encryption with PKCS #1 v1.5 padding"
+      ],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
+      },
+      "fingerprint": "1127e288dd7c681a"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-3072",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "3072",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 42
+      },
+      "evidence": "RsaPrivateKey::new(rng, 3072)",
+      "detector": "rs.rsa.keygen",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved modulus = 3072 (line 41)"
+      ],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "57363885081b369a"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDH-P256",
+        "family": "ecdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 7
+      },
+      "evidence": "use p256::{ecdh::EphemeralSecret, EncodedPoint};",
+      "detector": "rs.ecdh.use_list",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "9c20ceb5124b61b5"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519",
+        "family": "xdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "other/Curve25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.110"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 9
+      },
+      "evidence": "kx_group::X25519, // fallback for peers without ML-KEM; was kx_group::SECP384R1",
+      "detector": "rs.rustls.kx_group",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "0b3326a76532b67d"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA-2048",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": "2048",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 112,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 41
+      },
+      "evidence": "RsaKeyPair::generate(KeySize::Rsa2048).unwrap()",
+      "detector": "rs.awslc.rsa.keysize",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 74,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "10c2d793e8628268"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
         "name": "ECDH-secp256k1",
         "family": "ecdh",
         "primitive": "key-agree",
@@ -1286,6 +1811,131 @@
         "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
       },
       "fingerprint": "a631c3c9fe204d47"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 31
+      },
+      "evidence": "RsaPrivateKey::new(rng, bits)",
+      "detector": "rs.rsa",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 66,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "a61df405fac72b61"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "unknown",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 37
+      },
+      "evidence": "RsaPrivateKey::new(rng, size)",
+      "detector": "rs.rsa",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 66,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed",
+        "recommendation": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "a61df305fac729ae"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519",
+        "family": "xdh",
+        "primitive": "key-agree",
+        "parameter_set": null,
+        "curve": "other/Curve25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.110"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 35
+      },
+      "evidence": "ctx.set_groups_list(\"X25519MLKEM768:X25519\")",
+      "detector": "rs.openssl.groups",
+      "confidence": "high",
+      "fallback": true,
+      "notes": [
+        "syntax analysis resolved GROUPS = \"X25519MLKEM768:X25519\" (line 38)"
+      ],
+      "assessment": {
+        "priority": "medium",
+        "score": 46,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 15.0,
+          "probability": 0.45
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; offered only as a fallback after a post-quantum option",
+        "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+      },
+      "fingerprint": "a68277c70ecbbd23"
     },
     {
       "asset": {
@@ -1581,6 +2231,293 @@
         "type": "algorithm"
       },
       "algorithm": {
+        "name": "ECDSA-secp256k1",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "secg/secp256k1",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/keys.rs",
+        "line": 46
+      },
+      "evidence": "EcGroup::from_curve_name(Nid::SECP256K1).unwrap()",
+      "detector": "rs.openssl.nid.curve",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "b38892d8fcaa3e8f"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "Ed25519",
+        "family": "ed-dsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "other/Ed25519",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.3.101.112"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 3
+      },
+      "evidence": "use ed25519_dalek::SigningKey;",
+      "detector": "rs.ed25519",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "9776dc7cedcf0daf"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-secp256k1",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "secg/secp256k1",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 4
+      },
+      "evidence": "use k256::ecdsa::SigningKey as WalletKey;",
+      "detector": "rs.k256",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "029d89dab3649108"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-P256",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 4
+      },
+      "evidence": "use aws_lc_rs::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};",
+      "detector": "rs.ring.ecdsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "1f6c765ead7c4824"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-P256",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 12
+      },
+      "evidence": "const SCHEMES: &[SignatureScheme] = &[SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::RSA_PKCS1_SHA1];",
+      "detector": "rs.ring.ecdsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "1f6c775ead7c49d7"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 12
+      },
+      "evidence": "const SCHEMES: &[SignatureScheme] = &[SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::RSA_PKCS1_SHA1];",
+      "detector": "rs.ring.rsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "1d937bd33e33304a"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ECDSA-P256",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": "nist/P-256",
+        "mode": null,
+        "classical_bits": 128,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 15
+      },
+      "evidence": "EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, rng).unwrap()",
+      "detector": "rs.ring.ecdsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 11,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "1f6c785ead7c4b8a"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
         "name": "ECDSA-P256",
         "family": "ecdsa",
         "primitive": "signature",
@@ -1657,6 +2594,80 @@
         "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
       },
       "fingerprint": "6cfdef1269ff2b51"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "HMAC-SHA-1",
+        "family": "hmac",
+        "primitive": "mac",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "reduced-margin",
+        "oid": null
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 24
+      },
+      "evidence": "fn tag(key: &[u8]) -> Hmac<Sha1> {",
+      "detector": "rs.hmac",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "reduced-margin",
+        "exposure": null,
+        "scope": null,
+        "rationale": "survives known quantum attacks with reduced margin; review against policy",
+        "recommendation": "Use HMAC-SHA-256 or stronger"
+      },
+      "fingerprint": "7b468517a22ccbc4"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "HMAC-SHA-1",
+        "family": "hmac",
+        "primitive": "mac",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "reduced-margin",
+        "oid": null
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 25
+      },
+      "evidence": "Hmac::<Sha1>::new_from_slice(key).unwrap()",
+      "detector": "rs.hmac",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "reduced-margin",
+        "exposure": null,
+        "scope": null,
+        "rationale": "survives known quantum attacks with reduced margin; review against policy",
+        "recommendation": "Use HMAC-SHA-256 or stronger"
+      },
+      "fingerprint": "7b468617a22ccd77"
     },
     {
       "asset": {
@@ -1965,6 +2976,341 @@
         "type": "algorithm"
       },
       "algorithm": {
+        "name": "ML-DSA-65",
+        "family": "ml-dsa",
+        "primitive": "signature",
+        "parameter_set": "65",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 3,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 5
+      },
+      "evidence": "use ml_dsa::{KeyGen, MlDsa65};",
+      "detector": "rs.mldsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "41ff188b1620ed65"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-KEM-1024",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 256,
+        "nist_quantum_level": 5,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.3"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 6
+      },
+      "evidence": "use ml_kem::{KemCore, MlKem1024};",
+      "detector": "rs.mlkem",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "2d70feb7233843c3"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-KEM-1024",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "1024",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 256,
+        "nist_quantum_level": 5,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.3"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 14
+      },
+      "evidence": "let (dk, ek) = MlKem1024::generate(rng);",
+      "detector": "rs.mlkem",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "2d70fdb723384210"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-DSA-65",
+        "family": "ml-dsa",
+        "primitive": "signature",
+        "parameter_set": "65",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 3,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 15
+      },
+      "evidence": "let kp = MlDsa65::key_gen(rng);",
+      "detector": "rs.mldsa",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "41ff178b1620ebb2"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-KEM-768",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "768",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 3,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/pq.rs",
+        "line": 21
+      },
+      "evidence": "<MlKem768Params as ParameterSet>::K::USIZE // not p384::ecdsa::SigningKey",
+      "detector": "rs.mlkem.params",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "a5512df19f500ae7"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519MLKEM768",
+        "family": "hybrid-kem",
+        "primitive": "kem",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 3,
+        "status": "hybrid",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 8
+      },
+      "evidence": "kx_group::X25519MLKEM768,",
+      "detector": "rs.rustls.kx_group",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "hybrid",
+        "exposure": null,
+        "scope": null,
+        "rationale": "hybrid classical + post-quantum; protected if either component holds",
+        "recommendation": "No action"
+      },
+      "fingerprint": "d9dd49b998afe903"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ChaCha20-Poly1305",
+        "family": "cha-cha20",
+        "primitive": "ae",
+        "parameter_set": "256",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 256,
+        "nist_quantum_level": 5,
+        "status": "quantum-resistant",
+        "oid": null
+      },
+      "usage": "data-encryption",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 19
+      },
+      "evidence": "&aead::CHACHA20_POLY1305",
+      "detector": "rs.ring.aead",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "7a9e4a347089c515"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "ML-KEM-768",
+        "family": "ml-kem",
+        "primitive": "kem",
+        "parameter_set": "768",
+        "curve": null,
+        "mode": null,
+        "classical_bits": 192,
+        "nist_quantum_level": 3,
+        "status": "quantum-resistant",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 27
+      },
+      "evidence": "&kem::ML_KEM_768",
+      "detector": "rs.awslc.mlkem",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "quantum-resistant",
+        "exposure": null,
+        "scope": null,
+        "rationale": "no known efficient quantum attack at this parameter size",
+        "recommendation": "No action"
+      },
+      "fingerprint": "90462c1cbd895775"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "X25519MLKEM768",
+        "family": "hybrid-kem",
+        "primitive": "kem",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 3,
+        "status": "hybrid",
+        "oid": null
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "rust/tls.rs",
+        "line": 35
+      },
+      "evidence": "ctx.set_groups_list(\"X25519MLKEM768:X25519\")",
+      "detector": "rs.openssl.groups",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [
+        "syntax analysis resolved GROUPS = \"X25519MLKEM768:X25519\" (line 38)"
+      ],
+      "assessment": {
+        "priority": "info",
+        "score": 0,
+        "status": "hybrid",
+        "exposure": null,
+        "scope": null,
+        "rationale": "hybrid classical + post-quantum; protected if either component holds",
+        "recommendation": "No action"
+      },
+      "fingerprint": "82c170e38f065de9"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
         "name": "SHA-256",
         "family": "sha2",
         "primitive": "hash",
@@ -2079,21 +3425,23 @@
       "ast.java": 1,
       "ast.javascript": 2,
       "ast.python": 1,
+      "ast.rust": 3,
       "ast.tsx": 1,
       "ast.typescript": 2,
       "csharp": 3,
       "go": 1,
       "javascript": 5,
       "jvm": 1,
-      "python": 1
+      "python": 1,
+      "rust": 3
     },
-    "files_scanned": 11,
-    "files_seen": 12,
+    "files_scanned": 14,
+    "files_seen": 15,
     "skipped_binary": 0,
     "skipped_excluded": 0,
     "skipped_too_large": 0,
     "suppressed": 0,
-    "syntax_analysed": 11,
+    "syntax_analysed": 14,
     "syntax_fallbacks": 0
   },
   "warnings": []

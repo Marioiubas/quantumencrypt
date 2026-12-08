@@ -99,6 +99,76 @@
       "type": "cryptographic-asset"
     },
     {
+      "bom-ref": "crypto/algorithm/chacha20-poly1305",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 256,
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 5,
+          "parameterSetIdentifier": "256",
+          "primitive": "ae"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[rs.ring.aead] &aead::CHACHA20_POLY1305",
+            "line": 19,
+            "location": "rust/tls.rs"
+          }
+        ]
+      },
+      "name": "ChaCha20-Poly1305",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "no known efficient quantum attack at this parameter size"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "data-encryption"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "7a9e4a347089c515"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"7a9e4a347089c515\",\"usage\":\"data-encryption\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/chacha20-poly1305\"}"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
       "bom-ref": "crypto/algorithm/ecdh-p256",
       "cryptoProperties": {
         "algorithmProperties": {
@@ -124,6 +194,11 @@
             "additionalContext": "[cs.ecdh.curve] public static ECDiffieHellman Classical() => ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);",
             "line": 12,
             "location": "csharp/PostQuantum.cs"
+          },
+          {
+            "additionalContext": "[rs.ecdh.use_list] use p256::{ecdh::EphemeralSecret, EncodedPoint};",
+            "line": 7,
+            "location": "rust/pq.rs"
           },
           {
             "additionalContext": "[js.webcrypto.ecdh.curve] return crypto.subtle.generateKey({ name: \"ECDH\", namedCurve: \"P-256\" }, false, [\"deriveBits\"]);",
@@ -156,7 +231,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "2"
+          "value": "3"
         },
         {
           "name": "aegisq:breachProbability",
@@ -177,6 +252,14 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"bef5a6821d1b3f0d\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-p256\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "9c20ceb5124b61b5"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"9c20ceb5124b61b5\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-p256\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -373,6 +456,21 @@
             "location": "js/jose.mjs"
           },
           {
+            "additionalContext": "[rs.ring.ecdsa] use aws_lc_rs::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};",
+            "line": 4,
+            "location": "rust/tls.rs"
+          },
+          {
+            "additionalContext": "[rs.ring.ecdsa] const SCHEMES: &[SignatureScheme] = &[SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::RSA_PKCS1_SHA1];",
+            "line": 12,
+            "location": "rust/tls.rs"
+          },
+          {
+            "additionalContext": "[rs.ring.ecdsa] EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, rng).unwrap()",
+            "line": 15,
+            "location": "rust/tls.rs"
+          },
+          {
             "additionalContext": "[js.node.keypair.ec.curve] return generateKeyPairSync(\"ec\", { namedCurve: \"P-256\" });",
             "line": 17,
             "location": "ts/node-crypto.ts"
@@ -403,7 +501,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "2"
+          "value": "5"
         },
         {
           "name": "aegisq:breachProbability",
@@ -424,6 +522,30 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"84ce21036fd99572\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "1f6c765ead7c4824"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"1f6c765ead7c4824\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "1f6c775ead7c49d7"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"1f6c775ead7c49d7\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "1f6c785ead7c4b8a"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"1f6c785ead7c4b8a\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -555,10 +677,115 @@
             "additionalContext": "[cs.bc.curve] var curve = ECNamedCurveTable.GetByName(\"secp256k1\");",
             "line": 31,
             "location": "csharp/BouncyLegacy.cs"
+          },
+          {
+            "additionalContext": "[rs.openssl.nid.curve] EcGroup::from_curve_name(Nid::SECP256K1).unwrap()",
+            "line": 46,
+            "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[rs.k256] use k256::ecdsa::SigningKey as WalletKey;",
+            "line": 4,
+            "location": "rust/pq.rs"
           }
         ]
       },
       "name": "ECDSA-secp256k1",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "11"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "3"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.0500"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "5.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "d7b8786cf00bd8a9"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"d7b8786cf00bd8a9\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "b38892d8fcaa3e8f"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"b38892d8fcaa3e8f\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "029d89dab3649108"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"029d89dab3649108\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\"}"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ed25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "curve": "other/Ed25519",
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.112"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[rs.ed25519] use ed25519_dalek::SigningKey;",
+            "line": 3,
+            "location": "rust/pq.rs"
+          }
+        ]
+      },
+      "name": "Ed25519",
       "properties": [
         {
           "name": "aegisq:priority",
@@ -598,11 +825,92 @@
         },
         {
           "name": "aegisq:fingerprint",
-          "value": "d7b8786cf00bd8a9"
+          "value": "9776dc7cedcf0daf"
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"d7b8786cf00bd8a9\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\"}"
+          "value": "{\"fingerprint\":\"9776dc7cedcf0daf\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ed25519\"}"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/hmac-sha-1",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "tag"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "160",
+          "primitive": "mac"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[rs.hmac] fn tag(key: &[u8]) -> Hmac<Sha1> {",
+            "line": 24,
+            "location": "rust/pq.rs"
+          },
+          {
+            "additionalContext": "[rs.hmac] Hmac::<Sha1>::new_from_slice(key).unwrap()",
+            "line": 25,
+            "location": "rust/pq.rs"
+          }
+        ]
+      },
+      "name": "HMAC-SHA-1",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "low"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "10"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "reduced-margin"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Use HMAC-SHA-256 or stronger"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "survives known quantum attacks with reduced margin; review against policy"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "2"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "integrity"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "7b468517a22ccbc4"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"7b468517a22ccbc4\",\"usage\":\"integrity\",\"priority\":\"low\",\"score\":10,\"status\":\"reduced-margin\",\"algorithm\":\"crypto/algorithm/hmac-sha-1\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "7b468617a22ccd77"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"7b468617a22ccd77\",\"usage\":\"integrity\",\"priority\":\"low\",\"score\":10,\"status\":\"reduced-margin\",\"algorithm\":\"crypto/algorithm/hmac-sha-1\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -784,6 +1092,16 @@
             "additionalContext": "[cs.mldsa.generate] public static MLDsa Signer() => MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);",
             "line": 10,
             "location": "csharp/PostQuantum.cs"
+          },
+          {
+            "additionalContext": "[rs.mldsa] use ml_dsa::{KeyGen, MlDsa65};",
+            "line": 5,
+            "location": "rust/pq.rs"
+          },
+          {
+            "additionalContext": "[rs.mldsa] let kp = MlDsa65::key_gen(rng);",
+            "line": 15,
+            "location": "rust/pq.rs"
           }
         ]
       },
@@ -811,7 +1129,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "1"
+          "value": "3"
         },
         {
           "name": "aegisq:usage",
@@ -824,6 +1142,22 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"ef503fd78da0b8e5\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "41ff188b1620ed65"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"41ff188b1620ed65\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "41ff178b1620ebb2"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"41ff178b1620ebb2\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -861,10 +1195,121 @@
             "additionalContext": "[cs.mlkem.param] MLKemAlgorithm.MLKem1024);",
             "line": 8,
             "location": "csharp/PostQuantum.cs"
+          },
+          {
+            "additionalContext": "[rs.mlkem] use ml_kem::{KemCore, MlKem1024};",
+            "line": 6,
+            "location": "rust/pq.rs"
+          },
+          {
+            "additionalContext": "[rs.mlkem] let (dk, ek) = MlKem1024::generate(rng);",
+            "line": 14,
+            "location": "rust/pq.rs"
           }
         ]
       },
       "name": "ML-KEM-1024",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-resistant"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "no known efficient quantum attack at this parameter size"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "4"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "5e41adca31b1bdf9"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"5e41adca31b1bdf9\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "4e86324b6637f7bb"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"4e86324b6637f7bb\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "2d70feb7233843c3"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"2d70feb7233843c3\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "2d70fdb723384210"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"2d70fdb723384210\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ml-kem-768",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 192,
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 3,
+          "parameterSetIdentifier": "768",
+          "primitive": "kem"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.4.2"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[rs.mlkem.params] <MlKem768Params as ParameterSet>::K::USIZE // not p384::ecdsa::SigningKey",
+            "line": 21,
+            "location": "rust/pq.rs"
+          },
+          {
+            "additionalContext": "[rs.awslc.mlkem] &kem::ML_KEM_768",
+            "line": 27,
+            "location": "rust/tls.rs"
+          }
+        ]
+      },
+      "name": "ML-KEM-768",
       "properties": [
         {
           "name": "aegisq:priority",
@@ -896,19 +1341,19 @@
         },
         {
           "name": "aegisq:fingerprint",
-          "value": "5e41adca31b1bdf9"
+          "value": "a5512df19f500ae7"
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"5e41adca31b1bdf9\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+          "value": "{\"fingerprint\":\"a5512df19f500ae7\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-768\"}"
         },
         {
           "name": "aegisq:fingerprint",
-          "value": "4e86324b6637f7bb"
+          "value": "90462c1cbd895775"
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"4e86324b6637f7bb\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+          "value": "{\"fingerprint\":\"90462c1cbd895775\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-768\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -957,6 +1402,26 @@
             "location": "csharp/LegacyKeys.cs"
           },
           {
+            "additionalContext": "[rs.rsa.pkcs1v15.encrypt] use rsa::{Pkcs1v15Encrypt, RsaPrivateKey};",
+            "line": 4,
+            "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[rs.rsa.pkcs1v15.encrypt] key.encrypt(rng, Pkcs1v15Encrypt, data).unwrap() // was md5::compute(data)",
+            "line": 27,
+            "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[rs.rsa] RsaPrivateKey::new(rng, bits)",
+            "line": 31,
+            "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[rs.rsa] RsaPrivateKey::new(rng, size)",
+            "line": 37,
+            "location": "rust/keys.rs"
+          },
+          {
             "additionalContext": "[cs.bc.signer] internal static ISigner Signer() => SignerUtilities.GetSigner(\"SHA1withRSA\");",
             "line": 26,
             "location": "csharp/BouncyLegacy.cs"
@@ -970,6 +1435,11 @@
             "additionalContext": "[js.jose.import] return jose.importSPKI(pem, \"PS384\");",
             "line": 22,
             "location": "js/jose.mjs"
+          },
+          {
+            "additionalContext": "[rs.ring.rsa] const SCHEMES: &[SignatureScheme] = &[SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::RSA_PKCS1_SHA1];",
+            "line": 12,
+            "location": "rust/tls.rs"
           },
           {
             "additionalContext": "[js.sign] createSign( \"RSA-SHA1\", )",
@@ -1002,7 +1472,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "8"
+          "value": "13"
         },
         {
           "name": "aegisq:breachProbability",
@@ -1050,6 +1520,38 @@
         },
         {
           "name": "aegisq:fingerprint",
+          "value": "1127e388dd7c69cd"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"1127e388dd7c69cd\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "1127e288dd7c681a"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"1127e288dd7c681a\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "a61df405fac72b61"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"a61df405fac72b61\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "a61df305fac729ae"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"a61df305fac729ae\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
           "value": "475f3e77fdf9086c"
         },
         {
@@ -1071,6 +1573,14 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"e96c413ecb3c7e8c\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "1d937bd33e33304a"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"1d937bd33e33304a\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1132,6 +1642,21 @@
             "location": "keys.py"
           },
           {
+            "additionalContext": "[rs.rsa.keygen] RsaPrivateKey::new(rng, 1024)",
+            "line": 11,
+            "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[rs.rsa.keygen] RsaPrivateKey::new( rng, 1024, )",
+            "line": 20,
+            "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[rs.openssl.rsa.bits] Rsa::generate(1024 as u32)",
+            "line": 54,
+            "location": "rust/keys.rs"
+          },
+          {
             "additionalContext": "[go.rsa.keygen] rsa.GenerateKey( rand.Reader, 1024, )",
             "line": 13,
             "location": "signer.go"
@@ -1177,7 +1702,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "9"
+          "value": "12"
         },
         {
           "name": "aegisq:usage",
@@ -1222,6 +1747,30 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"591d3ac61bae35ec\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "e9c2d0fde635082c"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"e9c2d0fde635082c\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "e9c2d1fde63509df"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"e9c2d1fde63509df\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "b91a32aea2955fc3"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"b91a32aea2955fc3\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1357,6 +1906,16 @@
             "location": "csharp/LegacyKeys.cs"
           },
           {
+            "additionalContext": "[rs.openssl.rsa.bits] Rsa::generate(2048) .expect(\"archive key generation\")",
+            "line": 15,
+            "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[rs.awslc.rsa.keysize] RsaKeyPair::generate(KeySize::Rsa2048).unwrap()",
+            "line": 41,
+            "location": "rust/tls.rs"
+          },
+          {
             "additionalContext": "[js.webcrypto.rsa-oaep.bits] { name: \"RSA-OAEP\", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: \"SHA-256\", }",
             "line": 26,
             "location": "ts/webcrypto.ts"
@@ -1387,7 +1946,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "2"
+          "value": "4"
         },
         {
           "name": "aegisq:breachProbability",
@@ -1411,11 +1970,105 @@
         },
         {
           "name": "aegisq:fingerprint",
+          "value": "e988ac1357379d09"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"e988ac1357379d09\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "10c2d793e8628268"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"10c2d793e8628268\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
           "value": "a631c3c9fe204d47"
         },
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"a631c3c9fe204d47\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-3072",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "unknown"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "3072",
+          "primitive": "pke"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[rs.rsa.keygen] RsaPrivateKey::new(rng, 3072)",
+            "line": 42,
+            "location": "rust/keys.rs"
+          }
+        ]
+      },
+      "name": "RSA-3072",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "74"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Determine use: for encryption/key transport, Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5; for signatures, Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon; usage unknown, so the worst case (confidentiality) was assumed"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4500"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "15.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "unknown"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "57363885081b369a"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"57363885081b369a\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1450,6 +2103,21 @@
             "additionalContext": "[cs.hash] public byte[] Fingerprint(byte[] data) => SHA1.HashData(data); // was MD5.HashData(data)",
             "line": 21,
             "location": "csharp/LegacyKeys.cs"
+          },
+          {
+            "additionalContext": "[rs.openssl.md] hash(MessageDigest::sha1(), data).unwrap()",
+            "line": 50,
+            "location": "rust/keys.rs"
+          },
+          {
+            "additionalContext": "[rs.ring.rsa] const SCHEMES: &[SignatureScheme] = &[SignatureScheme::ECDSA_NISTP256_SHA256, SignatureScheme::RSA_PKCS1_SHA1];",
+            "line": 12,
+            "location": "rust/tls.rs"
+          },
+          {
+            "additionalContext": "[rs.ring.digest] digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, cert)",
+            "line": 23,
+            "location": "rust/tls.rs"
           },
           {
             "additionalContext": "[js.hash] const digest = createHash(\"sha1\").update(id).digest(\"hex\");",
@@ -1502,7 +2170,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "7"
+          "value": "10"
         },
         {
           "name": "aegisq:usage",
@@ -1523,6 +2191,30 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"6be65920e2f326a8\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "d28c7533cd783b13"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"d28c7533cd783b13\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "b1c67bac8672b283"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"b1c67bac8672b283\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "6898a95c67bc21db"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"6898a95c67bc21db\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1758,6 +2450,180 @@
         }
       ],
       "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/x25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "classicalSecurityLevel": 128,
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "curve": "other/Curve25519",
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "key-agree"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.110"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[rs.rustls.kx_group] kx_group::X25519, // fallback for peers without ML-KEM; was kx_group::SECP384R1",
+            "line": 9,
+            "location": "rust/tls.rs"
+          },
+          {
+            "additionalContext": "[rs.openssl.groups] ctx.set_groups_list(\"X25519MLKEM768:X25519\")",
+            "line": 35,
+            "location": "rust/tls.rs"
+          }
+        ]
+      },
+      "name": "X25519",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "74"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 45% over a 15.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "2"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4500"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "15.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "0b3326a76532b67d"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"0b3326a76532b67d\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/x25519\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "a68277c70ecbbd23"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"a68277c70ecbbd23\",\"usage\":\"key-establishment\",\"priority\":\"medium\",\"score\":46,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/x25519\"}"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/x25519mlkem768",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 3,
+          "primitive": "kem"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[rs.rustls.kx_group] kx_group::X25519MLKEM768,",
+            "line": 8,
+            "location": "rust/tls.rs"
+          },
+          {
+            "additionalContext": "[rs.openssl.groups] ctx.set_groups_list(\"X25519MLKEM768:X25519\")",
+            "line": 35,
+            "location": "rust/tls.rs"
+          }
+        ]
+      },
+      "name": "X25519MLKEM768",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "info"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "0"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "hybrid-pq"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "No action"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "hybrid classical + post-quantum; protected if either component holds"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "2"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "key-establishment"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "d9dd49b998afe903"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"d9dd49b998afe903\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"hybrid-pq\",\"algorithm\":\"crypto/algorithm/x25519mlkem768\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "82c170e38f065de9"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"82c170e38f065de9\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"hybrid-pq\",\"algorithm\":\"crypto/algorithm/x25519mlkem768\"}"
+        }
+      ],
+      "type": "cryptographic-asset"
     }
   ],
   "dependencies": [],
@@ -1790,31 +2656,31 @@
       },
       {
         "name": "aegisq:summary.findings",
-        "value": "51"
+        "value": "85"
       },
       {
         "name": "aegisq:summary.critical",
-        "value": "22"
+        "value": "28"
       },
       {
         "name": "aegisq:summary.high",
-        "value": "9"
+        "value": "18"
       },
       {
         "name": "aegisq:summary.medium",
-        "value": "0"
+        "value": "1"
       },
       {
         "name": "aegisq:summary.low",
-        "value": "10"
+        "value": "19"
       },
       {
         "name": "aegisq:summary.actionRequired",
-        "value": "41"
+        "value": "64"
       },
       {
         "name": "aegisq:summary.pqSafe",
-        "value": "10"
+        "value": "19"
       },
       {
         "name": "aegisq:summary.suppressed",

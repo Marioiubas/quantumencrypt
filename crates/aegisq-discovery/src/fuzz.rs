@@ -8,8 +8,8 @@
 //!
 //! The `ast_*` targets run the tree-sitter path (`ast`) for one family of
 //! grammars each (when the crate is built with the `ast` feature): `fuzz_ast_ts`
-//! for TypeScript, TSX and JavaScript, `fuzz_ast_csharp` for C#. The others
-//! run line rules only.
+//! for TypeScript, TSX and JavaScript, `fuzz_ast_csharp` for C#,
+//! `fuzz_ast_rust` for Rust. The others run line rules only.
 
 use crate::{ast, deps, material, protocols, suppress, ScanStats};
 use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
@@ -218,6 +218,13 @@ pub fn fuzz_ast_csharp(data: &[u8]) {
     check_syntax_scan(ast::Grammar::CSharp, "Fuzz.cs", data);
 }
 
+/// `ast::analyze` with the Rust grammar (tree-sitter-rust), and a `.rs`
+/// scan with syntax analysis on, under the same checks as `fuzz_ast_ts`.
+/// Without the `ast` feature only the line rules run.
+pub fn fuzz_ast_rust(data: &[u8]) {
+    check_syntax_scan(ast::Grammar::Rust, "fuzz.rs", data);
+}
+
 /// The checks shared by the `ast_*` targets: `data` as one file of
 /// `grammar` through `ast::analyze` (see `check_analysis`) and a scan with
 /// syntax analysis on, whose findings pass `check_findings`, lie on a line of
@@ -287,6 +294,7 @@ mod tests {
             fuzz_suppress(data);
             fuzz_ast_ts(data);
             fuzz_ast_csharp(data);
+            fuzz_ast_rust(data);
         }
     }
 
@@ -296,6 +304,19 @@ mod tests {
         fuzz_ast_csharp(src);
         let mut stats = ScanStats::default();
         let f = crate::scan_bytes_with("Fuzz.cs", src, NOW, true, &mut stats);
+        let names: Vec<String> = f.into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect();
+        if cfg!(feature = "ast") {
+            assert_eq!(stats.syntax_analysed, 1);
+            assert_eq!(names, ["RSA-1024"]);
+        }
+    }
+
+    #[test]
+    fn the_rust_target_scans_with_syntax_analysis() {
+        let src = b"const B: usize = 1024;\nfn f() { let k = RsaPrivateKey::new(\n &mut rng, B); let s = \"md5::compute(x)\"; }\n";
+        fuzz_ast_rust(src);
+        let mut stats = ScanStats::default();
+        let f = crate::scan_bytes_with("fuzz.rs", src, NOW, true, &mut stats);
         let names: Vec<String> = f.into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect();
         if cfg!(feature = "ast") {
             assert_eq!(stats.syntax_analysed, 1);

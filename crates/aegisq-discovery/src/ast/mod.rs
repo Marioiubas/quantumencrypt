@@ -13,7 +13,8 @@
 //!    The analysis is intra-file and flow-insensitive, and deliberately
 //!    conservative: a name that is bound to two different values, assigned a
 //!    non-literal, reassigned, or used as a parameter or loop variable is
-//!    never resolved.
+//!    never resolved. Arguments of a call nested in a rendered call (the
+//!    receiver of a method chain split over lines) are resolved too.
 //! 3. **No matches inside strings or comments.** A rule match that starts in
 //!    a string literal or comment (`print("hashlib.md5(")`, `# rsa.generate…`)
 //!    is discarded. In a rendered call, a match must also start in the callee,
@@ -43,7 +44,7 @@
 //! | `go.rs` | Go | yes |
 //! | `typescript.rs` | TypeScript, TSX, JavaScript | yes |
 //! | `csharp.rs` | C# | yes |
-//! | `rust.rs` | Rust | not yet |
+//! | `rust.rs` | Rust | yes |
 //!
 //! A grammar that is not enabled is linked in (the `ast` feature) and maps
 //! file extensions, but no scanned file is parsed with it: those files keep
@@ -406,8 +407,10 @@ mod engine {
             }
         }
 
-        /// Whether identifier `leaf` is passed directly as an argument of `call`.
-        fn is_direct_argument(&self, leaf: Node, call: Node) -> bool {
+        /// Whether identifier `leaf` is passed directly as an argument of a
+        /// call: the rendered call itself, or a call nested in it, such as
+        /// the receiver of a method chain (`Rsa::generate(BITS)\n.unwrap()`).
+        fn is_direct_argument(&self, leaf: Node) -> bool {
             let Some(parent) = leaf.parent() else { return false };
             let args = if self.spec.is_argument_list(parent.kind()) {
                 parent
@@ -419,7 +422,7 @@ mod engine {
             } else {
                 return false;
             };
-            args.parent() == Some(call)
+            args.parent().is_some_and(|c| self.spec.is_call(c.kind()))
         }
 
         /// The segment for `call`: its argument list and the option bags
@@ -519,7 +522,7 @@ mod engine {
                     Some((value, line))
                         if shorthand
                             || (kind == "identifier"
-                                && (self.is_bag_value(n, seg) || (seg.args.is_some() && self.is_direct_argument(n, seg.node)))) =>
+                                && (self.is_bag_value(n, seg) || (seg.args.is_some() && self.is_direct_argument(n)))) =>
                     {
                         out.resolved.push(Resolved { name: text.to_string(), value: value.to_string(), line });
                         Some(value)
@@ -544,7 +547,11 @@ mod engine {
                         push(&mut out, value, false);
                     }
                 } else {
-                    push(&mut out, resolved.unwrap_or(text), self.spec.is_string(kind));
+                    // A bound value is an integer (starts with a digit) or a
+                    // string literal, whose prefix (`b"…"`, `@"…"`) need not
+                    // be a quote: either way it is a string of the line.
+                    let bound_string = resolved.is_some_and(|v| !v.starts_with(|c: char| c.is_ascii_digit()));
+                    push(&mut out, resolved.unwrap_or(text), self.spec.is_string(kind) || bound_string);
                 }
                 prev_end = Some(n.end_byte());
                 if out.text.len() > MAX_CALL_TEXT {
@@ -793,7 +800,7 @@ mod tests {
         }
         assert_eq!(Grammar::for_extension("kt"), None);
         assert_eq!(Grammar::for_extension("c"), None);
-        for g in [Grammar::Python, Grammar::Java, Grammar::Go, Grammar::TypeScript, Grammar::Tsx, Grammar::JavaScript, Grammar::CSharp] {
+        for g in Grammar::ALL {
             assert!(g.is_enabled(), "{g:?}");
         }
     }
