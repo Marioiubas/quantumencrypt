@@ -22,6 +22,15 @@ cargo build --release
 
 This needs Rust 1.90 or later, a C compiler and CMake: the tree-sitter grammars (used to parse Python, Java, Go, TypeScript, JavaScript, C# and Rust) and AWS-LC (used by `aegisq probe` and `aegisq bench`) are C. `cargo build --release --no-default-features` builds a pure-Rust scanner that uses line rules only and has neither `probe` nor `bench`.
 
+No release has been published yet. Releases will carry `aegisq` for x86_64 and aarch64 Linux with every feature, and the pure-Rust scanner for x86_64 Linux (musl), macOS on Apple silicon and Windows, with `SHA256SUMS`, per-target SBOMs, AegisQ's own CBOM, the JSON Schemas, shell completions and man pages. Check a download before running it:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+gh attestation verify aegisq-<version>-x86_64-unknown-linux-gnu.tar.gz --repo marioiubas/quantumencrypt
+```
+
+[docs/RELEASING.md](docs/RELEASING.md) describes the artefacts, how they are built (reproducibly, with build provenance) and the cosign signature over `SHA256SUMS`.
+
 ```bash
 ./target/release/aegisq scan examples/simulated-bank
 ```
@@ -357,6 +366,7 @@ scripts/validate_cbom.py   validate a CBOM against the vendored CycloneDX schema
 scripts/validate_report.py validate AegisQ JSON (report, diff, bench) against schemas/aegisq-*.v1.schema.json (offline)
 scripts/check_review_gates.py  compare gated paths with the human review ledger (advisory)
 scripts/verify.sh          run every CI gate locally
+scripts/release.py         build, package and check the release artefacts (release.yml and the local dry run)
 scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 schemas/aegisq-*.v1.schema.json  JSON Schemas of the native report, diff and bench formats (generated, drift-tested)
@@ -401,6 +411,7 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 - [Performance](docs/PERFORMANCE.md): the scan bound on a 1,000,000-line repository, and what a crash in a parser does
 - [Policy as code](docs/POLICY.md): the rule file format of `aegisq policy check`
 - [Stability contract](docs/STABILITY.md): what 1.x keeps compatible (CLI, exit codes, formats, fingerprints, config files) and how it is enforced
+- [Releasing](docs/RELEASING.md): the release artefacts, how to verify them, and the per-release checklist
 - [Signed reports](docs/design/signing.md): design of `experimental-signing` (UNREVIEWED)
 - [Security assumptions and the risk model](docs/SECURITY_ASSUMPTIONS.md)
 - [Review status](docs/REVIEW_STATUS.md): which components use cryptography, and their human review state (none has had independent human review yet)

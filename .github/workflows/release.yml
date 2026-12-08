@@ -1,0 +1,363 @@
+name: Release
+
+# Release artefacts with build provenance (docs/RELEASING.md).
+#
+# - A push of a v* tag (only the owner creates tags) builds every artefact,
+#   then two jobs that wait for the owner's approval in the `release`
+#   environment attest build provenance and create a DRAFT GitHub Release.
+#   The owner reviews and publishes the draft by hand.
+# - workflow_dispatch is the dry run: the same builds and checks, with the
+#   artefacts kept as workflow artefacts (gh run download); the provenance
+#   and draft-release jobs are skipped.
+#
+# Every artefact is made by scripts/release.py, which the local dry run
+# (`python3 scripts/release.py local --out DIR`) runs too. The required CI jobs
+# (ci.yml) run again on the commit first, and nothing is built unless they
+# pass. Builds use --locked, SOURCE_DATE_EPOCH (the commit time),
+# --remap-path-prefix and cargo-auditable, from one source archive of the
+# commit. Only the provenance job can mint an OIDC token or write
+# attestations, and only the draft-release job can write to the repository;
+# every other job reads. crates/aegisq-cli/tests/release_workflow.rs checks
+# these properties, and every third-party action is pinned by commit SHA.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Release builds use one pinned compiler, so that two builds of a commit
+  # can be compared byte for byte; bump it on purpose (docs/RELEASING.md).
+  RUST_RELEASE_TOOLCHAIN: "1.97.0"
+  CARGO_AUDITABLE_VERSION: "0.7.8"
+  CARGO_CYCLONEDX_VERSION: "0.5.10"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The required CI jobs, re-run on this commit (ci.yml is also a reusable
+  # workflow for this purpose).
+  gate:
+    name: Required CI jobs
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  # One archive of the commit that every build unpacks, so all targets build
+  # from identical source; the version, date and tag are checked here.
+  source:
+    name: Source archive, version and tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      epoch: ${{ steps.meta.outputs.epoch }}
+    steps:
+      # This repository uses Git's SHA-256 object format, which actions/checkout
+      # cannot fetch. The script is .github/actions/checkout-sha256/action.yml,
+      # repeated verbatim because a local action needs the repository on disk
+      # first (release_workflow.rs checks the copy is identical).
+      - name: Check out (SHA-256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='Checked out %H (%s)'
+      - name: Version, date and tag
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(python3 scripts/release.py version)
+          epoch=$(git log -1 --format=%ct)
+          # A tag must name the workspace version (and never a -dev version).
+          if [ "$REF_TYPE" = tag ]; then
+            python3 scripts/release.py check-tag --tag "$REF_NAME"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "epoch=$epoch" >> "$GITHUB_OUTPUT"
+          echo "Version $version, commit $(git rev-parse HEAD), SOURCE_DATE_EPOCH $epoch" >> "$GITHUB_STEP_SUMMARY"
+      - name: Archive the commit
+        run: |
+          mkdir -p source-archive
+          git archive --format=tar --prefix=aegisq-src/ HEAD | gzip -n -9 > source-archive/source.tar.gz
+          sha256sum source-archive/source.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: source-archive/source.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [gate, source]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Every default feature (tree-sitter, probe, bench; C code from
+          # tree-sitter and AWS-LC).
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            extras: true
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            extras: false
+          # The pure-Rust scanner (--no-default-features): no C code.
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+            extras: false
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            extras: false
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2022
+            extras: false
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.source.outputs.epoch }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source-archive
+      - name: Unpack the source archive
+        run: tar -xzf source-archive/source.tar.gz
+      # scripts/release.py needs Python 3.11+ (tomllib) on every runner.
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.RUST_RELEASE_TOOLCHAIN }}
+          targets: ${{ matrix.target }}
+      - name: Install cargo-auditable (pinned)
+        run: cargo install --locked "cargo-auditable@${CARGO_AUDITABLE_VERSION}"
+      - name: Build and archive
+        working-directory: aegisq-src
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustc -vV
+          python scripts/release.py build --target "$TARGET" --out ../dist
+      # The x86_64 Linux build also makes the target-independent artefacts:
+      # it runs on the runner, so it generates the completions and man pages
+      # and scans this source tree for AegisQ's own CBOM.
+      - name: Validator dependencies (pinned)
+        if: matrix.extras
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r aegisq-src/scripts/requirements.txt
+      - name: Install cargo-cyclonedx (pinned)
+        if: matrix.extras
+        run: cargo install --locked "cargo-cyclonedx@${CARGO_CYCLONEDX_VERSION}"
+      - name: Schemas, completions, man pages, self-CBOM and SBOMs
+        if: matrix.extras
+        working-directory: aegisq-src
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" scripts/release.py extras --aegisq "target/$TARGET/release/aegisq" --out ../dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Non-gating: the x86_64 Linux archive is built again from the same source
+  # in another directory, and compared byte for byte with the one above.
+  reproducibility:
+    name: Reproducibility check (non-gating)
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.source.outputs.epoch }}
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source-archive
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-x86_64-unknown-linux-gnu
+          path: first
+      - name: Unpack the source archive elsewhere
+        run: |
+          mkdir -p second/build
+          tar -xzf source-archive/source.tar.gz -C second/build
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.RUST_RELEASE_TOOLCHAIN }}
+          targets: x86_64-unknown-linux-gnu
+      - name: Install cargo-auditable (pinned)
+        run: cargo install --locked "cargo-auditable@${CARGO_AUDITABLE_VERSION}"
+      - name: Build again
+        working-directory: second/build/aegisq-src
+        run: python3 scripts/release.py build --target x86_64-unknown-linux-gnu --out "$GITHUB_WORKSPACE/second/dist"
+      - name: Compare the two builds
+        run: |
+          name="aegisq-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          set +e
+          python3 second/build/aegisq-src/scripts/release.py compare "first/$name" "second/dist/$name" | tee compare.txt
+          status=${PIPESTATUS[0]}
+          set -e
+          { echo '### Reproducibility (non-gating)'; echo '```'; cat compare.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  # SHA256SUMS over every artefact, after checking the set is complete.
+  assemble:
+    name: SHA256SUMS and release notes
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      REF_TYPE: ${{ github.ref_type }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: source-archive
+      - name: Unpack the source archive
+        run: tar -xzf source-archive/source.tar.gz
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: release
+          merge-multiple: true
+      - name: Check the artefacts and write SHA256SUMS
+        run: |
+          python3 aegisq-src/scripts/release.py check-dist --version "$VERSION" release
+          python3 aegisq-src/scripts/release.py sums release
+          python3 aegisq-src/scripts/release.py check-sums release
+          { echo '### SHA256SUMS'; echo '```'; cat release/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Release notes from the CHANGELOG (tags only)
+        run: |
+          mkdir -p notes
+          if [ "$REF_TYPE" = tag ]; then
+            python3 aegisq-src/scripts/release.py notes --version "$VERSION" --changelog aegisq-src/CHANGELOG.md --output notes/RELEASE_NOTES.md
+          else
+            echo "Dry run of $VERSION: no release is created." > notes/RELEASE_NOTES.md
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: notes/RELEASE_NOTES.md
+          if-no-files-found: error
+          retention-days: 30
+
+  # Tag pushes only, after the owner approves the `release` environment. The
+  # only job with an OIDC token and attestation write permission.
+  provenance:
+    name: Build provenance (needs release approval)
+    needs: [assemble]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Verify SHA256SUMS
+        working-directory: release
+        run: sha256sum --strict -c SHA256SUMS
+      # One SLSA build provenance attestation per file listed in SHA256SUMS,
+      # checked with `gh attestation verify`. If attestation fails for this
+      # SHA-256 repository, the owner sets the repository variable
+      # AEGISQ_PROVENANCE_FALLBACK=1 and the release relies on the cosign
+      # signature below instead (docs/RELEASING.md).
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        continue-on-error: ${{ vars.AEGISQ_PROVENANCE_FALLBACK == '1' }}
+        with:
+          subject-checksums: release/SHA256SUMS
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # A Sigstore keyless signature over SHA256SUMS: a short-lived
+      # certificate for this workflow's identity, no stored key.
+      - name: Keyless signature over SHA256SUMS (cosign)
+        working-directory: release
+        run: cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signatures
+          path: release/SHA256SUMS.sigstore.json
+          if-no-files-found: error
+          retention-days: 30
+
+  # Tag pushes only, after approval: a draft release for the owner to review
+  # and publish. The only job that can write to the repository.
+  draft-release:
+    name: Draft GitHub Release (needs release approval)
+    needs: [source, assemble, provenance]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signatures
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+      - name: Verify SHA256SUMS
+        working-directory: release
+        run: sha256sum --strict -c SHA256SUMS
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" --repo "$REPO" --draft --verify-tag "${prerelease[@]}" \
+            --title "AegisQ $TAG" --notes-file notes/RELEASE_NOTES.md release/*

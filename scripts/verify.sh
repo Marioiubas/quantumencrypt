@@ -71,6 +71,9 @@ step "lint: performance and fuzz ledger tooling tests"
 python3 scripts/tests/test_synth_repo.py
 python3 scripts/tests/test_fuzz_ledger.py
 
+step "lint: release script tests (offline)"
+python3 scripts/tests/test_release.py
+
 step "lint: ACVP vector trimming tests"
 python3 scripts/tests/test_acvp_vectors.py
 

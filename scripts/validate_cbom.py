@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Validate an AegisQ CBOM against the vendored CycloneDX 1.6 JSON schema.
 
+The release SBOM (scripts/release.py) is checked with the same code.
+
 Usage:
     python3 scripts/validate_cbom.py bank.cbom.json [--schema-dir DIR]
 
@@ -13,7 +15,8 @@ file, or the validator refuses to run.
 
 Beyond schema validity it checks AegisQ's own invariants:
   * bom-refs are unique,
-  * every dependency ref points at an existing component,
+  * every dependency ref points at an existing component (or at the
+    component the document describes, metadata.component),
   * no related-crypto-material component carries a `value` (no key material).
 Exit status: 0 valid, 1 invalid, 2 usage or setup error (including a schema
 whose hash does not match).
@@ -101,8 +104,12 @@ def invariant_problems(bom):
         return ["the document is not a JSON object"]
     problems = []
     components = list(walk_components(bom.get("components")))
+    # The component the document describes (metadata.component, as an SBOM
+    # from cargo-cyclonedx has) defines bom-refs that dependencies may name.
+    metadata = bom.get("metadata")
+    described = list(walk_components([metadata.get("component")])) if isinstance(metadata, dict) else []
     seen = set()
-    for comp in components:
+    for comp in described + components:
         ref = comp.get("bom-ref")
         if not ref:
             continue

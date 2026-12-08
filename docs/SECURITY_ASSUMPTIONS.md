@@ -106,3 +106,11 @@ Experimental libraries are flagged. The Open Quantum Safe maintainers explicitly
 - **The allowed-signers file decides whose signatures count.** Keep it outside the code under review, like a policy file. AegisQ shows the principals of the signing key but does not match them, has no revocation list, and an SSHSIG carries no signing time: a stolen key stays valid until it is removed from the file.
 - **The signatures are classical.** Ed25519 and ECDSA P-256 could be forged by a future quantum computer. That is accepted for short-lived migration evidence until standard signing tools emit ML-DSA.
 - **It is unreviewed.** The feature is off by default and outside the stability contract until an independent human review is recorded ([REVIEW_STATUS.md](REVIEW_STATUS.md)); do not rely on it as the only control.
+
+## 8. What release provenance shows
+
+- **Provenance says where an artefact came from, not that it is right.** A build provenance attestation (`gh attestation verify`) and the cosign signature over `SHA256SUMS` show that a file was built by this repository's `release.yml` from the tagged commit and has not changed since ([RELEASING.md](RELEASING.md)). They say nothing about whether that code is free of defects.
+- **GitHub, its hosted runners and Sigstore are trusted.** Signing is keyless: each run gets a short-lived certificate for the workflow's identity through GitHub's OIDC token, so no long-lived signing key exists, but the ephemeral key does live on a general-purpose runner (the owner's default decision in docs/PLAN_1.0.md). AegisQ itself never generates, stores or holds a signing key.
+- **The owner's approval is the control.** The jobs that sign and create the draft release run only after the owner approves the `release` environment, and only the owner publishes. A tag ruleset and that environment are repository settings, outside this code.
+- **Reproducibility is reported, not enforced.** A second x86_64 Linux build is compared byte for byte in every run, but a difference does not fail the release until the check has been stable over several releases.
+- **Not yet exercised on a tag.** No release has been tagged, and attestation has not yet been tried with this repository's SHA-256 commit IDs; the rc.1 rehearsal decides whether releases carry attestations or rely on the cosign fallback.

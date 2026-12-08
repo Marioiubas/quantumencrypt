@@ -131,6 +131,35 @@ class ValidateCbomTest(unittest.TestCase):
         self.assertIn("duplicate bom-ref", output)
         self.assertIn("dangling dependency ref", output)
 
+    def test_dependency_on_the_metadata_component_is_not_dangling(self):
+        # An SBOM (cargo-cyclonedx) names the described crate in
+        # metadata.component and lists its dependencies under that bom-ref.
+        bom = minimal_bom(
+            metadata={
+                "component": {
+                    "type": "application",
+                    "bom-ref": "app#1.0",
+                    "name": "app",
+                    "components": [{"type": "application", "bom-ref": "app#1.0 bin-target-0", "name": "app"}],
+                }
+            }
+        )
+        bom["dependencies"].append({"ref": "app#1.0", "dependsOn": ["crypto/algorithm/rsa-2048"]})
+        bom["dependencies"].append({"ref": "app#1.0 bin-target-0", "dependsOn": []})
+        code, output = self.run_main(self.write_bom(bom))
+        self.assertEqual(code, 0, output)
+        # Still dangling: a ref that neither a component nor the metadata component defines.
+        bom["dependencies"].append({"ref": "app#2.0", "dependsOn": []})
+        code, output = self.run_main(self.write_bom(bom))
+        self.assertEqual(code, 1, output)
+        self.assertIn("dangling dependency ref: app#2.0", output)
+        # A component reusing the metadata component's bom-ref is a duplicate.
+        bom["dependencies"].pop()
+        bom["components"].append({"type": "library", "bom-ref": "app#1.0", "name": "app"})
+        code, output = self.run_main(self.write_bom(bom))
+        self.assertEqual(code, 1, output)
+        self.assertIn("duplicate bom-ref: app#1.0", output)
+
     def test_tampered_schema_is_refused(self):
         schemas = self.copy_schemas()
         path = os.path.join(schemas, "spdx.schema.json")
