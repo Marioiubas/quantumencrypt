@@ -221,6 +221,63 @@ Acceptance:
 - `scripts/verify.sh` runs the default, no-default-features and all-experimental-features builds and tests locally.
 - The owner records which gate is of record (Actions or local) before the first W1 code integration.
 
+### Buildable now, second wave (CLI track)
+
+Added after the first wave integrated (36e8926), with the owner's answers of 2026-12-09.
+
+#### W1-06b-transform-precedence: Explicit flow denies are final in `transform` mode
+
+Owner question from W1-06; lead recommendation adopted as the default. In `transform` mode a transform or reroute rule may replace only a deny that no explicit flow rule produced (default deny, or a class above the destination's ceiling), and only when the transform's `declassifies_to` brings the class within that ceiling. A deny produced by an explicit flow rule (for example `support-no-source-code-out`) is final unless that flow sets `transformable = true`, which lint reports. A redaction of one kind of data says nothing about another, so letting it lift an unrelated category deny is a silent loosening. Update data-policy.md section 7.1, the format and schema (`transformable`, default false), the engine, the reference model in `resolve.rs` (including a class's own `require`, a W1-06 follow-up) and the differential test.
+
+Owns: `crates/aegisq-policy/src/data/engine.rs`, `data/resolve.rs`, `data/format.rs`, `schemas/aegisq-policy.v2.schema.json`, `docs/design/data-policy.md` section 7.1  
+Depends on: W1-06  
+Gate: G-SEC
+
+Acceptance:
+- Fixture: `support-no-source-code-out` plus a PII redaction flow yields deny in `transform` mode; the same with `transformable = true` yields allow-with-transform.
+- Fixture: a default deny replaced by a declassifying transform still works; a transform whose `declassifies_to` leaves the class above the ceiling does not replace the deny.
+- The resolver's reference model and the engine agree on generated facts, class `require` included.
+
+#### W1-08-ai-callsites: SDK client, base-URL and environment-variable rules (AI-06)
+
+Syntax-aware rules for the six grammars that link SDK constructor calls to endpoint and credential assets: the client kind, the base URL (resolved through a constant one level deep, as crypto rules resolve wrappers), and the environment variable a key is read from (name only). `route` is `gateway` only when the resolved host is an approved gateway host; an unresolved base URL is `unresolved`, never `gateway`. Regenerate AI_BASELINE.json; corpus recall must rise and precision must not fall.
+
+Owns: `crates/aegisq-discovery/src/ai/source.rs` (or `callsite.rs`), grammar node lists where needed, AI corpus labels and baseline  
+Depends on: W1-03  
+Gate: G-SEC for any grammar-file change; G0 for rule tables
+
+Acceptance:
+- `route` resolves through a constant in each language; an unresolved base URL is `unresolved` (test per language).
+- Comments and docstrings never produce a call-site finding (Python docstrings excluded, a W1-00 follow-up).
+- No source excerpt, argument value or key value reaches output (canary test across every format).
+- AI corpus train and holdout recall both rise over the W1-03 baseline, with precision not lower.
+
+#### W1-09-ai-user-mcp: Per-user MCP configurations (opt-in)
+
+Owner decision: scan per-user MCP client configurations as well as those in the scanned tree. Because these files sit outside the scanned path and differ per machine, reading them is opt-in: `scan --ai --ai-user-configs`. A fixed table of known per-user locations for each OS (Cursor, Claude Desktop, Claude Code, VS Code, Windsurf, Gemini CLI and similar; each entry marked with the client version it was checked against or as unconfirmed), read with the existing W1-02 allow-list parser and caps. Output shows the location with the home directory replaced by `~`, never the absolute path or the user name. Symlinks are not followed; a file over the cap or unreadable yields a warning, not a failure. Files that hold much else besides MCP servers (for example `~/.claude.json`) are parsed for the MCP keys only, every other field skipped unread.
+
+Owns: `crates/aegisq-discovery/src/ai/user_configs.rs`, the `--ai-user-configs` flag (help goldens, cli_contract, CLI.md)  
+Depends on: W1-02  
+Gate: G-SEC (reads files outside the scanned tree)
+
+Acceptance:
+- Without the flag, nothing outside the scanned tree is read (test with a fake HOME containing configs).
+- With it, a fake HOME's configs are found and reported as `~/...`; the absolute HOME path and user name appear in no output format (canary).
+- `env`/`headers` values never reach output (canary, as W1-02); symlinked config files are skipped with a warning.
+- A threat-model row for reading outside the scanned tree lands in the same commit.
+
+#### W1-08b-ai-diff-archives: `diff` for AI assets, `--ai` with `--image`, ignores in archive members
+
+W1-01 follow-ups: `aegisq diff` compares `ai_assets` (added, removed, changed route or approval), `--ai` works together with `--image`, and `aegisq:ignore` applies to AI assets found inside archive members as it does to files on disk (never to credential findings).
+
+Owns: `crates/aegisq-report/src/diff.rs` (AI section), `crates/aegisq-discovery/src/oci.rs` and archive hooks as needed  
+Depends on: W1-08  
+Gate: G-SEC (`diff.rs` and `oci.rs` are gated paths); the change is written and left for the human review like every other gated path
+
+Acceptance:
+- 1.0 diff goldens unchanged for reports without `ai_assets`; new AI diff goldens pinned.
+- `scan --ai --image` finds AI assets in a fixture image; credential findings inside layers stay unsuppressible.
+
 ### Blocked on P0a human approval (enforcement track)
 
 None of these starts before the owner creates the gateway repository and P0a approves the relevant design. Each needs its own G-SEC review, and P0b before production customer data.
@@ -388,6 +445,13 @@ Added for the gateway and vault:
 - **The 1.0 review is delayed by this work.** Mitigation: the rc stays frozen, rc fixes live on `release/1.0`, and only design documents land before the release branch exists.
 
 ## Decisions for the owner (defaults apply until answered)
+
+Answered on 2026-12-09:
+- **Gate of record:** the local `scripts/verify.sh`, while GitHub Actions stays unavailable for billing; `ci.yml` is kept in step so it can take over.
+- **Transform vs. explicit deny:** explicit flow denies are final in `transform` mode unless the flow sets `transformable = true` (W1-06b).
+- **Per-user MCP configurations:** scanned, opt-in with `--ai-user-configs` (W1-09).
+- **Reviews:** the owner asked for an AI-assisted pre-review of the P0a designs and the W1 gated code. Its findings are fixed or tracked, but it does not replace decision 10: P0a approval and P0b still need named humans, and every gated path stays "no human review recorded" until one signs.
+
 
 1. **Repository and track.** Default: CLI-track features in this repository on `dev/2.x`; gateway and vault in a new repository the owner creates. Alternative: new crates in this workspace after 1.0.
 2. **Release and development branches.** Default: the owner creates `release/1.0` and `dev/2.x` at `5862c1c`; rc fixes on `release/1.0`, forward-ported.
