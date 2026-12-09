@@ -1,0 +1,192 @@
+# AI corpus labels (held out): see tests/corpus/README.md, section "AI corpus",
+# for the method and "Held-out call-site labels (W1-08d)" for this package.
+# Agent-written, not yet spot-checked by a person: the owner spot-checks them.
+# The labelling agent did not read ai/callsite.rs, the AI rule tables or the
+# training labels, and wrote every label here before any scan of this package.
+#
+# Negative controls in the scoped files (no label; an asset there is a false positive):
+# - package.json:13: package keywords
+# - src/core/AskAI.js:4-7: imports of the package's own provider wrappers
+# - src/core/AskAI.js:48-53: new PROVIDERS[providerName]({...}) constructs a wrapper, not an SDK client
+# - src/providers/AnthropicProvider.js:3-8: doc comment
+# - every file: names of environment variables read from process.env
+schema_version = 1
+repo = "ai-ask-ai-js"
+files = [
+    "package.json",
+    "src/core/AskAI.js",
+    "src/providers/AnthropicProvider.js",
+    "src/providers/DeepSeekProvider.js",
+    "src/providers/GeminiProvider.js",
+    "src/providers/OpenAIProvider.js",
+]
+
+[[label]]
+file = "package.json"
+line = 18
+kind = "ai-sdk"
+provider = "openai"
+note = "dependency"
+
+[[label]]
+file = "package.json"
+line = 19
+kind = "ai-sdk"
+provider = "anthropic"
+note = "dependency"
+
+[[label]]
+file = "package.json"
+line = 20
+kind = "ai-sdk"
+provider = "google"
+note = "dependency"
+
+[[label]]
+file = "src/core/AskAI.js"
+line = 19
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/core/AskAI.js"
+line = 20
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/core/AskAI.js"
+line = 21
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/core/AskAI.js"
+line = 22
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/core/AskAI.js"
+line = 29
+kind = "ai-model"
+note = "model tier"
+
+[[label]]
+file = "src/core/AskAI.js"
+line = 30
+kind = "ai-model"
+note = "model tier"
+
+[[label]]
+file = "src/providers/AnthropicProvider.js"
+line = 1
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/providers/AnthropicProvider.js"
+line = 16
+end_line = 18
+kind = "ai-sdk"
+provider = "anthropic"
+note = "new Anthropic({ apiKey })"
+
+[[label]]
+file = "src/providers/AnthropicProvider.js"
+line = 19
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/providers/DeepSeekProvider.js"
+line = 1
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/providers/DeepSeekProvider.js"
+line = 5
+end_line = 8
+kind = "ai-sdk"
+provider = "openai"
+note = "new OpenAI({ baseURL: literal DeepSeek host })"
+
+[[label]]
+file = "src/providers/DeepSeekProvider.js"
+line = 7
+kind = "ai-endpoint"
+provider = "deepseek"
+note = "DeepSeek API host"
+
+[[label]]
+file = "src/providers/DeepSeekProvider.js"
+line = 9
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/providers/GeminiProvider.js"
+line = 1
+kind = "ai-sdk"
+provider = "google"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/providers/GeminiProvider.js"
+line = 5
+end_line = 7
+kind = "ai-sdk"
+provider = "google"
+note = "new GoogleGenerativeAI(key)"
+
+[[label]]
+file = "src/providers/GeminiProvider.js"
+line = 8
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/providers/GeminiProvider.js"
+line = 54
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/providers/OpenAIProvider.js"
+line = 1
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/providers/OpenAIProvider.js"
+line = 5
+end_line = 7
+kind = "ai-sdk"
+provider = "openai"
+note = "new OpenAI({ apiKey })"
+
+[[label]]
+file = "src/providers/OpenAIProvider.js"
+line = 8
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/providers/OpenAIProvider.js"
+line = 33
+kind = "ai-model"
+note = "image model"
+
+[[label]]
+file = "src/providers/OpenAIProvider.js"
+line = 45
+kind = "ai-model"
+note = "default model"

@@ -1,0 +1,242 @@
+# AI corpus labels (held out): see tests/corpus/README.md, section "AI corpus",
+# for the method and "Held-out call-site labels (W1-08d)" for this package.
+# Agent-written, not yet spot-checked by a person: the owner spot-checks them.
+# The labelling agent did not read ai/callsite.rs, the AI rule tables or the
+# training labels, and wrote every label here before any scan of this package.
+#
+# Negative controls in the scoped files (no label; an asset there is a false positive):
+# - src/openai.rs:138,505,522: OpenAIConfig::new() builds SDK configuration, not a client
+# - src/openai.rs:311-313: reqwest::ClientBuilder::new() is an HTTP client
+# - src/openai.rs:115 and commit.rs:115,148: create_openai_config(...) is the application's wrapper
+# - src/openai.rs:126-128 and commit.rs:142-147: comments naming ollama and base URLs
+# - src/openai.rs:543,551: 'nonexistent-model' and 'some-model' are test names, not model identifiers
+# - every file: error and log message strings naming OpenAI and the OPENAI_API_KEY variable
+schema_version = 1
+repo = "ai-git-ai"
+files = [
+    "src/commit.rs",
+    "src/openai.rs",
+]
+
+[[label]]
+file = "src/commit.rs"
+line = 4
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/commit.rs"
+line = 93
+kind = "ai-credential"
+optional = true
+note = "placeholder key compared"
+
+[[label]]
+file = "src/commit.rs"
+line = 100
+kind = "ai-credential"
+optional = true
+note = "placeholder key compared"
+
+[[label]]
+file = "src/commit.rs"
+line = 114
+kind = "ai-credential"
+optional = true
+note = "placeholder key compared"
+
+[[label]]
+file = "src/commit.rs"
+line = 117
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::with_config(config)"
+
+[[label]]
+file = "src/commit.rs"
+line = 149
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::with_config(config)"
+
+[[label]]
+file = "src/commit.rs"
+line = 151
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::new() (SDK default base URL)"
+
+[[label]]
+file = "src/commit.rs"
+line = 234
+kind = "ai-model"
+note = "model in a test"
+
+[[label]]
+file = "src/commit.rs"
+line = 271
+kind = "ai-credential"
+optional = true
+note = "placeholder key in a test"
+
+[[label]]
+file = "src/commit.rs"
+line = 273
+kind = "ai-model"
+note = "model in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 3
+end_line = 5
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/openai.rs"
+line = 6
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/openai.rs"
+line = 7
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/openai.rs"
+line = 8
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/openai.rs"
+line = 124
+kind = "ai-credential"
+optional = true
+note = "placeholder key compared"
+
+[[label]]
+file = "src/openai.rs"
+line = 131
+kind = "ai-credential"
+optional = true
+note = "placeholder key for keyless endpoints"
+
+[[label]]
+file = "src/openai.rs"
+line = 197
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::with_config(config)"
+
+[[label]]
+file = "src/openai.rs"
+line = 294
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::with_config(config.clone())"
+
+[[label]]
+file = "src/openai.rs"
+line = 314
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::with_config(config).with_http_client(...)"
+
+[[label]]
+file = "src/openai.rs"
+line = 316
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::with_config(config)"
+
+[[label]]
+file = "src/openai.rs"
+line = 485
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/openai.rs"
+line = 493
+kind = "ai-model"
+note = "model in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 503
+kind = "ai-credential"
+optional = true
+note = "placeholder key in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 512
+kind = "ai-credential"
+optional = true
+note = "placeholder key in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 512
+kind = "ai-endpoint"
+provider = "ollama"
+note = "Ollama default localhost:11434 in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 514
+kind = "ai-endpoint"
+provider = "ollama"
+note = "Ollama default localhost:11434 in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 520
+kind = "ai-credential"
+optional = true
+note = "placeholder key in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 529
+kind = "ai-model"
+note = "model in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 535
+kind = "ai-model"
+note = "two Ollama model names in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 536
+kind = "ai-model"
+note = "Ollama model name in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 542
+kind = "ai-model"
+note = "Ollama model name in a test"
+
+[[label]]
+file = "src/openai.rs"
+line = 560
+kind = "ai-model"
+note = "model in a test"

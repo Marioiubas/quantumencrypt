@@ -2,7 +2,7 @@
  "schema_version": 1,
  "description": "Precision and recall of `aegisq scan --ai` (experimental, UNREVIEWED) on the AI corpus in tests/corpus, written by scripts/corpus_eval_ai.py --update-baseline. CI fails when any split and kind or language falls below these values.",
  "aegisq_version": "1.1.0-dev",
- "labels_sha256": "722c42451f1df56f3098f096a5a23039aeace4f10bd3cd21b6baed41b643a8d6",
+ "labels_sha256": "b6b7a1615b9e2b3cdccd724a26d1c86c92dc85dae99725f205fef17bc9e19127",
  "splits": {
   "holdout": {
    "kinds": {
@@ -18,75 +18,159 @@
      "precision": 1.0,
      "recall": 0.5
     },
-    "ai-endpoint": {
-     "labels": 7,
-     "tp": 3,
-     "fp": 0,
-     "fn": 4,
-     "provider_labels": 3,
-     "provider_agree": 2,
-     "duplicates": 0,
-     "optional_hit": 0,
-     "precision": 1.0,
-     "recall": 0.428571
-    },
-    "ai-model": {
-     "labels": 13,
-     "tp": 13,
-     "fp": 0,
+    "ai-credential": {
+     "labels": 0,
+     "tp": 0,
+     "fp": 2,
      "fn": 0,
      "provider_labels": 0,
      "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 0.0,
+     "recall": null
+    },
+    "ai-endpoint": {
+     "labels": 21,
+     "tp": 16,
+     "fp": 0,
+     "fn": 5,
+     "provider_labels": 16,
+     "provider_agree": 15,
+     "duplicates": 0,
+     "optional_hit": 1,
+     "precision": 1.0,
+     "recall": 0.761905
+    },
+    "ai-model": {
+     "labels": 53,
+     "tp": 43,
+     "fp": 0,
+     "fn": 10,
+     "provider_labels": 0,
+     "provider_agree": 0,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.811321
+    },
+    "ai-sdk": {
+     "labels": 40,
+     "tp": 23,
+     "fp": 4,
+     "fn": 17,
+     "provider_labels": 23,
+     "provider_agree": 22,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 0.851852,
+     "recall": 0.575
+    },
+    "vector-db": {
+     "labels": 2,
+     "tp": 2,
+     "fp": 0,
+     "fn": 0,
+     "provider_labels": 2,
+     "provider_agree": 2,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
      "recall": 1.0
-    },
-    "ai-sdk": {
-     "labels": 2,
-     "tp": 1,
-     "fp": 0,
-     "fn": 1,
-     "provider_labels": 1,
-     "provider_agree": 1,
-     "duplicates": 0,
-     "optional_hit": 0,
-     "precision": 1.0,
-     "recall": 0.5
     }
    },
    "languages": {
     "config": {
-     "labels": 4,
-     "tp": 2,
-     "fp": 0,
-     "fn": 2,
-     "provider_labels": 2,
-     "provider_agree": 1,
+     "labels": 7,
+     "tp": 4,
+     "fp": 1,
+     "fn": 3,
+     "provider_labels": 4,
+     "provider_agree": 3,
      "duplicates": 1,
      "optional_hit": 2,
-     "precision": 1.0,
-     "recall": 0.5
+     "precision": 0.8,
+     "recall": 0.571429
     },
-    "go": {
-     "labels": 7,
-     "tp": 3,
+    "csharp": {
+     "labels": 15,
+     "tp": 12,
      "fp": 0,
-     "fn": 4,
-     "provider_labels": 3,
-     "provider_agree": 2,
+     "fn": 3,
+     "provider_labels": 5,
+     "provider_agree": 5,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.428571
+     "recall": 0.8
+    },
+    "go": {
+     "labels": 13,
+     "tp": 7,
+     "fp": 0,
+     "fn": 6,
+     "provider_labels": 6,
+     "provider_agree": 5,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.538462
+    },
+    "java": {
+     "labels": 4,
+     "tp": 3,
+     "fp": 2,
+     "fn": 1,
+     "provider_labels": 3,
+     "provider_agree": 3,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 0.6,
+     "recall": 0.75
     },
     "javascript": {
-     "labels": 13,
-     "tp": 13,
+     "labels": 31,
+     "tp": 27,
+     "fp": 0,
+     "fn": 4,
+     "provider_labels": 4,
+     "provider_agree": 4,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.870968
+    },
+    "python": {
+     "labels": 24,
+     "tp": 18,
+     "fp": 0,
+     "fn": 6,
+     "provider_labels": 13,
+     "provider_agree": 12,
+     "duplicates": 0,
+     "optional_hit": 1,
+     "precision": 1.0,
+     "recall": 0.75
+    },
+    "rust": {
+     "labels": 17,
+     "tp": 7,
+     "fp": 3,
+     "fn": 10,
+     "provider_labels": 2,
+     "provider_agree": 2,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 0.7,
+     "recall": 0.411765
+    },
+    "typescript": {
+     "labels": 7,
+     "tp": 7,
      "fp": 0,
      "fn": 0,
-     "provider_labels": 0,
-     "provider_agree": 0,
+     "provider_labels": 5,
+     "provider_agree": 5,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
@@ -94,16 +178,16 @@
     }
    },
    "total": {
-    "labels": 24,
-    "tp": 18,
-    "fp": 0,
-    "fn": 6,
-    "provider_labels": 5,
-    "provider_agree": 3,
+    "labels": 118,
+    "tp": 85,
+    "fp": 6,
+    "fn": 33,
+    "provider_labels": 42,
+    "provider_agree": 39,
     "duplicates": 1,
-    "optional_hit": 2,
-    "precision": 1.0,
-    "recall": 0.75
+    "optional_hit": 3,
+    "precision": 0.934066,
+    "recall": 0.720339
    }
   },
   "train": {

@@ -1,0 +1,272 @@
+# AI corpus labels (held out): see tests/corpus/README.md, section "AI corpus",
+# for the method and "Held-out call-site labels (W1-08d)" for this package.
+# Agent-written, not yet spot-checked by a person: the owner spot-checks them.
+# The labelling agent did not read ai/callsite.rs, the AI rule tables or the
+# training labels, and wrote every label here before any scan of this package.
+#
+# Negative controls in the scoped files (no label; an asset there is a false positive):
+# - OpenAiOfficialEmbeddingModel.java:40-53: setupSyncClient(...) is the module's wrapper, not an SDK constructor
+# - setup/AzureInternalOpenAiOfficialHelper.java:16-17: Azure credential construction and the Entra ID token scope URL
+# - setup/OpenAiOfficialSetup.java:20-22,104-107: Javadoc naming the OpenAI Java SDK
+# - setup/OpenAiOfficialSetup.java:26-28,30: names of environment variables held in constants
+# - setup/OpenAiOfficialSetup.java:31: User-Agent value naming the framework
+# - setup/OpenAiOfficialSetup.java:238,252,261-262: exception message strings
+schema_version = 1
+repo = "ai-langchain4j-openai-official"
+files = [
+    "setup/OpenAiOfficialSetup.java",
+    "setup/AzureInternalOpenAiOfficialHelper.java",
+    "OpenAiOfficialEmbeddingModel.java",
+]
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 6
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "static import of the wrapper (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 9
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 10
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 11
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 12
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 13
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 14
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 29
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "field type (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 150
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "field type (reference)"
+
+[[label]]
+file = "OpenAiOfficialEmbeddingModel.java"
+line = 218
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "parameter type (reference)"
+
+[[label]]
+file = "setup/AzureInternalOpenAiOfficialHelper.java"
+line = 5
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "setup/AzureInternalOpenAiOfficialHelper.java"
+line = 6
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 5
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 6
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 7
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 8
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 9
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 10
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 25
+kind = "ai-endpoint"
+provider = "openai"
+note = "OpenAI API base URL constant"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 29
+kind = "ai-endpoint"
+provider = "github-models"
+note = "GitHub Models inference URL constant"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 39
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "return type (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 63
+kind = "ai-sdk"
+provider = "openai"
+note = "OpenAIOkHttpClient.builder(), base URL computed"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 101
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "builder.build() completing the construction"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 108
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "return type (reference)"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 132
+kind = "ai-sdk"
+provider = "openai"
+note = "OpenAIOkHttpClientAsync.builder(), base URL computed"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 170
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "builder.build() completing the construction"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 203
+kind = "ai-endpoint"
+provider = "azure-openai"
+optional = true
+note = "host suffix compared, not a URL"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 204
+kind = "ai-endpoint"
+provider = "azure-openai"
+optional = true
+note = "host suffix compared, not a URL"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 205
+kind = "ai-endpoint"
+provider = "azure-openai"
+optional = true
+note = "host suffix compared, not a URL"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 206
+kind = "ai-endpoint"
+provider = "azure-openai"
+optional = true
+note = "host suffix compared, not a URL"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 207
+kind = "ai-endpoint"
+provider = "azure-openai"
+optional = true
+note = "host suffix compared, not a URL"
+
+[[label]]
+file = "setup/OpenAiOfficialSetup.java"
+line = 208
+kind = "ai-endpoint"
+provider = "azure-openai"
+optional = true
+note = "host suffix compared, not a URL"

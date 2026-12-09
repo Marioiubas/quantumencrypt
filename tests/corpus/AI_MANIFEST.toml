@@ -20,10 +20,13 @@
 # the location and kind only.
 #
 # Ids start with "ai-" so that they never collide with the cryptography
-# corpus in the shared cache. About 20% of the entries are held out
-# (corpus.py checks the fraction).
+# corpus in the shared cache. About half of the entries are held out
+# (holdout_fraction below; corpus.py checks it).
 
 schema_version = 1
+# The seven application-style packages of W1-08d are all held out, so this
+# manifest holds out about half its entries instead of the default fifth.
+holdout_fraction = 0.5
 
 [[repo]]
 id = "ai-async-openai"
@@ -161,3 +164,103 @@ upstream = "https://github.com/langchain-ai/langchainjs"
 version = "1.6.8"
 license = "MIT"
 note = "npm tarball; SHA-512 matches the registry integrity sha512-KMkr/zbOabK83gsk3CDSTrHQ4MQciJRFAEewrG+9R/3uA5JcOKeTrVeSgDtO2dzpgVpB5M3sAqYI/qFyzouwZQ=="
+
+# Held-out application-style packages with SDK client constructions (W1-08d).
+# All seven are held out, so the manifest declares holdout_fraction above.
+
+[[repo]]
+id = "ai-mem0"
+language = "python"
+split = "holdout"
+url = "https://files.pythonhosted.org/packages/08/28/151a796111f90017ec09b052ac09a55e7b3ae5e976542f38f35c54270f8e/mem0ai-2.2.1.tar.gz"
+sha256 = "099a7d58368908d0a05a633c5da3920f607a57db00d4f168800de05966b2a4a8"
+format = "tar.gz"
+root = "mem0ai-2.2.1"
+upstream = "https://github.com/mem0ai/mem0"
+version = "2.2.1"
+license = "Apache-2.0"
+note = "PyPI sdist of mem0ai; memory layer for AI applications with OpenAI, Anthropic, Gemini, Ollama and Chroma clients"
+
+[[repo]]
+id = "ai-mods"
+language = "go"
+split = "holdout"
+url = "https://proxy.golang.org/github.com/charmbracelet/mods/@v/v1.8.1.zip"
+sha256 = "ada31c32dd1e231c82de2caa405fce137668bd6c7bae918185e7b192a3195f0f"
+format = "zip"
+root = "github.com/charmbracelet/mods@v1.8.1"
+upstream = "https://github.com/charmbracelet/mods"
+version = "v1.8.1"
+commit = "9b36cf882989cf6807ec82f8afbc56d418ba9264"
+license = "MIT"
+note = "command-line AI application; Go module zip, dirhash h1:oHSZ36pGrmdHRSYy/hus7O0yhBd2RKCFzdIxLDK0Pq4= in the Go checksum database, commit from the proxy's .info"
+
+[[repo]]
+id = "ai-ask-ai-js"
+language = "javascript"
+split = "holdout"
+url = "https://registry.npmjs.org/@entergreat/ask-ai/-/ask-ai-1.1.0.tgz"
+sha256 = "99ad0cd979f5af91e68b362ad5da8a01020cc9ff614e26c52cce88ec8568c1a5"
+format = "tar.gz"
+root = "package"
+upstream = "https://github.com/entergreat/ask-ai"
+version = "1.1.0"
+commit = "4da6fa9636cca7623650c320495f2df6a0d45123"
+license = "MIT"
+note = "npm tarball (licence from package.json); provider wrappers over the OpenAI, Anthropic and Google SDKs; SHA-512 matches the registry integrity sha512-+x9ufkFyMbShwoSFX4mR4tRvu+X/ygpBUKDlLHitABIB56YUAqHuyDL0IAc9eDd8dEK8macezOkNzy/wLILobg=="
+
+[[repo]]
+id = "ai-djangocfg-llm"
+language = "typescript"
+split = "holdout"
+url = "https://registry.npmjs.org/@djangocfg/llm/-/llm-2.1.216.tgz"
+sha256 = "21645906d6fd313d8d77644112636dbb4cf0e0889d72a9cabb814ca030db70bb"
+format = "tar.gz"
+root = "package"
+upstream = "https://github.com/markolofsen/django-cfg"
+version = "2.1.216"
+commit = "d7b37fb44052b058550a26d30cf025ed616540c0"
+license = "MIT"
+note = "npm tarball with TypeScript sources; LLM client factory over the OpenAI SDK; SHA-512 matches the registry integrity sha512-+gluZWhZSQbD2O/jn/jQpcBd1KZzoS8yIPg8bRSoPAq9EnMWNm4t12PpNTRxlP4FGVl9ZRcJexYrai50+JgMew=="
+
+[[repo]]
+id = "ai-git-ai"
+language = "rust"
+split = "holdout"
+url = "https://static.crates.io/crates/git-ai/git-ai-1.2.1.crate"
+sha256 = "5ae9e17ed7b415b81407e6116094897133a2800074c3585cb84ad65a8079d115"
+format = "tar.gz"
+root = "git-ai-1.2.1"
+upstream = "https://github.com/oleander/git-ai"
+version = "1.2.1"
+commit = "c87363925cc4f7c1262e8b4750465f8330efabbe"
+license = "MIT"
+note = "command-line application that writes commit messages with async-openai; matches the crates.io checksum, commit from .cargo_vcs_info.json"
+
+[[repo]]
+id = "ai-langchain4j-openai-official"
+language = "java"
+split = "holdout"
+url = "https://repo1.maven.org/maven2/dev/langchain4j/langchain4j-open-ai-official/1.24.1-beta34/langchain4j-open-ai-official-1.24.1-beta34-sources.jar"
+sha256 = "55af9e510616abdaaf26393b2186604934a5dbaa43aa303ce9e649c0cfb4a88f"
+format = "zip"
+root = "dev/langchain4j/model/openaiofficial"
+upstream = "https://github.com/langchain4j/langchain4j"
+version = "1.24.1-beta34"
+path_in_vcs = "langchain4j-open-ai-official"
+license = "Apache-2.0"
+note = "Maven Central sources jar; LangChain4j integration that builds OpenAI Java SDK clients; SHA-1 matches the published 66e33247afbfcb9793939191e8ac96dad52e0011"
+
+[[repo]]
+id = "ai-dotnet-ai-chat-template"
+language = "csharp"
+split = "holdout"
+url = "https://api.nuget.org/v3-flatcontainer/microsoft.extensions.ai.templates/11.1.0-preview.3.26607.12/microsoft.extensions.ai.templates.11.1.0-preview.3.26607.12.nupkg"
+sha256 = "ebbcaa53df043ca2076dd8ecf0f006ebddbfe32766715ef073792322150ae86f"
+format = "zip"
+root = "content/AIChatWeb-CSharp"
+upstream = "https://github.com/dotnet/extensions"
+version = "11.1.0-preview.3.26607.12"
+commit = "ec513f282588f3913b27da41b51bca01c333b3a7"
+license = "MIT"
+note = "NuGet package of the AI chat web application template (C# sources); SHA-512 matches the catalog packageHash +fX21LkjJCB0uNoMt44HpTNq3UNpwqey1MaTlmg3OpbaDnFz9Uex80uz0cJuK9Pl8+ZR/SokfSBamB4t/jJBUw==, commit from the nuspec"

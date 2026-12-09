@@ -1,0 +1,300 @@
+# AI corpus labels (held out): see tests/corpus/README.md, section "AI corpus",
+# for the method and "Held-out call-site labels (W1-08d)" for this package.
+# Agent-written, not yet spot-checked by a person: the owner spot-checks them.
+# The labelling agent did not read ai/callsite.rs, the AI rule tables or the
+# training labels, and wrote every label here before any scan of this package.
+#
+# Negative controls in the scoped files (no label; an asset there is a false positive):
+# - Program.cs:30-33,46-51,73-78: comments with dotnet user-secrets commands and placeholder Azure hosts
+# - Program.cs:39,42,66,69: GetResponsesClient().AsIChatClient(...) and GetEmbeddingClient(...) adapt an existing client
+# - Program.cs:57: Entra ID token scope URL
+# - Program.cs:83,85: Azure credential constructions
+# - Program.cs:36,53,62,81,86: configuration key names and exception messages
+# - Program.Aspire.cs:53-56: comment naming Ollama
+schema_version = 1
+repo = "ai-dotnet-ai-chat-template"
+files = [
+    "AIChatWeb-CSharp.Web/Program.cs",
+    "AIChatWeb-CSharp.Web/Program.Aspire.cs",
+]
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 1
+kind = "agent-framework"
+optional = true
+note = "using Microsoft.Extensions.AI (reference)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 1
+kind = "ai-sdk"
+optional = true
+note = "using Microsoft.Extensions.AI (reference)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 3
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "using OpenAI (reference)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 14
+kind = "ai-sdk"
+provider = "ollama"
+optional = true
+note = "client registered through an Aspire integration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 19
+kind = "ai-sdk"
+provider = "ollama"
+optional = true
+note = "client registered through an Aspire integration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 24
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "client registered through an Aspire integration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 26
+kind = "ai-sdk"
+provider = "azure-openai"
+optional = true
+note = "client registered through an Aspire integration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 28
+kind = "ai-model"
+note = "chat model"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 32
+kind = "ai-model"
+note = "embedding model"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 36
+kind = "vector-db"
+provider = "azure-ai-search"
+optional = true
+note = "search client registered through an Aspire integration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 37
+kind = "vector-db"
+provider = "azure-ai-search"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 38
+kind = "vector-db"
+provider = "azure-ai-search"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 40
+kind = "vector-db"
+provider = "qdrant"
+optional = true
+note = "client registered through an Aspire integration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 41
+kind = "vector-db"
+provider = "qdrant"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 42
+kind = "vector-db"
+provider = "qdrant"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 46
+kind = "vector-db"
+provider = "sqlite"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.Aspire.cs"
+line = 47
+kind = "vector-db"
+provider = "sqlite"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 11
+kind = "agent-framework"
+optional = true
+note = "using Microsoft.Extensions.AI (reference)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 11
+kind = "ai-sdk"
+optional = true
+note = "using Microsoft.Extensions.AI (reference)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 13
+kind = "ai-sdk"
+provider = "ollama"
+optional = true
+note = "using OllamaSharp (reference)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 15
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "using OpenAI (reference)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 25
+kind = "ai-endpoint"
+provider = "ollama"
+note = "Ollama default localhost:11434"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 25
+end_line = 26
+kind = "ai-sdk"
+provider = "ollama"
+note = "new OllamaApiClient(new Uri(literal), model)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 26
+kind = "ai-model"
+note = "chat model"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 27
+kind = "ai-endpoint"
+provider = "ollama"
+note = "Ollama default localhost:11434"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 27
+end_line = 28
+kind = "ai-sdk"
+provider = "ollama"
+note = "new OllamaApiClient(new Uri(literal), model)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 28
+kind = "ai-model"
+note = "embedding model"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 35
+end_line = 36
+kind = "ai-sdk"
+provider = "openai"
+note = "new OpenAIClient(new ApiKeyCredential(config))"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 39
+kind = "ai-model"
+note = "chat model"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 42
+kind = "ai-model"
+note = "embedding model"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 56
+end_line = 58
+kind = "ai-sdk"
+provider = "openai"
+note = "new OpenAIClient(policy, options with an Azure endpoint from config)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 62
+kind = "ai-sdk"
+provider = "openai"
+note = "new OpenAIClient(credential, options with an Azure endpoint from config)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 66
+kind = "ai-model"
+note = "chat model"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 69
+kind = "ai-model"
+note = "embedding model"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 88
+kind = "vector-db"
+provider = "azure-ai-search"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 89
+kind = "vector-db"
+provider = "azure-ai-search"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 93
+kind = "vector-db"
+provider = "sqlite"
+optional = true
+note = "vector store registration (indirect)"
+
+[[label]]
+file = "AIChatWeb-CSharp.Web/Program.cs"
+line = 94
+kind = "vector-db"
+provider = "sqlite"
+optional = true
+note = "vector store registration (indirect)"

@@ -1,0 +1,332 @@
+# AI corpus labels (held out): see tests/corpus/README.md, section "AI corpus",
+# for the method and "Held-out call-site labels (W1-08d)" for this package.
+# Agent-written, not yet spot-checked by a person: the owner spot-checks them.
+# The labelling agent did not read ai/callsite.rs, the AI rule tables or the
+# training labels, and wrote every label here before any scan of this package.
+#
+# Negative controls in the scoped files (no label; an asset there is a false positive):
+# - mem0/llms/*.py: OpenAIConfig(...), DeepSeekConfig(...), XAIConfig(...), AnthropicConfig(...), GeminiConfig(...),
+# -   AzureOpenAIConfig(...), OllamaConfig(...) construct mem0's own config wrappers, not SDK clients
+# - mem0/llms/*.py: docstrings naming the provider ("using OpenAI", "using Anthropic") and comments
+# - mem0/llms/openai.py:130-131: comment naming Gemini, Groq and vLLM backends
+# - mem0/llms/azure_openai.py:14: Azure AD token scope URL (cognitiveservices.azure.com/.default), not a model API host
+# - mem0/vector_stores/chroma.py:39,120,213: docstrings naming chromadb.Client / chromadb.Collection
+# - mem0/vector_stores/chroma.py:63: module path string chromadb.api.fastapi.FastAPI
+# - every file: names of environment variables read with os.getenv / os.environ.get
+# - every file: ImportError message strings naming the pip package
+schema_version = 1
+repo = "ai-mem0"
+files = [
+    "mem0/llms/openai.py",
+    "mem0/llms/deepseek.py",
+    "mem0/llms/xai.py",
+    "mem0/llms/anthropic.py",
+    "mem0/llms/gemini.py",
+    "mem0/llms/azure_openai.py",
+    "mem0/llms/ollama.py",
+    "mem0/embeddings/openai.py",
+    "mem0/vector_stores/chroma.py",
+]
+
+[[label]]
+file = "mem0/embeddings/openai.py"
+line = 5
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/embeddings/openai.py"
+line = 15
+kind = "ai-model"
+note = "default embedding model"
+
+[[label]]
+file = "mem0/embeddings/openai.py"
+line = 26
+kind = "ai-endpoint"
+provider = "openai"
+note = "OpenAI API host as the fallback base URL"
+
+[[label]]
+file = "mem0/embeddings/openai.py"
+line = 35
+kind = "ai-sdk"
+provider = "openai"
+note = "OpenAI( client"
+
+[[label]]
+file = "mem0/llms/anthropic.py"
+line = 5
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/llms/anthropic.py"
+line = 38
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "mem0/llms/anthropic.py"
+line = 45
+kind = "ai-sdk"
+provider = "anthropic"
+note = "anthropic.Anthropic(**client_kwargs)"
+
+[[label]]
+file = "mem0/llms/anthropic.py"
+line = 61
+kind = "ai-model"
+optional = true
+note = "model family name compared, not an identifier"
+
+[[label]]
+file = "mem0/llms/anthropic.py"
+line = 63
+kind = "ai-model"
+optional = true
+note = "model family name compared, not an identifier"
+
+[[label]]
+file = "mem0/llms/anthropic.py"
+line = 65
+kind = "ai-model"
+optional = true
+note = "model family name compared, not an identifier"
+
+[[label]]
+file = "mem0/llms/azure_openai.py"
+line = 7
+kind = "ai-sdk"
+provider = "azure-openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/llms/azure_openai.py"
+line = 44
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "mem0/llms/azure_openai.py"
+line = 53
+kind = "ai-credential"
+optional = true
+note = "placeholder key compared"
+
+[[label]]
+file = "mem0/llms/azure_openai.py"
+line = 63
+end_line = 71
+kind = "ai-sdk"
+provider = "azure-openai"
+note = "AzureOpenAI( client, endpoint from config or env"
+
+[[label]]
+file = "mem0/llms/deepseek.py"
+line = 5
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/llms/deepseek.py"
+line = 37
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "mem0/llms/deepseek.py"
+line = 40
+kind = "ai-endpoint"
+provider = "deepseek"
+note = "DeepSeek API host as the fallback base URL"
+
+[[label]]
+file = "mem0/llms/deepseek.py"
+line = 41
+kind = "ai-sdk"
+provider = "openai"
+note = "OpenAI( client pointed at DeepSeek"
+
+[[label]]
+file = "mem0/llms/gemini.py"
+line = 5
+kind = "ai-sdk"
+provider = "google"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/llms/gemini.py"
+line = 6
+kind = "ai-sdk"
+provider = "google"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/llms/gemini.py"
+line = 37
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "mem0/llms/gemini.py"
+line = 40
+kind = "ai-sdk"
+provider = "google-vertex"
+note = "genai.Client(vertexai=True, ...)"
+
+[[label]]
+file = "mem0/llms/gemini.py"
+line = 43
+kind = "ai-sdk"
+provider = "google"
+note = "genai.Client(api_key=...)"
+
+[[label]]
+file = "mem0/llms/ollama.py"
+line = 5
+kind = "ai-sdk"
+provider = "ollama"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/llms/ollama.py"
+line = 39
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "mem0/llms/ollama.py"
+line = 41
+kind = "ai-sdk"
+provider = "ollama"
+note = "ollama Client(host=...)"
+
+[[label]]
+file = "mem0/llms/openai.py"
+line = 6
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/llms/openai.py"
+line = 40
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "mem0/llms/openai.py"
+line = 43
+end_line = 48
+kind = "ai-sdk"
+provider = "openai"
+note = "OpenAI( client, base URL from config, env or the OpenRouter literal"
+
+[[label]]
+file = "mem0/llms/openai.py"
+line = 47
+kind = "ai-endpoint"
+provider = "openrouter"
+optional = true
+note = "OpenRouter router host (router/gateway URL: optional)"
+
+[[label]]
+file = "mem0/llms/openai.py"
+line = 51
+kind = "ai-endpoint"
+provider = "openai"
+note = "OpenAI API host as the fallback base URL"
+
+[[label]]
+file = "mem0/llms/openai.py"
+line = 53
+kind = "ai-sdk"
+provider = "openai"
+note = "OpenAI( client, base URL through a local variable"
+
+[[label]]
+file = "mem0/llms/xai.py"
+line = 5
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/llms/xai.py"
+line = 37
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "mem0/llms/xai.py"
+line = 40
+kind = "ai-endpoint"
+provider = "xai"
+note = "xAI API host as the fallback base URL"
+
+[[label]]
+file = "mem0/llms/xai.py"
+line = 41
+kind = "ai-sdk"
+provider = "openai"
+note = "OpenAI( client pointed at xAI"
+
+[[label]]
+file = "mem0/vector_stores/chroma.py"
+line = 7
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/vector_stores/chroma.py"
+line = 8
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "mem0/vector_stores/chroma.py"
+line = 27
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "type annotation (reference)"
+
+[[label]]
+file = "mem0/vector_stores/chroma.py"
+line = 51
+end_line = 55
+kind = "vector-db"
+provider = "chroma"
+note = "chromadb.CloudClient("
+
+[[label]]
+file = "mem0/vector_stores/chroma.py"
+line = 71
+kind = "vector-db"
+provider = "chroma"
+note = "chromadb.Client(settings)"
+
+[[label]]
+file = "mem0/vector_stores/chroma.py"
+line = 208
+kind = "vector-db"
+provider = "chroma"
+optional = true
+note = "return type annotation (reference)"

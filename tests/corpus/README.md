@@ -169,6 +169,16 @@ A rule whose findings another rule also produces may not move the numbers. Remov
 
 Recall is low outside Rust because most of these labels are algorithm identifiers in tables and strings (`"RS256"`, `crypto.SHA256`, `JWSAlgorithm.ES256`), and the syntax-aware rules match calls rather than names inside strings. These are the numbers the gate protects from falling; they are not a target.
 
+**After W1-08d** (`AI_BASELINE.json` as now committed, aegisq 1.1.0-dev with `experimental-ai`, the tree of W1-08c plus the W1-08d crash fix):
+
+| split | labels | TP | FP | FN | precision | recall |
+|---|---|---|---|---|---|---|
+| train (before and after W1-08d) | 67 | 42 | 2 | 25 | 0.955 | 0.627 |
+| holdout before W1-08d (2 packages) | 24 | 18 | 0 | 6 | 1.000 | 0.750 |
+| holdout after W1-08d (9 packages) | 118 | 85 | 6 | 33 | 0.934 | 0.720 |
+
+The two older holdout packages still have no false positive. All six holdout false positives are in the new packages: a package keyword `"openai"` reported as an SDK, three `OpenAIConfig::new()` look-alikes in git-ai (a configuration value, not a client) reported as SDK constructions, and two string constants in langchain4j that hold environment variable names (`"OPENAI_API_KEY"`, `"AZURE_OPENAI_KEY"`) reported as credentials. The holdout misses include Gemini, Ollama, Cohere and Vertex client constructions, SDK constructions in Rust (`async_openai::Client::with_config`) and C# (`OllamaApiClient`), and model ids passed through variables or defaults. Rule changes that would address these are listed in the W1-08d handback; none was made on the holdout.
+
 **Known measurement effects.**
 
 - The TypeScript rules report a jose-style option object at the line where the object literal starts. A label on the property line one or two lines below (`providers/bankid-no.ts:145`, `providers/line.ts:93`) is then counted as a miss and the finding as a false positive. Matching does not widen a label to the enclosing object.
@@ -220,9 +230,16 @@ The gate works like the one above. It exits 1 on any fall in precision, recall o
 | ai-langchain-openai-js | javascript | train | npm @langchain/openai 1.8.7 | 3 | 6 | 7 |
 | ai-anthropic-sdk-go | go | holdout | Go module github.com/anthropics/anthropic-sdk-go v1.84.0 | 4 | 7 | 0 |
 | ai-langchain-anthropic-js | javascript | holdout | npm @langchain/anthropic 1.6.8 | 2 | 17 | 2 |
+| ai-mem0 | python | holdout | PyPI mem0ai 2.2.1 (sdist; memory layer constructing many provider clients) | 9 | 24 | 18 |
+| ai-mods | go | holdout | Go module github.com/charmbracelet/mods v1.8.1 (CLI application) | 5 | 6 | 13 |
+| ai-ask-ai-js | javascript | holdout | npm @entergreat/ask-ai 1.1.0 (application wrapper over four providers) | 6 | 21 | 4 |
+| ai-djangocfg-llm | typescript | holdout | npm @djangocfg/llm 2.1.216 | 4 | 7 | 7 |
+| ai-git-ai | rust | holdout | crates.io git-ai 1.2.1 (CLI application) | 2 | 17 | 15 |
+| ai-langchain4j-openai-official | java | holdout | Maven dev.langchain4j:langchain4j-open-ai-official 1.24.1-beta34 (sources jar) | 3 | 4 | 28 |
+| ai-dotnet-ai-chat-template | csharp | holdout | NuGet Microsoft.Extensions.AI.Templates 11.1.0-preview.3.26607.12 (AI chat web app template) | 2 | 15 | 23 |
 | synthetic-negatives | (several) | train | `tests/corpus/ai-synthetic/` | 5 | 0 | 4 |
 
-Two of the ten packages (20%) are held out.
+Nine of the seventeen packages (53%) are held out. `AI_MANIFEST.toml` declares `holdout_fraction = 0.5`, which `corpus.py check` then enforces instead of the default fifth (a manifest may declare from 0.2 to 0.6). The AI holdout was enlarged on purpose by W1-08d so that call-site detection is measured on code no rule author has read; the cryptography corpus keeps the default.
 
 The corpus covers:
 
@@ -231,9 +248,9 @@ The corpus covers:
 - a vector database client (Chroma);
 - two MCP client configuration files.
 
-Every archive was checked against its registry's published checksum before it was pinned: the crates.io checksum, the PyPI SHA-256, the npm `integrity`, or the `h1:` dirhash in the Go checksum database. `commit` is recorded where the registry names one. No pinned file holds a credential value; if one ever did, its label would record only the location and kind.
+Every archive was checked against its registry's published checksum before it was pinned: the crates.io checksum, the PyPI SHA-256, the npm `integrity`, the `h1:` dirhash in the Go checksum database, the Maven Central `.sha1` or the NuGet catalog `packageHash` (SHA-512). `commit` is recorded where the registry names one. No pinned file holds a credential value; if one ever did, its label would record only the location and kind.
 
-**Coverage gap.** The packages are libraries and SDKs, not applications: registry archives were reachable, GitHub source archives of applications were not. There is no C# or Java package yet.
+**Coverage gap.** The training packages are libraries and SDKs. W1-08d added application-style packages to the holdout split (CLI tools, an application wrapper, a memory layer and a web app template), including the first C# and Java packages. They were still taken from registries: GitHub and GitLab source archives were not reachable. The Maven sources jar was downloaded from Google's Maven Central mirror, because repo1 rate-limited the session; the manifest keeps the canonical repo1 URL and the archive matched Maven Central's published SHA-1.
 
 ### AI labelling method
 
@@ -283,6 +300,28 @@ For the three Python packages, a script added an optional label to every line wh
 - an empty key variable and look-alike `sk-` prefixes;
 - a JSON file with a `servers` key that is not MCP configuration;
 - placeholder keys (optional labels).
+
+### Held-out call-site labels (W1-08d, agent-written, not yet spot-checked)
+
+The seven holdout label files added by workstream W1-08d (`holdout/ai/ai-mem0.toml`, `ai-mods`, `ai-ask-ai-js`, `ai-djangocfg-llm`, `ai-git-ai`, `ai-langchain4j-openai-official`, `ai-dotnet-ai-chat-template`) were written by a build agent, on 2026-12-09, inside the orchestrating session `session_017bdPs5UiA5hJcEd9jRQ6R4`. Each file says so in its header. The labelling agent:
+
+- did not read `crates/aegisq-discovery/src/ai/callsite.rs`, the AI rule tables or the training labels (`labels/ai/`);
+- followed the labelling method above, and wrote every label before it ran the scanner on any of the seven packages;
+- changed no label after the scan.
+
+After labelling, the first scan panicked on `mem0/memory/utils.py` (see below). To fix that, the agent read only the helper functions near `assigned_key` in `ai/endpoint.rs`, not its host or model tables.
+
+The seven files hold 94 required labels, including 37 call sites (constructions of an SDK or vector database client in code): 12 in Python, 4 in Go, 4 in JavaScript, 3 in TypeScript, 7 in Rust, 2 in Java and 5 in C#. Each file lists its negative controls as comments; a hit on one is a false positive:
+
+- wrapper constructions that build the package's own class, not an SDK client (mem0 config classes, `new PROVIDERS[...]` in ask-ai, the factories in djangocfg `client.ts`, `create_openai_config` in git-ai, `setupSyncClient` in langchain4j);
+- look-alikes (`reqwest::ClientBuilder`, `OpenAIConfig::new()`);
+- comments and docstrings that name hosts or constructors, package keywords, and Azure token scope URLs.
+
+Router and gateway hosts (OpenRouter, sdkrouter), Azure host suffixes, placeholder keys, imports, .NET Aspire registrations and builder `.build()` calls are optional.
+
+**Owner spot-check.** These labels are agent-written. A person should check them against the pinned sources before the holdout numbers are relied on; `docs/REVIEW_STATUS.md` remains the record of that.
+
+**A crash found by the new holdout.** `scan --ai` panicked on a Python dictionary key `"…"` (a multi-byte character just before `": "`), because the key scan sliced a string inside a UTF-8 character. W1-08d fixed the slice and added a regression test; no rule changed.
 
 ### How AI assets are matched
 

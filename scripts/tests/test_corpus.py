@@ -164,6 +164,34 @@ class ManifestTests(Fixture):
         with self.assertRaisesRegex(corpus.CorpusError, "held out"):
             corpus.load_manifest(self.manifest)
 
+    def write_with_fraction(self, repos, fraction):
+        text = manifest_text(repos).replace("schema_version = 1\n", f"schema_version = 1\nholdout_fraction = {fraction}\n", 1)
+        with open(self.manifest, "w") as f:
+            f.write(text)
+
+    def test_declared_holdout_fraction(self):
+        # A manifest may declare a larger held-out share (the AI corpus holds out
+        # its application packages); the count must still be within one entry.
+        repos = [repo_entry(f"r{i}", "0" * 64, split="holdout" if i < 5 else "train") for i in range(10)]
+        self.write_manifest(repos)
+        with self.assertRaisesRegex(corpus.CorpusError, "held out"):
+            corpus.load_manifest(self.manifest)
+        self.write_with_fraction(repos, "0.5")
+        self.assertEqual(len(corpus.load_manifest(self.manifest)["repos"]), 10)
+        # Declared, the count is still checked against it, and only one held-out entry is not enough.
+        repos[1]["split"] = repos[2]["split"] = repos[3]["split"] = "train"
+        self.write_with_fraction(repos, "0.5")
+        with self.assertRaisesRegex(corpus.CorpusError, "held out"):
+            corpus.load_manifest(self.manifest)
+
+    def test_rejects_bad_holdout_fraction(self):
+        repos = self.five()
+        for bad in ("0.1", "0.7", "1", "\"0.5\"", "true", "nan"):
+            with self.subTest(bad):
+                self.write_with_fraction(repos, bad)
+                with self.assertRaisesRegex(corpus.CorpusError, "holdout_fraction"):
+                    corpus.load_manifest(self.manifest)
+
     def test_rejects_malformed_toml_cleanly(self):
         with open(self.manifest, "w") as f:
             f.write("schema_version = 1\n[[repo]\nid = ")

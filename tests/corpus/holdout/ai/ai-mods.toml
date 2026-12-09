@@ -1,0 +1,168 @@
+# AI corpus labels (held out): see tests/corpus/README.md, section "AI corpus",
+# for the method and "Held-out call-site labels (W1-08d)" for this package.
+# Agent-written, not yet spot-checked by a person: the owner spot-checks them.
+# The labelling agent did not read ai/callsite.rs, the AI rule tables or the
+# training labels, and wrote every label here before any scan of this package.
+#
+# Negative controls in the scoped files (no label; an asset there is a false positive):
+# - mods.go:361,444-452: copilot.New, anthropic.New, google.New, cohere.New, ollama.New and openai.New are
+# -   mods' own wrapper packages (internal/...), not SDK constructors; the SDK call is inside each wrapper
+# - mods.go:316-383: DefaultConfig(...) and openai.Config{...} build wrapper configuration
+# - mods.go:321,330,337,346,375: console and key-management URLs (documentation, not model API hosts)
+# - mods.go:390: net/http client construction
+# - internal/*/*.go: package doc comments naming the provider; http.Client{} literals
+# - internal/*/*.go: option.WithBaseURL / client.WithBaseURL with a variable
+schema_version = 1
+repo = "ai-mods"
+files = [
+    "mods.go",
+    "internal/openai/openai.go",
+    "internal/anthropic/anthropic.go",
+    "internal/ollama/ollama.go",
+    "internal/cohere/cohere.go",
+]
+
+[[label]]
+file = "internal/anthropic/anthropic.go"
+line = 9
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/anthropic/anthropic.go"
+line = 10
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/anthropic/anthropic.go"
+line = 11
+kind = "ai-sdk"
+provider = "anthropic"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/anthropic/anthropic.go"
+line = 86
+kind = "ai-sdk"
+provider = "anthropic"
+note = "anthropic.NewClient(opts...), base URL option from config"
+
+[[label]]
+file = "internal/cohere/cohere.go"
+line = 13
+kind = "ai-sdk"
+provider = "cohere"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/cohere/cohere.go"
+line = 14
+kind = "ai-sdk"
+provider = "cohere"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/cohere/cohere.go"
+line = 15
+kind = "ai-sdk"
+provider = "cohere"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/cohere/cohere.go"
+line = 16
+kind = "ai-sdk"
+provider = "cohere"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/cohere/cohere.go"
+line = 54
+kind = "ai-sdk"
+provider = "cohere"
+note = "client.NewClient(opts...)"
+
+[[label]]
+file = "internal/ollama/ollama.go"
+line = 12
+kind = "ai-sdk"
+provider = "ollama"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/ollama/ollama.go"
+line = 27
+kind = "ai-endpoint"
+provider = "ollama"
+note = "Ollama default localhost:11434"
+
+[[label]]
+file = "internal/ollama/ollama.go"
+line = 43
+kind = "ai-sdk"
+provider = "ollama"
+note = "api.NewClient(u, httpClient)"
+
+[[label]]
+file = "internal/openai/openai.go"
+line = 11
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/openai/openai.go"
+line = 12
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/openai/openai.go"
+line = 13
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/openai/openai.go"
+line = 14
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/openai/openai.go"
+line = 15
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "internal/openai/openai.go"
+line = 61
+kind = "ai-sdk"
+provider = "openai"
+note = "openai.NewClient(opts...), base URL option from config"
+
+[[label]]
+file = "mods.go"
+line = 405
+kind = "ai-model"
+note = "model-name prefix used to select behaviour"

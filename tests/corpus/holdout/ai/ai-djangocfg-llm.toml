@@ -1,0 +1,129 @@
+# AI corpus labels (held out): see tests/corpus/README.md, section "AI corpus",
+# for the method and "Held-out call-site labels (W1-08d)" for this package.
+# Agent-written, not yet spot-checked by a person: the owner spot-checks them.
+# The labelling agent did not read ai/callsite.rs, the AI rule tables or the
+# training labels, and wrote every label here before any scan of this package.
+#
+# Negative controls in the scoped files (no label; an asset there is a false positive):
+# - src/client.ts:19-37: doc comment with createLLMClient({...}), a 'sk-...' key and a model name
+# - src/client.ts:72-81: new SDKRouterProvider / OpenAIProvider / AnthropicProvider construct wrappers
+# - src/client.ts:94-104: createOpenAIClient / createAnthropicClient are wrapper factories
+# - src/providers/anthropic.ts:1-6: doc comment naming api.anthropic.com
+# - src/providers/anthropic.ts:37-38,63-64: header names and the API version string
+# - src/providers/sdkrouter.ts:1-6,205,209-212: doc comments with a router URL and new SDKRouterProvider({...})
+# - src/providers/sdkrouter.ts:225 and the model-alias builder: router aliases such as '@balanced', not model identifiers
+# - every file: error message strings naming providers and environment variables
+schema_version = 1
+repo = "ai-djangocfg-llm"
+files = [
+    "src/client.ts",
+    "src/providers/openai.ts",
+    "src/providers/anthropic.ts",
+    "src/providers/sdkrouter.ts",
+]
+
+[[label]]
+file = "src/providers/anthropic.ts"
+line = 8
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/providers/anthropic.ts"
+line = 20
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "type reference"
+
+[[label]]
+file = "src/providers/anthropic.ts"
+line = 24
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/providers/anthropic.ts"
+line = 33
+end_line = 40
+kind = "ai-sdk"
+provider = "openai"
+note = "new OpenAI({ baseURL: config.baseUrl ?? Anthropic host })"
+
+[[label]]
+file = "src/providers/anthropic.ts"
+line = 35
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "Anthropic API host"
+
+[[label]]
+file = "src/providers/anthropic.ts"
+line = 59
+kind = "ai-endpoint"
+provider = "anthropic"
+note = "Anthropic messages URL passed to fetch"
+
+[[label]]
+file = "src/providers/openai.ts"
+line = 5
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/providers/openai.ts"
+line = 17
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "type reference"
+
+[[label]]
+file = "src/providers/openai.ts"
+line = 21
+kind = "ai-model"
+note = "default model"
+
+[[label]]
+file = "src/providers/openai.ts"
+line = 29
+end_line = 32
+kind = "ai-sdk"
+provider = "openai"
+note = "new OpenAI({ baseURL: config.baseUrl })"
+
+[[label]]
+file = "src/providers/sdkrouter.ts"
+line = 8
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "import (reference)"
+
+[[label]]
+file = "src/providers/sdkrouter.ts"
+line = 19
+kind = "ai-endpoint"
+provider = "sdkrouter"
+optional = true
+note = "LLM router host in a constant (router/gateway URL: optional)"
+
+[[label]]
+file = "src/providers/sdkrouter.ts"
+line = 217
+kind = "ai-sdk"
+provider = "openai"
+optional = true
+note = "type reference"
+
+[[label]]
+file = "src/providers/sdkrouter.ts"
+line = 236
+end_line = 239
+kind = "ai-sdk"
+provider = "openai"
+note = "new OpenAI({ baseURL: config.baseUrl ?? constant })"

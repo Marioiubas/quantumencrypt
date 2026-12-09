@@ -57,7 +57,8 @@ SPLITS = {"train", "holdout"}
 FORMATS = {"tar.gz", "zip"}
 REQUIRED = {"id", "language", "split", "url", "sha256", "format", "root", "upstream", "version", "license"}
 OPTIONAL = {"commit", "path_in_vcs", "note"}
-HOLDOUT_FRACTION = 0.2
+HOLDOUT_FRACTION = 0.2  # the default; a manifest may declare holdout_fraction
+MAX_HOLDOUT_FRACTION = 0.6
 
 
 class CorpusError(Exception):
@@ -88,9 +89,16 @@ def load_manifest(path):
         raise CorpusError(f"{path}: {e}") from None
     if doc.get("schema_version") != 1:
         raise CorpusError(f"{path}: schema_version must be 1")
-    unknown = set(doc) - {"schema_version", "repo"}
+    unknown = set(doc) - {"schema_version", "repo", "holdout_fraction"}
     if unknown:
         raise CorpusError(f"{path}: unknown keys {sorted(unknown)}")
+    # A manifest may hold out more than the default fifth (never less), e.g. the
+    # AI corpus, whose application packages with call sites are all held out.
+    fraction = doc.get("holdout_fraction", HOLDOUT_FRACTION)
+    if (isinstance(fraction, bool) or not isinstance(fraction, float)
+            or not HOLDOUT_FRACTION <= fraction <= MAX_HOLDOUT_FRACTION):
+        raise CorpusError(f"{path}: holdout_fraction must be a decimal from "
+                          f"{HOLDOUT_FRACTION} to {MAX_HOLDOUT_FRACTION}")
     repos = doc.get("repo")
     if not isinstance(repos, list) or not repos:
         raise CorpusError(f"{path}: no [[repo]] entries")
@@ -131,9 +139,9 @@ def load_manifest(path):
         by_id[rid] = r
     n = len(repos)
     holdout = sum(1 for r in repos if r["split"] == "holdout")
-    if holdout < 1 or abs(holdout - HOLDOUT_FRACTION * n) >= 1:
+    if holdout < 1 or abs(holdout - fraction * n) >= 1:
         raise CorpusError(f"{path}: {holdout} of {n} repositories are held out; about "
-                          f"{HOLDOUT_FRACTION:.0%} must be (at least one)")
+                          f"{fraction:.0%} must be (at least one)")
     return {"path": path, "repos": repos, "by_id": by_id}
 
 

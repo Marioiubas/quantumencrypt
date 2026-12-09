@@ -372,7 +372,13 @@ fn assigned_key(before: &str) -> Option<&str> {
     let t = before.trim_end();
     let t = ["=>", ":=", "=", ":"].iter().find_map(|op| t.strip_suffix(op))?;
     let t = t.trim_end().trim_end_matches(['"', '\'', '`']);
-    let start = t.rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))).map_or(0, |i| i + 1);
+    // The key starts after the last character that cannot be part of it;
+    // step over that whole character, which may be several bytes long.
+    let start = t
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        .map_or(0, |(i, c)| i + c.len_utf8());
     let key = &t[start..];
     (!key.is_empty()).then_some(key)
 }
@@ -684,5 +690,27 @@ mod tests {
         let got = scan_source("app.py", text, Some(&a));
         assert_eq!(names(&got), [(AiKind::AiModel, "gpt-4o", Some(3)), (AiKind::AiEndpoint, "api.openai.com", Some(3))]);
         assert_eq!(got[0].confidence, Confidence::Medium);
+    }
+}
+
+/// Untrusted input: a multi-byte character just before an assignment must not
+/// panic the key lookup (found by the W1-08d held-out corpus: a Python dict
+/// with an ellipsis character as a key).
+#[cfg(test)]
+mod multibyte_key_tests {
+    use super::*;
+
+    #[test]
+    fn assigned_key_with_multibyte_character_before_the_key() {
+        assert_eq!(assigned_key("\"\u{2026}\": "), None);
+        assert_eq!(assigned_key("\u{2026}api_key = "), Some("api_key"));
+        assert_eq!(assigned_key("x\u{e9}\u{2026} := "), None);
+        assert!(!under_credential_key("    \"\u{2026}\": "));
+    }
+
+    #[test]
+    fn scan_source_with_multibyte_dictionary_key_does_not_panic() {
+        let text = "PUNCT = {\n    \"\u{2026}\": \"_ellipsis_\",\n    \"\u{2014}\": \"_dash_\",\n}\n";
+        assert!(scan_source("utils.py", text, None).is_empty());
     }
 }
