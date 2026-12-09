@@ -179,6 +179,7 @@ Rules for AI rules:
 
 - A rule matches AI assets when `match.asset` names an AI kind or the rule uses `provider`, `host`, `route` or `approved`. It cannot also name a cryptographic asset type, algorithm, family, status or usage: a rule is about one or the other.
 - `scope` cannot be used on an AI rule: AI assets have no scopes.
+- **Routes come from the scan.** `aegisq scan --ai` sets `route` on SDK client call sites (W1-08): `default-provider`, `other-host` (with the base URL's normalised host, which `approved` and `host` match) or `unresolved`. The scanner sets `gateway` only when it is given the gateway's exact hosts, which the CLI does not do yet; until then, match an SDK client that goes elsewhere than the gateway with `route = ["default-provider", "other-host", "unresolved"]`; `approved` applies to an `other-host` client through its host. An unresolved base URL is never `gateway`.
 - **Approval is exact.** A wildcard or pattern in `approved_hosts` or `approved_mcp_servers` (`*.openai.azure.com`, `ai-*`, `[a-z].example`) is refused when the file is loaded (exit 2), never read as a pattern. On multi-tenant provider domains a wildcard would approve any customer's resource, including one an attacker owns. Globs are only for `match.provider` and `match.host`, which narrow a rule and never approve anything.
 
 Example, abridged from `crates/aegisq-cli/tests/policy/ai-gate.toml`:

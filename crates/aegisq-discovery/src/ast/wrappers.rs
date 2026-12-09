@@ -374,6 +374,7 @@ fn reported(g: Grammar, call: &CallText) -> BTreeSet<String> {
         comments: vec![],
         consumed: vec![],
         calls: BTreeMap::from([(0, vec![call.clone()])]),
+        constants: BTreeMap::new(),
     };
     crate::source::scan_source_with(g.lang(), "", &call.text, Some(&a)).into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect()
 }

@@ -7,6 +7,7 @@
 //! | [`credentials`] | every text file; `.env` files with [`credentials::parse_dotenv`] | AI provider keys by value pattern, and literals assigned to known AI key variables (provider, pattern and location only) |
 //! | [`endpoint`] | string literals of source files; configuration files | AI endpoint hosts (normalised to scheme, host and port) and model identifiers |
 //! | [`mcp`] | MCP client configuration files | MCP servers through a field allow-list, and credentials passed inline in their `env` or `headers` |
+//! | [`callsite`] | code of Python, Java, Go, TypeScript/JavaScript, C# and Rust source files | AI SDK and vector database client constructions, the SDK client's route (base URL) and the known AI environment variables the call reads (names only) |
 //!
 //! AI assets ([`aegisq_core::AiAsset`]) are kept apart from cryptographic
 //! findings: they never become `findings`, CBOM components or crypto SARIF
@@ -14,31 +15,32 @@
 //! excerpt, so a key on the same line as an SDK call or an endpoint cannot
 //! reach a report through another rule. The scanner contacts nothing,
 //! resolves no package name or host and runs nothing it finds.
-//!
-//! Call sites (AI-06) are a later workstream; their kinds already exist in
-//! the model.
 
+pub mod callsite;
 pub mod credentials;
 pub mod endpoint;
 pub mod manifests;
 pub mod mcp;
 
 use crate::ast;
+use crate::source::Lang;
 use aegisq_core::{AiAsset, AiKind};
 
 /// The AI assets of one file's text, by every AI rule that applies to it.
 /// `file_name` is the last path component; `rel_path` is reported. `source`
 /// says the file is source code (endpoint and model rules read its string
 /// literals, from `analysis` when there is one); configuration files are
-/// recognised by name. Warnings name the file and never carry its text.
+/// recognised by name. `lang` is the source language, for the call-site
+/// rules. Warnings name the file and never carry its text.
 pub fn scan_text(
     file_name: &str,
     rel_path: &str,
     text: &str,
-    source: bool,
+    lang: Option<Lang>,
     analysis: Option<&ast::Analysis>,
     warnings: &mut Vec<String>,
 ) -> Vec<AiAsset> {
+    let source = lang.is_some();
     let ext = file_name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
     let mut out = manifests::scan_manifest(file_name, rel_path, text).unwrap_or_default();
     let mut w = Vec::new();
@@ -46,6 +48,9 @@ pub fn scan_text(
     let mut creds = credentials::scan(rel_path, text, dotenv, source, &mut w);
     if source {
         out.extend(endpoint::scan_source(rel_path, text, analysis));
+        if let Some(lang) = lang {
+            out.extend(callsite::scan_source(lang, rel_path, text, analysis));
+        }
     } else if endpoint::is_config(file_name, ext.as_deref()) {
         out.extend(endpoint::scan_config(rel_path, text));
     }

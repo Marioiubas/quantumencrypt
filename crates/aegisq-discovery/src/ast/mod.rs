@@ -207,6 +207,15 @@ trait Syntax: Sync {
         self.is_string(kind)
     }
 
+    /// Whether string node `n` (one of [`Self::is_string_literal`]) is
+    /// documentation rather than a value: a Python docstring, or any other
+    /// string that is a statement on its own. Such strings stay inert but are
+    /// not string literals for string-only rules.
+    #[cfg(feature = "ast")]
+    fn is_docstring(&self, _n: tree_sitter::Node<'_>) -> bool {
+        false
+    }
+
     /// Comment kinds. Inert, and left out of rendered calls.
     fn is_comment(&self, kind: &str) -> bool;
 
@@ -322,6 +331,12 @@ pub struct Analysis {
     consumed: Vec<Range<usize>>,
     /// Rendered calls by 0-based start line, in source order.
     pub calls: BTreeMap<usize, Vec<CallText>>,
+    /// The file's constants: names bound to exactly one literal (its
+    /// source text, quotes included) and the 1-based line of the binding.
+    /// The same conservative bookkeeping as constant propagation: a name
+    /// bound twice to different values, assigned a non-literal, reassigned
+    /// or used as a parameter or loop variable is not here.
+    constants: BTreeMap<String, (String, usize)>,
 }
 
 impl Analysis {
@@ -343,6 +358,14 @@ impl Analysis {
     /// included).
     pub fn in_comment(&self, offset: usize) -> bool {
         within(&self.comments, offset)
+    }
+
+    /// The literal that constant `name` is bound to in the file (its source
+    /// text, quotes and prefix included) and the 1-based line of the
+    /// binding, if the name is bound to exactly one literal. One level only:
+    /// a constant bound to another name is not followed.
+    pub fn constant(&self, name: &str) -> Option<(&str, usize)> {
+        self.constants.get(name).map(|(v, l)| (v.as_str(), *l))
     }
 
     /// The matches of `re` that lie wholly inside one string literal of
@@ -412,6 +435,17 @@ mod engine {
         /// Whether `name` is bound or poisoned at all.
         pub(in crate::ast) fn mentions(&self, name: &str) -> bool {
             self.0.contains_key(name)
+        }
+
+        /// Every name bound to exactly one literal.
+        fn values(&self) -> BTreeMap<String, (String, usize)> {
+            self.0
+                .iter()
+                .filter_map(|(k, b)| match b {
+                    Binding::Value(v, l) => Some((k.clone(), (v.clone(), *l))),
+                    Binding::Ambiguous => None,
+                })
+                .collect()
         }
     }
 
@@ -700,7 +734,7 @@ mod engine {
                 inert.push(n.byte_range());
                 if spec.is_comment(kind) {
                     comments.push(n.byte_range());
-                } else if spec.is_string_literal(kind) {
+                } else if spec.is_string_literal(kind) && !spec.is_docstring(n) {
                     literals.push(n.byte_range());
                 }
                 continue;
@@ -763,7 +797,8 @@ mod engine {
         // one level deep (see `wrappers.rs`).
         rendered.extend(super::wrappers::resolve(&ctx, g, &defs, &calls, &bindings, started)?);
 
-        let mut out = Analysis { inert, literals, comments, consumed, calls: BTreeMap::new() };
+        let constants = bindings.values();
+        let mut out = Analysis { inert, literals, comments, consumed, calls: BTreeMap::new(), constants };
         rendered.sort_by_key(|(start, _, _)| *start);
         for (_, row, text) in rendered {
             out.calls.entry(row).or_default().push(text);
@@ -881,6 +916,35 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(&src[got[0].clone()], "api.openai.com/v1\"");
         assert!(a.string_literal_matches(src, &regex::Regex::new(r"\+ path").unwrap()).is_empty());
+    }
+
+    /// Python docstrings, and any other string that is a statement on its
+    /// own, are documentation: inert for every rule and not string literals
+    /// for string-only rules (W1-08, a W1-00 follow-up). A string that is a
+    /// value stays a literal.
+    #[test]
+    fn python_docstrings_are_not_string_literals() {
+        let re = regex::Regex::new(r"api\.openai\.com").unwrap();
+        let src = "\"\"\"Module: https://api.openai.com/v1\"\"\"\nclass C:\n    \"\"\"Uses https://api.openai.com.\"\"\"\n    def f(self):\n        'https://api.openai.com'\n        return \"https://api.openai.com/v1\"\n";
+        let a = analyze(Grammar::Python, src).unwrap();
+        let value = src.rfind("api.openai.com").unwrap();
+        let got: Vec<usize> = a.string_literal_matches(src, &re).into_iter().map(|r| r.start).collect();
+        assert_eq!(got, vec![value]);
+        for (i, _) in src.match_indices("api.openai.com").filter(|(i, _)| *i != value) {
+            assert!(a.is_inert(i) && !a.in_string_literal(i) && !a.in_comment(i), "offset {i}");
+        }
+    }
+
+    /// The file's constants are exposed one level deep, with the same
+    /// conservative bookkeeping as constant propagation.
+    #[test]
+    fn constants_are_exposed_when_unambiguous() {
+        let src = "BASE = \"https://gw.example/v1\"\nN = 1\nN = 2\nALIAS = BASE\ndef f(p):\n    pass\n";
+        let a = analyze(Grammar::Python, src).unwrap();
+        assert_eq!(a.constant("BASE"), Some(("\"https://gw.example/v1\"", 1)));
+        assert_eq!(a.constant("N"), None);
+        assert_eq!(a.constant("ALIAS"), None, "a name bound to a name is not followed");
+        assert_eq!(a.constant("p"), None);
     }
 
     #[test]

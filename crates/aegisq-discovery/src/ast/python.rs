@@ -47,6 +47,13 @@ impl Syntax for Python {
         kind == "string"
     }
 
+    /// A string that is a statement on its own: a docstring of a module,
+    /// class or function, or a bare string used as a comment.
+    #[cfg(feature = "ast")]
+    fn is_docstring(&self, n: Node<'_>) -> bool {
+        n.parent().is_some_and(|p| p.kind() == "expression_statement" && p.named_child_count() == 1)
+    }
+
     #[cfg(feature = "ast")]
     fn named_argument_value<'t>(&self, arg: Node<'t>) -> Option<Node<'t>> {
         if arg.kind() == "keyword_argument" {

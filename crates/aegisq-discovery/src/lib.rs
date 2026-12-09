@@ -99,6 +99,12 @@ pub struct ScanOptions {
     /// read once, at its place in the walk; the others after the walk, under
     /// the path as given.
     pub kms_exports: Vec<PathBuf>,
+    /// With the AI rules ([`scan_with_ai`]): the exact host names of the
+    /// organisation's AI gateway. An SDK client whose base URL resolves to
+    /// one of them gets `route = gateway` ([`ai::callsite::apply_gateway_hosts`]);
+    /// nothing else ever does. Exact names only: an entry is never read as a
+    /// pattern. Empty by default.
+    pub ai_gateway_hosts: Vec<String>,
 }
 
 impl Default for ScanOptions {
@@ -113,6 +119,7 @@ impl Default for ScanOptions {
             limits: binary::Limits::default(),
             include_tfstate: false,
             kms_exports: Vec::new(),
+            ai_gateway_hosts: Vec::new(),
         }
     }
 }
@@ -260,7 +267,7 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
     }
     if session.ai {
         let mut w = Vec::new();
-        let found = ai::scan_text(file_name, rel_path, &text, lang.is_some(), analysis.as_ref(), &mut w);
+        let found = ai::scan_text(file_name, rel_path, &text, lang, analysis.as_ref(), &mut w);
         session.ai_assets.extend(found);
         session.warnings.append(&mut w);
     }
@@ -315,6 +322,7 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
 /// suppressed.
 pub fn scan_with_ai(root: &Path, opts: &ScanOptions) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ScanError> {
     let (result, mut assets) = scan_inner(root, opts, true)?;
+    ai::callsite::apply_gateway_hosts(&mut assets, &opts.ai_gateway_hosts);
     aegisq_core::ai::assign_fingerprints(&mut assets);
     Ok((result, assets))
 }

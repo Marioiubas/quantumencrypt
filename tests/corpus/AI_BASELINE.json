@@ -135,13 +135,13 @@
     "ai-endpoint": {
      "labels": 26,
      "tp": 18,
-     "fp": 2,
+     "fp": 0,
      "fn": 8,
      "provider_labels": 18,
      "provider_agree": 18,
      "duplicates": 0,
      "optional_hit": 0,
-     "precision": 0.9,
+     "precision": 1.0,
      "recall": 0.692308
     },
     "ai-model": {
@@ -158,15 +158,15 @@
     },
     "ai-sdk": {
      "labels": 8,
-     "tp": 3,
+     "tp": 8,
      "fp": 0,
-     "fn": 5,
-     "provider_labels": 3,
-     "provider_agree": 3,
+     "fn": 0,
+     "provider_labels": 8,
+     "provider_agree": 8,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.375
+     "recall": 1.0
     },
     "mcp-server": {
      "labels": 2,
@@ -182,15 +182,15 @@
     },
     "vector-db": {
      "labels": 5,
-     "tp": 1,
+     "tp": 5,
      "fp": 0,
-     "fn": 4,
-     "provider_labels": 1,
-     "provider_agree": 1,
+     "fn": 0,
+     "provider_labels": 5,
+     "provider_agree": 5,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.2
+     "recall": 1.0
     }
    },
    "languages": {
@@ -220,27 +220,27 @@
     },
     "javascript": {
      "labels": 3,
-     "tp": 1,
+     "tp": 2,
      "fp": 0,
-     "fn": 2,
-     "provider_labels": 0,
-     "provider_agree": 0,
+     "fn": 1,
+     "provider_labels": 1,
+     "provider_agree": 1,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.333333
+     "recall": 0.666667
     },
     "python": {
      "labels": 13,
-     "tp": 5,
-     "fp": 3,
-     "fn": 8,
-     "provider_labels": 3,
-     "provider_agree": 3,
+     "tp": 13,
+     "fp": 1,
+     "fn": 0,
+     "provider_labels": 11,
+     "provider_agree": 11,
      "duplicates": 0,
      "optional_hit": 2,
-     "precision": 0.625,
-     "recall": 0.384615
+     "precision": 0.928571,
+     "recall": 1.0
     },
     "rust": {
      "labels": 30,
@@ -269,15 +269,15 @@
    },
    "total": {
     "labels": 67,
-    "tp": 33,
-    "fp": 4,
-    "fn": 34,
-    "provider_labels": 26,
-    "provider_agree": 22,
+    "tp": 42,
+    "fp": 2,
+    "fn": 25,
+    "provider_labels": 35,
+    "provider_agree": 31,
     "duplicates": 1,
     "optional_hit": 6,
-    "precision": 0.891892,
-    "recall": 0.492537
+    "precision": 0.954545,
+    "recall": 0.626866
    }
   }
  },
@@ -323,55 +323,55 @@
   },
   "ai-langchain-anthropic": {
    "labels": 10,
-   "tp": 6,
-   "fp": 1,
-   "fn": 4,
-   "provider_labels": 5,
-   "provider_agree": 4,
-   "duplicates": 0,
-   "optional_hit": 0,
-   "split": "train",
-   "precision": 0.857143,
-   "recall": 0.6
-  },
-  "ai-langchain-chroma": {
-   "labels": 6,
-   "tp": 2,
+   "tp": 8,
    "fp": 0,
-   "fn": 4,
-   "provider_labels": 2,
-   "provider_agree": 1,
+   "fn": 2,
+   "provider_labels": 7,
+   "provider_agree": 6,
    "duplicates": 0,
    "optional_hit": 0,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.333333
+   "recall": 0.8
   },
-  "ai-langchain-openai": {
+  "ai-langchain-chroma": {
    "labels": 6,
-   "tp": 3,
-   "fp": 1,
-   "fn": 3,
-   "provider_labels": 2,
-   "provider_agree": 1,
+   "tp": 6,
+   "fp": 0,
+   "fn": 0,
+   "provider_labels": 6,
+   "provider_agree": 5,
    "duplicates": 0,
    "optional_hit": 0,
    "split": "train",
-   "precision": 0.75,
-   "recall": 0.5
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "ai-langchain-openai": {
+   "labels": 6,
+   "tp": 5,
+   "fp": 1,
+   "fn": 1,
+   "provider_labels": 4,
+   "provider_agree": 3,
+   "duplicates": 0,
+   "optional_hit": 0,
+   "split": "train",
+   "precision": 0.833333,
+   "recall": 0.833333
   },
   "ai-langchain-openai-js": {
    "labels": 6,
-   "tp": 3,
+   "tp": 4,
    "fp": 0,
-   "fn": 3,
-   "provider_labels": 2,
-   "provider_agree": 1,
+   "fn": 2,
+   "provider_labels": 3,
+   "provider_agree": 2,
    "duplicates": 1,
    "optional_hit": 2,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.5
+   "recall": 0.666667
   },
   "ai-rig-core": {
    "labels": 28,
@@ -389,14 +389,14 @@
   "synthetic-negatives": {
    "labels": 0,
    "tp": 0,
-   "fp": 1,
+   "fp": 0,
    "fn": 0,
    "provider_labels": 0,
    "provider_agree": 0,
    "duplicates": 0,
    "optional_hit": 4,
    "split": "train",
-   "precision": 0.0,
+   "precision": null,
    "recall": null
   }
  }

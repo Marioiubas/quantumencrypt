@@ -265,6 +265,9 @@ fn the_fixture_gives_endpoints_models_servers_and_credentials() {
         ("src/app.py", "ai-endpoint", "api.openai.com", "high", 8),
         ("src/app.py", "ai-credential", "openai-api-key", "low", 10),
         ("src/app.py", "ai-model", "gpt-4o", "medium", 14),
+        // The client call sites (W1-08).
+        ("src/app.py", "ai-sdk", "OpenAI", "medium", 8),
+        ("src/server.ts", "ai-sdk", "Anthropic", "medium", 5),
         ("src/server.ts", "ai-endpoint", "api.anthropic.com", "high", 5),
         ("src/server.ts", "ai-endpoint", "localhost", "low", 6),
         ("src/server.ts", "ai-model", "claude-sonnet-4-5", "medium", 10),
