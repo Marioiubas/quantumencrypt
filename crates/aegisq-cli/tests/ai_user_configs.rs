@@ -268,6 +268,12 @@ fn a_missing_home_or_a_missing_ai_flag_is_a_usage_error() {
     assert_eq!(o.status.code(), Some(2));
     let o = aegisq(None, &["scan", t, "--ai-user-configs"]);
     assert_eq!(o.status.code(), Some(2), "--ai-user-configs needs --ai");
+    // --ai works with --image (W1-08b), but the image scan never reads the
+    // home directory: the combination is refused rather than ignored.
+    let home = fake_home(tree.path());
+    let o = aegisq(Some(&home), &["scan", "--image", t, "--ai", "--ai-user-configs"]);
+    assert_eq!(o.status.code(), Some(2), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("--ai-user-configs"), "{}", String::from_utf8_lossy(&o.stderr));
 }
 
 #[test]

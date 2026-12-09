@@ -83,7 +83,9 @@ struct AiArgs {
     /// the home directory (Claude Code, Claude Desktop, Cursor, VS Code,
     /// Windsurf, Gemini CLI and others), reported as ~/...; nothing else
     /// outside the scanned tree is read (experimental, UNREVIEWED).
-    #[arg(long, requires = "ai")]
+    // Not with --image: an image is not this machine's configuration, and
+    // the image scan does not read the home directory.
+    #[arg(long, requires = "ai", conflicts_with = "image")]
     ai_user_configs: bool,
 }
 
