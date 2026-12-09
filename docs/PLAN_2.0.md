@@ -335,6 +335,61 @@ Acceptance:
 - New or corrected P-rows for every new threat; cross-references checked.
 - The wording test passes.
 
+### Owner follow-ups of 2026-12-09 (CLI track)
+
+#### W1-08c-ai-gateway-route: Approved gateway hosts reach `scan --ai`
+
+`scan --ai --ai-gateway-host HOST` (repeatable, exact host names, no wildcards) and, when `--policy FILE` names a data-policy v2 file, its `[discovery.ai] approved_hosts`, fill the approved gateway hosts, so a call site whose resolved base URL is one of them has `route = gateway`. An explicit base URL to a known provider API host gets the new additive route value `provider` instead of `other-host`.
+
+Owns: `crates/aegisq-discovery/src/ai/callsite.rs`, `ScanOptions`, `crates/aegisq-cli/src/cmd/scan.rs`, the AI report schema (additive), `docs/CLI.md`, `docs/design/aibom.md`  
+Depends on: W1-18a  
+Gate: G-SEC
+
+Acceptance:
+- A literal and a constant-resolved base URL to an approved host give `gateway` in each of the six languages; a host that only shares a suffix does not.
+- `[discovery.ai] approved_hosts` from `--policy` gives the same result as the flag; an invalid host is a usage error that does not echo the value.
+- `api.openai.com`, `api.anthropic.com` and the other built-in provider hosts give `provider`; the schema change is additive and older reports still validate.
+- An unresolved base URL is still `unresolved`, never `gateway`.
+
+#### W1-08d-ai-holdout-labels: Held-out call-site labels
+
+Add application-style packages with SDK client constructions to the AI holdout split and label them. The labelling agent must not read `ai/callsite.rs`, the rule tables or the train labels, and says so in its handback; labels are marked agent-written for the owner to spot-check. Regenerate `AI_BASELINE.json`.
+
+Owns: `tests/corpus/` (AI holdout packages and labels), `AI_BASELINE.json`  
+Depends on: W1-08c  
+Gate: G0
+
+Acceptance:
+- At least 30 labelled call sites across the six languages in the holdout split, including negatives (comments, docstrings, wrappers).
+- Holdout and train recall reported before and after; precision not lower than the W1-03 baseline. If a rule must change to reach this, the change is reported, not made on the holdout.
+
+#### W1-19a-policy-coverage: Close the category-coverage gaps
+
+Implements the owner's answer: request content with no category carries the implicit category `uncategorised`, which a flow covers only by naming it; for coverage, every source and every detected type of the request must be matched by an allowing flow, as categories are (5.3). Anything not covered falls to the default deny. Lint reports a transform flow whose `transform.categories` is narrower than its `match.categories`. The resolver's outcome check and its reference model follow.
+
+Owns: `crates/aegisq-policy/src/data/engine.rs`, `resolve.rs`, `lint.rs`, `format.rs` (the reserved name only), `docs/design/data-policy.md` 5.3, 6.2 and the open questions of W1-18c, `examples/data-policy/`  
+Depends on: W1-18c  
+Gate: G-SEC
+
+Acceptance:
+- Fixture: confidential content with one PII detection and uncategorised content is denied unless a flow names `uncategorised`.
+- Fixture: a request mixing a matched source with an unmatched one is denied in fail-closed mode.
+- The resolver and engine agree on generated facts, including uncategorised content and mixed sources.
+- Lint code for the narrow-transform case, with a test.
+
+#### W1-19b-v1-leftovers: 1.x error and reason text
+
+The v1 rule loader (`rules.rs` dates, globs, rule ids) and `fixture.rs` give errors without input values, sharing `format::scrub`. The 1.x suppression reason is cut at a block-comment terminator, as the AI reason rule is. 1.x output text changes, recorded under Fixed in the CHANGELOG; no exit code or JSON field changes.
+
+Owns: `crates/aegisq-policy/src/rules.rs`, `crates/aegisq-policy/src/data/fixture.rs`, `crates/aegisq-discovery/src/suppress.rs` (1.x rule), affected goldens  
+Depends on: W1-18b  
+Gate: G-SEC
+
+Acceptance:
+- Canary tests: a secret-shaped value in a v1 rule file date, glob or id never appears in an error.
+- A `<!-- aegisq:ignore reason -->` line keeps only `reason`.
+- Every changed golden is listed in the handback.
+
 ### Blocked on P0a human approval (enforcement track)
 
 None of these starts before the owner creates the gateway repository and P0a approves the relevant design. Each needs its own G-SEC review, and P0b before production customer data.
@@ -508,6 +563,15 @@ Answered on 2026-12-09:
 - **Transform vs. explicit deny:** explicit flow denies are final in `transform` mode unless the flow sets `transformable = true` (W1-06b).
 - **Per-user MCP configurations:** scanned, opt-in with `--ai-user-configs` (W1-09).
 - **Reviews:** the owner asked for an AI-assisted pre-review of the P0a designs and the W1 gated code. Its findings are fixed or tracked, but it does not replace decision 10: P0a approval and P0b still need named humans, and every gated path stays "no human review recorded" until one signs.
+
+Answered on 2026-12-09 (second round):
+- **Call-site follow-ups:** finish both (W1-08c gateway route, W1-08d held-out labels).
+- **Category coverage gaps:** close them, failing closed (W1-19a). Lead's recommendation, adopted: an implicit `uncategorised` category that a flow must name to cover, and `match.sources` / `match.detected` checked all-of for coverage, so anything a flow does not cover falls to the default deny.
+- **1.x leftovers:** fix them (W1-19b), even though 1.x error and reason text changes.
+- **Human review:** the owner states they reviewed the P0a designs and the gated paths and that they pass. Per `docs/reviews/LEDGER.toml` only the owner records an entry, so the review counts once the owner commits entries with their full name and the exact SHA-256 values (`python3 scripts/check_review_gates.py --list`). Gateway code (W1-10 onward) starts when entries for the designs it depends on are in the ledger. The lead recommends a named cryptographer for the G-CRYPTO items (W1-14, W1-20, W1-21, W2-01) before their code; the owner decides.
+- **GitHub Actions:** minutes cannot be topped up. Fuzzing and the perf scan are weekly, ci.yml runs once per change, and `AEGISQ_RUNNER` allows a self-hosted runner; `scripts/verify.sh` stays the gate of record.
+- **Release tags:** the owner asked for v0.4.0 to v0.8.0 and v1.0.0-rc.1 on their release commits; this environment cannot push tags, so the owner pushes them.
+- **Gateway repository:** `Marioiubas/aegisq-gateway` (private), created empty.
 
 
 1. **Repository and track.** Default: CLI-track features in this repository on `dev/2.x`; gateway and vault in a new repository the owner creates. Alternative: new crates in this workspace after 1.0.
