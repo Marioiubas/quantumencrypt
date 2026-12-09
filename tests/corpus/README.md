@@ -179,6 +179,18 @@ Recall is low outside Rust because most of these labels are algorithm identifier
 
 The two older holdout packages still have no false positive. All six holdout false positives are in the new packages: a package keyword `"openai"` reported as an SDK, three `OpenAIConfig::new()` look-alikes in git-ai (a configuration value, not a client) reported as SDK constructions, and two string constants in langchain4j that hold environment variable names (`"OPENAI_API_KEY"`, `"AZURE_OPENAI_KEY"`) reported as credentials. The holdout misses include Gemini, Ollama, Cohere and Vertex client constructions, SDK constructions in Rust (`async_openai::Client::with_config`) and C# (`OllamaApiClient`), and model ids passed through variables or defaults. Rule changes that would address these are listed in the W1-08d handback; none was made on the holdout.
 
+**After W1-08e** (the rule fixes for those cases, `AI_BASELINE.json` as now committed):
+
+| split | labels | TP | FP | FN | precision | recall |
+|---|---|---|---|---|---|---|
+| train, earlier packages, before W1-08e | 67 | 42 | 2 | 25 | 0.955 | 0.627 |
+| train, earlier packages, after W1-08e | 67 | 43 | 2 | 24 | 0.956 | 0.642 |
+| train with the W1-08e fixtures, after | 95 | 71 | 2 | 24 | 0.973 | 0.747 |
+| holdout before W1-08e | 118 | 85 | 6 | 33 | 0.934 | 0.720 |
+| holdout after W1-08e | 118 | 102 | 0 | 16 | 1.000 | 0.864 |
+
+The W1-08e build agent wrote the rules from the W1-08d description above and its own training fixtures (`ai-synthetic/callsites/`, below) only; it did not open the held-out sources, and it ran the gate's command for the holdout numbers without `--show-holdout`. One `grep` over the repository for `OpenAIConfig`, run after the rules were written and the holdout measured, printed two comment lines from holdout label files; nothing was changed after it. The six holdout false positives are gone; most of the remaining holdout misses are model identifiers and endpoints, not call sites. The training row gains one manifest true positive: a `package.json` whose keywords named a framework before its dependency entry.
+
 **Known measurement effects.**
 
 - The TypeScript rules report a jose-style option object at the line where the object literal starts. A label on the property line one or two lines below (`providers/bankid-no.ts:145`, `providers/line.ts:93`) is then counted as a miss and the finding as a false positive. Matching does not widen a label to the enclosing object.
@@ -204,7 +216,7 @@ A second, separate corpus measures `aegisq scan --ai` (experimental AI discovery
 |---|---|
 | `AI_MANIFEST.toml` | The pinned AI packages, in the same format as `MANIFEST.toml`. Ids start with `ai-`. |
 | `labels/ai/<id>.toml`, `holdout/ai/<id>.toml` | Labels for the training and held-out packages. |
-| `ai-synthetic/` and `labels/ai/synthetic-negatives.toml` | Synthetic negatives kept in this repository (nothing to fetch). |
+| `ai-synthetic/` and `labels/ai/synthetic-negatives.toml` | Synthetic negatives and, under `ai-synthetic/callsites/`, the call-site training fixtures of W1-08e, kept in this repository (nothing to fetch). |
 | `AI_BASELINE.json` | Precision, recall and provider agreement for each split, by kind and by language, with the SHA-256 of the manifest, labels and synthetic files. Aggregates only; held-out packages appear only in the holdout totals. |
 
 ```sh
@@ -237,7 +249,7 @@ The gate works like the one above. It exits 1 on any fall in precision, recall o
 | ai-git-ai | rust | holdout | crates.io git-ai 1.2.1 (CLI application) | 2 | 17 | 15 |
 | ai-langchain4j-openai-official | java | holdout | Maven dev.langchain4j:langchain4j-open-ai-official 1.24.1-beta34 (sources jar) | 3 | 4 | 28 |
 | ai-dotnet-ai-chat-template | csharp | holdout | NuGet Microsoft.Extensions.AI.Templates 11.1.0-preview.3.26607.12 (AI chat web app template) | 2 | 15 | 23 |
-| synthetic-negatives | (several) | train | `tests/corpus/ai-synthetic/` | 5 | 0 | 4 |
+| synthetic-negatives | (several) | train | `tests/corpus/ai-synthetic/` (negatives; `callsites/` fixtures) | 14 | 28 | 4 |
 
 Nine of the seventeen packages (53%) are held out. `AI_MANIFEST.toml` declares `holdout_fraction = 0.5`, which `corpus.py check` then enforces instead of the default fifth (a manifest may declare from 0.2 to 0.6). The AI holdout was enlarged on purpose by W1-08d so that call-site detection is measured on code no rule author has read; the cryptography corpus keeps the default.
 
@@ -300,6 +312,8 @@ For the three Python packages, a script added an optional label to every line wh
 - an empty key variable and look-alike `sk-` prefixes;
 - a JSON file with a `servers` key that is not MCP configuration;
 - placeholder keys (optional labels).
+
+**Call-site training fixtures (W1-08e).** `ai-synthetic/callsites/` holds one small file per case of the W1-08d holdout report, written by the W1-08e build agent from that report's description, not from the held-out sources: a `package.json` whose `keywords` name two SDKs before their dependency entries; Rust async-openai configuration values next to `Client::new()` and `Client::with_config(..)`, with `reqwest::Client::new()` and an `ollama-rs` client; Java and Python constants that hold environment variable names; and Gemini, Vertex AI, Ollama and Cohere client constructions in Python, Go, TypeScript, Java and C#, each file with a comment or string that names a constructor. Every construction and dependency is a required label (28); the configuration values, constants, comments, strings and look-alikes are unlabelled, so a finding there is a false positive. Each fixture failed before the rule change (the build before W1-08e gave 6 false positives and 27 misses on them) and passes after it.
 
 ### Held-out call-site labels (W1-08d, agent-written, not yet spot-checked)
 

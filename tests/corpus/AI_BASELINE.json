@@ -2,33 +2,21 @@
  "schema_version": 1,
  "description": "Precision and recall of `aegisq scan --ai` (experimental, UNREVIEWED) on the AI corpus in tests/corpus, written by scripts/corpus_eval_ai.py --update-baseline. CI fails when any split and kind or language falls below these values.",
  "aegisq_version": "1.1.0-dev",
- "labels_sha256": "b6b7a1615b9e2b3cdccd724a26d1c86c92dc85dae99725f205fef17bc9e19127",
+ "labels_sha256": "315042af73f8ac50ce149025a2226943bf52207a6378fab0679509341b4bd292",
  "splits": {
   "holdout": {
    "kinds": {
     "agent-framework": {
      "labels": 2,
-     "tp": 1,
+     "tp": 2,
      "fp": 0,
-     "fn": 1,
-     "provider_labels": 1,
-     "provider_agree": 0,
-     "duplicates": 1,
-     "optional_hit": 2,
-     "precision": 1.0,
-     "recall": 0.5
-    },
-    "ai-credential": {
-     "labels": 0,
-     "tp": 0,
-     "fp": 2,
      "fn": 0,
-     "provider_labels": 0,
+     "provider_labels": 2,
      "provider_agree": 0,
      "duplicates": 0,
-     "optional_hit": 0,
-     "precision": 0.0,
-     "recall": null
+     "optional_hit": 2,
+     "precision": 1.0,
+     "recall": 1.0
     },
     "ai-endpoint": {
      "labels": 21,
@@ -56,15 +44,15 @@
     },
     "ai-sdk": {
      "labels": 40,
-     "tp": 23,
-     "fp": 4,
-     "fn": 17,
-     "provider_labels": 23,
-     "provider_agree": 22,
+     "tp": 39,
+     "fp": 0,
+     "fn": 1,
+     "provider_labels": 39,
+     "provider_agree": 37,
      "duplicates": 0,
      "optional_hit": 0,
-     "precision": 0.851852,
-     "recall": 0.575
+     "precision": 1.0,
+     "recall": 0.975
     },
     "vector-db": {
      "labels": 2,
@@ -82,19 +70,55 @@
    "languages": {
     "config": {
      "labels": 7,
-     "tp": 4,
-     "fp": 1,
-     "fn": 3,
-     "provider_labels": 4,
-     "provider_agree": 3,
-     "duplicates": 1,
+     "tp": 6,
+     "fp": 0,
+     "fn": 1,
+     "provider_labels": 6,
+     "provider_agree": 4,
+     "duplicates": 0,
      "optional_hit": 2,
-     "precision": 0.8,
-     "recall": 0.571429
+     "precision": 1.0,
+     "recall": 0.857143
     },
     "csharp": {
      "labels": 15,
-     "tp": 12,
+     "tp": 14,
+     "fp": 0,
+     "fn": 1,
+     "provider_labels": 7,
+     "provider_agree": 7,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.933333
+    },
+    "go": {
+     "labels": 13,
+     "tp": 9,
+     "fp": 0,
+     "fn": 4,
+     "provider_labels": 8,
+     "provider_agree": 7,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.692308
+    },
+    "java": {
+     "labels": 4,
+     "tp": 3,
+     "fp": 0,
+     "fn": 1,
+     "provider_labels": 3,
+     "provider_agree": 3,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.75
+    },
+    "javascript": {
+     "labels": 31,
+     "tp": 28,
      "fp": 0,
      "fn": 3,
      "provider_labels": 5,
@@ -102,67 +126,31 @@
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.8
-    },
-    "go": {
-     "labels": 13,
-     "tp": 7,
-     "fp": 0,
-     "fn": 6,
-     "provider_labels": 6,
-     "provider_agree": 5,
-     "duplicates": 0,
-     "optional_hit": 0,
-     "precision": 1.0,
-     "recall": 0.538462
-    },
-    "java": {
-     "labels": 4,
-     "tp": 3,
-     "fp": 2,
-     "fn": 1,
-     "provider_labels": 3,
-     "provider_agree": 3,
-     "duplicates": 0,
-     "optional_hit": 0,
-     "precision": 0.6,
-     "recall": 0.75
-    },
-    "javascript": {
-     "labels": 31,
-     "tp": 27,
-     "fp": 0,
-     "fn": 4,
-     "provider_labels": 4,
-     "provider_agree": 4,
-     "duplicates": 0,
-     "optional_hit": 0,
-     "precision": 1.0,
-     "recall": 0.870968
+     "recall": 0.903226
     },
     "python": {
      "labels": 24,
-     "tp": 18,
+     "tp": 21,
      "fp": 0,
-     "fn": 6,
-     "provider_labels": 13,
-     "provider_agree": 12,
+     "fn": 3,
+     "provider_labels": 16,
+     "provider_agree": 14,
      "duplicates": 0,
      "optional_hit": 1,
      "precision": 1.0,
-     "recall": 0.75
+     "recall": 0.875
     },
     "rust": {
      "labels": 17,
-     "tp": 7,
-     "fp": 3,
-     "fn": 10,
-     "provider_labels": 2,
-     "provider_agree": 2,
+     "tp": 14,
+     "fp": 0,
+     "fn": 3,
+     "provider_labels": 9,
+     "provider_agree": 9,
      "duplicates": 0,
      "optional_hit": 0,
-     "precision": 0.7,
-     "recall": 0.411765
+     "precision": 1.0,
+     "recall": 0.823529
     },
     "typescript": {
      "labels": 7,
@@ -179,30 +167,30 @@
    },
    "total": {
     "labels": 118,
-    "tp": 85,
-    "fp": 6,
-    "fn": 33,
-    "provider_labels": 42,
-    "provider_agree": 39,
-    "duplicates": 1,
+    "tp": 102,
+    "fp": 0,
+    "fn": 16,
+    "provider_labels": 59,
+    "provider_agree": 54,
+    "duplicates": 0,
     "optional_hit": 3,
-    "precision": 0.934066,
-    "recall": 0.720339
+    "precision": 1.0,
+    "recall": 0.864407
    }
   },
   "train": {
    "kinds": {
     "agent-framework": {
      "labels": 8,
-     "tp": 4,
+     "tp": 5,
      "fp": 0,
-     "fn": 4,
-     "provider_labels": 4,
+     "fn": 3,
+     "provider_labels": 5,
      "provider_agree": 0,
-     "duplicates": 1,
+     "duplicates": 0,
      "optional_hit": 2,
      "precision": 1.0,
-     "recall": 0.5
+     "recall": 0.625
     },
     "ai-credential": {
      "labels": 0,
@@ -241,12 +229,12 @@
      "recall": 0.333333
     },
     "ai-sdk": {
-     "labels": 8,
-     "tp": 8,
+     "labels": 36,
+     "tp": 36,
      "fp": 0,
      "fn": 0,
-     "provider_labels": 8,
-     "provider_agree": 8,
+     "provider_labels": 36,
+     "provider_agree": 36,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
@@ -279,28 +267,52 @@
    },
    "languages": {
     "config": {
-     "labels": 14,
-     "tp": 9,
+     "labels": 16,
+     "tp": 12,
      "fp": 0,
-     "fn": 5,
-     "provider_labels": 8,
-     "provider_agree": 4,
-     "duplicates": 1,
+     "fn": 4,
+     "provider_labels": 11,
+     "provider_agree": 6,
+     "duplicates": 0,
      "optional_hit": 3,
      "precision": 1.0,
-     "recall": 0.642857
+     "recall": 0.75
     },
-    "go": {
-     "labels": 7,
-     "tp": 2,
+    "csharp": {
+     "labels": 3,
+     "tp": 3,
      "fp": 0,
-     "fn": 5,
-     "provider_labels": 2,
-     "provider_agree": 2,
+     "fn": 0,
+     "provider_labels": 3,
+     "provider_agree": 3,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.285714
+     "recall": 1.0
+    },
+    "go": {
+     "labels": 11,
+     "tp": 6,
+     "fp": 0,
+     "fn": 5,
+     "provider_labels": 6,
+     "provider_agree": 6,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 0.545455
+    },
+    "java": {
+     "labels": 4,
+     "tp": 4,
+     "fp": 0,
+     "fn": 0,
+     "provider_labels": 4,
+     "provider_agree": 4,
+     "duplicates": 0,
+     "optional_hit": 0,
+     "precision": 1.0,
+     "recall": 1.0
     },
     "javascript": {
      "labels": 3,
@@ -315,53 +327,53 @@
      "recall": 0.666667
     },
     "python": {
-     "labels": 13,
-     "tp": 13,
+     "labels": 19,
+     "tp": 19,
      "fp": 1,
      "fn": 0,
-     "provider_labels": 11,
-     "provider_agree": 11,
+     "provider_labels": 17,
+     "provider_agree": 17,
      "duplicates": 0,
      "optional_hit": 2,
-     "precision": 0.928571,
+     "precision": 0.95,
      "recall": 1.0
     },
     "rust": {
-     "labels": 30,
-     "tp": 16,
+     "labels": 34,
+     "tp": 20,
      "fp": 1,
      "fn": 14,
-     "provider_labels": 13,
-     "provider_agree": 13,
+     "provider_labels": 17,
+     "provider_agree": 17,
      "duplicates": 0,
      "optional_hit": 0,
-     "precision": 0.941176,
-     "recall": 0.533333
+     "precision": 0.952381,
+     "recall": 0.588235
     },
     "typescript": {
-     "labels": 0,
-     "tp": 0,
+     "labels": 5,
+     "tp": 5,
      "fp": 0,
      "fn": 0,
-     "provider_labels": 0,
-     "provider_agree": 0,
+     "provider_labels": 5,
+     "provider_agree": 5,
      "duplicates": 0,
      "optional_hit": 1,
-     "precision": null,
-     "recall": null
+     "precision": 1.0,
+     "recall": 1.0
     }
    },
    "total": {
-    "labels": 67,
-    "tp": 42,
+    "labels": 95,
+    "tp": 71,
     "fp": 2,
-    "fn": 25,
-    "provider_labels": 35,
-    "provider_agree": 31,
-    "duplicates": 1,
+    "fn": 24,
+    "provider_labels": 64,
+    "provider_agree": 59,
+    "duplicates": 0,
     "optional_hit": 6,
-    "precision": 0.954545,
-    "recall": 0.626866
+    "precision": 0.972603,
+    "recall": 0.747368
    }
   }
  },
@@ -446,16 +458,16 @@
   },
   "ai-langchain-openai-js": {
    "labels": 6,
-   "tp": 4,
+   "tp": 5,
    "fp": 0,
-   "fn": 2,
-   "provider_labels": 3,
+   "fn": 1,
+   "provider_labels": 4,
    "provider_agree": 2,
-   "duplicates": 1,
+   "duplicates": 0,
    "optional_hit": 2,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.666667
+   "recall": 0.833333
   },
   "ai-rig-core": {
    "labels": 28,
@@ -471,17 +483,17 @@
    "recall": 0.5
   },
   "synthetic-negatives": {
-   "labels": 0,
-   "tp": 0,
+   "labels": 28,
+   "tp": 28,
    "fp": 0,
    "fn": 0,
-   "provider_labels": 0,
-   "provider_agree": 0,
+   "provider_labels": 28,
+   "provider_agree": 28,
    "duplicates": 0,
    "optional_hit": 4,
    "split": "train",
-   "precision": null,
-   "recall": null
+   "precision": 1.0,
+   "recall": 1.0
   }
  }
 }

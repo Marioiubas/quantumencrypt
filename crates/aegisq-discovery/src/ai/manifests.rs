@@ -294,8 +294,111 @@ fn asset(path: &str, d: &Dependency, p: &AiPackage) -> Option<AiAsset> {
 /// The AI assets a manifest declares, or `None` when `file_name` is not a
 /// manifest [`deps::dependencies`] reads.
 pub fn scan_manifest(file_name: &str, path: &str, text: &str) -> Option<Vec<AiAsset>> {
-    let found = deps::dependencies(file_name, path, text)?;
+    let mut found = deps::dependencies(file_name, path, text)?;
+    if file_name.eq_ignore_ascii_case("package.json") {
+        npm_lines(text, &mut found);
+    }
     Some(found.iter().filter_map(|d| lookup(d).and_then(|p| asset(path, d, p))).collect())
+}
+
+/// The dependency sections of `package.json`, in the order the manifest
+/// parser ([`deps::dependencies`]) reads them.
+const NPM_SECTIONS: [&str; 4] = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+
+/// Put each npm dependency at the line of its key inside its section
+/// (W1-08e). The shared manifest parser places a dependency at the first
+/// line that holds its quoted name anywhere, which may be a `keywords`
+/// entry, the package's own `name` or a script; that line is kept only
+/// when the key is not found verbatim in its section (an escaped name).
+fn npm_lines(text: &str, deps: &mut [Dependency]) {
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    let lines = super::credentials::Lines::new(text);
+    let keys: Vec<std::collections::BTreeMap<&str, usize>> =
+        NPM_SECTIONS.iter().map(|s| object_span(text, s).map(|span| object_keys(text, span)).unwrap_or_default()).collect();
+    let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
+    for d in deps.iter_mut().filter(|d| d.ecosystem == "npm") {
+        // The parser emits a name once per section that declares it, in
+        // section order: the k-th entry of a name is in the k-th such
+        // section.
+        let k = seen.entry(d.name.clone()).or_default();
+        let section = NPM_SECTIONS
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| doc.get(**s).and_then(|o| o.as_object()).is_some_and(|o| o.contains_key(&d.name)))
+            .nth(*k)
+            .map(|(i, _)| i);
+        *k += 1;
+        if let Some(&at) = section.and_then(|i| keys[i].get(d.name.as_str())) {
+            d.line = Some(lines.line(at));
+        }
+    }
+}
+
+/// The keys of the JSON object at `span` (from its `{` to its `}`), by
+/// their raw text between the quotes, each at the offset of its first
+/// occurrence. Only keys of the object itself, not of nested values. One
+/// pass over the span.
+fn object_keys(text: &str, (start, end): (usize, usize)) -> std::collections::BTreeMap<&str, usize> {
+    let bytes = text.as_bytes();
+    let mut out = std::collections::BTreeMap::new();
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < end {
+        match bytes[i] {
+            b'"' => {
+                // The string's end: the next unescaped quote.
+                let mut j = i + 1;
+                while j < end && bytes[j] != b'"' {
+                    j += if bytes[j] == b'\\' { 2 } else { 1 };
+                }
+                if j >= end {
+                    break;
+                }
+                if depth == 1 && text[j + 1..end].trim_start().starts_with(':') {
+                    out.entry(&text[i + 1..j]).or_insert(i);
+                }
+                i = j;
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The byte range of the object value of the first key `"key"` in `text`
+/// (from its `{` to its `}`), quote-aware. `None` when there is no such
+/// key with an object value, or the object is not closed.
+fn object_span(text: &str, key: &str) -> Option<(usize, usize)> {
+    // The top-level object's keys: the document is one object.
+    let top_open = text.find('{')?;
+    let &at = object_keys(text, (top_open, text.len())).get(key)?;
+    let rest = &text[at..];
+    let colon = rest.find(':')?;
+    let open = at + colon + 1 + rest[colon + 1..].find(|c: char| !c.is_whitespace())?;
+    if text.as_bytes()[open] != b'{' {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let (mut depth, mut in_string, mut i) = (0usize, false, open);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if in_string => i += 1,
+            b'"' => in_string = !in_string,
+            b'{' if !in_string => depth += 1,
+            b'}' if !in_string => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((open, i + 1));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The table as (ecosystem, name, kind, source), for tests and docs.
@@ -389,6 +492,42 @@ mod tests {
         assert_eq!(f[2].confidence, Confidence::Medium);
         assert_eq!(f[3].notes, [CLOUD_NOTE]);
         assert_eq!(f[0].purl.as_deref(), Some("pkg:npm/%40anthropic-ai/sdk@0.27.0"));
+    }
+
+    /// W1-08e: a `keywords` array (or the package's own name, or a
+    /// script) that names an SDK before its dependency entry does not take
+    /// the asset's line; the asset is at the dependency key in its section.
+    /// A package named only in `keywords` is not a dependency.
+    #[test]
+    fn npm_keywords_do_not_take_the_dependency_line() {
+        let text = r#"{
+  "name": "openai",
+  "keywords": [
+    "openai",
+    "cohere-ai",
+    "@anthropic-ai/sdk"
+  ],
+  "scripts": { "openai": "node x.js" },
+  "dependencies": {
+    "openai": "^4.0.0",
+    "cohere-ai": "^7.0.0"
+  },
+  "devDependencies": {"nested": {"openai": "1"}, "openai": "^4.1.0"}
+}
+"#;
+        let f = scan("package.json", text);
+        let mut got: Vec<(&str, Option<usize>)> = f.iter().map(|a| (a.name.as_str(), a.location.line)).collect();
+        got.sort();
+        assert_eq!(got, [("cohere-ai", Some(11)), ("openai", Some(10)), ("openai", Some(13))]);
+        // Minified: everything is on line 1.
+        let f = scan("package.json", r#"{"keywords":["openai"],"dependencies":{"openai":"1"}}"#);
+        assert_eq!(f[0].location.line, Some(1));
+        // A key the text does not hold verbatim (an escape) keeps the
+        // parser's line; a section that is not an object changes nothing.
+        let f = scan("package.json", "{\"keywords\":[\"x\"],\n\"dependencies\":{\"open\\u0061i\":\"1\"}}");
+        assert_eq!(f.len(), 1);
+        let f = scan("package.json", "{\"keywords\":[\"openai\"],\n\"dependencies\":[],\n\"peerDependencies\":{\"openai\":\"1\"}}");
+        assert_eq!(f[0].location.line, Some(3));
     }
 
     #[test]

@@ -1,15 +1,36 @@
-# AI corpus labels for the synthetic negatives in tests/corpus/ai-synthetic/
-# (in this repository, not fetched): hashes, UUIDs, base64, documentation and
+# AI corpus labels for the synthetic files in tests/corpus/ai-synthetic/ (in
+# this repository, not fetched).
+#
+# The top-level files are negatives: hashes, UUIDs, base64, documentation and
 # gateway URLs, provider hosts in comments and prose, model names in prose and
-# messages, an empty key variable and look-alike prefixes. No file holds an AI
-# asset, so every finding is a false positive, except at the placeholder keys
-# below: placeholders are reported at low confidence by design, so they are
-# optional (neither credited nor penalised).
+# messages, an empty key variable and look-alike prefixes. No top-level file
+# holds an AI asset, so every finding there is a false positive, except at the
+# placeholder keys below: placeholders are reported at low confidence by
+# design, so they are optional (neither credited nor penalised).
+#
+# callsites/ holds the training fixtures of workstream W1-08e, written from the
+# W1-08d handback's description of the holdout misses and false positives
+# (the holdout sources and labels were not read): a package.json whose
+# keywords name SDKs, async-openai configuration values next to client
+# constructions, constants that hold environment variable names, and Gemini,
+# Vertex AI, Ollama and Cohere client constructions in the languages their SDKs
+# ship. Every construction is labelled; comments, strings, docstrings,
+# configuration values and look-alikes in those files are unlabelled, so a
+# finding there is a false positive.
 schema_version = 1
 repo = "synthetic-negatives"
 files = [
     ".env.example",
     "app_negatives.py",
+    "callsites/Clients.cs",
+    "callsites/Clients.java",
+    "callsites/EnvNames.java",
+    "callsites/clients.go",
+    "callsites/clients.py",
+    "callsites/clients.ts",
+    "callsites/env_names.py",
+    "callsites/openai_client.rs",
+    "callsites/package.json",
     "config.yaml",
     "negatives.ts",
     "servers.json",
@@ -46,3 +67,199 @@ kind = "ai-credential"
 provider = "anthropic"
 optional = true
 note = "placeholder value"
+
+[[label]]
+file = "callsites/package.json"
+line = 11
+kind = "ai-sdk"
+provider = "openai"
+note = "dependency, below a keywords array that names it"
+
+[[label]]
+file = "callsites/package.json"
+line = 12
+kind = "ai-sdk"
+provider = "cohere"
+note = "dependency, below a keywords array that names it"
+
+[[label]]
+file = "callsites/openai_client.rs"
+line = 9
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::with_config(config)"
+
+[[label]]
+file = "callsites/openai_client.rs"
+line = 10
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::new()"
+
+[[label]]
+file = "callsites/openai_client.rs"
+line = 11
+kind = "ai-sdk"
+provider = "openai"
+note = "Client::with_config with an inline configuration"
+
+[[label]]
+file = "callsites/openai_client.rs"
+line = 13
+kind = "ai-sdk"
+provider = "ollama"
+note = "ollama-rs Ollama::default()"
+
+[[label]]
+file = "callsites/clients.py"
+line = 16
+kind = "ai-sdk"
+provider = "google"
+note = "google-genai genai.Client"
+
+[[label]]
+file = "callsites/clients.py"
+line = 17
+kind = "ai-sdk"
+provider = "google"
+note = "google-genai genai.Client for Vertex AI"
+
+[[label]]
+file = "callsites/clients.py"
+line = 19
+kind = "ai-sdk"
+provider = "google"
+note = "Vertex AI GenerativeModel"
+
+[[label]]
+file = "callsites/clients.py"
+line = 20
+kind = "ai-sdk"
+provider = "ollama"
+note = "ollama Client imported by name"
+
+[[label]]
+file = "callsites/clients.py"
+line = 21
+kind = "ai-sdk"
+provider = "ollama"
+note = "ollama AsyncClient imported by name"
+
+[[label]]
+file = "callsites/clients.py"
+line = 22
+kind = "ai-sdk"
+provider = "cohere"
+note = "cohere ClientV2 imported by name"
+
+[[label]]
+file = "callsites/clients.go"
+line = 14
+kind = "ai-sdk"
+provider = "google"
+note = "google.golang.org/genai NewClient"
+
+[[label]]
+file = "callsites/clients.go"
+line = 15
+kind = "ai-sdk"
+provider = "google"
+note = "google.golang.org/genai NewClient for Vertex AI"
+
+[[label]]
+file = "callsites/clients.go"
+line = 16
+kind = "ai-sdk"
+provider = "ollama"
+note = "ollama api.ClientFromEnvironment"
+
+[[label]]
+file = "callsites/clients.go"
+line = 17
+kind = "ai-sdk"
+provider = "cohere"
+note = "cohere-go client.NewClient"
+
+[[label]]
+file = "callsites/clients.ts"
+line = 12
+kind = "ai-sdk"
+provider = "google"
+note = "@google/genai GoogleGenAI"
+
+[[label]]
+file = "callsites/clients.ts"
+line = 13
+kind = "ai-sdk"
+provider = "google"
+note = "@google/generative-ai GoogleGenerativeAI"
+
+[[label]]
+file = "callsites/clients.ts"
+line = 14
+kind = "ai-sdk"
+provider = "google"
+note = "@google-cloud/vertexai VertexAI"
+
+[[label]]
+file = "callsites/clients.ts"
+line = 15
+kind = "ai-sdk"
+provider = "ollama"
+note = "ollama-js Ollama"
+
+[[label]]
+file = "callsites/clients.ts"
+line = 16
+kind = "ai-sdk"
+provider = "cohere"
+note = "cohere-ai CohereClientV2"
+
+[[label]]
+file = "callsites/Clients.java"
+line = 10
+kind = "ai-sdk"
+provider = "google"
+note = "com.google.genai Client.builder()"
+
+[[label]]
+file = "callsites/Clients.java"
+line = 11
+kind = "ai-sdk"
+provider = "google"
+note = "com.google.genai new Client()"
+
+[[label]]
+file = "callsites/Clients.java"
+line = 12
+kind = "ai-sdk"
+provider = "google"
+note = "com.google.cloud.vertexai new VertexAI"
+
+[[label]]
+file = "callsites/Clients.java"
+line = 13
+kind = "ai-sdk"
+provider = "cohere"
+note = "com.cohere Cohere.builder()"
+
+[[label]]
+file = "callsites/Clients.cs"
+line = 11
+kind = "ai-sdk"
+provider = "google"
+note = "Google.GenAI new Client"
+
+[[label]]
+file = "callsites/Clients.cs"
+line = 12
+kind = "ai-sdk"
+provider = "google"
+note = "Google.Cloud.AIPlatform.V1 PredictionServiceClient.Create"
+
+[[label]]
+file = "callsites/Clients.cs"
+line = 13
+kind = "ai-sdk"
+provider = "ollama"
+note = "OllamaSharp new OllamaApiClient"

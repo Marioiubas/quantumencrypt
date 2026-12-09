@@ -208,7 +208,8 @@ pub enum ValueClass {
     /// Empty, or only quotes.
     Empty,
     /// A reference to something else: `${VAR}`, `$VAR`, `{{ … }}`, `<…>`,
-    /// `%VAR%`, `${input:…}`.
+    /// `%VAR%`, `${input:…}`, or a value that is only an environment
+    /// variable name ([`looks_like_env_name`]).
     Reference,
     /// A literal that looks like a placeholder or test value.
     Placeholder,
@@ -228,9 +229,27 @@ pub fn classify(value: &str) -> ValueClass {
     }
     if looks_like_placeholder(v) {
         ValueClass::Placeholder
+    } else if looks_like_env_name(v) {
+        // `OPENAI_API_KEY = "OPENAI_API_KEY"` names where the key is read
+        // from (W1-08e). Checked after the placeholder test, so a
+        // placeholder written as a name (`YOUR_OPENAI_KEY`) keeps its
+        // low-confidence report.
+        ValueClass::Reference
     } else {
         ValueClass::Literal
     }
+}
+
+/// Whether a whole value is only an environment variable name: upper-case
+/// ASCII letters and digits in at least two `_`-separated parts, starting
+/// with a letter, at most 128 bytes (`OPENAI_API_KEY`, `AZURE_OPENAI_KEY`).
+/// No AI provider issues keys of this shape; a value pattern
+/// ([`PATTERNS`]) is matched before this is asked.
+pub fn looks_like_env_name(v: &str) -> bool {
+    v.len() <= 128
+        && v.starts_with(|c: char| c.is_ascii_uppercase())
+        && v.contains('_')
+        && v.split('_').all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
 }
 
 /// Whether a value looks like a placeholder or test value: one repeated
@@ -665,6 +684,41 @@ GEMINI_API_KEY = \"\"
         assert_eq!(classify(" "), ValueClass::Empty);
         assert_eq!(classify("k9Q2mZ7vL4pX8rW3n"), ValueClass::Literal);
         assert_eq!(classify("Bearer k9Q2mZ7vL4pX8rW3n"), ValueClass::Literal);
+    }
+
+    /// W1-08e: a constant whose whole value is only an environment
+    /// variable name names where the key is read from; it is not a key.
+    /// Positive (a literal stays a credential), negative (Java, Python,
+    /// TypeScript and configuration constants holding a name) and the
+    /// shapes that are not a name.
+    #[test]
+    fn a_value_that_is_only_an_environment_variable_name_is_not_a_credential() {
+        let text = "\
+static final String OPENAI_API_KEY = \"OPENAI_API_KEY\";
+private static final String AZURE_OPENAI_KEY = \"AZURE_OPENAI_KEY\";
+ANTHROPIC_API_KEY = 'ANTHROPIC_API_KEY'
+export const GROQ_API_KEY = \"MY_GROQ_KEY_VARIABLE\";
+MISTRAL_API_KEY = \"k9Q2mZ7vL4pX8rW3n\"
+";
+        assert_eq!(ids(&run(text)), [("MISTRAL_API_KEY", Some(5), Confidence::Medium)]);
+        let yaml = "env:\n  OPENAI_API_KEY: OPENAI_API_KEY\n  COHERE_API_KEY: k9Q2mZ7vL4pX8rW3n\n";
+        assert_eq!(ids(&scan("ci.yml", yaml, false, false, &mut Vec::new())), [("COHERE_API_KEY", Some(3), Confidence::Medium)]);
+        let env = "OPENAI_API_KEY=OPENAI_API_KEY_FROM_VAULT\n";
+        assert!(scan(".env", env, true, false, &mut Vec::new()).is_empty());
+        for name in ["OPENAI_API_KEY", "AZURE_OPENAI_KEY", "A1_B2_C3_D4"] {
+            assert_eq!(classify(name), ValueClass::Reference, "{name}");
+            assert!(looks_like_env_name(name), "{name}");
+        }
+        // Not a name: no underscore, lower or mixed case, a leading digit or
+        // underscore, other characters, too long.
+        for value in
+            ["NOUNDERSCOREVALUE1", "OpenAI_Api_Key12", "openai_api_key_x", "9AB_CDEFGHIJ", "_ABC_DEFGH", "ABC-DEF_GHIJ", "ABC_DEF GHI"]
+        {
+            assert!(!looks_like_env_name(value), "{value}");
+        }
+        assert!(!looks_like_env_name(&format!("A_{}", "B".repeat(127))));
+        // A placeholder written as a name keeps its low-confidence report.
+        assert_eq!(classify("YOUR_OPENAI_KEY"), ValueClass::Placeholder);
     }
 
     #[test]

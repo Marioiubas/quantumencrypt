@@ -5,8 +5,10 @@
 //! **What.** A construction of a known client ([`RULES`]: `OpenAI(...)`,
 //! `new Anthropic({...})`, `openai.NewClient(...)`,
 //! `OpenAIOkHttpClient.builder()`, `new AzureOpenAIClient(...)`,
-//! `OpenAIConfig::new()`, `chromadb.HttpClient(...)`...) in Python, Java,
-//! Go, TypeScript/JavaScript, C# and Rust source. For an SDK client the
+//! `Client::with_config(...)`, `genai.Client(...)`, `ollama.Client(...)`,
+//! `chromadb.HttpClient(...)`...) in Python, Java, Go,
+//! TypeScript/JavaScript, C# and Rust source. A configuration value such
+//! as `OpenAIConfig::new()` is not a client. For an SDK client the
 //! asset also says where the client sends its requests ([`AiRoute`]), and
 //! which known AI environment variables the call reads ([`ENV_NAMES`], the
 //! name only).
@@ -102,21 +104,94 @@ pub struct ClientRule {
     /// endpoint): no base URL in the call is `unresolved`, never
     /// `default-provider`.
     no_default: bool,
+    /// The last argument may be a configuration value that holds the base
+    /// URL (`Client::with_config(config)`, `genai.NewClient(ctx, cfg)`): a
+    /// bare identifier there makes the route `unresolved`.
+    config_arg: bool,
+    /// What the file must also show for a match to count ([`Gate`]).
+    gate: Gate,
     /// Where the client and its arguments are documented.
     pub source: &'static str,
 }
 
+/// A condition on the whole file, for a callee whose name alone is too
+/// common to be a client (`Client(`, `new Client(`, `client.NewClient(`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gate {
+    /// The callee alone is specific enough.
+    None,
+    /// The file's text matches this regex (an import of the SDK: `use
+    /// async_openai::...Client`, `"github.com/ollama/ollama/api"`, `using
+    /// Google.GenAI;`). Imports are read from the text, comments included;
+    /// the callee itself must still be in code.
+    File(&'static str),
+    /// Python: the callee's own name (`Client`, `AsyncClient`) is imported
+    /// by `from <module> import ...` where `<module>` matches this regex.
+    /// `import X as Y` binds `Y`, which no rule's callee is, so an aliased
+    /// import does not open the gate for `X`.
+    PyImport(&'static str),
+}
+
 const fn sdk(lang: Lang, re: &'static str, provider: &'static str, name: &'static str, url: Url, source: &'static str) -> ClientRule {
-    ClientRule { lang, re, kind: AiKind::AiSdk, provider, name, url, no_default: false, source }
+    ClientRule { lang, re, kind: AiKind::AiSdk, provider, name, url, no_default: false, config_arg: false, gate: Gate::None, source }
+}
+
+/// An SDK rule whose callee counts only when the file passes `gate`.
+const fn gated(
+    lang: Lang,
+    re: &'static str,
+    provider: &'static str,
+    name: &'static str,
+    url: Url,
+    gate: Gate,
+    source: &'static str,
+) -> ClientRule {
+    ClientRule { gate, ..sdk(lang, re, provider, name, url, source) }
 }
 
 const fn azure(lang: Lang, re: &'static str, name: &'static str, url: Url, source: &'static str) -> ClientRule {
-    ClientRule { lang, re, kind: AiKind::AiSdk, provider: "azure", name, url, no_default: true, source }
+    ClientRule {
+        lang,
+        re,
+        kind: AiKind::AiSdk,
+        provider: "azure",
+        name,
+        url,
+        no_default: true,
+        config_arg: false,
+        gate: Gate::None,
+        source,
+    }
 }
 
 const fn vector(lang: Lang, re: &'static str, provider: &'static str, name: &'static str, source: &'static str) -> ClientRule {
-    ClientRule { lang, re, kind: AiKind::VectorDb, provider, name, url: Url::None, no_default: false, source }
+    ClientRule {
+        lang,
+        re,
+        kind: AiKind::VectorDb,
+        provider,
+        name,
+        url: Url::None,
+        no_default: false,
+        config_arg: false,
+        gate: Gate::None,
+        source,
+    }
 }
+
+/// Python files that import an ollama client class by name.
+const PY_OLLAMA: Gate = Gate::PyImport(r"ollama");
+/// Python files that import a Cohere client class by name.
+const PY_COHERE: Gate = Gate::PyImport(r"cohere");
+/// Rust files that import the async-openai `Client` (`use
+/// async_openai::Client;`, `use async_openai::{config::OpenAIConfig,
+/// Client};`).
+const RS_ASYNC_OPENAI: Gate = Gate::File(r"\buse\s+async_openai\s*::\s*(?:Client\b|\{[^}]*\bClient\b)");
+const ASYNC_OPENAI_SRC: &str = "https://github.com/64bit/async-openai";
+const GENAI_PY_SRC: &str = "https://github.com/googleapis/python-genai";
+const VERTEX_PY_SRC: &str = "https://cloud.google.com/vertex-ai/generative-ai/docs/reference/python/latest";
+const OLLAMA_PY_SRC: &str = "https://github.com/ollama/ollama-python";
+const COHERE_PY_SRC: &str = "https://github.com/cohere-ai/cohere-python";
 
 const PY_BASE: Url = Url::Named(&["base_url"]);
 const JS_BASE: Url = Url::Named(&["baseURL"]);
@@ -150,14 +225,47 @@ pub static RULES: &[ClientRule] = &[
         Url::Named(&["server_url"]),
         "https://github.com/mistralai/client-python",
     ),
-    sdk(Lang::Python, r"cohere\.(?:Async)?Client(?:V2)?", "cohere", "cohere Client", PY_BASE, "https://github.com/cohere-ai/cohere-python"),
+    sdk(Lang::Python, r"cohere\.(?:Async)?Client(?:V2)?", "cohere", "cohere Client", PY_BASE, COHERE_PY_SRC),
+    gated(Lang::Python, r"(?:Async)?Client(?:V2)?", "cohere", "cohere Client", PY_BASE, PY_COHERE, COHERE_PY_SRC),
+    sdk(Lang::Python, r"ollama\.(?:Async)?Client", "ollama", "ollama Client", Url::Named(&["host"]), OLLAMA_PY_SRC),
+    gated(Lang::Python, r"(?:Async)?Client", "ollama", "ollama Client", Url::Named(&["host"]), PY_OLLAMA, OLLAMA_PY_SRC),
+    // Gemini and Vertex AI: google-genai (`genai.Client(vertexai=True)` is
+    // Vertex AI), the older google-generativeai model handle, and the
+    // Vertex AI SDK's model handle and prediction client.
+    sdk(Lang::Python, r"genai\.Client", "google", "genai Client", PY_BASE, GENAI_PY_SRC),
+    gated(Lang::Python, r"Client", "google", "genai Client", PY_BASE, Gate::PyImport(r"google\.genai"), GENAI_PY_SRC),
+    ClientRule {
+        // Configured by `genai.configure(...)` outside the call.
+        no_default: true,
+        ..sdk(
+            Lang::Python,
+            r"genai\.GenerativeModel",
+            "google",
+            "genai GenerativeModel",
+            Url::Named(&[]),
+            "https://github.com/google-gemini/deprecated-generative-ai-python",
+        )
+    },
+    ClientRule {
+        // Configured by `vertexai.init(...)` outside the call.
+        no_default: true,
+        ..gated(
+            Lang::Python,
+            r"GenerativeModel",
+            "google",
+            "Vertex AI GenerativeModel",
+            Url::Named(&[]),
+            Gate::PyImport(r"vertexai(?:\.preview)?\.generative_models"),
+            VERTEX_PY_SRC,
+        )
+    },
     sdk(
         Lang::Python,
-        r"ollama\.(?:Async)?Client",
-        "ollama",
-        "ollama Client",
-        Url::Named(&["host"]),
-        "https://github.com/ollama/ollama-python",
+        r"aiplatform(?:_v1(?:beta1)?)?\.(?:gapic\.)?PredictionServiceClient",
+        "google",
+        "Vertex AI PredictionServiceClient",
+        Url::Named(&["api_endpoint"]),
+        "https://cloud.google.com/python/docs/reference/aiplatform/latest",
     ),
     vector(
         Lang::Python,
@@ -193,6 +301,33 @@ pub static RULES: &[ClientRule] = &[
     sdk(Lang::Js, r"new\s+Groq", "groq", "Groq", JS_BASE, "https://github.com/groq/groq-typescript"),
     sdk(Lang::Js, r"createOpenAI", "openai", "createOpenAI", JS_BASE, "https://ai-sdk.dev/providers/ai-sdk-providers/openai"),
     sdk(Lang::Js, r"createAnthropic", "anthropic", "createAnthropic", JS_BASE, "https://ai-sdk.dev/providers/ai-sdk-providers/anthropic"),
+    sdk(Lang::Js, r"new\s+GoogleGenAI", "google", "GoogleGenAI", Url::Named(&["baseUrl"]), "https://github.com/googleapis/js-genai"),
+    sdk(
+        Lang::Js,
+        r"new\s+GoogleGenerativeAI",
+        "google",
+        "GoogleGenerativeAI",
+        Url::Named(&["baseUrl"]),
+        "https://github.com/google-gemini/deprecated-generative-ai-js",
+    ),
+    sdk(Lang::Js, r"new\s+VertexAI", "google", "VertexAI", Url::Named(&["apiEndpoint"]), "https://github.com/googleapis/nodejs-vertexai"),
+    gated(
+        Lang::Js,
+        r"new\s+Ollama",
+        "ollama",
+        "Ollama",
+        Url::Named(&["host"]),
+        Gate::File(r#"(?:\bfrom|\brequire\s*\(|\bimport\s*\()\s*["']ollama(?:/browser)?["']"#),
+        "https://github.com/ollama/ollama-js",
+    ),
+    sdk(
+        Lang::Js,
+        r"new\s+CohereClient(?:V2)?",
+        "cohere",
+        "CohereClient",
+        Url::Named(&["environment", "baseUrl"]),
+        "https://github.com/cohere-ai/cohere-typescript",
+    ),
     vector(Lang::Js, r"new\s+ChromaClient", "chroma", "ChromaClient", "https://docs.trychroma.com/docs/run-chroma/clients"),
     vector(Lang::Js, r"new\s+Pinecone", "pinecone", "Pinecone", "https://github.com/pinecone-io/pinecone-ts-client"),
     vector(Lang::Js, r"new\s+QdrantClient", "qdrant", "QdrantClient", "https://github.com/qdrant/qdrant-js"),
@@ -207,6 +342,8 @@ pub static RULES: &[ClientRule] = &[
         // The base URL is a field of the configuration value, set outside
         // the call.
         no_default: true,
+        config_arg: false,
+        gate: Gate::None,
         source: "https://github.com/sashabaranov/go-openai",
     },
     sdk(Lang::Go, r"openai\.NewClient", "openai", "openai.NewClient", Url::Named(&["WithBaseURL"]), "https://github.com/openai/openai-go"),
@@ -217,6 +354,35 @@ pub static RULES: &[ClientRule] = &[
         "anthropic.NewClient",
         Url::Named(&["WithBaseURL"]),
         "https://github.com/anthropics/anthropic-sdk-go",
+    ),
+    ClientRule {
+        config_arg: true,
+        ..sdk(
+            Lang::Go,
+            r"genai\.NewClient",
+            "google",
+            "genai.NewClient",
+            Url::Named(&["WithEndpoint", "BaseURL"]),
+            "https://pkg.go.dev/google.golang.org/genai",
+        )
+    },
+    gated(
+        Lang::Go,
+        r"api\.(?:ClientFromEnvironment|NewClient)",
+        "ollama",
+        "ollama api client",
+        Url::FirstOr(&[]),
+        Gate::File(r#""github\.com/ollama/ollama/api""#),
+        "https://pkg.go.dev/github.com/ollama/ollama/api",
+    ),
+    gated(
+        Lang::Go,
+        r"client\.NewClient",
+        "cohere",
+        "cohere client.NewClient",
+        Url::Named(&["WithBaseURL"]),
+        Gate::File(r#""github\.com/cohere-ai/cohere-go/v2/client""#),
+        "https://github.com/cohere-ai/cohere-go",
     ),
     // Java
     sdk(
@@ -242,6 +408,31 @@ pub static RULES: &[ClientRule] = &[
         Url::Named(&["endpoint"]),
         "https://learn.microsoft.com/java/api/overview/azure/ai-openai-readme",
     ),
+    gated(
+        Lang::Jvm,
+        r"(?:new\s+Client|Client\s*\.\s*builder)",
+        "google",
+        "genai Client",
+        Url::Named(&["baseUrl"]),
+        Gate::File(r"\bimport\s+com\.google\.genai\.(?:Client\b|\*)"),
+        "https://github.com/googleapis/java-genai",
+    ),
+    sdk(
+        Lang::Jvm,
+        r"new\s+VertexAI(?:\s*\.\s*Builder)?",
+        "google",
+        "VertexAI",
+        Url::Named(&["setApiEndpoint"]),
+        "https://cloud.google.com/java/docs/reference/google-cloud-vertexai/latest/com.google.cloud.vertexai.VertexAI",
+    ),
+    sdk(
+        Lang::Jvm,
+        r"Cohere\s*\.\s*builder",
+        "cohere",
+        "Cohere",
+        Url::Named(&["url", "environment"]),
+        "https://github.com/cohere-ai/cohere-java",
+    ),
     // C#
     azure(
         Lang::CSharp,
@@ -259,23 +450,77 @@ pub static RULES: &[ClientRule] = &[
         "https://github.com/openai/openai-dotnet",
     ),
     sdk(Lang::CSharp, r"new\s+ChatClient", "openai", "ChatClient", Url::Named(&["Endpoint"]), "https://github.com/openai/openai-dotnet"),
-    // Rust
-    azure(Lang::Rust, r"AzureConfig\s*::\s*new", "AzureConfig", Url::Named(&["with_api_base"]), "https://github.com/64bit/async-openai"),
-    sdk(
-        Lang::Rust,
-        r"OpenAIConfig\s*::\s*new",
-        "openai",
-        "OpenAIConfig",
-        Url::Named(&["with_api_base"]),
-        "https://github.com/64bit/async-openai",
+    gated(
+        Lang::CSharp,
+        r"new\s+Client",
+        "google",
+        "Google.GenAI Client",
+        Url::Named(&["BaseUrl"]),
+        Gate::File(r"\busing\s+Google\.GenAI\s*;"),
+        "https://github.com/googleapis/dotnet-genai",
     ),
     sdk(
+        Lang::CSharp,
+        r"(?:PredictionServiceClient\s*\.\s*Create(?:Async)?|new\s+PredictionServiceClientBuilder)",
+        "google",
+        "Vertex AI PredictionServiceClient",
+        Url::Named(&["Endpoint"]),
+        "https://cloud.google.com/dotnet/docs/reference/Google.Cloud.AIPlatform.V1/latest",
+    ),
+    sdk(Lang::CSharp, r"new\s+OllamaApiClient", "ollama", "OllamaApiClient", Url::FirstOr(&[]), "https://github.com/awaescher/OllamaSharp"),
+    // Rust. `OpenAIConfig::new()` and `AzureConfig::new()` are
+    // configuration values, not clients (W1-08e): the client is
+    // `Client::new()` or `Client::with_config(config)`, whose base URL is
+    // the inline configuration's `.with_api_base(...)`. A bare `Client`
+    // counts only where the file imports async-openai's.
+    azure(
         Lang::Rust,
-        r"async_openai\s*::\s*Client\s*::\s*new",
-        "openai",
+        r"async_openai\s*::\s*Client\s*::\s*with_config\s*\(\s*(?:\w+\s*::\s*)*AzureConfig\s*::\s*new",
         "async_openai::Client",
         Url::Named(&["with_api_base"]),
-        "https://github.com/64bit/async-openai",
+        ASYNC_OPENAI_SRC,
+    ),
+    ClientRule {
+        gate: RS_ASYNC_OPENAI,
+        ..azure(
+            Lang::Rust,
+            r"Client\s*::\s*with_config\s*\(\s*(?:\w+\s*::\s*)*AzureConfig\s*::\s*new",
+            "async_openai::Client",
+            Url::Named(&["with_api_base"]),
+            ASYNC_OPENAI_SRC,
+        )
+    },
+    ClientRule {
+        config_arg: true,
+        ..sdk(
+            Lang::Rust,
+            r"async_openai\s*::\s*Client\s*::\s*(?:new|with_config)",
+            "openai",
+            "async_openai::Client",
+            Url::Named(&["with_api_base"]),
+            ASYNC_OPENAI_SRC,
+        )
+    },
+    ClientRule {
+        config_arg: true,
+        ..gated(
+            Lang::Rust,
+            r"Client\s*::\s*(?:new|with_config)",
+            "openai",
+            "async_openai::Client",
+            Url::Named(&["with_api_base"]),
+            RS_ASYNC_OPENAI,
+            ASYNC_OPENAI_SRC,
+        )
+    },
+    gated(
+        Lang::Rust,
+        r"Ollama\s*::\s*(?:new|default|from_url|new_with_history|new_default_with_history)",
+        "ollama",
+        "ollama_rs::Ollama",
+        Url::FirstOr(&[]),
+        Gate::File(r"\bollama_rs\b"),
+        "https://github.com/pepperoni21/ollama-rs",
     ),
 ];
 
@@ -304,7 +549,64 @@ struct Compiled {
     callee: Regex,
     markers: Vec<Regex>,
     mentions: Vec<Regex>,
+    /// [`Gate::File`]: the file regex; [`Gate::PyImport`]: the `from
+    /// <module> import ...` statement, the imported names in group 1.
+    gate: Option<Regex>,
 }
+
+/// Whether a file passes each compiled rule's gate, and for a
+/// [`Gate::PyImport`] rule the names it imports. Computed once per file.
+enum GateState {
+    Open,
+    Closed,
+    Names(std::collections::BTreeSet<String>),
+}
+
+impl GateState {
+    fn of(c: &Compiled, text: &str) -> Self {
+        match (c.rule.gate, &c.gate) {
+            (Gate::File(_), Some(re)) => {
+                if re.is_match(text) {
+                    GateState::Open
+                } else {
+                    GateState::Closed
+                }
+            }
+            (Gate::PyImport(_), Some(re)) => {
+                let mut names = std::collections::BTreeSet::new();
+                for caps in re.captures_iter(text).take(MAX_IMPORTS) {
+                    let Some(list) = caps.get(1) else { continue };
+                    for item in list.as_str().split(',').take(MAX_IMPORTS) {
+                        // `Client` or `Client as C`: the name the file calls.
+                        let called = item.split_whitespace().last().unwrap_or_default().trim_matches(|c| c == '(' || c == ')');
+                        if !called.is_empty() {
+                            names.insert(called.to_string());
+                        }
+                    }
+                }
+                if names.is_empty() {
+                    GateState::Closed
+                } else {
+                    GateState::Names(names)
+                }
+            }
+            _ => GateState::Open,
+        }
+    }
+
+    /// Whether a callee whose matched text is `callee` counts.
+    fn admits(&self, callee: &str) -> bool {
+        match self {
+            GateState::Open => true,
+            GateState::Closed => false,
+            GateState::Names(n) => n.contains(callee),
+        }
+    }
+}
+
+/// At most this many Python import statements, and names per statement,
+/// are read for a [`Gate::PyImport`] gate.
+const MAX_IMPORTS: usize = 256;
 
 /// The regex of a named base URL argument in a language: its value starts
 /// at the end of the match.
@@ -326,11 +628,20 @@ static COMPILED: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
                 Url::None => &[],
                 Url::Named(w) | Url::FirstOr(w) => w,
             };
+            let gate = match rule.gate {
+                Gate::None => None,
+                Gate::File(re) => Some(Regex::new(re).expect("gate regex")),
+                // `from m import A, B as C` or `from m import (A,\n B)`.
+                Gate::PyImport(module) => Some(
+                    Regex::new(&format!(r"(?m)^[ \t]*from[ \t]+(?:{module})[ \t]+import[ \t]+(\([^)]*\)|[^\n#;]*)")).expect("import regex"),
+                ),
+            };
             Compiled {
                 rule,
                 callee: Regex::new(&format!(r"(?:^|[^A-Za-z0-9_.$])({})\s*\(", rule.re)).expect("callee regex"),
                 markers: words.iter().map(|w| Regex::new(&marker_re(rule.lang, w)).expect("marker regex")).collect(),
                 mentions: words.iter().map(|w| Regex::new(&format!(r"\b{}\b", regex::escape(w))).expect("mention regex")).collect(),
+                gate,
             }
         })
         .collect()
@@ -556,10 +867,34 @@ fn route(c: &Compiled, scope: Option<&str>, args: Option<&str>, analysis: Option
         }
     }
     // The argument is named but not in a form we read (`{ baseURL }`).
-    if c.mentions.iter().any(|m| m.is_match(scope)) || c.rule.no_default || opaque(c.rule.lang, args.unwrap_or(scope)) {
+    if c.mentions.iter().any(|m| m.is_match(scope))
+        || c.rule.no_default
+        || opaque(c.rule.lang, args.unwrap_or(scope))
+        || (c.rule.config_arg && args.is_some_and(last_is_identifier))
+    {
         return (AiRoute::Unresolved, None);
     }
     (AiRoute::DefaultProvider, None)
+}
+
+/// Whether the last top-level argument of `args` is a bare identifier,
+/// possibly borrowed or dereferenced (`config`, `&cfg`, `*c`): a
+/// configuration value built outside the call.
+fn last_is_identifier(args: &str) -> bool {
+    let mut rest = args;
+    let mut last = args;
+    loop {
+        let first = first_argument(rest);
+        last = if first.trim().is_empty() { last } else { first };
+        match rest.get(first.len() + 1..) {
+            Some(r) if first.len() < rest.len() => rest = r,
+            _ => break,
+        }
+    }
+    let v = last.trim().trim_start_matches(['&', '*']).trim_start_matches("mut ").trim();
+    !v.is_empty()
+        && v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Whether the arguments of a call may hold a base URL the call does not
@@ -583,6 +918,9 @@ struct Collector<'a> {
     analysis: Option<&'a ast::Analysis>,
     out: Vec<AiAsset>,
     seen: std::collections::BTreeSet<(usize, &'static str)>,
+    /// The gate state of each compiled rule ([`COMPILED`] index), for this
+    /// file.
+    gates: Vec<GateState>,
 }
 
 impl Collector<'_> {
@@ -591,7 +929,10 @@ impl Collector<'_> {
         // Callee starts already taken by an earlier (more specific) rule.
         let mut taken: std::collections::BTreeSet<usize> = Default::default();
         let mut budget = MAX_MATCHES_PER_LINE;
-        for c in COMPILED.iter().filter(|c| c.rule.lang == lang) {
+        for (c, gate) in COMPILED.iter().zip(&self.gates).filter(|(c, _)| c.rule.lang == lang) {
+            if matches!(gate, GateState::Closed) {
+                continue;
+            }
             for caps in c.callee.captures_iter(l.text) {
                 // Bounded work per logical line, whatever the line holds.
                 if budget == 0 || self.out.len() >= MAX_PER_FILE {
@@ -599,7 +940,17 @@ impl Collector<'_> {
                 }
                 budget -= 1;
                 let (Some(callee), Some(whole)) = (caps.get(1), caps.get(0)) else { continue };
-                if !(l.in_code)(callee.start()) || !taken.insert(callee.start()) || is_definition(&l.text[..callee.start()]) {
+                let before = &l.text[..callee.start()];
+                // A gated callee counts only when the file passes the gate
+                // for it; it does not take the position otherwise. In Rust
+                // a path qualified by another crate (`reqwest::Client::new`)
+                // is not the SDK's.
+                if !(l.in_code)(callee.start())
+                    || !gate.admits(callee.as_str())
+                    || (lang == Lang::Rust && before.trim_end().ends_with("::"))
+                    || !taken.insert(callee.start())
+                    || is_definition(before)
+                {
                     continue;
                 }
                 if !self.seen.insert((line, c.rule.name)) {
@@ -703,10 +1054,11 @@ fn is_comment_line(line: &str) -> bool {
 /// `analysis`, rendered calls first, then physical lines for calls that
 /// were not rendered; without it, physical lines only.
 pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast::Analysis>) -> Vec<AiAsset> {
-    let mut c = Collector { path: rel_path, analysis, out: Vec::new(), seen: Default::default() };
     if !COMPILED.iter().any(|c| c.rule.lang == lang) {
-        return c.out;
+        return Vec::new();
     }
+    let gates = COMPILED.iter().map(|c| if c.rule.lang == lang { GateState::of(c, text) } else { GateState::Closed }).collect();
+    let mut c = Collector { path: rel_path, analysis, out: Vec::new(), seen: Default::default(), gates };
     if let Some(a) = analysis {
         for (row, calls) in &a.calls {
             // The longest rendering at a line holds the whole chain.
@@ -990,11 +1342,183 @@ mod tests {
                 (4, "OpenAIClient", Some(AiRoute::Unresolved)),
             ]
         );
-        let rs = "let a = Client::with_config(OpenAIConfig::new());\nlet b = OpenAIConfig::new().with_api_base(\"https://gw.example/v1\");\nlet c = reqwest::Client::new();\n";
+        let rs = "use async_openai::Client;\nlet a = Client::with_config(OpenAIConfig::new());\nlet b = Client::with_config(OpenAIConfig::new().with_api_base(\"https://gw.example/v1\"));\nlet c = reqwest::Client::new();\n";
         assert_eq!(
             got(Lang::Rust, "a.rs", rs, None),
-            [(1, "OpenAIConfig", Some(AiRoute::DefaultProvider)), (2, "OpenAIConfig", Some(AiRoute::OtherHost))]
+            [(2, "async_openai::Client", Some(AiRoute::DefaultProvider)), (3, "async_openai::Client", Some(AiRoute::OtherHost))]
         );
+    }
+
+    /// W1-08e: async-openai's `OpenAIConfig::new()` and `AzureConfig::new()`
+    /// are configuration values, not clients; `Client::new()` and
+    /// `Client::with_config(..)` are. A bare `Client` counts only in a file
+    /// that imports async-openai's; a path through another crate
+    /// (`reqwest::Client::new`) never does. A configuration passed by name
+    /// makes the route `unresolved`.
+    #[test]
+    fn async_openai_configuration_is_not_a_client() {
+        let rs = "\
+use async_openai::{config::OpenAIConfig, Client};
+let config = OpenAIConfig::new().with_api_key(key);
+let a = Client::with_config(config);
+let b = Client::new();
+let c = Client::with_config(OpenAIConfig::new().with_api_base(\"https://gw.corp.example/v1\"));
+let d = Client::with_config(OpenAIConfig::new().with_api_key(k));
+let e = reqwest::Client::new();
+let f = async_openai::Client::with_config(AzureConfig::new().with_api_base(\"https://r.openai.azure.com\"));
+let g = Client::with_config(async_openai::config::AzureConfig::new());
+// let h = Client::new();
+let s = \"Client::with_config(config)\";
+let azure = AzureConfig::new().with_api_base(\"https://r.openai.azure.com\");
+let i = Client::with_config(&config);
+";
+        assert_eq!(
+            got(Lang::Rust, "a.rs", rs, None),
+            [
+                (3, "async_openai::Client", Some(AiRoute::Unresolved)),
+                (4, "async_openai::Client", Some(AiRoute::DefaultProvider)),
+                (5, "async_openai::Client", Some(AiRoute::OtherHost)),
+                (6, "async_openai::Client", Some(AiRoute::DefaultProvider)),
+                (8, "async_openai::Client", Some(AiRoute::Provider)),
+                (9, "async_openai::Client", Some(AiRoute::Unresolved)),
+                (13, "async_openai::Client", Some(AiRoute::Unresolved)),
+            ]
+        );
+        let a = scan_source(Lang::Rust, "a.rs", rs, None);
+        assert_eq!(a[4].provider.as_deref(), Some("azure"));
+        assert_eq!(a[5].provider.as_deref(), Some("azure"));
+        assert_eq!(a[0].provider.as_deref(), Some("openai"));
+        // Without the import, a bare `Client` is some other crate's.
+        let other = "use reqwest::Client;\nlet a = Client::new();\nlet b = Client::with_config(cfg);\nlet c = OpenAIConfig::new();\n";
+        assert!(got(Lang::Rust, "a.rs", other, None).is_empty());
+        // The fully qualified path needs no import.
+        let qualified = "let a = async_openai::Client::new();\n";
+        assert_eq!(got(Lang::Rust, "a.rs", qualified, None), [(1, "async_openai::Client", Some(AiRoute::DefaultProvider))]);
+    }
+
+    /// W1-08e: Gemini (google-genai), Vertex AI, Ollama and Cohere client
+    /// constructions in the languages their SDKs ship, each with a
+    /// positive, a comment and a string negative, and for a gated callee a
+    /// file that does not import the SDK.
+    #[test]
+    fn gemini_vertex_ollama_and_cohere_clients() {
+        type Want = &'static [(usize, &'static str, Option<AiRoute>)];
+        let cases: [(Lang, &str, &str, Want, &[&str]); 7] = [
+            (
+                Lang::Python,
+                "a.py",
+                "from google import genai\nfrom ollama import Client, AsyncClient\nfrom cohere import (\n    ClientV2,\n)\nfrom vertexai.generative_models import GenerativeModel\na = genai.Client(api_key=k)\nb = genai.Client(http_options=types.HttpOptions(base_url=\"https://gw.corp.example\"))\nc = Client(host=\"http://localhost:11434\")\nd = AsyncClient()\ne = ClientV2()\nf = GenerativeModel(\"m\")\ng = genai.GenerativeModel(\"m\")\nh = ollama.Client()\ni = aiplatform.gapic.PredictionServiceClient(client_options={\"api_endpoint\": ep})\n# j = ClientV2()\ns = \"Client()\"\nk = httpx.Client()\n",
+                &[
+                    (7, "genai Client", Some(AiRoute::DefaultProvider)),
+                    (8, "genai Client", Some(AiRoute::OtherHost)),
+                    (9, "ollama Client", Some(AiRoute::OtherHost)),
+                    (10, "ollama Client", Some(AiRoute::DefaultProvider)),
+                    (11, "cohere Client", Some(AiRoute::DefaultProvider)),
+                    (12, "Vertex AI GenerativeModel", Some(AiRoute::Unresolved)),
+                    (13, "genai GenerativeModel", Some(AiRoute::Unresolved)),
+                    (14, "ollama Client", Some(AiRoute::DefaultProvider)),
+                    (15, "Vertex AI PredictionServiceClient", Some(AiRoute::Unresolved)),
+                ],
+                &["c = Client()\nd = AsyncClient()\ne = ClientV2()\nf = GenerativeModel(m)\n", "from openai import Client\nc = Client()\n"],
+            ),
+            (
+                Lang::Js,
+                "a.ts",
+                "import { Ollama } from 'ollama';\n// new GoogleGenAI({})\nconst a = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });\nconst b = new GoogleGenerativeAI(key);\nconst c = new VertexAI({ project: 'p', location: 'l' });\nconst d = new Ollama({ host: 'http://localhost:11434' });\nconst e = new CohereClientV2({ token: t });\nconst f = new CohereClient({ environment: env });\nconst s = 'new Ollama()';\n",
+                &[
+                    (3, "GoogleGenAI", Some(AiRoute::DefaultProvider)),
+                    (4, "GoogleGenerativeAI", Some(AiRoute::Unresolved)),
+                    (5, "VertexAI", Some(AiRoute::DefaultProvider)),
+                    (6, "Ollama", Some(AiRoute::OtherHost)),
+                    (7, "CohereClient", Some(AiRoute::DefaultProvider)),
+                    (8, "CohereClient", Some(AiRoute::Unresolved)),
+                ],
+                &["import { Ollama } from '@langchain/ollama';\nconst d = new Ollama({});\n"],
+            ),
+            (
+                Lang::Go,
+                "a.go",
+                "import (\n\t\"github.com/cohere-ai/cohere-go/v2/client\"\n\t\"github.com/ollama/ollama/api\"\n)\n// genai.NewClient(ctx, nil)\ng, _ := genai.NewClient(ctx, &genai.ClientConfig{APIKey: key})\nh, _ := genai.NewClient(ctx, cfg)\ni, _ := genai.NewClient(ctx, &genai.ClientConfig{HTTPOptions: genai.HTTPOptions{BaseURL: u}})\no, _ := api.ClientFromEnvironment()\np := api.NewClient(base, http.DefaultClient)\nco := client.NewClient(client.WithToken(key))\ns := \"client.NewClient()\"\n",
+                &[
+                    (6, "genai.NewClient", Some(AiRoute::DefaultProvider)),
+                    (7, "genai.NewClient", Some(AiRoute::Unresolved)),
+                    (8, "genai.NewClient", Some(AiRoute::Unresolved)),
+                    (9, "ollama api client", Some(AiRoute::DefaultProvider)),
+                    (10, "ollama api client", Some(AiRoute::Unresolved)),
+                    (11, "cohere client.NewClient", Some(AiRoute::DefaultProvider)),
+                ],
+                &["import \"example.com/x/api\"\no, _ := api.NewClient(u, h)\nco := client.NewClient()\n"],
+            ),
+            (
+                Lang::Jvm,
+                "A.java",
+                "import com.google.genai.Client;\nclass A {\n  // Cohere.builder().build();\n  Client a = Client.builder().apiKey(k).build();\n  Client b = new Client();\n  VertexAI v = new VertexAI(\"p\", \"l\");\n  Cohere c = Cohere.builder().token(k).build();\n  String s = \"new Client()\";\n}\n",
+                &[
+                    (4, "genai Client", Some(AiRoute::DefaultProvider)),
+                    (5, "genai Client", Some(AiRoute::DefaultProvider)),
+                    (6, "VertexAI", Some(AiRoute::DefaultProvider)),
+                    (7, "Cohere", Some(AiRoute::DefaultProvider)),
+                ],
+                &["import org.apache.http.Client;\nclass A { Client b = new Client(); }\n"],
+            ),
+            (
+                Lang::CSharp,
+                "A.cs",
+                "using Google.GenAI;\n// var x = new OllamaApiClient(u);\nvar a = new Client(apiKey: key);\nvar v = PredictionServiceClient.Create();\nvar o = new OllamaApiClient(new Uri(\"http://localhost:11434\"));\nvar p = new OllamaApiClient(uri);\nvar s = \"new OllamaApiClient(u)\";\n",
+                &[
+                    (3, "Google.GenAI Client", Some(AiRoute::DefaultProvider)),
+                    (4, "Vertex AI PredictionServiceClient", Some(AiRoute::DefaultProvider)),
+                    (5, "OllamaApiClient", Some(AiRoute::OtherHost)),
+                    (6, "OllamaApiClient", Some(AiRoute::Unresolved)),
+                ],
+                &["using System.Net;\nvar a = new Client(apiKey: key);\n"],
+            ),
+            (
+                Lang::Rust,
+                "a.rs",
+                "use ollama_rs::Ollama;\n// let o = Ollama::default();\nlet a = Ollama::default();\nlet b = Ollama::new(\"http://localhost\".to_string(), 11434);\nlet s = \"Ollama::default()\";\n",
+                &[(3, "ollama_rs::Ollama", Some(AiRoute::DefaultProvider)), (4, "ollama_rs::Ollama", Some(AiRoute::Unresolved))],
+                &["let a = Ollama::default();\n"],
+            ),
+            (
+                Lang::Python,
+                "b.py",
+                "from google.genai import Client\nc = Client(api_key=k)\n",
+                &[(2, "genai Client", Some(AiRoute::DefaultProvider))],
+                // An `as` alias binds another name: `Client` is not the SDK's.
+                &["from ollama import Client as OllamaClient\nc = Client()\n"],
+            ),
+        ];
+        for (lang, path, src, want, ungated) in cases {
+            let found = scan_source(lang, path, src, None);
+            let got: Vec<(usize, &str, Option<AiRoute>)> =
+                found.iter().map(|x| (x.location.line.unwrap(), x.name.as_str(), x.route)).collect();
+            assert_eq!(got, want, "{lang:?} {path}");
+            for a in &found {
+                assert!(
+                    RULES.iter().any(|r| r.name == a.name && r.lang == lang && Some(r.provider) == a.provider.as_deref()),
+                    "{lang:?} {}",
+                    a.name
+                );
+            }
+            for text in ungated {
+                assert!(scan_source(lang, path, text, None).is_empty(), "{lang:?}: {text}");
+            }
+        }
+        let py = scan_source(Lang::Python, "a.py", cases[0].2, None);
+        let providers: Vec<&str> = py.iter().map(|a| a.provider.as_deref().unwrap()).collect();
+        assert_eq!(providers, ["google", "google", "ollama", "ollama", "cohere", "google", "google", "ollama", "google"]);
+    }
+
+    /// A Python import gate reads a bounded number of import statements and
+    /// names per statement.
+    #[test]
+    fn python_import_gates_are_bounded() {
+        let imports = format!("from ollama import {}\n", vec!["X"; 10 * MAX_IMPORTS].join(", ")).repeat(4 * MAX_IMPORTS);
+        let text = format!("{imports}c = Client()\n");
+        let started = std::time::Instant::now();
+        assert!(scan_source(Lang::Python, "a.py", &text, None).is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     /// With syntax analysis, in each language: a base URL bound to a
@@ -1049,8 +1573,8 @@ mod tests {
             (
                 Grammar::Rust,
                 "a.rs",
-                "const GW: &str = \"https://gw.corp.example/v1\";\n/// OpenAIConfig::new()\nfn f() {\n    let a = OpenAIConfig::new()\n        .with_api_base(GW);\n    let b = OpenAIConfig::new().with_api_base(base);\n    let s = \"OpenAIConfig::new()\";\n}\n",
-                &[(4, "OpenAIConfig", Some(AiRoute::OtherHost)), (6, "OpenAIConfig", Some(AiRoute::Unresolved))],
+                "use async_openai::Client;\nconst GW: &str = \"https://gw.corp.example/v1\";\n/// Client::new()\nfn f() {\n    let a = Client::with_config(OpenAIConfig::new()\n        .with_api_base(GW));\n    let b = Client::with_config(OpenAIConfig::new().with_api_base(base));\n    let s = \"Client::new()\";\n}\n",
+                &[(5, "async_openai::Client", Some(AiRoute::OtherHost)), (7, "async_openai::Client", Some(AiRoute::Unresolved))],
             ),
         ];
         for (g, path, src, want) in cases {

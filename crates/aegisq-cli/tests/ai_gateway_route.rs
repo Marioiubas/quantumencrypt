@@ -103,12 +103,12 @@ fn tree(dir: &Path) {
         (
             "main.rs",
             format!(
-                "const GW: &str = \"{gw}\";\nfn main() {{\n\
-                 let a = OpenAIConfig::new().with_api_base(\"{gw}\");\n\
-                 let b = OpenAIConfig::new().with_api_base(GW);\n\
-                 let c = OpenAIConfig::new().with_api_base(\"{near}\");\n\
-                 let d = OpenAIConfig::new().with_api_base(\"https://api.openai.com/v1\");\n\
-                 let e = OpenAIConfig::new().with_api_base(base);\n}}\n"
+                "use async_openai::Client;\nconst GW: &str = \"{gw}\";\nfn main() {{\n\
+                 let a = Client::with_config(OpenAIConfig::new().with_api_base(\"{gw}\"));\n\
+                 let b = Client::with_config(OpenAIConfig::new().with_api_base(GW));\n\
+                 let c = Client::with_config(OpenAIConfig::new().with_api_base(\"{near}\"));\n\
+                 let d = Client::with_config(OpenAIConfig::new().with_api_base(\"https://api.openai.com/v1\"));\n\
+                 let e = Client::with_config(OpenAIConfig::new().with_api_base(base));\n}}\n"
             ),
         ),
     ];
@@ -152,7 +152,7 @@ fn expected(gateway: bool) -> Vec<(String, u64, String)> {
     // A constant resolves only with syntax analysis.
     let constant = if ast { gw } else { "unresolved" };
     let mut want = Vec::new();
-    for (path, first) in [("App.cs", 4), ("App.java", 3), ("app.py", 2), ("main.go", 4), ("main.rs", 3), ("server.ts", 2)] {
+    for (path, first) in [("App.cs", 4), ("App.java", 3), ("app.py", 2), ("main.go", 4), ("main.rs", 4), ("server.ts", 2)] {
         for (i, r) in [gw, constant, "other-host", "provider", "unresolved"].into_iter().enumerate() {
             want.push((path.to_string(), first + i as u64, r.to_string()));
         }

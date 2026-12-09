@@ -94,8 +94,43 @@ fn canary_tree(dir: &Path) {
         (
             "main.rs",
             format!(
-                "const GW_{c}: &str = \"{url}\";\n/// OpenAIConfig::new().with_api_key(\"{c}\")\nfn main() {{\n    \
-                 let a = OpenAIConfig::new()\n        .with_api_key(\"sk-proj-{c}{c}\")\n        .with_api_base(GW_{c});\n}}\n"
+                "use async_openai::{{config::OpenAIConfig, Client}};\nconst GW_{c}: &str = \"{url}\";\n\
+                 /// Client::with_config(OpenAIConfig::new().with_api_key(\"{c}\"))\nfn main() {{\n    \
+                 let a = Client::with_config(OpenAIConfig::new()\n        .with_api_key(\"sk-proj-{c}{c}\")\n        .with_api_base(GW_{c}));\n}}\n"
+            ),
+        ),
+        // W1-08e: Gemini, Ollama and Cohere clients, and a constant that
+        // holds an environment variable name built from the marker.
+        (
+            "clients.py",
+            format!(
+                "from google import genai\nfrom ollama import Client\nGW_{c} = \"{url}\"\n\
+                 g = genai.Client(api_key=\"{c}{c}\", http_options=types.HttpOptions(base_url=GW_{c}))\n\
+                 o = Client(host=GW_{c})\nOPENAI_API_KEY = \"{c}_API_KEY\"\n"
+            ),
+        ),
+        (
+            "Ollama.cs",
+            format!(
+                "using OllamaSharp;\nclass O {{\n  const string Gw{c} = \"{url}\";\n  void F() {{ var o = new OllamaApiClient(new Uri(Gw{c})); }}\n}}\n"
+            ),
+        ),
+        (
+            "cohere.go",
+            format!(
+                "package main\nimport \"github.com/cohere-ai/cohere-go/v2/client\"\nconst gw{c} = \"{url}\"\nfunc main() {{\n\t\
+                 co := client.NewClient(client.WithBaseURL(gw{c}), client.WithToken(\"{c}{c}\"))\n\t_ = co\n}}\n"
+            ),
+        ),
+        (
+            "gemini.ts",
+            format!("const GW_{c} = \"{url}\";\nconst g = new GoogleGenAI({{ apiKey: \"{c}{c}\", httpOptions: {{ baseUrl: GW_{c} }} }});\n"),
+        ),
+        (
+            "Gemini.java",
+            format!(
+                "import com.google.genai.Client;\nclass G {{\n  static final String GW_{c} = \"{url}\";\n  Client g = Client.builder()\n      \
+                 .apiKey(\"{c}{c}\")\n      .httpOptions(HttpOptions.builder().baseUrl(GW_{c}).build())\n      .build();\n}}\n"
             ),
         ),
     ];
@@ -210,10 +245,16 @@ fn the_canary_reaches_no_output_format_and_every_call_site_is_reported() {
         [
             ("App.cs", 5, "AzureOpenAIClient", constant, ast, env(&[])),
             ("App.java", 4, "OpenAIOkHttpClient", constant, ast, env(&[])),
+            ("Gemini.java", 4, "genai Client", constant, ast, env(&[])),
+            ("Ollama.cs", 4, "OllamaApiClient", constant, ast, env(&[])),
             ("app.py", 4, "OpenAI", constant, ast, py_env),
             ("app.py", 8, "Anthropic", "provider", false, env(&[])),
+            ("clients.py", 4, "genai Client", constant, ast, env(&[])),
+            ("clients.py", 5, "ollama Client", constant, ast, env(&[])),
+            ("cohere.go", 5, "cohere client.NewClient", constant, ast, env(&[])),
+            ("gemini.ts", 2, "GoogleGenAI", constant, ast, env(&[])),
             ("main.go", 5, "openai.NewClient", constant, ast, env(&[])),
-            ("main.rs", 4, "OpenAIConfig", constant, ast, env(&[])),
+            ("main.rs", 5, "async_openai::Client", constant, ast, env(&[])),
             ("server.ts", 3, "OpenAI", constant, ast, env(&[])),
             ("server.ts", 4, "Anthropic", "unresolved", false, env(&["ANTHROPIC_API_KEY"])),
         ]
@@ -228,6 +269,12 @@ fn the_canary_reaches_no_output_format_and_every_call_site_is_reported() {
         assert_eq!(py["endpoint"]["port"], 8443);
     }
     assert_eq!(py["evidence"], "AI SDK client constructed in source");
+    // A constant that holds an environment variable name is not a
+    // credential (W1-08e).
+    assert!(
+        !r["ai_assets"].as_array().unwrap().iter().any(|a| a["kind"] == "ai-credential" && a["location"]["path"] == "clients.py"),
+        "{report}"
+    );
     assert_no_canary(&outs);
 }
 
