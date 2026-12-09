@@ -18,6 +18,9 @@
 use aegisq_core::{AiAsset, AssetKind, Finding, KeyMaterialKind};
 
 pub const TOKEN: &str = "aegisq:ignore";
+/// The reason recorded on an AI asset when the comment's reason matches an
+/// AI credential pattern ([`crate::ai::credentials::value_pattern`]).
+pub const REASON_WITHHELD: &str = "reason not recorded: it matches a credential pattern";
 
 const COMMENT_STARTS: &[&str] = &["#", "//", "--", "/*", "*", ";", "<!--", "%", "'", "rem ", "REM "];
 
@@ -37,6 +40,44 @@ fn reason_on(line: &str) -> Option<String> {
     Some(aegisq_core::finding::redact(rest))
 }
 
+/// The reason after the token for an AI asset (PR-ast-2), stricter than
+/// [`reason_on`]: only the comment's own text, cut at the first comment
+/// terminator (`*/`, `-->`) so code after a block comment never becomes
+/// part of it; withheld whole ([`REASON_WITHHELD`]) when it matches an AI
+/// credential pattern; and with every run of key-alphabet characters
+/// (letters, digits, `+ / = _ -`) of 16 or more that mixes letters and
+/// digits masked, so a fragment of a base64url key does not pass through
+/// the way [`aegisq_core::finding::redact`]'s split at `-` and `_` lets it.
+fn ai_reason_on(line: &str) -> Option<String> {
+    let at = line.find(TOKEN)?;
+    let rest = &line[at + TOKEN.len()..];
+    if rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+        return None;
+    }
+    let cut = ["*/", "-->"].iter().filter_map(|t| rest.find(t)).min().unwrap_or(rest.len());
+    let rest = rest[..cut].trim_start_matches([':', '-', ' ', '\t']).trim();
+    if crate::ai::credentials::value_pattern(rest).is_some() {
+        return Some(REASON_WITHHELD.to_string());
+    }
+    let mut masked = String::with_capacity(rest.len().min(200));
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut String| {
+        let mixed = run.chars().any(|c| c.is_ascii_digit()) && run.chars().any(|c| c.is_ascii_alphabetic());
+        out.push_str(if run.len() >= 16 && mixed { "[REDACTED]" } else { run });
+        run.clear();
+    };
+    for c in rest.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-') {
+            run.push(c);
+        } else {
+            flush(&mut run, &mut masked);
+            masked.push(c);
+        }
+    }
+    flush(&mut run, &mut masked);
+    Some(aegisq_core::finding::redact(&masked))
+}
+
 fn is_comment_only(line: &str) -> bool {
     let t = line.trim_start();
     COMMENT_STARTS.iter().any(|c| t.starts_with(c))
@@ -48,12 +89,12 @@ fn suppressible(f: &Finding) -> bool {
 
 /// The suppression covering 1-based `line`: on the line itself, or on a
 /// comment-only line directly above it.
-fn reason_for(lines: &[&str], line: Option<usize>) -> Option<String> {
+fn reason_for(lines: &[&str], line: Option<usize>, on: fn(&str) -> Option<String>) -> Option<String> {
     let line = line.filter(|l| (1..=lines.len()).contains(l))?;
-    reason_on(lines[line - 1]).or_else(|| {
+    on(lines[line - 1]).or_else(|| {
         let prev = lines.get(line.wrapping_sub(2)).filter(|_| line >= 2)?;
         if is_comment_only(prev) {
-            reason_on(prev)
+            on(prev)
         } else {
             None
         }
@@ -69,7 +110,7 @@ pub fn apply(text: &str, findings: &mut [Finding]) -> usize {
     let lines: Vec<&str> = text.lines().collect();
     let mut n = 0;
     for f in findings.iter_mut() {
-        if let Some(r) = reason_for(&lines, f.location.line) {
+        if let Some(r) = reason_for(&lines, f.location.line, reason_on) {
             if suppressible(f) {
                 f.suppressed = Some(r);
                 n += 1;
@@ -84,7 +125,8 @@ pub fn apply(text: &str, findings: &mut [Finding]) -> usize {
 /// Mark the AI assets of one file that are covered by an `aegisq:ignore`,
 /// as [`apply`] does for findings. AI credential assets are never
 /// suppressed inline (docs/design/aibom.md 3.4): a pull request must not be
-/// able to hide its own key. Returns the number suppressed.
+/// able to hide its own key. The reason is read by [`ai_reason_on`], which
+/// keeps no part of a key on the line. Returns the number suppressed.
 pub fn apply_ai(text: &str, assets: &mut [AiAsset]) -> usize {
     if !text.contains(TOKEN) {
         return 0;
@@ -92,7 +134,7 @@ pub fn apply_ai(text: &str, assets: &mut [AiAsset]) -> usize {
     let lines: Vec<&str> = text.lines().collect();
     let mut n = 0;
     for a in assets.iter_mut() {
-        if let Some(r) = reason_for(&lines, a.location.line) {
+        if let Some(r) = reason_for(&lines, a.location.line, ai_reason_on) {
             if a.is_suppressible() {
                 a.suppressed = Some(r);
                 n += 1;
@@ -156,6 +198,32 @@ mod tests {
         assert!(a[1].suppressed.is_none());
         assert_eq!(a[1].notes, ["aegisq:ignore does not apply to AI credentials"]);
         assert!(a[2].suppressed.is_none());
+    }
+
+    /// PR-ast-2: a suppression reason on an AI asset carries no fragment of
+    /// a key on the same line, whether the key follows a block comment or
+    /// sits in the comment itself.
+    #[test]
+    fn ai_reasons_carry_no_key_fragment() {
+        use aegisq_core::{AiKind, Confidence};
+        let text = "/* aegisq:ignore */ new OpenAI({ apiKey: \"sk-proj-Ab3dEfGh_ZQXZQXZQXZQXZQXZQ-cdEFghIJ\", baseURL: \"https://api.openai.com\" })\n\
+                    const u = \"https://api.mistral.ai\"; // aegisq:ignore sk-proj-Ab3dEfGhZQXZQXZQXZQXZQXZQ_cdEFghIJ\n\
+                    x = 1 // aegisq:ignore token Ab3dEfGh_ZQXZQXZQXZQ-cdEFghIJ12\n\
+                    <!-- aegisq:ignore approved by RISK-142 --> <b>Ab3dEfGh</b>\n\
+                    z = 3 /* aegisq:ignore: batch job */ w(\"Ab3dEfGh\")\n";
+        let mut a: Vec<AiAsset> = (1..=5)
+            .map(|l| AiAsset::new(AiKind::AiEndpoint, "h", Location { path: "a.ts".into(), line: Some(l) }, "t", Confidence::High))
+            .collect();
+        assert_eq!(apply_ai(text, &mut a), 5);
+        let reasons: Vec<&str> = a.iter().map(|x| x.suppressed.as_deref().unwrap()).collect();
+        assert_eq!(reasons, ["", REASON_WITHHELD, "token [REDACTED]", "approved by RISK-142", "batch job"]);
+        for r in reasons {
+            assert!(!r.contains("Ab3dEfGh") && !r.contains("cdEFghIJ") && !r.contains("ZQX"), "{r}");
+        }
+        // Findings keep the 1.x reason rule.
+        let mut fs = vec![at(4)];
+        apply(text, &mut fs);
+        assert_eq!(fs[0].suppressed.as_deref(), Some("approved by RISK-142 --> <b>Ab3dEfGh</b>"));
     }
 
     #[test]

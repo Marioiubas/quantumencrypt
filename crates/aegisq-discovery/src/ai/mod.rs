@@ -48,15 +48,19 @@ pub fn scan_text(
     let mut w = Vec::new();
     let dotenv = credentials::is_dotenv(file_name);
     let mut creds = credentials::scan(rel_path, text, dotenv, source, &mut w);
+    let mcp_found = mcp::scan(file_name, rel_path, text, &mut w);
     if source {
         out.extend(endpoint::scan_source(rel_path, text, analysis));
         if let Some(lang) = lang {
             out.extend(callsite::scan_source(lang, rel_path, text, analysis));
         }
     } else if endpoint::is_config(file_name, ext.as_deref()) {
-        out.extend(endpoint::scan_config(rel_path, text));
+        // In an MCP client configuration, `env` and `headers` values may be
+        // secrets: only URLs are read there (PR-ai-discovery-4).
+        let mcp_file = mcp_found.as_ref().is_some_and(|f| f.iter().any(|a| a.kind == AiKind::McpServer));
+        out.extend(endpoint::scan_config(rel_path, text, !mcp_file));
     }
-    if let Some(found) = mcp::scan(file_name, rel_path, text, &mut w) {
+    if let Some(found) = mcp_found {
         // One credential per line: the text rules' asset wins over an MCP
         // inline one on the same line.
         for a in found {

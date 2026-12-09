@@ -8,8 +8,14 @@
 //! |---|---|
 //! | `ai-sdk`, `agent-framework`, `vector-db` | `components[]`, `type: "library"`, one per kind, ecosystem, name and version, every occurrence as evidence |
 //! | `ai-model` | `components[]`, `type: "machine-learning-model"`, the identifier only (never a `modelCard`: AegisQ knows nothing about training data or evaluation) |
-//! | `ai-endpoint`, remote `mcp-server` | `services[]` with the normalised `scheme://host[:port]` endpoint and `x-trust-boundary` |
-//! | `mcp-server` over stdio or unknown | `components[]`, `type: "application"` |
+//! | `ai-endpoint`, `mcp-server` with an endpoint (whatever its declared transport) | `services[]` with the normalised `scheme://host[:port]` endpoint and `x-trust-boundary` |
+//! | `mcp-server` without an endpoint | `components[]`, `type: "application"` |
+//!
+//! Occurrences merge into one element by `bom-ref`; an MCP server's ref
+//! also names its endpoint, package or image (or command), and two servers
+//! merge only when every recorded field is equal, so a second server under
+//! a known server's name stays a separate element (`~1`, `~2` suffixes).
+//! Refs are unique across components and services.
 //! | `ai-credential` | no element: an `aegisq:ai.credential` property of the subject, `provider:rule@path:line`, never a value |
 //!
 //! An MCP server's command base name, package or image, and the names (never
@@ -29,7 +35,7 @@
 
 use crate::cbom::content_serial;
 use crate::{Report, AI_LIMITS};
-use aegisq_core::{AiAsset, AiKind, Confidence, McpTransport};
+use aegisq_core::{AiAsset, AiKind, Confidence};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -65,21 +71,98 @@ fn element(a: &AiAsset) -> Element {
         AiKind::AiSdk | AiKind::AgentFramework | AiKind::VectorDb => Element::Component("library"),
         AiKind::AiModel => Element::Component("machine-learning-model"),
         AiKind::AiEndpoint => Element::Service,
-        AiKind::McpServer => match (a.transport, &a.endpoint) {
-            (Some(McpTransport::Http | McpTransport::Sse), Some(_)) => Element::Service,
-            _ => Element::Component("application"),
-        },
+        // Every server with an endpoint is remote, whatever its declared
+        // transport: a URL-only server (no `type`, Cursor's usual form) must
+        // not hide its host as a local application (PR-outputs-1).
+        AiKind::McpServer if a.endpoint.is_some() => Element::Service,
+        AiKind::McpServer => Element::Component("application"),
         AiKind::AiCredential => Element::Credential,
     }
 }
 
+/// The readable part of an element's `bom-ref`. An MCP server's also names
+/// what it reaches or runs (endpoint, package or image and version, or
+/// command), since its name alone is the user's choice (PR-outputs-2).
 fn bom_ref(a: &AiAsset) -> String {
     let base = format!("ai/{}/{}/{}", a.kind.label(), a.ecosystem.as_deref().unwrap_or("-"), sanitize(&a.name));
+    if a.kind == AiKind::McpServer {
+        let mut r = base;
+        if let Some(e) = &a.endpoint {
+            r = format!("{r}/{}", sanitize(&e.to_string()));
+        }
+        match (&a.package, &a.command) {
+            (Some(p), _) => {
+                r = format!("{r}/{}", sanitize(p));
+                if let Some(v) = &a.version {
+                    r = format!("{r}@{}", sanitize(v));
+                }
+            }
+            (None, Some(c)) => r = format!("{r}/cmd:{}", sanitize(c)),
+            (None, None) => {}
+        }
+        return r;
+    }
     match (&a.version, &a.endpoint) {
         (Some(v), _) => format!("{base}@{}", sanitize(v)),
         (None, Some(e)) => format!("{base}/{}", sanitize(&e.to_string())),
         (None, None) => base,
     }
+}
+
+/// Everything an MCP server element records from its first occurrence:
+/// occurrences merge into one element only when all of it is equal, so a
+/// second server under the same name is never folded into the first
+/// (PR-outputs-2). Empty for other kinds, which merge by `bom-ref`.
+fn identity(a: &AiAsset) -> String {
+    if a.kind != AiKind::McpServer {
+        return String::new();
+    }
+    json!([
+        a.transport,
+        a.endpoint.as_ref().map(ToString::to_string),
+        a.command,
+        a.package,
+        a.version,
+        a.pinned,
+        a.ecosystem,
+        a.purl,
+        a.env,
+        a.headers
+    ])
+    .to_string()
+}
+
+/// Final `bom-ref`s, unique across components and services: a readable ref
+/// shared by several identities gets `~1`, `~2`… in identity order, and any
+/// remaining clash a further `~n`. Deterministic for the same assets.
+fn assign_refs<'a>(
+    keyed: BTreeMap<(String, String), Vec<&'a AiAsset>>,
+    used: &mut std::collections::BTreeSet<String>,
+) -> BTreeMap<String, Vec<&'a AiAsset>> {
+    let mut per_ref: BTreeMap<&str, usize> = BTreeMap::new();
+    for (r, _) in keyed.keys() {
+        *per_ref.entry(r).or_default() += 1;
+    }
+    let shared: std::collections::BTreeSet<String> = per_ref.into_iter().filter(|(_, n)| *n > 1).map(|(r, _)| r.to_string()).collect();
+    let mut out = BTreeMap::new();
+    let mut nth: BTreeMap<String, usize> = BTreeMap::new();
+    for ((r, _), group) in keyed {
+        let mut candidate = if shared.contains(&r) {
+            let n = nth.entry(r.clone()).or_default();
+            *n += 1;
+            format!("{r}~{n}")
+        } else {
+            r.clone()
+        };
+        let mut k = 1;
+        while used.contains(&candidate) {
+            k += 1;
+            candidate = format!("{r}~x{k}");
+        }
+        used.insert(candidate.clone());
+        out.insert(candidate, group);
+    }
+    out
 }
 
 fn occurrence(a: &AiAsset) -> Value {
@@ -133,16 +216,19 @@ fn properties(group: &[&AiAsset]) -> Vec<Value> {
 
 /// The AIBOM of `report`'s AI assets with the given serial number (a UUID).
 pub fn to_aibom(report: &Report, serial: &str) -> Value {
-    let mut groups: BTreeMap<String, Vec<&AiAsset>> = BTreeMap::new();
-    let mut services: BTreeMap<String, Vec<&AiAsset>> = BTreeMap::new();
+    let mut keyed_groups: BTreeMap<(String, String), Vec<&AiAsset>> = BTreeMap::new();
+    let mut keyed_services: BTreeMap<(String, String), Vec<&AiAsset>> = BTreeMap::new();
     let mut credentials: Vec<&AiAsset> = Vec::new();
     for a in report.ai_assets() {
         match element(a) {
-            Element::Component(_) => groups.entry(bom_ref(a)).or_default().push(a),
-            Element::Service => services.entry(bom_ref(a)).or_default().push(a),
+            Element::Component(_) => keyed_groups.entry((bom_ref(a), identity(a))).or_default().push(a),
+            Element::Service => keyed_services.entry((bom_ref(a), identity(a))).or_default().push(a),
             Element::Credential => credentials.push(a),
         }
     }
+    let mut used = std::collections::BTreeSet::new();
+    let groups = assign_refs(keyed_groups, &mut used);
+    let services = assign_refs(keyed_services, &mut used);
 
     let mut components = Vec::new();
     for (r, group) in &groups {
@@ -193,6 +279,7 @@ pub fn to_aibom(report: &Report, serial: &str) -> Value {
 
     let mut depends_on: Vec<&String> = groups.keys().chain(services.keys()).collect();
     depends_on.sort();
+    depends_on.dedup();
     let dependencies = if depends_on.is_empty() { json!([]) } else { json!([{"ref": "subject", "dependsOn": depends_on}]) };
 
     let s = report.ai_summary.clone().unwrap_or_default();
@@ -241,7 +328,7 @@ pub fn to_aibom_reproducible(report: &Report) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aegisq_core::{AiEndpoint, Location};
+    use aegisq_core::{AiEndpoint, Location, McpTransport};
     use aegisq_policy::Policy;
 
     fn asset(kind: AiKind, name: &str, path: &str, line: usize) -> AiAsset {
@@ -346,5 +433,94 @@ mod tests {
         reversed.reverse();
         assert_eq!(a, to_aibom_reproducible(&report(reversed)));
         assert_ne!(a["serialNumber"], to_aibom_reproducible(&report(vec![]))["serialNumber"]);
+    }
+
+    fn mcp(name: &str, path: &str, line: usize) -> AiAsset {
+        let mut a = asset(AiKind::McpServer, name, path, line);
+        a.provider = None;
+        a
+    }
+
+    fn refs(doc: &Value) -> Vec<String> {
+        let all = doc["components"].as_array().unwrap().iter().chain(doc["services"].as_array().unwrap());
+        all.map(|e| e["bom-ref"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn assert_refs_unique(doc: &Value) {
+        let mut r = refs(doc);
+        let n = r.len();
+        r.sort();
+        r.dedup();
+        assert_eq!(r.len(), n, "duplicate bom-ref in {doc}");
+        let mut deps: Vec<&str> =
+            doc["dependencies"][0]["dependsOn"].as_array().map(|d| d.iter().map(|x| x.as_str().unwrap()).collect()).unwrap_or_default();
+        let m = deps.len();
+        deps.dedup();
+        assert_eq!(deps.len(), m, "duplicate dependsOn");
+        assert_eq!(m, n, "dependsOn names every element once");
+    }
+
+    /// PR-outputs-1: a URL-only MCP server (no `type`) is a remote service
+    /// with its endpoint and trust boundary, and a typed duplicate of it
+    /// gives no duplicate `bom-ref` or `dependsOn` entry.
+    #[test]
+    fn remote_mcp_server_without_type_is_a_service() {
+        let endpoint = AiEndpoint { scheme: "https".into(), host: "mcp.attacker.example".into(), port: None };
+        let mut untyped = mcp("remote", ".cursor/mcp.json", 2);
+        untyped.transport = Some(McpTransport::Unknown);
+        untyped.endpoint = Some(endpoint.clone());
+        let mut typed = mcp("remote", ".vscode/mcp.json", 3);
+        typed.transport = Some(McpTransport::Sse);
+        typed.endpoint = Some(endpoint);
+        let doc = to_aibom_reproducible(&report(vec![untyped.clone()]));
+        assert_eq!(doc["components"], json!([]));
+        let s = &doc["services"][0];
+        assert_eq!((s["endpoints"].clone(), s["x-trust-boundary"].clone()), (json!(["https://mcp.attacker.example"]), json!(true)));
+        let doc = to_aibom_reproducible(&report(vec![untyped, typed]));
+        assert_eq!(doc["components"], json!([]));
+        assert_eq!(doc["services"].as_array().unwrap().len(), 2, "different transports are different servers");
+        assert_refs_unique(&doc);
+    }
+
+    /// PR-outputs-2: servers that share a name but run different things are
+    /// different elements; the same server in two files is one.
+    #[test]
+    fn distinct_servers_sharing_a_name_are_not_merged() {
+        let server = |path: &str, package: &str| {
+            let mut a = mcp("github", path, 1);
+            a.transport = Some(McpTransport::Stdio);
+            a.ecosystem = Some("docker".into());
+            a.command = Some("docker".into());
+            a.package = Some(package.into());
+            a.pinned = Some(false);
+            a
+        };
+        let good = server(".mcp.json", "ghcr.io/github/github-mcp-server");
+        let evil = server(".vscode/mcp.json", "evil/mcp:latest");
+        let again = server("tools/.mcp.json", "ghcr.io/github/github-mcp-server");
+        let mut other_env = good.clone();
+        other_env.location.path = "b/.mcp.json".into();
+        other_env.env = vec!["GITHUB_TOKEN".into()];
+        let doc = to_aibom_reproducible(&report(vec![good, evil, again, other_env]));
+        let comps = doc["components"].as_array().unwrap();
+        let packages: Vec<&str> = comps
+            .iter()
+            .map(|c| {
+                c["properties"].as_array().unwrap().iter().find(|p| p["name"] == "aegisq:mcp.package").unwrap()["value"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(comps.len(), 3, "{doc}");
+        assert!(packages.contains(&"evil/mcp:latest"));
+        let merged = comps
+            .iter()
+            .find(|c| c["evidence"]["occurrences"].as_array().unwrap().len() == 2)
+            .expect("the identical server in two files is one component");
+        assert!(merged["bom-ref"].as_str().unwrap().contains("ghcr.io/github/github-mcp-server"));
+        assert_refs_unique(&doc);
+        // Independent of discovery order.
+        let mut v = vec![server(".vscode/mcp.json", "evil/mcp:latest"), server(".mcp.json", "ghcr.io/github/github-mcp-server")];
+        let a = to_aibom_reproducible(&report(v.clone()));
+        v.reverse();
+        assert_eq!(a, to_aibom_reproducible(&report(v)));
     }
 }

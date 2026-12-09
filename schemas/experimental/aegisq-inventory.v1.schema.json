@@ -82,8 +82,13 @@
       ]
     },
     "subject": {
-      "description": "The scan subject (the scanned directory or image name), as in the report.",
+      "description": "The scan subject: the name given with `scan --feed-subject`, or else the report's (the scanned directory's or\nimage's own name, which other repositories may share).",
       "type": "string"
+    },
+    "subject_explicit": {
+      "description": "Whether `subject` was given explicitly (`scan --feed-subject`). When false it is only the scanned directory's or\nimage's own name, and `subject` with `fingerprint` is not unique across repositories. Always written; optional in\nthe schema so that records written before the field was added stay valid (read as false).",
+      "type": "boolean",
+      "default": false
     },
     "suppressed": {
       "description": "Suppressed with `aegisq:ignore` (the reason is not written). Suppressed items stay in the inventory.",

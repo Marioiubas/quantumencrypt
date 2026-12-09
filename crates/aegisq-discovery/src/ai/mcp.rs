@@ -20,8 +20,8 @@
 //! | Field | Kept | Never kept |
 //! |---|---|---|
 //! | server name (the key) | control characters dropped, at most 64 characters | |
-//! | `command` | the base name (`npx`, a path's last segment) | the rest of the path |
-//! | `args` | for `npx`, `uvx` and `docker run` only: the package or image, when it is a plain name, and whether it is pinned | every other argument |
+//! | `command` | the base name (`npx`, a path's last segment) when it is a plain program name (`[A-Za-z0-9._+-]`, at most 64) | the rest of the path; a command with embedded arguments or spaces entirely |
+//! | `args` | for `npx`, `uvx` and `docker run` (`podman run`) only: the package or image, when it is a plain name, every flag before it is known to the launcher's flag table, and it matches no credential pattern; and whether it is pinned | every other argument; the package after an unknown flag |
 //! | `env` | variable names | every value |
 //! | `url` | normalised: scheme, host, port ([`super::endpoint::normalise`]) | userinfo, path, query, fragment |
 //! | `headers` | header names | every value |
@@ -74,6 +74,9 @@ pub const NOTE_ENV_CREDENTIAL: &str = "a credential-like variable is set in env"
 pub const NOTE_HEADER_CREDENTIAL: &str = "a credential-like header is set";
 pub const NOTE_URL_DROPPED: &str = "the url did not normalise and is not recorded";
 pub const NOTE_TRUNCATED: &str = "more arguments, env or headers entries than are read";
+pub const NOTE_COMMAND_DROPPED: &str = "the command is not a plain program name and is not recorded";
+pub const NOTE_PACKAGE_DROPPED: &str =
+    "the package or image is not recorded: an unrecognised flag comes before it, or it looks like a credential";
 
 /// File names (lower case) of known MCP client configurations.
 pub const KNOWN_FILES: &[&str] =
@@ -612,11 +615,17 @@ fn claude_bases(clean: &str) -> (Option<usize>, Vec<usize>) {
     (top, projects)
 }
 
-/// The base name of a command: its last path segment, without `.exe`,
-/// `.cmd` or `.bat` for matching.
-fn base_name(command: &str) -> String {
+/// The base name of a command: its last path segment, kept only when it is
+/// a plain program name (`^[A-Za-z0-9._+-]{1,64}$`, PR-ai-discovery-1). A
+/// command with embedded arguments (`npx -y pkg --token …`), spaces or any
+/// other character gives `None`: nothing of it is recorded.
+fn base_name(command: &str) -> Option<String> {
     let last = command.rsplit(['/', '\\']).next().unwrap_or(command);
-    clean_field(last, 64)
+    let plain = !last.is_empty()
+        && last.len() <= 64
+        && last.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+        && credentials::value_pattern(last).is_none();
+    plain.then(|| last.to_string())
 }
 
 fn program(base: &str) -> &str {
@@ -650,29 +659,108 @@ pub struct Launch {
     pub note: Option<&'static str>,
 }
 
+/// How a launcher's flags are read (PR-ai-discovery-2, PR-outputs-3). The
+/// parse is an allow-list: a flag in none of these lists may take a value
+/// that is then read as the package or image (`podman run --creds user:pass
+/// img`, `npx --//host/:_authToken npm_… pkg`), so the walk gives up on it
+/// and no package is recorded.
+struct Flags {
+    /// Flags whose value is the package (`npx -p`, `uvx --from`).
+    package: &'static [&'static str],
+    /// Flags that take the next argument (or `--flag=value`) as their value.
+    value: &'static [&'static str],
+    /// Flags that take no value.
+    boolean: &'static [&'static str],
+}
+
+/// The result of walking a launcher's arguments up to the first positional.
+enum Walk {
+    /// The package (from a package flag, else the first positional), if
+    /// any, and the boolean flags seen before it.
+    Read { package: Option<String>, booleans: Vec<String> },
+    /// A flag the tables do not know came first.
+    Unknown,
+}
+
+fn walk(args: &[String], f: &Flags) -> Walk {
+    let mut package: Option<String> = None;
+    let mut booleans = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with('-') {
+            return Walk::Read { package: package.or_else(|| Some(a.clone())), booleans };
+        }
+        let (flag, inline) = match a.split_once('=') {
+            Some((flag, v)) if a.starts_with("--") => (flag, Some(v)),
+            _ => (a.as_str(), None),
+        };
+        if f.package.contains(&flag) {
+            let v = match inline {
+                Some(v) => Some(v.to_string()),
+                None => it.next().cloned(),
+            };
+            package = package.or(v);
+        } else if f.value.contains(&flag) {
+            if inline.is_none() {
+                it.next();
+            }
+        } else if f.boolean.contains(&flag) && inline.is_none() {
+            booleans.push(flag.to_string());
+        } else {
+            return Walk::Unknown;
+        }
+    }
+    Walk::Read { package, booleans }
+}
+
+/// The launch of a package that could not be read safely: an unknown flag
+/// before it, or a value that matches a credential pattern.
+fn dropped(ecosystem: &'static str) -> Launch {
+    Launch { ecosystem: Some(ecosystem), note: Some(NOTE_PACKAGE_DROPPED), ..Launch::default() }
+}
+
+/// The package of a walk: `Err` with the dropped launch when it cannot be
+/// read safely, `Ok(None)` when there is none worth reporting.
+fn package_of(walk: Walk, ecosystem: &'static str) -> Result<Option<(String, Vec<String>)>, Launch> {
+    let Walk::Read { package, booleans } = walk else { return Err(dropped(ecosystem)) };
+    let Some(p) = package else { return Ok(None) };
+    if credentials::value_pattern(&p).is_some() {
+        return Err(dropped(ecosystem));
+    }
+    Ok(plausible_package(&p).then_some((p, booleans)))
+}
+
+const NPX: Flags = Flags {
+    package: &["-p", "--package"],
+    value: &["-c", "--call", "-w", "--workspace"],
+    boolean: &[
+        "-y",
+        "--yes",
+        "--no",
+        "-q",
+        "--quiet",
+        "--silent",
+        "--verbose",
+        "--prefer-offline",
+        "--prefer-online",
+        "--offline",
+        "--ws",
+        "--workspaces",
+        "--include-workspace-root",
+        "--ignore-existing",
+        "--bun",
+    ],
+};
+
 /// `npx [flags] <package>[@version] …`: the package, and whether `-y` runs
 /// it without a version pin.
 fn npx(args: &[String]) -> Launch {
-    let mut yes = false;
-    let mut package = None;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "-y" | "--yes" => yes = true,
-            "-p" | "--package" => {
-                if package.is_none() {
-                    package = it.next().cloned();
-                }
-            }
-            s if s.starts_with("--package=") => package = package.or(Some(s["--package=".len()..].to_string())),
-            s if s.starts_with('-') => {}
-            s => {
-                package = package.or(Some(s.to_string()));
-                break;
-            }
-        }
-    }
-    let Some(spec) = package.filter(|p| plausible_package(p)) else { return Launch::default() };
+    let (spec, booleans) = match package_of(walk(args, &NPX), "npm") {
+        Ok(Some(p)) => p,
+        Ok(None) => return Launch::default(),
+        Err(l) => return l,
+    };
+    let yes = booleans.iter().any(|b| b == "-y" || b == "--yes");
     // The version follows the last `@` that is not the scope's.
     let (name, version) = match spec[1..].rfind('@') {
         Some(i) => (spec[..i + 1].to_string(), Some(spec[i + 2..].to_string())),
@@ -688,25 +776,45 @@ fn npx(args: &[String]) -> Launch {
     }
 }
 
+const UVX: Flags = Flags {
+    package: &["--from"],
+    value: &[
+        "--with",
+        "--with-editable",
+        "--with-requirements",
+        "--python",
+        "-p",
+        "--index",
+        "--index-url",
+        "--extra-index-url",
+        "--default-index",
+        "--find-links",
+        "-f",
+    ],
+    boolean: &[
+        "-q",
+        "--quiet",
+        "-v",
+        "--verbose",
+        "--offline",
+        "--isolated",
+        "--no-cache",
+        "-n",
+        "--refresh",
+        "--native-tls",
+        "--no-progress",
+        "--no-config",
+    ],
+};
+
 /// `uvx [flags] [--from <spec>] <tool> …`: the package, pinned when it
 /// carries `==version` or `@version`.
 fn uvx(args: &[String]) -> Launch {
-    let mut package = None;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--from" => package = it.next().cloned(),
-            "--with" | "--python" | "-p" | "--index" | "--index-url" | "--extra-index-url" | "--with-requirements" => {
-                it.next();
-            }
-            s if s.starts_with('-') => {}
-            s => {
-                package = package.or(Some(s.to_string()));
-                break;
-            }
-        }
-    }
-    let Some(spec) = package.filter(|p| plausible_package(p)) else { return Launch::default() };
+    let spec = match package_of(walk(args, &UVX), "pypi") {
+        Ok(Some((p, _))) => p,
+        Ok(None) => return Launch::default(),
+        Err(l) => return l,
+    };
     let (name, version) = match spec.split_once("==").or_else(|| spec.split_once('@')) {
         Some((n, v)) => (n.to_string(), Some(v.to_string())),
         None => (spec.clone(), None),
@@ -721,10 +829,9 @@ fn uvx(args: &[String]) -> Launch {
     }
 }
 
-/// `docker run [flags] <image> …`: the image, pinned with a digest or a tag
-/// other than `latest`.
-fn docker(args: &[String]) -> Launch {
-    const VALUE_FLAGS: &[&str] = &[
+const DOCKER_RUN: Flags = Flags {
+    package: &[],
+    value: &[
         "-e",
         "--env",
         "--env-file",
@@ -760,21 +867,50 @@ fn docker(args: &[String]) -> Launch {
         "--gpus",
         "--ulimit",
         "--log-driver",
-    ];
+        "--log-opt",
+        "--tmpfs",
+        "--shm-size",
+        "--dns",
+        "--expose",
+        "--ipc",
+        "--pid",
+        "--stop-signal",
+        "--stop-timeout",
+    ],
+    boolean: &[
+        "-i",
+        "-t",
+        "-d",
+        "-it",
+        "-ti",
+        "-itd",
+        "-dit",
+        "--rm",
+        "--interactive",
+        "--tty",
+        "--detach",
+        "--init",
+        "--privileged",
+        "--read-only",
+        "-P",
+        "--publish-all",
+        "-q",
+        "--quiet",
+        "--no-healthcheck",
+    ],
+};
+
+/// `docker run [flags] <image> …` (and `podman run`): the image, pinned with
+/// a digest or a tag other than `latest`.
+fn docker(args: &[String]) -> Launch {
     if args.first().map(String::as_str) != Some("run") {
         return Launch::default();
     }
-    let mut image = None;
-    let mut it = args[1..].iter();
-    while let Some(a) = it.next() {
-        if VALUE_FLAGS.contains(&a.as_str()) {
-            it.next();
-        } else if !a.starts_with('-') {
-            image = Some(a.clone());
-            break;
-        }
-    }
-    let Some(image) = image.filter(|i| plausible_package(i) && !i.contains('=')) else { return Launch::default() };
+    let image = match package_of(walk(&args[1..], &DOCKER_RUN), "docker") {
+        Ok(Some((i, _))) if !i.contains('=') => i,
+        Ok(_) => return Launch::default(),
+        Err(l) => return l,
+    };
     let digest = image.contains("@sha256:");
     let last = image.rsplit('/').next().unwrap_or(&image);
     let tag = last.split_once(':').map(|(_, t)| t.to_string());
@@ -790,7 +926,8 @@ fn docker(args: &[String]) -> Launch {
 
 /// What a server's command and arguments run.
 pub fn launch(command: &str, args: &[String]) -> Launch {
-    match program(&base_name(command)).to_ascii_lowercase().as_str() {
+    let Some(base) = base_name(command) else { return Launch::default() };
+    match program(&base).to_ascii_lowercase().as_str() {
         "npx" | "bunx" => npx(args),
         "uvx" => uvx(args),
         "docker" | "podman" => docker(args),
@@ -955,8 +1092,11 @@ fn server_assets(
 
     if let Some(cmd) = s.command.0.as_deref() {
         let base = base_name(cmd);
+        if base.is_none() {
+            notes.push(NOTE_COMMAND_DROPPED);
+        }
         let l = launch(cmd, &s.args.items);
-        a.command = (!base.is_empty()).then_some(base);
+        a.command = base;
         a.ecosystem = l.ecosystem.map(str::to_string);
         a.version = l.version.map(|v| clean_field(&v, 64));
         if let (Some(eco @ ("npm" | "pypi")), Some(p)) = (l.ecosystem, l.package.as_deref()) {
@@ -1171,6 +1311,52 @@ mod tests {
         assert_eq!(launch("docker", &v(&["pull", "img"])), Launch::default());
         assert_eq!(launch("docker", &v(&["run", "-e"])), Launch::default());
         assert_eq!(launch("python", &v(&["-m", "srv"])), Launch::default());
+    }
+
+    /// PR-ai-discovery-2, PR-outputs-3: a flag the parser does not know may
+    /// take a value, which must never be read as the package or image.
+    #[test]
+    fn unknown_launcher_flags_record_no_package() {
+        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let dropped = |l: Launch| {
+            assert_eq!((l.package, l.version, l.pinned, l.note), (None, None, None, Some(NOTE_PACKAGE_DROPPED)));
+        };
+        dropped(launch("podman", &v(&["run", "--creds", "alice:ZQXS3cretPass", "ghcr.io/x/srv"])));
+        dropped(launch("podman", &v(&["run", "--authfile", "/home/ZQXUSER/auth.json", "ghcr.io/x/srv:1"])));
+        dropped(launch("podman", &v(&["run", "--creds=alice:ZQXS3cretPass", "ghcr.io/x/srv"])));
+        dropped(launch("docker", &v(&["run", "--some-new-flag", "ZQXVALUE", "img:1"])));
+        dropped(launch("npx", &v(&["--registry", "https://ZQXREG.example/", "pkg"])));
+        dropped(launch("npx", &v(&["--//registry.example/:_authToken", "npm_ZQXTOKENVALUE", "pkg"])));
+        dropped(launch("npx", &v(&["--otp", "123456", "pkg"])));
+        dropped(launch("npx", &v(&["--userconfig", "/home/ZQXUSER/.npmrc", "-y", "pkg@1.0.0"])));
+        dropped(launch("uvx", &v(&["--index-strategy", "ZQXVALUE", "tool"])));
+        // A value pattern is never a package.
+        dropped(launch("npx", &v(&["-y", "-p", "sk-ant-api03-ZQXZQXZQXZQXZQXZQXZQXZQXZQX", "run"])));
+        dropped(launch("docker", &v(&["run", "--rm", "hf_ZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQX"])));
+        // Known flags still parse.
+        assert_eq!(launch("docker", &v(&["run", "-i", "--rm", "--env-file", "/ZQX/.env", "img:2"])).package.as_deref(), Some("img:2"));
+        assert_eq!(launch("docker", &v(&["run", "-it", "--network=host", "img:2"])).package.as_deref(), Some("img:2"));
+        assert_eq!(launch("npx", &v(&["--yes", "--quiet", "pkg@1.2.3"])).pinned, Some(true));
+        assert_eq!(launch("uvx", &v(&["--python", "3.12", "--from", "tool==1.0", "tool"])).pinned, Some(true));
+    }
+
+    /// PR-ai-discovery-1: `command` is kept only when it is a plain program
+    /// name.
+    #[test]
+    fn command_with_embedded_arguments_is_not_recorded() {
+        let text = r#"{"mcpServers": {
+  "gh": { "command": "npx -y @modelcontextprotocol/server-github --token ghp_ZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQX" },
+  "sp": { "command": "C:\\Program Files\\ZQXDIR\\my server.exe" },
+  "ok": { "command": "/usr/local/bin/node" }
+}}"#;
+        let (a, w) = run(".mcp.json", text);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(!serde_json::to_string(&a).unwrap().contains("ZQX"));
+        assert_eq!((a[0].command.as_deref(), a[0].notes.as_slice()), (None, [NOTE_COMMAND_DROPPED.to_string()].as_slice()));
+        assert_eq!(a[0].package, None);
+        assert_eq!(a[1].command, None);
+        assert_eq!(a[2].command.as_deref(), Some("node"));
+        assert!(a[2].notes.is_empty());
     }
 
     #[test]

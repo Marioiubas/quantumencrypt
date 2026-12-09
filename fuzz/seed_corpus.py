@@ -135,6 +135,16 @@ def main():
         bytes([SUPPRESS_FILES.index("fuzz.pem")])
         + b"# aegisq:ignore not allowed for private keys\n-----BEGIN RSA PRIVATE KEY----- <!-- aegisq:ignore -->\nnot a key\n-----END RSA PRIVATE KEY-----\n",
     )
+    # W1-18a (PR-ast-2): suppression reasons next to, and made of, key-shaped
+    # values (synthetic, never a real key).
+    write(
+        "suppress_apply",
+        "ai-reasons.ts",
+        bytes([SUPPRESS_FILES.index("fuzz.ts")])
+        + b'/* aegisq:ignore */ new OpenAI({ apiKey: "sk-proj-Ab3dEfGh_' + b"Q7mZ2vK9" * 3 + b'-cdEFghIJ" });\n'
+        + b'const u = "https://api.mistral.ai"; // aegisq:ignore sk-proj-' + b"Q7mZ2vK9" * 3 + b"\n"
+        + b"x = 1 // aegisq:ignore token Ab3dEfGh_Q7mZ2vK9-cdEFghIJ12 */ y\n",
+    )
 
     # C# syntax analysis: the syntax cases, and small inputs that stress the
     # grammar (deep nesting, unterminated literals, interpolation holes).
@@ -384,6 +394,14 @@ def main():
         "unterminated.py",
         b'B = 1024\ns = """hashlib.md5(x)\nk = rsa.generate_private_key(\n  key_size=B,\nt = f"{hashlib.sha1(b\'x\')!r:>{B}}"\n',
     )
+    # W1-18a (PR-ast-1): comments between the parts of implicitly
+    # concatenated strings, and a concatenated docstring.
+    write(
+        "ast_python",
+        "concatenated.py",
+        b'u = ("https://a.example"  # see https://api.openai.com/v1\n     "/path" f"{x}"  # hashlib.md5(x)\n     b"x")\n'
+        b'def f():\n    "gpt-4o " "docs"\n    return hashlib.sha1(b"a" "b")\n',
+    )
     write("ast_java", "nested.java", b"class A { void f() { g.initialize(" + b"h(" * 2000 + b"1024" + b")" * 2000 + b"); } }\n")
     write(
         "ast_java",
@@ -512,6 +530,16 @@ def main():
     write("mcp_config", "settings-shape.json", b"\x03" + b'{"mcp": {"servers": {"m": {"command": "C:\\\\tools\\\\srv.exe", "args": ["run"]}}}}')
     write("mcp_config", "truncated.json", b"\x02" + b'{"mcpServers": {"x": {"command": "npx", "args": ["-y", "pk')
     write("mcp_config", "nested.json", b"\x00" + b'{"mcpServers": ' + b"[" * 40 + b"]" * 40 + b"}")
+    # W1-18a (PR-ai-discovery-1, -2, PR-outputs-3): launcher flags whose value
+    # would be read as the package, and a command with embedded arguments.
+    write(
+        "mcp_config",
+        "launchers.json",
+        b"\x00"
+        + b'{"mcpServers": {"p": {"command": "podman", "args": ["run", "--creds", "u:Q7mZ2vK9", "img"]},'
+        + b' "n": {"command": "npx", "args": ["--//r.example/:_authToken", "npm_Q7mZ2vK9", "pkg"]},'
+        + b' "e": {"command": "npx -y pkg --token Q7mZ2vK9"}, "u": {"url": "https://mcp.example/sse"}}}',
+    )
     write(
         "mcp_config",
         "user-claude-code.json",

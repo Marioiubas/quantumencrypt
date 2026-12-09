@@ -150,6 +150,32 @@ mod with_ai {
         }
     }
 
+    /// PR-outputs-4: `--feed-subject` names the subject of every record, so
+    /// two repositories with the same directory name do not share upsert
+    /// keys; without it the records say their subject is not explicit.
+    #[test]
+    fn feed_subject_qualifies_the_upsert_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, plain) = scan_with_feed(dir.path(), &["--ai"]);
+        assert!(feed_lines(&plain).iter().all(|r| r["subject_explicit"] == false));
+        let (_, a) = scan_with_feed(dir.path(), &["--ai", "--feed-subject", "orgA/payments"]);
+        let (_, b) = scan_with_feed(dir.path(), &["--ai", "--feed-subject", "orgB/payments"]);
+        let (a, b) = (feed_lines(&a), feed_lines(&b));
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x["fingerprint"], y["fingerprint"]);
+            assert_eq!((x["subject"].as_str(), x["subject_explicit"].as_bool()), (Some("orgA/payments"), Some(true)));
+            assert_eq!(y["subject"], "orgB/payments");
+        }
+        // Checked before any work, and never echoed.
+        let x = dir.path().join("x.jsonl");
+        let out = aegisq(&["scan", FIXTURE, "--inventory-feed", x.to_str().unwrap(), "--feed-subject", "ZQX\u{1b}[2J"]);
+        assert_eq!(out.status.code(), Some(2));
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("ZQX") && !x.exists());
+        let out = aegisq(&["scan", FIXTURE, "--feed-subject", "x"]);
+        assert_eq!(out.status.code(), Some(2), "needs --inventory-feed");
+    }
+
     #[test]
     fn without_ai_the_feed_holds_the_crypto_inventory_only() {
         let dir = tempfile::tempdir().unwrap();

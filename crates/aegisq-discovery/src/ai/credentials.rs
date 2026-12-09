@@ -300,6 +300,13 @@ impl Lines {
     pub(crate) fn line(&self, offset: usize) -> usize {
         self.0.partition_point(|s| *s <= offset)
     }
+    /// Byte offsets of the start and end (before its `\n`) of 1-based
+    /// `line` in a text of `len` bytes.
+    pub(crate) fn span(&self, line: usize, len: usize) -> (usize, usize) {
+        let start = self.0.get(line.wrapping_sub(1)).copied().unwrap_or(len).min(len);
+        let end = self.0.get(line).map_or(len, |next| next - 1).max(start);
+        (start, end)
+    }
 }
 
 fn asset(provider: Option<&str>, id: &str, path: &str, line: usize, confidence: Confidence, evidence: &str) -> AiAsset {

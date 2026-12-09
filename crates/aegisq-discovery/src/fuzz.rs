@@ -191,7 +191,9 @@ const SUPPRESS_FILES: &[&str] = &["fuzz.py", "Fuzz.java", "fuzz.go", "fuzz.ts", 
 /// It is scanned with line rules, and every line also gets an algorithm
 /// finding and a private-key finding, so each `aegisq:ignore` meets both.
 /// Private-key findings are never suppressed, and the count returned is the
-/// number of findings marked.
+/// number of findings marked. `suppress::apply_ai` runs on the same text
+/// with an AI asset and an AI credential on every line: credentials are
+/// never suppressed and no AI reason keeps a key-shaped value.
 pub fn fuzz_suppress(data: &[u8]) {
     let Some((&pick, rest)) = data.split_first() else { return };
     let name = SUPPRESS_FILES[pick as usize % SUPPRESS_FILES.len()];
@@ -218,6 +220,34 @@ pub fn fuzz_suppress(data: &[u8]) {
         }
         if let Some(reason) = &f.suppressed {
             assert!(!reason.chars().any(char::is_control), "control character in a suppression reason: {reason:?}");
+        }
+    }
+    // `suppress::apply_ai` (PR-ast-2): every line gets an AI asset and an AI
+    // credential. Credentials are never suppressed, and no reason on an AI
+    // asset matches a credential pattern or keeps a run of 16 or more
+    // key-alphabet characters that mixes letters and digits.
+    let mut assets = Vec::new();
+    for line in 0..=lines + 1 {
+        let at = Location { path: name.into(), line: Some(line) };
+        assets.push(aegisq_core::AiAsset::new(aegisq_core::AiKind::AiEndpoint, "h", at.clone(), "fuzz", aegisq_core::Confidence::High));
+        assets.push(aegisq_core::AiAsset::new(aegisq_core::AiKind::AiCredential, "c", at, "fuzz", aegisq_core::Confidence::High));
+    }
+    let marked = suppress::apply_ai(&text, &mut assets);
+    assert_eq!(marked, assets.iter().filter(|a| a.suppressed.is_some()).count());
+    for a in &assets {
+        let Some(reason) = &a.suppressed else { continue };
+        assert_ne!(a.kind, aegisq_core::AiKind::AiCredential, "an AI credential was suppressed");
+        assert!(!reason.chars().any(char::is_control), "control character in a suppression reason: {reason:?}");
+        assert!(crate::ai::credentials::value_pattern(reason).is_none(), "a credential pattern in an AI reason: {reason:?}");
+        let mut run = String::new();
+        for c in reason.chars().chain(std::iter::once(' ')) {
+            if c.is_ascii_alphanumeric() || "+/=_-".contains(c) {
+                run.push(c);
+                continue;
+            }
+            let mixed = run.chars().any(|c| c.is_ascii_digit()) && run.chars().any(|c| c.is_ascii_alphabetic());
+            assert!(!(run.len() >= 16 && mixed), "a key-shaped run in an AI reason: {reason:?}");
+            run.clear();
         }
     }
 }
@@ -664,7 +694,7 @@ pub fn fuzz_ai_endpoint_url(data: &[u8]) {
         assert!(lower.contains(&e.host), "host {:?} is not text of the input", e.host);
         assert_eq!(endpoint::normalise(&e.to_string()).as_ref(), Some(&e), "not idempotent");
     }
-    let mut assets = endpoint::scan_config("fuzz.yaml", &text);
+    let mut assets = endpoint::scan_config("fuzz.yaml", &text, true);
     assets.extend(endpoint::scan_source("fuzz.rb", &text, None));
     assert!(assets.len() <= 2 * endpoint::MAX_PER_FILE);
     for a in &assets {
@@ -699,7 +729,7 @@ const MCP_FILES: [&str; 6] = [".mcp.json", "mcp.json", "claude_desktop_config.js
 /// MCP client configuration (`ai::mcp`, aibom.md AI-05): the JSONC
 /// stripper keeps every offset; every server asset carries only
 /// allow-listed, bounded fields (a cleaned name, a command base name
-/// without a path, a plain package name, at most
+/// that is a plain program name, a plain package name, at most
 /// [`crate::ai::mcp::MAX_NAMES`] `env` and `headers` names) and fixed
 /// evidence and notes; inline credentials carry only fixed strings;
 /// warnings are bounded.
@@ -732,6 +762,8 @@ pub fn fuzz_mcp_config(data: &[u8]) {
         mcp::NOTE_HEADER_CREDENTIAL,
         mcp::NOTE_URL_DROPPED,
         mcp::NOTE_TRUNCATED,
+        mcp::NOTE_COMMAND_DROPPED,
+        mcp::NOTE_PACKAGE_DROPPED,
     ];
     let servers = assets.iter().filter(|a| a.kind == AiKind::McpServer).count();
     assert!(servers <= mcp::MAX_SERVERS);
@@ -748,7 +780,8 @@ pub fn fuzz_mcp_config(data: &[u8]) {
         assert_eq!(a.evidence, mcp::EVIDENCE);
         assert!(a.name.chars().count() <= 64 && !a.name.chars().any(char::is_control), "name {:?}", a.name);
         if let Some(c) = &a.command {
-            assert!(c.chars().count() <= 64 && !c.contains(['/', '\\']) && !c.chars().any(char::is_control), "command {c:?}");
+            let plain = c.chars().all(|ch| ch.is_ascii_alphanumeric() || "._+-".contains(ch));
+            assert!(!c.is_empty() && c.len() <= 64 && plain, "command {c:?}");
         }
         if let Some(p) = &a.package {
             assert!(p.len() <= 214 && !p.contains("://") && !p.starts_with('-'), "package {p:?}");

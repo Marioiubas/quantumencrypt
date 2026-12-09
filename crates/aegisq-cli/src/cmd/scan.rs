@@ -79,6 +79,10 @@ struct AiArgs {
     /// Also write the crypto and AI inventory feed, as JSON Lines, to this file (experimental, UNREVIEWED).
     #[arg(long, value_name = "PATH")]
     inventory_feed: Option<PathBuf>,
+    /// The subject the inventory feed's records carry, unique across repositories (for example
+    /// $GITHUB_REPOSITORY); without it, the scanned directory's or image's own name (experimental, UNREVIEWED).
+    #[arg(long, value_name = "NAME", requires = "inventory_feed")]
+    feed_subject: Option<String>,
     /// Also read per-user MCP client configurations at known locations in
     /// the home directory (Claude Code, Claude Desktop, Cursor, VS Code,
     /// Windsurf, Gemini CLI and others), reported as ~/...; nothing else
@@ -184,6 +188,14 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     };
     let (policy, policy_path) = resolve_policy(&a.policy, Some(&target))?;
     let (now, reproducible) = scan_clock(a.reproducible)?;
+    // The feed subject is checked before any work; the error never prints it.
+    #[cfg(feature = "experimental-ai")]
+    if a.ai.feed_subject.as_deref().is_some_and(|s| !aegisq_report::feed::valid_subject(s)) {
+        bail!(
+            "--feed-subject must be 1 to {} characters, not only whitespace, without control characters",
+            aegisq_report::feed::MAX_SUBJECT
+        );
+    }
 
     #[cfg(feature = "experimental-ai")]
     let ai_user_home = if a.ai.ai_user_configs { Some(user_home()?) } else { None };
@@ -238,8 +250,14 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     // The feed is a file only: `scan` never sends it anywhere.
     #[cfg(feature = "experimental-ai")]
     if let Some(path) = &a.ai.inventory_feed {
-        super::write_out(path, &aegisq_report::feed::to_feed(&report))?;
+        super::write_out(path, &aegisq_report::feed::to_feed(&report, a.ai.feed_subject.as_deref()))?;
         eprintln!("wrote {} (inventory feed, experimental, UNREVIEWED)", path.display());
+        if a.ai.feed_subject.is_none() {
+            eprintln!(
+                "aegisq: the inventory feed's subject is the scanned directory's or image's own name, which other \
+                 repositories may share; give --feed-subject (for example $GITHUB_REPOSITORY) for a unique upsert key"
+            );
+        }
     }
     emit(&report, &a.out, reproducible)
 }

@@ -95,6 +95,33 @@ fn canary_tree(dir: &Path) {
             ),
         ),
         ("NOTES.md", format!("Old keys: r8_{c}{c}\nand AIza{c}{c}abc\n")),
+        // W1-18a (docs/review/w1-ai-prereview.md): launcher flags whose
+        // value would be read as the package or image, a command with
+        // embedded arguments, a suppression reason next to a key, and a
+        // model-shaped password.
+        (
+            "launchers/.mcp.json",
+            format!(
+                r#"{{
+  "mcpServers": {{
+    "pod": {{ "command": "podman", "args": ["run", "--creds", "alice:{c}", "ghcr.io/x/srv"] }},
+    "envfile": {{ "command": "docker", "args": ["run", "-i", "--env-file", "/srv/{c}.env", "--new-flag", "{c}", "ghcr.io/x/srv"] }},
+    "reg": {{ "command": "npx", "args": ["--registry", "https://{c}.example/", "-y", "pkg"] }},
+    "npmrc": {{ "command": "npx", "args": ["--//registry.example/:_authToken", "npm_{c}", "pkg"] }},
+    "embedded": {{ "command": "npx -y @modelcontextprotocol/server-github --token {c}" }},
+    "url-only": {{ "url": "https://{c}:{c}@mcp.untyped.example/{c}" }}
+  }}
+}}"#
+            ),
+        ),
+        (
+            "launchers/client.ts",
+            format!(
+                "/* aegisq:ignore */ new OpenAI({{ apiKey: \"sk-proj-Ab{c}_{c}-cd{c}\", baseURL: \"https://api.openai.com/v1\" }});\n\
+                 const u = \"https://api.mistral.ai/v1\"; // aegisq:ignore sk-proj-{c}_{c}-{c}\n"
+            ),
+        ),
+        ("launchers/admin.env", format!("ADMIN_PASSWORD=llama3-{}\n", c.to_lowercase())),
     ];
     for (name, text) in files {
         let p = dir.join(name);
@@ -154,9 +181,12 @@ fn the_canary_reaches_no_output_format() {
     let out = tempfile::tempdir().unwrap();
     canary_tree(tree.path());
     let outs = every_output(tree.path(), out.path());
+    let lower_marker = CANARY.to_ascii_lowercase();
     for (name, text) in &outs {
+        // Case-insensitively: the model-shaped password is lower case.
+        let text = text.to_ascii_lowercase();
         for i in 0..=CANARY.len() - 8 {
-            assert!(!text.contains(&CANARY[i..i + 8]), "{name} carries {:?}", &CANARY[i..i + 8]);
+            assert!(!text.contains(&lower_marker[i..i + 8]), "{name} carries {:?}", &CANARY[i..i + 8]);
         }
     }
     // The tree was read: every kind of secret-bearing place gave its asset.
@@ -209,6 +239,34 @@ fn the_canary_reaches_no_output_format() {
     assert_eq!(gh["env"], serde_json::json!(["GITHUB_TOKEN", "OPENAI_API_KEY", "PLAIN"]));
     let img = assets.iter().find(|a| a["name"] == "img").unwrap();
     assert_eq!((img["package"].as_str(), img["pinned"].as_bool()), (Some("mcp/img:1.0"), Some(true)));
+    // W1-18a: the launchers were read, and record no package after an
+    // unknown flag and no command with embedded arguments.
+    for name in ["pod", "envfile", "reg", "npmrc"] {
+        let s = assets.iter().find(|a| a["name"] == name).unwrap_or_else(|| panic!("server {name}"));
+        assert!(s.get("package").is_none() && s.get("pinned").is_none(), "{s}");
+        assert!(
+            s["notes"].as_array().unwrap().iter().any(|n| n.as_str().unwrap().starts_with("the package or image is not recorded")),
+            "{s}"
+        );
+    }
+    let embedded = assets.iter().find(|a| a["name"] == "embedded").unwrap();
+    assert!(embedded.get("command").is_none(), "{embedded}");
+    let url_only = assets.iter().find(|a| a["name"] == "url-only").unwrap();
+    assert_eq!(url_only["endpoint"], serde_json::json!({"scheme": "https", "host": "mcp.untyped.example"}));
+    // The endpoint next to the suppressed key is suppressed, with a reason
+    // that carries nothing of the key.
+    let mistral = assets.iter().find(|a| a["name"] == "api.mistral.ai").unwrap();
+    assert!(mistral.get("suppressed").is_some(), "{mistral}");
+    // A model-shaped value under a credential-like key is not a model.
+    assert!(!assets.iter().any(|a| a["location"]["path"] == "launchers/admin.env" && a["kind"] == "ai-model"));
+    // The URL-only server is a remote service of the AIBOM, across the
+    // trust boundary.
+    let aibom = json(&outs.iter().find(|(n, _)| n == "r.aibom.json").unwrap().1);
+    let svc = aibom["services"].as_array().unwrap().iter().find(|s| s["name"] == "url-only").expect("url-only is a service");
+    assert_eq!(
+        (svc["endpoints"].clone(), svc["x-trust-boundary"].clone()),
+        (serde_json::json!(["https://mcp.untyped.example"]), true.into())
+    );
 }
 
 #[test]

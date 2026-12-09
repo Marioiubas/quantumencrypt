@@ -90,8 +90,8 @@ MCP clients keep server lists in JSON. AIBOM recognises a file by name and by sh
 |---|---|---|
 | Server name (the object key) | Yes, after control-character stripping, at most 64 characters | |
 | Transport | `stdio`, `http`, `sse` or `unknown` | |
-| `command` | The program's base name only (`npx`, `uvx`, `docker`, `node`, a path's last segment) | Full path beyond the base name |
-| `args` | Only, for `npx`/`uvx`/`docker run`, the package or image name and whether a version or digest pin is present | Every other argument: arguments often carry tokens, paths and connection strings |
+| `command` | The program's base name only (`npx`, `uvx`, `docker`, `node`, a path's last segment), and only when it is a plain program name (`[A-Za-z0-9._+-]`, at most 64; W1-18a, PR-ai-discovery-1) | Full path beyond the base name; a command with embedded arguments or spaces entirely (a fixed note says so) |
+| `args` | Only, for `npx`/`uvx`/`docker run`/`podman run`, the package or image name and whether a version or digest pin is present, when every flag before it is in that launcher's flag table and it matches no credential pattern (W1-18a, PR-ai-discovery-2, PR-outputs-3) | Every other argument: arguments often carry tokens, paths and connection strings. After a flag the table does not know (`podman run --creds user:pass`, `npx --//host/:_authToken …`), no package at all, with a fixed note: the flag may have taken a value |
 | `env` | Variable **names** only, and a flag if a name matches a credential name in the table | Every value |
 | `url` | Normalised as in section 3.3 | Query, fragment, userinfo, path |
 | `headers` | Header **names** only, and a flag for `Authorization` or a credential-like name | Every value |
@@ -167,11 +167,11 @@ Proposed mapping (each CycloneDX field name below to confirm against the vendore
 | `ai-sdk`, `agent-framework`, `vector-db` (client library) | `components[]`, `type: "library"` | `name`, `version`, `purl`, properties `aegisq:ai.kind`, `aegisq:ai.provider` |
 | `ai-model` | `components[]`, `type: "machine-learning-model"` | `name` = model identifier only. No `modelCard`: AegisQ knows nothing about training data or evaluation and MUST NOT fill it with guesses |
 | `ai-endpoint` | `services[]` | `name`, `provider.name` (attribution only), `endpoints` = normalised `scheme://host[:port]`, `x-trust-boundary: true` for external hosts (field name to confirm) |
-| `mcp-server`, remote | `services[]` | As endpoints, plus properties `aegisq:mcp.transport` |
-| `mcp-server`, stdio | `components[]`, `type: "application"` | `name`, properties `aegisq:mcp.command` (base name), `aegisq:mcp.package`, `aegisq:mcp.pinned` |
+| `mcp-server` with an endpoint, whatever its declared transport (a URL-only server without `type` included; W1-18a, PR-outputs-1) | `services[]` | As endpoints, plus properties `aegisq:mcp.transport` |
+| `mcp-server` without an endpoint | `components[]`, `type: "application"` | `name`, properties `aegisq:mcp.command` (base name), `aegisq:mcp.package`, `aegisq:mcp.pinned` |
 | `ai-credential` | No component. A property `aegisq:ai.credential` on the subject application, valued `provider:pattern@path:line` | Never `relatedCryptoMaterialProperties`, never any value |
 
-Every element carries `aegisq:fingerprint`, `aegisq:detector` and `aegisq:confidence` properties, as CBOM components do. `dependencies[]` links the subject application to each component and service, so a consumer can see that one repository uses an SDK, an endpoint and a vector database together. Data-flow classification (`services[].data`) is not filled: classification is the gateway's and the data policy's job, and a static guess would be read as a fact.
+Every element carries `aegisq:fingerprint`, `aegisq:detector` and `aegisq:confidence` properties, as CBOM components do. An MCP server's `bom-ref` names its endpoint and package or image (or command) as well as its name, and occurrences merge into one element only when every recorded field is equal, so a second server under a known server's name stays a separate element; refs are unique across components and services, and `dependsOn` lists each once (W1-18a, PR-outputs-1 and -2). `dependencies[]` links the subject application to each component and service, so a consumer can see that one repository uses an SDK, an endpoint and a vector database together. Data-flow classification (`services[].data`) is not filled: classification is the gateway's and the data policy's job, and a static guess would be read as a fact.
 
 A combined BOM (crypto and AI in one file) is possible, since CycloneDX allows both component types in one document. It is not the default, because consumers of `--cbom` today expect crypto only. See section 11.
 
@@ -191,7 +191,8 @@ IntelligenceOS is the owner's separate product. This section defines an interfac
 |---|---|
 | `schema_version` | `"1"` |
 | `record` | `crypto` or `ai` |
-| `subject` | The scan subject (repository or image name as given) |
+| `subject` | The scan subject: the name given with `--feed-subject` (for example `$GITHUB_REPOSITORY`), or else the scanned directory's or image's own name, which other repositories may share |
+| `subject_explicit` | Whether `subject` was given with `--feed-subject`; when false, `subject` with `fingerprint` is not unique across repositories (W1-18a, PR-outputs-4; an added field, always written and optional in the schema so earlier lines stay valid; `schema_version` stays `"1"`) |
 | `generated` | RFC 3339, from `SOURCE_DATE_EPOCH` when reproducible |
 | `fingerprint` | fp1; with `subject`, the idempotency key for upserts |
 | `kind` | Crypto asset type or AI kind |
