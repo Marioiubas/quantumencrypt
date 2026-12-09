@@ -81,6 +81,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] The decision engine and `aegisq policy test`: fixture replay, coverage and the decision-diff gate (W1-06, `experimental-data-policy`, UNREVIEWED)
   - [x] Explicit flow denies are final in `transform` mode unless the flow is `transformable` (W1-06b, `experimental-data-policy`, UNREVIEWED)
   - [x] AI SDK client call sites with their route (base URL) and the AI environment variables they read (`scan --ai`; W1-08, `experimental-ai`, UNREVIEWED)
+  - [x] Per-user MCP client configurations, opt-in (`scan --ai --ai-user-configs`; W1-09, `experimental-ai`, UNREVIEWED; locations unconfirmed against client versions)
 
 ## Explicit non-goals
 

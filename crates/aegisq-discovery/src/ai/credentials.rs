@@ -316,7 +316,7 @@ fn asset(provider: Option<&str>, id: &str, path: &str, line: usize, confidence: 
 }
 
 /// A value-pattern credential asset.
-fn pattern_asset(p: &Pattern, path: &str, line: usize, placeholder: bool) -> AiAsset {
+pub(crate) fn pattern_asset(p: &Pattern, path: &str, line: usize, placeholder: bool) -> AiAsset {
     let mut a = asset(Some(p.provider), p.id, path, line, if placeholder { Confidence::Low } else { p.confidence }, p.evidence);
     if let Some(n) = p.note {
         a.notes.push(n.to_string());
@@ -351,7 +351,7 @@ pub(crate) fn variable_asset(name: &'static str, provider: &str, path: &str, lin
 }
 
 /// The known name of `name`, as a `'static` string from [`KEY_VARIABLES`].
-fn static_name(name: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn static_name(name: &str) -> Option<(&'static str, &'static str)> {
     KEY_VARIABLES.iter().find(|(n, _)| *n == name).copied()
 }
 

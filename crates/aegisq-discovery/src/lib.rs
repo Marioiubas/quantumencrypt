@@ -105,6 +105,13 @@ pub struct ScanOptions {
     /// nothing else ever does. Exact names only: an entry is never read as a
     /// pattern. Empty by default.
     pub ai_gateway_hosts: Vec<String>,
+    /// With the AI rules ([`scan_with_ai`]): also read the per-user MCP
+    /// client configurations under this home directory, at the fixed
+    /// locations of [`ai::user_configs::USER_CONFIGS`] for this system and
+    /// nowhere else (`scan --ai --ai-user-configs`). They are reported
+    /// under `~/`, never the absolute path. `None` (the default): nothing
+    /// outside the scanned tree is read.
+    pub ai_user_home: Option<PathBuf>,
 }
 
 impl Default for ScanOptions {
@@ -120,6 +127,7 @@ impl Default for ScanOptions {
             include_tfstate: false,
             kms_exports: Vec::new(),
             ai_gateway_hosts: Vec::new(),
+            ai_user_home: None,
         }
     }
 }
@@ -319,9 +327,14 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
 /// separately, in canonical order with their fingerprints. An inline
 /// `aegisq:ignore` suppresses an AI asset of a file on disk as it does a
 /// finding (never a credential); assets of archive members are not
-/// suppressed.
+/// suppressed. With [`ScanOptions::ai_user_home`], the per-user MCP
+/// configurations are read as well ([`ai::user_configs`]); no
+/// `aegisq:ignore` applies to them.
 pub fn scan_with_ai(root: &Path, opts: &ScanOptions) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ScanError> {
-    let (result, mut assets) = scan_inner(root, opts, true)?;
+    let (mut result, mut assets) = scan_inner(root, opts, true)?;
+    if let Some(home) = &opts.ai_user_home {
+        assets.extend(ai::user_configs::scan(home, ai::user_configs::Os::current(), Some(root), &mut result.warnings));
+    }
     ai::callsite::apply_gateway_hosts(&mut assets, &opts.ai_gateway_hosts);
     aegisq_core::ai::assign_fingerprints(&mut assets);
     Ok((result, assets))

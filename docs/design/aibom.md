@@ -98,7 +98,7 @@ MCP clients keep server lists in JSON. AIBOM recognises a file by name and by sh
 
 Derived notes: remote server over plain `http`; `npx -y` or `uvx` with an unpinned package (supply-chain exposure); a credential passed inline in `env` or `headers` (reported as an `ai-credential` finding at that location, value never read beyond the pattern test).
 
-`.idea` is in `DEFAULT_EXCLUDED_DIRS`, so JetBrains MCP settings are read only with `--include-default-excluded`. Desktop-client files such as `claude_desktop_config.json` normally live in a user's home directory, not a repository. Scanning home directories is an endpoint-management use with its own privacy questions; see "Decisions for the owner".
+`.idea` is in `DEFAULT_EXCLUDED_DIRS`, so JetBrains MCP settings are read only with `--include-default-excluded`. Desktop-client files such as `claude_desktop_config.json` normally live in a user's home directory, not a repository. Scanning home directories is an endpoint-management use with its own privacy questions; see "Decisions for the owner". The owner decided (PLAN_2.0 W1-09) to read them on request only: `scan --ai --ai-user-configs` reads a fixed table of known per-user locations per system through this allow-list, reports them as `~/...`, does not follow symbolic links, and reads Claude Code's `~/.claude.json` for its MCP keys only (`ai/user_configs.rs`; threat row T44). Because no text rule reads those files, the parser itself reports the credentials in their `env` and `headers`.
 
 ## 3. Representation and compatibility
 

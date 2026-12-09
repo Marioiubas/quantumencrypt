@@ -505,12 +505,29 @@ def main():
 
     # mcp_config: the first byte picks the file name (MCP_FILES in
     # crates/aegisq-discovery/src/fuzz.rs: .mcp.json, mcp.json,
-    # claude_desktop_config.json, fuzz.json).
+    # claude_desktop_config.json, fuzz.json, and the per-user files of W1-09:
+    # ~/.claude.json read with Claude Code's projects, ~/mcp.json).
     write("mcp_config", "mcp.json", b"\x00" + (ai / ".mcp.json").read_bytes())
     write("mcp_config", "vscode-mcp.jsonc", b"\x01" + (ai / ".vscode" / "mcp.json").read_bytes())
     write("mcp_config", "settings-shape.json", b"\x03" + b'{"mcp": {"servers": {"m": {"command": "C:\\\\tools\\\\srv.exe", "args": ["run"]}}}}')
     write("mcp_config", "truncated.json", b"\x02" + b'{"mcpServers": {"x": {"command": "npx", "args": ["-y", "pk')
     write("mcp_config", "nested.json", b"\x00" + b'{"mcpServers": ' + b"[" * 40 + b"]" * 40 + b"}")
+    write(
+        "mcp_config",
+        "user-claude-code.json",
+        b"\x04"
+        + b'{"numStartups": 3, "projects": {"/home/u/app": {"allowedTools": [], "mcpServers": '
+        + b'{"db": {"command": "/home/u/bin/db", "env": {"DB_PASSWORD": "pw-literal-1"}}}}, "/home/u/x": 1}, '
+        + b'"mcpServers": {"gh": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], '
+        + b'"env": {"OPENAI_API_KEY": "literal-value-1"}}}}',
+    )
+    write(
+        "mcp_config",
+        "user-mcp.json",
+        b"\x05"
+        + b'{"mcpServers": {"r": {"type": "http", "url": "https://mcp.example.com/sse", '
+        + b'"headers": {"Authorization": "Bearer ${input:token}", "X-Api-Key": "literal-key-1"}}}}',
+    )
 
 if __name__ == "__main__":
     main()

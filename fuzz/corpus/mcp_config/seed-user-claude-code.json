@@ -1,0 +1,1 @@
+{"numStartups": 3, "projects": {"/home/u/app": {"allowedTools": [], "mcpServers": {"db": {"command": "/home/u/bin/db", "env": {"DB_PASSWORD": "pw-literal-1"}}}}, "/home/u/x": 1}, "mcpServers": {"gh": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": {"OPENAI_API_KEY": "literal-value-1"}}}}

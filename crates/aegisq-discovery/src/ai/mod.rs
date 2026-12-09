@@ -7,6 +7,7 @@
 //! | [`credentials`] | every text file; `.env` files with [`credentials::parse_dotenv`] | AI provider keys by value pattern, and literals assigned to known AI key variables (provider, pattern and location only) |
 //! | [`endpoint`] | string literals of source files; configuration files | AI endpoint hosts (normalised to scheme, host and port) and model identifiers |
 //! | [`mcp`] | MCP client configuration files | MCP servers through a field allow-list, and credentials passed inline in their `env` or `headers` |
+//! | [`user_configs`] | only with [`crate::ScanOptions::ai_user_home`]: fixed per-user MCP client locations in the home directory, through [`mcp::scan_user`] | MCP servers and the credentials passed in their `env` or `headers`, reported under `~/` |
 //! | [`callsite`] | code of Python, Java, Go, TypeScript/JavaScript, C# and Rust source files | AI SDK and vector database client constructions, the SDK client's route (base URL) and the known AI environment variables the call reads (names only) |
 //!
 //! AI assets ([`aegisq_core::AiAsset`]) are kept apart from cryptographic
@@ -21,6 +22,7 @@ pub mod credentials;
 pub mod endpoint;
 pub mod manifests;
 pub mod mcp;
+pub mod user_configs;
 
 use crate::ast;
 use crate::source::Lang;

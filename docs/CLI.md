@@ -420,6 +420,8 @@ Options:
           Also write a CycloneDX 1.6 AIBOM to this file (experimental, UNREVIEWED)
       --inventory-feed <PATH>
           Also write the crypto and AI inventory feed, as JSON Lines, to this file (experimental, UNREVIEWED)
+      --ai-user-configs
+          Also read per-user MCP client configurations at known locations in the home directory (Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI and others), reported as ~/...; nothing else outside the scanned tree is read (experimental, UNREVIEWED)
   -h, --help
           Print help
 ```

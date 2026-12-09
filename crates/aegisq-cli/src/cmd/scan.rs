@@ -79,12 +79,36 @@ struct AiArgs {
     /// Also write the crypto and AI inventory feed, as JSON Lines, to this file (experimental, UNREVIEWED).
     #[arg(long, value_name = "PATH")]
     inventory_feed: Option<PathBuf>,
+    /// Also read per-user MCP client configurations at known locations in
+    /// the home directory (Claude Code, Claude Desktop, Cursor, VS Code,
+    /// Windsurf, Gemini CLI and others), reported as ~/...; nothing else
+    /// outside the scanned tree is read (experimental, UNREVIEWED).
+    #[arg(long, requires = "ai")]
+    ai_user_configs: bool,
+}
+
+/// The home directory for `--ai-user-configs`: `HOME` (`USERPROFILE` on
+/// Windows), which must be set to an absolute path. The error never prints
+/// the value.
+#[cfg(feature = "experimental-ai")]
+fn user_home() -> Result<PathBuf> {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    match std::env::var_os(var).map(PathBuf::from) {
+        Some(p) if p.is_absolute() => Ok(p),
+        _ => bail!("--ai-user-configs: the home directory is not known ({var} is unset, empty or not an absolute path)"),
+    }
 }
 
 /// A directory or file scan with the AI rules as well (`--ai`).
 #[cfg(feature = "experimental-ai")]
 fn scan_ai(path: &std::path::Path, opts: &ScanOptions) -> Result<(ScanResult, Option<Vec<AiAsset>>)> {
     eprintln!("aegisq: --ai is experimental and UNREVIEWED: AI discovery is heuristic and its output is outside the stability contract");
+    if opts.ai_user_home.is_some() {
+        eprintln!(
+            "aegisq: --ai-user-configs reads per-user MCP client configurations outside the scanned tree, \
+             at fixed locations in the home directory, reported as ~/..."
+        );
+    }
     let (result, assets) = aegisq_discovery::scan_with_ai(path, opts)?;
     Ok((result, Some(assets)))
 }
@@ -146,7 +170,12 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     let (policy, policy_path) = resolve_policy(&a.policy, Some(&target))?;
     let (now, reproducible) = scan_clock(a.reproducible)?;
 
+    #[cfg(feature = "experimental-ai")]
+    let ai_user_home = if a.ai.ai_user_configs { Some(user_home()?) } else { None };
+    #[cfg(not(feature = "experimental-ai"))]
+    let ai_user_home = None;
     let opts = ScanOptions {
+        ai_user_home,
         exclude: a.exclude.clone(),
         include_default_excluded: a.include_vendored,
         now,

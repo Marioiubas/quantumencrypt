@@ -244,7 +244,7 @@ fn scan_flags_are_pinned() {
     // Outside the contract while experimental-ai is off by default (PLAN_2.0
     // W1-00); listed so a change is still noticed.
     if cfg!(feature = "experimental-ai") {
-        expected.extend(["--ai", "--aibom <value>", "--inventory-feed <value>"]);
+        expected.extend(["--ai", "--aibom <value>", "--inventory-feed <value>", "--ai-user-configs"]);
     }
     expected.push(HELP);
     assert_interface(&["scan"], &expected);

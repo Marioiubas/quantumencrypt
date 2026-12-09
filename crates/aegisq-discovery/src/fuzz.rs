@@ -690,8 +690,11 @@ pub fn fuzz_ai_endpoint_url(data: &[u8]) {
     }
 }
 
-/// File names for `fuzz_mcp_config`: the first byte picks one.
-const MCP_FILES: [&str; 4] = [".mcp.json", "mcp.json", "claude_desktop_config.json", "fuzz.json"];
+/// File names for `fuzz_mcp_config`: the first byte picks one. The last
+/// two are read as per-user configurations ([`crate::ai::mcp::scan_user`],
+/// W1-09): `~/.claude.json` with Claude Code's projects, and an ordinary
+/// user MCP file.
+const MCP_FILES: [&str; 6] = [".mcp.json", "mcp.json", "claude_desktop_config.json", "fuzz.json", "~/.claude.json", "~/mcp.json"];
 
 /// MCP client configuration (`ai::mcp`, aibom.md AI-05): the JSONC
 /// stripper keeps every offset; every server asset carries only
@@ -710,7 +713,14 @@ pub fn fuzz_mcp_config(data: &[u8]) {
     assert_eq!(stripped.len(), text.len());
     assert_eq!(stripped.matches('\n').count(), text.matches('\n').count());
     let mut w = Vec::new();
-    let Some(assets) = mcp::scan(name, name, &text, &mut w) else { return };
+    let assets = match name {
+        "~/.claude.json" => mcp::scan_user(name, &text, true, &mut w),
+        "~/mcp.json" => mcp::scan_user(name, &text, false, &mut w),
+        _ => match mcp::scan(name, name, &text, &mut w) {
+            Some(a) => a,
+            None => return,
+        },
+    };
     check_ai_warnings(&w);
     let lines = text.lines().count();
     let notes = [
@@ -726,6 +736,7 @@ pub fn fuzz_mcp_config(data: &[u8]) {
     let servers = assets.iter().filter(|a| a.kind == AiKind::McpServer).count();
     assert!(servers <= mcp::MAX_SERVERS);
     for a in &assets {
+        assert_eq!(a.location.path, name);
         if let Some(l) = a.location.line {
             assert!(l >= 1 && l <= lines.max(1), "line {l} of {lines}");
         }

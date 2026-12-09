@@ -31,6 +31,13 @@
 //! name becomes an `ai-credential` asset at that location, value never
 //! recorded. Values that match a value pattern, and known AI key variables,
 //! are reported by the text rules of [`super::credentials`] instead.
+//!
+//! **Per-user files** (W1-09) are read by [`scan_user`] for
+//! [`super::user_configs`], with the same allow-list and caps. No text rule
+//! reads them, so [`scan_user`] reports the pattern and key-variable
+//! credentials of `env` and `headers` itself; Claude Code's
+//! `~/.claude.json` is read for its top-level and per-project `mcpServers`
+//! only.
 
 use super::credentials::{self, ValueClass};
 use super::endpoint;
@@ -244,8 +251,8 @@ impl<'de> Deserialize<'de> for Args {
 struct Named {
     name: String,
     class: ValueClass,
-    /// The value matched a value pattern ([`credentials::value_pattern`]).
-    patterned: bool,
+    /// The value pattern the value matched ([`credentials::value_pattern`]).
+    pattern: Option<&'static credentials::Pattern>,
 }
 
 /// `env` or `headers`: names and value classes of the first [`MAX_NAMES`]
@@ -272,11 +279,11 @@ impl<'de> Deserialize<'de> for Names {
                         n.truncated = true;
                         continue;
                     }
-                    let (class, patterned) = match value.as_deref() {
-                        Some(v) => (credentials::classify(v), credentials::value_pattern(v).is_some()),
-                        None => (ValueClass::Empty, false),
+                    let (class, pattern) = match value.as_deref() {
+                        Some(v) => (credentials::classify(v), credentials::value_pattern(v)),
+                        None => (ValueClass::Empty, None),
                     };
-                    n.items.push(Named { name, class, patterned });
+                    n.items.push(Named { name, class, pattern });
                 }
                 Ok(n)
             }
@@ -445,6 +452,164 @@ struct Root {
     servers: Servers,
     #[serde(default)]
     mcp: Nested,
+}
+
+/// One entry of `projects` in Claude Code's `~/.claude.json`: its
+/// `mcpServers` only; every other field is skipped unread. Any other JSON
+/// type is an entry without servers.
+#[derive(Default)]
+struct Project {
+    mcp_servers: Option<Servers>,
+}
+
+impl<'de> Deserialize<'de> for Project {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Project;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a project entry")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Project, A::Error> {
+                let mut p = Project::default();
+                while let Some(Str(key)) = map.next_key::<Str>()? {
+                    if key.as_deref() == Some("mcpServers") && p.mcp_servers.is_none() {
+                        p.mcp_servers = Some(map.next_value()?);
+                    } else {
+                        map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(p)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Project, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Project::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Project, E> {
+                Ok(Project::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Project, E> {
+                Ok(Project::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Project, E> {
+                Ok(Project::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Project, E> {
+                Ok(Project::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Project, E> {
+                Ok(Project::default())
+            }
+            fn visit_unit<E>(self) -> Result<Project, E> {
+                Ok(Project::default())
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// `projects` of `~/.claude.json`: the servers of each project that has an
+/// `mcpServers` key, in file order. The keys are the projects' absolute
+/// paths, which name the user: they are skipped unread ([`IgnoredAny`]),
+/// never kept.
+#[derive(Default)]
+struct Projects {
+    servers: Vec<Servers>,
+}
+
+impl<'de> Deserialize<'de> for Projects {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Projects;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a map of projects")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Projects, A::Error> {
+                let mut p = Projects::default();
+                while map.next_key::<IgnoredAny>()?.is_some() {
+                    let project: Project = map.next_value()?;
+                    if let Some(s) = project.mcp_servers {
+                        p.servers.push(s);
+                    }
+                }
+                Ok(p)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Projects, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Projects::default())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Projects, E> {
+                Ok(Projects::default())
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Projects, E> {
+                Ok(Projects::default())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Projects, E> {
+                Ok(Projects::default())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Projects, E> {
+                Ok(Projects::default())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Projects, E> {
+                Ok(Projects::default())
+            }
+            fn visit_unit<E>(self) -> Result<Projects, E> {
+                Ok(Projects::default())
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// The top level of Claude Code's `~/.claude.json`, which holds much else
+/// besides MCP servers: the user-scope `mcpServers` and each project's
+/// local-scope `mcpServers` under `projects`; every other field is skipped
+/// unread.
+#[derive(Default, Deserialize)]
+struct ClaudeRoot {
+    #[serde(default, rename = "mcpServers")]
+    mcp_servers: Servers,
+    #[serde(default)]
+    projects: Projects,
+}
+
+/// Where the `mcpServers` keys of a Claude Code `~/.claude.json` start, by
+/// byte offset into `clean` (comments already blanked): the top-level one
+/// (depth 1), and those directly inside an entry of the top-level
+/// `projects` object (depth 3), in file order. Linear in the input. Keys
+/// are compared as written, so an escaped spelling only loses the line.
+fn claude_bases(clean: &str) -> (Option<usize>, Vec<usize>) {
+    let b = clean.as_bytes();
+    let (mut i, mut depth) = (0usize, 0usize);
+    let mut top_key: &str = "";
+    let (mut top, mut projects) = (None, Vec::new());
+    while i < b.len() {
+        match b[i] {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                let Some(key) = clean.get(start + 1..i.min(b.len())) else { break };
+                let is_key = clean.get(i + 1..).is_some_and(|r| r.trim_start().starts_with(':'));
+                if is_key && depth == 1 {
+                    top_key = key;
+                    if key == "mcpServers" && top.is_none() {
+                        top = Some(start);
+                    }
+                } else if is_key && depth == 3 && top_key == "projects" && key == "mcpServers" {
+                    projects.push(start);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    (top, projects)
 }
 
 /// The base name of a command: its last path segment, without `.exe`,
@@ -653,46 +818,114 @@ fn find_key(text: &str, key: &str, from: usize) -> Option<(usize, usize)> {
 /// the file is not one this module reads.
 pub fn scan(file_name: &str, rel_path: &str, text: &str, warnings: &mut Vec<String>) -> Option<Vec<AiAsset>> {
     let known = applies(file_name, text)?;
+    Some(scan_as(rel_path, text, Read::Tree { known }, warnings))
+}
+
+/// The assets of a per-user MCP client configuration read by
+/// [`super::user_configs`] (`scan --ai --ai-user-configs`), and its
+/// warnings. Only this module's allow-list reads the file; the text rules
+/// of [`super::credentials`] do not, so a credential passed in a server's
+/// `env` or `headers` (a value pattern, a known AI key variable or a
+/// literal under a credential-like name) is reported from here, value never
+/// recorded. With `claude_code`, the file is Claude Code's
+/// `~/.claude.json`: its top-level `mcpServers` and each project's
+/// `mcpServers` are read, and every other field, project paths included,
+/// is skipped unread. The caps are those of [`scan`]; [`MAX_SERVERS`]
+/// counts every group of the file together.
+pub fn scan_user(rel_path: &str, text: &str, claude_code: bool, warnings: &mut Vec<String>) -> Vec<AiAsset> {
+    scan_as(rel_path, text, Read::User { claude_code }, warnings)
+}
+
+/// How a file is read.
+#[derive(Clone, Copy)]
+enum Read {
+    /// In the scanned tree; `known` by name.
+    Tree { known: bool },
+    /// A per-user configuration ([`scan_user`]).
+    User { claude_code: bool },
+}
+
+fn scan_as(rel_path: &str, text: &str, how: Read, warnings: &mut Vec<String>) -> Vec<AiAsset> {
+    let (known, user) = match how {
+        Read::Tree { known } => (known, false),
+        Read::User { .. } => (true, true),
+    };
     if text.len() > MAX_FILE {
         warnings.push(format!("MCP configuration over {MAX_FILE} bytes; not read"));
-        return Some(Vec::new());
+        return Vec::new();
     }
     let (clean, depth) = strip_jsonc(text);
     if depth > MAX_DEPTH {
         warnings.push(format!("MCP configuration nested deeper than {MAX_DEPTH}; not read"));
-        return Some(Vec::new());
+        return Vec::new();
     }
-    let root: Root = match serde_json::from_str(&clean) {
-        Ok(r) => r,
-        Err(e) => {
-            if known {
-                // serde_json's message names a line and column, never input text.
-                warnings.push(format!("MCP configuration is not valid JSON (line {}, column {}); not read", e.line(), e.column()));
-            }
-            return Some(Vec::new());
+    let invalid = |e: serde_json::Error, warnings: &mut Vec<String>| {
+        if known {
+            // serde_json's message names a line and column, never input text.
+            warnings.push(format!("MCP configuration is not valid JSON (line {}, column {}); not read", e.line(), e.column()));
         }
     };
-    let truncated = root.mcp_servers.truncated || root.servers.truncated || root.mcp.servers.truncated;
-    let groups = [("mcpServers", root.mcp_servers), ("servers", root.servers), ("servers", root.mcp.servers)];
+    // (where the group's key starts, its servers)
+    let mut groups: Vec<(usize, Servers)> = Vec::new();
+    if let Read::User { claude_code: true } = how {
+        let root: ClaudeRoot = match serde_json::from_str(&clean) {
+            Ok(r) => r,
+            Err(e) => {
+                invalid(e, warnings);
+                return Vec::new();
+            }
+        };
+        let (top, bases) = claude_bases(&clean);
+        groups.push((top.unwrap_or(0), root.mcp_servers));
+        for (k, servers) in root.projects.servers.into_iter().enumerate() {
+            groups.push((bases.get(k).copied().unwrap_or(0), servers));
+        }
+    } else {
+        let root: Root = match serde_json::from_str(&clean) {
+            Ok(r) => r,
+            Err(e) => {
+                invalid(e, warnings);
+                return Vec::new();
+            }
+        };
+        for (key, servers) in [("mcpServers", root.mcp_servers), ("servers", root.servers), ("servers", root.mcp.servers)] {
+            groups.push((find_key(text, key, 0).map_or(0, |(_, p)| p), servers));
+        }
+    }
     let mut out = Vec::new();
-    for (key, servers) in groups {
-        let base = find_key(text, key, 0).map_or(0, |(_, p)| p);
+    let (mut count, mut truncated) = (0usize, false);
+    for (base, servers) in groups {
+        truncated |= servers.truncated;
         for (name, s) in servers.items {
             let shaped = s.command.0.is_some() || s.url.0.is_some();
             if !s.is_object || (!known && !shaped) {
                 continue;
             }
+            // The groups of one file share the cap (Claude Code's projects).
+            if count >= MAX_SERVERS {
+                truncated = true;
+                break;
+            }
+            count += 1;
             let found = find_key(text, &name, base);
-            out.extend(server_assets(rel_path, &name, &s, found, text, known));
+            out.extend(server_assets(rel_path, &name, &s, found, text, known, user));
         }
     }
     if truncated {
         warnings.push(format!("more than {MAX_SERVERS} MCP servers; the rest are not reported"));
     }
-    Some(out)
+    out
 }
 
-fn server_assets(rel_path: &str, name: &str, s: &Server, found: Option<(usize, usize)>, text: &str, known: bool) -> Vec<AiAsset> {
+fn server_assets(
+    rel_path: &str,
+    name: &str,
+    s: &Server,
+    found: Option<(usize, usize)>,
+    text: &str,
+    known: bool,
+    user: bool,
+) -> Vec<AiAsset> {
     let line = found.map(|(l, _)| l);
     let from = found.map_or(0, |(_, p)| p);
     let loc = |line: Option<usize>| Location { path: rel_path.into(), line };
@@ -748,14 +981,30 @@ fn server_assets(rel_path: &str, name: &str, s: &Server, found: Option<(usize, u
 
     let mut out = vec![a];
     // Credentials passed inline: a literal under a credential-like name.
-    // Known AI key variables and pattern matches are reported by the text
-    // rules of `credentials` on the same line.
+    // In the scanned tree, known AI key variables and pattern matches are
+    // reported by the text rules of `credentials` on the same line; in a
+    // per-user configuration, which no text rule reads, they are reported
+    // here, value never recorded.
     for (items, id) in [(&s.env.items, INLINE_ENV_ID), (&s.headers.items, INLINE_HEADER_ID)] {
         for n in items {
+            if user {
+                let at = find_key(text, &n.name, from).map(|(l, _)| l).or(line);
+                let placeholder = n.class == ValueClass::Placeholder;
+                let by_text_rule = match (n.pattern, credentials::static_name(&n.name)) {
+                    (Some(p), _) => Some(credentials::pattern_asset(p, rel_path, at.unwrap_or(1), placeholder)),
+                    (None, Some((var, provider))) => credentials::variable_asset(var, provider, rel_path, at.unwrap_or(1), n.class),
+                    (None, None) => None,
+                };
+                if let Some(mut c) = by_text_rule {
+                    c.location.line = at;
+                    out.push(c);
+                    continue;
+                }
+            }
             let inline = matches!(n.class, ValueClass::Literal | ValueClass::Placeholder)
                 && credentials::credential_like_name(&n.name)
                 && credentials::key_variable(&n.name).is_none()
-                && !n.patterned;
+                && n.pattern.is_none();
             if !inline {
                 continue;
             }
@@ -933,5 +1182,127 @@ mod tests {
         assert_eq!(d, 2);
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
         assert_eq!(v["a"], "//x,");
+    }
+
+    fn user(text: &str, claude_code: bool) -> (Vec<AiAsset>, Vec<String>) {
+        let mut w = Vec::new();
+        let a = scan_user("~/x.json", text, claude_code, &mut w);
+        (a, w)
+    }
+
+    /// A Claude Code `~/.claude.json`: user-scope servers at the top,
+    /// local-scope servers per project, and much else that is never read.
+    const CLAUDE_CODE: &str = r#"{
+  "numStartups": 12,
+  "oauthAccount": { "emailAddress": "ZQXEMAIL@example.com", "accountUuid": "ZQXUUID" },
+  "projects": {
+    "/home/ZQXUSER/src/app": {
+      "allowedTools": ["ZQXTOOL"],
+      "history": [{ "display": "ZQXPROMPT", "mcpServers": { "fake": { "command": "ZQXHIST" } } }],
+      "mcpServers": {
+        "local-db": { "command": "/home/ZQXUSER/bin/db-mcp", "env": { "DB_PASSWORD": "ZQXDBPASSWORD1" } }
+      }
+    },
+    "/home/ZQXUSER/src/none": { "allowedTools": [] },
+    "/home/ZQXUSER/src/web": {
+      "mcpServers": { "search": { "type": "http", "url": "https://mcp.search.example/ZQXPATH", "headers": { "Authorization": "Bearer sk-ant-api03-ZQXZQXZQXZQXZQXZQXZQXZQXZQX" } } }
+    }
+  },
+  "mcpServers": {
+    "gh": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": { "OPENAI_API_KEY": "ZQXOPENAIVALUE1", "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}" } }
+  },
+  "userID": "ZQXUSERID"
+}"#;
+
+    #[test]
+    fn claude_code_user_file_reads_mcp_keys_only() {
+        let (a, w) = user(CLAUDE_CODE, true);
+        assert!(w.is_empty(), "{w:?}");
+        let json = serde_json::to_string(&a).unwrap();
+        assert!(!json.contains("ZQX"), "{json}");
+        let got: Vec<(AiKind, &str, Option<usize>)> = a.iter().map(|x| (x.kind, x.name.as_str(), x.location.line)).collect();
+        // Top-level first, then the projects in file order; the history
+        // entry's lookalike `mcpServers` is not a project's.
+        assert_eq!(
+            got,
+            [
+                (AiKind::McpServer, "gh", Some(18)),
+                (AiKind::AiCredential, "OPENAI_API_KEY", Some(18)),
+                (AiKind::McpServer, "local-db", Some(9)),
+                (AiKind::AiCredential, INLINE_ENV_ID, Some(9)),
+                (AiKind::McpServer, "search", Some(14)),
+                (AiKind::AiCredential, "anthropic-api-key", Some(14)),
+            ]
+        );
+        assert!(a.iter().all(|x| x.location.path == "~/x.json"));
+        assert_eq!(a[2].command.as_deref(), Some("db-mcp"));
+        assert_eq!(a[4].endpoint.as_ref().unwrap().to_string(), "https://mcp.search.example");
+        // A reference (`${ANTHROPIC_API_KEY}`) is not a credential.
+        assert!(!a.iter().any(|x| x.name == "ANTHROPIC_API_KEY" && x.kind == AiKind::AiCredential));
+        // The same file read as an ordinary MCP file sees the top level only.
+        let (b, _) = user(CLAUDE_CODE, false);
+        assert_eq!(b.iter().filter(|x| x.kind == AiKind::McpServer).count(), 1);
+    }
+
+    #[test]
+    fn user_files_report_credentials_the_text_rules_would() {
+        let text = r#"{"mcpServers": {"s": {"command": "x", "env": {
+  "OPENAI_API_KEY": "ZQXLITERALKEY1",
+  "PLAIN": "gsk_ZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQXZQX",
+  "MY_TOKEN": "ZQXINLINE123",
+  "GEMINI_API_KEY": "your-api-key-here",
+  "LOG": "debug"
+}}}}"#;
+        let (a, w) = user(text, false);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(!serde_json::to_string(&a).unwrap().contains("ZQX"));
+        let creds: Vec<(&str, Option<usize>, Confidence)> =
+            a.iter().filter(|x| x.kind == AiKind::AiCredential).map(|c| (c.name.as_str(), c.location.line, c.confidence)).collect();
+        assert_eq!(
+            creds,
+            [
+                ("OPENAI_API_KEY", Some(2), Confidence::Medium),
+                ("groq-api-key", Some(3), Confidence::High),
+                (INLINE_ENV_ID, Some(4), Confidence::Medium),
+                ("GEMINI_API_KEY", Some(5), Confidence::Low),
+            ]
+        );
+        // In the scanned tree the same server gives only the inline one: the
+        // text rules report the others.
+        let (t, _) = run(".mcp.json", text);
+        let names: Vec<&str> = t.iter().filter(|x| x.kind == AiKind::AiCredential).map(|c| c.name.as_str()).collect();
+        assert_eq!(names, [INLINE_ENV_ID]);
+    }
+
+    #[test]
+    fn user_files_are_bounded_and_fail_cleanly() {
+        let (a, w) = user("{\"projects\": {\"/home/ZQXUSER\": {\"mcpServers\": {\"x\": ", true);
+        assert!(a.is_empty());
+        assert_eq!(w.len(), 1);
+        assert!(w[0].contains("not valid JSON") && !w[0].contains("ZQX"), "{w:?}");
+        let big = format!("{{\"pad\": \"{}\"}}", "a".repeat(MAX_FILE));
+        let (a, w) = user(&big, true);
+        assert!(a.is_empty() && w[0].contains("bytes"), "{w:?}");
+        let deep = format!("{{\"projects\": {}{}}}", "[".repeat(40), "]".repeat(40));
+        assert!(user(&deep, true).1[0].contains("nested deeper"));
+        // Wrong types anywhere are skipped, not errors.
+        let (a, w) = user(r#"{"projects": {"a": 1, "b": [], "c": {"mcpServers": 5}, "d": null}, "mcpServers": "x"}"#, true);
+        assert!(a.is_empty() && w.is_empty(), "{a:?} {w:?}");
+        assert!(user(r#"{"projects": []}"#, true).0.is_empty());
+        // The cap counts the servers of every project together.
+        let projects: Vec<String> =
+            (0..MAX_SERVERS + 3).map(|i| format!("\"/p{i}\": {{\"mcpServers\": {{\"s\": {{\"command\": \"x\"}}}}}}")).collect();
+        let (a, w) = user(&format!("{{\"projects\": {{{}}}}}", projects.join(",")), true);
+        assert_eq!(a.len(), MAX_SERVERS);
+        assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn claude_bases_find_top_level_and_project_keys() {
+        let t = r#"{"projects": {"/a": {"x": {"mcpServers": {}}, "mcpServers": {}}, "/b": {}}, "other": {"p": {"mcpServers": {}}}, "mcpServers": {}}"#;
+        let (top, projects) = claude_bases(t);
+        assert_eq!(top, t.rfind("\"mcpServers\""));
+        assert_eq!(projects, [t.find("\"mcpServers\": {}}, \"/b").unwrap()]);
+        assert_eq!(claude_bases("\"unterminated"), (None, vec![]));
     }
 }
