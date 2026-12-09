@@ -463,6 +463,30 @@ fn p24_an_org_require_that_lapses_later_is_checked_in_every_window() {
 }
 
 #[test]
+fn a_class_require_is_part_of_the_outcome_check() {
+    // W1-06b: the outcome check decides as the engine does, a class's own
+    // `require` (section 5.4) included.
+    let org = org();
+    // The email detector raised to restricted: restricted data is rerouted
+    // only where the class require holds (openai-eu-gpt, before its review
+    // date) and denied elsewhere, so the raise never weakens a decision:
+    // confidential PII is redacted there, and denied once it lapses.
+    ok(&org, &project(&org, "[[detector]]\nname = \"email\"\nraises_to = \"restricted\"\nadds = [\"pii\"]\n"));
+    // Internal data may only go to US destinations: internal PII to
+    // openai-eu-gpt is denied by the class require. A label that makes the
+    // same data confidential meets the redaction rule there, which loosens;
+    // without that class require the same label is a tightening.
+    let label = "[labels]\nmap = { \"Corp-Internal\" = \"confidential\" }\n";
+    let us_only = org_with(
+        "description = \"Internal, low harm if disclosed\"",
+        "description = \"Internal, low harm if disclosed\"\nrequire = { jurisdictions = [\"us\"] }",
+    );
+    let msg = refused_with(&us_only, &project(&us_only, label), "classification-loosens");
+    assert!(msg.contains("labels.map") && msg.contains("deny before the change and allow-with-transform after"), "{msg}");
+    ok(&org, &project(&org, label));
+}
+
+#[test]
 fn p24_a_higher_class_that_meets_a_weaker_rule_is_refused() {
     let org = org();
     // In the org, confidential data without pii to openai-eu-gpt is denied
@@ -477,9 +501,7 @@ fn p24_a_higher_class_that_meets_a_weaker_rule_is_refused() {
     );
     let msg = refused_with(&org, &child, "classification-loosens");
     assert!(msg.contains("source 'tickets'") && msg.contains("allow-with-transform after"), "{msg}");
-    // A detector raised to restricted, a label mapped higher: the same.
-    let child = project(&org, "[[detector]]\nname = \"email\"\nraises_to = \"restricted\"\nadds = [\"pii\"]\n");
-    assert!(refused(&org, &child).contains(&"classification-loosens"));
+    // A label mapped higher: the same.
     let child = project(&org, "[labels]\nmap = { \"Corp-Confidential\" = \"restricted\" }\n");
     assert!(refused(&org, &child).contains(&"classification-loosens"));
     // With a deny for restricted data in the project, the raise holds:
@@ -582,7 +604,8 @@ fn every_refusal_is_reported_at_once_and_names_only_validated_ids() {
 // A reference model, written apart from the resolver: classify a concrete
 // raw input (a source, a label, detector hits) with a policy's bindings,
 // labels, detectors and default_class, then decide with its flows (most
-// restrictive match, default deny, a require that is not met denies). For
+// restrictive match, default deny, a flow or class require that is not met
+// denies). For
 // every generated project the resolver accepts, the effective decision is
 // at least as restrictive as the org's for every raw input, destination,
 // operation and date. A negative control shows the model finds loosenings.
@@ -674,10 +697,9 @@ mod model {
                 && any(&m.source, &f.sources)
                 && any(&m.detected, &hits);
             if matched {
-                let o = match &fl.require {
-                    Some(r) if !r.met_by(d, as_of) => 4,
-                    _ => fl.outcome.restrictiveness(),
-                };
+                // The flow's require and its class's require (section 5.4).
+                let class_req = p.file.class.get(f.class).and_then(|c| c.require.as_ref());
+                let o = if fl.require.iter().chain(class_req).any(|r| !r.met_by(d, as_of)) { 4 } else { fl.outcome.restrictiveness() };
                 best = Some(best.map_or(o, |b: u8| b.max(o)));
             }
         }
@@ -790,6 +812,10 @@ fn gen_org(g: &mut Gen) -> String {
         g.pick(&["internal", "confidential", "confidential"]),
         quoted(&CATEGORIES)
     );
+    if g.below(3) == 0 {
+        // A class's own require (section 5.4), which every flow for it inherits.
+        s.push_str(&format!("[class.{}]\nrequire = {{ retention = [\"zdr-contracted\"] }}\n", g.pick(&CLASSES)));
+    }
     s.push_str(&destination("ext-a", "llm", "zdr-contracted", "2027-06-30"));
     s.push_str(&destination("ext-b", "llm", "days:30", "2027-06-30"));
     s.push_str(&destination("internal-llm", "internal-model", "days:0", "2027-06-30"));

@@ -65,7 +65,9 @@
 //! fact's set shares a value with it (categories, sources, detections); a
 //! data part's class is the maximum of its bindings, label and detector
 //! raises, with `default_class` only when no binding or label applies; a
-//! flow whose `require` is not met denies. The search for a counterexample
+//! flow whose `require`, or whose class's own `require` (section 5.4), is
+//! not met denies ([`reference_outcome`]; a test checks that the engine
+//! decides the same on generated facts). The search for a counterexample
 //! is exact for those semantics (matching is monotone in the fact sets, so a
 //! counterexample exists only if one built from at most one witness value
 //! per list exists) and bounded by [`MAX_CHECK_STEPS`]: a pair of policies
@@ -913,15 +915,47 @@ impl<'a> Side<'a> {
         Side { policy, flows: policy.file.flow.iter().collect() }
     }
 
-    /// The flow's outcome for requests to `dest`: deny when its require is not met.
-    fn outcome(&self, f: &Flow, dest: &str, lapsed: bool) -> u8 {
-        if let (Some(req), Some(d)) = (&f.require, self.policy.destination(dest)) {
+    /// The flow's outcome for `class` data sent to `dest`: deny when its
+    /// require, or the class's own require (section 5.4), is not met.
+    fn outcome(&self, f: &Flow, class: Class, dest: &str, lapsed: bool) -> u8 {
+        if let Some(d) = self.policy.destination(dest) {
             let as_of = if lapsed { d.review_by.0.next_day().unwrap_or(Date::MAX) } else { d.review_by.0 };
-            if !req.met_by(d, as_of) {
+            let class_req = self.policy.file.class.get(class).and_then(|c| c.require.as_ref());
+            if f.require.iter().chain(class_req).any(|req| !req.met_by(d, as_of)) {
                 return format::Outcome::Deny.restrictiveness();
             }
         }
         f.outcome.restrictiveness()
+    }
+}
+
+/// The outcome check's model of the flows (most restrictive matching flow,
+/// default deny, an unmet flow or class `require` denies) for classified
+/// facts, with `dest`'s declaration read before (`lapsed = false`) or after
+/// its `review_by`. A destination the policy does not declare is denied.
+/// For tests that compare the model with the decision engine, which must
+/// decide the same before built-ins, waivers, limits and modes.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn reference_outcome(
+    policy: &DataPolicy,
+    class: Class,
+    categories: &BTreeSet<&str>,
+    sources: &BTreeSet<&str>,
+    detected: &BTreeSet<&str>,
+    dest: &str,
+    op: Operation,
+    lapsed: bool,
+) -> format::Outcome {
+    let Some(d) = policy.destination(dest) else { return format::Outcome::Deny };
+    let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
+    let mut checker = Checker { steps: 0 };
+    match checker.decide(&Side::new(policy), &fact, d, op, lapsed) {
+        Ok(0) => format::Outcome::Allow,
+        Ok(1) => format::Outcome::Warn,
+        Ok(2) => format::Outcome::AllowWithTransform,
+        Ok(3) => format::Outcome::Reroute,
+        _ => format::Outcome::Deny,
     }
 }
 
@@ -1117,7 +1151,7 @@ impl Checker {
         let mut best: Option<u8> = None;
         for fl in &side.flows {
             if matches(&fl.matcher, f, dest, op) {
-                let o = side.outcome(fl, &dest.id, lapsed);
+                let o = side.outcome(fl, f.class, &dest.id, lapsed);
                 best = Some(best.map_or(o, |b| b.max(o)));
             }
         }

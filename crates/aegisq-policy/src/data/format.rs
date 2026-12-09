@@ -977,6 +977,9 @@ pub struct Flow {
     /// The class used for the destination check after the transform. Never applies to session taint.
     #[serde(default)]
     pub declassifies_to: Option<Class>,
+    /// Whether a transform or reroute rule may replace this rule's deny in `transform` mode. Off: the deny is final.
+    #[serde(default)]
+    pub transformable: bool,
     pub outcome: Outcome,
     /// Required with outcome reroute: a declared destination id.
     #[serde(default)]

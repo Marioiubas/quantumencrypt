@@ -130,14 +130,14 @@ counters = { distinct_entities = 60 }
 expect = { outcome = "deny", rule = "pii-entities-per-hour" }
 
 [[case]]
-id = "source-code-deny-is-replaced-by-a-transform-in-transform-mode"
-description = "Section 7.1: in transform mode a would-be deny is denied only if no transform or reroute rule applies."
+id = "source-code-deny-is-final-in-transform-mode"
+description = "Section 7.1: an explicit flow deny is final in transform mode; redacting PII does not lift the source-code deny."
 scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
 session_taint = { class = "confidential", categories = ["source-code"] }
-expect = { outcome = "allow-with-transform", would_be = "deny", rule = "conf-pii-to-eu-llm-redacted", transform = "redact" }
+expect = { outcome = "deny", would_be = "deny", rule = "support-no-source-code-out", mode = "transform" }
 
 [[case]]
 id = "source-code-to-an-external-model-is-denied"

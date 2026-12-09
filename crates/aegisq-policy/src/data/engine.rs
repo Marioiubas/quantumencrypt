@@ -61,8 +61,22 @@
 //! egress (owner decision 3 of section 15 defaults to blocking credentials
 //! in every mode); `warn` turns every non-built-in deny, transform and
 //! reroute into `warn`; `transform` lets a matching transform or reroute
-//! rule replace a flow deny, and every transform or reroute failure
-//! denies; `fail-closed` enforces `would_be`.
+//! rule replace only a deny that no explicit flow rule produced, and every
+//! transform or reroute failure denies; `fail-closed` enforces `would_be`.
+//!
+//! **What `transform` mode may replace** (section 7.1; docs/PLAN_2.0.md
+//! W1-06b, the owner's answer of 2026-12-09). A deny that a matching flow
+//! produced itself, by its `deny` outcome or by its own unmet `require`, is
+//! final, unless that flow sets `transformable = true` (lint reports it):
+//! a redaction of one kind of data says nothing about another, so letting
+//! it lift an unrelated category deny would be a silent loosening. The
+//! default deny is never in the way of a transform (a matching transform
+//! flow decides by itself). A class above the destination's ceiling (the
+//! class's own `require` is not met) may be replaced only by a matching
+//! transform flow whose own `require` holds and whose `declassifies_to`,
+//! honoured as for `effective_class`, names a class whose `require` the
+//! destination meets. Limits, waivers, failed reroutes and transforms and
+//! built-in invariants are never replaced.
 //!
 //! `effective_class` is the class after a declassifying transform
 //! (`declassifies_to`, honoured only when the class's `declassifiable_by`
@@ -318,6 +332,24 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
     req
 }
 
+/// The request as the flows see it: its class and the union of its
+/// categories, source binding ids and detector names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Classified {
+    pub class: Class,
+    pub categories: BTreeSet<String>,
+    pub sources: BTreeSet<String>,
+    pub detected: BTreeSet<String>,
+}
+
+/// The classification of section 4.2 that [`evaluate`] decides on; for
+/// tests that compare the engine with the resolver's reference model.
+#[doc(hidden)]
+pub fn classified(policy: &DataPolicy, facts: &Facts) -> Classified {
+    let r = classify(policy, facts);
+    Classified { class: r.class, categories: r.categories, sources: r.sources, detected: r.detected }
+}
+
 // ---------------------------------------------------------------------------
 // Matching
 
@@ -368,17 +400,37 @@ fn waivable(p: &DataPolicy, c: Class) -> bool {
 #[derive(Clone, Debug)]
 struct Stage {
     outcome: Outcome,
-    /// Whether a flow deny (or the default deny) decides, so that a
-    /// transform-mode alternative may replace it.
-    flow_deny: bool,
+    /// Whether the deny that decides may be replaced by `alternative` in
+    /// `transform` mode: the default deny, a class above the destination's
+    /// ceiling, or a deny of `transformable` flows only (W1-06b).
+    replaceable: bool,
     transform: Option<TransformKind>,
     declassifies_to: Option<Class>,
     reroute_to: Option<String>,
     rules: Vec<String>,
     waivers: Vec<String>,
-    /// The most restrictive matching transform or reroute flow whose
-    /// requirements hold: what `transform` mode may use instead of a flow deny.
+    /// The most restrictive matching transform or reroute flow that may
+    /// stand in for a replaceable deny in `transform` mode (see `stage`).
     alternative: Option<Box<Stage>>,
+}
+
+/// A flow that matched a request, with its outcome there.
+#[derive(Clone, Copy)]
+struct Matched<'a> {
+    flow: &'a Flow,
+    /// The flow's outcome, or `deny` when its own or its class's `require` is not met.
+    outcome: Outcome,
+    /// Whether the flow's own `require` is met.
+    own_require: bool,
+}
+
+impl Matched<'_> {
+    /// A deny that the flow itself produced (its `deny` outcome or its own
+    /// unmet `require`), which `transform` mode may not replace unless the
+    /// flow is `transformable`.
+    fn final_deny(&self) -> bool {
+        self.outcome == Outcome::Deny && !self.flow.transformable && (self.flow.outcome == Outcome::Deny || !self.own_require)
+    }
 }
 
 struct Ctx<'a> {
@@ -389,31 +441,79 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn require_met(&self, fl: &Flow, d: &Destination) -> bool {
-        // An org destination waiver keeps a lapsed declaration in force.
+    /// The date `d`'s declaration is read on: an org destination waiver
+    /// keeps a lapsed declaration in force.
+    fn declaration_date(&self, d: &Destination) -> Date {
         let waived = self.p.file.waiver.iter().any(|w| {
             w.loosens == super::format::Loosens::Destination
                 && waiver_applies(w, self.f)
                 && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id))
         });
-        let as_of = if waived { self.f.as_of.min(d.review_by.0) } else { self.f.as_of };
-        let class_req = self.p.file.class.get(self.r.class).and_then(|c| c.require.as_ref());
-        fl.require.as_ref().is_none_or(|q| q.met_by(d, as_of)) && class_req.is_none_or(|q| q.met_by(d, as_of))
+        if waived {
+            self.f.as_of.min(d.review_by.0)
+        } else {
+            self.f.as_of
+        }
     }
 
+    fn flow_require_met(&self, fl: &Flow, d: &Destination) -> bool {
+        fl.require.as_ref().is_none_or(|q| q.met_by(d, self.declaration_date(d)))
+    }
+
+    /// Whether `d` meets the `require` of class `c` (section 5.4): whether
+    /// `c` is within the destination's ceiling.
+    fn class_require_met(&self, c: Class, d: &Destination) -> bool {
+        self.p.file.class.get(c).and_then(|s| s.require.as_ref()).is_none_or(|q| q.met_by(d, self.declaration_date(d)))
+    }
+
+    /// The class a transform flow lowers the request to, when the class's
+    /// `declassifiable_by` lists its transform kind.
+    fn declassified(&self, fl: &Flow) -> Option<Class> {
+        let (to, kind) = (fl.declassifies_to?, fl.transform.as_ref()?.kind.0);
+        let allowed =
+            self.p.file.class.get(self.r.class).and_then(|c| c.declassifiable_by.as_ref()).is_some_and(|l| l.iter().any(|t| t.0 == kind));
+        (to < self.r.class && allowed).then_some(to)
+    }
+
+    /// What a matching flow may offer `transform` mode in place of a
+    /// replaceable deny: a reroute or transform whose requirements hold, or,
+    /// when the request's class is above the destination's ceiling, a
+    /// transform whose `declassifies_to` brings it within the ceiling.
+    fn alternative_outcome(&self, m: &Matched, d: &Destination) -> Option<Outcome> {
+        if !m.own_require {
+            return None;
+        }
+        match (m.outcome, m.flow.outcome) {
+            (Outcome::Reroute | Outcome::AllowWithTransform, o) => Some(o),
+            (Outcome::Deny, Outcome::AllowWithTransform) => {
+                self.declassified(m.flow).filter(|to| self.class_require_met(*to, d)).map(|_| Outcome::AllowWithTransform)
+            }
+            _ => None,
+        }
+    }
+
+    /// Flows, waivers and limits for one destination (sections 5.3, 6.3,
+    /// 9.1). A deny is replaceable in `transform` mode (W1-06b) only when no
+    /// matching flow produced it itself (its `deny` outcome or its own unmet
+    /// `require`) without setting `transformable = true`: the default deny,
+    /// a class above the destination's ceiling (the class's `require` is not
+    /// met), or `transformable` flows. A redaction of one kind of data says
+    /// nothing about another, so it may not lift an unrelated explicit deny.
     fn stage(&mut self, d: &Destination) -> Stage {
         let op = self.f.operation;
-        let mut matched: Vec<(&Flow, Outcome)> = Vec::new();
+        let class_ok = self.class_require_met(self.r.class, d);
+        let mut matched: Vec<Matched> = Vec::new();
         for fl in &self.p.file.flow {
             if flow_matches(fl, &self.r, d, op) {
-                let o = if self.require_met(fl, d) { fl.outcome } else { Outcome::Deny };
-                matched.push((fl, o));
+                let own_require = self.flow_require_met(fl, d);
+                let outcome = if own_require && class_ok { fl.outcome } else { Outcome::Deny };
+                matched.push(Matched { flow: fl, outcome, own_require });
                 self.exercised.insert(fl.id.clone());
             }
         }
         let from_flow = |fl: &Flow, o: Outcome| Stage {
             outcome: o,
-            flow_deny: o == Outcome::Deny,
+            replaceable: false,
             transform: (o == Outcome::AllowWithTransform).then(|| fl.transform.as_ref().map(|t| t.kind.0)).flatten(),
             declassifies_to: if o == Outcome::AllowWithTransform { fl.declassifies_to } else { None },
             reroute_to: if o == Outcome::Reroute { fl.reroute_to.clone() } else { None },
@@ -421,13 +521,14 @@ impl Ctx<'_> {
             waivers: Vec::new(),
             alternative: None,
         };
-        let best = matched.iter().map(|(_, o)| o.restrictiveness()).max();
+        let best = matched.iter().map(|m| m.outcome.restrictiveness()).max();
         let mut st = match best {
             None => {
                 self.exercised.insert(DEFAULT_DENY.to_string());
                 Stage {
                     outcome: Outcome::Deny,
-                    flow_deny: true,
+                    // No flow matched, so none can stand in for it either.
+                    replaceable: true,
                     transform: None,
                     declassifies_to: None,
                     reroute_to: None,
@@ -437,22 +538,20 @@ impl Ctx<'_> {
                 }
             }
             Some(b) => {
-                let i = matched.iter().position(|(_, o)| o.restrictiveness() == b).unwrap_or(0);
-                let (fl, o) = matched[i];
-                let mut st = from_flow(fl, o);
-                st.rules.push(fl.id.clone());
-                st.rules.extend(matched.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (fl, _))| fl.id.clone()));
+                let i = matched.iter().position(|m| m.outcome.restrictiveness() == b).unwrap_or(0);
+                let m = matched[i];
+                let mut st = from_flow(m.flow, m.outcome);
+                st.replaceable = m.outcome == Outcome::Deny && !matched.iter().any(Matched::final_deny);
+                st.rules.push(m.flow.id.clone());
+                st.rules.extend(matched.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, m)| m.flow.id.clone()));
                 st
             }
         };
-        if st.outcome == Outcome::Deny {
-            let alt = matched
-                .iter()
-                .filter(|(_, o)| matches!(o, Outcome::Reroute | Outcome::AllowWithTransform))
-                .max_by_key(|(_, o)| o.restrictiveness())
-                .copied();
+        if st.outcome == Outcome::Deny && st.replaceable {
+            let alts: Vec<(&Flow, Outcome)> = matched.iter().filter_map(|m| self.alternative_outcome(m, d).map(|o| (m.flow, o))).collect();
             // The first in file order among the most restrictive.
-            let alt = alt.and_then(|(_, best)| matched.iter().find(|(_, o)| *o == best).copied());
+            let best = alts.iter().map(|(_, o)| o.restrictiveness()).max();
+            let alt = best.and_then(|b| alts.iter().find(|(_, o)| o.restrictiveness() == b).copied());
             st.alternative = alt.map(|(fl, o)| {
                 let mut a = from_flow(fl, o);
                 a.rules = st.rules.clone();
@@ -483,7 +582,7 @@ impl Ctx<'_> {
                     st.declassifies_to = None;
                 }
                 st.outcome = g;
-                st.flow_deny = false;
+                st.replaceable = false;
                 st.reroute_to = None;
                 st.alternative = None;
             }
@@ -524,7 +623,7 @@ impl Ctx<'_> {
             };
             if o.restrictiveness() > st.outcome.restrictiveness() {
                 st.outcome = o;
-                st.flow_deny = false;
+                st.replaceable = false;
                 st.transform = None;
                 st.declassifies_to = None;
                 st.reroute_to = if o == Outcome::Reroute { l.reroute_to.clone() } else { None };
@@ -561,7 +660,7 @@ impl Ctx<'_> {
             if !ok {
                 self.exercised.insert(REROUTE_FAILED.to_string());
                 st.outcome = Outcome::Deny;
-                st.flow_deny = false;
+                st.replaceable = false;
                 st.reroute_to = None;
                 st.rules.insert(0, REROUTE_FAILED.to_string());
             }
@@ -569,7 +668,7 @@ impl Ctx<'_> {
         if st.outcome == Outcome::AllowWithTransform && self.f.transform_fails {
             self.exercised.insert(TRANSFORM_FAILED.to_string());
             st.outcome = Outcome::Deny;
-            st.flow_deny = false;
+            st.replaceable = false;
             st.transform = None;
             st.declassifies_to = None;
             st.rules.insert(0, TRANSFORM_FAILED.to_string());
@@ -626,7 +725,7 @@ fn fire(st: &mut Stage, cx: &mut Ctx, id: &str, level: Builtin) -> Builtin {
     st.rules.retain(|x| x != id);
     st.rules.insert(0, id.to_string());
     st.outcome = Outcome::Deny;
-    st.flow_deny = false;
+    st.replaceable = false;
     st.transform = None;
     st.declassifies_to = None;
     st.reroute_to = None;
@@ -654,7 +753,7 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
         }
         None => Stage {
             outcome: Outcome::Deny,
-            flow_deny: false,
+            replaceable: false,
             transform: None,
             declassifies_to: None,
             reroute_to: None,
@@ -689,7 +788,7 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
             st.rules.retain(|x| x != KILL_SWITCH);
             st.rules.insert(0, KILL_SWITCH.to_string());
             st.outcome = Outcome::Reroute;
-            st.flow_deny = false;
+            st.replaceable = false;
             st.transform = None;
             st.declassifies_to = None;
             st.reroute_to = Some(fallback);
@@ -710,7 +809,7 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
     let would_be = st.outcome;
     let enforced = match mode {
         Mode::FailClosed => st,
-        Mode::Transform => match (st.flow_deny, st.alternative.take()) {
+        Mode::Transform => match (st.replaceable, st.alternative.take()) {
             (true, Some(alt)) => {
                 let mut alt = cx.settle(*alt);
                 alt.waivers = st.waivers.clone();

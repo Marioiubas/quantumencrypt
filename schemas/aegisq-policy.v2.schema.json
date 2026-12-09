@@ -738,6 +738,11 @@
             }
           ],
           "description": "Required with outcome allow-with-transform."
+        },
+        "transformable": {
+          "default": false,
+          "description": "Whether a transform or reroute rule may replace this rule's deny in `transform` mode. Off: the deny is final.",
+          "type": "boolean"
         }
       },
       "required": [

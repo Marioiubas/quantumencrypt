@@ -265,12 +265,21 @@ Each scope (org, project, environment, and optionally destination or class) has 
 |---|---|---|---|---|
 | `observe` | Forwarded; recorded as would-deny | Forwarded untransformed; recorded | Forwarded to original; recorded | Authentication, kill switch and unparseable requests enforced (section 7.3; privacy-architecture.md section 9) |
 | `warn` | Forwarded; warning returned to client and recorded | Forwarded untransformed; warning | Forwarded to original; warning | All enforced |
-| `transform` | Denied only if no transform or reroute rule applies; else transformed or rerouted | Transformed; transform failure denies | Rerouted; reroute failure denies | All enforced |
+| `transform` | Denied if an explicit flow rule produced the deny (unless that flow is `transformable`) or no transform or reroute rule applies; else transformed or rerouted (see below) | Transformed; transform failure denies | Rerouted; reroute failure denies | All enforced |
 | `fail-closed` | Denied | Transformed; transform failure denies | Rerouted; reroute failure denies | All enforced |
 
 The mode in force is the strictest of the modes of the scopes the request falls in. A mode is never lowered automatically (for example on errors or load); lowering a mode is a policy change that goes through review.
 
 In `transform` mode, a would-be deny with no applicable transform is still denied. **Any transform error or unavailable reroute target denies the request in both enforcing modes (`transform` and `fail-closed`) (normative).** A fallback to forwarding the original would be a fail-open path that an attacker can trigger on purpose: by filling the session table, sending malformed input, or getting the reroute target hidden or killed (threat rows P27, G12). Warn-and-forward applies only in `observe` and `warn`. The difference between `transform` and `fail-closed` is only in the would-be-deny column: `transform` lets an applicable transform or reroute rule turn a deny into an allow-with-transform or a reroute; `fail-closed` denies.
+
+**Explicit flow denies are final in `transform` mode (normative; owner decision of 2026-12-09, W1-06b).** A transform or reroute rule may replace only a deny that no explicit flow rule produced:
+
+- **The default deny** (no flow matches). A matching transform flow already decides such a request by itself, so nothing needs replacing.
+- **A class above the destination's ceiling**: the class's own `require` (5.4) is not met by the destination, so every matching flow denies. Only a matching transform flow whose own `require` holds and whose `declassifies_to` (honoured only when the class's `declassifiable_by` lists the transform kind) brings the class within that ceiling, that is to a class whose `require` the destination meets, may replace it. A transform that leaves the class above the ceiling, or does not declassify, does not; neither does a reroute.
+
+A deny produced by an explicit flow rule, through its `deny` outcome (for example `support-no-source-code-out`) or through its own `require` not being met, is final unless that flow sets `transformable = true` (default `false`), which `policy lint` reports as a warning. A redaction of one kind of data says nothing about another, so letting it lift an unrelated category deny would be a silent loosening. Velocity limits, failed reroutes and transforms, and built-in invariants are never replaced. Session taint still records the pre-transform class (5.3).
+
+**As built (W1-06b, UNREVIEWED).** `crates/aegisq-policy/src/data/engine.rs` applies the rule above; `transformable` is in the format and `schemas/aegisq-policy.v2.schema.json`; lint code `transformable-flow`. The resolver's outcome check (6.2, `data/resolve.rs`) now also treats a class's own `require` as a deny, as the engine does, and a test checks that its model and the engine decide the same on generated facts.
 
 ### 7.2 Readiness to move up
 
@@ -585,7 +594,7 @@ default = "warn"                            # raises org observe
 [[flow]]
 id = "support-no-source-code-out"
 match = { categories = ["source-code"], destination = ["*external"] }
-outcome = "deny"
+outcome = "deny"                    # final in transform mode; transformable = true would let a transform replace it (7.1)
 
 [[limit]]
 id = "pii-entities-per-hour"                # same id: overrides with a lower limit only

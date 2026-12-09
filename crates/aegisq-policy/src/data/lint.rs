@@ -11,7 +11,8 @@
 //!   class does not allow, and an org policy without `default_class`;
 //! * warnings: lapsed destination declarations (their `retention` and
 //!   `training_use` read as `unknown`), allow rules that rest on a detector
-//!   alone, unreachable rules, `restricted` declassification, expired and
+//!   alone, unreachable rules, `restricted` declassification, flows marked
+//!   `transformable` (their deny may be replaced in `transform` mode), expired and
 //!   soon-expiring waivers, destinations that require a TEE (unreachable);
 //! * notes: declarations that lapse within 30 days.
 //!
@@ -445,6 +446,14 @@ fn flows(cx: &mut Ctx, p: &DataPolicy) {
                 "detector-only-allow",
                 &loc,
                 "an allowing rule whose only condition on the data is match.detected makes a detector miss an allow; add match.class or match.source",
+            );
+        }
+        if fl.transformable {
+            cx.push(
+                Severity::Warning,
+                "transformable-flow",
+                &loc,
+                "transformable = true: in transform mode, any matching transform or reroute rule may replace the deny this rule produces, even one that transforms another kind of data",
             );
         }
         if checked {

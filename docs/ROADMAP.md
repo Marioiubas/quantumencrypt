@@ -79,6 +79,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] The unified data-policy document and `aegisq policy lint` (W1-04, `experimental-data-policy`, UNREVIEWED)
   - [x] Org to project inheritance with the outcome-based tightening check, `aegisq policy resolve` (W1-05, `experimental-data-policy`, UNREVIEWED)
   - [x] The decision engine and `aegisq policy test`: fixture replay, coverage and the decision-diff gate (W1-06, `experimental-data-policy`, UNREVIEWED)
+  - [x] Explicit flow denies are final in `transform` mode unless the flow is `transformable` (W1-06b, `experimental-data-policy`, UNREVIEWED)
 
 ## Explicit non-goals
 

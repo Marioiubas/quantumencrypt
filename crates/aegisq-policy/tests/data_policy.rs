@@ -256,6 +256,29 @@ fn rules_hold_together() {
 }
 
 #[test]
+fn transformable_defaults_to_false_and_lint_reports_it() {
+    // W1-06b: an explicit flow deny is final in transform mode unless the
+    // flow sets `transformable = true`.
+    let p = policy(&org());
+    assert!(p.file.flow.iter().all(|f| !f.transformable), "transformable defaults to false");
+    assert!(lint_text(&org(), "2027-01-01").findings.iter().all(|f| f.code != "transformable-flow"));
+    let deny = "\n[[flow]]\nid = \"no-pci-out\"\nmatch = { categories = [\"pci\"], destination = [\"*external\"] }\n\
+                transformable = true\noutcome = \"deny\"\n";
+    let text = org() + deny;
+    let p = policy(&text);
+    assert!(p.file.flow.iter().find(|f| f.id == "no-pci-out").unwrap().transformable);
+    let r = lint_text(&text, "2027-01-01");
+    let f = r.findings.iter().find(|f| f.code == "transformable-flow").expect("lint reports a transformable flow");
+    assert_eq!((f.severity, f.location.as_str()), (Severity::Warning, "flow 'no-pci-out'"));
+    // Only a boolean.
+    let err = refused(&(org() + &deny.replace("transformable = true", "transformable = \"yes\"")));
+    assert!(err.contains("invalid"), "{err}");
+    // The explicit false is accepted and not reported.
+    let r = lint_text(&(org() + &deny.replace("transformable = true", "transformable = false")), "2027-01-01");
+    assert!(r.findings.iter().all(|f| f.code != "transformable-flow"));
+}
+
+#[test]
 fn waivers_are_checked_where_they_stand() {
     let w = fixture("waivers.toml");
     for (from, to, why) in [
