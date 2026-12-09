@@ -64,6 +64,19 @@ pub fn inventory() -> String {
     )
 }
 
+/// The schema of the `ai` field a diff carries when its reports have
+/// `ai_assets` (experimental, UNREVIEWED), published apart from the diff
+/// schema as [`report_ai`] is from the report schema.
+pub fn diff_ai() -> String {
+    render::<crate::diff::DiffAiFields>(
+        "AegisQ diff report AI field, schema_version 1 (experimental, UNREVIEWED)",
+        "The `ai` object that `aegisq diff --format json` adds when at least one of its reports carries `ai_assets` \
+         (`aegisq scan --ai`). Experimental and outside the stability contract until reviewed. Generated from the Rust \
+         types; a diff with this field is also valid against aegisq-diff.v1.schema.json, which does not forbid unknown \
+         properties. New asset kinds and changes may be added; a consumer must treat an unknown value as opaque.",
+    )
+}
+
 /// The schema of the diff report (`aegisq diff --format json`).
 pub fn diff() -> String {
     render::<Diff>(

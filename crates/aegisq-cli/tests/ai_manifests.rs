@@ -253,8 +253,10 @@ fn aibom_needs_ai_and_ai_needs_a_path() {
     let out = aegisq(&["scan", FIXTURE, "--aibom", aibom.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--ai"));
+    // --ai works with --image (W1-08b); a directory that is not an image is still refused.
     let out = aegisq(&["scan", "--image", "examples/artefacts", "--ai"]);
     assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not an OCI image layout"), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!aibom.exists());
 }
 

@@ -627,6 +627,7 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
         version,
         assumptions: serde_json::Value::Null,
         findings,
+        ai_assets: None,
         format: InputFormat::Cbom,
         best_effort: !identified,
         notes,

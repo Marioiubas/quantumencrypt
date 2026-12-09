@@ -245,7 +245,7 @@ class ValidateReportTest(unittest.TestCase):
     def copy_schemas(self):
         target = os.path.join(self.tmp, "schemas")
         os.makedirs(os.path.join(target, os.path.dirname(validate_report.AI_SCHEMA)))
-        for name in list(validate_report.KINDS.values()) + [validate_report.AI_SCHEMA]:
+        for name in list(validate_report.KINDS.values()) + [validate_report.AI_SCHEMA, validate_report.DIFF_AI_SCHEMA]:
             shutil.copy(os.path.join(SCHEMAS, name), os.path.join(target, name))
         return target
 
@@ -348,6 +348,37 @@ class ValidateReportTest(unittest.TestCase):
         bad["entries"][0]["change"] = "teleported"
         code, output = self.run_main(self.write(bad))
         self.assertEqual(code, 1, output)
+
+    def test_diff_ai_field_is_validated_against_the_diff_ai_schema(self):
+        doc = minimal_diff()
+        doc["ai"] = {
+            "counts": {"new": 0, "changed": 1, "unsuppressed": 0, "suppressed": 0, "resolved": 0, "unchanged": 0},
+            "entries": [
+                {
+                    "change": "changed",
+                    "fingerprint": "0123456789abcdef",
+                    "kind": "ai-sdk",
+                    "asset": "AI SDK OpenAI",
+                    "location": "app/client.py:12",
+                    "changed": ["route"],
+                    "route_before": "gateway",
+                    "route_after": "default-provider",
+                }
+            ],
+        }
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 0, output)
+        self.assertIn(validate_report.DIFF_AI_SCHEMA, output)
+        # The diff schema alone accepts any `ai`; the AI schema does not.
+        doc["ai"]["entries"][0]["route_after"] = "somewhere"
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 1, output)
+        self.assertIn("ai/entries/0/route_after", output)
+        # A diff without `ai` does not need the AI schema.
+        schemas = self.copy_schemas()
+        os.remove(os.path.join(schemas, validate_report.DIFF_AI_SCHEMA))
+        code, output = self.run_main(self.write(minimal_diff()), "--schema-dir", schemas)
+        self.assertEqual(code, 0, output)
 
     def test_bench_sizes_is_recognised_and_validated(self):
         code, output = self.run_main(self.write(minimal_sizes()))

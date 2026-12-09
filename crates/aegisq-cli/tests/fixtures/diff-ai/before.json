@@ -1,0 +1,127 @@
+{
+  "tool": "aegisq",
+  "schema_version": "1",
+  "version": "1.1.0-dev",
+  "generated": "2026-01-01T00:00:00Z",
+  "subject": "ai-service",
+  "policy_source": null,
+  "assumptions": {},
+  "findings": [],
+  "stats": {},
+  "warnings": [],
+  "ai_assets": [
+    {
+      "kind": "ai-sdk",
+      "provider": "openai",
+      "name": "openai",
+      "ecosystem": "pypi",
+      "location": {
+        "path": "requirements.txt",
+        "line": 3
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "fixed evidence",
+      "notes": [],
+      "fingerprint": "0000000000000000"
+    },
+    {
+      "kind": "vector-db",
+      "provider": "pinecone",
+      "name": "pinecone",
+      "ecosystem": "pypi",
+      "location": {
+        "path": "requirements.txt",
+        "line": 4
+      },
+      "detector": "ai.manifest.dependency",
+      "confidence": "high",
+      "evidence": "fixed evidence",
+      "notes": [],
+      "fingerprint": "0000000000000000"
+    },
+    {
+      "kind": "ai-sdk",
+      "provider": "openai",
+      "name": "OpenAI",
+      "endpoint": {
+        "scheme": "https",
+        "host": "ai-gateway.internal.example"
+      },
+      "route": "gateway",
+      "location": {
+        "path": "app/client.py",
+        "line": 10
+      },
+      "detector": "ai.callsite",
+      "confidence": "high",
+      "evidence": "fixed evidence",
+      "notes": [],
+      "fingerprint": "0000000000000000"
+    },
+    {
+      "kind": "ai-endpoint",
+      "provider": "anthropic",
+      "name": "api.anthropic.com",
+      "endpoint": {
+        "scheme": "https",
+        "host": "api.anthropic.com"
+      },
+      "location": {
+        "path": "config/app.yaml",
+        "line": 2
+      },
+      "detector": "ai.endpoint.config",
+      "confidence": "high",
+      "evidence": "fixed evidence",
+      "notes": [],
+      "fingerprint": "0000000000000000"
+    },
+    {
+      "kind": "ai-model",
+      "provider": "openai",
+      "name": "gpt-4o",
+      "suppressed": "evaluation only",
+      "location": {
+        "path": "app/models.py",
+        "line": 5
+      },
+      "detector": "ai.model.source",
+      "confidence": "high",
+      "evidence": "fixed evidence",
+      "notes": [],
+      "fingerprint": "0000000000000000"
+    },
+    {
+      "kind": "mcp-server",
+      "name": "github",
+      "transport": "stdio",
+      "pinned": true,
+      "command": "npx",
+      "package": "@modelcontextprotocol/server-github",
+      "location": {
+        "path": ".mcp.json",
+        "line": 3
+      },
+      "detector": "ai.mcp.config",
+      "confidence": "high",
+      "evidence": "fixed evidence",
+      "notes": [],
+      "fingerprint": "0000000000000000"
+    },
+    {
+      "kind": "ai-credential",
+      "provider": "openai",
+      "name": "OPENAI_API_KEY",
+      "location": {
+        "path": ".env",
+        "line": 1
+      },
+      "detector": "ai.credential.key-variable",
+      "confidence": "high",
+      "evidence": "fixed evidence",
+      "notes": [],
+      "fingerprint": "0000000000000000"
+    }
+  ]
+}

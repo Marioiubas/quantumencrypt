@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AegisQ diff report AI field, schema_version 1 (experimental, UNREVIEWED)",
+  "description": "The `ai` object that `aegisq diff --format json` adds when at least one of its reports carries `ai_assets` (`aegisq scan --ai`). Experimental and outside the stability contract until reviewed. Generated from the Rust types; a diff with this field is also valid against aegisq-diff.v1.schema.json, which does not forbid unknown properties. New asset kinds and changes may be added; a consumer must treat an unknown value as opaque.",
+  "type": "object",
+  "properties": {
+    "ai": {
+      "$ref": "#/$defs/AiDiff"
+    }
+  },
+  "required": [
+    "ai"
+  ],
+  "$defs": {
+    "AiChange": {
+      "description": "How an AI asset changed between two scans.",
+      "oneOf": [
+        {
+          "description": "Present now, absent before.",
+          "type": "string",
+          "const": "new"
+        },
+        {
+          "description": "Present in both, with a different route, endpoint, transport or pin.",
+          "type": "string",
+          "const": "changed"
+        },
+        {
+          "description": "Suppressed before, active now.",
+          "type": "string",
+          "const": "unsuppressed"
+        },
+        {
+          "description": "Newly suppressed with `aegisq:ignore`, whether or not it existed before.",
+          "type": "string",
+          "const": "suppressed"
+        },
+        {
+          "description": "Present before, no longer detected.",
+          "type": "string",
+          "const": "resolved"
+        },
+        {
+          "description": "Present in both, the same.",
+          "type": "string",
+          "const": "unchanged"
+        }
+      ]
+    },
+    "AiDiff": {
+      "description": "The AI assets' changes between two scans (experimental, UNREVIEWED).\nThey never count towards `--fail-on-new`.",
+      "type": "object",
+      "properties": {
+        "counts": {
+          "description": "AI assets per change; every change is listed, zero included.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AiEntry"
+          }
+        }
+      },
+      "required": [
+        "counts",
+        "entries"
+      ]
+    },
+    "AiEntry": {
+      "description": "One AI asset's change. Only fields a report already carries are copied:\nno evidence and no notes.",
+      "type": "object",
+      "properties": {
+        "asset": {
+          "description": "The kind and the name.",
+          "type": "string"
+        },
+        "change": {
+          "$ref": "#/$defs/AiChange"
+        },
+        "changed": {
+          "description": "For `changed` (and a suppression change that came with one): what changed.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AiField"
+          }
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/AiKind"
+        },
+        "location": {
+          "description": "Location in the newer scan, or in the older one for resolved assets.",
+          "type": "string"
+        },
+        "route_after": {
+          "description": "SDK clients: the route in the newer scan.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiRoute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "route_before": {
+          "description": "SDK clients: the route in the older scan.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AiRoute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "suppression_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "change",
+        "fingerprint",
+        "kind",
+        "asset",
+        "location"
+      ]
+    },
+    "AiField": {
+      "description": "An attribute of an AI asset that a diff compares (its identity aside).",
+      "oneOf": [
+        {
+          "description": "Where an SDK client sends its requests.",
+          "type": "string",
+          "const": "route"
+        },
+        {
+          "description": "The normalised endpoint (scheme, host and port).",
+          "type": "string",
+          "const": "endpoint"
+        },
+        {
+          "description": "An MCP server's transport.",
+          "type": "string",
+          "const": "transport"
+        },
+        {
+          "description": "Whether an MCP server's package or image is pinned.",
+          "type": "string",
+          "const": "pinned"
+        }
+      ]
+    },
+    "AiKind": {
+      "description": "The kind of an AI asset. New kinds may be added within schema version 1;\na consumer must treat a kind it does not know as opaque.",
+      "oneOf": [
+        {
+          "description": "A client library for a hosted or local model API, including cloud\nmodel SDKs that call a model with the workload's cloud identity.",
+          "type": "string",
+          "const": "ai-sdk"
+        },
+        {
+          "description": "An agent or LLM orchestration framework.",
+          "type": "string",
+          "const": "agent-framework"
+        },
+        {
+          "description": "A vector database client or vector search library.",
+          "type": "string",
+          "const": "vector-db"
+        },
+        {
+          "description": "An MCP server listed in an MCP client configuration.",
+          "type": "string",
+          "const": "mcp-server"
+        },
+        {
+          "description": "The host of an AI provider's API.",
+          "type": "string",
+          "const": "ai-endpoint"
+        },
+        {
+          "description": "A model identifier.",
+          "type": "string",
+          "const": "ai-model"
+        },
+        {
+          "description": "An AI provider credential (provider, pattern and location only).",
+          "type": "string",
+          "const": "ai-credential"
+        }
+      ]
+    },
+    "AiRoute": {
+      "description": "Where an SDK client sends its requests, as far as the code shows.",
+      "oneOf": [
+        {
+          "description": "No base URL override: the SDK's default, a direct provider call\nunless an environment variable redirects it.",
+          "type": "string",
+          "const": "default-provider"
+        },
+        {
+          "description": "A base URL that matches a gateway host listed in policy.",
+          "type": "string",
+          "const": "gateway"
+        },
+        {
+          "description": "A base URL to another host.",
+          "type": "string",
+          "const": "other-host"
+        },
+        {
+          "description": "A base URL that could not be resolved statically. Never read as\n`gateway`.",
+          "type": "string",
+          "const": "unresolved"
+        }
+      ]
+    }
+  }
+}

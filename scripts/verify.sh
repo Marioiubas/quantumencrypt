@@ -180,6 +180,10 @@ cargo run --locked --release -q -p aegisq-cli --features experimental-ai -- scan
 "$py" scripts/validate_cbom.py --aibom "$out/ai.aibom.json"
 "$py" scripts/validate_report.py "$out/ai.json"
 "$py" scripts/validate_report.py --kind inventory "$out/ai.feed.jsonl"
+# (W1-08b) a diff with the AI field against both diff schemas.
+cargo run --locked --release -q -p aegisq-cli --features experimental-ai -- diff "$out/ai.json" "$out/ai.json" \
+    --include-unchanged --format json --output "$out/ai.diff.json"
+"$py" scripts/validate_report.py "$out/ai.diff.json"
 
 step "policy packs: the example timeline packs against the rule schema, with a source on every entry"
 "$py" scripts/tests/test_check_policy_packs.py

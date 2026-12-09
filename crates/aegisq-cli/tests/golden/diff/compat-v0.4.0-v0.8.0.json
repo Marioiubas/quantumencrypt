@@ -1,0 +1,632 @@
+{
+  "tool": "aegisq",
+  "schema_version": "1",
+  "version": "1.1.0-dev",
+  "before": {
+    "subject": "simulated-bank",
+    "generated": "2026-01-01T00:00:00Z",
+    "summary": {
+      "total": 61,
+      "by_priority": {
+        "critical": 10,
+        "high": 17,
+        "info": 14,
+        "low": 14,
+        "medium": 6
+      },
+      "by_status": {
+        "classically-broken": 9,
+        "hybrid-pq": 4,
+        "quantum-resistant": 10,
+        "quantum-vulnerable": 32,
+        "reduced-margin": 3,
+        "unknown": 3
+      },
+      "by_asset": {
+        "algorithm": 45,
+        "certificate": 3,
+        "key-material": 3,
+        "library": 6,
+        "protocol": 4
+      },
+      "action_required": 41,
+      "pq_safe": 14,
+      "suppressed": 0
+    }
+  },
+  "after": {
+    "subject": "simulated-bank",
+    "generated": "2026-01-01T00:00:00Z",
+    "summary": {
+      "total": 61,
+      "by_priority": {
+        "critical": 10,
+        "high": 17,
+        "info": 14,
+        "low": 14,
+        "medium": 6
+      },
+      "by_status": {
+        "classically-broken": 9,
+        "hybrid-pq": 4,
+        "quantum-resistant": 10,
+        "quantum-vulnerable": 32,
+        "reduced-margin": 3,
+        "unknown": 3
+      },
+      "by_asset": {
+        "algorithm": 45,
+        "certificate": 3,
+        "key-material": 3,
+        "library": 6,
+        "protocol": 4
+      },
+      "action_required": 41,
+      "pq_safe": 14,
+      "suppressed": 0
+    }
+  },
+  "counts": {
+    "improved": 0,
+    "new": 0,
+    "resolved": 0,
+    "suppressed": 0,
+    "unchanged": 61,
+    "unsuppressed": 0,
+    "worsened": 0
+  },
+  "entries": [
+    {
+      "change": "unchanged",
+      "fingerprint": "6606bd72f0ca0841",
+      "asset": "3DES",
+      "location": "infra/nginx/nginx.conf:10",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "cd51b3180dde9662",
+      "asset": "SHA-1",
+      "location": "infra/nginx/nginx.conf:10",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "0e034097cfd2321b",
+      "asset": "TLS ssl_protocols",
+      "location": "infra/nginx/nginx.conf:9",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "fd2762329331ba34",
+      "asset": "SHA-1",
+      "location": "infra/ssh/sshd_config:4",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "01c3254d33420643",
+      "asset": "3DES",
+      "location": "infra/ssh/sshd_config:6",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "10879155e969ceff",
+      "asset": "certificate legacy-partner.example",
+      "location": "pki/legacy-partner.pem:1",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "c084947d9872d326",
+      "asset": "private key (PKCS#1 RSA)",
+      "location": "secrets/legacy-hsm-export.pem:1",
+      "status": "quantum-vulnerable",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "28a2e46bc04df6ea",
+      "asset": "MD5",
+      "location": "services/identity/identity.py:16",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "40838e6c8a25f082",
+      "asset": "SHA-1",
+      "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java:27",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "22b0a46635f31483",
+      "asset": "AES-ECB",
+      "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java:35",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "bd967889aac9f464",
+      "asset": "ECDH",
+      "location": "infra/nginx/nginx.conf:10",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "f9fd960194d1ec88",
+      "asset": "ECDH-P256",
+      "location": "infra/nginx/nginx.conf:11",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "65481f499960bb10",
+      "asset": "TLS ssl_ecdh_curve",
+      "location": "infra/nginx/nginx.conf:11",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "d2620e8ea2886fc4",
+      "asset": "X25519",
+      "location": "infra/nginx/nginx.conf:11",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "423eac593fb8b51e",
+      "asset": "ECDH-P256",
+      "location": "infra/ssh/sshd_config:4",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "52bb1cf84cbd0a4e",
+      "asset": "FFDH-2048",
+      "location": "infra/ssh/sshd_config:4",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "2df7e83abe929aaa",
+      "asset": "SSH KexAlgorithms",
+      "location": "infra/ssh/sshd_config:4",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "b498fa5571c3ab1a",
+      "asset": "X25519",
+      "location": "infra/ssh/sshd_config:4",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "1a4ada3a743d2725",
+      "asset": "RSA",
+      "location": "services/archive/archive.py:16",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "8548f07c637679e6",
+      "asset": "RSA-3072",
+      "location": "services/archive/archive.py:8",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "90275bfae9ebce77",
+      "asset": "ECDH-P256",
+      "location": "services/interbank/gateway.go:14",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "408adcded0aaab14",
+      "asset": "RSA",
+      "location": "services/interbank/gateway.go:23",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "36d2be76ebc58651",
+      "asset": "ECDH-P256",
+      "location": "services/interbank/gateway.go:30",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "a116146718809039",
+      "asset": "X25519",
+      "location": "services/interbank/gateway.go:30",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "3926eb7c9a6a274e",
+      "asset": "ECDSA-P256",
+      "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java:14",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "0b79143af7ba3c6d",
+      "asset": "ECDSA",
+      "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java:19",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "9d0fbaf2cdd7d011",
+      "asset": "RSA",
+      "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java:27",
+      "status": "quantum-vulnerable",
+      "priority_before": "high",
+      "priority_after": "high"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "9ba41ae702269376",
+      "asset": "X25519",
+      "location": "infra/edge/openssl.cnf:12",
+      "status": "quantum-vulnerable",
+      "priority_before": "medium",
+      "priority_after": "medium"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "ceb0f5fe7f34ebd0",
+      "asset": "certificate Example Bank Root CA",
+      "location": "pki/root-ca.pem:1",
+      "status": "quantum-vulnerable",
+      "priority_before": "medium",
+      "priority_after": "medium"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "a8d17f03b0f6c3b8",
+      "asset": "pypi liboqs-python",
+      "location": "requirements.txt:3",
+      "status": "quantum-resistant",
+      "priority_before": "medium",
+      "priority_after": "medium"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "b35939c9b0bcab73",
+      "asset": "ECDSA-secp256k1",
+      "location": "services/custody/contracts/Vault.sol:11",
+      "status": "quantum-vulnerable",
+      "priority_before": "medium",
+      "priority_after": "medium"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "fb1dbeb81ebb9bfd",
+      "asset": "ECDSA-secp256k1",
+      "location": "services/custody/src/signer.ts:5",
+      "status": "quantum-vulnerable",
+      "priority_before": "medium",
+      "priority_after": "medium"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "fb1dbdb81ebb9a4a",
+      "asset": "ECDSA-secp256k1",
+      "location": "services/custody/src/signer.ts:6",
+      "status": "quantum-vulnerable",
+      "priority_before": "medium",
+      "priority_after": "medium"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "4bfa8712f9d6e23f",
+      "asset": "TLS groups",
+      "location": "infra/edge/openssl.cnf:12",
+      "status": "hybrid-pq",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "ef02b2ecb6a61977",
+      "asset": "AES-128-GCM",
+      "location": "infra/nginx/nginx.conf:10",
+      "status": "reduced-margin",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "73a58e25698f4371",
+      "asset": "RSA",
+      "location": "infra/nginx/nginx.conf:10",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "5dfc849d7170455e",
+      "asset": "public key (OpenSSH ssh-rsa)",
+      "location": "infra/ssh/authorized_keys:1",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "349b604ae24d1ce7",
+      "asset": "public key (OpenSSH ssh-ed25519)",
+      "location": "infra/ssh/authorized_keys:2",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "f9e3ba741d20ac6f",
+      "asset": "Ed25519",
+      "location": "infra/ssh/sshd_config:5",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "1bf57a97c4dc1ffb",
+      "asset": "RSA",
+      "location": "infra/ssh/sshd_config:5",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "dc7cdfdf8ae4fc3d",
+      "asset": "AES-128-CTR",
+      "location": "infra/ssh/sshd_config:6",
+      "status": "reduced-margin",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "22fd131ca4d0149c",
+      "asset": "HMAC-SHA-1",
+      "location": "infra/ssh/sshd_config:7",
+      "status": "reduced-margin",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "0784bfecaf0fb353",
+      "asset": "certificate payments-signing.bank.example",
+      "location": "pki/payments-signing.pem:1",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "6435b295d12b3f3c",
+      "asset": "AES-GCM",
+      "location": "services/archive/archive.py:14",
+      "status": "unknown",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "3e51eea7158506a4",
+      "asset": "npm ethers",
+      "location": "services/custody/package.json:5",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "5a58135de3835607",
+      "asset": "RSA",
+      "location": "services/identity/identity.py:11",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "1c55ed99e2deafb4",
+      "asset": "RSA-2048",
+      "location": "services/identity/identity.py:7",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": "low"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "8c0e53968463346c",
+      "asset": "X25519MLKEM768",
+      "location": "infra/edge/openssl.cnf:12",
+      "status": "hybrid-pq",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "2c451674f1f00faf",
+      "asset": "AES-256-GCM",
+      "location": "infra/nginx/nginx.conf:10",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "fda6c08ca1043221",
+      "asset": "AES-256-GCM",
+      "location": "infra/ssh/sshd_config:6",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "6bcdf7208d59853c",
+      "asset": "HMAC-SHA-256",
+      "location": "infra/ssh/sshd_config:7",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "1fb6756f0346c87e",
+      "asset": "pypi cryptography",
+      "location": "requirements.txt:1",
+      "status": "unknown",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "92badf6316b8cbaa",
+      "asset": "pypi PyJWT",
+      "location": "requirements.txt:2",
+      "status": "unknown",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "a65c790c753a4eef",
+      "asset": "AES-256-GCM",
+      "location": "services/archive/archive.py:12",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "b850c60a071d8d22",
+      "asset": "SHA-256",
+      "location": "services/archive/archive.py:16",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "42e032e25e08c990",
+      "asset": "npm @noble/post-quantum",
+      "location": "services/custody/package.json:6",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "b52291f2211bfe72",
+      "asset": "SHA-256",
+      "location": "services/identity/identity.py:20",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "fbbe76911ae28fc1",
+      "asset": "SHA-256",
+      "location": "services/interbank/gateway.go:23",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "9be71f626bf63d81",
+      "asset": "go github.com/cloudflare/circl",
+      "location": "services/pq-pilot/go.mod:5",
+      "status": "hybrid-pq",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "6a57872cb5b4bab2",
+      "asset": "ML-KEM-768",
+      "location": "services/pq-pilot/kem.go:10",
+      "status": "quantum-resistant",
+      "priority_before": "info",
+      "priority_after": "info"
+    },
+    {
+      "change": "unchanged",
+      "fingerprint": "3feae135344c9bca",
+      "asset": "X25519MLKEM768",
+      "location": "services/pq-pilot/kem.go:16",
+      "status": "hybrid-pq",
+      "priority_before": "info",
+      "priority_after": "info"
+    }
+  ],
+  "warnings": [
+    "The scans were made with different AegisQ versions (0.4.0 and 0.8.0). New or resolved findings may come from changed detection rules."
+  ]
+}

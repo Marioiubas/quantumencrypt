@@ -1,0 +1,155 @@
+{
+  "tool": "aegisq",
+  "schema_version": "1",
+  "version": "1.1.0-dev",
+  "before": {
+    "subject": "simulated-bank",
+    "generated": "2026-01-01T00:00:00Z",
+    "summary": {
+      "total": 57,
+      "by_priority": {
+        "critical": 9,
+        "high": 17,
+        "info": 13,
+        "low": 12,
+        "medium": 6
+      },
+      "by_status": {
+        "classically-broken": 8,
+        "hybrid-pq": 4,
+        "quantum-resistant": 9,
+        "quantum-vulnerable": 30,
+        "reduced-margin": 3,
+        "unknown": 3
+      },
+      "by_asset": {
+        "algorithm": 41,
+        "certificate": 3,
+        "key-material": 3,
+        "library": 6,
+        "protocol": 4
+      },
+      "action_required": 38,
+      "pq_safe": 13,
+      "suppressed": 0
+    }
+  },
+  "after": {
+    "subject": "simulated-bank",
+    "generated": "2026-01-01T00:00:00Z",
+    "summary": {
+      "total": 57,
+      "by_priority": {
+        "critical": 8,
+        "high": 17,
+        "info": 14,
+        "low": 13,
+        "medium": 5
+      },
+      "by_status": {
+        "classically-broken": 7,
+        "hybrid-pq": 4,
+        "quantum-resistant": 10,
+        "quantum-vulnerable": 30,
+        "reduced-margin": 3,
+        "unknown": 3
+      },
+      "by_asset": {
+        "algorithm": 44,
+        "key-material": 3,
+        "library": 6,
+        "protocol": 4
+      },
+      "action_required": 37,
+      "pq_safe": 14,
+      "suppressed": 1
+    }
+  },
+  "counts": {
+    "improved": 0,
+    "new": 4,
+    "resolved": 3,
+    "suppressed": 1,
+    "unchanged": 53,
+    "unsuppressed": 0,
+    "worsened": 0
+  },
+  "entries": [
+    {
+      "change": "new",
+      "fingerprint": "28a2e46bc04df6ea",
+      "asset": "MD5",
+      "location": "services/identity/identity.py:16",
+      "status": "classically-broken",
+      "priority_before": null,
+      "priority_after": "critical"
+    },
+    {
+      "change": "new",
+      "fingerprint": "5a58135de3835607",
+      "asset": "RSA",
+      "location": "services/identity/identity.py:11",
+      "status": "quantum-vulnerable",
+      "priority_before": null,
+      "priority_after": "low"
+    },
+    {
+      "change": "new",
+      "fingerprint": "1c55ed99e2deafb4",
+      "asset": "RSA-2048",
+      "location": "services/identity/identity.py:7",
+      "status": "quantum-vulnerable",
+      "priority_before": null,
+      "priority_after": "low"
+    },
+    {
+      "change": "new",
+      "fingerprint": "b52291f2211bfe72",
+      "asset": "SHA-256",
+      "location": "services/identity/identity.py:20",
+      "status": "quantum-resistant",
+      "priority_before": null,
+      "priority_after": "info"
+    },
+    {
+      "change": "suppressed",
+      "fingerprint": "fd2762329331ba34",
+      "asset": "SHA-1",
+      "location": "infra/ssh/sshd_config:4",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": "critical",
+      "suppression_reason": "legacy jump host, tracked in RISK-7"
+    },
+    {
+      "change": "resolved",
+      "fingerprint": "10879155e969ceff",
+      "asset": "certificate legacy-partner.example",
+      "location": "pki/legacy-partner.pem:1",
+      "status": "classically-broken",
+      "priority_before": "critical",
+      "priority_after": null
+    },
+    {
+      "change": "resolved",
+      "fingerprint": "ceb0f5fe7f34ebd0",
+      "asset": "certificate Example Bank Root CA",
+      "location": "pki/root-ca.pem:1",
+      "status": "quantum-vulnerable",
+      "priority_before": "medium",
+      "priority_after": null
+    },
+    {
+      "change": "resolved",
+      "fingerprint": "0784bfecaf0fb353",
+      "asset": "certificate payments-signing.bank.example",
+      "location": "pki/payments-signing.pem:1",
+      "status": "quantum-vulnerable",
+      "priority_before": "low",
+      "priority_after": null
+    }
+  ],
+  "warnings": [
+    "The scans were made with different AegisQ versions (0.4.0 and 0.8.0). New or resolved findings may come from changed detection rules."
+  ]
+}

@@ -77,6 +77,7 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
     // Everything else gets the rules for files on disk, one level deeper.
     let mut member_stats = ScanStats::default();
     let handled = session.handled;
+    let ai_start = session.ai_assets.len();
     let saved_depth = std::mem::replace(&mut session.depth, depth);
     let mut found = crate::scan_bytes_in(&label, &bytes, &mut member_stats, session);
     session.depth = saved_depth;
@@ -85,9 +86,14 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
         session.warn(&label, "syntax analysis failed or exceeded its time budget; line rules only");
     }
     // `scan` applies `aegisq:ignore` to a file's own text only: a text
-    // member's comments apply to its own findings here.
+    // member's comments apply to its own findings, and to its own AI assets
+    // (never a credential: `suppress::apply_ai`), here. A nested archive's
+    // walker has already done so for each of its members.
     if session.honor_suppressions && !artefact && !found.is_empty() {
         stats.suppressed += crate::suppress::apply(&String::from_utf8_lossy(&bytes), &mut found);
+    }
+    if session.honor_suppressions && !artefact && session.ai_assets.len() > ai_start {
+        crate::suppress::apply_ai(&String::from_utf8_lossy(&bytes), &mut session.ai_assets[ai_start..]);
     }
     stats.suppressed += member_stats.suppressed;
     out.extend(found);

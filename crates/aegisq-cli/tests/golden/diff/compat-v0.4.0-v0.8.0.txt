@@ -1,0 +1,75 @@
+AegisQ diff 1.1.0-dev: simulated-bank (2026-01-01T00:00:00Z) → simulated-bank (2026-01-01T00:00:00Z)
+
+  need action   41 → 41
+  critical      10 → 10
+  high          17 → 17
+  medium        6 → 6
+  low           14 → 14
+  pq-safe       14 → 14
+
+  resolved 0   new 0   worsened 0   improved 0   suppressed 0   unsuppressed 0   unchanged 61
+
+  CHANGE       PRIORITY             ASSET                              LOCATION
+  unchanged    critical             3DES                               infra/nginx/nginx.conf:10
+  unchanged    critical             SHA-1                              infra/nginx/nginx.conf:10
+  unchanged    critical             TLS ssl_protocols                  infra/nginx/nginx.conf:9
+  unchanged    critical             SHA-1                              infra/ssh/sshd_config:4
+  unchanged    critical             3DES                               infra/ssh/sshd_config:6
+  unchanged    critical             certificate legacy-partner.example pki/legacy-partner.pem:1
+  unchanged    critical             private key (PKCS#1 RSA)           secrets/legacy-hsm-export.pem:1
+  unchanged    critical             MD5                                services/identity/identity.py:16
+  unchanged    critical             SHA-1                              services/payments/src/main/java/bank/payments/PaymentSigner.java:27
+  unchanged    critical             AES-ECB                            services/payments/src/main/java/bank/payments/PaymentSigner.java:35
+  unchanged    high                 ECDH                               infra/nginx/nginx.conf:10
+  unchanged    high                 ECDH-P256                          infra/nginx/nginx.conf:11
+  unchanged    high                 TLS ssl_ecdh_curve                 infra/nginx/nginx.conf:11
+  unchanged    high                 X25519                             infra/nginx/nginx.conf:11
+  unchanged    high                 ECDH-P256                          infra/ssh/sshd_config:4
+  unchanged    high                 FFDH-2048                          infra/ssh/sshd_config:4
+  unchanged    high                 SSH KexAlgorithms                  infra/ssh/sshd_config:4
+  unchanged    high                 X25519                             infra/ssh/sshd_config:4
+  unchanged    high                 RSA                                services/archive/archive.py:16
+  unchanged    high                 RSA-3072                           services/archive/archive.py:8
+  unchanged    high                 ECDH-P256                          services/interbank/gateway.go:14
+  unchanged    high                 RSA                                services/interbank/gateway.go:23
+  unchanged    high                 ECDH-P256                          services/interbank/gateway.go:30
+  unchanged    high                 X25519                             services/interbank/gateway.go:30
+  unchanged    high                 ECDSA-P256                         services/payments/src/main/java/bank/payments/PaymentSigner.java:14
+  unchanged    high                 ECDSA                              services/payments/src/main/java/bank/payments/PaymentSigner.java:19
+  unchanged    high                 RSA                                services/payments/src/main/java/bank/payments/PaymentSigner.java:27
+  unchanged    medium               X25519                             infra/edge/openssl.cnf:12
+  unchanged    medium               certificate Example Bank Root CA   pki/root-ca.pem:1
+  unchanged    medium               pypi liboqs-python                 requirements.txt:3
+  unchanged    medium               ECDSA-secp256k1                    services/custody/contracts/Vault.sol:11
+  unchanged    medium               ECDSA-secp256k1                    services/custody/src/signer.ts:5
+  unchanged    medium               ECDSA-secp256k1                    services/custody/src/signer.ts:6
+  unchanged    low                  TLS groups                         infra/edge/openssl.cnf:12
+  unchanged    low                  AES-128-GCM                        infra/nginx/nginx.conf:10
+  unchanged    low                  RSA                                infra/nginx/nginx.conf:10
+  unchanged    low                  public key (OpenSSH ssh-rsa)       infra/ssh/authorized_keys:1
+  unchanged    low                  public key (OpenSSH ssh-ed25519)   infra/ssh/authorized_keys:2
+  unchanged    low                  Ed25519                            infra/ssh/sshd_config:5
+  unchanged    low                  RSA                                infra/ssh/sshd_config:5
+  unchanged    low                  AES-128-CTR                        infra/ssh/sshd_config:6
+  unchanged    low                  HMAC-SHA-1                         infra/ssh/sshd_config:7
+  unchanged    low                  certificate payments-signing.bank… pki/payments-signing.pem:1
+  unchanged    low                  AES-GCM                            services/archive/archive.py:14
+  unchanged    low                  npm ethers                         services/custody/package.json:5
+  unchanged    low                  RSA                                services/identity/identity.py:11
+  unchanged    low                  RSA-2048                           services/identity/identity.py:7
+  unchanged    info                 X25519MLKEM768                     infra/edge/openssl.cnf:12
+  unchanged    info                 AES-256-GCM                        infra/nginx/nginx.conf:10
+  unchanged    info                 AES-256-GCM                        infra/ssh/sshd_config:6
+  unchanged    info                 HMAC-SHA-256                       infra/ssh/sshd_config:7
+  unchanged    info                 pypi cryptography                  requirements.txt:1
+  unchanged    info                 pypi PyJWT                         requirements.txt:2
+  unchanged    info                 AES-256-GCM                        services/archive/archive.py:12
+  unchanged    info                 SHA-256                            services/archive/archive.py:16
+  unchanged    info                 npm @noble/post-quantum            services/custody/package.json:6
+  unchanged    info                 SHA-256                            services/identity/identity.py:20
+  unchanged    info                 SHA-256                            services/interbank/gateway.go:23
+  unchanged    info                 go github.com/cloudflare/circl     services/pq-pilot/go.mod:5
+  unchanged    info                 ML-KEM-768                         services/pq-pilot/kem.go:10
+  unchanged    info                 X25519MLKEM768                     services/pq-pilot/kem.go:16
+
+  warning: The scans were made with different AegisQ versions (0.4.0 and 0.8.0). New or resolved findings may come from changed detection rules.

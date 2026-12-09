@@ -1,0 +1,125 @@
+{
+  "tool": "aegisq",
+  "schema_version": "1",
+  "version": "1.1.0-dev",
+  "before": {
+    "subject": "ai-service",
+    "generated": "2026-01-01T00:00:00Z",
+    "summary": {
+      "total": 0,
+      "by_priority": {
+        "critical": 0,
+        "high": 0,
+        "info": 0,
+        "low": 0,
+        "medium": 0
+      },
+      "by_status": {},
+      "by_asset": {},
+      "action_required": 0,
+      "pq_safe": 0,
+      "suppressed": 0
+    }
+  },
+  "after": {
+    "subject": "ai-service",
+    "generated": "2026-01-01T00:00:00Z",
+    "summary": {
+      "total": 0,
+      "by_priority": {
+        "critical": 0,
+        "high": 0,
+        "info": 0,
+        "low": 0,
+        "medium": 0
+      },
+      "by_status": {},
+      "by_asset": {},
+      "action_required": 0,
+      "pq_safe": 0,
+      "suppressed": 0
+    }
+  },
+  "counts": {
+    "improved": 0,
+    "new": 0,
+    "resolved": 0,
+    "suppressed": 0,
+    "unchanged": 0,
+    "unsuppressed": 0,
+    "worsened": 0
+  },
+  "entries": [],
+  "warnings": [],
+  "ai": {
+    "counts": {
+      "changed": 2,
+      "new": 2,
+      "resolved": 1,
+      "suppressed": 1,
+      "unchanged": 2,
+      "unsuppressed": 1
+    },
+    "entries": [
+      {
+        "change": "new",
+        "fingerprint": "239967b1f89989a3",
+        "kind": "ai-credential",
+        "asset": "AI credential ANTHROPIC_API_KEY",
+        "location": ".env:2"
+      },
+      {
+        "change": "new",
+        "fingerprint": "98a6951c9fa035b6",
+        "kind": "agent-framework",
+        "asset": "agent framework langchain",
+        "location": "requirements.txt:8"
+      },
+      {
+        "change": "changed",
+        "fingerprint": "ab714397ad5c511f",
+        "kind": "mcp-server",
+        "asset": "MCP server github",
+        "location": ".mcp.json:3",
+        "changed": [
+          "pinned"
+        ]
+      },
+      {
+        "change": "changed",
+        "fingerprint": "cc5384c28887fd1c",
+        "kind": "ai-sdk",
+        "asset": "AI SDK OpenAI",
+        "location": "app/client.py:12",
+        "changed": [
+          "route",
+          "endpoint"
+        ],
+        "route_before": "gateway",
+        "route_after": "default-provider"
+      },
+      {
+        "change": "unsuppressed",
+        "fingerprint": "f68bc935819214b2",
+        "kind": "ai-model",
+        "asset": "AI model name gpt-4o",
+        "location": "app/models.py:5"
+      },
+      {
+        "change": "suppressed",
+        "fingerprint": "b88248d72fd3a269",
+        "kind": "ai-endpoint",
+        "asset": "AI endpoint api.anthropic.com",
+        "location": "config/app.yaml:2",
+        "suppression_reason": "approved by the AI review board"
+      },
+      {
+        "change": "resolved",
+        "fingerprint": "aa0ab35188449de0",
+        "kind": "vector-db",
+        "asset": "vector database pinecone",
+        "location": "requirements.txt:4"
+      }
+    ]
+  }
+}

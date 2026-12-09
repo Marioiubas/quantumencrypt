@@ -48,7 +48,9 @@
 //! Whiteouts are applied logically: a finding from a layer whose file a
 //! later layer deletes (`.wh.<name>`, or `.wh..wh..opq` for a directory) or
 //! replaces is kept, with a note that the file is not in the final file
-//! system but still ships in its layer.
+//! system but still ships in its layer. AI assets ([`scan_image_with_ai`],
+//! `aegisq scan --ai --image`) come from the same members through the same
+//! path, but get no such note yet.
 
 use super::archive::{self, clean, Member, Warnings};
 use super::{jar, sniff, ArtefactKind, Budget, LimitExceeded, Limits, Scanned, Session, SNIFF_BYTES};
@@ -132,6 +134,23 @@ pub fn check_local(arg: &str) -> Result<PathBuf, ImageError> {
 /// or a tarball (plain or gzip-compressed) of an OCI layout or of a `docker
 /// save`. Findings are labelled `<image>!<layer digest>!<path in layer>`.
 pub fn scan_image(path: &Path, opts: &ScanOptions) -> Result<ScanResult, ImageError> {
+    scan_image_inner(path, opts, false).map(|(result, _)| result)
+}
+
+/// [`scan_image`], with the AI rules ([`crate::ai`], `aegisq scan --ai
+/// --image`) on every layer member as well: the crypto result is the same
+/// as [`scan_image`]'s, and the AI assets come separately, in canonical
+/// order with their fingerprints, as from [`crate::scan_with_ai`]. An
+/// `aegisq:ignore` in a member's text suppresses that member's AI assets as
+/// on disk (never a credential).
+pub fn scan_image_with_ai(path: &Path, opts: &ScanOptions) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ImageError> {
+    let (result, mut assets) = scan_image_inner(path, opts, true)?;
+    crate::ai::callsite::apply_gateway_hosts(&mut assets, &opts.ai_gateway_hosts);
+    aegisq_core::ai::assign_fingerprints(&mut assets);
+    Ok((result, assets))
+}
+
+fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ImageError> {
     let shown = path.display().to_string();
     let meta = std::fs::metadata(path).map_err(|_| ImageError::NotFound(shown.clone()))?;
     let name = std::fs::canonicalize(path)
@@ -144,6 +163,7 @@ pub fn scan_image(path: &Path, opts: &ScanOptions) -> Result<ScanResult, ImageEr
     let mut session = Session::new(opts.now, opts.syntax_analysis, opts.limits);
     session.honor_suppressions = opts.honor_suppressions;
     session.include_tfstate = opts.include_tfstate;
+    session.ai = ai;
     session.budget.start_artefact();
     session.recognised += 1;
     let limits = opts.limits;
@@ -179,7 +199,8 @@ pub fn scan_image(path: &Path, opts: &ScanOptions) -> Result<ScanResult, ImageEr
     session.handled += 1;
     stats.files_scanned = 1;
     stats.by_kind.insert(KIND_IMAGE.into(), 1);
-    Ok(ScanResult { root: path.to_path_buf(), findings, stats, warnings: session.warnings })
+    let assets = std::mem::take(&mut session.ai_assets);
+    Ok((ScanResult { root: path.to_path_buf(), findings, stats, warnings: session.warnings }, assets))
 }
 
 /// Inflate a gzip-compressed image tarball into memory, within the scan's

@@ -1,0 +1,21 @@
+AegisQ diff 1.1.0-dev: ai-service (2026-01-01T00:00:00Z) → ai-service (2026-01-01T00:00:00Z)
+
+  need action   0 → 0
+  critical      0 → 0
+  high          0 → 0
+  medium        0 → 0
+  low           0 → 0
+  pq-safe       0 → 0
+
+  resolved 0   new 0   worsened 0   improved 0   suppressed 0   unsuppressed 0   unchanged 0
+
+  AI assets (experimental, UNREVIEWED): new 2   changed 2   unsuppressed 1   suppressed 1   resolved 1   unchanged 2
+
+  CHANGE       ASSET                                        LOCATION
+  new          AI credential ANTHROPIC_API_KEY              .env:2
+  new          agent framework langchain                    requirements.txt:8
+  changed      MCP server github                            .mcp.json:3  (pinned)
+  changed      AI SDK OpenAI                                app/client.py:12  (route gateway → default-provider, endpoint)
+  unsuppressed AI model name gpt-4o                         app/models.py:5
+  suppressed   AI endpoint api.anthropic.com                config/app.yaml:2
+  resolved     vector database pinecone                     requirements.txt:4

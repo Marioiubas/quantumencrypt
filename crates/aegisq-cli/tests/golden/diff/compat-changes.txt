@@ -1,0 +1,22 @@
+AegisQ diff 1.1.0-dev: simulated-bank (2026-01-01T00:00:00Z) → simulated-bank (2026-01-01T00:00:00Z)
+
+  need action   38 → 37 (-1)
+  critical      9 → 8 (-1)
+  high          17 → 17
+  medium        6 → 5 (-1)
+  low           12 → 13 (+1)
+  pq-safe       13 → 14 (+1)
+
+  resolved 3   new 4   worsened 0   improved 0   suppressed 1   unsuppressed 0   unchanged 53
+
+  CHANGE       PRIORITY             ASSET                              LOCATION
+  new          critical             MD5                                services/identity/identity.py:16
+  new          low                  RSA                                services/identity/identity.py:11
+  new          low                  RSA-2048                           services/identity/identity.py:7
+  new          info                 SHA-256                            services/identity/identity.py:20
+  suppressed   critical             SHA-1                              infra/ssh/sshd_config:4
+  resolved     critical             certificate legacy-partner.example pki/legacy-partner.pem:1
+  resolved     medium               certificate Example Bank Root CA   pki/root-ca.pem:1
+  resolved     low                  certificate payments-signing.bank… pki/payments-signing.pem:1
+
+  warning: The scans were made with different AegisQ versions (0.4.0 and 0.8.0). New or resolved findings may come from changed detection rules.

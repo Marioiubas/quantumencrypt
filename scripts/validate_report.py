@@ -13,7 +13,10 @@ Each file is one of AegisQ's native JSON formats, recognised by its content
           fields of `aegisq scan --ai` (`ai_assets`, `ai_summary`;
           experimental, UNREVIEWED) is also validated against
           schemas/experimental/aegisq-report-ai.v1.schema.json
-  diff    `aegisq diff --format json`  -> schemas/aegisq-diff.v1.schema.json
+  diff    `aegisq diff --format json`  -> schemas/aegisq-diff.v1.schema.json;
+          a diff with the `ai` field of reports with AI assets
+          (experimental, UNREVIEWED) is also validated against
+          schemas/experimental/aegisq-diff-ai.v1.schema.json
   bench   `aegisq bench kat|sizes --format json`
           -> schemas/aegisq-bench.v1.schema.json
   policy  `aegisq policy check --format json`
@@ -52,6 +55,11 @@ JSON_LINES = ("inventory",)
 # report schema, under experimental/, while AI discovery is experimental.
 AI_SCHEMA = "experimental/aegisq-report-ai.v1.schema.json"
 AI_FIELDS = ("ai_assets", "ai_summary")
+# The same for the `ai` field of a diff (`aegisq diff` of `--ai` reports).
+DIFF_AI_SCHEMA = "experimental/aegisq-diff-ai.v1.schema.json"
+DIFF_AI_FIELDS = ("ai",)
+# Kind -> (extra schema, fields whose presence calls for it).
+EXTRA_SCHEMAS = {"report": (AI_SCHEMA, AI_FIELDS), "diff": (DIFF_AI_SCHEMA, DIFF_AI_FIELDS)}
 DEFAULT_SCHEMA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "schemas")
 # Inputs larger than this are refused rather than parsed.
 MAX_REPORT_BYTES = 256 * 1024 * 1024
@@ -204,14 +212,15 @@ def main(argv=None):
             print(f"error: {err}", file=sys.stderr)
             return 2
         checks = [(KINDS[kind], schemas[kind])]
-        if kind == "report" and any(field in doc for field in AI_FIELDS):
+        extra, fields = EXTRA_SCHEMAS.get(kind, (None, ()))
+        if extra and any(field in doc for field in fields):
             try:
-                if AI_SCHEMA not in schemas:
-                    schemas[AI_SCHEMA] = load_schema_file(args.schema_dir, AI_SCHEMA, jsonschema)
+                if extra not in schemas:
+                    schemas[extra] = load_schema_file(args.schema_dir, extra, jsonschema)
             except SetupError as err:
                 print(f"error: {err}", file=sys.stderr)
                 return 2
-            checks.append((AI_SCHEMA, schemas[AI_SCHEMA]))
+            checks.append((extra, schemas[extra]))
         names = " and ".join(name for name, _ in checks)
         problems = []
         for _, schema in checks:

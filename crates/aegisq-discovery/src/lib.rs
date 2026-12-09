@@ -198,7 +198,13 @@ pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax
 /// warnings). `rel_path` is used for reporting only.
 pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut binary::Session) -> Vec<Finding> {
     let (now, syntax) = (session.now, session.syntax);
-    let file_name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+    // A member's label is `archive!path/in/archive`: a member at the
+    // archive's root is named by what follows the last `!`.
+    let file_name = match session.depth {
+        0 => rel_path.rsplit('/').next(),
+        _ => rel_path.rsplit(['/', '!']).next(),
+    }
+    .unwrap_or(rel_path);
     let ext = Path::new(file_name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     let mut kinds: Vec<&'static str> = Vec::new();
     let mut out = Vec::new();
@@ -325,9 +331,9 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
 /// [`scan`], with the AI rules ([`ai`], `aegisq scan --ai`) as well: the
 /// crypto result is the same as [`scan`]'s, and the AI assets come
 /// separately, in canonical order with their fingerprints. An inline
-/// `aegisq:ignore` suppresses an AI asset of a file on disk as it does a
-/// finding (never a credential); assets of archive members are not
-/// suppressed. With [`ScanOptions::ai_user_home`], the per-user MCP
+/// `aegisq:ignore` suppresses an AI asset of a file on disk, or of a text
+/// member of an archive or image layer, as it does a finding (never a
+/// credential). With [`ScanOptions::ai_user_home`], the per-user MCP
 /// configurations are read as well ([`ai::user_configs`]); no
 /// `aegisq:ignore` applies to them.
 pub fn scan_with_ai(root: &Path, opts: &ScanOptions) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ScanError> {
@@ -596,6 +602,24 @@ mod tests {
 
         let audit = ScanOptions { honor_suppressions: false, ..Default::default() };
         assert!(scan(dir.path(), &audit).unwrap().findings[0].suppressed.is_none());
+    }
+
+    /// A member at an archive's root is named by what follows the last `!`
+    /// of its label, so manifest and configuration rules recognise it; a
+    /// file on disk with `!` in its name is not renamed.
+    #[test]
+    fn archive_root_members_are_named_after_the_last_bang() {
+        let pom = b"<project><dependencies><dependency><groupId>org.bouncycastle</groupId>\
+                    <artifactId>bcprov-jdk18on</artifactId><version>1.78</version></dependency></dependencies></project>\n";
+        let manifest = |path: &str, depth: u32| {
+            let mut s = binary::Session::new(OffsetDateTime::UNIX_EPOCH, false, binary::Limits::default());
+            s.depth = depth;
+            scan_bytes_in(path, pom, &mut ScanStats::default(), &mut s).iter().any(|f| f.detector == "manifest.dependency")
+        };
+        assert!(manifest("pom.xml", 0));
+        assert!(manifest("lib.tar!pom.xml", 1));
+        assert!(manifest("lib.tar!sub/pom.xml", 1));
+        assert!(!manifest("lib.tar!pom.xml", 0), "a file on disk named lib.tar!pom.xml is not a pom.xml");
     }
 
     fn artefact_samples() -> Vec<(&'static str, Vec<u8>)> {

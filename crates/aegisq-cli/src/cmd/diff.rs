@@ -62,8 +62,19 @@ pub fn run(a: DiffArgs) -> Result<ExitCode> {
         super::attest::require_signed(&a.before, &before_bytes, &signers)?;
         super::attest::require_signed(&a.after, &after_bytes, &signers)?;
     }
-    let before = parse_snapshot(&a.before, &before_bytes)?;
-    let after = parse_snapshot(&a.after, &after_bytes)?;
+    let mut before = parse_snapshot(&a.before, &before_bytes)?;
+    let mut after = parse_snapshot(&a.after, &after_bytes)?;
+    // The AI comparison (PLAN_2.0 W1-08b) is experimental: without the
+    // feature, `ai_assets` are ignored and the output is as in 1.0.
+    if !cfg!(feature = "experimental-ai") {
+        before.ai_assets = None;
+        after.ai_assets = None;
+    }
+    for (path, snap) in [(&a.before, &before), (&a.after, &after)] {
+        if let Some(ai) = &snap.ai_assets {
+            ai.check().map_err(|e| anyhow::anyhow!("{} cannot be read: {e}", path.display()))?;
+        }
+    }
     let d = diff::diff(&before, &after, a.include_unchanged);
     let out = match a.format {
         DiffFormat::Text => diff::to_text(&d),

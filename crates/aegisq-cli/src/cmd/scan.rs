@@ -71,7 +71,7 @@ pub struct ScanArgs {
 #[derive(clap::Args)]
 struct AiArgs {
     /// Also discover AI SDKs, endpoints, MCP servers and AI credentials (experimental, UNREVIEWED).
-    #[arg(long, conflicts_with = "image")]
+    #[arg(long)]
     ai: bool,
     /// Also write a CycloneDX 1.6 AIBOM to this file (experimental, UNREVIEWED).
     #[arg(long, value_name = "PATH", requires = "ai")]
@@ -118,6 +118,19 @@ fn scan_ai(_: &std::path::Path, _: &ScanOptions) -> Result<(ScanResult, Option<V
     unreachable!("--ai exists only with the experimental-ai feature")
 }
 
+/// A container image scan with the AI rules on every layer member (`--ai --image`).
+#[cfg(feature = "experimental-ai")]
+fn scan_image_ai(path: &std::path::Path, opts: &ScanOptions) -> Result<(ScanResult, Option<Vec<AiAsset>>)> {
+    eprintln!("aegisq: --ai is experimental and UNREVIEWED: AI discovery is heuristic and its output is outside the stability contract");
+    let (result, assets) = oci::scan_image_with_ai(path, opts)?;
+    Ok((result, Some(assets)))
+}
+
+#[cfg(not(feature = "experimental-ai"))]
+fn scan_image_ai(_: &std::path::Path, _: &ScanOptions) -> Result<(ScanResult, Option<Vec<AiAsset>>)> {
+    unreachable!("--ai exists only with the experimental-ai feature")
+}
+
 /// The scan clock, and whether output must be reproducible. SOURCE_DATE_EPOCH
 /// (https://reproducible-builds.org/specs/source-date-epoch/), when set and
 /// not empty, fixes the clock and implies `--reproducible`; a malformed value
@@ -155,8 +168,8 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     let ai = a.ai.ai;
     #[cfg(not(feature = "experimental-ai"))]
     let ai = false;
-    if ai && a.path.is_none() {
-        bail!("--ai needs a path to scan");
+    if ai && a.path.is_none() && a.image.is_none() {
+        bail!("--ai needs a path to scan or --image");
     }
     // Validate output flags before doing any work.
     parse_priority(&a.out.min_priority)?;
@@ -186,6 +199,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         ..Default::default()
     };
     let (result, ai_assets) = match (image, &a.path) {
+        (Some(path), _) if ai => scan_image_ai(&path, &opts)?,
         (Some(path), _) => (oci::scan_image(&path, &opts)?, None),
         (None, Some(path)) if ai => scan_ai(path, &opts)?,
         (None, Some(path)) => (scan(path, &opts)?, None),

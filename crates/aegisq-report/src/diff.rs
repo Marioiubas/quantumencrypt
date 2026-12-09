@@ -16,6 +16,7 @@
 
 use crate::cbom_in::{self, CbomError};
 use crate::{Summary, SCHEMA_VERSION};
+use aegisq_core::{AiAsset, AiKind, AiRoute};
 use aegisq_policy::{assign_fingerprints, AssessedFinding, Priority};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,10 @@ pub struct Snapshot {
     #[serde(default)]
     pub assumptions: serde_json::Value,
     pub findings: Vec<AssessedFinding>,
+    /// The report's `ai_assets` (`aegisq scan --ai`; experimental,
+    /// UNREVIEWED): `None` when AI discovery did not run, and for a CBOM.
+    #[serde(default)]
+    pub ai_assets: Option<AiAssets>,
     /// What the snapshot was read from.
     #[serde(skip)]
     pub format: InputFormat,
@@ -51,6 +56,48 @@ pub struct Snapshot {
     /// Things the reader left out or had to assume, for the diff's warnings.
     #[serde(skip)]
     pub notes: Vec<String>,
+}
+
+/// The `ai_assets` of a report, as far as this AegisQ can read them. An
+/// asset that does not parse (of a kind added by a later version, say) is
+/// counted in `unreadable` and left out, so a newer report is still read;
+/// the diff says how many were left out.
+///
+/// A value that is not an array at all is kept as `malformed` rather than
+/// refused here, so a build that ignores `ai_assets` reads every report a
+/// 1.0 binary reads; [`AiAssets::check`] refuses it where it is used.
+#[derive(Debug, Clone, Default)]
+pub struct AiAssets {
+    pub assets: Vec<AiAsset>,
+    pub unreadable: usize,
+    pub malformed: bool,
+}
+
+impl AiAssets {
+    /// An error when `ai_assets` is not an array.
+    pub fn check(&self) -> Result<(), String> {
+        match self.malformed {
+            true => Err("its ai_assets is not an array of AI assets".into()),
+            false => Ok(()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AiAssets {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut out = AiAssets::default();
+        let serde_json::Value::Array(raw) = serde_json::Value::deserialize(d)? else {
+            out.malformed = true;
+            return Ok(out);
+        };
+        for v in raw {
+            match serde_json::from_value::<AiAsset>(v) {
+                Ok(a) => out.assets.push(a),
+                Err(_) => out.unreadable += 1,
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// The input formats a [`Snapshot`] is read from.
@@ -102,6 +149,9 @@ impl Snapshot {
             )));
         }
         assign_fingerprints(&mut snap.findings);
+        if let Some(ai) = &mut snap.ai_assets {
+            aegisq_core::ai::assign_fingerprints(&mut ai.assets);
+        }
         Ok(snap)
     }
 
@@ -205,6 +255,238 @@ pub struct Diff {
     /// so findings were matched by component and location, best effort.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub best_effort: bool,
+    /// The AI assets' changes (experimental, UNREVIEWED): present only when
+    /// at least one report carries `ai_assets`. Described by its own schema
+    /// ([`DiffAiFields`]), not the published diff schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub ai: Option<AiDiff>,
+}
+
+/// The AI field of a diff, for its own schema
+/// (`schemas/experimental/aegisq-diff-ai.v1.schema.json`), kept out of the
+/// published diff schema while AI discovery is experimental.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct DiffAiFields {
+    pub ai: AiDiff,
+}
+
+/// How an AI asset changed between two scans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiChange {
+    /// Present now, absent before.
+    New,
+    /// Present in both, with a different route, endpoint, transport or pin.
+    Changed,
+    /// Suppressed before, active now.
+    Unsuppressed,
+    /// Newly suppressed with `aegisq:ignore`, whether or not it existed before.
+    Suppressed,
+    /// Present before, no longer detected.
+    Resolved,
+    /// Present in both, the same.
+    Unchanged,
+}
+
+impl AiChange {
+    pub const ALL: [AiChange; 6] =
+        [AiChange::New, AiChange::Changed, AiChange::Unsuppressed, AiChange::Suppressed, AiChange::Resolved, AiChange::Unchanged];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AiChange::New => "new",
+            AiChange::Changed => "changed",
+            AiChange::Unsuppressed => "unsuppressed",
+            AiChange::Suppressed => "suppressed",
+            AiChange::Resolved => "resolved",
+            AiChange::Unchanged => "unchanged",
+        }
+    }
+}
+
+/// An attribute of an AI asset that a diff compares (its identity aside).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AiField {
+    /// Where an SDK client sends its requests.
+    Route,
+    /// The normalised endpoint (scheme, host and port).
+    Endpoint,
+    /// An MCP server's transport.
+    Transport,
+    /// Whether an MCP server's package or image is pinned.
+    Pinned,
+}
+
+impl AiField {
+    pub fn label(self) -> &'static str {
+        match self {
+            AiField::Route => "route",
+            AiField::Endpoint => "endpoint",
+            AiField::Transport => "transport",
+            AiField::Pinned => "pinned",
+        }
+    }
+}
+
+/// One AI asset's change. Only fields a report already carries are copied:
+/// no evidence and no notes.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AiEntry {
+    pub change: AiChange,
+    pub fingerprint: String,
+    pub kind: AiKind,
+    /// The kind and the name.
+    pub asset: String,
+    /// Location in the newer scan, or in the older one for resolved assets.
+    pub location: String,
+    /// For `changed` (and a suppression change that came with one): what changed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<AiField>,
+    /// SDK clients: the route in the older scan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_before: Option<AiRoute>,
+    /// SDK clients: the route in the newer scan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_after: Option<AiRoute>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppression_reason: Option<String>,
+}
+
+/// The AI assets' changes between two scans (experimental, UNREVIEWED).
+/// They never count towards `--fail-on-new`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AiDiff {
+    /// AI assets per change; every change is listed, zero included.
+    pub counts: BTreeMap<String, usize>,
+    pub entries: Vec<AiEntry>,
+}
+
+impl AiDiff {
+    pub fn count(&self, c: AiChange) -> usize {
+        self.counts.get(c.label()).copied().unwrap_or(0)
+    }
+}
+
+fn route_label(r: AiRoute) -> &'static str {
+    match r {
+        AiRoute::DefaultProvider => "default-provider",
+        AiRoute::Gateway => "gateway",
+        AiRoute::OtherHost => "other-host",
+        AiRoute::Unresolved => "unresolved",
+    }
+}
+
+fn changed_fields(b: &AiAsset, a: &AiAsset) -> Vec<AiField> {
+    let mut out = Vec::new();
+    if b.route != a.route {
+        out.push(AiField::Route);
+    }
+    if b.endpoint != a.endpoint {
+        out.push(AiField::Endpoint);
+    }
+    if b.transport != a.transport {
+        out.push(AiField::Transport);
+    }
+    if b.pinned != a.pinned {
+        out.push(AiField::Pinned);
+    }
+    out
+}
+
+fn ai_entry(change: AiChange, a: &AiAsset, before: Option<&AiAsset>, after: Option<&AiAsset>, changed: Vec<AiField>) -> AiEntry {
+    AiEntry {
+        change,
+        fingerprint: a.fingerprint.clone(),
+        kind: a.kind,
+        asset: a.display_name(),
+        location: a.location.to_string(),
+        changed,
+        route_before: before.and_then(|b| b.route),
+        route_after: after.and_then(|x| x.route),
+        suppression_reason: a.suppressed.clone(),
+    }
+}
+
+/// Compare the AI assets of two snapshots by fingerprint. `None` when
+/// neither carries `ai_assets`. Warnings say when only one scan ran AI
+/// discovery and when assets could not be read.
+fn ai_diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool, warnings: &mut Vec<String>) -> Option<AiDiff> {
+    if before.ai_assets.is_none() && after.ai_assets.is_none() {
+        return None;
+    }
+    match (&before.ai_assets, &after.ai_assets) {
+        (None, Some(_)) => {
+            warnings.push("Only the later scan ran AI discovery (aegisq scan --ai), so every AI asset is shown as new.".into())
+        }
+        (Some(_), None) => {
+            warnings.push("Only the earlier scan ran AI discovery (aegisq scan --ai), so every AI asset is shown as resolved.".into())
+        }
+        _ => {}
+    }
+    for (side, snap) in [("earlier", before), ("later", after)] {
+        let n = snap.ai_assets.as_ref().map_or(0, |a| a.unreadable);
+        if n > 0 {
+            let (s, verb) = if n == 1 { ("", "was") } else { ("s", "were") };
+            warnings.push(format!(
+                "{n} AI asset{s} in the {side} report could not be read by this AegisQ (written by a later version?) and {verb} left out of the AI comparison."
+            ));
+        }
+    }
+    let none: &[AiAsset] = &[];
+    let assets = |s: &'_ Snapshot| -> BTreeMap<String, AiAsset> {
+        s.ai_assets.as_ref().map_or(none, |a| a.assets.as_slice()).iter().map(|a| (a.fingerprint.clone(), a.clone())).collect()
+    };
+    let (old, new) = (assets(before), assets(after));
+    let mut counts: BTreeMap<String, usize> = AiChange::ALL.iter().map(|c| (c.label().to_string(), 0)).collect();
+    let mut entries = Vec::new();
+    for (fp, a) in &new {
+        let e = match old.get(fp) {
+            None if a.is_active() => ai_entry(AiChange::New, a, None, Some(a), Vec::new()),
+            None => ai_entry(AiChange::Suppressed, a, None, Some(a), Vec::new()),
+            Some(b) => {
+                let changed = changed_fields(b, a);
+                let change = match (b.is_active(), a.is_active()) {
+                    (true, false) => AiChange::Suppressed,
+                    (false, true) => AiChange::Unsuppressed,
+                    (false, false) => continue,
+                    (true, true) if changed.is_empty() => AiChange::Unchanged,
+                    (true, true) => AiChange::Changed,
+                };
+                ai_entry(change, a, Some(b), Some(a), changed)
+            }
+        };
+        *counts.entry(e.change.label().into()).or_default() += 1;
+        if e.change != AiChange::Unchanged || include_unchanged {
+            entries.push(e);
+        }
+    }
+    for (fp, b) in &old {
+        if !new.contains_key(fp) && b.is_active() {
+            *counts.entry(AiChange::Resolved.label().into()).or_default() += 1;
+            entries.push(ai_entry(AiChange::Resolved, b, Some(b), None, Vec::new()));
+        }
+    }
+    entries.sort_by(|x, y| {
+        x.change.cmp(&y.change).then(x.location.cmp(&y.location)).then(x.asset.cmp(&y.asset)).then(x.fingerprint.cmp(&y.fingerprint))
+    });
+    Some(AiDiff { counts, entries })
+}
+
+/// What changed about an AI asset, for people: `route gateway → default-provider, endpoint`.
+fn ai_detail(e: &AiEntry) -> String {
+    e.changed
+        .iter()
+        .map(|f| match (f, e.route_before, e.route_after) {
+            (AiField::Route, b, a) => {
+                let l = |r: Option<AiRoute>| r.map_or("none", route_label);
+                format!("route {} → {}", l(b), l(a))
+            }
+            _ => f.label().to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn entry(change: Change, f: &AssessedFinding, before: Option<Priority>, after: Option<Priority>) -> Entry {
@@ -298,6 +580,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
             before.version, after.version
         ));
     }
+    let ai = ai_diff(before, after, include_unchanged, &mut warnings);
 
     Diff {
         tool: "aegisq",
@@ -309,6 +592,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         entries,
         warnings,
         best_effort,
+        ai,
     }
 }
 
@@ -378,6 +662,22 @@ pub fn to_text(d: &Diff) -> String {
             let asset: String =
                 if e.asset.chars().count() > 34 { e.asset.chars().take(33).collect::<String>() + "…" } else { e.asset.clone() };
             let _ = writeln!(o, "  {:<12} {:<20} {:<34} {}", e.change.label(), movement(e), asset, e.location);
+        }
+    }
+    if let Some(ai) = &d.ai {
+        let _ = writeln!(o);
+        let counts: Vec<String> = AiChange::ALL.iter().map(|c| format!("{} {}", c.label(), ai.count(*c))).collect();
+        let _ = writeln!(o, "  AI assets (experimental, UNREVIEWED): {}", counts.join("   "));
+        if !ai.entries.is_empty() {
+            let _ = writeln!(o);
+            let _ = writeln!(o, "  {:<12} {:<44} LOCATION", "CHANGE", "ASSET");
+            for e in &ai.entries {
+                let asset: String =
+                    if e.asset.chars().count() > 44 { e.asset.chars().take(43).collect::<String>() + "…" } else { e.asset.clone() };
+                let detail = ai_detail(e);
+                let detail = if detail.is_empty() { String::new() } else { format!("  ({detail})") };
+                let _ = writeln!(o, "  {:<12} {:<44} {}{detail}", e.change.label(), asset, e.location);
+            }
         }
     }
     for w in &d.warnings {
@@ -450,6 +750,32 @@ pub fn to_markdown(d: &Diff) -> String {
         }
         let _ = writeln!(o);
     }
+    if let Some(ai) = &d.ai {
+        let _ = writeln!(o, "## AI assets (experimental, UNREVIEWED)\n");
+        let _ = writeln!(
+            o,
+            "AI assets are compared by fingerprint (path, rule, kind, provider and name), apart from the cryptographic findings, \
+             and never count towards `--fail-on-new`. *Resolved* means not detected by static analysis in the newer scan, not that \
+             the AI use is gone. Approval against a policy's approved lists is not recorded in a report, so it is not compared here.\n"
+        );
+        let _ = writeln!(o, "| Change | Count |\n|---|---:|");
+        for c in AiChange::ALL {
+            let _ = writeln!(o, "| {} | {} |", c.label(), ai.count(c));
+        }
+        let _ = writeln!(o);
+        if !ai.entries.is_empty() {
+            let _ = writeln!(o, "| Change | Asset | Location | Detail |\n|---|---|---|---|");
+            for e in &ai.entries {
+                let mut detail = ai_detail(e);
+                if let Some(r) = &e.suppression_reason {
+                    let r = if r.is_empty() { "no reason given" } else { r };
+                    detail = if detail.is_empty() { format!("suppressed: {r}") } else { format!("{detail}; suppressed: {r}") };
+                }
+                let _ = writeln!(o, "| {} | {} | `{}` | {} |", e.change.label(), esc(&e.asset), esc(&e.location), esc(&detail));
+            }
+            let _ = writeln!(o);
+        }
+    }
     let _ = writeln!(o, "## How to read this\n");
     let _ = writeln!(
         o,
@@ -474,6 +800,7 @@ mod tests {
             version: String::new(),
             assumptions: serde_json::Value::Null,
             findings: assess_all(findings, &Policy::default()),
+            ai_assets: None,
             format: InputFormat::AegisqJson,
             best_effort: false,
             notes: vec![],
@@ -554,6 +881,71 @@ mod tests {
         let d = diff(&snap(vec![]), &snap(vec![]), false);
         let v: serde_json::Value = serde_json::from_str(&d.to_json()).unwrap();
         assert_eq!(v["schema_version"], "1");
+    }
+
+    fn ai(kind: aegisq_core::AiKind, name: &str, line: usize) -> AiAsset {
+        AiAsset::new(kind, name, Location { path: "app.py".into(), line: Some(line) }, "ai.t", aegisq_core::Confidence::High)
+    }
+
+    fn with_ai(mut assets: Vec<AiAsset>) -> Snapshot {
+        aegisq_core::ai::assign_fingerprints(&mut assets);
+        let mut s = snap(vec![]);
+        s.ai_assets = Some(AiAssets { assets, ..AiAssets::default() });
+        s
+    }
+
+    #[test]
+    fn no_ai_assets_no_ai_field() {
+        let d = diff(&snap(vec![]), &snap(vec![]), true);
+        assert!(d.ai.is_none());
+        assert!(!d.to_json().contains("\"ai\""));
+    }
+
+    #[test]
+    fn ai_route_change_suppression_and_resolution() {
+        use aegisq_core::AiKind::*;
+        let mut sdk = ai(AiSdk, "OpenAI", 3);
+        sdk.route = Some(AiRoute::Gateway);
+        let mut sdk2 = ai(AiSdk, "OpenAI", 9);
+        sdk2.route = Some(AiRoute::OtherHost);
+        let mut cred = ai(AiCredential, "OPENAI_API_KEY", 1);
+        let before = with_ai(vec![sdk, ai(VectorDb, "chromadb", 2), cred.clone(), ai(AiModel, "gpt-4o", 4)]);
+        cred.notes.push("note".into());
+        let mut model = ai(AiModel, "gpt-4o", 4);
+        model.suppressed = Some("evaluation".into());
+        let after = with_ai(vec![sdk2, cred, model, ai(AiEndpoint, "api.openai.com", 5)]);
+        let d = diff(&before, &after, false);
+        let a = d.ai.as_ref().expect("ai");
+        let counts: Vec<usize> = AiChange::ALL.iter().map(|c| a.count(*c)).collect();
+        // new, changed, unsuppressed, suppressed, resolved, unchanged
+        assert_eq!(counts, [1, 1, 0, 1, 1, 1]);
+        let changed = a.entries.iter().find(|e| e.change == AiChange::Changed).unwrap();
+        assert_eq!(changed.changed, [AiField::Route]);
+        assert_eq!((changed.route_before, changed.route_after), (Some(AiRoute::Gateway), Some(AiRoute::OtherHost)));
+        assert!(to_text(&d).contains("route gateway → other-host"), "{}", to_text(&d));
+        assert!(to_markdown(&d).contains("suppressed: evaluation"));
+        // AI changes never gate --fail-on-new, and the crypto counts stay empty.
+        assert_eq!(d.regressions_at_or_above(Priority::Info), 0);
+        assert!(d.entries.is_empty());
+        // The reverse: the endpoint is resolved, the model unsuppressed.
+        let back = diff(&after, &before, false);
+        let b = back.ai.unwrap();
+        assert_eq!((b.count(AiChange::Resolved), b.count(AiChange::Unsuppressed)), (1, 1));
+    }
+
+    #[test]
+    fn unknown_ai_kinds_are_left_out_and_counted() {
+        let r = serde_json::json!({"subject": "s", "generated": "t", "findings": [],
+            "ai_assets": [{"kind": "from-the-future", "name": "x"}, {"kind": "ai-sdk"}]});
+        let s = Snapshot::from_json(&r.to_string()).unwrap();
+        assert_eq!(s.ai_assets.as_ref().map(|a| (a.assets.len(), a.unreadable)), Some((0, 2)));
+        let d = diff(&s, &s, false);
+        assert!(d.warnings.iter().any(|w| w.starts_with("2 AI assets in the earlier report")), "{:?}", d.warnings);
+        // `ai_assets` that is not an array is read (a build that ignores it
+        // reads what 1.0 reads) and refused by `check`.
+        let odd = Snapshot::from_json(r#"{"subject": "s", "generated": "t", "findings": [], "ai_assets": 3}"#).unwrap();
+        assert!(odd.ai_assets.unwrap().check().is_err());
+        assert!(s.ai_assets.unwrap().check().is_ok());
     }
 
     #[test]
