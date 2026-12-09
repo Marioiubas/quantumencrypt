@@ -278,6 +278,63 @@ Acceptance:
 - 1.0 diff goldens unchanged for reports without `ai_assets`; new AI diff goldens pinned.
 - `scan --ai --image` finds AI assets in a fixture image; credential findings inside layers stay unsuppressible.
 
+### Fixes from the W1 AI-assisted pre-review
+
+The confirmed findings of [docs/review/w1-ai-prereview.md](review/w1-ai-prereview.md) (commit 204d181), grouped by file ownership. Each fix adds a test or fixture that fails without it. Design changes are proposals answering a finding; they stay pending the named human review of P0a, and for cryptographic designs the text only records the concern and the proposed direction.
+
+#### W1-18a-review-ai: AI discovery and AI output fixes
+
+Findings: PR-ai-discovery (all confirmed: docker/podman and npx flags whose value is taken as the image or package, MCP `command` copied verbatim, quadratic endpoint/model scan, model rule copying raw values), PR-ast (Python comments inside implicitly concatenated strings; suppression reasons on AI assets carrying key fragments), PR-outputs (AIBOM dropping a remote MCP endpoint without `type`, AIBOM merging distinct servers that share a name, feed idempotency key colliding across repositories).
+
+Owns: `crates/aegisq-discovery/src/ai/`, `ast/python.rs`, `suppress.rs`, `crates/aegisq-report/src/aibom.rs`, `feed.rs` and the feed schema  
+Depends on: W1-08b  
+Gate: G-SEC (also edits `scripts/check_review_gates.py` and `docs/REVIEW_GATES.md` for the gate list only)
+
+Acceptance:
+- Canaries for `podman run --creds`, `docker run --env-file`/unknown value flags, `npx --registry`/config flags and an MCP `command` with embedded arguments: no value reaches any output format.
+- A 1 MiB single-line source file scans in linear time (test with a time bound well above the measured time).
+- Each AIBOM and feed finding has a regression test; the feed schema change is additive or versioned.
+- `ai/mcp.rs`, `ai/user_configs.rs` and `ai/callsite.rs` are added to GATED in `scripts/check_review_gates.py` and `docs/REVIEW_GATES.md` (follow-up from W1-09/W1-08), each listed as "no human review recorded".
+
+#### W1-18b-review-policy-parse: Data-policy parser fixes
+
+Findings: PR-policy-parse (limit `window` panic on a multi-byte last character, parse errors echoing source lines and values, `credential_ref` accepting token-shaped values).
+
+Owns: `crates/aegisq-policy/src/data/format.rs`, `data/lint.rs`, fuzz target `data_policy`  
+Depends on: W1-06b  
+Gate: G-SEC
+
+Acceptance:
+- The fuzz target runs 60 s clean with a multi-byte seed added to the corpus.
+- No parse error message contains input text beyond the key path and a fixed description (canary with a marker value).
+- A token-shaped `credential_ref` is refused, reporting only the pattern name.
+
+#### W1-18c-review-policy-engine: Decision semantics and resolver fixes
+
+Findings: PR-policy-design-1 (category any-of match lets uncovered categories through: for allow and transform outcomes the request's categories must be covered, uncovered ones fall to default deny), PR-policy-design-2 (combine every required transform in a defined order, deny if they cannot be combined; the resolver compares transform sets), PR-policy-design-3 (a reroute or kill-switch fallback takes the target's full decision, transform included), PR-policy-design-4 (destination waivers scoped by class so they cannot bypass `waivable = false`), and PR-policy-engine (class-keyed mode scopes, waivers and velocity limits in the classification check; velocity limits not bypassable in `transform` mode; the reroute-to-deny limit tightening resolves).
+
+Owns: `crates/aegisq-policy/src/data/engine.rs`, `data/resolve.rs`, `docs/design/data-policy.md`, `examples/data-policy/`  
+Depends on: W1-18b  
+Gate: G-SEC
+
+Acceptance:
+- A fixture per finding that fails before the fix.
+- The differential test (engine vs. reference model) covers multi-category requests, combined transforms, reroutes with a transforming target and class-keyed scopes, and agrees on generated facts.
+- data-policy.md states each rule, marked as a change answering the pre-review.
+
+#### W1-18d-review-designs: Architecture, threat model, DLP and ledger designs
+
+Findings: PR-arch (durable session taint and principal floor; required agent-user intersection by default; decision records without prompt/response lengths; key-shaped values rejected in every mode; sink-clearance check on MCP sampling responses; threat-row cross-references) and PR-crypto-design (ledger truncation detected through checkpoints; prefix deletion tied to retention; rehydration before output parsing reconsidered; streaming DLP window measured on normalised text; retention-bound crypto-shredding with per-tenant keys).
+
+Owns: `docs/design/privacy-architecture.md`, `privacy-threat-model.md`, `pseudonymization-dlp.md`, `vault-and-ledger.md`  
+Depends on: nothing  
+Gate: P0a (design text only; no code). For the cryptographic items the change records the concern and a proposed direction for the human crypto reviewer; it decides nothing.
+
+Acceptance:
+- Each confirmed finding is answered in the text or listed as an open question for the named reviewers, with its PR- ID.
+- New or corrected P-rows for every new threat; cross-references checked.
+- The wording test passes.
+
 ### Blocked on P0a human approval (enforcement track)
 
 None of these starts before the owner creates the gateway repository and P0a approves the relevant design. Each needs its own G-SEC review, and P0b before production customer data.
