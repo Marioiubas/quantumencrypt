@@ -76,22 +76,31 @@
 //! flow whose `require`, or whose class's own `require` (section 5.4), is
 //! not met denies; a permissive decision stands only when every category
 //! of the request is covered by a matching flow of that outcome (for a
-//! transform, by its `transform.categories` too), otherwise the request
-//! falls to the default deny (PR-policy-design-1); the transforms of every
+//! transform, by its `transform.categories` too), and every source and
+//! detection by a matching permissive flow that names it or leaves its
+//! list out, otherwise the request falls to the default deny
+//! (PR-policy-design-1, W1-19a); every request carries a category, the
+//! built-in `uncategorised` for content that gets no other; the transforms of every
 //! matching transform flow are combined (drop-field, then redact); and a
 //! reroute takes the target's decision with its transforms
 //! (PR-policy-design-3). [`reference_decision`] is that model, and a test
 //! checks that the engine decides the same on generated facts.
 //!
-//! Coverage makes matching non-monotone in the category set (one more
-//! category can turn an allow into a deny), so the search builds candidate
-//! facts from certificates rather than one witness value per list: a
-//! witness for what the later side decides (the values of one of its flows,
-//! or one category of the policy or a sentinel for any other), plus, for
-//! the earlier side, either a witness of one restrictive flow or, per
-//! category, the source and detector values of one covering flow. A
-//! counterexample exists only if one built that way exists, so the search
-//! is exact for those semantics; it is bounded by [`MAX_CHECK_STEPS`]: a
+//! Coverage makes matching non-monotone in the category, source and
+//! detection sets (one more value can turn an allow into a deny), so the
+//! search builds candidate facts from certificates rather than one witness
+//! value per list: a witness for what the later side decides (the values
+//! of one of its flows, or one value of a dimension that its permissive
+//! flows may leave uncovered: a named one, or one that stands for every
+//! unnamed one), at least one category, plus, for the earlier side, either
+//! a witness of one restrictive flow or a covering: covering flows chosen
+//! one uncovered value at a time, each with the witness values that make
+//! it match, which must be covered in turn. A smallest counterexample is
+//! made of such values, so the search is exact for those semantics. A
+//! project binding or detector that gives categories to data the org gives
+//! none is checked both with and without `uncategorised` after the change,
+//! since that data may have been the request's only uncategorised part.
+//! The search is bounded by [`MAX_CHECK_STEPS`]: a
 //! pair of policies too large to check is refused, never resolved
 //! unchecked. Built-in
 //! invariants (credential egress, kill switch, unknown destination, TEE) are
@@ -106,7 +115,7 @@
 use super::engine;
 use super::format::{
     self, Class, DataPolicy, Destination, Document, Flow, FlowMatch, FormatError, Level, Mode, ModeScope, OnExceed, Operation, SourceMatch,
-    TlsVersion, TransformKind, EXTERNAL_SET,
+    TlsVersion, TransformKind, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
 use crate::rules::Action;
 use globset::GlobBuilder;
@@ -905,9 +914,36 @@ struct Fact<'a> {
     detected: BTreeSet<&'a str>,
 }
 
-impl Fact<'_> {
+/// One value of a request's facts, in its dimension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Elem<'a> {
+    Category(&'a str),
+    Source(&'a str),
+    Detected(&'a str),
+}
+
+impl<'a> Fact<'a> {
     fn none() -> Self {
         Fact { class: Class::Public, categories: BTreeSet::new(), sources: BTreeSet::new(), detected: BTreeSet::new() }
+    }
+
+    fn extend(&mut self, elems: impl IntoIterator<Item = Elem<'a>>) {
+        for e in elems {
+            match e {
+                Elem::Category(c) => self.categories.insert(c),
+                Elem::Source(s) => self.sources.insert(s),
+                Elem::Detected(d) => self.detected.insert(d),
+            };
+        }
+    }
+
+    /// Every category, source and detection, in that order.
+    fn elems(&self) -> impl Iterator<Item = Elem<'a>> + '_ {
+        self.categories
+            .iter()
+            .map(|c| Elem::Category(c))
+            .chain(self.sources.iter().map(|s| Elem::Source(s)))
+            .chain(self.detected.iter().map(|d| Elem::Detected(d)))
     }
 }
 
@@ -929,13 +965,24 @@ impl<'a> Change<'a> {
         Change { why: why.into(), floor, categories: BTreeSet::new(), sources: BTreeSet::new(), pre: Fact::none() }
     }
 
-    fn apply(&self, f: &Fact<'a>) -> Fact<'a> {
-        Fact {
+    /// The facts after the change. A change that gives categories to data
+    /// the org gives none (`pre` has no categories) may also take away
+    /// `uncategorised`, when that data was the only uncategorised part
+    /// (W1-19a); both are checked.
+    fn apply(&self, f: &Fact<'a>) -> Vec<Fact<'a>> {
+        let moved = Fact {
             class: f.class.max(self.floor),
             categories: f.categories.union(&self.categories).copied().collect(),
             sources: f.sources.union(&self.sources).copied().collect(),
             detected: f.detected.clone(),
+        };
+        let mut out = vec![moved.clone()];
+        if !self.categories.is_empty() && self.pre.categories.is_empty() && moved.categories.contains(UNCATEGORISED_CATEGORY) {
+            let mut dropped = moved;
+            dropped.categories.remove(UNCATEGORISED_CATEGORY);
+            out.push(dropped);
         }
+        out
     }
 }
 
@@ -1123,9 +1170,6 @@ struct Violation {
     after: Dec,
 }
 
-/// A source and a detector witness of one flow.
-type Witness<'a> = (Option<&'a str>, Option<&'a str>);
-
 impl Checker {
     fn step(&mut self, n: u64) -> Result<(), ResolveError> {
         self.steps += n;
@@ -1199,10 +1243,11 @@ impl Checker {
 
     /// One cell: a class, destination, operation and lapse window. The
     /// candidate facts are built from certificates (module docs): a witness
-    /// for what `b` decides, at most one more category so the request has
-    /// one, and either a witness of a restrictive flow of `a` or, for each
-    /// category of the request after the change, a witness of a permissive
-    /// flow of `a` that covers it.
+    /// for what `b` decides (the values of one of its flows, or one value
+    /// of any dimension that a permissive flow of `b` may leave uncovered),
+    /// at least one category so the request has one, and either a witness
+    /// of a restrictive flow of `a` or a covering of the facts after the
+    /// change by permissive flows of `a` ([`Checker::coverings`]).
     #[allow(clippy::too_many_arguments)]
     fn cell(
         &mut self,
@@ -1221,59 +1266,62 @@ impl Checker {
             a.flows.iter().filter(|f| single(&f.matcher, after, dest, op)).map(|f| (*f, a.outcome(f, after, &dest.id, lapsed_a))).collect();
         let pre = &change.pre;
 
-        // Every category a list of either side names, and one none names.
-        let mut universe: BTreeSet<&str> = BTreeSet::from([OTHER_CATEGORY]);
+        // Every value a list of either side names, in each dimension, and
+        // one that none names: those are decided alike, so one stands for all.
+        let mut cats: BTreeSet<&str> = BTreeSet::from([OTHER_CATEGORY, UNCATEGORISED_CATEGORY]);
+        let mut srcs: BTreeSet<&str> = BTreeSet::new();
+        let mut dets: BTreeSet<&str> = BTreeSet::new();
         for f in b_flows.iter().copied().chain(a_flows.iter().map(|(f, _)| *f)) {
-            universe.extend(f.matcher.categories.iter().flatten().map(String::as_str));
-            universe.extend(f.transform.iter().flat_map(|t| t.categories.iter().flatten()).map(String::as_str));
+            cats.extend(f.matcher.categories.iter().flatten().map(String::as_str));
+            cats.extend(f.transform.iter().flat_map(|t| t.categories.iter().flatten()).map(String::as_str));
+            srcs.extend(f.matcher.source.iter().flatten().map(String::as_str));
+            dets.extend(f.matcher.detected.iter().flatten().map(String::as_str));
         }
-        universe.extend(pre.categories.iter().copied());
-        universe.extend(change.categories.iter().copied());
+        let unnamed_src = a.policy.file.source.iter().chain(&b.policy.file.source).map(|s| s.id.as_str()).find(|s| !srcs.contains(s));
+        let unnamed_det = format::DATA_DETECTORS.iter().chain(format::CREDENTIAL_DETECTORS).copied().find(|d| !dets.contains(d));
+        cats.extend(pre.categories.iter().copied());
+        cats.extend(change.categories.iter().copied());
+        srcs.extend(pre.sources.iter().copied().chain(change.sources.iter().copied()).chain(unnamed_src));
+        dets.extend(pre.detected.iter().copied().chain(unnamed_det));
 
-        // What `b` decides: a witness of one of its flows, or a category
-        // none of its permissive flows may cover, or nothing.
-        let mut certs: Vec<(Option<&str>, Option<&str>, Option<&str>)> = vec![(None, None, None)];
+        // What `b` decides: a witness of one of its flows, or a value none
+        // of its permissive flows may cover, or nothing.
+        let mut certs: Vec<Vec<Elem>> = vec![Vec::new()];
         for f in &b_flows {
             for c in pick(&f.matcher.categories) {
                 for s in pick(&f.matcher.source) {
                     for d in pick(&f.matcher.detected) {
-                        certs.push((c, s, d));
+                        certs.push(c.map(Elem::Category).into_iter().chain(s.map(Elem::Source)).chain(d.map(Elem::Detected)).collect());
                     }
                 }
             }
         }
-        certs.extend(universe.iter().map(|u| (Some(*u), None, None)));
+        certs.extend(cats.iter().map(|c| vec![Elem::Category(c)]));
+        certs.extend(srcs.iter().map(|s| vec![Elem::Source(s)]));
+        certs.extend(dets.iter().map(|d| vec![Elem::Detected(d)]));
 
-        let mut seen: HashSet<Fact> = HashSet::new();
-        for (bc, bs, bd) in certs {
-            let base = Fact {
-                class,
-                categories: pair(&pre.categories, bc, None),
-                sources: pair(&pre.sources, bs, None),
-                detected: pair(&pre.detected, bd, None),
-            };
-            let c0s: Vec<Option<&str>> = if base.categories.is_empty() && change.categories.is_empty() {
-                std::iter::once(None).chain(universe.iter().map(|u| Some(*u))).collect()
-            } else {
-                vec![None]
-            };
+        let mut seen: HashSet<(Fact, Fact)> = HashSet::new();
+        for cert in certs {
+            let mut base = Fact { class, ..pre.clone() };
+            base.extend(cert);
+            // Every request carries a category (W1-19a: `uncategorised` at least).
+            let c0s: Vec<Option<&str>> = if base.categories.is_empty() { cats.iter().map(|c| Some(*c)).collect() } else { vec![None] };
             for c0 in c0s {
                 let mut fact = base.clone();
                 fact.categories.extend(c0);
-                let after_cats: BTreeSet<&str> = fact.categories.union(&change.categories).copied().collect();
-                for (ac, srcs, dets) in self.a_certs(&a_flows, &after_cats, change)? {
-                    let mut f = fact.clone();
-                    f.categories.extend(ac);
-                    f.sources.extend(srcs);
-                    f.detected.extend(dets);
-                    if !seen.insert(f.clone()) {
-                        continue;
-                    }
-                    let moved = change.apply(&f);
-                    let before = self.decide(b, &f, dest, op, lapsed_b)?;
-                    let after = self.decide(a, &moved, dest, op, lapsed_a)?;
-                    if looser(&after, &before) {
-                        return Ok(Some(Violation { fact: describe(&f, &dest.id, op), before, after }));
+                for t0 in change.apply(&fact) {
+                    for adds in self.a_certs(&a_flows, &t0)? {
+                        let (mut f, mut moved) = (fact.clone(), t0.clone());
+                        f.extend(adds.iter().copied());
+                        moved.extend(adds.iter().copied());
+                        if !seen.insert((f.clone(), moved.clone())) {
+                            continue;
+                        }
+                        let before = self.decide(b, &f, dest, op, lapsed_b)?;
+                        let after = self.decide(a, &moved, dest, op, lapsed_a)?;
+                        if looser(&after, &before) {
+                            return Ok(Some(Violation { fact: describe(&f, &dest.id, op), before, after }));
+                        }
                     }
                 }
             }
@@ -1281,59 +1329,55 @@ impl Checker {
         Ok(None)
     }
 
-    /// The certificates for what `a` decides after the change: nothing; a
-    /// witness of one restrictive flow; or, for every category in `cats`
-    /// (or, with none, for a flow that names no categories), the source and
-    /// detector witnesses of a permissive flow that covers it.
-    #[allow(clippy::type_complexity)]
-    fn a_certs<'f>(
-        &mut self,
-        a_flows: &[(&'f Flow, u8)],
-        cats: &BTreeSet<&str>,
-        change: &Change<'f>,
-    ) -> Result<Vec<(Option<&'f str>, BTreeSet<&'f str>, BTreeSet<&'f str>)>, ResolveError> {
-        let mut out = vec![(None, BTreeSet::new(), BTreeSet::new())];
+    /// The certificates for what `a` decides on `t`, the facts after the
+    /// change: nothing; a witness of one restrictive flow; or a covering of
+    /// every element by permissive flows ([`Checker::coverings`]).
+    fn a_certs<'f>(&mut self, a_flows: &[(&'f Flow, u8)], t: &Fact<'f>) -> Result<Vec<Vec<Elem<'f>>>, ResolveError> {
+        let mut out = vec![Vec::new()];
         for (g, _) in a_flows.iter().filter(|(_, o)| *o >= REROUTE) {
-            for c in pick_g(&g.matcher.categories, &change.categories) {
-                for (s, d) in witnesses(g, change) {
-                    out.push((c, s.into_iter().collect(), d.into_iter().collect()));
-                }
-            }
+            out.extend(witness_sets(g, t));
         }
-        let covering = |c: Option<&str>| -> Vec<Witness<'f>> {
-            let mut w: Vec<Witness> = a_flows
-                .iter()
-                .filter(|(g, o)| {
-                    *o <= TRANSFORM
-                        && match c {
-                            Some(c) => engine::flow_covers(g, outcome_of(*o), c),
-                            None => g.matcher.categories.is_none(),
-                        }
-                })
-                .flat_map(|(g, _)| witnesses(g, change))
-                .collect();
-            w.sort();
-            w.dedup();
-            w
-        };
-        let options: Vec<Vec<Witness>> =
-            if cats.is_empty() { vec![covering(None)] } else { cats.iter().map(|c| covering(Some(c))).collect() };
-        if options.iter().all(|o| !o.is_empty()) {
-            let mut combos: BTreeSet<(BTreeSet<&str>, BTreeSet<&str>)> = BTreeSet::from([(BTreeSet::new(), BTreeSet::new())]);
-            for opts in &options {
-                let mut next = BTreeSet::new();
-                for (s0, d0) in &combos {
-                    for (s, d) in opts {
-                        self.step(1)?;
-                        let (mut s1, mut d1) = (s0.clone(), d0.clone());
-                        s1.extend(*s);
-                        d1.extend(*d);
-                        next.insert((s1, d1));
+        out.extend(self.coverings(a_flows, t)?);
+        Ok(out)
+    }
+
+    /// The ways to extend `t` so that every element is covered by a chosen
+    /// permissive flow of `a` that matches (W1-19a: categories, sources and
+    /// detections alike, all-of). Each step takes the first element the
+    /// flows chosen so far leave uncovered and branches over every flow
+    /// that may cover it and every choice of witness values that makes it
+    /// match; a witness value is itself an element to cover. A smallest
+    /// counterexample is made of such witnesses (each chosen from the
+    /// counterexample's own facts), so the search stays exact.
+    fn coverings<'f>(&mut self, a_flows: &[(&'f Flow, u8)], t: &Fact<'f>) -> Result<Vec<Vec<Elem<'f>>>, ResolveError> {
+        let perm: Vec<(&Flow, u8)> = a_flows.iter().filter(|(_, o)| *o <= TRANSFORM).copied().collect();
+        let mut out = Vec::new();
+        let mut seen: HashSet<(BTreeSet<Elem>, Vec<usize>)> = HashSet::new();
+        let mut stack: Vec<(BTreeSet<Elem>, Vec<usize>)> = vec![(BTreeSet::new(), Vec::new())];
+        while let Some((adds, chosen)) = stack.pop() {
+            self.step(1)?;
+            let mut full = t.clone();
+            full.extend(adds.iter().copied());
+            let uncovered = full.elems().find(|e| !chosen.iter().any(|&i| covers_elem(perm[i].0, perm[i].1, *e)));
+            let Some(e) = uncovered else {
+                out.push(adds.into_iter().collect());
+                continue;
+            };
+            for (i, (g, o)) in perm.iter().enumerate() {
+                if !covers_elem(g, *o, e) {
+                    continue;
+                }
+                for w in witness_sets(g, &full) {
+                    let mut adds2 = adds.clone();
+                    adds2.extend(w);
+                    let mut chosen2 = chosen.clone();
+                    chosen2.push(i);
+                    chosen2.sort_unstable();
+                    if seen.insert((adds2.clone(), chosen2.clone())) {
+                        stack.push((adds2, chosen2));
                     }
                 }
-                combos = next;
             }
-            out.extend(combos.into_iter().map(|(s, d)| (None, s, d)));
         }
         Ok(out)
     }
@@ -1353,8 +1397,8 @@ impl Checker {
             let reroute = (best == REROUTE).then(|| matched.iter().find(|m| m.2 == REROUTE).map(|m| m.0)).flatten();
             return Ok(Dec { rank: best, transforms: Vec::new(), reroute });
         }
-        let covered = f.categories.iter().all(|c| matched.iter().any(|(_, fl, o)| engine::flow_covers(fl, outcome_of(*o), c)));
-        if !covered {
+        let flows: Vec<(&Flow, format::Outcome)> = matched.iter().map(|(_, fl, o)| (*fl, outcome_of(*o))).collect();
+        if !engine::all_covered(&flows, &f.categories, &f.sources, &f.detected) {
             return Ok(Dec::deny());
         }
         let transforms = engine::combine_transforms(
@@ -1364,13 +1408,30 @@ impl Checker {
     }
 }
 
-/// The source and detector witnesses of `g`, none where the change itself
-/// adds one of its sources.
-fn witnesses<'f>(g: &'f Flow, change: &Change<'f>) -> Vec<Witness<'f>> {
+/// Whether the permissive flow `g` (outcome rank `o`) covers `e`, when it matches.
+fn covers_elem(g: &Flow, o: u8, e: Elem) -> bool {
+    match e {
+        Elem::Category(c) => engine::flow_covers(g, outcome_of(o), c),
+        Elem::Source(s) => engine::flow_covers_source(g, s),
+        Elem::Detected(d) => engine::flow_covers_detected(g, d),
+    }
+}
+
+/// The ways to make `g` match facts that already hold `t`: for each list
+/// `t` does not meet yet, one of its values.
+fn witness_sets<'f>(g: &'f Flow, t: &Fact) -> Vec<Vec<Elem<'f>>> {
+    fn need<'f>(l: &'f Option<Vec<String>>, have: &BTreeSet<&str>) -> Vec<Option<&'f str>> {
+        match l {
+            Some(v) if !v.iter().any(|x| have.contains(x.as_str())) => v.iter().map(|x| Some(x.as_str())).collect(),
+            _ => vec![None],
+        }
+    }
     let mut out = Vec::new();
-    for s in pick_g(&g.matcher.source, &change.sources) {
-        for d in pick(&g.matcher.detected) {
-            out.push((s, d));
+    for c in need(&g.matcher.categories, &t.categories) {
+        for s in need(&g.matcher.source, &t.sources) {
+            for d in need(&g.matcher.detected, &t.detected) {
+                out.push(c.map(Elem::Category).into_iter().chain(s.map(Elem::Source)).chain(d.map(Elem::Detected)).collect());
+            }
         }
     }
     out
@@ -1383,19 +1444,6 @@ fn pick(l: &Option<Vec<String>>) -> Vec<Option<&str>> {
         None => vec![None],
         Some(l) => l.iter().map(|x| Some(x.as_str())).collect(),
     }
-}
-
-/// As [`pick`], for a list of the flow judged after the change: no witness
-/// is needed when the change itself adds one of its values.
-fn pick_g<'a>(l: &'a Option<Vec<String>>, added: &BTreeSet<&str>) -> Vec<Option<&'a str>> {
-    match l {
-        Some(v) if v.iter().any(|x| added.contains(x.as_str())) => vec![None],
-        _ => pick(l),
-    }
-}
-
-fn pair<'a>(pre: &BTreeSet<&'a str>, x: Option<&'a str>, y: Option<&'a str>) -> BTreeSet<&'a str> {
-    pre.iter().copied().chain(x).chain(y).collect()
 }
 
 fn waivable(p: &DataPolicy, c: Class) -> bool {

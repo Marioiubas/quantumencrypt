@@ -72,6 +72,12 @@ pub const DEFAULT_WAIVER_MAX_DAYS: u32 = 90;
 pub const MAX_WAIVER_MAX_DAYS: u32 = 366;
 /// The built-in category every credential detector adds.
 pub const CREDENTIALS_CATEGORY: &str = "credentials";
+/// The built-in category of content that gets no other category: a data
+/// part no binding, detector or credential detector gives a category
+/// carries it, and a flow covers it only by naming it (or by naming no
+/// categories). Reserved: it cannot be declared, bound or added
+/// (data-policy.md section 5.3; docs/PLAN_2.0.md W1-19a).
+pub const UNCATEGORISED_CATEGORY: &str = "uncategorised";
 /// The named set of every destination whose kind is not `internal-model`.
 pub const EXTERNAL_SET: &str = "*external";
 /// Ids with this prefix belong to AegisQ (built-in rules and invariants).
@@ -1896,14 +1902,27 @@ fn validate_source(s: &SourceBinding) -> Result<(), FormatError> {
     if !any {
         return Err(invalid(format!("{ctx}: match names no source; give at least one key")));
     }
-    categories(&format!("{ctx}: categories"), &s.categories)
+    categories(&format!("{ctx}: categories"), &s.categories)?;
+    implicit(&format!("{ctx}: categories"), &s.categories)
+}
+
+/// `uncategorised` is what content carries when it gets no category, so a
+/// binding or detector that gives it is refused.
+fn implicit(what: &str, l: &Option<Vec<String>>) -> Result<(), FormatError> {
+    if l.iter().flatten().any(|c| c == UNCATEGORISED_CATEGORY) {
+        return Err(invalid(format!(
+            "{what}: {UNCATEGORISED_CATEGORY} is built in and implicit (content with no other category carries it); leave it out"
+        )));
+    }
+    Ok(())
 }
 
 fn validate_detector(d: &DetectorConfig) -> Result<(), FormatError> {
     if !is_builtin_detector(&d.name) {
         return Err(invalid("a detector name is not a built-in detector; user-defined detectors are not supported in this version"));
     }
-    categories(&format!("detector '{}': adds", d.name), &d.adds)
+    categories(&format!("detector '{}': adds", d.name), &d.adds)?;
+    implicit(&format!("detector '{}': adds", d.name), &d.adds)
 }
 
 fn validate_destination(d: &Destination) -> Result<(), FormatError> {
@@ -2279,6 +2298,9 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
             }
             if n == CREDENTIALS_CATEGORY {
                 return Err(invalid("categories.names: credentials is built in; leave it out"));
+            }
+            if n == UNCATEGORISED_CATEGORY {
+                return Err(invalid("categories.names: uncategorised is built in; leave it out"));
             }
         }
         unique("category", c.names.iter().map(String::as_str))?;

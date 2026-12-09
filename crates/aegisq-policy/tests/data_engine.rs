@@ -105,9 +105,10 @@ fn unbound_data_gets_the_default_class_and_bindings_labels_detectors_and_taint_r
         ),
     );
     assert_eq!((d.class, d.categories.clone()), (Class::Confidential, vec!["pii".to_string()]));
-    // Session taint raises the class and adds categories.
+    // Session taint raises the class and adds categories (the request
+    // without parts is one part with no category: `uncategorised`, W1-19a).
     let d = decide(&p, &format!("{PAYMENTS}{}session_taint = {{ class = \"restricted\", categories = [\"pci\"] }}", to("internal-llm")));
-    assert_eq!((d.class, d.categories.clone()), (Class::Restricted, vec!["pci".to_string()]));
+    assert_eq!((d.class, d.categories.clone()), (Class::Restricted, vec!["pci".to_string(), "uncategorised".to_string()]));
     // The class of a request is the maximum over its parts.
     let d = decide(
         &p,
@@ -591,6 +592,8 @@ fn gen_facts(g: &mut Lcg) -> Facts {
                 table: Some(["cards", "cards_x", "ledger"][g.below(3)].into()),
                 ..Default::default()
             }),
+            // Bound only by the policies of [`SOURCE_RULES`].
+            2 => Some(SourceFacts { mcp_server: Some("kb".into()), ..Default::default() }),
             _ => None,
         };
         let detections = if g.chance(4) { vec![Detection { detector: detectors[g.below(4)].into(), count: 1 }] } else { Vec::new() };
@@ -670,6 +673,20 @@ const CLASS_SCOPES: (&str, &str) = (
      { class = \"restricted\", destination = \"internal-llm\", mode = \"transform\" }]",
 );
 
+/// Flows keyed by source binding and by detector, and one that names
+/// `uncategorised` (W1-19a): every source and detection of a request must
+/// be covered, as its categories are. `kb-articles` gives no category.
+const SOURCE_RULES: &str = "\n[[source]]\nid = \"kb-articles\"\nmatch = { mcp_server = [\"kb\"] }\nclass = \"confidential\"\n\
+     \n[[flow]]\nid = \"crm-to-eu-llm-dropped\"\n\
+     match = { class = [\"confidential\"], source = [\"crm-customers\"], destination = [\"openai-eu-gpt\"] }\n\
+     transform = { kind = \"drop-field\" }\noutcome = \"allow-with-transform\"\n\
+     \n[[flow]]\nid = \"kb-to-eu-llm\"\n\
+     match = { source = [\"kb-articles\"], categories = [\"uncategorised\"], destination = [\"openai-eu-gpt\", \"anthropic-us\"] }\n\
+     outcome = \"warn\"\n\
+     \n[[flow]]\nid = \"email-to-us-llm-redacted\"\n\
+     match = { class = [\"confidential\", \"internal\"], detected = [\"email\"], destination = [\"anthropic-us\"] }\n\
+     transform = { kind = \"redact\", categories = [\"pii\", \"uncategorised\"] }\noutcome = \"allow-with-transform\"\n";
+
 #[test]
 fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
     // The resolver's outcome check (resolve.rs) decides with its own model
@@ -687,9 +704,13 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
         transform_org(&[us_internal], ""),
         transform_org(&[TRANSFORMING_TARGET], &us_redaction(TO_INTERNAL)),
         transform_org(&[CLASS_SCOPES, TRANSFORMING_TARGET], SOURCE_CODE_RULES),
+        transform_org(&[], SOURCE_RULES),
+        transform_org(&[TRANSFORMING_TARGET], &(SOURCE_RULES.to_string() + SOURCE_CODE_RULES)),
     ];
     let mut g = Lcg(0x5eed_006b);
     let (mut compared, mut ceiling, mut multi, mut combined, mut rerouted) = (0, 0, 0, 0, 0);
+    // W1-19a: uncategorised content beside a category; several sources or detections.
+    let (mut uncategorised, mut mixed) = (0, 0);
     for (n, p) in policies.iter().enumerate() {
         for i in 0..5_000 {
             let mut f = gen_facts(&mut g);
@@ -740,6 +761,12 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
             compared += 1;
             if c.categories.len() > 1 {
                 multi += 1;
+                if c.categories.contains(format::UNCATEGORISED_CATEGORY) {
+                    uncategorised += 1;
+                }
+            }
+            if n >= 8 && (c.sources.len() > 1 || (!c.detected.is_empty() && c.detected.len() + c.sources.len() > 1)) {
+                mixed += 1;
             }
             let dest = p.destination(&f.destination).unwrap();
             let class_req = p.file.class.get(c.class).and_then(|s| s.require.as_ref());
@@ -753,6 +780,8 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
     assert!(multi >= 2_000, "multi-category requests: {multi}");
     assert!(combined >= 100, "combined transforms: {combined}");
     assert!(rerouted >= 100, "reroutes with a transforming target: {rerouted}");
+    assert!(uncategorised >= 500, "uncategorised content beside a category: {uncategorised}");
+    assert!(mixed >= 500, "several sources, or sources and detections, under source-keyed flows: {mixed}");
 }
 
 fn str_set(s: &std::collections::BTreeSet<String>) -> std::collections::BTreeSet<&str> {
@@ -1130,4 +1159,155 @@ fn pr_policy_engine_3_a_deny_or_kill_limit_clears_the_transform_alternative() {
     assert!(d.rules.iter().any(|r| r == "pii-entities-per-hour"), "{:?}", d.rules);
     let k = transform_org(&[CONF_CEILING, ("on_exceed = \"deny\"", "on_exceed = \"kill\"")], &us_redaction(TO_INTERNAL));
     assert_eq!(at(&k, 201).outcome, Outcome::Deny);
+}
+
+// ---------------------------------------------------------------------------
+// Category-coverage gaps closed, failing closed (W1-19a)
+
+/// One confidential part with an e-mail address, and one confidential part
+/// that nothing gives a category: `pii` and `uncategorised`.
+const PII_AND_UNCATEGORISED: &str = "parts = [{ label = \"Corp-Confidential\", detections = [{ detector = \"email\", count = 1 }] }, \
+                                     { label = \"Corp-Confidential\" }]\n";
+
+/// A flow that redacts confidential content for the EU model, inserted
+/// before `[mode]`.
+fn uncategorised_flow(match_cats: &str, transform_cats: &str) -> String {
+    format!(
+        "[[flow]]\nid = \"conf-uncategorised-to-eu-llm-redacted\"\n\
+         match = {{ class = [\"confidential\"], categories = {match_cats}, destination = [\"openai-eu-gpt\"] }}\n\
+         require = {{ retention = [\"zdr-contracted\"], jurisdictions = [\"eu\"] }}\n\
+         transform = {{ kind = \"redact\", categories = {transform_cats} }}\n\
+         outcome = \"allow-with-transform\"\n\n[mode]"
+    )
+}
+
+/// The example org with every `(from, to)` replaced (each must occur).
+fn org_edits(edits: &[(&str, &str)]) -> Box<DataPolicy> {
+    let mut o = ex("org.policy.toml");
+    for (from, to) in edits {
+        assert!(o.contains(from), "the org example lacks {from:?}");
+        o = o.replacen(from, to, 1);
+    }
+    parse_policy(&o)
+}
+
+#[test]
+fn w1_19a_content_with_no_category_carries_uncategorised() {
+    let p = org();
+    let u = || vec![format::UNCATEGORISED_CATEGORY.to_string()];
+    // A part nothing gives a category; a request without parts is one such part.
+    assert_eq!(decide(&p, &format!("{PAYMENTS}parts = [{{ label = \"Corp-Confidential\" }}]\n{}", to("internal-llm"))).categories, u());
+    assert_eq!(decide(&p, &format!("{PAYMENTS}{}", to("internal-llm"))).categories, u());
+    // A part with a category does not carry it; a detector that adds nothing leaves it.
+    assert_eq!(decide(&p, &format!("{PAYMENTS}{PII}{}", to("internal-llm"))).categories, vec!["pii".to_string()]);
+    let phone = "parts = [{ label = \"Corp-Confidential\", detections = [{ detector = \"phone\", count = 1 }] }]\n";
+    assert_eq!(decide(&p, &format!("{PAYMENTS}{phone}{}", to("internal-llm"))).categories, u());
+    // Per part: the request carries the union over its parts.
+    let d = decide(&p, &format!("{PAYMENTS}{PII_AND_UNCATEGORISED}{}", to("internal-llm")));
+    assert_eq!(d.categories, vec!["pii".to_string(), "uncategorised".to_string()]);
+    // A flow that names no categories covers it, as every other category.
+    assert_eq!(d.outcome, Outcome::Allow, "anything-to-internal-model names no categories");
+}
+
+#[test]
+fn w1_19a_pii_beside_uncategorised_content_is_denied_unless_a_flow_names_uncategorised() {
+    // The PII redaction alone used to decide the request (W1-18c open question 1).
+    let d = decide(&org(), &format!("{PAYMENTS}{PII_AND_UNCATEGORISED}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.would_be, d.rule(), tl(&d).as_str()), (Outcome::Deny, Outcome::Deny, engine::DEFAULT_DENY, "none"));
+    // Transform mode cannot replace that default deny with the PII redaction.
+    let d = decide(&transform_org(&[], ""), &format!("{OTHER}{PII_AND_UNCATEGORISED}{}", to("openai-eu-gpt")));
+    assert_eq!((d.mode, d.outcome, d.rule()), (Mode::Transform, Outcome::Deny, engine::DEFAULT_DENY));
+    // A flow that matches uncategorised content but transforms only PII does not cover it.
+    let p = org_with("[mode]", &uncategorised_flow("[\"uncategorised\"]", "[\"pii\"]"));
+    assert_eq!(decide(&p, &format!("{PAYMENTS}{PII_AND_UNCATEGORISED}{}", to("openai-eu-gpt"))).outcome, Outcome::Deny);
+    // A flow that names it, in its match and its transform, covers it.
+    let p = org_with("[mode]", &uncategorised_flow("[\"uncategorised\"]", "[\"uncategorised\"]"));
+    let d = decide(&p, &format!("{PAYMENTS}{PII_AND_UNCATEGORISED}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule(), tl(&d).as_str()), (Outcome::AllowWithTransform, "conf-pii-to-eu-llm-redacted", "redact"));
+    // A waiver grant that lists categories must list it too.
+    let grant = "grant = { class = [\"confidential\"], destination = [\"anthropic-us\"], operation = [\"llm.chat\"], outcome = \"warn\" }";
+    let waiver = |cats: &str| {
+        let to_cats = format!(
+            "grant = {{ class = [\"confidential\"], destination = [\"anthropic-us\"], operation = [\"llm.chat\"], categories = {cats}, outcome = \"warn\" }}"
+        );
+        org_edits(&[(grant, to_cats.as_str()), ("default = \"observe\"", "default = \"fail-closed\"")])
+    };
+    let ask = format!("{SUPPORT}{PII_AND_UNCATEGORISED}{}", to("anthropic-us"));
+    assert_eq!(decide(&waiver("[\"pii\"]"), &ask).outcome, Outcome::Deny, "a grant for pii alone does not reach uncategorised content");
+    assert_eq!(decide(&waiver("[\"pii\", \"uncategorised\"]"), &ask).outcome, Outcome::Warn);
+}
+
+/// A small org: two source bindings, both customer content, one destination
+/// and the flows `extra` gives; fail-closed.
+fn sources_org(extra: &str) -> Box<DataPolicy> {
+    parse_policy(&format!(
+        "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"org\"\nname = \"Sources\"\ndefault_class = \"confidential\"\n\
+         [categories]\nnames = [\"customer-content\"]\n\
+         [[source]]\nid = \"crm\"\nmatch = {{ mcp_server = [\"crm\"] }}\nclass = \"confidential\"\ncategories = [\"customer-content\"]\n\
+         [[source]]\nid = \"wiki\"\nmatch = {{ mcp_server = [\"wiki\"] }}\nclass = \"confidential\"\ncategories = [\"customer-content\"]\n\
+         [[destination]]\nid = \"internal-llm\"\nkind = \"internal-model\"\nprovider = \"self-hosted\"\napi = \"openai-chat\"\n\
+         deployments = [\"corp-llm-8b\"]\nendpoints = [\"llm.internal.corp.invalid:8443\"]\n\
+         tls = {{ server_names = [\"llm.internal.corp.invalid\"] }}\nregion = \"eu-central\"\njurisdictions = [\"eu\"]\n\
+         retention = \"days:0\"\ntraining_use = \"excluded-by-contract\"\ndeclared_by = \"Platform team\"\n\
+         declared_on = 2026-11-30\nreview_by = 2027-11-30\n\
+         {extra}\n[mode]\ndefault = \"fail-closed\"\n"
+    ))
+}
+
+const FROM_CRM: &str = "{ source = { mcp_server = \"crm\" } }";
+const FROM_WIKI: &str = "{ source = { mcp_server = \"wiki\" } }";
+
+#[test]
+fn w1_19a_a_request_mixing_a_matched_source_with_an_unmatched_one_is_denied() {
+    let p = sources_org("[[flow]]\nid = \"crm-to-internal\"\nmatch = { source = [\"crm\"] }\noutcome = \"allow\"\n");
+    let ask = |parts: &str| decide(&p, &format!("parts = [{parts}]\n{}", to("internal-llm")));
+    assert_eq!(ask(FROM_CRM).outcome, Outcome::Allow);
+    let d = ask(&format!("{FROM_CRM}, {FROM_WIKI}"));
+    assert_eq!((d.mode, d.outcome, d.rule()), (Mode::FailClosed, Outcome::Deny, engine::DEFAULT_DENY));
+    assert_eq!(ask(FROM_WIKI).outcome, Outcome::Deny, "no flow matches");
+    // A flow for the other source covers it; so does one that names no source.
+    let both = sources_org(
+        "[[flow]]\nid = \"crm-to-internal\"\nmatch = { source = [\"crm\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"wiki-to-internal\"\nmatch = { source = [\"wiki\"] }\noutcome = \"warn\"\n",
+    );
+    let d = decide(&both, &format!("parts = [{FROM_CRM}, {FROM_WIKI}]\n{}", to("internal-llm")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Warn, "wiki-to-internal"));
+    let any = sources_org(
+        "[[flow]]\nid = \"crm-to-internal\"\nmatch = { source = [\"crm\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"content-to-internal\"\nmatch = { categories = [\"customer-content\"] }\noutcome = \"allow\"\n",
+    );
+    assert_eq!(decide(&any, &format!("parts = [{FROM_CRM}, {FROM_WIKI}]\n{}", to("internal-llm"))).outcome, Outcome::Allow);
+}
+
+#[test]
+fn w1_19a_every_detection_must_be_covered_as_well() {
+    let p = sources_org(
+        "[[flow]]\nid = \"email-to-internal\"\nmatch = { class = [\"confidential\"], detected = [\"email\"] }\n\
+         transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
+    );
+    let ask = |dets: &str| decide(&p, &format!("parts = [{{ detections = [{dets}] }}]\n{}", to("internal-llm")));
+    let d = ask("{ detector = \"email\", count = 1 }");
+    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::AllowWithTransform, "redact"));
+    let d = ask("{ detector = \"email\", count = 1 }, { detector = \"phone\", count = 2 }");
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::DEFAULT_DENY), "the phone number is covered by no flow");
+    // A detector that did not fire (count 0) is not a detection.
+    assert_eq!(ask("{ detector = \"email\", count = 1 }, { detector = \"phone\", count = 0 }").outcome, Outcome::AllowWithTransform);
+}
+
+#[test]
+fn w1_19a_uncategorised_is_reserved_in_declarations_bindings_and_detectors() {
+    let o = ex("org.policy.toml");
+    for (from, to) in [
+        ("names = [\"pii\", ", "names = [\"uncategorised\", \"pii\", "),
+        ("categories = [\"pci\"]", "categories = [\"pci\", \"uncategorised\"]"),
+        ("adds = [\"pii\"]", "adds = [\"uncategorised\"]"),
+    ] {
+        assert!(o.contains(from), "{from}");
+        let Err(err) = format::parse(o.replacen(from, to, 1).as_bytes()) else { panic!("{from} accepted") };
+        let err = err.to_string();
+        assert!(err.contains("uncategorised is built in"), "{err}");
+    }
+    // Flows (and limits and waiver grants) may name it.
+    let p = org_with("[mode]", &uncategorised_flow("[\"uncategorised\"]", "[\"uncategorised\"]"));
+    assert_eq!(p.file.flow.iter().filter(|f| f.id.starts_with("conf-uncategorised")).count(), 1);
 }

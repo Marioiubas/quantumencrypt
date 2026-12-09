@@ -279,6 +279,35 @@ fn transformable_defaults_to_false_and_lint_reports_it() {
 }
 
 #[test]
+fn lint_reports_a_transform_narrower_than_its_match() {
+    // W1-19a: such a flow covers only the categories its transform names.
+    assert!(lint_text(&org(), "2027-01-01").findings.iter().all(|f| f.code != "transform-narrower-than-match"));
+    let flow = |m: &str, t: &str| {
+        format!(
+            "\n[[flow]]\nid = \"conf-to-eu-llm-redacted\"\nmatch = {{ class = [\"confidential\"]{m}, destination = [\"openai-eu-gpt\"] }}\n\
+             transform = {{ kind = \"redact\"{t} }}\noutcome = \"allow-with-transform\"\n"
+        )
+    };
+    let narrower = [
+        (", categories = [\"pii\", \"pci\"]", ", categories = [\"pii\"]"),
+        ("", ", categories = [\"pii\"]"),
+        (", categories = [\"pii\", \"uncategorised\"]", ", categories = [\"pii\"]"),
+    ];
+    for (m, t) in narrower {
+        let r = lint_text(&(org() + &flow(m, t)), "2027-01-01");
+        let f = r.findings.iter().find(|f| f.code == "transform-narrower-than-match").unwrap_or_else(|| panic!("{m} / {t}"));
+        assert_eq!((f.severity, f.location.as_str()), (Severity::Warning, "flow 'conf-to-eu-llm-redacted'"));
+    }
+    for (m, t) in [(", categories = [\"pii\"]", ", categories = [\"pii\", \"pci\"]"), (", categories = [\"pii\"]", ""), ("", "")] {
+        let r = lint_text(&(org() + &flow(m, t)), "2027-01-01");
+        assert!(r.findings.iter().all(|f| f.code != "transform-narrower-than-match"), "{m} / {t}");
+    }
+    // `uncategorised` is a known category to lint.
+    let r = lint_text(&(org() + &flow(", categories = [\"uncategorised\"]", ", categories = [\"uncategorised\"]")), "2027-01-01");
+    assert!(r.findings.iter().all(|f| f.code != "unknown-category"), "{:?}", r.findings);
+}
+
+#[test]
 fn waivers_are_checked_where_they_stand() {
     let w = fixture("waivers.toml");
     for (from, to, why) in [

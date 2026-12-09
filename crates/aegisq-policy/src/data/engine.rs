@@ -22,10 +22,12 @@
 //! A label asserted by a principal listed in `label_asserters`, the
 //! session taint and the policy's detectors can only raise that class and
 //! add categories. A credential detector always adds the built-in
-//! `credentials` category. The request's class is the maximum over its
-//! parts (a request without parts is one part to which nothing applies)
-//! and the session taint; its categories, sources and detections are the
-//! unions.
+//! `credentials` category; a part that gets no category from its bindings
+//! and detectors carries the built-in `uncategorised` (W1-19a). The
+//! request's class is the maximum over its parts (a request without parts
+//! is one part to which nothing applies) and the session taint; its
+//! categories, sources and detections are the unions (the taint adds its
+//! categories as recorded).
 //!
 //! **Flows** (section 5.3). A flow matches when every key it gives holds: a
 //! list matches when the fact's value is in it (class, destination, with
@@ -42,6 +44,11 @@
 //! names the category or is absent, and for a transform its
 //! `transform.categories` does too. A category no such flow covers sends
 //! the request to the default deny, which is final (PR-policy-design-1).
+//! `uncategorised` is covered like any category: by a flow that names it,
+//! or that names no categories. Every source binding id and every
+//! detection of the request must be covered the same way, by a matching
+//! permissive flow whose `match.source` (`match.detected`) names it or is
+//! absent; matching itself stays any-of (W1-19a, [`all_covered`]).
 //! The transforms of every matching `allow-with-transform` flow are all
 //! applied, each kind once, in a fixed order: `drop-field`, then `redact`
 //! ([`combine_transforms`]; PR-policy-design-2). Org waivers
@@ -100,7 +107,7 @@
 
 use super::format::{
     Class, DataPolicy, Destination, Flow, Mode, OnExceed, Operation, Outcome, Tee, TransformKind, Waiver, CREDENTIALS_CATEGORY,
-    CREDENTIAL_DETECTORS, EXTERNAL_SET,
+    CREDENTIAL_DETECTORS, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
 use globset::GlobBuilder;
 use serde::Serialize;
@@ -363,10 +370,12 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
     let parts: &[Part] = if f.parts.is_empty() { &empty } else { &f.parts };
     for part in parts {
         let mut provenance: Option<Class> = None;
+        // The categories this part gets; none makes it `uncategorised`.
+        let mut cats: BTreeSet<String> = BTreeSet::new();
         if let Some(src) = &part.source {
             for b in p.file.source.iter().filter(|b| binding_matches(&b.matcher, src)) {
                 provenance = Some(provenance.map_or(b.class, |c| c.max(b.class)));
-                req.categories.extend(b.categories.iter().flatten().cloned());
+                cats.extend(b.categories.iter().flatten().cloned());
                 req.sources.insert(b.id.clone());
             }
         }
@@ -382,13 +391,17 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
         for d in part.detections.iter().filter(|d| d.count > 0) {
             req.detected.insert(d.detector.clone());
             if CREDENTIAL_DETECTORS.contains(&d.detector.as_str()) {
-                req.categories.insert(CREDENTIALS_CATEGORY.to_string());
+                cats.insert(CREDENTIALS_CATEGORY.to_string());
             }
             for cfg in p.file.detector.iter().filter(|c| c.name == d.detector) {
                 class = class.max(cfg.raises_to);
-                req.categories.extend(cfg.adds.iter().flatten().cloned());
+                cats.extend(cfg.adds.iter().flatten().cloned());
             }
         }
+        if cats.is_empty() {
+            cats.insert(UNCATEGORISED_CATEGORY.to_string());
+        }
+        req.categories.extend(cats);
         req.class = req.class.max(class);
     }
     if let Some(t) = &f.session_taint {
@@ -448,10 +461,40 @@ fn flow_matches(fl: &Flow, r: &Request, d: &Destination, op: Operation) -> bool 
 /// category `c` (PR-policy-design-1): its match names `c` (or no
 /// categories) and, for `allow-with-transform`, its transform applies to
 /// `c` (or to every category). A category no permissive flow covers falls
-/// to the default deny.
+/// to the default deny. `uncategorised` is a category like any other here:
+/// a flow that lists categories covers it only by naming it (W1-19a).
 pub fn flow_covers(fl: &Flow, outcome: Outcome, c: &str) -> bool {
     let named = |l: &Option<Vec<String>>| l.as_ref().is_none_or(|l| l.iter().any(|x| x == c));
     named(&fl.matcher.categories) && (outcome != Outcome::AllowWithTransform || fl.transform.as_ref().is_none_or(|t| named(&t.categories)))
+}
+
+/// Whether a matching flow covers the request's source binding id `s`: its
+/// `match.source` names it or is absent (W1-19a; all-of, as categories).
+pub fn flow_covers_source(fl: &Flow, s: &str) -> bool {
+    fl.matcher.source.as_ref().is_none_or(|l| l.iter().any(|x| x == s))
+}
+
+/// Whether a matching flow covers the request's detection `d`: its
+/// `match.detected` names it or is absent (W1-19a; all-of, as categories).
+pub fn flow_covers_detected(fl: &Flow, d: &str) -> bool {
+    fl.matcher.detected.as_ref().is_none_or(|l| l.iter().any(|x| x == d))
+}
+
+/// Whether every category, source and detection of a request is covered by
+/// one of `flows` (each with its outcome at the request): the condition for
+/// a permissive decision (data-policy.md section 5.3, step 5).
+pub fn all_covered<C, S, D>(flows: &[(&Flow, Outcome)], categories: C, sources: S, detected: D) -> bool
+where
+    C: IntoIterator,
+    C::Item: AsRef<str>,
+    S: IntoIterator,
+    S::Item: AsRef<str>,
+    D: IntoIterator,
+    D::Item: AsRef<str>,
+{
+    categories.into_iter().all(|c| flows.iter().any(|(fl, o)| flow_covers(fl, *o, c.as_ref())))
+        && sources.into_iter().all(|s| flows.iter().any(|(fl, _)| flow_covers_source(fl, s.as_ref())))
+        && detected.into_iter().all(|d| flows.iter().any(|(fl, _)| flow_covers_detected(fl, d.as_ref())))
 }
 
 fn permissive(o: Outcome) -> bool {
@@ -607,10 +650,10 @@ impl Ctx<'_> {
         (c < self.r.class).then_some(c)
     }
 
-    /// Whether every category of the request is covered by one of `flows`
-    /// (each with its outcome).
+    /// Whether every category, source and detection of the request is
+    /// covered by one of `flows` (each with its outcome).
     fn covered(&self, flows: &[(&Flow, Outcome)]) -> bool {
-        self.r.categories.iter().all(|c| flows.iter().any(|(fl, o)| flow_covers(fl, *o, c)))
+        all_covered(flows, &self.r.categories, &self.r.sources, &self.r.detected)
     }
 
     /// What a matching flow may offer `transform` mode in place of a
@@ -634,10 +677,10 @@ impl Ctx<'_> {
     /// 9.1).
     ///
     /// The most restrictive matching flow decides. When that is a permissive
-    /// outcome (`allow`, `warn`, `allow-with-transform`), every category of
-    /// the request must be covered by a matching permissive flow
-    /// ([`flow_covers`]); an uncovered category falls to the default deny
-    /// (PR-policy-design-1). An `allow-with-transform` decision carries the
+    /// outcome (`allow`, `warn`, `allow-with-transform`), every category,
+    /// source and detection of the request must be covered by a matching
+    /// permissive flow ([`all_covered`]); an uncovered one falls to the
+    /// default deny (PR-policy-design-1, W1-19a). An `allow-with-transform` decision carries the
     /// transforms of every matching transform flow, combined
     /// (PR-policy-design-2).
     ///
@@ -682,8 +725,8 @@ impl Ctx<'_> {
                     }
                     st
                 } else if !self.covered(&matched.iter().map(|m| (m.flow, m.outcome)).collect::<Vec<_>>()) {
-                    // Every matching flow is permissive, but some category is
-                    // decided by none of them.
+                    // Every matching flow is permissive, but some category,
+                    // source or detection is decided by none of them.
                     self.exercised.insert(DEFAULT_DENY.to_string());
                     let mut rules = rules;
                     rules.insert(0, DEFAULT_DENY.to_string());

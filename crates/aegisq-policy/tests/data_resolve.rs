@@ -677,6 +677,10 @@ mod model {
                 categories.extend(d.adds.iter().flatten().cloned());
             }
         }
+        // A part that gets no category carries `uncategorised` (W1-19a).
+        if categories.is_empty() {
+            categories.insert("uncategorised".to_string());
+        }
         Facts { class, categories, sources }
     }
 
@@ -692,7 +696,9 @@ mod model {
     /// allow-with-transform, the transform kinds of every matching transform
     /// flow. A destination the policy does not declare is denied, and so is
     /// a request with a category no matching permissive flow covers (a
-    /// flow's match names it and, for a transform, its transform does).
+    /// flow's match names it and, for a transform, its transform does), or
+    /// with a source or detection no matching permissive flow names
+    /// (W1-19a: all-of, as categories).
     pub fn decide(p: &DataPolicy, raw: &Raw, dest: &str, op: Operation, as_of: Date) -> (u8, BTreeSet<&'static str>) {
         let deny = (4, BTreeSet::new());
         let Some(d) = p.destination(dest) else { return deny };
@@ -724,6 +730,16 @@ mod model {
                 names(&fl.matcher.categories, c) && (*o != 2 || fl.transform.as_ref().is_none_or(|t| names(&t.categories, c)))
             });
             if !covered {
+                return deny;
+            }
+        }
+        for s in &f.sources {
+            if !matched.iter().any(|(fl, _)| names(&fl.matcher.source, s)) {
+                return deny;
+            }
+        }
+        for h in &hits {
+            if !matched.iter().any(|(fl, _)| names(&fl.matcher.detected, h)) {
                 return deny;
             }
         }
@@ -765,6 +781,8 @@ impl Gen {
 
 const CLASSES: [&str; 4] = ["public", "internal", "confidential", "restricted"];
 const CATEGORIES: [&str; 3] = ["pii", "pci", "source-code"];
+/// What a flow may name: the declared categories and the built-in `uncategorised` (W1-19a).
+const FLOW_CATEGORIES: [&str; 4] = ["pii", "pci", "source-code", "uncategorised"];
 const SERVERS: [&str; 3] = ["crm", "tickets", "wiki"];
 const TOOLS: [&str; 4] = ["get", "search", "put", "g*"];
 const LABELS: [&str; 2] = ["L-high", "L-low"];
@@ -783,7 +801,7 @@ fn gen_match(g: &mut Gen, with_source: &[&str]) -> String {
         keys.push(format!("class = [{}]", quoted(&classes)));
     }
     if g.below(3) == 0 {
-        keys.push(format!("categories = [{}]", quoted(&g.some(&CATEGORIES))));
+        keys.push(format!("categories = [{}]", quoted(&g.some(&FLOW_CATEGORIES))));
     }
     if g.below(3) > 0 {
         let d = if g.below(4) == 0 { vec!["*external"] } else { g.some(&DESTS) };
@@ -811,7 +829,7 @@ fn gen_flow(g: &mut Gen, id: &str, sources: &[&str]) -> String {
         s.push_str("outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n");
     } else if outcome == "allow-with-transform" {
         let kind = g.pick(&["redact", "drop-field"]);
-        let cats = if g.below(2) == 0 { format!(", categories = [{}]", quoted(&g.some(&CATEGORIES))) } else { String::new() };
+        let cats = if g.below(2) == 0 { format!(", categories = [{}]", quoted(&g.some(&FLOW_CATEGORIES))) } else { String::new() };
         s.push_str(&format!("transform = {{ kind = \"{kind}\"{cats} }}\noutcome = \"allow-with-transform\"\n"));
     } else {
         s.push_str(&format!("outcome = \"{outcome}\"\n"));
@@ -1111,4 +1129,75 @@ fn pr_policy_design_1_a_project_flow_that_covers_a_category_the_org_left_uncover
          transform = { kind = \"drop-field\", categories = [\"customer-content\"] }\noutcome = \"allow-with-transform\"\n",
     );
     refused_with(&org, &child, "flow-loosens");
+}
+
+// ---------------------------------------------------------------------------
+// Category-coverage gaps closed (W1-19a)
+
+#[test]
+fn w1_19a_a_binding_that_gives_categories_to_uncategorised_data_is_checked_without_uncategorised() {
+    // Unbound confidential data carries `uncategorised`, which no org flow
+    // to openai-eu-gpt names: denied. A project binding that gives such data
+    // the `pii` category takes `uncategorised` away, and the PII redaction
+    // would let it out.
+    let org = org();
+    let child = project(
+        &org,
+        "[[source]]\nid = \"kb-articles\"\nmatch = { mcp_server = [\"kb\"] }\nclass = \"confidential\"\ncategories = [\"pii\"]\n",
+    );
+    let msg = refused_with(&org, &child, "classification-loosens");
+    assert!(msg.contains("source 'kb-articles'"), "{msg}");
+    // The same binding without categories leaves the data uncategorised.
+    let child = project(&org, "[[source]]\nid = \"kb-articles\"\nmatch = { mcp_server = [\"kb\"] }\nclass = \"confidential\"\n");
+    ok(&org, &child);
+}
+
+#[test]
+fn w1_19a_a_project_flow_that_covers_a_source_the_org_left_uncovered_is_refused() {
+    // The org allows customer records to anthropic-us only from the CRM: a
+    // request that mixes them with knowledge-base articles is denied there,
+    // because no org flow covers the second source. A project warn for
+    // customer content names no source, so it would cover it (and customer
+    // content from any other source, such as a session's taint).
+    let org = org()
+        + "\n[[source]]\nid = \"kb-articles\"\nmatch = { mcp_server = [\"kb\"] }\nclass = \"confidential\"\ncategories = [\"pii\"]\n\
+           \n[[flow]]\nid = \"crm-to-us-llm\"\nmatch = { source = [\"crm-customers\"], destination = [\"anthropic-us\"] }\noutcome = \"allow\"\n";
+    ok(&org, &project(&org, ""));
+    let child = project(
+        &org,
+        "[[flow]]\nid = \"content-to-us-llm-warned\"\nmatch = { categories = [\"customer-content\"], destination = [\"anthropic-us\"] }\n\
+         outcome = \"warn\"\n",
+    );
+    refused_with(&org, &child, "flow-loosens");
+    // The reference model agrees on the mix itself: the org denies it, the
+    // project's flow would warn.
+    let (o, e) = (
+        policy(&org),
+        policy(
+            &(org.clone()
+                + "\n[[flow]]\nid = \"content-to-us-llm-warned\"\n\
+         match = { categories = [\"customer-content\"], destination = [\"anthropic-us\"] }\noutcome = \"warn\"\n"),
+        ),
+    );
+    let mix = |p: &DataPolicy| {
+        resolve::reference_decision(
+            p,
+            Class::Confidential,
+            &["customer-content", "pii"].into(),
+            &["crm-customers", "kb-articles"].into(),
+            &Default::default(),
+            "anthropic-us",
+            format::Operation::LlmChat,
+            time::macros::date!(2027 - 02 - 01),
+        )
+        .outcome
+    };
+    assert_eq!((mix(&o), mix(&e)), (format::Outcome::Deny, format::Outcome::Warn));
+    // A project deny for the same cell stays a tightening.
+    let child = project(
+        &org,
+        "[[flow]]\nid = \"no-content-to-us-llm\"\nmatch = { categories = [\"customer-content\"], destination = [\"anthropic-us\"] }\n\
+         outcome = \"deny\"\n",
+    );
+    ok(&org, &child);
 }

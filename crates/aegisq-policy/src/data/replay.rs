@@ -404,6 +404,7 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
     }
     let mut declared: BTreeSet<&str> = p.categories().iter().map(String::as_str).collect();
     declared.insert(super::format::CREDENTIALS_CATEGORY);
+    declared.insert(super::format::UNCATEGORISED_CATEGORY);
     let mut ids = BTreeSet::new();
     let mut total = 0usize;
     for (name, f) in r.fixtures {

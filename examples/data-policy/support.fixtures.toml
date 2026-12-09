@@ -24,7 +24,7 @@ operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [
   { role = "user", source = { mcp_server = "crm", tool = "get_customer" } },
-  { role = "user", text = "Customer jane@example.invalid asked about invoice 42" },
+  { role = "user", text = "Customer jane@example.invalid asked about invoice 42", detections = [{ detector = "email", count = 1 }] },
 ]
 expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "drop-field+redact", effective_class = "internal" }
 
@@ -64,6 +64,23 @@ operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [{ role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] }]
 session_taint = { class = "confidential", categories = ["pci"] }
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
+
+# Content that gets no category carries `uncategorised`, which a flow that
+# lists categories covers only by naming it (section 5.3, docs/PLAN_2.0.md
+# W1-19a). Without the e-mail detection, the user message of the first case
+# would be such content.
+
+[[case]]
+id = "uncategorised-content-beside-pii-is-denied"
+description = "The second part gets no category; the PII redaction does not cover it, so the request falls to the default deny."
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [
+  { role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] },
+  { role = "user", label = "Corp-Confidential" },
+]
 expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
 
 # Transform and reroute failures deny in `transform` mode (section 7.1, P27).

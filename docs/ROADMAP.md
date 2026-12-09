@@ -85,6 +85,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] `aegisq diff` for AI assets, `scan --ai --image`, and `aegisq:ignore` on AI assets in archive members (W1-08b, `experimental-ai`, UNREVIEWED)
   - [x] Approved gateway hosts reach `scan --ai` (`--ai-gateway-host`, `--policy` with `[discovery.ai] approved_hosts`) and the `provider` route (W1-08c, `experimental-ai`, UNREVIEWED)
   - [x] Held-out call-site labels for the AI corpus: seven application-style packages in Python, Go, JavaScript, TypeScript, Rust, Java and C#, agent-written and awaiting the owner's spot-check (W1-08d, `experimental-ai`, UNREVIEWED)
+  - [x] Category-coverage gaps closed, failing closed: implicit `uncategorised` category, all-of coverage of sources and detections, lint for narrow transforms (W1-19a, `experimental-data-policy`, UNREVIEWED)
 
 ## Explicit non-goals
 

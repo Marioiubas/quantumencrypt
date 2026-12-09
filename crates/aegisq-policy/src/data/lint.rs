@@ -12,7 +12,9 @@
 //! * warnings: lapsed destination declarations (their `retention` and
 //!   `training_use` read as `unknown`), allow rules that rest on a detector
 //!   alone, unreachable rules, `restricted` declassification, flows marked
-//!   `transformable` (their deny may be replaced in `transform` mode), expired and
+//!   `transformable` (their deny may be replaced in `transform` mode),
+//!   transform flows whose `transform.categories` is narrower than their
+//!   `match.categories` (they cover less than they match), expired and
 //!   soon-expiring waivers, destinations that require a TEE (unreachable);
 //! * notes: declarations that lapse within 30 days.
 //!
@@ -25,7 +27,7 @@
 
 use super::format::{
     Class, DataPolicy, Destination, Document, FlowMatch, Level, Outcome, Retention, TrainingUse, Waiver, WaiverDocument,
-    CREDENTIALS_CATEGORY, EXTERNAL_SET,
+    CREDENTIALS_CATEGORY, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
 use crate::rules::format_date;
 use serde::Serialize;
@@ -306,6 +308,7 @@ struct Known<'a> {
 fn known<'a>(p: &'a DataPolicy, org: Option<&'a DataPolicy>) -> Known<'a> {
     let mut k = Known { destinations: Vec::new(), categories: BTreeSet::new(), sources: BTreeSet::new(), limits: BTreeSet::new() };
     k.categories.insert(CREDENTIALS_CATEGORY);
+    k.categories.insert(UNCATEGORISED_CATEGORY);
     for doc in std::iter::once(p).chain(org.filter(|o| !std::ptr::eq(*o, p))) {
         k.destinations.extend(doc.file.destination.iter());
         k.categories.extend(doc.categories().iter().map(String::as_str));
@@ -447,6 +450,22 @@ fn flows(cx: &mut Ctx, p: &DataPolicy) {
                 &loc,
                 "an allowing rule whose only condition on the data is match.detected makes a detector miss an allow; add match.class or match.source",
             );
+        }
+        if let Some(t) = fl.transform.as_ref().filter(|_| fl.outcome == Outcome::AllowWithTransform) {
+            let narrower = match (&m.categories, &t.categories) {
+                (_, None) => false,
+                (None, Some(_)) => true,
+                (Some(mc), Some(tc)) => mc.iter().any(|c| !tc.contains(c)),
+            };
+            if narrower {
+                cx.push(
+                    Severity::Warning,
+                    "transform-narrower-than-match",
+                    &loc,
+                    "transform.categories leaves out categories match.categories accepts; the rule covers only the categories its transform \
+                     names, so a request with the others falls to the default deny unless another rule covers them",
+                );
+            }
         }
         if fl.transformable {
             cx.push(
