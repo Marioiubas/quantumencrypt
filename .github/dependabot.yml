@@ -6,7 +6,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 5
     groups:
       cargo-minor-and-patch:
@@ -16,17 +16,17 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/tools/interop/go-tls"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
 
   # Actions are pinned by commit SHA; Dependabot updates the SHA and the
   # version comment together.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
 
   # Pinned versions of the CBOM validator's Python dependencies.
   - package-ecosystem: "pip"
     directory: "/scripts"
     schedule:
-      interval: "weekly"
+      interval: "monthly"

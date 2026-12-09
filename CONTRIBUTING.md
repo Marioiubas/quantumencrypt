@@ -9,6 +9,10 @@ AegisQ is a read-only post-quantum migration assessment toolkit. It finds and cl
 - Never relax `-D warnings`, add `#[ignore]`, or drop an `AEGISQ_REQUIRE_*` variable to get green.
 - Commit messages say what changed and why.
 
+## CI and Actions minutes
+
+`scripts/verify.sh` is the gate of record whenever GitHub Actions cannot run. To keep within the account's Actions minutes, ci.yml runs on pushes to `main`, `release/**` and `dev/**` and on pull requests (a newer push cancels the older run), fuzzing and the performance scan run weekly, and Dependabot opens updates monthly. Setting the repository variable `AEGISQ_RUNNER` (for example to `self-hosted`) runs every ci.yml job on a registered self-hosted Linux runner, which uses no hosted minutes; the release workflow always uses GitHub-hosted runners so that its builds stay reproducible.
+
 ## Review gates
 
 Changes are sorted into three gates (G0, G-SEC, G-CRYPTO) by [docs/REVIEW_GATES.md](docs/REVIEW_GATES.md). In short: a new parser of untrusted input, network behaviour, FFI or C code is G-SEC; anything that signs, encrypts, verifies signatures, or changes what AegisQ calls safe is G-CRYPTO. Both need an independent human reviewer before release. [docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md) shows where every component stands.

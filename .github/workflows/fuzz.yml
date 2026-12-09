@@ -21,8 +21,8 @@ name: Fuzz
 
 on:
   schedule:
-    # Monday to Saturday: fuzz. Sunday: fuzz, then minimise the corpora.
-    - cron: "41 2 * * 1-6"
+    # Weekly, to stay within the account's Actions minutes: Sunday, fuzz for
+    # 10 minutes a target, then minimise the corpora. Longer runs: dispatch.
     - cron: "41 2 * * 0"
   workflow_dispatch:
     inputs:
@@ -36,6 +36,7 @@ on:
         required: false
         default: false
   push:
+    branches: [main, "release/**"]
 
 permissions:
   contents: read
@@ -101,7 +102,8 @@ jobs:
               targets=$(python3 -I fuzz/select_targets.py --all "$RUNNER_TEMP/metadata.json")
             fi
           else
-            seconds="${SECONDS_INPUT:-1800}"
+            # Scheduled runs: 600 s a target; a dispatch may ask for more.
+            seconds="${SECONDS_INPUT:-600}"
             targets=$(python3 -I fuzz/select_targets.py --all "$RUNNER_TEMP/metadata.json")
           fi
           if ! [[ "$seconds" =~ ^[0-9]{1,4}$ ]] || [ "$seconds" -gt 3600 ]; then

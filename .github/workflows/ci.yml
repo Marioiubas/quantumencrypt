@@ -1,13 +1,22 @@
 name: CI
 
 on:
+  # Long-lived branches only: a topic branch is checked by its pull request,
+  # so each change runs once, not twice (Actions minutes are limited).
   push:
+    branches: [main, "release/**", "dev/**"]
   pull_request:
   # The release workflow re-runs these jobs on the commit it builds.
   workflow_call:
 
 permissions:
   contents: read
+
+# A newer push to the same branch or pull request cancels the older run. Tag
+# pushes (the release gate calls this workflow) are never cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,7 +28,7 @@ env:
 jobs:
   lint:
     name: Format, vet and clippy
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -101,7 +110,7 @@ jobs:
 
   test:
     name: Tests (with Go interop required)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -134,7 +143,7 @@ jobs:
 
   pure-rust:
     name: Pure-Rust build (no C dependencies)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -173,7 +182,7 @@ jobs:
 
   msrv:
     name: Minimum supported Rust version (1.90)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -211,7 +220,7 @@ jobs:
   # here, and fails when there is none or when default features enable one.
   experimental:
     name: Experimental features (all at once)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -256,7 +265,7 @@ jobs:
 
   deny:
     name: Advisories, licences, bans and sources (cargo-deny)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -283,7 +292,7 @@ jobs:
 
   cbom:
     name: CBOM and native JSON validation against the vendored and published schemas
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -342,7 +351,7 @@ jobs:
 
   acvp-full:
     name: Known-answer tests on the full ACVP vector sets
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -378,7 +387,7 @@ jobs:
   # and runs the full ACVP sets through it.
   interop-openssl35:
     name: OpenSSL 3.5 interop
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       AEGISQ_REQUIRE_OPENSSL35: "1"
@@ -448,7 +457,7 @@ jobs:
   # against tests/corpus/AI_BASELINE.json with an experimental-ai build.
   corpus:
     name: Labelled corpus (no regression)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
