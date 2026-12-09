@@ -36,15 +36,31 @@
 //! (lapsed declarations read as `unknown`) decides `deny`. The most
 //! restrictive outcome wins, `deny > reroute > allow-with-transform > warn
 //! > allow`, regardless of order; no matching flow is `deny`
-//! (`aegisq.default-deny`). Org waivers (`loosens = "flow"`) that are in
-//! force, in scope, match the request and name a waivable class lower the
-//! outcome to what they grant; velocity limits that the counters exceed
-//! add their `on_exceed` outcome (`kill` denies this request; setting a
-//! switch automatically is an owner decision). A `reroute` is checked at
-//! its target with the same facts, one hop only: a target that is not
-//! declared, killed, unreachable, requires a TEE, or would itself deny or
-//! reroute makes the request `deny` (`aegisq.reroute-failed`). A transform
-//! that fails denies (`aegisq.transform-failed`).
+//! (`aegisq.default-deny`). A permissive outcome (`allow`, `warn`,
+//! `allow-with-transform`) stands only when every category of the request
+//! is covered by a matching flow of that outcome: its `match.categories`
+//! names the category or is absent, and for a transform its
+//! `transform.categories` does too. A category no such flow covers sends
+//! the request to the default deny, which is final (PR-policy-design-1).
+//! The transforms of every matching `allow-with-transform` flow are all
+//! applied, each kind once, in a fixed order: `drop-field`, then `redact`
+//! ([`combine_transforms`]; PR-policy-design-2). Org waivers
+//! (`loosens = "flow"`) that are in force, in scope, match the request and
+//! name a waivable class lower the outcome to what they grant; a grant's
+//! `categories` must list every category of the request. A destination
+//! waiver keeps a lapsed declaration only for the classes it lists, and
+//! never for a class with `waivable = false` (PR-policy-design-4). Velocity
+//! limits that the counters exceed add their `on_exceed` outcome (`kill`
+//! denies this request; setting a switch automatically is an owner
+//! decision); a `deny`, `kill` or `reroute` limit also takes away the
+//! transform alternative of `transform` mode (PR-policy-engine-3). A
+//! `reroute` is checked at its target with the same facts, one hop only: a
+//! target that is not declared, killed, unreachable, requires a TEE, or
+//! would itself deny or reroute makes the request `deny`
+//! (`aegisq.reroute-failed`). Otherwise the request takes the target's full
+//! decision, its transforms and declassification included; so does a
+//! kill-switch fallback (PR-policy-design-3). A transform that fails
+//! denies (`aegisq.transform-failed`), at a reroute target as well.
 //!
 //! **Built-in invariants** (sections 4.4, 5.1, 5.2, 9.2) are applied after
 //! and cannot be overridden or waived: `aegisq.unknown-destination`,
@@ -216,9 +232,12 @@ pub struct Decision {
     pub effective_class: Class,
     /// The request's categories (sorted).
     pub categories: Vec<String>,
-    /// The transform applied when `outcome` is `allow-with-transform`.
-    #[serde(serialize_with = "transform_label")]
-    pub transform: Option<TransformKind>,
+    /// The transforms applied, in application order ([`combine_transforms`]),
+    /// when `outcome` is `allow-with-transform`, or at the reroute target
+    /// when `outcome` is `reroute`; serialised as one label
+    /// ([`transforms_label`]), `none` when empty.
+    #[serde(rename = "transform", serialize_with = "transform_label")]
+    pub transforms: Vec<TransformKind>,
     /// The destination the request goes to when `outcome` is `reroute`.
     pub reroute_to: Option<String>,
     /// Every rule id that matched or fired, the deciding one first.
@@ -230,8 +249,55 @@ pub struct Decision {
     pub exercised: BTreeSet<String>,
 }
 
-fn transform_label<S: serde::Serializer>(t: &Option<TransformKind>, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_str(t.map_or("none", TransformKind::label))
+fn transform_label<S: serde::Serializer>(t: &[TransformKind], s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&transforms_label(t))
+}
+
+/// The position of a transform kind in the order transforms are applied:
+/// `drop-field` first (whole fields go), then `redact` (on what remains).
+/// The match is exhaustive, so a new kind cannot be accepted without a
+/// place in the order; a kind that cannot be combined with another would
+/// have to deny here (none can in this version).
+fn application_rank(k: TransformKind) -> u8 {
+    match k {
+        TransformKind::DropField => 0,
+        TransformKind::Redact => 1,
+    }
+}
+
+/// Every required transform, combined: each kind once, in application
+/// order (PR-policy-design-2). `redact` and `drop-field` always combine.
+pub fn combine_transforms(kinds: impl IntoIterator<Item = TransformKind>) -> Vec<TransformKind> {
+    let mut v: Vec<TransformKind> = kinds.into_iter().collect();
+    v.sort_by_key(|k| application_rank(*k));
+    v.dedup();
+    v
+}
+
+/// The label of a combined transform: `none`, one kind, or the kinds in
+/// application order joined by `+` (`drop-field+redact`).
+pub fn transforms_label(t: &[TransformKind]) -> String {
+    if t.is_empty() {
+        return "none".to_string();
+    }
+    t.iter().map(|k| k.label()).collect::<Vec<_>>().join("+")
+}
+
+/// Parse a label written by [`transforms_label`]; `None` unless it is in
+/// that canonical form (each kind once, in application order).
+pub fn parse_transforms_label(s: &str) -> Option<Vec<TransformKind>> {
+    if s == "none" {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for part in s.split('+') {
+        out.push(match part {
+            "redact" => TransformKind::Redact,
+            "drop-field" => TransformKind::DropField,
+            _ => return None,
+        });
+    }
+    (transforms_label(&combine_transforms(out.iter().copied())) == s).then_some(out)
 }
 
 impl Decision {
@@ -361,6 +427,13 @@ fn any_of(list: &Option<Vec<String>>, set: &BTreeSet<String>) -> bool {
     list.as_ref().is_none_or(|l| l.iter().any(|x| set.contains(x)))
 }
 
+/// Whether a waiver grant's category list covers the request: left out, or
+/// the request has categories and the list names every one of them. A
+/// waiver loosens, so it may not loosen data it does not name.
+fn covered_by(list: &Option<Vec<String>>, set: &BTreeSet<String>) -> bool {
+    list.as_ref().is_none_or(|l| !set.is_empty() && set.iter().all(|x| l.contains(x)))
+}
+
 fn flow_matches(fl: &Flow, r: &Request, d: &Destination, op: Operation) -> bool {
     let m = &fl.matcher;
     m.class.as_ref().is_none_or(|c| c.contains(&r.class))
@@ -369,6 +442,20 @@ fn flow_matches(fl: &Flow, r: &Request, d: &Destination, op: Operation) -> bool 
         && any_of(&m.categories, &r.categories)
         && any_of(&m.source, &r.sources)
         && any_of(&m.detected, &r.detected)
+}
+
+/// Whether a matching flow whose outcome is `outcome` covers the request's
+/// category `c` (PR-policy-design-1): its match names `c` (or no
+/// categories) and, for `allow-with-transform`, its transform applies to
+/// `c` (or to every category). A category no permissive flow covers falls
+/// to the default deny.
+pub fn flow_covers(fl: &Flow, outcome: Outcome, c: &str) -> bool {
+    let named = |l: &Option<Vec<String>>| l.as_ref().is_none_or(|l| l.iter().any(|x| x == c));
+    named(&fl.matcher.categories) && (outcome != Outcome::AllowWithTransform || fl.transform.as_ref().is_none_or(|t| named(&t.categories)))
+}
+
+fn permissive(o: Outcome) -> bool {
+    o.restrictiveness() <= Outcome::AllowWithTransform.restrictiveness()
 }
 
 /// Whether `w` is in force on `as_of` and in the request's scope.
@@ -385,7 +472,7 @@ fn grant_matches(w: &Waiver, r: &Request, d: &Destination, op: Operation) -> boo
     g.class.as_ref().is_none_or(|c| c.contains(&r.class))
         && dest_in(&g.destination, d)
         && g.operation.as_ref().is_none_or(|o| o.contains(&op))
-        && any_of(&g.categories, &r.categories)
+        && covered_by(&g.categories, &r.categories)
 }
 
 fn waivable(p: &DataPolicy, c: Class) -> bool {
@@ -404,14 +491,40 @@ struct Stage {
     /// `transform` mode: the default deny, a class above the destination's
     /// ceiling, or a deny of `transformable` flows only (W1-06b).
     replaceable: bool,
-    transform: Option<TransformKind>,
+    /// Every required transform, combined ([`combine_transforms`]).
+    transforms: Vec<TransformKind>,
+    /// The class after the transforms, when they lower it (honoured
+    /// `declassifies_to` only).
     declassifies_to: Option<Class>,
     reroute_to: Option<String>,
     rules: Vec<String>,
     waivers: Vec<String>,
-    /// The most restrictive matching transform or reroute flow that may
-    /// stand in for a replaceable deny in `transform` mode (see `stage`).
+    /// What may stand in for a replaceable deny in `transform` mode (see `stage`).
     alternative: Option<Box<Stage>>,
+}
+
+impl Stage {
+    fn new(outcome: Outcome, rules: Vec<String>) -> Stage {
+        Stage {
+            outcome,
+            replaceable: false,
+            transforms: Vec::new(),
+            declassifies_to: None,
+            reroute_to: None,
+            rules,
+            waivers: Vec::new(),
+            alternative: None,
+        }
+    }
+
+    /// Nothing of a former outcome survives a deny.
+    fn clear_effects(&mut self) {
+        self.replaceable = false;
+        self.transforms.clear();
+        self.declassifies_to = None;
+        self.reroute_to = None;
+        self.alternative = None;
+    }
 }
 
 /// A flow that matched a request, with its outcome there.
@@ -433,6 +546,13 @@ impl Matched<'_> {
     }
 }
 
+/// `first`, then the other ids of `matched` in file order.
+fn rules_with(first: &str, matched: &[Matched]) -> Vec<String> {
+    let mut out = vec![first.to_string()];
+    out.extend(matched.iter().map(|m| m.flow.id.clone()).filter(|id| id != first));
+    out
+}
+
 struct Ctx<'a> {
     p: &'a DataPolicy,
     f: &'a Facts,
@@ -442,13 +562,17 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// The date `d`'s declaration is read on: an org destination waiver
-    /// keeps a lapsed declaration in force.
+    /// keeps a lapsed declaration in force, but only for a waivable class
+    /// and a request its grant matches (class, operation, categories), as
+    /// every other waiver (PR-policy-design-4).
     fn declaration_date(&self, d: &Destination) -> Date {
-        let waived = self.p.file.waiver.iter().any(|w| {
-            w.loosens == super::format::Loosens::Destination
-                && waiver_applies(w, self.f)
-                && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id))
-        });
+        let waived = waivable(self.p, self.r.class)
+            && self.p.file.waiver.iter().any(|w| {
+                w.loosens == super::format::Loosens::Destination
+                    && waiver_applies(w, self.f)
+                    && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id))
+                    && grant_matches(w, &self.r, d, self.f.operation)
+            });
         if waived {
             self.f.as_of.min(d.review_by.0)
         } else {
@@ -475,6 +599,20 @@ impl Ctx<'_> {
         (to < self.r.class && allowed).then_some(to)
     }
 
+    /// The class after every flow of a combined decision: the highest of
+    /// what each leaves (a flow without an honoured `declassifies_to`
+    /// leaves the request's class), when that is below the request's class.
+    fn combined_class<'f>(&self, flows: impl Iterator<Item = &'f Flow>) -> Option<Class> {
+        let c = flows.map(|fl| self.declassified(fl).unwrap_or(self.r.class)).max()?;
+        (c < self.r.class).then_some(c)
+    }
+
+    /// Whether every category of the request is covered by one of `flows`
+    /// (each with its outcome).
+    fn covered(&self, flows: &[(&Flow, Outcome)]) -> bool {
+        self.r.categories.iter().all(|c| flows.iter().any(|(fl, o)| flow_covers(fl, *o, c)))
+    }
+
     /// What a matching flow may offer `transform` mode in place of a
     /// replaceable deny: a reroute or transform whose requirements hold, or,
     /// when the request's class is above the destination's ceiling, a
@@ -493,12 +631,24 @@ impl Ctx<'_> {
     }
 
     /// Flows, waivers and limits for one destination (sections 5.3, 6.3,
-    /// 9.1). A deny is replaceable in `transform` mode (W1-06b) only when no
+    /// 9.1).
+    ///
+    /// The most restrictive matching flow decides. When that is a permissive
+    /// outcome (`allow`, `warn`, `allow-with-transform`), every category of
+    /// the request must be covered by a matching permissive flow
+    /// ([`flow_covers`]); an uncovered category falls to the default deny
+    /// (PR-policy-design-1). An `allow-with-transform` decision carries the
+    /// transforms of every matching transform flow, combined
+    /// (PR-policy-design-2).
+    ///
+    /// A deny is replaceable in `transform` mode (W1-06b) only when no
     /// matching flow produced it itself (its `deny` outcome or its own unmet
     /// `require`) without setting `transformable = true`: the default deny,
     /// a class above the destination's ceiling (the class's `require` is not
     /// met), or `transformable` flows. A redaction of one kind of data says
-    /// nothing about another, so it may not lift an unrelated explicit deny.
+    /// nothing about another, so it may not lift an unrelated explicit deny;
+    /// a combined transform stands in only when the transform flows that
+    /// offer it cover every category of the request.
     fn stage(&mut self, d: &Destination) -> Stage {
         let op = self.f.operation;
         let class_ok = self.class_require_met(self.r.class, d);
@@ -511,54 +661,64 @@ impl Ctx<'_> {
                 self.exercised.insert(fl.id.clone());
             }
         }
-        let from_flow = |fl: &Flow, o: Outcome| Stage {
-            outcome: o,
-            replaceable: false,
-            transform: (o == Outcome::AllowWithTransform).then(|| fl.transform.as_ref().map(|t| t.kind.0)).flatten(),
-            declassifies_to: if o == Outcome::AllowWithTransform { fl.declassifies_to } else { None },
-            reroute_to: if o == Outcome::Reroute { fl.reroute_to.clone() } else { None },
-            rules: Vec::new(),
-            waivers: Vec::new(),
-            alternative: None,
-        };
         let best = matched.iter().map(|m| m.outcome.restrictiveness()).max();
         let mut st = match best {
             None => {
                 self.exercised.insert(DEFAULT_DENY.to_string());
-                Stage {
-                    outcome: Outcome::Deny,
-                    // No flow matched, so none can stand in for it either.
-                    replaceable: true,
-                    transform: None,
-                    declassifies_to: None,
-                    reroute_to: None,
-                    rules: vec![DEFAULT_DENY.to_string()],
-                    waivers: Vec::new(),
-                    alternative: None,
-                }
+                let mut st = Stage::new(Outcome::Deny, vec![DEFAULT_DENY.to_string()]);
+                // No flow matched, so none can stand in for it either.
+                st.replaceable = true;
+                st
             }
             Some(b) => {
                 let i = matched.iter().position(|m| m.outcome.restrictiveness() == b).unwrap_or(0);
                 let m = matched[i];
-                let mut st = from_flow(m.flow, m.outcome);
-                st.replaceable = m.outcome == Outcome::Deny && !matched.iter().any(Matched::final_deny);
-                st.rules.push(m.flow.id.clone());
-                st.rules.extend(matched.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, m)| m.flow.id.clone()));
-                st
+                let rules = rules_with(&m.flow.id, &matched);
+                if !permissive(m.outcome) {
+                    let mut st = Stage::new(m.outcome, rules);
+                    st.replaceable = m.outcome == Outcome::Deny && !matched.iter().any(Matched::final_deny);
+                    if m.outcome == Outcome::Reroute {
+                        st.reroute_to = m.flow.reroute_to.clone();
+                    }
+                    st
+                } else if !self.covered(&matched.iter().map(|m| (m.flow, m.outcome)).collect::<Vec<_>>()) {
+                    // Every matching flow is permissive, but some category is
+                    // decided by none of them.
+                    self.exercised.insert(DEFAULT_DENY.to_string());
+                    let mut rules = rules;
+                    rules.insert(0, DEFAULT_DENY.to_string());
+                    Stage::new(Outcome::Deny, rules)
+                } else {
+                    let mut st = Stage::new(m.outcome, rules);
+                    if m.outcome == Outcome::AllowWithTransform {
+                        st.transforms = combine_transforms(
+                            matched
+                                .iter()
+                                .filter(|x| x.outcome == Outcome::AllowWithTransform)
+                                .filter_map(|x| x.flow.transform.as_ref().map(|t| t.kind.0)),
+                        );
+                        st.declassifies_to = self.combined_class(matched.iter().map(|x| x.flow));
+                    }
+                    st
+                }
             }
         };
         if st.outcome == Outcome::Deny && st.replaceable {
             let alts: Vec<(&Flow, Outcome)> = matched.iter().filter_map(|m| self.alternative_outcome(m, d).map(|o| (m.flow, o))).collect();
-            // The first in file order among the most restrictive.
-            let best = alts.iter().map(|(_, o)| o.restrictiveness()).max();
-            let alt = best.and_then(|b| alts.iter().find(|(_, o)| o.restrictiveness() == b).copied());
-            st.alternative = alt.map(|(fl, o)| {
-                let mut a = from_flow(fl, o);
-                a.rules = st.rules.clone();
-                a.rules.retain(|x| x != &fl.id);
-                a.rules.insert(0, fl.id.clone());
-                Box::new(a)
-            });
+            // A reroute (the first in file order) stands in before a transform.
+            st.alternative = if let Some((fl, _)) = alts.iter().find(|(_, o)| *o == Outcome::Reroute) {
+                let mut a = Stage::new(Outcome::Reroute, rules_with(&fl.id, &matched));
+                a.reroute_to = fl.reroute_to.clone();
+                Some(Box::new(a))
+            } else {
+                let awt: Vec<(&Flow, Outcome)> = alts.iter().filter(|(_, o)| *o == Outcome::AllowWithTransform).copied().collect();
+                (!awt.is_empty() && self.covered(&awt)).then(|| {
+                    let mut a = Stage::new(Outcome::AllowWithTransform, rules_with(&awt[0].0.id, &matched));
+                    a.transforms = combine_transforms(awt.iter().filter_map(|(fl, _)| fl.transform.as_ref().map(|t| t.kind.0)));
+                    a.declassifies_to = self.combined_class(awt.iter().map(|(fl, _)| *fl));
+                    Box::new(a)
+                })
+            };
         }
 
         // Flow waivers: the least restrictive grant that applies.
@@ -578,7 +738,7 @@ impl Ctx<'_> {
                 self.exercised.insert(id.to_string());
                 st.waivers.push(id.to_string());
                 if g != Outcome::AllowWithTransform {
-                    st.transform = None;
+                    st.transforms.clear();
                     st.declassifies_to = None;
                 }
                 st.outcome = g;
@@ -621,13 +781,17 @@ impl Ctx<'_> {
                 OnExceed::Warn => Outcome::Warn,
                 OnExceed::Reroute => Outcome::Reroute,
             };
-            if o.restrictiveness() > st.outcome.restrictiveness() {
-                st.outcome = o;
+            // A deny, kill or reroute limit that fires is never replaced in
+            // `transform` mode, even when a flow already denies
+            // (PR-policy-engine-3).
+            if o != Outcome::Warn {
                 st.replaceable = false;
-                st.transform = None;
-                st.declassifies_to = None;
-                st.reroute_to = if o == Outcome::Reroute { l.reroute_to.clone() } else { None };
                 st.alternative = None;
+            }
+            if o.restrictiveness() > st.outcome.restrictiveness() {
+                st.clear_effects();
+                st.outcome = o;
+                st.reroute_to = if o == Outcome::Reroute { l.reroute_to.clone() } else { None };
                 st.rules.insert(0, l.id.clone());
             } else {
                 st.rules.push(l.id.clone());
@@ -640,37 +804,60 @@ impl Ctx<'_> {
         self.f.kill_switch.iter().any(|k| k == id || k == "*")
     }
 
-    /// Whether a request rerouted to `target` is accepted there: one hop,
-    /// to a declared, live, reachable destination without a TEE
-    /// requirement, whose own decision neither denies nor reroutes.
-    fn reroute_ok(&mut self, target: &str) -> bool {
+    /// The decision at a reroute target, one hop: `None` when the target is
+    /// not declared, killed, unreachable, requires a TEE, or would itself
+    /// deny or reroute.
+    fn reroute_target(&mut self, target: &str) -> Option<Stage> {
         let p = self.p;
-        let Some(t) = p.destination(target) else { return false };
+        let t = p.destination(target)?;
         if self.killed(target) || self.f.unreachable.iter().any(|u| u == target) || t.tee == Tee::Required {
-            return false;
+            return None;
         }
         let st = self.stage(t);
-        !matches!(st.outcome, Outcome::Deny | Outcome::Reroute)
+        (!matches!(st.outcome, Outcome::Deny | Outcome::Reroute)).then_some(st)
+    }
+
+    /// Make `st` a reroute to `target` that takes the target's full decision
+    /// (PR-policy-design-3): its transforms, its declassification, its
+    /// rules and waivers. False when the target does not accept the request.
+    fn take_target(&mut self, st: &mut Stage, target: &str) -> bool {
+        let Some(t) = self.reroute_target(target) else { return false };
+        st.transforms = t.transforms;
+        st.declassifies_to = t.declassifies_to;
+        for r in t.rules {
+            if !st.rules.contains(&r) {
+                st.rules.push(r);
+            }
+        }
+        st.waivers.extend(t.waivers);
+        true
+    }
+
+    /// Whether the transforms `st` calls for fail: an `allow-with-transform`
+    /// decision, or a reroute whose target transforms.
+    fn transform_fails(&self, st: &Stage) -> bool {
+        self.f.transform_fails
+            && (st.outcome == Outcome::AllowWithTransform || (st.outcome == Outcome::Reroute && !st.transforms.is_empty()))
     }
 
     /// Reroute checks and transform failure, for a stage's outcome.
     fn settle(&mut self, mut st: Stage) -> Stage {
         if st.outcome == Outcome::Reroute {
-            let ok = st.reroute_to.clone().is_some_and(|t| self.reroute_ok(&t));
+            let ok = match st.reroute_to.clone() {
+                Some(t) => self.take_target(&mut st, &t),
+                None => false,
+            };
             if !ok {
                 self.exercised.insert(REROUTE_FAILED.to_string());
+                st.clear_effects();
                 st.outcome = Outcome::Deny;
-                st.replaceable = false;
-                st.reroute_to = None;
                 st.rules.insert(0, REROUTE_FAILED.to_string());
             }
         }
-        if st.outcome == Outcome::AllowWithTransform && self.f.transform_fails {
+        if self.transform_fails(&st) {
             self.exercised.insert(TRANSFORM_FAILED.to_string());
+            st.clear_effects();
             st.outcome = Outcome::Deny;
-            st.replaceable = false;
-            st.transform = None;
-            st.declassifies_to = None;
             st.rules.insert(0, TRANSFORM_FAILED.to_string());
         }
         st
@@ -725,11 +912,7 @@ fn fire(st: &mut Stage, cx: &mut Ctx, id: &str, level: Builtin) -> Builtin {
     st.rules.retain(|x| x != id);
     st.rules.insert(0, id.to_string());
     st.outcome = Outcome::Deny;
-    st.replaceable = false;
-    st.transform = None;
-    st.declassifies_to = None;
-    st.reroute_to = None;
-    st.alternative = None;
+    st.clear_effects();
     // A flow waiver did not decide a built-in deny: do not report it.
     st.waivers.clear();
     level
@@ -751,16 +934,7 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
             let st = cx.stage(d);
             cx.settle(st)
         }
-        None => Stage {
-            outcome: Outcome::Deny,
-            replaceable: false,
-            transform: None,
-            declassifies_to: None,
-            reroute_to: None,
-            rules: Vec::new(),
-            waivers: Vec::new(),
-            alternative: None,
-        },
+        None => Stage::new(Outcome::Deny, Vec::new()),
     };
 
     match dest {
@@ -783,21 +957,30 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
             .and_then(|f| f.get(&facts.destination).or_else(|| f.get("default")))
             .cloned()
             .unwrap_or_else(|| "deny".to_string());
-        if st.outcome != Outcome::Deny && fallback != "deny" && cx.reroute_ok(&fallback) {
-            cx.exercised.insert(KILL_SWITCH.to_string());
-            st.rules.retain(|x| x != KILL_SWITCH);
-            st.rules.insert(0, KILL_SWITCH.to_string());
-            st.outcome = Outcome::Reroute;
-            st.replaceable = false;
-            st.transform = None;
-            st.declassifies_to = None;
-            st.reroute_to = Some(fallback);
-            st.alternative = None;
-        } else {
-            if st.outcome != Outcome::Deny && fallback != "deny" {
+        let mut rerouted = false;
+        if st.outcome != Outcome::Deny && fallback != "deny" {
+            // The fallback takes the target's full decision, as a reroute
+            // does (PR-policy-design-3).
+            let mut fb = Stage::new(Outcome::Reroute, st.rules.clone());
+            fb.waivers = st.waivers.clone();
+            if cx.take_target(&mut fb, &fallback) {
+                if cx.transform_fails(&fb) {
+                    cx.exercised.insert(TRANSFORM_FAILED.to_string());
+                    st.rules.insert(0, TRANSFORM_FAILED.to_string());
+                } else {
+                    cx.exercised.insert(KILL_SWITCH.to_string());
+                    fb.rules.retain(|x| x != KILL_SWITCH);
+                    fb.rules.insert(0, KILL_SWITCH.to_string());
+                    fb.reroute_to = Some(fallback);
+                    st = fb;
+                    rerouted = true;
+                }
+            } else {
                 cx.exercised.insert(REROUTE_FAILED.to_string());
                 st.rules.insert(0, REROUTE_FAILED.to_string());
             }
+        }
+        if !rerouted {
             fire(&mut st, &mut cx, KILL_SWITCH, Builtin::Always);
         }
         builtin = Builtin::Always;
@@ -823,14 +1006,14 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
             if st.outcome != Outcome::Allow {
                 st.outcome = Outcome::Warn;
             }
-            st.transform = None;
+            st.transforms.clear();
             st.reroute_to = None;
             st.declassifies_to = None;
             st
         }
         Mode::Observe => {
             st.outcome = Outcome::Allow;
-            st.transform = None;
+            st.transforms.clear();
             st.reroute_to = None;
             st.declassifies_to = None;
             st
@@ -838,18 +1021,10 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
     };
 
     let class = cx.r.class;
-    let effective_class = match (enforced.outcome, enforced.declassifies_to, enforced.transform) {
-        (Outcome::AllowWithTransform, Some(to), Some(kind))
-            if to < class
-                && policy
-                    .file
-                    .class
-                    .get(class)
-                    .and_then(|c| c.declassifiable_by.as_ref())
-                    .is_some_and(|l| l.iter().any(|t| t.0 == kind)) =>
-        {
-            to
-        }
+    let carries = matches!(enforced.outcome, Outcome::AllowWithTransform | Outcome::Reroute);
+    // `declassifies_to` is set only from an honoured declassification.
+    let effective_class = match enforced.declassifies_to {
+        Some(to) if carries && to < class => to,
         _ => class,
     };
     waivers.extend(enforced.waivers.iter().cloned());
@@ -862,7 +1037,7 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
         class,
         effective_class,
         categories: cx.r.categories.iter().cloned().collect(),
-        transform: if enforced.outcome == Outcome::AllowWithTransform { enforced.transform } else { None },
+        transforms: if carries { enforced.transforms } else { Vec::new() },
         reroute_to: if enforced.outcome == Outcome::Reroute { enforced.reroute_to } else { None },
         rules: enforced.rules,
         waivers,

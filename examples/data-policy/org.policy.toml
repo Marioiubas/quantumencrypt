@@ -14,7 +14,7 @@ description = "Published material"
 description = "Internal, low harm if disclosed"
 [class.confidential]
 description = "Customer and business data"
-declassifiable_by = ["redact"]
+declassifiable_by = ["redact", "drop-field"]
 [class.restricted]
 description = "Regulated data, secrets of the business"
 waivable = false
@@ -105,6 +105,17 @@ id = "conf-pii-to-eu-llm-redacted"
 match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"] }
 require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
 transform = { kind = "redact", categories = ["pii"] }
+declassifies_to = "internal"
+outcome = "allow-with-transform"
+
+# Customer records carry customer content as well as PII: each category a
+# request carries must be covered by a flow, and the transforms of every
+# matching flow are combined (drop-field, then redact).
+[[flow]]
+id = "conf-customer-content-to-eu-llm-dropped"
+match = { class = ["confidential"], categories = ["customer-content"], destination = ["openai-eu-gpt"] }
+require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
+transform = { kind = "drop-field", categories = ["customer-content"] }
 declassifies_to = "internal"
 outcome = "allow-with-transform"
 

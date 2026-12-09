@@ -21,7 +21,8 @@
 //! add categories; narrow a destination (`deployments`, `endpoints`,
 //! `tls.server_names` to subsets, `review_by` earlier, every other attribute
 //! unchanged) or hide one with `hide_destinations`; add flows; raise modes;
-//! lower velocity limits and add `deny` or `warn` limits; make a kill-switch
+//! lower velocity limits and add `deny` or `warn` limits (a `reroute` limit
+//! made `deny` loses its `reroute_to`, PR-policy-engine-4); make a kill-switch
 //! fallback `deny`; lengthen Mosca times, raise the TLS minimum, narrow the
 //! TLS groups and add `deny` crypto rules. Anything else is refused,
 //! including `[class]`, `[discovery]`, `labels.label_asserters` (removing an
@@ -35,8 +36,9 @@
 //! **Outcomes, not syntax (P24, G9).** For every set of facts, the effective
 //! decision must be at least as restrictive as the org's (`deny > reroute >
 //! allow-with-transform > warn > allow`, and no matching flow is `deny`).
-//! Two checks establish it, both exhaustive over the facts the flows can
-//! tell apart:
+//! Between two `allow-with-transform` decisions, the later one must apply
+//! every transform kind the earlier one did (PR-policy-design-2). Two checks
+//! establish it, both exhaustive over the facts the flows can tell apart:
 //!
 //! * *Coverage.* With the same classified facts, the effective flows decide
 //!   at least as restrictively as the org's flows, on every date (a
@@ -55,6 +57,12 @@
 //!   A new binding must assign at least the class of every org binding it
 //!   may overlap and, unless an org binding covers it, at least the
 //!   effective `default_class` (the class the org would have assigned).
+//!   A change that moves data out of a class-keyed mode scope or velocity
+//!   limit, or into a class a waiver may loosen and the old class it may
+//!   not, is refused as well (`classification-leaves-scope`,
+//!   `classification-leaves-limit`, `classification-enters-waiver`;
+//!   PR-policy-engine-1 and -2): the flows do not decide those, so the
+//!   outcome comparison would not see them.
 //!
 //! Chained, the two give `effective(T_n(...T_1(F))) >= effective(F) >=
 //! org(F)` for the facts the org would have produced. The fact model is the
@@ -66,12 +74,26 @@
 //! data part's class is the maximum of its bindings, label and detector
 //! raises, with `default_class` only when no binding or label applies; a
 //! flow whose `require`, or whose class's own `require` (section 5.4), is
-//! not met denies ([`reference_outcome`]; a test checks that the engine
-//! decides the same on generated facts). The search for a counterexample
-//! is exact for those semantics (matching is monotone in the fact sets, so a
-//! counterexample exists only if one built from at most one witness value
-//! per list exists) and bounded by [`MAX_CHECK_STEPS`]: a pair of policies
-//! too large to check is refused, never resolved unchecked. Built-in
+//! not met denies; a permissive decision stands only when every category
+//! of the request is covered by a matching flow of that outcome (for a
+//! transform, by its `transform.categories` too), otherwise the request
+//! falls to the default deny (PR-policy-design-1); the transforms of every
+//! matching transform flow are combined (drop-field, then redact); and a
+//! reroute takes the target's decision with its transforms
+//! (PR-policy-design-3). [`reference_decision`] is that model, and a test
+//! checks that the engine decides the same on generated facts.
+//!
+//! Coverage makes matching non-monotone in the category set (one more
+//! category can turn an allow into a deny), so the search builds candidate
+//! facts from certificates rather than one witness value per list: a
+//! witness for what the later side decides (the values of one of its flows,
+//! or one category of the policy or a sentinel for any other), plus, for
+//! the earlier side, either a witness of one restrictive flow or, per
+//! category, the source and detector values of one covering flow. A
+//! counterexample exists only if one built that way exists, so the search
+//! is exact for those semantics; it is bounded by [`MAX_CHECK_STEPS`]: a
+//! pair of policies too large to check is refused, never resolved
+//! unchecked. Built-in
 //! invariants (credential egress, kill switch, unknown destination, TEE) are
 //! left out of the comparison: they only add denies, on both sides alike.
 //!
@@ -81,9 +103,10 @@
 //! waivers scoped to another project are left out. Every message is built
 //! from validated ids, names and fixed text.
 
+use super::engine;
 use super::format::{
     self, Class, DataPolicy, Destination, Document, Flow, FlowMatch, FormatError, Level, Mode, ModeScope, OnExceed, Operation, SourceMatch,
-    TlsVersion, EXTERNAL_SET,
+    TlsVersion, TransformKind, EXTERNAL_SET,
 };
 use crate::rules::Action;
 use globset::GlobBuilder;
@@ -779,6 +802,15 @@ fn merge(mut e: toml::Table, child: &toml::Table, p: &DataPolicy, c: &DataPolicy
     keyed(&mut e, "destination", "id", &keep, false);
     keyed(&mut e, "flow", "id", &|v| prune(v, &["match", "destination"], &hidden), false);
     keyed(&mut e, "limit", "id", &|v| prune(v, &["match", "destination"], &hidden), true);
+    // A project that turns an org reroute limit into a deny limit keeps the
+    // org's other fields, but not its reroute target (PR-policy-engine-4).
+    if let Some(Value::Array(limits)) = e.get_mut("limit") {
+        for l in limits.iter_mut().filter_map(Value::as_table_mut) {
+            if l.get("on_exceed").and_then(Value::as_str) != Some("reroute") {
+                l.remove("reroute_to");
+            }
+        }
+    }
 
     // Modes: the stricter default; the org's scopes, then the project's.
     let org_default = p.file.mode.as_ref().and_then(|m| m.default);
@@ -860,6 +892,10 @@ fn merge(mut e: toml::Table, child: &toml::Table, p: &DataPolicy, c: &DataPolicy
 // ---------------------------------------------------------------------------
 // The outcome checks
 
+/// The category every list leaves out: a request may carry categories no
+/// flow names, and all of them are decided alike.
+const OTHER_CATEGORY: &str = "(any other category)";
+
 /// A data part's facts, as the flows see them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Fact<'a> {
@@ -929,15 +965,76 @@ impl<'a> Side<'a> {
     }
 }
 
-/// The outcome check's model of the flows (most restrictive matching flow,
-/// default deny, an unmet flow or class `require` denies) for classified
-/// facts, with `dest`'s declaration read before (`lapsed = false`) or after
-/// its `review_by`. A destination the policy does not declare is denied.
-/// For tests that compare the model with the decision engine, which must
-/// decide the same before built-ins, waivers, limits and modes.
+const DENY: u8 = 4;
+const REROUTE: u8 = 3;
+const TRANSFORM: u8 = 2;
+
+fn outcome_of(rank: u8) -> format::Outcome {
+    match rank {
+        0 => format::Outcome::Allow,
+        1 => format::Outcome::Warn,
+        2 => format::Outcome::AllowWithTransform,
+        3 => format::Outcome::Reroute,
+        _ => format::Outcome::Deny,
+    }
+}
+
+/// The model's decision for one destination: the outcome's
+/// restrictiveness, the combined transforms of an `allow-with-transform`
+/// decision, and the deciding flow of a reroute (an index into the side's
+/// flows).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Dec {
+    rank: u8,
+    transforms: Vec<TransformKind>,
+    reroute: Option<usize>,
+}
+
+impl Dec {
+    fn deny() -> Dec {
+        Dec { rank: DENY, transforms: Vec::new(), reroute: None }
+    }
+
+    fn label(&self) -> String {
+        match self.rank {
+            TRANSFORM => format!("allow-with-transform ({})", engine::transforms_label(&self.transforms)),
+            r => outcome_label(r).to_string(),
+        }
+    }
+}
+
+/// Whether `after` is less restrictive than `before`: a lower outcome, or
+/// both `allow-with-transform` and `after` leaves out a transform `before`
+/// requires (section 6.2: a child may require a stronger transform, never
+/// drop one).
+fn looser(after: &Dec, before: &Dec) -> bool {
+    after.rank < before.rank
+        || (after.rank == TRANSFORM && before.rank == TRANSFORM && !before.transforms.iter().all(|k| after.transforms.contains(k)))
+}
+
+/// The decision engine's decision, as the reference model makes it (no
+/// built-ins, waivers, limits or modes).
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferenceDecision {
+    pub outcome: format::Outcome,
+    /// Combined, in application order: of an `allow-with-transform`
+    /// decision, or of the reroute target's decision.
+    pub transforms: Vec<TransformKind>,
+    pub reroute_to: Option<String>,
+}
+
+/// The outcome check's model of the flows (most restrictive matching flow;
+/// default deny, also for a category no matching permissive flow covers; an
+/// unmet flow or class `require` denies; the transforms of every matching
+/// transform flow combined) for classified facts on `as_of`, with a reroute
+/// decided at its target, one hop, as the engine does. A destination the
+/// policy does not declare is denied. For tests that compare the model with
+/// the decision engine, which must decide the same before built-ins,
+/// waivers, limits and modes.
 #[doc(hidden)]
 #[allow(clippy::too_many_arguments)]
-pub fn reference_outcome(
+pub fn reference_decision(
     policy: &DataPolicy,
     class: Class,
     categories: &BTreeSet<&str>,
@@ -945,17 +1042,26 @@ pub fn reference_outcome(
     detected: &BTreeSet<&str>,
     dest: &str,
     op: Operation,
-    lapsed: bool,
-) -> format::Outcome {
-    let Some(d) = policy.destination(dest) else { return format::Outcome::Deny };
+    as_of: Date,
+) -> ReferenceDecision {
+    let deny = ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None };
+    let Some(d) = policy.destination(dest) else { return deny };
     let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
+    let side = Side::new(policy);
     let mut checker = Checker { steps: 0 };
-    match checker.decide(&Side::new(policy), &fact, d, op, lapsed) {
-        Ok(0) => format::Outcome::Allow,
-        Ok(1) => format::Outcome::Warn,
-        Ok(2) => format::Outcome::AllowWithTransform,
-        Ok(3) => format::Outcome::Reroute,
-        _ => format::Outcome::Deny,
+    let Ok(dec) = checker.decide(&side, &fact, d, op, d.lapsed(as_of)) else { return deny };
+    if dec.rank != REROUTE {
+        return ReferenceDecision { outcome: outcome_of(dec.rank), transforms: dec.transforms, reroute_to: None };
+    }
+    let target = dec.reroute.and_then(|i| side.flows[i].reroute_to.as_deref()).and_then(|t| policy.destination(t));
+    match target {
+        Some(t) if t.tee != format::Tee::Required => match checker.decide(&side, &fact, t, op, t.lapsed(as_of)) {
+            Ok(td) if td.rank < REROUTE => {
+                ReferenceDecision { outcome: format::Outcome::Reroute, transforms: td.transforms, reroute_to: Some(t.id.clone()) }
+            }
+            _ => deny,
+        },
+        _ => deny,
     }
 }
 
@@ -1013,11 +1119,22 @@ struct Checker {
 /// A counterexample: the facts, and both decisions.
 struct Violation {
     fact: String,
-    before: u8,
-    after: u8,
+    before: Dec,
+    after: Dec,
 }
 
+/// A source and a detector witness of one flow.
+type Witness<'a> = (Option<&'a str>, Option<&'a str>);
+
 impl Checker {
+    fn step(&mut self, n: u64) -> Result<(), ResolveError> {
+        self.steps += n;
+        if self.steps > MAX_CHECK_STEPS {
+            return Err(ResolveError::TooComplex);
+        }
+        Ok(())
+    }
+
     fn outcomes(&mut self, p: &DataPolicy, c: &DataPolicy, e: &DataPolicy, out: &mut Vec<Refusal>) -> Result<(), ResolveError> {
         let org = Side::new(p);
         let eff = Side::new(e);
@@ -1032,8 +1149,8 @@ impl Checker {
                 format!(
                     "for {}, the org decides {} but the effective policy decides {}; a project flow may not weaken the org's decision (a cell no org flow decides is denied)",
                     v.fact,
-                    outcome_label(v.before),
-                    outcome_label(v.after)
+                    v.before.label(),
+                    v.after.label()
                 ),
             );
         }
@@ -1048,11 +1165,12 @@ impl Checker {
                     format!(
                         "it changes {}: the effective policy decides {} before the change and {} after it; raising a class or adding a category must not weaken a decision",
                         v.fact,
-                        outcome_label(v.before),
-                        outcome_label(v.after)
+                        v.before.label(),
+                        v.after.label()
                     ),
                 );
             }
+            class_keys(e, &ch, out);
         }
         Ok(())
     }
@@ -1079,6 +1197,12 @@ impl Checker {
         Ok(None)
     }
 
+    /// One cell: a class, destination, operation and lapse window. The
+    /// candidate facts are built from certificates (module docs): a witness
+    /// for what `b` decides, at most one more category so the request has
+    /// one, and either a witness of a restrictive flow of `a` or, for each
+    /// category of the request after the change, a witness of a permissive
+    /// flow of `a` that covers it.
     #[allow(clippy::too_many_arguments)]
     fn cell(
         &mut self,
@@ -1092,49 +1216,64 @@ impl Checker {
         lapsed_b: bool,
     ) -> Result<Option<Violation>, ResolveError> {
         let after = class.max(change.floor);
-        let b_flows: Vec<Option<&Flow>> =
-            std::iter::once(None).chain(b.flows.iter().filter(|f| single(&f.matcher, class, dest, op)).map(|f| Some(*f))).collect();
-        let a_flows: Vec<&Flow> = a.flows.iter().filter(|f| single(&f.matcher, after, dest, op)).copied().collect();
+        let b_flows: Vec<&Flow> = b.flows.iter().filter(|f| single(&f.matcher, class, dest, op)).copied().collect();
+        let a_flows: Vec<(&Flow, u8)> =
+            a.flows.iter().filter(|f| single(&f.matcher, after, dest, op)).map(|f| (*f, a.outcome(f, after, &dest.id, lapsed_a))).collect();
+        let pre = &change.pre;
+
+        // Every category a list of either side names, and one none names.
+        let mut universe: BTreeSet<&str> = BTreeSet::from([OTHER_CATEGORY]);
+        for f in b_flows.iter().copied().chain(a_flows.iter().map(|(f, _)| *f)) {
+            universe.extend(f.matcher.categories.iter().flatten().map(String::as_str));
+            universe.extend(f.transform.iter().flat_map(|t| t.categories.iter().flatten()).map(String::as_str));
+        }
+        universe.extend(pre.categories.iter().copied());
+        universe.extend(change.categories.iter().copied());
+
+        // What `b` decides: a witness of one of its flows, or a category
+        // none of its permissive flows may cover, or nothing.
+        let mut certs: Vec<(Option<&str>, Option<&str>, Option<&str>)> = vec![(None, None, None)];
+        for f in &b_flows {
+            for c in pick(&f.matcher.categories) {
+                for s in pick(&f.matcher.source) {
+                    for d in pick(&f.matcher.detected) {
+                        certs.push((c, s, d));
+                    }
+                }
+            }
+        }
+        certs.extend(universe.iter().map(|u| (Some(*u), None, None)));
+
         let mut seen: HashSet<Fact> = HashSet::new();
-        for fb in &b_flows {
-            for g in &a_flows {
-                // At most one witness value per list of `fb` and of `g`: if a
-                // counterexample exists, one of these is one (module docs).
-                let none = vec![None];
-                let m = fb.map(|f| &f.matcher);
-                let (bc, bs, bd) = match m {
-                    Some(m) => (pick(&m.categories), pick(&m.source), pick(&m.detected)),
-                    None => (none.clone(), none.clone(), none.clone()),
-                };
-                let gc = pick_g(&g.matcher.categories, &change.categories);
-                let gs = pick_g(&g.matcher.source, &change.sources);
-                let gd = pick(&g.matcher.detected);
-                for c1 in &bc {
-                    for c2 in &gc {
-                        for s1 in &bs {
-                            for s2 in &gs {
-                                for d1 in &bd {
-                                    for d2 in &gd {
-                                        let pre = &change.pre;
-                                        let fact = Fact {
-                                            class,
-                                            categories: pair(&pre.categories, *c1, *c2),
-                                            sources: pair(&pre.sources, *s1, *s2),
-                                            detected: pair(&pre.detected, *d1, *d2),
-                                        };
-                                        if !seen.insert(fact.clone()) {
-                                            continue;
-                                        }
-                                        let moved = change.apply(&fact);
-                                        let before = self.decide(b, &fact, dest, op, lapsed_b)?;
-                                        let after = self.decide(a, &moved, dest, op, lapsed_a)?;
-                                        if after < before {
-                                            return Ok(Some(Violation { fact: describe(&fact, &dest.id, op), before, after }));
-                                        }
-                                    }
-                                }
-                            }
-                        }
+        for (bc, bs, bd) in certs {
+            let base = Fact {
+                class,
+                categories: pair(&pre.categories, bc, None),
+                sources: pair(&pre.sources, bs, None),
+                detected: pair(&pre.detected, bd, None),
+            };
+            let c0s: Vec<Option<&str>> = if base.categories.is_empty() && change.categories.is_empty() {
+                std::iter::once(None).chain(universe.iter().map(|u| Some(*u))).collect()
+            } else {
+                vec![None]
+            };
+            for c0 in c0s {
+                let mut fact = base.clone();
+                fact.categories.extend(c0);
+                let after_cats: BTreeSet<&str> = fact.categories.union(&change.categories).copied().collect();
+                for (ac, srcs, dets) in self.a_certs(&a_flows, &after_cats, change)? {
+                    let mut f = fact.clone();
+                    f.categories.extend(ac);
+                    f.sources.extend(srcs);
+                    f.detected.extend(dets);
+                    if !seen.insert(f.clone()) {
+                        continue;
+                    }
+                    let moved = change.apply(&f);
+                    let before = self.decide(b, &f, dest, op, lapsed_b)?;
+                    let after = self.decide(a, &moved, dest, op, lapsed_a)?;
+                    if looser(&after, &before) {
+                        return Ok(Some(Violation { fact: describe(&f, &dest.id, op), before, after }));
                     }
                 }
             }
@@ -1142,21 +1281,99 @@ impl Checker {
         Ok(None)
     }
 
-    /// The most restrictive outcome of the matching flows; deny when none matches.
-    fn decide(&mut self, side: &Side, f: &Fact, dest: &Destination, op: Operation, lapsed: bool) -> Result<u8, ResolveError> {
-        self.steps += side.flows.len() as u64 + 1;
-        if self.steps > MAX_CHECK_STEPS {
-            return Err(ResolveError::TooComplex);
-        }
-        let mut best: Option<u8> = None;
-        for fl in &side.flows {
-            if matches(&fl.matcher, f, dest, op) {
-                let o = side.outcome(fl, f.class, &dest.id, lapsed);
-                best = Some(best.map_or(o, |b| b.max(o)));
+    /// The certificates for what `a` decides after the change: nothing; a
+    /// witness of one restrictive flow; or, for every category in `cats`
+    /// (or, with none, for a flow that names no categories), the source and
+    /// detector witnesses of a permissive flow that covers it.
+    #[allow(clippy::type_complexity)]
+    fn a_certs<'f>(
+        &mut self,
+        a_flows: &[(&'f Flow, u8)],
+        cats: &BTreeSet<&str>,
+        change: &Change<'f>,
+    ) -> Result<Vec<(Option<&'f str>, BTreeSet<&'f str>, BTreeSet<&'f str>)>, ResolveError> {
+        let mut out = vec![(None, BTreeSet::new(), BTreeSet::new())];
+        for (g, _) in a_flows.iter().filter(|(_, o)| *o >= REROUTE) {
+            for c in pick_g(&g.matcher.categories, &change.categories) {
+                for (s, d) in witnesses(g, change) {
+                    out.push((c, s.into_iter().collect(), d.into_iter().collect()));
+                }
             }
         }
-        Ok(best.unwrap_or(format::Outcome::Deny.restrictiveness()))
+        let covering = |c: Option<&str>| -> Vec<Witness<'f>> {
+            let mut w: Vec<Witness> = a_flows
+                .iter()
+                .filter(|(g, o)| {
+                    *o <= TRANSFORM
+                        && match c {
+                            Some(c) => engine::flow_covers(g, outcome_of(*o), c),
+                            None => g.matcher.categories.is_none(),
+                        }
+                })
+                .flat_map(|(g, _)| witnesses(g, change))
+                .collect();
+            w.sort();
+            w.dedup();
+            w
+        };
+        let options: Vec<Vec<Witness>> =
+            if cats.is_empty() { vec![covering(None)] } else { cats.iter().map(|c| covering(Some(c))).collect() };
+        if options.iter().all(|o| !o.is_empty()) {
+            let mut combos: BTreeSet<(BTreeSet<&str>, BTreeSet<&str>)> = BTreeSet::from([(BTreeSet::new(), BTreeSet::new())]);
+            for opts in &options {
+                let mut next = BTreeSet::new();
+                for (s0, d0) in &combos {
+                    for (s, d) in opts {
+                        self.step(1)?;
+                        let (mut s1, mut d1) = (s0.clone(), d0.clone());
+                        s1.extend(*s);
+                        d1.extend(*d);
+                        next.insert((s1, d1));
+                    }
+                }
+                combos = next;
+            }
+            out.extend(combos.into_iter().map(|(s, d)| (None, s, d)));
+        }
+        Ok(out)
     }
+
+    /// The model's decision for facts `f` at `dest` (see [`reference_decision`]).
+    fn decide(&mut self, side: &Side, f: &Fact, dest: &Destination, op: Operation, lapsed: bool) -> Result<Dec, ResolveError> {
+        self.step(side.flows.len() as u64 + 1)?;
+        let matched: Vec<(usize, &Flow, u8)> = side
+            .flows
+            .iter()
+            .enumerate()
+            .filter(|(_, fl)| matches(&fl.matcher, f, dest, op))
+            .map(|(i, fl)| (i, *fl, side.outcome(fl, f.class, &dest.id, lapsed)))
+            .collect();
+        let Some(best) = matched.iter().map(|m| m.2).max() else { return Ok(Dec::deny()) };
+        if best >= REROUTE {
+            let reroute = (best == REROUTE).then(|| matched.iter().find(|m| m.2 == REROUTE).map(|m| m.0)).flatten();
+            return Ok(Dec { rank: best, transforms: Vec::new(), reroute });
+        }
+        let covered = f.categories.iter().all(|c| matched.iter().any(|(_, fl, o)| engine::flow_covers(fl, outcome_of(*o), c)));
+        if !covered {
+            return Ok(Dec::deny());
+        }
+        let transforms = engine::combine_transforms(
+            matched.iter().filter(|m| m.2 == TRANSFORM).filter_map(|(_, fl, _)| fl.transform.as_ref().map(|t| t.kind.0)),
+        );
+        Ok(Dec { rank: best, transforms, reroute: None })
+    }
+}
+
+/// The source and detector witnesses of `g`, none where the change itself
+/// adds one of its sources.
+fn witnesses<'f>(g: &'f Flow, change: &Change<'f>) -> Vec<Witness<'f>> {
+    let mut out = Vec::new();
+    for s in pick_g(&g.matcher.source, &change.sources) {
+        for d in pick(&g.matcher.detected) {
+            out.push((s, d));
+        }
+    }
+    out
 }
 
 /// The witness values of a list: each of its values, or none when the
@@ -1179,6 +1396,82 @@ fn pick_g<'a>(l: &'a Option<Vec<String>>, added: &BTreeSet<&str>) -> Vec<Option<
 
 fn pair<'a>(pre: &BTreeSet<&'a str>, x: Option<&'a str>, y: Option<&'a str>) -> BTreeSet<&'a str> {
     pre.iter().copied().chain(x).chain(y).collect()
+}
+
+fn waivable(p: &DataPolicy, c: Class) -> bool {
+    p.file.class.get(c).and_then(|s| s.waivable) != Some(false)
+}
+
+/// Classification changes that move data across a class-keyed element the
+/// flows do not decide (PR-policy-engine-1 and -2): out of a mode scope
+/// for its class (unless a scope at least as broad keeps the mode for the
+/// new class), out of a velocity limit that lists its class, or into a
+/// waiver that lists the new class but not the old one (or into a waivable
+/// class from one that is not). Each loosens what is enforced for that data
+/// while every flow outcome may stay the same, so the change is refused.
+fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
+    let to = ch.floor;
+    let settings = e.file.mode.as_ref();
+    let default = settings.and_then(|m| m.default).unwrap_or(Mode::Observe);
+    let scopes: Vec<&ModeScope> = settings.and_then(|m| m.scopes.as_ref()).into_iter().flatten().collect();
+    let broader = |t: &Option<String>, s: &Option<String>| t.is_none() || t == s;
+    let mut found: BTreeSet<&'static str> = BTreeSet::new();
+    for from in Class::ALL.into_iter().filter(|c| *c >= ch.pre.class && *c < to) {
+        for (i, s) in scopes.iter().enumerate() {
+            if s.class != Some(from) || s.mode <= default {
+                continue;
+            }
+            let kept = scopes.iter().any(|t| {
+                t.class.is_none_or(|c| c == to)
+                    && t.mode >= s.mode
+                    && broader(&t.project, &s.project)
+                    && broader(&t.env, &s.env)
+                    && broader(&t.destination, &s.destination)
+            });
+            if !kept && found.insert("classification-leaves-scope") {
+                refuse(
+                    out,
+                    "classification-leaves-scope",
+                    ch.why.clone(),
+                    format!(
+                        "it moves {} data to {}, out of mode.scopes[{i}] of the effective policy ({} for {} data), so a lower mode would apply",
+                        from.label(),
+                        to.label(),
+                        s.mode.label(),
+                        from.label()
+                    ),
+                );
+            }
+        }
+        for l in &e.file.limit {
+            let leaves = l.matcher.class.as_ref().is_some_and(|c| c.contains(&from) && !c.contains(&to));
+            if leaves && found.insert("classification-leaves-limit") {
+                refuse(
+                    out,
+                    "classification-leaves-limit",
+                    ch.why.clone(),
+                    format!("it moves {} data to {}, out of limit '{}', which would no longer count it", from.label(), to.label(), l.id),
+                );
+            }
+        }
+        for w in &e.file.waiver {
+            let enters = w.grant.class.as_ref().is_some_and(|c| !c.contains(&from) && c.contains(&to));
+            let unlocks = !waivable(e, from) && waivable(e, to);
+            if (enters || unlocks) && found.insert("classification-enters-waiver") {
+                refuse(
+                    out,
+                    "classification-enters-waiver",
+                    ch.why.clone(),
+                    format!(
+                        "it moves {} data to {}, which waiver '{}' may loosen and the old class it may not",
+                        from.label(),
+                        to.label(),
+                        w.id
+                    ),
+                );
+            }
+        }
+    }
 }
 
 /// Every classification change the project makes, with the facts the org

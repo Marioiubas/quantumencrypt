@@ -18,9 +18,10 @@
 //! as a loosening; a case that is gone (removed or renamed) counts as a
 //! loosening. A case that is new is *added* and gates nothing.
 
+use super::engine::transforms_label;
 use super::engine::{self, Decision};
 use super::fixture::{Case, FixtureFile};
-use super::format::{DataPolicy, Mode, Outcome, TransformKind};
+use super::format::{DataPolicy, Mode, Outcome};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use time::Date;
@@ -96,7 +97,7 @@ pub struct ExpectOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub transform: Option<&'static str>,
+    pub transform: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reroute_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -257,12 +258,7 @@ fn date(d: Date) -> String {
 }
 
 fn compared(d: &Decision) -> Compared {
-    Compared {
-        outcome: d.outcome,
-        would_be: d.would_be,
-        reroute_to: d.reroute_to.clone(),
-        transform: d.transform.map_or("none", TransformKind::label).to_string(),
-    }
+    Compared { outcome: d.outcome, would_be: d.would_be, reroute_to: d.reroute_to.clone(), transform: transforms_label(&d.transforms) }
 }
 
 fn check(c: &Case, d: &Decision) -> Vec<String> {
@@ -281,10 +277,9 @@ fn check(c: &Case, d: &Decision) -> Vec<String> {
             out.push(format!("rule: expected {r}, got {}", d.rule()));
         }
     }
-    if let Some(t) = e.transform {
-        if d.transform != t {
-            let l = |t: Option<TransformKind>| t.map_or("none", TransformKind::label);
-            out.push(format!("transform: expected {}, got {}", l(t), l(d.transform)));
+    if let Some(t) = &e.transform {
+        if d.transforms != *t {
+            out.push(format!("transform: expected {}, got {}", transforms_label(t), transforms_label(&d.transforms)));
         }
     }
     if let Some(r) = &e.reroute_to {
@@ -316,7 +311,7 @@ fn expect_out(c: &Case) -> ExpectOut {
         outcome: e.outcome,
         would_be: e.would_be,
         rule: e.rule.clone(),
-        transform: e.transform.map(|t| t.map_or("none", TransformKind::label)),
+        transform: e.transform.as_deref().map(transforms_label),
         reroute_to: e.reroute_to.clone(),
         mode: e.mode,
         class: e.class,
@@ -357,7 +352,7 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
             return Err(err("a case id is not a valid id"));
         }
         let t = c.decision.transform.as_str();
-        if !matches!(t, "none" | "redact" | "drop-field")
+        if super::engine::parse_transforms_label(t).is_none()
             || c.decision.reroute_to.as_deref().is_some_and(|r| !super::format::valid_destination_id(r))
         {
             return Err(ReplayError::Baseline(format!("case '{}': the decision is malformed", c.id)));

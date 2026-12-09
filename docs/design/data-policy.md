@@ -62,7 +62,7 @@ The output:
 | `outcome` | `allow`, `allow-with-transform`, `reroute`, `warn`, `deny` |
 | `would_be` | The outcome before the enforcement mode was applied (so observe mode still records "would deny") |
 | `effective_class` | The class used for the destination check, after any declassifying transform. Session taint never uses this value (section 5.3) |
-| `transform` | `none`, `redact`, `pseudonymize`, `tokenize`, `drop-field` and its parameters |
+| `transform` | `none`, or every transform applied, each kind once, in application order and joined with `+` (for example `drop-field+redact`), with their parameters. For a reroute, the transforms of the target's decision (5.3). *Changed in answer to the pre-review (PR-policy-design-2, -3):* this was a single transform |
 | `reroute_to` | A destination id, when rerouted |
 | `rules` | Every rule id that matched, the deciding one first |
 | `waivers` | Waiver ids applied |
@@ -167,7 +167,9 @@ Evaluation:
 2. A rule's `require` checks destination attributes (declared, not lapsed). A rule whose `require` fails is a deny for that request.
 3. Combine by restrictiveness: `deny > reroute > allow-with-transform > warn > allow`. The most restrictive matching outcome wins. Rule order does not matter. This avoids "first match" surprises and makes inheritance monotone (section 6).
 4. No matching rule: `deny` (rule id `aegisq.default-deny`).
-5. Built-in invariants (credential egress, kill switch, unknown destination, TEE-required-but-unavailable) are applied after, and cannot be overridden.
+5. **Every category must be covered (normative; changed in answer to the pre-review, PR-policy-design-1).** A permissive outcome (`allow`, `warn`, `allow-with-transform`) stands only if each category of the request is covered by a matching flow with that outcome: the flow's `match.categories` names the category or is absent, and for `allow-with-transform` the flow's `transform.categories` names it or is absent. If any category is not covered, the request falls to the default deny (`aegisq.default-deny`, step 4), which is final in every mode. Before this change the category match was any-of: a flow for `pii` also let the request's `pci` or `customer-content` through, under a transform that touched only the PII.
+6. **Every required transform is applied (normative; changed in answer to the pre-review, PR-policy-design-2).** When the outcome is `allow-with-transform`, the transforms of every matching transform flow are all applied, each kind once, in a fixed order that does not depend on file order: `drop-field`, then `redact` (fields are removed before what remains is redacted). The decision's `transform` names them all (`drop-field+redact`). A pair of kinds that cannot be applied together denies the request; the two kinds of the first version always combine. The effective class is the highest class any applied flow leaves: its `declassifies_to` when the class's `declassifiable_by` honours it, otherwise the request's class. So the request is declassified only when every applied flow declassifies it. Before this change the first matching transform flow in file order was the only one applied.
+7. Built-in invariants (credential egress, kill switch, unknown destination, TEE-required-but-unavailable) are applied after, and cannot be overridden.
 
 **Declassifying transforms.** `pseudonymize`, `redact` and `tokenize` may lower the *effective* class for the destination check when the policy says so (`declassifies_to`). The org decides, per class, whether any transform may declassify it; this design recommends that `restricted` is never declassified by pseudonymization alone, because surrogates leak equality and frequency and models leak context around them (lead note 3). Transforms are described in the pseudonymization design. Two policy-level constraints:
 
@@ -176,6 +178,8 @@ Evaluation:
 - The policy names a transform kind, not a cryptographic construction. If format-preserving encryption (FF1/FF3-1) is ever proposed as a transform kind, it is **G-CRYPTO (proposal, not approved)**; the recommended default is random surrogates from a local, ephemeral session table.
 
 **Reroute.** `outcome = "reroute"` with `reroute_to = "internal-llm"` sends the request to another declared destination, which is then itself checked (no reroute chains beyond one hop; a rerouted request that would itself be rerouted is denied). If the reroute target is missing, hidden, killed or unreachable, the request is denied in every enforcing mode (section 7.1).
+
+**A reroute takes the target's full decision (normative; changed in answer to the pre-review, PR-policy-design-3).** A reroute, and a kill-switch fallback to a destination (9.2), carries the decision the target makes for the same facts: its transforms, its declassification, and its rules and waivers. A target that would transform the request receives it transformed; if that transform fails, the request is denied (`aegisq.transform-failed`) in both enforcing modes. Before this change a reroute forwarded the request untransformed even when the target's own flow required a transform.
 
 ### 5.4 Data residency
 
@@ -229,6 +233,15 @@ Reroute in a child is tightening only if the reroute target is a destination the
 
 **As built (W1-05, UNREVIEWED).** `crates/aegisq-policy/src/data/resolve.rs` implements the two-level case. The effective policy is a TOML document with `level = "effective"` and `resolved_from = { parent_sha256, child_sha256 }`; it lints like an org policy and is never accepted as a parent. A project hides parent destinations with `hide_destinations = [...]`. The table above is applied as a closed list, and every merged result is then checked by outcome: the effective flows must decide at least as restrictively as the org's for the same facts (including when a destination's `require` lapses), and each class a child assigns (`default_class`, source bindings, detectors, labels) must not make any decision less restrictive than the org's. Two cells are stricter than the table: removing a `label_asserters` entry is refused, because it removes a class raise, and a child flow may not use `declassifies_to`. Because flows need not be monotone in the class (a rule may allow `confidential` and not `internal`), raising a class can loosen a decision; the resolver refuses such a raise rather than accept it, and names the cell.
 
+**Changes in answer to the pre-review (W1-18c, UNREVIEWED).**
+
+- *Transform sets (PR-policy-design-2).* Between two `allow-with-transform` decisions, the child's must apply every transform kind the parent's does; a child decision that drops a required kind is a loosening (`flow-loosens`, `classification-loosens`), even with the same outcome.
+- *Coverage (PR-policy-design-1).* The outcome check uses the category coverage rule of 5.3. Because one more category can turn an allow into a deny, matching is no longer monotone in the category set; the resolver's search builds its candidate facts from certificates (a witness for what the child decides, plus, for the parent, a witness of a restrictive flow or, per category, a covering flow) so that it stays exact. A child `allow-with-transform` flow that covers a category the parent left uncovered is refused (`flow-loosens`).
+- *Class-keyed elements (PR-policy-engine-1, -2).* A mode scope, velocity limit or waiver keyed by class is not decided by the flows, so the outcome comparison cannot see it. A classification change that moves data out of a class-keyed mode scope (unless a scope at least as broad keeps the mode for the new class), out of a class-keyed limit, or into a class a waiver may loosen and the old class it may not, is refused (`classification-leaves-scope`, `classification-leaves-limit`, `classification-enters-waiver`).
+- *Limit actions (PR-policy-engine-4).* A child that turns a parent `reroute` limit into a `deny` limit now resolves: the merge drops the parent's `reroute_to`, which a `deny` limit may not carry. Before this change the allowed tightening always failed to resolve.
+
+**Open questions for the reviewers (W1-18c).** (1) Coverage is by category. Content that carries no category (for example a confidential part with no binding, label category or detector hit) is not checked for coverage, so a confidential request with one PII detection and other, uncategorised confidential content is decided by the PII flow alone. One direction is an implicit `uncategorised` category that a flow must name to cover; another is coverage per data part. (2) `match.sources` and `match.detected` are still any-of, with the analogous gap for a request that mixes a matched source with an unmatched one. (3) Lint could report a transform flow whose `transform.categories` is narrower than its `match.categories`, since such a flow covers less than it matches.
+
 ### 6.3 Waivers
 
 A waiver is the only way to loosen.
@@ -251,6 +264,8 @@ Rules:
 - `until` is required and at most `org.waivers.max_days` (default 90) after the waiver's `granted_on`.
 - `approved_by` is filled in by a person, never by a tool or agent, as with `verified_by` today. It is a record of who approved, not authentication: the parser cannot check that the named person approved.
 - The org can forbid waivers per class (`[class.restricted] waivable = false`, recommended).
+- **Destination waivers are scoped by class (normative; changed in answer to the pre-review, PR-policy-design-4).** A `loosens = "destination"` waiver keeps a lapsed destination declaration in force only for requests whose class its `grant.class` lists (and whose categories its `grant.categories` covers, when given), and never for a class with `waivable = false`. Before this change such a waiver applied to every class, so it could keep `restricted` data flowing to a lapsed destination.
+- A grant's `categories` must list every category of the request (the coverage rule of 5.3); a grant for `pii` does not waive a request that also carries `pci`.
 - No waiver can touch built-in invariants or the kill switch.
 - Every decision that a waiver changed names the waiver id; lint and `policy test` list waivers that expire within 14 days.
 - Expired waivers stop applying on `until + 1`; the policy still loads, with a warning.
@@ -278,6 +293,8 @@ In `transform` mode, a would-be deny with no applicable transform is still denie
 - **A class above the destination's ceiling**: the class's own `require` (5.4) is not met by the destination, so every matching flow denies. Only a matching transform flow whose own `require` holds and whose `declassifies_to` (honoured only when the class's `declassifiable_by` lists the transform kind) brings the class within that ceiling, that is to a class whose `require` the destination meets, may replace it. A transform that leaves the class above the ceiling, or does not declassify, does not; neither does a reroute.
 
 A deny produced by an explicit flow rule, through its `deny` outcome (for example `support-no-source-code-out`) or through its own `require` not being met, is final unless that flow sets `transformable = true` (default `false`), which `policy lint` reports as a warning. A redaction of one kind of data says nothing about another, so letting it lift an unrelated category deny would be a silent loosening. Velocity limits, failed reroutes and transforms, and built-in invariants are never replaced. Session taint still records the pre-transform class (5.3).
+
+**Exceeded limits are final in `transform` mode (normative; changed in answer to the pre-review, PR-policy-engine-3).** A velocity limit whose `on_exceed` is `deny`, `kill` or `reroute` and whose counters are exceeded takes away the transform alternative: a request that a transformable flow deny would otherwise have let through transformed is denied (or rerouted by the limit). Before this change the alternative could stand in for an exceeded deny limit. A transform alternative must also cover every category of the request (5.3).
 
 **As built (W1-06b, UNREVIEWED).** `crates/aegisq-policy/src/data/engine.rs` applies the rule above; `transformable` is in the format and `schemas/aegisq-policy.v2.schema.json`; lint code `transformable-flow`. The resolver's outcome check (6.2, `data/resolve.rs`) now also treats a class's own `require` as a deny, as the engine does, and a test checks that its model and the engine decide the same on generated facts.
 
@@ -357,7 +374,7 @@ max_bytes = "50MB"
 on_exceed = "deny"                # deny | warn | reroute | kill
 ```
 
-Counters: requests, request bytes, tool calls, distinct entities pseudonymized, rehydrations, and denied attempts (a burst of denials is itself a signal). Distinct-entity counting across sessions needs a keyed representation of entity values; that is **G-CRYPTO (proposal, not approved)** and the counter is session-scoped until approved. A limit's `on_exceed` follows the mode table: in observe mode it is recorded only. `kill` sets the kill switch for that principal and destination (section 9.2) and is allowed only if the owner approves automatic switches (section 15).
+Counters: requests, request bytes, tool calls, distinct entities pseudonymized, rehydrations, and denied attempts (a burst of denials is itself a signal). Distinct-entity counting across sessions needs a keyed representation of entity values; that is **G-CRYPTO (proposal, not approved)** and the counter is session-scoped until approved. A limit's `on_exceed` follows the mode table: in observe mode it is recorded only; in `transform` mode an exceeded `deny`, `kill` or `reroute` limit is never replaced by a transform (7.1, PR-policy-engine-3). A project may turn an org `reroute` limit into a `deny` limit; the effective limit then has no `reroute_to` (6.2, PR-policy-engine-4). `kill` sets the kill switch for that principal and destination (section 9.2) and is allowed only if the owner approves automatic switches (section 15).
 
 ### 9.2 Kill switch
 
@@ -365,7 +382,7 @@ A kill switch stops traffic to a destination, a provider, a deployment, a catego
 
 - Its *state* lives outside the policy file, because it must act faster than a policy review: an operator command to the gateway over its authenticated control channel. The channel is mTLS with an allow-list of operator SPIFFE IDs (**G-SEC**), and it MUST NOT depend on the policy bundle it controls: a gateway with a missing or invalid bundle still accepts kill-switch commands.
 - **Persistence (normative; threat rows P28, G13).** Switch state is persisted durably and read before the gateway serves any request. If the state cannot be read, the gateway keeps the last-known active switches active (fail to active) and denies traffic to destinations whose state is unknown in enforcing modes. Every set and lift is recorded in the audit ledger.
-- The *policy* declares who may set and lift it (`kill_switch.operators`, principals) and the fallback per destination (`deny` or `reroute_to`).
+- The *policy* declares who may set and lift it (`kill_switch.operators`, principals) and the fallback per destination (`deny` or `reroute_to`). A fallback to a destination takes that destination's full decision, its transforms included, as a reroute does (5.3; changed in answer to the pre-review, PR-policy-design-3); if the fallback's transform fails, the request is denied.
 - An active switch applies in every mode, cannot be waived, and only tightens. Setting and lifting it are recorded.
 - A switch can be set automatically by a velocity limit with `on_exceed = "kill"` (section 9.1), scoped to that principal and destination (owner decision).
 - `policy test` fixtures can state `kill_switch = ["openai-eu-gpt"]` to test fallbacks.

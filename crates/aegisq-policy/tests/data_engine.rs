@@ -71,6 +71,14 @@ const OTHER: &str = "scope = { project = \"other\" }\n"; // observe
 const CRM: &str = "parts = [{ source = { mcp_server = \"crm\", tool = \"get_customer\" } }]\n";
 const CARDS: &str = "parts = [{ source = { db = \"payments\", table = \"cards_2027\" } }]\n";
 
+/// A confidential part with one e-mail address in it: categories `pii` only.
+const PII: &str = "parts = [{ label = \"Corp-Confidential\", detections = [{ detector = \"email\", count = 1 }] }]\n";
+
+/// The decision's combined transform label (`none` when empty).
+fn tl(d: &Decision) -> String {
+    engine::transforms_label(&d.transforms)
+}
+
 fn to(dest: &str) -> String {
     format!("operation = \"llm.chat\"\ndestination = \"{dest}\"\n")
 }
@@ -152,7 +160,7 @@ fn the_most_restrictive_matching_flow_wins_regardless_of_order() {
 fn an_unmet_flow_require_denies_and_a_lapsed_declaration_reads_as_unknown() {
     let p = org();
     let ok = decide(&p, &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
-    assert_eq!((ok.outcome, ok.transform.map(|t| t.label())), (Outcome::AllowWithTransform, Some("redact")));
+    assert_eq!((ok.outcome, tl(&ok).as_str()), (Outcome::AllowWithTransform, "drop-field+redact"));
     // After the destination's review_by, its retention is unknown.
     let late = case(&format!("{PAYMENTS}{CRM}{}as_of = 2027-12-01", to("openai-eu-gpt")));
     let d = engine::evaluate(&p, &late.facts(AS_OF));
@@ -174,7 +182,7 @@ fn effective_class_drops_only_for_a_listed_declassifying_transform() {
     let d = decide(&org(), &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
     assert_eq!((d.class, d.effective_class), (Class::Confidential, Class::Internal));
     let p = org_with(
-        "description = \"Customer and business data\"\ndeclassifiable_by = [\"redact\"]",
+        "description = \"Customer and business data\"\ndeclassifiable_by = [\"redact\", \"drop-field\"]",
         "description = \"Customer and business data\"\ndeclassifiable_by = []",
     );
     let d = decide(&p, &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
@@ -257,7 +265,7 @@ fn a_reroute_is_checked_at_its_target_one_hop_only() {
 fn a_failed_transform_denies_in_every_enforcing_mode() {
     for (p, scope) in [(org(), PAYMENTS), (effective(), "scope = { project = \"support\" }\n")] {
         let d = decide(&p, &format!("{scope}{CRM}{}transform_fails = true", to("openai-eu-gpt")));
-        assert_eq!((d.outcome, d.would_be, d.rule(), d.transform), (Outcome::Deny, Outcome::Deny, engine::TRANSFORM_FAILED, None));
+        assert_eq!((d.outcome, d.would_be, d.rule(), tl(&d).as_str()), (Outcome::Deny, Outcome::Deny, engine::TRANSFORM_FAILED, "none"));
     }
 }
 
@@ -275,7 +283,7 @@ fn the_mode_table() {
     let d = deny(&observe, OTHER);
     assert_eq!((d.mode, d.outcome, d.would_be), (Mode::Observe, Outcome::Allow, Outcome::Deny));
     let d = awt(&observe, OTHER);
-    assert_eq!((d.outcome, d.would_be, d.transform), (Outcome::Allow, Outcome::AllowWithTransform, None));
+    assert_eq!((d.outcome, d.would_be, tl(&d).as_str()), (Outcome::Allow, Outcome::AllowWithTransform, "none"));
 
     let d = deny(&warn, OTHER);
     assert_eq!((d.mode, d.outcome, d.would_be), (Mode::Warn, Outcome::Warn, Outcome::Deny));
@@ -288,7 +296,7 @@ fn the_mode_table() {
     let d = deny(&transform, OTHER);
     assert_eq!((d.mode, d.outcome), (Mode::Transform, Outcome::Deny));
     let d = awt(&transform, OTHER);
-    assert_eq!((d.outcome, d.transform.map(|t| t.label())), (Outcome::AllowWithTransform, Some("redact")));
+    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::AllowWithTransform, "drop-field+redact"));
 
     // A scope raises the mode above the default; the strictest applies.
     let d = deny(&warn, PAYMENTS);
@@ -325,7 +333,7 @@ fn an_explicit_flow_deny_is_final_in_transform_mode() {
     let p = effective();
     let d = decide(&p, &format!("{SUPPORT}{CRM}{SOURCE_CODE_TAINT}{}", to("openai-eu-gpt")));
     assert_eq!(d.mode, Mode::Transform);
-    assert_eq!((d.outcome, d.would_be, d.rule(), d.transform), (Outcome::Deny, Outcome::Deny, "support-no-source-code-out", None));
+    assert_eq!((d.outcome, d.would_be, d.rule(), tl(&d).as_str()), (Outcome::Deny, Outcome::Deny, "support-no-source-code-out", "none"));
     assert!(d.rules.iter().any(|r| r == "conf-pii-to-eu-llm-redacted"), "the redaction flow matched: {:?}", d.rules);
     assert_eq!(d.effective_class, d.class);
     // Without a matching transform the deny stands too.
@@ -333,31 +341,44 @@ fn an_explicit_flow_deny_is_final_in_transform_mode() {
     assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "support-no-source-code-out"));
 }
 
+/// A transformable deny of source code to external destinations, and a
+/// transform that drops source code to openai-eu-gpt.
+const SOURCE_CODE_RULES: &str = "\n[[flow]]\nid = \"no-source-code-out\"\n\
+     match = { categories = [\"source-code\"], destination = [\"*external\"] }\ntransformable = true\noutcome = \"deny\"\n\
+     \n[[flow]]\nid = \"source-code-dropped-to-eu-llm\"\n\
+     match = { categories = [\"source-code\"], destination = [\"openai-eu-gpt\"] }\n\
+     transform = { kind = \"drop-field\", categories = [\"source-code\"] }\noutcome = \"allow-with-transform\"\n";
+
 #[test]
 fn a_transformable_flow_deny_may_be_replaced_in_transform_mode() {
+    // The project's deny is transformable, but no transform flow covers
+    // source code: the PII redaction and customer-content drop cannot lift
+    // it (PR-policy-design-1: every category must be covered).
     let p = effective_with("outcome = \"deny\"", "transformable = true\noutcome = \"deny\"");
     let d = decide(&p, &format!("{SUPPORT}{CRM}{SOURCE_CODE_TAINT}{}", to("openai-eu-gpt")));
+    assert_eq!((d.would_be, d.outcome, d.rule()), (Outcome::Deny, Outcome::Deny, "support-no-source-code-out"));
+
+    // With a transform for source code as well, the combined transforms
+    // stand in for the transformable deny.
+    let p = transform_org(&[], SOURCE_CODE_RULES);
+    let d = decide(&p, &format!("{OTHER}{CRM}{SOURCE_CODE_TAINT}{}", to("openai-eu-gpt")));
     assert_eq!(d.would_be, Outcome::Deny);
     assert_eq!(
-        (d.outcome, d.rule(), d.transform.map(|t| t.label()), d.effective_class),
-        (Outcome::AllowWithTransform, "conf-pii-to-eu-llm-redacted", Some("redact"), Class::Internal)
+        (d.outcome, d.rule(), tl(&d).as_str(), d.effective_class),
+        (Outcome::AllowWithTransform, "conf-pii-to-eu-llm-redacted", "drop-field+redact", Class::Confidential)
     );
+    // Not transformable: final.
+    let p = transform_org(&[], &SOURCE_CODE_RULES.replace("transformable = true\n", ""));
+    let d = decide(&p, &format!("{OTHER}{CRM}{SOURCE_CODE_TAINT}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "no-source-code-out"));
     // Still a deny with nothing to replace it, and in fail-closed.
-    let d = decide(&p, &format!("{SUPPORT}{SOURCE_CODE_TAINT}{}", to("openai-eu-gpt")));
-    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "support-no-source-code-out"));
-    let closed = resolve::resolve(
-        ex("org.policy.toml").as_bytes(),
-        ex("support.policy.toml")
-            .replacen("outcome = \"deny\"", "transformable = true\noutcome = \"deny\"", 1)
-            .replacen("default = \"transform\"", "default = \"fail-closed\"", 1)
-            .as_bytes(),
-    )
-    .unwrap()
-    .policy;
-    let d = decide(&closed, &format!("{SUPPORT}{CRM}{SOURCE_CODE_TAINT}{}", to("openai-eu-gpt")));
-    assert_eq!((d.mode, d.outcome, d.rule()), (Mode::FailClosed, Outcome::Deny, "support-no-source-code-out"));
+    let p = transform_org(&[], SOURCE_CODE_RULES);
+    let d = decide(&p, &format!("{OTHER}{SOURCE_CODE_TAINT}{}", to("anthropic-us")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "no-source-code-out"));
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{SOURCE_CODE_TAINT}{}", to("openai-eu-gpt")));
+    assert_eq!((d.mode, d.outcome, d.rule()), (Mode::FailClosed, Outcome::Deny, "no-source-code-out"));
     // A failed transform still denies.
-    let d = decide(&p, &format!("{SUPPORT}{CRM}{SOURCE_CODE_TAINT}{}transform_fails = true", to("openai-eu-gpt")));
+    let d = decide(&p, &format!("{OTHER}{CRM}{SOURCE_CODE_TAINT}{}transform_fails = true", to("openai-eu-gpt")));
     assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::TRANSFORM_FAILED));
 }
 
@@ -378,8 +399,10 @@ fn a_deny_from_a_flow_require_is_final_in_transform_mode_unless_transformable() 
 
 /// Confidential data may only go to destinations that declare contracted
 /// zero retention, which anthropic-us does not (30 days).
-const CONF_CEILING: (&str, &str) =
-    ("declassifiable_by = [\"redact\"]", "declassifiable_by = [\"redact\"]\nrequire = { retention = [\"zdr-contracted\"] }");
+const CONF_CEILING: (&str, &str) = (
+    "declassifiable_by = [\"redact\", \"drop-field\"]",
+    "declassifiable_by = [\"redact\", \"drop-field\"]\nrequire = { retention = [\"zdr-contracted\"] }",
+);
 /// The same requirement for internal data.
 const INTERNAL_CEILING: (&str, &str) = (
     "description = \"Internal, low harm if disclosed\"",
@@ -404,8 +427,8 @@ fn a_default_deny_is_decided_by_a_declassifying_transform_as_before() {
     let p = transform_org(&[CONF_CEILING], &us_redaction(TO_INTERNAL));
     let d = decide(&p, &format!("{OTHER}{CRM}{}", to("openai-eu-gpt")));
     assert_eq!(
-        (d.outcome, d.would_be, d.rule(), d.transform.map(|t| t.label()), d.effective_class),
-        (Outcome::AllowWithTransform, Outcome::AllowWithTransform, "conf-pii-to-eu-llm-redacted", Some("redact"), Class::Internal)
+        (d.outcome, d.would_be, d.rule(), tl(&d).as_str(), d.effective_class),
+        (Outcome::AllowWithTransform, Outcome::AllowWithTransform, "conf-pii-to-eu-llm-redacted", "drop-field+redact", Class::Internal)
     );
     // Confidential data without PII: the default deny stands.
     let d = decide(&p, &format!("{OTHER}parts = [{{ label = \"Corp-Confidential\" }}]\n{}", to("openai-eu-gpt")));
@@ -418,48 +441,72 @@ fn a_class_above_the_ceiling_is_replaced_only_by_a_transform_that_declassifies_w
     // declare; the redaction brings the class to internal, which has no
     // such requirement.
     let p = transform_org(&[CONF_CEILING], &us_redaction(TO_INTERNAL));
-    let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
+    let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
     assert_eq!(d.would_be, Outcome::Deny);
     assert_eq!(
-        (d.outcome, d.rule(), d.transform.map(|t| t.label()), d.class, d.effective_class),
-        (Outcome::AllowWithTransform, "conf-pii-to-us-llm-redacted", Some("redact"), Class::Confidential, Class::Internal)
+        (d.outcome, d.rule(), tl(&d).as_str(), d.class, d.effective_class),
+        (Outcome::AllowWithTransform, "conf-pii-to-us-llm-redacted", "redact", Class::Confidential, Class::Internal)
     );
     // fail-closed denies it.
-    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}", to("anthropic-us")));
+    let d = decide(&p, &format!("{PAYMENTS}{PII}{}", to("anthropic-us")));
     assert_eq!((d.mode, d.outcome, d.rule()), (Mode::FailClosed, Outcome::Deny, "conf-pii-to-us-llm-redacted"));
     // A failed transform denies.
-    let d = decide(&p, &format!("{OTHER}{CRM}{}transform_fails = true", to("anthropic-us")));
+    let d = decide(&p, &format!("{OTHER}{PII}{}transform_fails = true", to("anthropic-us")));
     assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::TRANSFORM_FAILED));
 
     // The deny stands when the transform leaves the class above the ceiling:
     // internal requires zero retention too,
     let p = transform_org(&[CONF_CEILING, INTERNAL_CEILING], &us_redaction(TO_INTERNAL));
-    let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
+    let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
     assert_eq!((d.outcome, d.rule(), d.effective_class), (Outcome::Deny, "conf-pii-to-us-llm-redacted", Class::Confidential));
     // the transform does not declassify,
     let p = transform_org(&[CONF_CEILING], &us_redaction(""));
-    let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
+    let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
     assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "conf-pii-to-us-llm-redacted"));
     // or the class does not let that transform declassify it.
     let p = transform_org(
-        &[("declassifiable_by = [\"redact\"]", "declassifiable_by = [\"drop-field\"]\nrequire = { retention = [\"zdr-contracted\"] }")],
+        &[(
+            "declassifiable_by = [\"redact\", \"drop-field\"]",
+            "declassifiable_by = [\"drop-field\"]\nrequire = { retention = [\"zdr-contracted\"] }",
+        )],
         &us_redaction(TO_INTERNAL),
     );
-    let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
+    let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
     assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "conf-pii-to-us-llm-redacted"));
+
+    // Customer records also carry customer content, which the US
+    // redaction does not cover: the deny stands (PR-policy-design-1).
+    let p = transform_org(&[CONF_CEILING], &us_redaction(TO_INTERNAL));
+    let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
+    assert_eq!((d.outcome, d.would_be), (Outcome::Deny, Outcome::Deny));
 }
+
+/// A customer-content drop to anthropic-us that declassifies to internal.
+const US_CONTENT_DROP: &str = "\n[[flow]]\nid = \"conf-content-to-us-llm-dropped\"\n\
+     match = { class = [\"confidential\"], categories = [\"customer-content\"], destination = [\"anthropic-us\"] }\n\
+     transform = { kind = \"drop-field\", categories = [\"customer-content\"] }\ndeclassifies_to = \"internal\"\n\
+     outcome = \"allow-with-transform\"\n";
 
 #[test]
 fn an_explicit_deny_beside_a_class_ceiling_deny_is_final_unless_transformable() {
     let deny = "\n[[flow]]\nid = \"no-customer-content-to-us\"\n\
                 match = { categories = [\"customer-content\"], destination = [\"anthropic-us\"] }\noutcome = \"deny\"\n";
-    let p = transform_org(&[CONF_CEILING], &(us_redaction(TO_INTERNAL) + deny));
+    let p = transform_org(&[CONF_CEILING], &(us_redaction(TO_INTERNAL) + US_CONTENT_DROP + deny));
     let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
     assert_eq!(d.outcome, Outcome::Deny);
     assert!(d.rules.iter().any(|r| r == "no-customer-content-to-us"), "{:?}", d.rules);
-    let p = transform_org(&[CONF_CEILING], &(us_redaction(TO_INTERNAL) + &deny.replace("outcome", "transformable = true\noutcome")));
+    let deny = deny.replace("outcome", "transformable = true\noutcome");
+    let p = transform_org(&[CONF_CEILING], &(us_redaction(TO_INTERNAL) + US_CONTENT_DROP + &deny));
     let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
-    assert_eq!((d.outcome, d.rule(), d.effective_class), (Outcome::AllowWithTransform, "conf-pii-to-us-llm-redacted", Class::Internal));
+    assert_eq!(
+        (d.outcome, d.rule(), tl(&d).as_str(), d.effective_class),
+        (Outcome::AllowWithTransform, "conf-pii-to-us-llm-redacted", "drop-field+redact", Class::Internal)
+    );
+    // Without the customer-content drop, the redaction alone does not
+    // cover the request.
+    let p = transform_org(&[CONF_CEILING], &(us_redaction(TO_INTERNAL) + &deny));
+    let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
+    assert_eq!(d.outcome, Outcome::Deny);
 }
 
 // ---------------------------------------------------------------------------
@@ -609,11 +656,27 @@ fn differential_the_effective_policy_decides_at_least_as_restrictively_as_its_or
     }
 }
 
+/// The org's `anything-to-internal-model` allow made a redaction of every
+/// category: a reroute to internal-llm then takes a transform.
+const TRANSFORMING_TARGET: (&str, &str) = (
+    "match = { destination = [\"internal-llm\"] }\noutcome = \"allow\"",
+    "match = { destination = [\"internal-llm\"] }\ntransform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"",
+);
+
+/// Class-keyed mode scopes: they change the mode, never what the flows decide.
+const CLASS_SCOPES: (&str, &str) = (
+    "scopes = [{ project = \"payments\", mode = \"fail-closed\" }]",
+    "scopes = [{ project = \"payments\", mode = \"fail-closed\" }, { class = \"confidential\", mode = \"warn\" }, \
+     { class = \"restricted\", destination = \"internal-llm\", mode = \"transform\" }]",
+);
+
 #[test]
 fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
     // The resolver's outcome check (resolve.rs) decides with its own model
     // of the flows; it must decide as the engine does before built-ins,
-    // waivers, limits and modes, a class's own `require` included.
+    // waivers, limits and modes, a class's own `require` included: the
+    // outcome, the combined transforms (PR-policy-design-2) and, for a
+    // reroute, the target and the target's transforms (PR-policy-design-3).
     let us_internal = ("region = \"eu-central\"\njurisdictions = [\"eu\"]", "region = \"eu-central\"\njurisdictions = [\"us\"]");
     let policies = [
         org(),
@@ -622,14 +685,18 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
         transform_org(&[CONF_CEILING], &us_redaction(TO_INTERNAL)),
         transform_org(&[CONF_CEILING, INTERNAL_CEILING], &(us_redaction(TO_INTERNAL) + UNMET_ALLOW)),
         transform_org(&[us_internal], ""),
+        transform_org(&[TRANSFORMING_TARGET], &us_redaction(TO_INTERNAL)),
+        transform_org(&[CLASS_SCOPES, TRANSFORMING_TARGET], SOURCE_CODE_RULES),
     ];
     let mut g = Lcg(0x5eed_006b);
-    let (mut compared, mut ceiling) = (0, 0);
+    let (mut compared, mut ceiling, mut multi, mut combined, mut rerouted) = (0, 0, 0, 0, 0);
     for (n, p) in policies.iter().enumerate() {
         for i in 0..5_000 {
             let mut f = gen_facts(&mut g);
-            // Only the flows decide: no built-in, waiver or limit.
-            f.scope = Scope { project: Some("other".into()), env: None };
+            // Only the flows decide: no built-in, waiver or limit; and
+            // fail-closed where the policy allows it, so the decision's
+            // transforms are those of `would_be`.
+            f.scope = Scope { project: Some("payments".into()), env: None };
             f.kill_switch.clear();
             f.drift.clear();
             f.counters = Counters::default();
@@ -638,9 +705,11 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
             for part in &mut f.parts {
                 part.detections.retain(|d| !format::CREDENTIAL_DETECTORS.contains(&d.detector.as_str()));
             }
-            let Some(dest) = p.destination(&f.destination) else { continue };
+            if p.destination(&f.destination).is_none() {
+                continue;
+            }
             let c = engine::classified(p, &f);
-            let reference = resolve::reference_outcome(
+            let reference = resolve::reference_decision(
                 p,
                 c.class,
                 &str_set(&c.categories),
@@ -648,21 +717,42 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
                 &str_set(&c.detected),
                 &f.destination,
                 f.operation,
-                dest.lapsed(f.as_of),
+                f.as_of,
             );
             let d = engine::evaluate(p, &f);
-            // A reroute that fails at its target is the flows' reroute.
-            let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Reroute } else { d.would_be };
-            assert_eq!(flows, reference, "policy {n}, case {i}: engine {d:?}\nfacts {f:?}");
+            // A reroute that fails at its target is the flows' reroute,
+            // which the reference model reports as the deny it ends in.
+            let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Deny } else { d.would_be };
+            assert_eq!(flows, reference.outcome, "policy {n}, case {i}: engine {d:?}\nreference {reference:?}\nfacts {f:?}");
+            if d.outcome == d.would_be && d.rule() != engine::REROUTE_FAILED {
+                assert_eq!(
+                    (&d.transforms, &d.reroute_to),
+                    (&reference.transforms, &reference.reroute_to),
+                    "policy {n}, case {i}: engine {d:?}\nreference {reference:?}\nfacts {f:?}"
+                );
+                if d.transforms.len() > 1 {
+                    combined += 1;
+                }
+                if d.outcome == Outcome::Reroute && !d.transforms.is_empty() {
+                    rerouted += 1;
+                }
+            }
             compared += 1;
+            if c.categories.len() > 1 {
+                multi += 1;
+            }
+            let dest = p.destination(&f.destination).unwrap();
             let class_req = p.file.class.get(c.class).and_then(|s| s.require.as_ref());
             if d.would_be == Outcome::Deny && d.rule() != engine::DEFAULT_DENY && class_req.is_some_and(|r| !r.met_by(dest, f.as_of)) {
                 ceiling += 1;
             }
         }
     }
-    assert!(compared >= 15_000, "{compared}");
+    assert!(compared >= 20_000, "{compared}");
     assert!(ceiling >= 500, "the generator reaches a class require the destination does not meet only {ceiling} times");
+    assert!(multi >= 2_000, "multi-category requests: {multi}");
+    assert!(combined >= 100, "combined transforms: {combined}");
+    assert!(rerouted >= 100, "reroutes with a transforming target: {rerouted}");
 }
 
 fn str_set(s: &std::collections::BTreeSet<String>) -> std::collections::BTreeSet<&str> {
@@ -902,4 +992,142 @@ fn a_run_refuses_project_policies_pins_and_duplicate_ids() {
     let undeclared = case("operation = \"llm.chat\"\ndestination = \"internal-llm\"\nsession_taint = { class = \"internal\", categories = [\"no-such-category\"] }");
     let file = fixture::FixtureFile { sha256: String::new(), policy_sha256: None, cases: vec![undeclared] };
     assert!(matches!(run_with(&effective(), &[("u".to_string(), file)], None, None), Err(ReplayError::UnknownCategory(..))));
+}
+
+// ---------------------------------------------------------------------------
+// Pre-review findings (W1-18c): one test per finding.
+
+#[test]
+fn pr_policy_design_1_a_category_no_permissive_flow_covers_falls_to_the_default_deny() {
+    let p = org();
+    // Customer records carry PII and customer content; both are covered.
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::AllowWithTransform, "drop-field+redact"));
+    // Without the customer-content flow the PII redaction alone does not
+    // decide the request: it falls to the default deny, which is final.
+    let p = org_with(
+        "categories = [\"customer-content\"], destination = [\"openai-eu-gpt\"]",
+        "categories = [\"customer-content\"], destination = [\"anthropic-us\"]",
+    );
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule(), tl(&d).as_str()), (Outcome::Deny, engine::DEFAULT_DENY, "none"));
+    // Payment card data alongside PII: nothing covers pci.
+    let taint = "session_taint = { class = \"confidential\", categories = [\"pci\"] }\n";
+    let d = decide(&org(), &format!("{PAYMENTS}{PII}{taint}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::DEFAULT_DENY));
+    // Transform mode cannot replace it either: it is not a transformable deny.
+    let p = transform_org(&[], "");
+    let d = decide(&p, &format!("{OTHER}{PII}{taint}{}", to("openai-eu-gpt")));
+    assert_eq!((d.mode, d.outcome, d.rule()), (Mode::Transform, Outcome::Deny, engine::DEFAULT_DENY));
+    // A detector hit adds a category; it never loosens a decision.
+    let plain = decide(&org(), &format!("{PAYMENTS}parts = [{{ label = \"Corp-Internal\" }}]\n{}", to("openai-eu-gpt")));
+    let hit = decide(
+        &org(),
+        &format!(
+            "{PAYMENTS}parts = [{{ label = \"Corp-Internal\", detections = [{{ detector = \"email\", count = 1 }}] }}]\n{}",
+            to("openai-eu-gpt")
+        ),
+    );
+    assert!(hit.outcome.restrictiveness() >= plain.outcome.restrictiveness(), "{plain:?}\n{hit:?}");
+}
+
+#[test]
+fn pr_policy_design_2_every_required_transform_is_combined_in_application_order() {
+    use aegisq_policy::data::format::TransformKind;
+    assert_eq!(
+        engine::combine_transforms([TransformKind::Redact, TransformKind::DropField, TransformKind::Redact]),
+        vec![TransformKind::DropField, TransformKind::Redact]
+    );
+    assert_eq!(engine::transforms_label(&[]), "none");
+    assert_eq!(engine::parse_transforms_label("drop-field+redact"), Some(vec![TransformKind::DropField, TransformKind::Redact]));
+    assert_eq!(engine::parse_transforms_label("redact+drop-field"), None, "only the canonical order");
+    assert_eq!(engine::parse_transforms_label("redact+redact"), None);
+    // The org declares the redaction before the drop; the order applied is
+    // drop-field then redact, whatever the order in the file.
+    let d = decide(&org(), &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
+    assert_eq!(d.transforms, vec![TransformKind::DropField, TransformKind::Redact]);
+    // PII alone needs only the redaction.
+    let d = decide(&org(), &format!("{PAYMENTS}{PII}{}", to("openai-eu-gpt")));
+    assert_eq!(tl(&d), "redact");
+}
+
+#[test]
+fn pr_policy_design_3_a_reroute_takes_the_targets_full_decision() {
+    use aegisq_policy::data::format::TransformKind;
+    let p = transform_org(&[TRANSFORMING_TARGET], "");
+    let pay = |extra: &str| decide(&p, &format!("{PAYMENTS}{CARDS}{}{extra}", to("openai-eu-gpt")));
+    let d = pay("");
+    assert_eq!(
+        (d.outcome, d.reroute_to.as_deref(), d.transforms.clone()),
+        (Outcome::Reroute, Some("internal-llm"), vec![TransformKind::Redact])
+    );
+    assert!(d.rules.iter().any(|r| r == "anything-to-internal-model"), "{:?}", d.rules);
+    // The target's transform fails: the reroute denies.
+    let d = pay("transform_fails = true\n");
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::TRANSFORM_FAILED));
+    // Without a transform at the target, a transform failure is irrelevant.
+    let d = decide(&org(), &format!("{PAYMENTS}{CARDS}{}transform_fails = true\n", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::Reroute, "none"));
+    // The kill-switch fallback takes the target's transforms as well.
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}kill_switch = [\"openai-eu-gpt\"]", to("openai-eu-gpt")));
+    assert_eq!(
+        (d.outcome, d.reroute_to.as_deref(), d.rule(), tl(&d).as_str()),
+        (Outcome::Reroute, Some("internal-llm"), engine::KILL_SWITCH, "redact")
+    );
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}kill_switch = [\"openai-eu-gpt\"]\ntransform_fails = true", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::KILL_SWITCH));
+    assert!(d.rules.iter().any(|r| r == engine::TRANSFORM_FAILED), "{:?}", d.rules);
+}
+
+/// A destination waiver for openai-eu-gpt, whose declaration lapses on
+/// 2027-11-30, granted for the classes `classes`.
+fn destination_waiver(classes: &str) -> String {
+    format!(
+        "\n[[waiver]]\nid = \"eu-llm-redeclaration\"\nloosens = \"destination\"\n\
+         grant = {{ class = [{classes}], destination = [\"openai-eu-gpt\"] }}\n\
+         approved_by = \"Example Approver\"\nreason = \"Synthetic example: the contract is being renewed\"\n\
+         granted_on = 2027-12-01\nuntil = 2028-01-31\n"
+    )
+}
+
+#[test]
+fn pr_policy_design_4_a_destination_waiver_respects_waivable_and_its_class_scope() {
+    let lapsed = |p: &DataPolicy| {
+        let c = case(&format!("{PAYMENTS}{PII}{}as_of = 2027-12-15", to("openai-eu-gpt")));
+        engine::evaluate(p, &c.facts(AS_OF))
+    };
+    // No waiver: the declaration lapsed, retention is unknown, the
+    // redaction's `require` is unmet.
+    assert_eq!(lapsed(&org()).outcome, Outcome::Deny);
+    // A grant for internal data does not keep confidential data flowing.
+    let p = parse_policy(&(ex("org.policy.toml") + &destination_waiver("\"internal\"")));
+    let d = lapsed(&p);
+    assert_eq!(d.outcome, Outcome::Deny, "{d:?}");
+    // A grant for confidential data does.
+    let p = parse_policy(&(ex("org.policy.toml") + &destination_waiver("\"confidential\"")));
+    let d = lapsed(&p);
+    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::AllowWithTransform, "redact"), "{d:?}");
+    // Unless the class is not waivable.
+    let p = parse_policy(
+        &(ex("org.policy.toml").replacen(
+            "description = \"Customer and business data\"",
+            "description = \"Customer and business data\"\nwaivable = false",
+            1,
+        ) + &destination_waiver("\"confidential\"")),
+    );
+    assert_eq!(lapsed(&p).outcome, Outcome::Deny);
+}
+
+#[test]
+fn pr_policy_engine_3_a_deny_or_kill_limit_clears_the_transform_alternative() {
+    // In transform mode a default deny can be replaced by a transform; an
+    // exceeded deny limit cannot.
+    let p = transform_org(&[CONF_CEILING], &us_redaction(TO_INTERNAL));
+    let at = |p: &DataPolicy, n: u64| decide(p, &format!("{OTHER}{PII}{}counters = {{ distinct_entities = {n} }}", to("anthropic-us")));
+    assert_eq!(at(&p, 10).outcome, Outcome::AllowWithTransform);
+    let d = at(&p, 201);
+    assert_eq!((d.outcome, d.would_be), (Outcome::Deny, Outcome::Deny));
+    assert!(d.rules.iter().any(|r| r == "pii-entities-per-hour"), "{:?}", d.rules);
+    let k = transform_org(&[CONF_CEILING, ("on_exceed = \"deny\"", "on_exceed = \"kill\"")], &us_redaction(TO_INTERNAL));
+    assert_eq!(at(&k, 201).outcome, Outcome::Deny);
 }

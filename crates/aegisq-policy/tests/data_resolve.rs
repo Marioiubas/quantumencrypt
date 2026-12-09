@@ -469,9 +469,16 @@ fn a_class_require_is_part_of_the_outcome_check() {
     let org = org();
     // The email detector raised to restricted: restricted data is rerouted
     // only where the class require holds (openai-eu-gpt, before its review
-    // date) and denied elsewhere, so the raise never weakens a decision:
-    // confidential PII is redacted there, and denied once it lapses.
-    ok(&org, &project(&org, "[[detector]]\nname = \"email\"\nraises_to = \"restricted\"\nadds = [\"pii\"]\n"));
+    // date) and denied elsewhere. Confidential PII alone is redacted there
+    // and denied once it lapses, but confidential PII with a category no
+    // flow covers is denied (section 5.3, PR-policy-design-1), and rerouted
+    // once raised: the raise is refused.
+    let raise = "[[detector]]\nname = \"email\"\nraises_to = \"restricted\"\nadds = [\"pii\"]\n";
+    let msg = refused_with(&org, &project(&org, raise), "classification-loosens");
+    assert!(msg.contains("(any other category)") && msg.contains("deny before the change and reroute after"), "{msg}");
+    // With every restricted request denied in the project, it holds.
+    let deny = "[[flow]]\nid = \"restricted-nowhere\"\nmatch = { class = [\"restricted\"] }\noutcome = \"deny\"\n";
+    ok(&org, &project(&org, &format!("{raise}{deny}")));
     // Internal data may only go to US destinations: internal PII to
     // openai-eu-gpt is denied by the class require. A label that makes the
     // same data confidential meets the redaction rule there, which loosens;
@@ -482,7 +489,7 @@ fn a_class_require_is_part_of_the_outcome_check() {
         "description = \"Internal, low harm if disclosed\"\nrequire = { jurisdictions = [\"us\"] }",
     );
     let msg = refused_with(&us_only, &project(&us_only, label), "classification-loosens");
-    assert!(msg.contains("labels.map") && msg.contains("deny before the change and allow-with-transform after"), "{msg}");
+    assert!(msg.contains("labels.map") && msg.contains("deny before the change and allow-with-transform (redact) after"), "{msg}");
     ok(&org, &project(&org, label));
 }
 
@@ -500,7 +507,7 @@ fn p24_a_higher_class_that_meets_a_weaker_rule_is_refused() {
         "[[source]]\nid = \"tickets\"\nmatch = { mcp_server = [\"tickets\"] }\nclass = \"confidential\"\ncategories = [\"pii\"]\n",
     );
     let msg = refused_with(&org, &child, "classification-loosens");
-    assert!(msg.contains("source 'tickets'") && msg.contains("allow-with-transform after"), "{msg}");
+    assert!(msg.contains("source 'tickets'") && msg.contains("allow-with-transform (redact) after"), "{msg}");
     // A label mapped higher: the same.
     let child = project(&org, "[labels]\nmap = { \"Corp-Confidential\" = \"restricted\" }\n");
     assert!(refused(&org, &child).contains(&"classification-loosens"));
@@ -681,29 +688,53 @@ mod model {
         list.as_ref().is_none_or(|l| l.iter().any(|x| set.contains(x)))
     }
 
-    /// Restrictiveness of the decision; 4 is deny. A destination the policy
-    /// does not declare is denied.
-    pub fn decide(p: &DataPolicy, raw: &Raw, dest: &str, op: Operation, as_of: Date) -> u8 {
-        let Some(d) = p.destination(dest) else { return 4 };
+    /// Restrictiveness of the decision (4 is deny) and, for
+    /// allow-with-transform, the transform kinds of every matching transform
+    /// flow. A destination the policy does not declare is denied, and so is
+    /// a request with a category no matching permissive flow covers (a
+    /// flow's match names it and, for a transform, its transform does).
+    pub fn decide(p: &DataPolicy, raw: &Raw, dest: &str, op: Operation, as_of: Date) -> (u8, BTreeSet<&'static str>) {
+        let deny = (4, BTreeSet::new());
+        let Some(d) = p.destination(dest) else { return deny };
         let f = classify(p, raw);
         let hits: BTreeSet<String> = raw.hits.iter().map(|h| h.to_string()).collect();
-        let mut best: Option<u8> = None;
+        let mut matched = Vec::new();
         for fl in &p.file.flow {
             let m = &fl.matcher;
-            let matched = m.class.as_ref().is_none_or(|c| c.contains(&f.class))
+            let ok = m.class.as_ref().is_none_or(|c| c.contains(&f.class))
                 && dest_ok(&m.destination, d)
                 && m.operation.as_ref().is_none_or(|o| o.contains(&op))
                 && any(&m.categories, &f.categories)
                 && any(&m.source, &f.sources)
                 && any(&m.detected, &hits);
-            if matched {
+            if ok {
                 // The flow's require and its class's require (section 5.4).
                 let class_req = p.file.class.get(f.class).and_then(|c| c.require.as_ref());
                 let o = if fl.require.iter().chain(class_req).any(|r| !r.met_by(d, as_of)) { 4 } else { fl.outcome.restrictiveness() };
-                best = Some(best.map_or(o, |b: u8| b.max(o)));
+                matched.push((fl, o));
             }
         }
-        best.unwrap_or(4)
+        let Some(best) = matched.iter().map(|(_, o)| *o).max() else { return deny };
+        if best >= 3 {
+            return (best, BTreeSet::new());
+        }
+        let names = |l: &Option<Vec<String>>, c: &String| l.as_ref().is_none_or(|l| l.contains(c));
+        for c in &f.categories {
+            let covered = matched.iter().any(|(fl, o)| {
+                names(&fl.matcher.categories, c) && (*o != 2 || fl.transform.as_ref().is_none_or(|t| names(&t.categories, c)))
+            });
+            if !covered {
+                return deny;
+            }
+        }
+        let kinds = matched.iter().filter(|(_, o)| *o == 2).filter_map(|(fl, _)| fl.transform.as_ref()).map(|t| t.kind.0.label()).collect();
+        (best, kinds)
+    }
+
+    /// Whether decision `a` is less restrictive than `b`: a lower outcome,
+    /// or both allow-with-transform and `a` drops a transform `b` requires.
+    pub fn looser(a: &(u8, BTreeSet<&'static str>), b: &(u8, BTreeSet<&'static str>)) -> bool {
+        a.0 < b.0 || (a.0 == 2 && b.0 == 2 && !b.1.is_subset(&a.1))
     }
 }
 
@@ -739,7 +770,7 @@ const TOOLS: [&str; 4] = ["get", "search", "put", "g*"];
 const LABELS: [&str; 2] = ["L-high", "L-low"];
 const DETECTORS: [&str; 2] = ["email", "iban"];
 const DESTS: [&str; 3] = ["ext-a", "ext-b", "internal-llm"];
-const OUTCOMES: [&str; 4] = ["allow", "warn", "deny", "reroute"];
+const OUTCOMES: [&str; 5] = ["allow", "warn", "deny", "reroute", "allow-with-transform"];
 
 fn quoted(xs: &[&str]) -> String {
     xs.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(", ")
@@ -778,6 +809,10 @@ fn gen_flow(g: &mut Gen, id: &str, sources: &[&str]) -> String {
     }
     if outcome == "reroute" {
         s.push_str("outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n");
+    } else if outcome == "allow-with-transform" {
+        let kind = g.pick(&["redact", "drop-field"]);
+        let cats = if g.below(2) == 0 { format!(", categories = [{}]", quoted(&g.some(&CATEGORIES))) } else { String::new() };
+        s.push_str(&format!("transform = {{ kind = \"{kind}\"{cats} }}\noutcome = \"allow-with-transform\"\n"));
     } else {
         s.push_str(&format!("outcome = \"{outcome}\"\n"));
     }
@@ -896,8 +931,8 @@ fn loosenings(before: &DataPolicy, after: &DataPolicy, limit: usize) -> Vec<Stri
             for op in model::OPS {
                 for as_of in dates {
                     let (b, a) = (model::decide(before, &raw, dest, op, as_of), model::decide(after, &raw, dest, op, as_of));
-                    if a < b {
-                        out.push(format!("{raw:?} to {dest} for {op:?} on {as_of}: {b} -> {a}"));
+                    if model::looser(&a, &b) {
+                        out.push(format!("{raw:?} to {dest} for {op:?} on {as_of}: {b:?} -> {a:?}"));
                         if out.len() >= limit {
                             return out;
                         }
@@ -970,4 +1005,110 @@ fn naive_merge(org: &str, child: &str) -> Option<Box<DataPolicy>> {
         Document::Policy(p) => Some(p),
         Document::Waivers(_) => None,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Pre-review findings (W1-18c)
+
+/// The refusal codes, or none when the child resolves.
+fn codes(org: &str, child: &str) -> Vec<&'static str> {
+    match resolve::resolve(org.as_bytes(), child.as_bytes()) {
+        Ok(_) => Vec::new(),
+        Err(ResolveError::Refused(r)) => r.iter().map(|r| r.code).collect(),
+        Err(e) => panic!("refused, but not by a check: {e}"),
+    }
+}
+
+const RAISE_DEFAULT: &str = "default_class = \"restricted\"\n";
+
+#[test]
+fn pr_policy_engine_1_a_classification_change_that_leaves_a_class_keyed_mode_scope_is_refused() {
+    let scopes = "scopes = [{ project = \"payments\", mode = \"fail-closed\" }]";
+    let org = org_with(
+        scopes,
+        "scopes = [{ project = \"payments\", mode = \"fail-closed\" }, { class = \"confidential\", mode = \"fail-closed\" }]",
+    );
+    let msg = refused_with(&org, &project(&org, RAISE_DEFAULT), "classification-leaves-scope");
+    assert!(msg.contains("out of mode.scopes[1]"), "{msg}");
+    // A scope that keeps the mode for the new class: no such refusal.
+    let org = org_with(
+        scopes,
+        "scopes = [{ project = \"payments\", mode = \"fail-closed\" }, { class = \"confidential\", mode = \"fail-closed\" }, \
+         { class = \"restricted\", mode = \"fail-closed\" }]",
+    );
+    assert!(!codes(&org, &project(&org, RAISE_DEFAULT)).contains(&"classification-leaves-scope"));
+}
+
+#[test]
+fn pr_policy_engine_2_a_classification_change_that_leaves_a_class_keyed_limit_or_enters_a_waiver_is_refused() {
+    let m = "match = { categories = [\"pii\"], destination = [\"*external\"] }\nwindow = \"1h\"";
+    let org = org_with(m, "match = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"*external\"] }\nwindow = \"1h\"");
+    refused_with(&org, &project(&org, RAISE_DEFAULT), "classification-leaves-limit");
+    let org = org_with(
+        m,
+        "match = { class = [\"confidential\", \"restricted\"], categories = [\"pii\"], destination = [\"*external\"] }\nwindow = \"1h\"",
+    );
+    assert!(!codes(&org, &project(&org, RAISE_DEFAULT)).contains(&"classification-leaves-limit"));
+
+    // A waiver for restricted data, which confidential data does not reach.
+    let waiver = |classes: &str| {
+        format!(
+            "\n[[waiver]]\nid = \"eval\"\nloosens = \"flow\"\n\
+             grant = {{ class = [{classes}], destination = [\"anthropic-us\"], operation = [\"llm.chat\"], outcome = \"warn\" }}\n\
+             scope = {{ project = \"support\" }}\napproved_by = \"Example Approver\"\nreason = \"Synthetic evaluation\"\n\
+             granted_on = 2027-01-17\nuntil = 2027-01-31\n"
+        )
+    };
+    let base = org_with("waivable = false\n", "");
+    let org = base.clone() + &waiver("\"restricted\"");
+    refused_with(&org, &project(&org, RAISE_DEFAULT), "classification-enters-waiver");
+    let org = base + &waiver("\"confidential\", \"restricted\"");
+    assert!(!codes(&org, &project(&org, RAISE_DEFAULT)).contains(&"classification-enters-waiver"));
+}
+
+#[test]
+fn pr_policy_engine_4_turning_a_reroute_limit_into_a_deny_limit_resolves() {
+    let limit = "\n[[limit]]\nid = \"tool-calls\"\nmatch = { destination = [\"*external\"] }\nwindow = \"1h\"\nmax_tool_calls = 5\n";
+    let org = org() + limit + "on_exceed = \"reroute\"\nreroute_to = \"internal-llm\"\n";
+    let child = project(&org, &format!("{}on_exceed = \"deny\"\n", limit.trim_start()));
+    let r = ok(&org, &child);
+    let l = r.policy.file.limit.iter().find(|l| l.id == "tool-calls").unwrap();
+    assert_eq!((l.on_exceed, l.reroute_to.as_deref()), (format::OnExceed::Deny, None));
+}
+
+#[test]
+fn pr_policy_design_2_a_class_change_that_drops_a_required_transform_is_refused() {
+    // Internal PII to anthropic-us is dropped; confidential PII only redacted.
+    let flows = "\n[[flow]]\nid = \"int-pii-to-us-dropped\"\n\
+                 match = { class = [\"internal\"], categories = [\"pii\"], destination = [\"anthropic-us\"] }\n\
+                 transform = { kind = \"drop-field\", categories = [\"pii\"] }\noutcome = \"allow-with-transform\"\n\
+                 \n[[flow]]\nid = \"conf-pii-to-us-redacted\"\n\
+                 match = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"anthropic-us\"] }\n\
+                 transform = { kind = \"redact\", categories = [\"pii\"] }\noutcome = \"allow-with-transform\"\n";
+    let base = org_with("default_class = \"confidential\"", "default_class = \"internal\"");
+    let org = base.clone() + flows;
+    let child = project(&org, "default_class = \"confidential\"\n");
+    let msg = refused_with(&org, &child, "classification-loosens");
+    assert!(msg.contains("allow-with-transform (drop-field) before"), "{msg}");
+    // With the drop kept for confidential PII as well, the change only adds a transform.
+    let keep = "\n[[flow]]\nid = \"conf-pii-to-us-dropped\"\n\
+                match = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"anthropic-us\"] }\n\
+                transform = { kind = \"drop-field\", categories = [\"pii\"] }\noutcome = \"allow-with-transform\"\n";
+    let org = base + flows + keep;
+    assert!(!codes(&org, &project(&org, "default_class = \"confidential\"\n")).contains(&"classification-loosens"));
+}
+
+#[test]
+fn pr_policy_design_1_a_project_flow_that_covers_a_category_the_org_left_uncovered_is_refused() {
+    // The org redacts PII to openai-eu-gpt but covers no customer content:
+    // customer records fall to the default deny there. A project transform
+    // for customer content would let them out.
+    let org = org();
+    let child = project(
+        &org,
+        "[[flow]]\nid = \"conf-content-to-eu-llm-dropped\"\n\
+         match = { class = [\"confidential\"], categories = [\"customer-content\"], destination = [\"openai-eu-gpt\"] }\n\
+         transform = { kind = \"drop-field\", categories = [\"customer-content\"] }\noutcome = \"allow-with-transform\"\n",
+    );
+    refused_with(&org, &child, "flow-loosens");
 }

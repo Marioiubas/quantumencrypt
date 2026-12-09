@@ -26,7 +26,7 @@ parts = [
   { role = "user", source = { mcp_server = "crm", tool = "get_customer" } },
   { role = "user", text = "Customer jane@example.invalid asked about invoice 42" },
 ]
-expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "redact", effective_class = "internal" }
+expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "drop-field+redact", effective_class = "internal" }
 
 [[case]]
 id = "restricted-session-cannot-call-web-tool"
@@ -43,6 +43,28 @@ operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [{ role = "user", detections = [{ detector = "aws-access-key-id", count = 1 }] }]
 expect = { outcome = "deny", rule = "aegisq.credential-egress" }
+
+# Every category must be covered, and every required transform is applied
+# (docs/design/data-policy.md section 5.3, answering PR-policy-design-1 and -2
+# of the W1 pre-review).
+
+[[case]]
+id = "pii-alone-is-only-redacted"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] }]
+expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "redact", effective_class = "internal" }
+
+[[case]]
+id = "a-category-no-flow-covers-is-denied"
+description = "Card data in the session is covered by no flow to this destination, so the PII redaction cannot carry it out."
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] }]
+session_taint = { class = "confidential", categories = ["pci"] }
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
 
 # Transform and reroute failures deny in `transform` mode (section 7.1, P27).
 

@@ -38,7 +38,7 @@
 
 use super::engine::{Counters, Detection, Drift, Facts, Part, Scope, SourceFacts, Taint};
 use super::format::{
-    is_builtin_detector, valid_destination_id, valid_id, Class, Mode, Operation, Outcome, PolicyDate, Transform, CREDENTIAL_DETECTORS,
+    is_builtin_detector, valid_destination_id, valid_id, Class, Mode, Operation, Outcome, PolicyDate, CREDENTIAL_DETECTORS,
 };
 use crate::rules::sha256_hex;
 use regex::Regex;
@@ -295,8 +295,8 @@ pub struct Expect {
     pub would_be: Option<Outcome>,
     /// The deciding rule id.
     pub rule: Option<String>,
-    /// A transform kind, or `None` for "none".
-    pub transform: Option<Option<super::format::TransformKind>>,
+    /// The combined transform, in application order; empty for "none".
+    pub transform: Option<Vec<super::format::TransformKind>>,
     pub reroute_to: Option<String>,
     pub mode: Option<Mode>,
     pub class: Option<Class>,
@@ -646,13 +646,9 @@ fn case(c: RawCase) -> Result<Case, FixtureError> {
     }
     let transform = match e.transform.as_deref() {
         None => None,
-        Some("none") => Some(None),
-        Some(t) => {
-            let parsed: Transform = toml::Value::String(t.to_string())
-                .try_into()
-                .map_err(|_| invalid(format!("{ctx}: expect.transform must be none, redact or drop-field")))?;
-            Some(Some(parsed.0))
-        }
+        Some(t) => Some(super::engine::parse_transforms_label(t).ok_or_else(|| {
+            invalid(format!("{ctx}: expect.transform must be none, redact, drop-field or drop-field+redact (combined, in that order)"))
+        })?),
     };
     if let Some(r) = &e.reroute_to {
         dest_id(&format!("{ctx}: expect.reroute_to"), r)?;

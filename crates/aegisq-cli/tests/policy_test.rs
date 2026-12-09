@@ -76,7 +76,7 @@ fn the_three_design_examples_decide_as_section_11_1_says() {
     let case = |id: &str| v["cases"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap_or_else(|| panic!("{id}")).clone();
     let a = case("crm-pii-to-eu-llm-is-redacted");
     assert_eq!(a["decision"]["outcome"], "allow-with-transform");
-    assert_eq!(a["decision"]["transform"], "redact");
+    assert_eq!(a["decision"]["transform"], "drop-field+redact");
     assert_eq!(a["decision"]["rules"][0], "conf-pii-to-eu-llm-redacted");
     assert_eq!(case("restricted-session-cannot-call-web-tool")["decision"]["outcome"], "deny");
     let c = case("credential-never-leaves");

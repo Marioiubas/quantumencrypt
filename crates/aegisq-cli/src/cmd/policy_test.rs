@@ -22,7 +22,7 @@
 use super::{now_utc, read_capped, write_out};
 use aegisq_policy::data::format::{self, Document, Level};
 use aegisq_policy::data::replay::{self, ChangeKind, FailOnChange as Gate, ParentInfo, PolicyInfo, TestReport};
-use aegisq_policy::data::{fixture, resolve};
+use aegisq_policy::data::{engine, fixture, resolve};
 use aegisq_policy::rules::{self, sha256_hex};
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
@@ -212,8 +212,8 @@ fn cell(s: &str) -> String {
 fn decision_line(c: &replay::CaseResult) -> String {
     let d = &c.decision;
     let mut s = format!("{} (would be {}, mode {})", d.outcome.label(), d.would_be.label(), d.mode.label());
-    if let Some(t) = d.transform {
-        let _ = write!(s, ", transform {}", t.label());
+    if !d.transforms.is_empty() {
+        let _ = write!(s, ", transform {}", engine::transforms_label(&d.transforms));
     }
     if let Some(r) = &d.reroute_to {
         let _ = write!(s, ", to {r}");
@@ -318,8 +318,8 @@ fn to_markdown(r: &TestReport) -> String {
     for c in &r.cases {
         let d = &c.decision;
         let mut outcome = d.outcome.label().to_string();
-        if let Some(t) = d.transform {
-            let _ = write!(outcome, " ({})", t.label());
+        if !d.transforms.is_empty() {
+            let _ = write!(outcome, " ({})", engine::transforms_label(&d.transforms));
         }
         if let Some(t) = &d.reroute_to {
             let _ = write!(outcome, " to `{t}`");
