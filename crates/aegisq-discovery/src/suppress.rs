@@ -24,38 +24,37 @@ pub const REASON_WITHHELD: &str = "reason not recorded: it matches a credential 
 
 const COMMENT_STARTS: &[&str] = &["#", "//", "--", "/*", "*", ";", "<!--", "%", "'", "rem ", "REM "];
 
-/// The reason after the token, without comment terminators. `None` when the
-/// line carries no suppression.
-fn reason_on(line: &str) -> Option<String> {
+/// The comment's own text after the token: cut at the first comment
+/// terminator (`*/`, `-->`), so code after a block comment never becomes
+/// part of it, without leading separators. `None` when the line carries no
+/// suppression.
+fn comment_after_token(line: &str) -> Option<&str> {
     let at = line.find(TOKEN)?;
     let rest = &line[at + TOKEN.len()..];
     // `aegisq:ignored` or `aegisq:ignore_foo` is not the token.
     if rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
         return None;
     }
-    // Strip comment terminators before separators, so `<!-- aegisq:ignore -->`
-    // does not leave a stray `>`.
-    let rest = rest.trim_end().trim_end_matches("*/").trim_end_matches("-->");
-    let rest = rest.trim_start_matches([':', '-', ' ', '\t']).trim();
-    Some(aegisq_core::finding::redact(rest))
+    let cut = ["*/", "-->"].iter().filter_map(|t| rest.find(t)).min().unwrap_or(rest.len());
+    Some(rest[..cut].trim_start_matches([':', '-', ' ', '\t']).trim())
+}
+
+/// The reason recorded on a finding: [`comment_after_token`], redacted.
+/// Since W1-19b-v1-leftovers it ends at the comment's terminator, as an AI
+/// asset's does; it used to run to the end of the line.
+fn reason_on(line: &str) -> Option<String> {
+    comment_after_token(line).map(aegisq_core::finding::redact)
 }
 
 /// The reason after the token for an AI asset (PR-ast-2), stricter than
-/// [`reason_on`]: only the comment's own text, cut at the first comment
-/// terminator (`*/`, `-->`) so code after a block comment never becomes
-/// part of it; withheld whole ([`REASON_WITHHELD`]) when it matches an AI
-/// credential pattern; and with every run of key-alphabet characters
-/// (letters, digits, `+ / = _ -`) of 16 or more that mixes letters and
-/// digits masked, so a fragment of a base64url key does not pass through
-/// the way [`aegisq_core::finding::redact`]'s split at `-` and `_` lets it.
+/// [`reason_on`]: [`comment_after_token`], withheld whole
+/// ([`REASON_WITHHELD`]) when it matches an AI credential pattern, and with
+/// every run of key-alphabet characters (letters, digits, `+ / = _ -`) of 16
+/// or more that mixes letters and digits masked, so a fragment of a
+/// base64url key does not pass through the way
+/// [`aegisq_core::finding::redact`]'s split at `-` and `_` lets it.
 fn ai_reason_on(line: &str) -> Option<String> {
-    let at = line.find(TOKEN)?;
-    let rest = &line[at + TOKEN.len()..];
-    if rest.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') {
-        return None;
-    }
-    let cut = ["*/", "-->"].iter().filter_map(|t| rest.find(t)).min().unwrap_or(rest.len());
-    let rest = rest[..cut].trim_start_matches([':', '-', ' ', '\t']).trim();
+    let rest = comment_after_token(line)?;
     if crate::ai::credentials::value_pattern(rest).is_some() {
         return Some(REASON_WITHHELD.to_string());
     }
@@ -220,10 +219,29 @@ mod tests {
         for r in reasons {
             assert!(!r.contains("Ab3dEfGh") && !r.contains("cdEFghIJ") && !r.contains("ZQX"), "{r}");
         }
-        // Findings keep the 1.x reason rule.
+        // Findings: the reason is cut at the terminator as well (W1-19b).
         let mut fs = vec![at(4)];
         apply(text, &mut fs);
-        assert_eq!(fs[0].suppressed.as_deref(), Some("approved by RISK-142 --> <b>Ab3dEfGh</b>"));
+        assert_eq!(fs[0].suppressed.as_deref(), Some("approved by RISK-142"));
+    }
+
+    /// W1-19b-v1-leftovers: a finding's reason is only the comment's own
+    /// text, cut at the first block-comment terminator, as an AI asset's is.
+    #[test]
+    fn a_finding_reason_ends_at_the_comment_terminator() {
+        let cases = [
+            ("<!-- aegisq:ignore reason -->", "reason"),
+            ("<!-- aegisq:ignore reason --> <b>after</b>", "reason"),
+            ("x = md5(y) /* aegisq:ignore: test vector */ z(\"after\")", "test vector"),
+            ("/* aegisq:ignore a */ b */", "a"),
+            ("<!-- aegisq:ignore -->", ""),
+            ("# aegisq:ignore plain reason", "plain reason"),
+        ];
+        for (line, want) in cases {
+            let mut fs = vec![at(1)];
+            assert_eq!(apply(&format!("{line}\n"), &mut fs), 1, "{line}");
+            assert_eq!(fs[0].suppressed.as_deref(), Some(want), "{line}");
+        }
     }
 
     #[test]

@@ -220,6 +220,8 @@ pub fn fuzz_suppress(data: &[u8]) {
         }
         if let Some(reason) = &f.suppressed {
             assert!(!reason.chars().any(char::is_control), "control character in a suppression reason: {reason:?}");
+            // W1-19b: the reason ends at its comment's terminator.
+            assert!(!reason.contains("*/") && !reason.contains("-->"), "a suppression reason runs past its comment: {reason:?}");
         }
     }
     // `suppress::apply_ai` (PR-ast-2): every line gets an AI asset and an AI

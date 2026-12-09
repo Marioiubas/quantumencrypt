@@ -329,7 +329,9 @@ fn unknown_keys_are_rejected_at_every_level() {
 fn schema_version_must_be_1() {
     assert!(load_err("[[rule]]\nid = \"a\"\ndescription = \"x\"\n").contains("schema_version"));
     assert!(load_err("schema_version = 2\n").contains("schema_version"));
-    assert!(load_err("schema_version = \"1\"\n").contains("schema_version"));
+    // A wrong type is reported by line, without the value (W1-19b).
+    let err = load_err("schema_version = \"1\"\n");
+    assert!(err.contains("invalid type") && err.contains("(line 1)") && !err.contains("\"1\""), "{err}");
     load("schema_version = 1\n");
 }
 
@@ -337,17 +339,17 @@ fn schema_version_must_be_1() {
 fn values_are_checked() {
     let cases: &[(&str, &str)] = &[
         // Unknown names.
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"urgent\"\npaths = [\"a\"]", "urgent"),
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\nmatch = { family = [\"rot13\"] }", "rot13"),
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\nmatch = { usage = [\"everything\"] }", "everything"),
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\nmatch = { status = [\"safe\"] }", "safe"),
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\nmatch = { asset = [\"wallet\"] }", "wallet"),
-        ("id = \"a\"\ndescription = \"x\"\naction = \"ignore\"\npaths = [\"a\"]", "ignore"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"urgent\"\npaths = [\"a\"]", "unknown variant"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\nmatch = { family = [\"rot13\"] }", "unknown variant"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\nmatch = { usage = [\"everything\"] }", "unknown variant"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\nmatch = { status = [\"safe\"] }", "unknown variant"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\nmatch = { asset = [\"wallet\"] }", "unknown variant"),
+        ("id = \"a\"\ndescription = \"x\"\naction = \"ignore\"\npaths = [\"a\"]", "unknown variant"),
         // Dates.
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]\nafter = 2027-02-30", "after"),
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]\nafter = 2027-06-30T00:00:00Z", "after"),
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]\nafter = \"next year\"", "after"),
-        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]\nafter = 20270630", "after"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]\nafter = 2027-02-30", "(line 8)"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]\nafter = 2027-06-30T00:00:00Z", "(line 8)"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]\nafter = \"next year\"", "(line 8)"),
+        ("id = \"a\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]\nafter = 20270630", "(line 8)"),
         // Ids.
         ("id = \"\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]", "id"),
         ("id = \"has space\"\ndescription = \"x\"\nseverity = \"low\"\npaths = [\"a\"]", "id"),

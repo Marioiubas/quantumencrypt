@@ -353,26 +353,9 @@ fn line_of(text: &str, offset: usize) -> usize {
 /// A TOML error by message and line only: `toml` would quote the source.
 fn toml_error(text: &str, e: &toml::de::Error) -> FixtureError {
     let at = e.span().map(|s| format!(" (line {})", line_of(text, s.start))).unwrap_or_default();
-    // serde messages quote keys and values between backticks or double
-    // quotes. Keep a short plain token only where it comes from the schema
-    // (the names after "expected", a missing field); replace anything else,
-    // which may be the input, and cap the message.
-    let mut msg = String::new();
-    for (i, piece) in e.message().split(['"', '`']).enumerate() {
-        if i % 2 == 0 {
-            msg.push_str(&piece.replace(|c: char| c.is_control(), " "));
-        } else if (msg.contains("expected") || msg.ends_with("missing field "))
-            && !piece.is_empty()
-            && piece.len() <= 32
-            && piece.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-        {
-            msg.push_str(&format!("`{piece}`"));
-        } else {
-            msg.push_str("(value)");
-        }
-    }
-    let msg: String = msg.trim().chars().take(512).collect();
-    invalid(format!("{msg}{at}"))
+    // The data-policy scrubber: a quoted piece is kept only when it comes
+    // from the schema, a number after "got" is dropped, the result capped.
+    invalid(format!("{}{at}", super::format::scrub(e.message())))
 }
 
 fn short(what: &str, s: &str) -> Result<(), FixtureError> {
@@ -701,5 +684,24 @@ mod tests {
         let err = parse(text.as_bytes()).unwrap_err().to_string();
         assert!(!err.contains("marker value") && !err.contains("Zq7"), "{err}");
         assert!(err.contains("line 4"), "{err}");
+    }
+
+    /// W1-19b-v1-leftovers: fixture errors share the data-policy scrubber,
+    /// so single-quoted pieces and numbers after "got" are not repeated
+    /// either, and the message stays one line.
+    #[test]
+    fn fixture_errors_repeat_no_input() {
+        let marker = "Zq7cNry3K9mX2wL4";
+        let base = "schema_version = 1\n[[case]]\nid = \"a\"\noperation = \"llm.chat\"\ndestination = \"d\"\n";
+        for extra in [
+            format!("expect = {{ outcome = \"{marker}\" }}\n"),
+            format!("{marker} = 1\nexpect = {{ outcome = \"deny\" }}\n"),
+            format!("as_of = \"{marker}\"\nexpect = {{ outcome = \"deny\" }}\n"),
+            format!("expect = {{ outcome = \"deny\", rule = '{marker}', x = 1 }}\n"),
+            format!("expect = {{ outcome = \"deny\" }}\ncounters = {{ requests = -{} }}\n", 7_734_981_234_i64),
+        ] {
+            let err = parse(format!("{base}{extra}").as_bytes()).unwrap_err().to_string();
+            assert!(!err.contains("Zq7cNry3") && !err.contains("7734981234") && !err.contains('\n'), "{err}");
+        }
     }
 }

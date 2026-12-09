@@ -355,11 +355,12 @@ impl<'de> Deserialize<'de> for RuleDate {
                     let month = Month::try_from(day.month).map_err(|_| D::Error::custom(EXPECTED))?;
                     Date::from_calendar_date(i32::from(day.year), month, day.day)
                         .map(RuleDate)
-                        .map_err(|_| D::Error::custom(format!("{dt} is not a calendar date")))
+                        .map_err(|_| D::Error::custom("the date is not a calendar date"))
                 }
                 _ => Err(D::Error::custom(EXPECTED)),
             },
-            toml::Value::String(s) => parse_date(&s).map(RuleDate).map_err(D::Error::custom),
+            // parse_date's message quotes its input; this one does not.
+            toml::Value::String(s) => parse_date(&s).map(RuleDate).map_err(|_| D::Error::custom(EXPECTED)),
             _ => Err(D::Error::custom(EXPECTED)),
         }
     }
@@ -658,13 +659,34 @@ fn glob_set(what: &str, patterns: &[String], case_insensitive: bool) -> Result<G
     let mut b = GlobSetBuilder::new();
     for p in patterns {
         check_text(what, p, MAX_SHORT, false)?;
-        let g = GlobBuilder::new(p)
-            .case_insensitive(case_insensitive)
-            .build()
-            .map_err(|e| invalid(format!("{what}: invalid glob {p:?}: {e}")))?;
+        let g = GlobBuilder::new(p).case_insensitive(case_insensitive).build().map_err(|_| bad_glob(what))?;
         b.add(g);
     }
-    b.build().map_err(|e| invalid(format!("{what}: invalid glob: {e}")))
+    b.build().map_err(|_| bad_glob(what))
+}
+
+/// An invalid glob, by key path only: `globset`'s message quotes the glob.
+fn bad_glob(what: &str) -> RulesError {
+    invalid(format!("{what}: invalid glob (check its brackets, braces and escapes)"))
+}
+
+/// A TOML error by its line and scrubbed message: `toml`'s `Display` would
+/// print the offending source line, and serde's message may quote a value.
+fn toml_error(text: &str, e: &toml::de::Error) -> RulesError {
+    let line = |o: usize| text.as_bytes()[..o.min(text.len())].iter().filter(|b| **b == b'\n').count() + 1;
+    let at = e.span().map(|s| format!(" (line {})", line(s.start))).unwrap_or_default();
+    RulesError::Parse(format!("{}{at}", crate::data::format::scrub(e.message())))
+}
+
+/// How an error names a rule: by its id when that id is valid and matches
+/// no credential shape, otherwise by its index, so a secret pasted as an id
+/// never reaches an error.
+fn rule_name(index: usize, id: &str) -> String {
+    if valid_id(id) && crate::data::fixture::credential_shapes(id).is_empty() {
+        format!("rule '{id}'")
+    } else {
+        format!("rule[{index}]")
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -731,21 +753,19 @@ fn approvals(raw: Option<RawAi>) -> Result<Approvals, RulesError> {
             return Err(invalid(format!("{what} has more than {MAX_LIST} entries")));
         }
     }
-    for h in raw.approved_hosts.into_iter().flatten() {
+    for (i, h) in raw.approved_hosts.into_iter().flatten().enumerate() {
         if !exact_name(&h) || !crate::data::format::valid_host(&h) {
             return Err(invalid(format!(
-                "ai.approved_hosts: {:?} must be an exact lower-case host name (no wildcard, pattern, scheme, port or path); \
-                 wildcards and patterns are never approved",
-                clean(&h, 80)
+                "ai.approved_hosts[{i}] must be an exact lower-case host name (no wildcard, pattern, scheme, port or path); \
+                 wildcards and patterns are never approved"
             )));
         }
         out.hosts.insert(h);
     }
-    for s in raw.approved_mcp_servers.into_iter().flatten() {
+    for (i, s) in raw.approved_mcp_servers.into_iter().flatten().enumerate() {
         if !exact_name(&s) {
             return Err(invalid(format!(
-                "ai.approved_mcp_servers: {:?} must be an exact package name; wildcards and patterns are never approved",
-                clean(&s, 80)
+                "ai.approved_mcp_servers[{i}] must be an exact package name; wildcards and patterns are never approved"
             )));
         }
         out.mcp_servers.insert(s);
@@ -753,15 +773,13 @@ fn approvals(raw: Option<RawAi>) -> Result<Approvals, RulesError> {
     Ok(out)
 }
 
-fn validate(raw: RawRule) -> Result<Rule, RulesError> {
+fn validate(index: usize, raw: RawRule) -> Result<Rule, RulesError> {
     if !valid_id(&raw.id) {
-        return Err(invalid(format!(
-            "rule id {:?} must be 1-{MAX_ID} of A-Z a-z 0-9 . _ - and start with a letter or digit",
-            raw.id.chars().take(80).collect::<String>()
-        )));
+        return Err(invalid(format!("rule[{index}]: id must be 1-{MAX_ID} of A-Z a-z 0-9 . _ - and start with a letter or digit")));
     }
     let id = raw.id;
-    let ctx = |what: &str| format!("rule '{id}': {what}");
+    let name = rule_name(index, &id);
+    let ctx = |what: &str| format!("{name}: {what}");
     if id.to_ascii_lowercase().starts_with(RESERVED_PREFIX) {
         return Err(invalid(ctx("ids starting with 'aegisq.' are reserved for built-in rules")));
     }
@@ -782,8 +800,7 @@ fn validate(raw: RawRule) -> Result<Rule, RulesError> {
     let scope = match &raw.scope {
         Some(s) => {
             check_text(&ctx("scope"), s, MAX_SHORT, false)?;
-            let g =
-                GlobBuilder::new(s).case_insensitive(true).build().map_err(|e| invalid(ctx(&format!("scope: invalid glob {s:?}: {e}"))))?;
+            let g = GlobBuilder::new(s).case_insensitive(true).build().map_err(|_| bad_glob(&ctx("scope")))?;
             Some(g.compile_matcher())
         }
         None => None,
@@ -904,7 +921,7 @@ impl RuleSet {
         }
         let sha256 = sha256_hex(bytes);
         let text = std::str::from_utf8(bytes).map_err(|_| RulesError::Parse("the file is not UTF-8".into()))?;
-        let raw: RawRuleFile = toml::from_str(text).map_err(|e| RulesError::Parse(e.to_string()))?;
+        let raw: RawRuleFile = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
         if raw.schema_version != RULES_SCHEMA_VERSION {
             return Err(invalid(format!(
                 "schema_version {} is not supported; this AegisQ reads schema_version {RULES_SCHEMA_VERSION}",
@@ -926,10 +943,10 @@ impl RuleSet {
         let approvals = Approvals::default();
         let mut seen = BTreeSet::new();
         let mut rules = Vec::with_capacity(raw.rule.len());
-        for r in raw.rule {
-            let rule = validate(r)?;
+        for (i, r) in raw.rule.into_iter().enumerate() {
+            let rule = validate(i, r)?;
             if !seen.insert(rule.id.clone()) {
-                return Err(invalid(format!("duplicate rule id '{}'", rule.id)));
+                return Err(invalid(format!("duplicate rule id: {}", rule_name(i, &rule.id))));
             }
             rules.push(rule);
         }

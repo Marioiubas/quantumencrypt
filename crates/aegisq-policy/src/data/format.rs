@@ -1499,7 +1499,7 @@ fn line_of(text: &str, offset: usize) -> usize {
 /// "missing field". Anything else may be the input and becomes `(value)`,
 /// and so does a number after "got"; control characters become spaces and
 /// the result is capped.
-fn scrub(message: &str) -> String {
+pub(crate) fn scrub(message: &str) -> String {
     let mut msg = String::new();
     let mut chars = message.chars();
     while let Some(c) = chars.next() {

@@ -341,6 +341,8 @@ Put `aegisq:ignore` and a reason on the finding's line, or in a comment on the l
 session = hashlib.md5(customer_id.encode()).hexdigest()  # aegisq:ignore not a security boundary; app retired 2027-03
 ```
 
+The reason is the comment's own text: in a block comment (`/* ... */`, `<!-- ... -->`) it ends at the comment's terminator, so code after the comment is never recorded.
+
 Suppressed findings are not deleted. They are excluded from the counts, priorities and `--fail-on`, but they stay in the JSON and the CBOM, are listed with their reasons in the Markdown report, and appear as dismissed (`inSource` suppressions) in SARIF. `aegisq diff` reports a newly suppressed finding as *suppressed*, never as *resolved*. Private-key findings cannot be suppressed. Run with `--no-suppressions` to audit everything that has been silenced.
 
 ## Design principles
