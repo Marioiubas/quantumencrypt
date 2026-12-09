@@ -4,7 +4,7 @@
 //!
 //! * `--ai-gateway-host HOST` (repeatable, exact host names) and the
 //!   `[discovery.ai] approved_hosts` of a data-policy v2 file named with
-//!   `--policy` fill the approved gateway hosts: a literal or (with syntax
+//!   `--data-policy` fill the approved gateway hosts: a literal or (with syntax
 //!   analysis) constant-resolved base URL to one of them is `gateway` in
 //!   each of the six grammar families; a host that only shares a suffix
 //!   with one is not.
@@ -184,14 +184,14 @@ fn approved_hosts_from_a_policy_file_give_the_same_report_as_the_flag() {
     tree(dir.path());
     let policy = files.path().join("org.policy.toml");
     std::fs::write(&policy, org_policy("\"gw.corp.example\"")).unwrap();
-    let from_policy = scan(dir.path(), &["--policy", policy.to_str().unwrap()]);
+    let from_policy = scan(dir.path(), &["--data-policy", policy.to_str().unwrap()]);
     assert_eq!(routes(&from_policy), expected(true));
     let from_flag = scan(dir.path(), &["--ai-gateway-host", "gw.corp.example"]);
     let ai = |r: &str| serde_json::from_str::<Value>(r).unwrap()["ai_assets"].clone();
     assert_eq!(ai(&from_policy), ai(&from_flag));
     // The flag adds to the file's list.
     std::fs::write(&policy, org_policy("\"other.corp.example\"")).unwrap();
-    let both = scan(dir.path(), &["--policy", policy.to_str().unwrap(), "--ai-gateway-host", "gw.corp.example"]);
+    let both = scan(dir.path(), &["--data-policy", policy.to_str().unwrap(), "--ai-gateway-host", "gw.corp.example"]);
     assert_eq!(ai(&both), ai(&from_flag));
 }
 
@@ -221,7 +221,7 @@ fn an_invalid_gateway_host_is_a_usage_error_that_does_not_echo_it() {
     // The same in the policy file: refused when the file is read.
     let policy = files.path().join("org.policy.toml");
     std::fs::write(&policy, org_policy(&format!("\"*.{m}.example\""))).unwrap();
-    let out = aegisq(&["scan", dir.path().to_str().unwrap(), "--ai", "--policy", policy.to_str().unwrap()]);
+    let out = aegisq(&["scan", dir.path().to_str().unwrap(), "--ai", "--data-policy", policy.to_str().unwrap()]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("approved_hosts"), "{stderr}");
@@ -245,17 +245,45 @@ fn only_an_org_or_effective_policy_approves_hosts_and_the_flags_need_ai() {
         ),
     )
     .unwrap();
-    let out = aegisq(&["scan", dir.path().to_str().unwrap(), "--ai", "--policy", project.to_str().unwrap()]);
+    let out = aegisq(&["scan", dir.path().to_str().unwrap(), "--ai", "--data-policy", project.to_str().unwrap()]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("policy resolve"), "{stderr}");
     // Without --ai the flags are usage errors.
-    for args in [vec!["--ai-gateway-host", "gw.corp.example"], vec!["--policy", project.to_str().unwrap()]] {
+    for args in [vec!["--ai-gateway-host", "gw.corp.example"], vec!["--data-policy", project.to_str().unwrap()]] {
         let mut all = vec!["scan", dir.path().to_str().unwrap()];
         all.extend(args);
         assert_eq!(aegisq(&all).status.code(), Some(2), "{all:?}");
     }
     // A missing policy file is an error, never an empty list.
     let missing = files.path().join("missing.toml");
-    assert_eq!(aegisq(&["scan", dir.path().to_str().unwrap(), "--ai", "--policy", missing.to_str().unwrap()]).status.code(), Some(2));
+    assert_eq!(aegisq(&["scan", dir.path().to_str().unwrap(), "--ai", "--data-policy", missing.to_str().unwrap()]).status.code(), Some(2));
+}
+
+#[test]
+fn the_old_policy_flag_of_scan_is_an_unknown_flag() {
+    // W1-08f: `--policy` became `--data-policy`, with no deprecated alias,
+    // so it cannot be confused with the 1.x crypto policy of `--config`.
+    // The old spelling is refused as an unknown argument (exit 2), with or
+    // without `--ai`, before any file is read.
+    let dir = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let policy = files.path().join("org.policy.toml");
+    std::fs::write(&policy, org_policy("\"gw.corp.example\"")).unwrap();
+    for with_ai in [true, false] {
+        let mut args = vec!["scan", dir.path().to_str().unwrap()];
+        if with_ai {
+            args.push("--ai");
+        }
+        args.extend(["--policy", policy.to_str().unwrap()]);
+        let out = aegisq(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains("unexpected argument '--policy'"), "{stderr}");
+        assert!(out.stdout.is_empty());
+    }
+    // No abbreviation of the new flag is accepted either.
+    let out = aegisq(&["scan", dir.path().to_str().unwrap(), "--ai", "--data-pol", policy.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
 }

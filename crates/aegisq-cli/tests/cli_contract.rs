@@ -251,7 +251,7 @@ fn scan_flags_are_pinned() {
             "--feed-subject <value>",
             "--ai-user-configs",
             "--ai-gateway-host <value>",
-            "--policy <value>",
+            "--data-policy <value>",
         ]);
     }
     expected.push(HELP);

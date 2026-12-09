@@ -339,7 +339,7 @@ Acceptance:
 
 #### W1-08c-ai-gateway-route: Approved gateway hosts reach `scan --ai`
 
-`scan --ai --ai-gateway-host HOST` (repeatable, exact host names, no wildcards) and, when `--policy FILE` names a data-policy v2 file, its `[discovery.ai] approved_hosts`, fill the approved gateway hosts, so a call site whose resolved base URL is one of them has `route = gateway`. An explicit base URL to a known provider API host gets the new additive route value `provider` instead of `other-host`.
+`scan --ai --ai-gateway-host HOST` (repeatable, exact host names, no wildcards) and, when `--policy FILE` (renamed `--data-policy FILE` by W1-08f) names a data-policy v2 file, its `[discovery.ai] approved_hosts`, fill the approved gateway hosts, so a call site whose resolved base URL is one of them has `route = gateway`. An explicit base URL to a known provider API host gets the new additive route value `provider` instead of `other-host`.
 
 Owns: `crates/aegisq-discovery/src/ai/callsite.rs`, `ScanOptions`, `crates/aegisq-cli/src/cmd/scan.rs`, the AI report schema (additive), `docs/CLI.md`, `docs/design/aibom.md`  
 Depends on: W1-18a  

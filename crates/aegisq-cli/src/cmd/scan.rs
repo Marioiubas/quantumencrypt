@@ -100,7 +100,7 @@ struct AiArgs {
     /// (schema_version = 2, an org policy or the effective policy from `aegisq policy resolve`). Read from this
     /// path only, never fetched (experimental, UNREVIEWED).
     #[arg(long, value_name = "FILE", requires = "ai")]
-    policy: Option<PathBuf>,
+    data_policy: Option<PathBuf>,
 }
 
 /// At most this many approved gateway hosts, from the flags and the policy
@@ -109,7 +109,7 @@ struct AiArgs {
 const MAX_GATEWAY_HOSTS: usize = 256;
 
 /// The approved gateway hosts of `scan --ai`: every `--ai-gateway-host`,
-/// then the `[discovery.ai] approved_hosts` of `--policy` (PLAN_2.0
+/// then the `[discovery.ai] approved_hosts` of `--data-policy` (PLAN_2.0
 /// W1-08c). Exact, lower-case host names only; an invalid one is a usage
 /// error that never prints the value. Only an org or effective policy is
 /// read: a project policy cannot approve hosts (`policy resolve` refuses
@@ -128,14 +128,14 @@ fn gateway_hosts(a: &AiArgs) -> Result<Vec<String>> {
         }
         hosts.push(h.clone());
     }
-    if let Some(path) = &a.policy {
-        let doc = format::read_file(path).with_context(|| format!("--policy: data-policy file {}", path.display()))?;
+    if let Some(path) = &a.data_policy {
+        let doc = format::read_file(path).with_context(|| format!("--data-policy: data-policy file {}", path.display()))?;
         let Document::Policy(p) = doc else {
-            bail!("--policy: {} is a waiver file, not a data policy", path.display());
+            bail!("--data-policy: {} is a waiver file, not a data policy", path.display());
         };
         if p.level() == Level::Project {
             bail!(
-                "--policy: {} is a project policy, which cannot approve hosts; give the org policy or the effective \
+                "--data-policy: {} is a project policy, which cannot approve hosts; give the org policy or the effective \
                  policy that `aegisq policy resolve` writes",
                 path.display()
             );
