@@ -11,7 +11,7 @@ The designs it schedules are in [docs/design/](design/):
 | [pseudonymization-dlp.md](design/pseudonymization-dlp.md) | Redaction, reversible session-scoped pseudonymization, rehydration, detectors, streaming DLP, MCP and tool gating, exfiltration guardrails, RAG |
 | [vault-and-ledger.md](design/vault-and-ledger.md) | Credential custody, customer-managed keys, envelope encryption, crypto-shredding, attestation-bound key release (P2), the audit ledger |
 | [aibom.md](design/aibom.md) | AI and shadow-AI discovery in `aegisq scan --ai` |
-| [privacy-threat-model.md](design/privacy-threat-model.md) | Rows P1 to P93, gaps G1 to G40, inconsistencies X1 to X12 |
+| [privacy-threat-model.md](design/privacy-threat-model.md) | Rows P1 to P100, gaps G1 to G50, inconsistencies X1 to X12, answers to the W1 pre-review |
 
 ## Goal
 

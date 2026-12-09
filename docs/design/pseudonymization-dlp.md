@@ -1,7 +1,12 @@
 # Design: local data protection in the gateway (redaction, pseudonymization, DLP)
 
 Status: design proposal (P0a). Not reviewed. No code exists for anything in
-this document. Date: 2026-12-08.
+this document. Date: 2026-12-08. Revised 2026-12-09 to answer findings of the
+W1 AI-assisted pre-review ([w1-ai-prereview.md](../review/w1-ai-prereview.md)):
+PR-crypto-design-4 (section 3.5), -5 (section 7.1), -6 (sections 10.3 and
+10.4) and PR-arch-3 (section 7.3). Each revision is a proposal pending P0a.
+For the cryptographic items the text records the concern and a proposed
+direction for the human cryptographic reviewer; it decides nothing.
 
 Related designs in the same round: the privacy architecture
 ([privacy-architecture.md](privacy-architecture.md), which fixes the request
@@ -298,9 +303,29 @@ rows P36, G18). Each response stream is processed in this fixed order:
 2. Apply the exfiltration guardrails of section 9 to that parse.
 3. Rehydrate only inside text spans that step 1 classified as plain text and
    that the sink is cleared for (section 3.1). Never inside URL, link, image
-   or attribute spans.
-4. Run output DLP (section 7) on the result.
-5. Release the text to the client, subject to the hold-back of section 3.3.
+   or attribute spans. A surrogate is rehydrated only when the characters
+   on both sides of it are URL-terminating boundaries in the grammar of
+   the client that renders the text (start or end of the span, whitespace,
+   or a character the client's autolinker stops at).
+4. Parse the rehydrated text again, with the same parser and the client
+   grammar of step 3, and undo the rehydration of any span that is no longer
+   plain text in that parse (it goes back to the surrogate).
+5. Run output DLP (section 7) on the result.
+6. Release the text to the client, subject to the hold-back of section 3.3.
+
+**Why steps 3 and 4 (proposal answering PR-crypto-design-4; threat row
+P98).** Step 1 parses once, on the surrogate form. A client autolinker, for
+example a GitHub Flavored Markdown one, does not stop at the surrogate
+delimiters `⟦` or `[`, so in `https://allowed.example/track?u=⟦EMAIL·…⟧` the
+parser of step 1 can end the URL before the surrogate and call the surrogate
+plain text, while the client extends the URL over the restored value and
+renders a link that carries an e-mail address to `allowed.example`. Section
+9.2 now also lists bare URLs. Which client grammars the gateway models (GFM,
+CommonMark, chat clients' own markup) and what it does for a client whose
+grammar it does not know (proposed: treat every surrogate adjacent to
+non-whitespace as inside a URL, so it is not rehydrated) are open questions
+for the P0a security reviewer. This is a parsing rule (G-SEC), not a
+cryptographic one.
 
 Tool-call arguments follow the same order after they are buffered whole.
 privacy-architecture.md section 4.3 refers to this section.
@@ -493,8 +518,27 @@ its query string. For each text stream the gateway keeps a window:
 
 - On each event, the new text is appended to the held tail, detectors run
   over the tail plus the new text, and text that is now further back than
-  the longest pattern (W bytes, set per policy bundle; starting value 512
-  bytes, larger for URLs, section 9) is released to the client.
+  the longest pattern (W, set per policy bundle; starting value 512
+  characters, larger for URLs, section 9) is released to the client.
+- **W counts normalised characters, not raw bytes (proposal answering
+  PR-crypto-design-5; threat row P99).** Detectors match the normalised
+  text of section 4.1, so the window is measured on it too, and the release
+  point is mapped back to the raw stream through the offset map. Measured in
+  raw bytes, a key with several zero-width characters after each of its
+  characters fills the window before its tail arrives, its prefix is
+  released, and the detector never sees the whole key.
+- **Runs of characters that normalise away are capped.** A run of more than
+  a set number of characters that normalisation removes (zero-width
+  characters, joiners, variation selectors; starting value 16) inside a
+  token is itself a detector hit (`aegisq.padding`): it raises the
+  stream's suspicion and, in enforcing modes, halts the stream under 7.3
+  in scopes tainted above `public`. The raw bytes held for one window are
+  also bounded (starting value 8 times W in bytes); reaching that bound
+  halts the stream under 7.3 in enforcing modes instead of releasing
+  uninspected text. The cap values and the hit's outcome are open questions
+  for the P0a security reviewer; the DLP corpus (section 5.1) gains padded
+  cases (zero-width, joiner and variation-selector padding inside keys,
+  card numbers and URLs) with the baseline gate.
 - The release point never falls inside a detected span or an open markdown
   link or image construct.
 - The rehydration hold-back (section 3.3) and the DLP window share one buffer;
@@ -509,7 +553,7 @@ streaming:
 |---|---|
 | Processing time per SSE event | p99 under 2 ms for regex and checksum detectors |
 | Added time to first visible token | No more than one window of text |
-| Steady-state delay | The window: the client sees text about W bytes behind the provider |
+| Steady-state delay | The window: the client sees text about W normalised characters behind the provider |
 
 Scopes choose one of two delivery modes:
 
@@ -532,8 +576,10 @@ scope, a parse error, a buffer bug):
    sees a truncated stream, not a normal finish.
 3. The gateway cancels the upstream request, so the provider stops
    generating.
-4. The audit record notes that a partial response was delivered, with the
-   byte count delivered and the rule ID.
+4. The audit record notes that a partial response was delivered, and the
+   rule ID. It records no byte, character or token count of what was
+   delivered: a length of a response, like any length of content, is not
+   recorded (PR-arch-3; threat row P64).
 
 What the client sees depends on its SDK: some raise an error, some return
 the partial text as if complete (behaviour to confirm per SDK). This is why
@@ -636,6 +682,7 @@ only basis for allowing anything.
 | HTML and data URIs | `<img src=...>`, `data:` URIs | Raw HTML image and script tags and `data:` URIs in output are neutralised |
 | Tool calls | `http_get(url=...)`, `send_email(to=...)` | Section 8: clearance against taint, `egress = open` tools restricted |
 | Surrogates in URLs | A surrogate inside a URL | Never rehydrated (section 3.1) |
+| Bare URLs (autolinks) | `https://allowed.example/t?u=` followed directly by text the client's autolinker extends the URL over | Parsed as URLs with the client's autolink rules, so the rules for links, query strings and hosts above apply to them; a surrogate directly after one is not rehydrated (section 3.5 steps 3 and 4; PR-crypto-design-4) |
 | Volume | Many small leaks | Velocity limits (data-policy.md section 9) |
 
 Parsing markdown and URLs out of a stream is a **G-SEC** item. URLs are
@@ -703,8 +750,14 @@ Therefore:
   embedding APIs; those classes use a local embedding model.
 - The query embedding has the class of the query, including any context
   folded into it.
-- Deleting a source document MUST delete its chunks, vectors and any caches.
-  Crypto-shredding (below) supports this where deletion cannot be confirmed.
+- Deleting a source document MUST delete its chunks, vectors and any caches,
+  and any vector-store snapshot or backup that holds them. A snapshot taken
+  before the deletion keeps the erased document's chunks readable
+  (PR-crypto-design-6; threat row P100). Snapshots therefore either have a
+  retention no longer than the deletion deadline the policy promises, or are
+  encrypted under keys that the deletion destroys (section 10.4).
+  Crypto-shredding supports deletion only at the granularity of its keys:
+  a per-tenant key shreds a tenant, not one document.
 
 ### 10.4 Local vector-store encryption
 
@@ -712,7 +765,16 @@ Vectors and chunk text at rest are encrypted under keys from the vault, with
 per-tenant (and optionally per-source) data keys, so that destroying a key
 makes the stored data unreadable (crypto-shredding). The envelope format,
 key hierarchy and rotation belong to the vault design and are
-**G-CRYPTO (proposal, not approved)**. Encryption at rest does not protect
+**G-CRYPTO (proposal, not approved)**.
+
+Concern and proposed direction for the cryptographic reviewer
+(PR-crypto-design-6; [vault-and-ledger.md](vault-and-ledger.md) section 1.10):
+a claim that deleting one document crypto-shreds it holds only with
+per-source keys. With per-tenant keys it holds only for the whole tenant, or
+for a time bucket under time-bucketed keys. Snapshots and backups of the
+store are copies that the "no surviving copy" claim of review item C7 must
+cover. The design states the granularity actually provided and does not
+claim per-document shredding without per-source keys. Encryption at rest does not protect
 data in use: the vector store process holds plaintext vectors while it
 searches. Searchable or homomorphic encryption of vectors is P3 research and
 not part of this design.

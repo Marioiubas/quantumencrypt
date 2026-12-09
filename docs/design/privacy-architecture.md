@@ -1,7 +1,11 @@
 # Privacy architecture: one spine for crypto posture and data in use
 
 Status: design proposal (P0a). Not reviewed. No code exists for anything in
-this document beyond the 1.0 inventory tool. Date: 2026-12-08.
+this document beyond the 1.0 inventory tool. Date: 2026-12-08. Revised
+2026-12-09 to answer the confirmed architecture findings of the W1 AI-assisted
+pre-review ([w1-ai-prereview.md](../review/w1-ai-prereview.md)). Each
+revision names its finding (PR-arch-N) and is a proposal pending P0a; the
+pre-review is not a human review and approves nothing.
 
 This document describes how AegisQ could grow from a post-quantum migration
 inventory tool into enforceable privacy infrastructure for AI traffic. It
@@ -167,7 +171,9 @@ Step details:
 3. **Classify and taint.** Inputs: provenance labels on the request (from a
    trusted asserting workload, or from labelled retrieval sources the gateway
    fetched itself), the session's current taint, and content detection
-   results. The request class is the maximum. Classifier timeout or error
+   results. The request class is the maximum. Session taint and the
+   principal taint floor are read from the shared taint store, not from the
+   replica's memory (section 4.4). Classifier timeout or error
    counts as "unknown", which policy treats as the scope's configured
    default (fail-closed scopes treat unknown as `restricted`).
 4. **Decide.** The evaluator is the same `aegisq-policy` engine used offline
@@ -198,9 +204,15 @@ Step details:
    calls whose arguments carry tainted data to sinks not cleared for it.
    Rehydrate surrogates only under the confused-deputy rule in 4.3.
 9. **Audit.** One decision record per request, as specified in
-   [vault-and-ledger.md](vault-and-ledger.md) section 2.2: principal IDs,
-   decision, rule IDs, policy hash, destination ID, model, negotiated TLS
-   group, byte and token counts, detection counts by type, latency. In the
+   [vault-and-ledger.md](vault-and-ledger.md) section 2.2, which is
+   normative for its fields: principal IDs, decision, rule IDs, policy hash,
+   destination ID, model, negotiated TLS group, detection counts by type,
+   latency. The record holds no byte, character or token count and no other
+   length of a prompt, a response, a tool argument or a detected value: a
+   request that carries one value (a pasted key) would otherwise record that
+   value's length (PR-arch-3; threat row P64). Whether coarse, owner-approved
+   size buckets may be recorded for spend reconciliation is an open question
+   for the owner and the P0a security reviewer (section 15, decision 12). In the
    W1 MVP the record has no keyed tags and no hash chain: fields are either
    plaintext (readers of the ledger are cleared for them) or omitted. Several
    fields reveal the data class even if the class itself is hidden (taint,
@@ -228,7 +240,7 @@ server through an AegisQ wrapper, which is deferred.
 | `tools/call` (client to server) | Classify arguments (provenance of the session plus content). Validate arguments against the **pinned** schema, not the one the server currently declares. Check the tool's sink clearance against the session taint. Deny, redact or allow. Inject the tool's credential if brokered. Never forward the client's inbound credential, or a token issued for the gateway, upstream to an MCP server (no token passthrough; the MCP authorization guidance on this is a reference to confirm, threat row P45) |
 | Tool result | Treat as untrusted input. DLP on the result. Raise session taint by the tool's declared output class. Mark the result as a possible indirect prompt injection source |
 | `resources/read` | As tool result: raises taint by the resource's label |
-| Server-initiated requests (for example sampling) | Deny by default. Allow only per named server and route, and then run the full LLM lifecycle on the request |
+| Server-initiated requests (for example sampling) | Deny by default, and denied in W1 whatever the configuration. When a later wave allows sampling per named server and route, the request is bound to the client session it arrives on and that session's taint, runs the full LLM lifecycle, and its completion is a sink of the requesting server: it is returned only if the server's clearance covers the session taint and the class of the completion, otherwise the request is denied. A "summarise the conversation" completion would otherwise carry restricted context back to a low-clearance server (PR-arch-7; threat row P95) |
 
 A tool call the model proposes inside an LLM response is checked in step 8
 of 4.1 before the caller sees it. The MCP `tools/call` that follows is
@@ -258,7 +270,9 @@ MUST rehydrate only if all of these hold:
 [pseudonymization-dlp.md](pseudonymization-dlp.md) section 3 is normative for
 these rules, and its section 3.5 fixes the order of processing per stream:
 parse markup and URLs on the surrogate form, apply exfiltration guardrails,
-rehydrate only in cleared text spans, run output DLP, release.
+rehydrate only in cleared text spans that end at a URL-terminating boundary,
+parse again after rehydration and undo it in any span that is no longer
+plain text, run output DLP, release (PR-crypto-design-4; threat row P98).
 
 For SSE, the gateway holds back only the longest suffix of the stream that
 could be the start of a live surrogate (usually zero bytes with tagged
@@ -282,6 +296,40 @@ principal starts at a principal-level taint floor for a configured period.
 Stored session taint applies whatever history the client resends. Lowering
 taint is a logged `declassify` operation that policy permits for listed
 principals only ([data-policy.md](data-policy.md) section 8).
+
+**Taint is durable, shared state (proposal answering PR-arch-1; threat row
+P94).** Session taint and the principal taint floor must hold across
+replicas, restarts, failover and load balancing, because a principal's next
+request may reach any replica. Kept in one replica's memory, they would be
+shed by the first request that lands elsewhere, and that request would be
+classified at the scope's `default_class`. So:
+
+- Taint and the floor live in a taint store shared by the gateway replicas
+  of a deployment, outside replica memory. The store holds class and
+  categories only, keyed by tenant and session or principal, with the floor's
+  expiry and the time of the last change. It holds no content, no surrogate,
+  no session table entry and no credential. How the session ID is
+  represented in the store (as minted, or only in a derived form) is a G-SEC
+  review item: a session ID authorises nothing on its own (threat row P91),
+  and it is never logged in clear.
+- Taint only rises between `declassify` operations, so replicas merge by
+  taking the maximum. A request reads the session's taint and the
+  principal's floor before step 3, and the raised taint is written, and the
+  write confirmed, before the request is forwarded or its response
+  released. A `declassify` is a logged write to the same store.
+- In both enforcing modes, an unreadable taint store is a deny, and a
+  gateway-minted session ID with no taint record (lost, expired early, or
+  never written) is classified `restricted`. In `observe` and `warn` both
+  cases are recorded as "would deny" (section 9).
+- The session table of [pseudonymization-dlp.md](pseudonymization-dlp.md)
+  section 2.2.4 stays per replica. Losing it fails safe (surrogates stay in
+  output); losing taint would not, which is why only taint is shared.
+- The taint store is a new dependency on the request path (section 10) and
+  a new asset: it maps principals and sessions to the classes of data they
+  handled. Its access control, retention and TLS posture are listed with
+  the gateway's other outbound legs (section 11). [data-policy.md](data-policy.md)
+  section 8 states the taint semantics; aligning its text with this storage
+  rule is left to that document's owner.
 
 ## 5. Drop-in wire compatibility
 
@@ -332,8 +380,28 @@ parsed. It re-serialises from the typed model. Consequences:
 | Developer laptop | Device-bound OIDC login through the gateway's own login flow | Section 8 explains the limits |
 
 Policy evaluates the pair (workload, user). An agent acting for a user gets
-at most the intersection of what the agent and the user may do. Missing user
-identity where a scope requires it is a deny in enforcing modes.
+at most the intersection of what the agent and the user may do.
+
+**The user assertion is a property of the principal (proposal answering
+PR-arch-6; threat row P9).** If the intersection applied only when a request
+carried a user assertion, a compromised agent could drop the assertion and
+act with the agent's full rights, including its broader tool credential.
+So the principal registration says whether the principal acts for users,
+and that setting, not the request, decides whether an assertion is needed:
+
+- Every principal registered as an agent, or as acting for users, requires
+  a valid user assertion by default. Registering an agent that acts for no
+  user is an explicit, reviewed policy entry.
+- A request from such a principal without a valid user assertion is denied
+  in both enforcing modes, before credential selection and injection
+  (section 4.1 steps 1 and 7), so no credential is chosen from the agent
+  alone. In `observe` and `warn` it is recorded as "would deny", as any
+  policy deny is. Whether a missing assertion should also stop credential
+  injection in `observe` and `warn`, as a failed authentication does, is an
+  open question for the P0a security reviewer.
+- Tool and provider credentials for such a principal are selected by
+  (tenant, destination, principal, user) where the tool supports per-user
+  credentials, and never by the agent principal alone (section 7).
 
 Token validation rules (G-SEC):
 
@@ -367,9 +435,14 @@ Rule: workloads and agents never hold provider API keys.
   client-supplied `Authorization`, `x-api-key` or similar header.
 - A request that carries something shaped like a provider key, in a header,
   the body or a URL query string (some APIs accept keys there; to confirm per
-  API), is rejected in enforcing modes and reported (provider and pattern
-  only, never the value), because it signals a key that exists outside the
-  broker. The gateway never logs full URLs (threat rows P11, G6).
+  API), is rejected in every mode, `observe` included, and reported
+  (provider and pattern only, never the value), because it signals a key
+  that exists outside the broker. In `observe` mode the request would
+  otherwise carry the key upstream to the provider (PR-arch-5; threat rows
+  P11, G6). The gateway never logs full URLs.
+- The client's query string is never carried onto the upstream URL. The
+  upstream URL is built from the destination record and the parsed request
+  only (section 5).
 - A brokered credential is injected only after authentication succeeded
   (section 4.1 step 1). The credential is chosen from the authenticated
   identity and the destination, never from request fields.
@@ -436,14 +509,18 @@ and MUST NOT describe AegisQ alone as preventing bypass.
 | `fail-closed` | Deny | Deny |
 
 In every mode, `observe` included, each of these is a deny: authentication
-failure; parse failure or unknown field; an active kill switch, or kill-switch
-state that cannot be read for a destination last known as killed.
+failure; parse failure or unknown field; a key-shaped value in a header, the
+body or the query string (section 7; PR-arch-5); an active kill switch, or
+kill-switch state that cannot be read for a destination last known as killed.
 
 In the two enforcing modes, each of these is also a deny: classifier error or
 timeout (treated as the scope default class); a transform or reroute failure;
 policy bundle missing, invalid, or older than its maximum staleness; vault or
 secret manager unavailable; destination identity drift; audit spool full;
-any internal error, including a rehydration hold-back that exceeds its bound
+an unreadable taint store, or a gateway-minted session with no taint record,
+which is classified `restricted` (section 4.4; PR-arch-1); a principal that
+requires a user assertion presenting none (section 6; PR-arch-6); any
+internal error, including a rehydration hold-back that exceeds its bound
 (a bug, since the bound holds by construction).
 
 Streaming responses cannot be recalled. If inspection fails mid-stream, the
@@ -466,7 +543,8 @@ features. Targets below are design goals to measure, not measured results.
 | Added latency, non-streaming, text, regex DLP only | p50 under 10 ms, p99 under 50 ms |
 | Added latency with an ML classifier | Bounded by a per-scope timeout (for example 100 ms); timeout -> unknown class |
 | Time to first token, streaming | Added hold-back no more than the longest suffix that could start a live surrogate (bounded by the longest live surrogate), plus the DLP window of [pseudonymization-dlp.md](pseudonymization-dlp.md) section 7 |
-| Gateway availability | Run at least N+1 replicas per zone; no shared mutable state on the request path except the session table |
+| Gateway availability | Run at least N+1 replicas per zone; the only shared mutable state on the request path is the taint store (section 4.4); the session table is per replica |
+| Taint store | Shared by the replicas, itself replicated; read before classification and written before release. Unavailable -> deny in enforcing modes (section 9). Latency to measure with the other budgets |
 | Session table | In memory, per replica; session affinity required for rehydration. Replica loss drops surrogates, so rehydration fails closed (surrogates stay in output) |
 | Policy bundle | Effective policy pinned by SHA-256 (signatures later, G-CRYPTO), cached locally, maximum staleness configured per scope |
 | Audit | Local durable spool, async shipping; spool full -> deny in enforcing modes |
@@ -484,7 +562,7 @@ G-CRYPTO (proposal, not approved) choice.
 |---|---|---|
 | Client -> gateway | The organisation | Hybrid can be required. Policy can reject classical-only clients per scope |
 | Gateway -> provider | The provider controls the server | Hybrid only if the provider supports it. Policy per destination: `prefer` or `require` (deny if not negotiated). Negotiated group recorded in audit |
-| Gateway -> its own dependencies: KMS, secret manager, ledger storage, MCP servers, kill-switch and policy channels | The organisation or the service's operator | Each outbound leg is listed with its TLS posture (`prefer` or `require` hybrid, minimum version) in policy, and the negotiated group is recorded. These legs carry credentials and audit data and need the same protection as the provider leg (threat rows P58, G21) |
+| Gateway -> its own dependencies: KMS, secret manager, ledger storage, taint store, MCP servers, kill-switch and policy channels | The organisation or the service's operator | Each outbound leg is listed with its TLS posture (`prefer` or `require` hybrid, minimum version) in policy, and the negotiated group is recorded. These legs carry credentials and audit data and need the same protection as the provider leg (threat rows P58, G21) |
 
 Rules for `require` (G-CRYPTO, proposal, not approved):
 
@@ -583,11 +661,16 @@ production customer data passes the gateway.
    multi-tenant operation by AegisQ is a separate decision with its own
    threat model.
 9. Confirm that authentication is required in every mode, `observe`
-   included, and that unknown fields are denied in every mode.
+   included, and that unknown fields and key-shaped values (PR-arch-5) are
+   denied in every mode.
 10. Confirm that `rehydrate_to = principal` is allowed for agent principals
     only when their tool calls pass through the gateway.
 11. Confirm the list of provider-executed features (provider-side tools,
     stored state, retention-changing fields) that are denied by default.
+12. Decide whether decision records may carry coarse size buckets for spend
+    reconciliation, or no size information at all (the default; PR-arch-3).
+13. Choose the taint store (section 4.4) for W1 and its availability target,
+    accepting that it is on the request path in enforcing modes (PR-arch-1).
 
 ## 16. Review gates
 
@@ -626,6 +709,10 @@ G-SEC items:
 - Provider-executed feature allow-lists per API version.
 - MCP tool-definition pinning, shadowing refusal and no token passthrough.
 - Kill-switch control channel and state persistence.
+- Taint store: read before classification, write before release, merge by
+  maximum, deny when unreadable, the representation of session IDs in it.
+- Principal registration of user-assertion requirements and the deny
+  before credential selection.
 - Egress canary network behaviour.
 - AIBOM detectors that recognise API key patterns (value never recorded).
 - Audit spool and export.
