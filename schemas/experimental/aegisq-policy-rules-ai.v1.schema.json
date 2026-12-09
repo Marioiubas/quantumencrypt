@@ -62,12 +62,17 @@
         },
         {
           "const": "other-host",
-          "description": "A base URL to another host.",
+          "description": "A base URL to another host: neither an approved gateway host nor a\nknown provider API host.",
           "type": "string"
         },
         {
           "const": "unresolved",
           "description": "A base URL that could not be resolved statically. Never read as\n`gateway`.",
+          "type": "string"
+        },
+        {
+          "const": "provider",
+          "description": "A base URL to a known AI provider API host (`api.openai.com`,\n`<resource>.openai.azure.com`, ...): a direct provider call that\nnames the provider explicitly. Never read as `gateway`. Added in\n1.1.0-dev (W1-08c); reports written before it never carry it.",
           "type": "string"
         }
       ]

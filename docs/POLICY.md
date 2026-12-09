@@ -170,7 +170,7 @@ A rule file that uses any of these keys fails with exit 2 (unknown field) in a b
 | `match.asset` | Also `ai-sdk`, `agent-framework`, `vector-db`, `mcp-server`, `ai-endpoint`, `ai-model`, `ai-credential` |
 | `match.provider` | Globs over the asset's attributed provider, case-insensitive |
 | `match.host` | Globs over the normalised endpoint host, case-insensitive |
-| `match.route` | `default-provider`, `gateway`, `other-host`, `unresolved` |
+| `match.route` | `default-provider`, `gateway`, `provider`, `other-host`, `unresolved` |
 | `match.approved` | `true` or `false`: whether the asset is in the file's `[ai]` approved lists. An `ai-endpoint` is approved when its host is listed; an `mcp-server` when its package is in `approved_mcp_servers` or its host is listed; an `ai-sdk` with a resolved base URL when that host is listed. Other kinds never match `approved` |
 | `[ai] approved_hosts` | Exact hosts only |
 | `[ai] approved_mcp_servers` | Exact server package names only |
@@ -179,7 +179,7 @@ Rules for AI rules:
 
 - A rule matches AI assets when `match.asset` names an AI kind or the rule uses `provider`, `host`, `route` or `approved`. It cannot also name a cryptographic asset type, algorithm, family, status or usage: a rule is about one or the other.
 - `scope` cannot be used on an AI rule: AI assets have no scopes.
-- **Routes come from the scan.** `aegisq scan --ai` sets `route` on SDK client call sites (W1-08): `default-provider`, `other-host` (with the base URL's normalised host, which `approved` and `host` match) or `unresolved`. The scanner sets `gateway` only when it is given the gateway's exact hosts, which the CLI does not do yet; until then, match an SDK client that goes elsewhere than the gateway with `route = ["default-provider", "other-host", "unresolved"]`; `approved` applies to an `other-host` client through its host. An unresolved base URL is never `gateway`.
+- **Routes come from the scan.** `aegisq scan --ai` sets `route` on SDK client call sites (W1-08, W1-08c): `default-provider`, `provider` (a base URL to a built-in AI provider API host, such as `api.openai.com` or `<resource>.openai.azure.com`), `other-host` (any other host), `gateway` or `unresolved`; `provider`, `other-host` and `gateway` carry the base URL's normalised host, which `approved` and `host` match. The scanner sets `gateway` only for the exact hosts it is given, with `scan --ai --ai-gateway-host HOST` or the `[discovery.ai] approved_hosts` of the org or effective data policy named with `scan --ai --policy FILE`; a provider host is never `gateway`, even when listed. Match an SDK client that goes elsewhere than the gateway with `route = ["default-provider", "provider", "other-host", "unresolved"]`. A rule written before `provider` existed with `route = ["default-provider", "other-host"]` no longer matches a client with an explicit provider base URL: add `provider`. An unresolved base URL is never `gateway`.
 - **Approval is exact.** A wildcard or pattern in `approved_hosts` or `approved_mcp_servers` (`*.openai.azure.com`, `ai-*`, `[a-z].example`) is refused when the file is loaded (exit 2), never read as a pattern. On multi-tenant provider domains a wildcard would approve any customer's resource, including one an attacker owns. Globs are only for `match.provider` and `match.host`, which narrow a rule and never approve anything.
 
 Example, abridged from `crates/aegisq-cli/tests/policy/ai-gate.toml`:

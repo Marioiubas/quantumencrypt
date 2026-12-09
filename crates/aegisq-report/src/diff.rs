@@ -375,6 +375,7 @@ fn route_label(r: AiRoute) -> &'static str {
         AiRoute::Gateway => "gateway",
         AiRoute::OtherHost => "other-host",
         AiRoute::Unresolved => "unresolved",
+        AiRoute::Provider => "provider",
     }
 }
 

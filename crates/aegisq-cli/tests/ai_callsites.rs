@@ -13,6 +13,7 @@
 //! * Comments, string literals and Python docstrings give no call site.
 //! * `--no-syntax` never resolves a constant: the same call is
 //!   `unresolved`, never `gateway` or `other-host`.
+//! * With `--ai-gateway-host`, the same canary through every output.
 
 #![cfg(feature = "experimental-ai")]
 
@@ -210,7 +211,7 @@ fn the_canary_reaches_no_output_format_and_every_call_site_is_reported() {
             ("App.cs", 5, "AzureOpenAIClient", constant, ast, env(&[])),
             ("App.java", 4, "OpenAIOkHttpClient", constant, ast, env(&[])),
             ("app.py", 4, "OpenAI", constant, ast, py_env),
-            ("app.py", 8, "Anthropic", "other-host", false, env(&[])),
+            ("app.py", 8, "Anthropic", "provider", false, env(&[])),
             ("main.go", 5, "openai.NewClient", constant, ast, env(&[])),
             ("main.rs", 4, "OpenAIConfig", constant, ast, env(&[])),
             ("server.ts", 3, "OpenAI", constant, ast, env(&[])),
@@ -227,6 +228,28 @@ fn the_canary_reaches_no_output_format_and_every_call_site_is_reported() {
         assert_eq!(py["endpoint"]["port"], 8443);
     }
     assert_eq!(py["evidence"], "AI SDK client constructed in source");
+    assert_no_canary(&outs);
+}
+
+/// With the gateway's exact host given (`--ai-gateway-host`, W1-08c), the
+/// constant-resolved base URLs are `gateway`, the provider host stays
+/// `provider`, and the canary still reaches no output.
+#[test]
+fn with_the_gateway_host_the_canary_reaches_no_output_either() {
+    let tree = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    canary_tree(tree.path());
+    let outs = every_output(tree.path(), out.path(), &["--ai-gateway-host", "gw.corp.example"]);
+    let report = &outs.iter().find(|(n, _)| n == "r.json").unwrap().1;
+    let constant = if cfg!(feature = "ast") { "gateway" } else { "unresolved" };
+    for (path, line, _, route, _, _) in call_sites(report) {
+        let want = match (path.as_str(), line) {
+            ("app.py", 8) => "provider",
+            ("server.ts", 4) => "unresolved",
+            _ => constant,
+        };
+        assert_eq!(route, want, "{path}:{line}");
+    }
     assert_no_canary(&outs);
 }
 

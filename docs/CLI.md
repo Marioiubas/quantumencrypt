@@ -424,6 +424,10 @@ Options:
           The subject the inventory feed's records carry, unique across repositories (for example $GITHUB_REPOSITORY); without it, the scanned directory's or image's own name (experimental, UNREVIEWED)
       --ai-user-configs
           Also read per-user MCP client configurations at known locations in the home directory (Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Gemini CLI and others), reported as ~/...; nothing else outside the scanned tree is read (experimental, UNREVIEWED)
+      --ai-gateway-host <HOST>
+          An exact host name of the organisation's AI gateway: an SDK client whose base URL resolves to it is reported with route `gateway`. Repeatable; no wildcards or patterns, and a provider API host is never `gateway` (experimental, UNREVIEWED)
+      --policy <FILE>
+          Also take the approved gateway hosts from this data-policy file's `[discovery.ai] approved_hosts` (schema_version = 2, an org policy or the effective policy from `aegisq policy resolve`). Read from this path only, never fetched (experimental, UNREVIEWED)
   -h, --help
           Print help
 ```

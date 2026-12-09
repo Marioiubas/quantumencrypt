@@ -241,7 +241,7 @@ struct RawMatch {
     #[serde(default)]
     #[schemars(skip)]
     host: Option<Vec<String>>,
-    /// AI SDK clients: where the client sends requests (`default-provider`, `gateway`, `other-host`, `unresolved`).
+    /// AI SDK clients: where the client sends requests (`default-provider`, `gateway`, `provider`, `other-host`, `unresolved`).
     #[cfg(feature = "ai")]
     #[serde(default)]
     #[schemars(skip)]

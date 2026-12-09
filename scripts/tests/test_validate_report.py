@@ -289,6 +289,21 @@ class ValidateReportTest(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("ai_summary", output)
 
+    def test_every_route_validates_and_the_provider_route_is_additive(self):
+        # Reports written before W1-08c (default-provider, gateway,
+        # other-host, unresolved) still validate; `provider` is the one
+        # value added; anything else fails.
+        for route in ["default-provider", "gateway", "other-host", "unresolved", "provider"]:
+            doc = compat_report()
+            doc["ai_assets"] = [ai_asset(detector="ai.callsite", route=route)]
+            doc["ai_summary"] = ai_summary()
+            code, output = self.run_main(self.write(doc))
+            self.assertEqual(code, 0, route + ": " + output)
+        doc["ai_assets"][0]["route"] = "provider-direct"
+        code, output = self.run_main(self.write(doc))
+        self.assertEqual(code, 1, output)
+        self.assertIn("ai_assets/0/route", output)
+
     def test_report_without_ai_fields_does_not_need_the_ai_schema(self):
         schemas = self.copy_schemas()
         os.remove(os.path.join(schemas, validate_report.AI_SCHEMA))

@@ -147,11 +147,17 @@ pub enum AiRoute {
     DefaultProvider,
     /// A base URL that matches a gateway host listed in policy.
     Gateway,
-    /// A base URL to another host.
+    /// A base URL to another host: neither an approved gateway host nor a
+    /// known provider API host.
     OtherHost,
     /// A base URL that could not be resolved statically. Never read as
     /// `gateway`.
     Unresolved,
+    /// A base URL to a known AI provider API host (`api.openai.com`,
+    /// `<resource>.openai.azure.com`, ...): a direct provider call that
+    /// names the provider explicitly. Never read as `gateway`. Added in
+    /// 1.1.0-dev (W1-08c); reports written before it never carry it.
+    Provider,
 }
 
 /// The transport of an MCP server.

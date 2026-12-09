@@ -27,13 +27,16 @@
 //! | The call shows | `route` |
 //! |---|---|
 //! | no base URL, and every argument is visible | `default-provider` |
+//! | a literal (or a constant bound to one) whose host is a built-in provider API host ([`is_provider_host`]: the provider rows of the endpoint table, loopback excluded) | `provider` |
 //! | a literal (or a constant bound to one) whose host is an approved gateway host ([`apply_gateway_hosts`]) | `gateway` |
 //! | a literal (or constant) with any other host | `other-host` |
 //! | anything else: a variable, an expression, an environment read, an interpolated string, a relative URL, a configuration object or `**kwargs` the call does not show, a call that is not closed on the line without syntax analysis | `unresolved` |
 //!
 //! `gateway` is set only by [`apply_gateway_hosts`] from an exact host list
 //! the caller supplies; the rules alone never produce it, and an unresolved
-//! base URL is never `gateway`.
+//! base URL is never `gateway`. A provider host is never `gateway` either,
+//! even when the caller lists it: code that names a provider host calls
+//! the provider directly (docs/design/aibom.md section 6).
 //!
 //! **Nothing from the file reaches the asset** except the normalised
 //! endpoint (scheme, lower-cased host and port, through
@@ -42,7 +45,7 @@
 //! from [`ENV_NAMES`]. Evidence and notes are fixed strings. No argument
 //! value, key, path or query is kept.
 
-use super::endpoint::normalise;
+use super::endpoint::{self, normalise};
 use crate::ast;
 use crate::source::Lang;
 use aegisq_core::{AiAsset, AiEndpoint, AiKind, AiRoute, Confidence, Location};
@@ -64,6 +67,7 @@ pub const DEFAULT_NOTE: &str =
     "no base URL in the call: the SDK's default provider endpoint, unless an environment variable or configuration outside the call redirects it";
 pub const GATEWAY_NOTE: &str = "base URL host is an approved gateway host";
 pub const OTHER_HOST_NOTE: &str = "base URL names a host that is not an approved gateway host";
+pub const PROVIDER_NOTE: &str = "base URL names a known AI provider API host: a direct provider call, never read as gateway";
 pub const UNRESOLVED_NOTE: &str =
     "base URL not resolved statically (a variable, expression, environment variable or configuration the call does not show); never read as gateway";
 pub const ENV_NOTE: &str = "reads a known AI environment variable (the name only; the value is not read)";
@@ -515,6 +519,21 @@ fn resolve_value(value: &str, analysis: Option<&ast::Analysis>) -> Option<AiEndp
     normalise(literal_at(bound)?.trim())
 }
 
+/// Whether `host` (normalised, lower-case) is a built-in AI provider API
+/// host: a row of the endpoint table ([`endpoint::HOSTS`]), exact or by
+/// its fixed label pattern, other than the loopback rule (a local model
+/// server is not a provider API).
+pub fn is_provider_host(host: &str) -> bool {
+    endpoint::lookup(host, None).is_some()
+}
+
+/// The route of a resolved base URL: `provider` for a provider host,
+/// `other-host` otherwise (and `gateway` later, [`apply_gateway_hosts`]).
+fn explicit(e: AiEndpoint) -> (AiRoute, Option<AiEndpoint>) {
+    let r = if is_provider_host(&e.host) { AiRoute::Provider } else { AiRoute::OtherHost };
+    (r, Some(e))
+}
+
 /// The route of a call, from the text the base URL marker is looked for
 /// in (`scope`), and the endpoint when the base URL resolves.
 fn route(c: &Compiled, scope: Option<&str>, args: Option<&str>, analysis: Option<&ast::Analysis>) -> (AiRoute, Option<AiEndpoint>) {
@@ -522,7 +541,7 @@ fn route(c: &Compiled, scope: Option<&str>, args: Option<&str>, analysis: Option
     for m in &c.markers {
         if let Some(found) = m.find(scope) {
             return match resolve_value(&scope[found.end()..], analysis) {
-                Some(e) => (AiRoute::OtherHost, Some(e)),
+                Some(e) => explicit(e),
                 None => (AiRoute::Unresolved, None),
             };
         }
@@ -531,7 +550,7 @@ fn route(c: &Compiled, scope: Option<&str>, args: Option<&str>, analysis: Option
         let first = first_argument(args);
         if !first.trim().is_empty() {
             return match resolve_value(first, analysis) {
-                Some(e) => (AiRoute::OtherHost, Some(e)),
+                Some(e) => explicit(e),
                 None => (AiRoute::Unresolved, None),
             };
         }
@@ -668,6 +687,7 @@ pub fn route_note(r: AiRoute) -> &'static str {
         AiRoute::Gateway => GATEWAY_NOTE,
         AiRoute::OtherHost => OTHER_HOST_NOTE,
         AiRoute::Unresolved => UNRESOLVED_NOTE,
+        AiRoute::Provider => PROVIDER_NOTE,
     }
 }
 
@@ -755,8 +775,8 @@ fn comment_start(lang: Lang, line: &str, quoted: &[std::ops::Range<usize>]) -> u
 /// Set `route = gateway` on every call-site asset whose resolved base URL
 /// host is exactly one of `gateway_hosts` (compared lower-case). Patterns
 /// are never read as patterns: an entry such as `*.example` matches no
-/// host. Assets with another route are left as they are: an unresolved
-/// base URL is never `gateway`.
+/// host. Only `other-host` assets change: an unresolved base URL is never
+/// `gateway`, and neither is a provider host ([`is_provider_host`]).
 pub fn apply_gateway_hosts(assets: &mut [AiAsset], gateway_hosts: &[String]) {
     if gateway_hosts.is_empty() {
         return;
@@ -877,6 +897,56 @@ mod tests {
         assert_eq!(assets[0].notes, [GATEWAY_NOTE]);
     }
 
+    /// An explicit base URL to a built-in provider API host is `provider`
+    /// (W1-08c): exact hosts, the label-then-suffix hosts of the endpoint
+    /// table, any scheme or port. A host that only shares a suffix or a
+    /// prefix with one, and a local model server on loopback, stay
+    /// `other-host`. Approving a provider host never makes it `gateway`.
+    #[test]
+    fn provider_hosts_are_provider_and_never_gateway() {
+        let text = "a = OpenAI(base_url=\"https://api.openai.com/v1\")\n\
+                    b = anthropic.Anthropic(base_url=\"https://API.Anthropic.com:443\")\n\
+                    c = AzureOpenAI(azure_endpoint=\"https://myres.openai.azure.com\")\n\
+                    d = OpenAI(base_url=\"https://api.openai.com.attacker.example\")\n\
+                    e = OpenAI(base_url=\"https://evilapi.openai.com\")\n\
+                    f = ollama.Client(host=\"http://localhost:11434\")\n\
+                    g = OpenAI(base_url=\"https://bedrock-runtime.eu-west-1.amazonaws.com\")\n\
+                    h = OpenAI(base_url=\"https://a.b.openai.azure.com\")\n";
+        let want = [
+            (1, "OpenAI", Some(AiRoute::Provider)),
+            (2, "Anthropic", Some(AiRoute::Provider)),
+            (3, "AzureOpenAI", Some(AiRoute::Provider)),
+            (4, "OpenAI", Some(AiRoute::OtherHost)),
+            (5, "OpenAI", Some(AiRoute::OtherHost)),
+            (6, "ollama Client", Some(AiRoute::OtherHost)),
+            (7, "OpenAI", Some(AiRoute::Provider)),
+            (8, "OpenAI", Some(AiRoute::OtherHost)),
+        ];
+        assert_eq!(got(Lang::Python, "a.py", text, None), want);
+        let mut assets = scan_source(Lang::Python, "a.py", text, None);
+        assert_eq!(assets[0].notes, [PROVIDER_NOTE]);
+        assert_eq!(assets[1].endpoint, Some(AiEndpoint { scheme: "https".into(), host: "api.anthropic.com".into(), port: Some(443) }));
+        apply_gateway_hosts(&mut assets, &["api.openai.com".into(), "api.anthropic.com".into(), "myres.openai.azure.com".into()]);
+        let routes: Vec<_> = assets.iter().map(|a| (a.location.line.unwrap(), a.name.as_str(), a.route)).collect();
+        assert_eq!(routes, want, "a provider host is never gateway, even when listed");
+        assert!(is_provider_host("api.openai.com") && is_provider_host("x.services.ai.azure.com"));
+        assert!(!is_provider_host("localhost") && !is_provider_host("gw.corp.example") && !is_provider_host("openai.com"));
+    }
+
+    /// A gateway host is matched exactly: a host that only shares a suffix
+    /// or a prefix with it, or extends it, is not the gateway.
+    #[test]
+    fn gateway_hosts_do_not_match_by_suffix() {
+        let text = "a = OpenAI(base_url=\"https://xgw.corp.example\")\n\
+                    b = OpenAI(base_url=\"https://a.gw.corp.example\")\n\
+                    c = OpenAI(base_url=\"https://gw.corp.example.attacker.example\")\n\
+                    d = OpenAI(base_url=\"https://gw.corp.example:8443/v1\")\n";
+        let mut assets = scan_source(Lang::Python, "a.py", text, None);
+        apply_gateway_hosts(&mut assets, &["gw.corp.example".into()]);
+        let routes: Vec<_> = assets.iter().map(|a| a.route.unwrap()).collect();
+        assert_eq!(routes, [AiRoute::OtherHost, AiRoute::OtherHost, AiRoute::OtherHost, AiRoute::Gateway]);
+    }
+
     #[test]
     fn other_languages_without_analysis() {
         let js = "// new OpenAI()\nconst s = \"new OpenAI()\";\nconst a = new OpenAI();\nconst b = new Anthropic({ baseURL: 'https://gw.example', apiKey: process.env.ANTHROPIC_API_KEY });\nconst c = new OpenAI(params);\nconst d = new OpenAI({ baseURL });\nconst e = new AzureOpenAI({ endpoint: `https://${r}.openai.azure.com` });\n";
@@ -915,7 +985,7 @@ mod tests {
             got(Lang::CSharp, "A.cs", cs, None),
             [
                 (1, "OpenAIClient", Some(AiRoute::DefaultProvider)),
-                (2, "AzureOpenAIClient", Some(AiRoute::OtherHost)),
+                (2, "AzureOpenAIClient", Some(AiRoute::Provider)),
                 (3, "AzureOpenAIClient", Some(AiRoute::Unresolved)),
                 (4, "OpenAIClient", Some(AiRoute::Unresolved)),
             ]

@@ -60,7 +60,7 @@ AI SDK packages MUST NOT become `AssetKind::Library` findings (section 3.1).
 The tree-sitter layer (`ast/`) gives multi-line calls as one logical line, intra-file constant propagation, one level of wrappers, and the string/comment map. AI call-site rules reuse it for Python, Java, Go, TypeScript/TSX/JavaScript, C# and Rust:
 
 - **Client construction**, for example `OpenAI(...)`, `Anthropic(...)`, `new OpenAIClient(...)`, `openai.NewClient(...)`. The rule records the provider and whether a base URL argument is present.
-- **Base URL override.** When the constructor carries `base_url=`, `baseURL:`, `option.WithBaseURL(...)` or an equivalent, the resolved literal (through constant propagation) is classified as: the gateway (if it matches a host listed in policy, section 6), a known provider host, or other. A client with no override uses the SDK default, which is a direct provider call unless an environment variable redirects it. This is the main static bypass signal for drop-in gateway compatibility (lead note 8): "point BASE_URL at AegisQ" is checkable only where the base URL is visible in code or config.
+- **Base URL override.** When the constructor carries `base_url=`, `baseURL:`, `option.WithBaseURL(...)` or an equivalent, the resolved literal (through constant propagation) is classified as: the gateway (if it matches a host listed in policy, section 6), a known provider host, or other. As built (W1-08c): `gateway` when the host equals one of the exact hosts given with `scan --ai --ai-gateway-host HOST` or in the `[discovery.ai] approved_hosts` of the org or effective data policy named with `scan --ai --policy FILE`; `provider` when the host is a provider row of the endpoint table (section 2.3, loopback excluded), even when that host is also listed as approved, because code that names a provider host calls it directly; `other-host` otherwise. A host that only shares a suffix with an approved one is `other-host`, and an unresolved base URL is never `gateway`. A client with no override uses the SDK default, which is a direct provider call unless an environment variable redirects it. This is the main static bypass signal for drop-in gateway compatibility (lead note 8): "point BASE_URL at AegisQ" is checkable only where the base URL is visible in code or config.
 - **Environment variable reads** of known names (`OPENAI_BASE_URL`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and others in the table). The name is recorded; the variable is not read (the scanner never reads its own environment for this).
 
 One change to the shared layer is needed. Today a rule match that starts inside a string literal or comment is discarded. Endpoint and model rules need the opposite: matches only inside string literals, never in comments. The `Analysis` must therefore tell strings from comments. That is an edit to `ast/mod.rs` and to each grammar's node lists, all gated paths: **G-SEC**, lead-owned scaffold (section 9, AI-00).
@@ -121,7 +121,7 @@ Before AI-01 lands, a compatibility test MUST confirm that the 1.0.0 binary's `d
 | `name` | string | Package, server, host or model identifier |
 | `ecosystem`, `version`, `purl` | optional | For packages, as `LibraryInfo` does |
 | `endpoint` | optional object | `scheme`, `host`, `port` only (section 3.3) |
-| `route` | optional enum | For SDK clients: `default-provider`, `gateway`, `other-host`, `unresolved` |
+| `route` | optional enum | For SDK clients: `default-provider`, `gateway`, `provider`, `other-host`, `unresolved` (`provider` added by W1-08c; a consumer MUST treat an unknown route as opaque) |
 | `transport`, `pinned` | optional | MCP only |
 | `location`, `detector`, `confidence`, `notes`, `suppressed` | as `Finding` | `notes` are fixed strings from the rule table, never text copied from the file |
 | `evidence` | string | A fixed string per rule ID for **every** AI rule, never a source excerpt (for example `OpenAI SDK client constructed` or `AI endpoint host in string literal`). The host, package and model fields carry what a reviewer needs. Reason: a line such as `OpenAI(api_key="sk-...", base_url="https://...")` matches the SDK and endpoint rules as well as the credential rule, and `redact()` (T2) does not reliably mask keys split by `-` or `_` (section 3.4; threat rows P77, G28). Excerpts may be reconsidered after corpus measurement, and then only on lines where no credential pattern or key variable name matched |
@@ -218,7 +218,7 @@ Two places, matching the two policy formats.
 | `match.asset` | Adds `ai-sdk`, `agent-framework`, `vector-db`, `mcp-server`, `ai-endpoint`, `ai-model`, `ai-credential` |
 | `match.provider` | Globs over `provider` |
 | `match.host` | Globs over the normalised endpoint host |
-| `match.route` | `default-provider`, `gateway`, `other-host`, `unresolved` |
+| `match.route` | `default-provider`, `gateway`, `provider`, `other-host`, `unresolved` |
 | `match.approved` | `true`/`false`: whether the host or MCP server is in the file's `[ai]` approved list |
 | `[ai] approved_hosts`, `approved_mcp_servers` | Exact hosts and exact server package names only. No wildcards or patterns of any kind: on multi-tenant provider domains such as `<name>.openai.azure.com`, a leading-label wildcard would approve any customer's resource, including one an attacker owns (threat rows P54, G20). Suffix patterns exist only in the detection rule table (section 2.3), never in approval. This matches data-policy.md, where destinations use exact hosts |
 
@@ -243,7 +243,7 @@ severity = "high"
 id = "ai.sdk-must-use-gateway"
 description = "AI SDK clients set a base URL that points at the gateway"
 paths = ["src/**"]
-match = { asset = ["ai-sdk"], route = ["default-provider", "other-host"] }
+match = { asset = ["ai-sdk"], route = ["default-provider", "provider", "other-host"] }
 severity = "medium"
 
 [[rule]]

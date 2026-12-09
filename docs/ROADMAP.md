@@ -83,6 +83,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] AI SDK client call sites with their route (base URL) and the AI environment variables they read (`scan --ai`; W1-08, `experimental-ai`, UNREVIEWED)
   - [x] Per-user MCP client configurations, opt-in (`scan --ai --ai-user-configs`; W1-09, `experimental-ai`, UNREVIEWED; locations unconfirmed against client versions)
   - [x] `aegisq diff` for AI assets, `scan --ai --image`, and `aegisq:ignore` on AI assets in archive members (W1-08b, `experimental-ai`, UNREVIEWED)
+  - [x] Approved gateway hosts reach `scan --ai` (`--ai-gateway-host`, `--policy` with `[discovery.ai] approved_hosts`) and the `provider` route (W1-08c, `experimental-ai`, UNREVIEWED)
 
 ## Explicit non-goals
 
