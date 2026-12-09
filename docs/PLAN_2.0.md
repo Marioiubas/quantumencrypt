@@ -390,6 +390,52 @@ Acceptance:
 - A `<!-- aegisq:ignore reason -->` line keeps only `reason`.
 - Every changed golden is listed in the handback.
 
+### Owner follow-ups of 2026-12-09, third round (CLI track)
+
+#### W1-08e-ai-rule-fixes: False positives and missing clients from the holdout report
+
+Fix the detection gaps the W1-08d handback reported, working from the handback's description only. The builder must not read `tests/corpus/holdout/` or `labels/ai/` holdout labels and says so in its handback; it writes its own small train fixtures for each case. Rule changes:
+- skip `package.json` `keywords` arrays when reporting SDKs;
+- `async_openai` `OpenAIConfig::new()` is configuration, not a client construction; `Client::with_config(..)` is a construction;
+- a string constant whose whole value is only an environment-variable name (such as `OPENAI_API_KEY`) is not an `ai-credential`;
+- add client constructions for Gemini / google-genai, Vertex AI, Ollama (Python `ollama.Client`, Go and C# `OllamaApiClient`) and Cohere in the languages their SDKs ship.
+
+After the rules change, regenerate `AI_BASELINE.json` with the gate's own command (numbers only) and report holdout and train precision and recall before and after.
+
+Owns: `crates/aegisq-discovery/src/ai/` (callsite.rs, endpoint.rs, rule tables), train fixtures and labels under `tests/corpus/` (not holdout), `AI_BASELINE.json`, `docs/design/aibom.md`  
+Depends on: W1-08d  
+Gate: G-SEC
+
+Acceptance:
+- A train fixture per case above, failing before the change and passing after.
+- Holdout precision not below 0.955 and recall not below 0.720; if either is missed, it is reported, not tuned against the holdout.
+- Canary: no secret marker reaches any output.
+
+#### W1-19c-strict-uncategorised: Only a named `uncategorised` covers uncategorised content
+
+The owner chose the strict reading (2026-12-09): a flow with no `match.categories` no longer covers `uncategorised`; only a flow that names `uncategorised` does. Engine, resolver and its reference model agree. Lint warns on an allowing flow without `match.categories` when the policy names `uncategorised` nowhere.
+
+Owns: `crates/aegisq-policy/src/data/engine.rs`, `resolve.rs`, `lint.rs`, `docs/design/data-policy.md` 5.3 and 6.2, `examples/data-policy/`, affected fixtures  
+Depends on: W1-19a  
+Gate: G-SEC
+
+Acceptance:
+- Fixture: uncategorised content matched only by a flow without `match.categories` is denied; with a flow naming `uncategorised` it is allowed.
+- Resolver and engine agree on generated facts.
+- CHANGELOG entry under Changed.
+
+#### W1-08f-rename-data-policy-flag: `scan --policy` becomes `scan --data-policy`
+
+The owner chose to rename the data-policy v2 flag of `scan` to avoid confusion with `--config` (1.x crypto policy). The flag is experimental, so there is no deprecated alias. Help, `docs/CLI.md`, `cli_contract`, POLICY.md, aibom.md and the CHANGELOG follow.
+
+Owns: `crates/aegisq-cli/src/cmd/scan.rs`, `crates/aegisq-cli/tests/`, docs named above  
+Depends on: W1-08e  
+Gate: G-SEC
+
+Acceptance:
+- `scan --ai --data-policy FILE` behaves as `--policy FILE` did; `--policy` is an unknown-flag usage error.
+- Generated help and `docs/CLI.md` match.
+
 ### Blocked on P0a human approval (enforcement track)
 
 None of these starts before the owner creates the gateway repository and P0a approves the relevant design. Each needs its own G-SEC review, and P0b before production customer data.
