@@ -80,7 +80,11 @@
 //! detection by a matching permissive flow that names it or leaves its
 //! list out, otherwise the request falls to the default deny
 //! (PR-policy-design-1, W1-19a); every request carries a category, the
-//! built-in `uncategorised` for content that gets no other; the transforms of every
+//! built-in `uncategorised` for content that gets no other, which only a
+//! flow whose `match.categories` names it covers (W1-19c: a flow without
+//! `match.categories` matches it but does not cover it, so the candidate
+//! categories always include it beside the one that stands for every
+//! unnamed category); the transforms of every
 //! matching transform flow are combined (drop-field, then redact); and a
 //! reroute takes the target's decision with its transforms
 //! (PR-policy-design-3). [`reference_decision`] is that model, and a test

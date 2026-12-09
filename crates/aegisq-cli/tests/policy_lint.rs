@@ -55,7 +55,8 @@ fn a_clean_policy_exits_0_and_names_its_digest() {
     assert!(text.contains("As of:    2027-01-01"), "{text}");
     let digest = aegisq_policy::rules::sha256_hex(read("org.policy.toml").as_bytes());
     assert!(text.contains(&digest), "{text}");
-    assert!(text.contains("Result: 0 error(s), 0 warning(s)"), "{text}");
+    // One warning: an allowing flow without categories and no flow naming uncategorised (W1-19c).
+    assert!(text.contains("Result: 0 error(s), 1 warning(s)") && text.contains("uncategorised-not-covered"), "{text}");
 
     // A project and a waiver file against their pinned org.
     let out = aegisq(&["policy", "lint", &fixture("support.policy.toml"), "--parent", &org, "--as-of", "2027-01-01"]);

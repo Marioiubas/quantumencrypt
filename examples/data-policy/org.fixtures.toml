@@ -72,3 +72,18 @@ operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [{ role = "user", label = "Corp-Internal", detections = [{ detector = "email", count = 2 }] }]
 expect = { outcome = "allow-with-transform", class = "confidential", effective_class = "internal", transform = "redact" }
+
+# Content that gets no category carries `uncategorised`, which only a flow
+# whose match.categories names it covers (section 5.3; the owner's strict
+# reading, docs/PLAN_2.0.md W1-19c). `anything-to-internal-model` names no
+# categories: it matches this request but does not cover it, and without
+# `uncategorised-to-internal-model` the request falls to the default deny.
+
+[[case]]
+id = "uncategorised-content-needs-a-flow-that-names-it"
+description = "Confidential content that gets no category, to the internal model: covered by uncategorised-to-internal-model."
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "internal-llm"
+parts = [{ role = "user", label = "Corp-Confidential" }]
+expect = { outcome = "allow", class = "confidential", mode = "fail-closed" }

@@ -14,7 +14,9 @@
 //!   alone, unreachable rules, `restricted` declassification, flows marked
 //!   `transformable` (their deny may be replaced in `transform` mode),
 //!   transform flows whose `transform.categories` is narrower than their
-//!   `match.categories` (they cover less than they match), expired and
+//!   `match.categories` (they cover less than they match), allowing flows
+//!   without `match.categories` when no flow names `uncategorised` (they
+//!   match content that gets no category but do not cover it, W1-19c), expired and
 //!   soon-expiring waivers, destinations that require a TEE (unreachable);
 //! * notes: declarations that lapse within 30 days.
 //!
@@ -436,13 +438,34 @@ fn is_allowing(o: Outcome) -> bool {
     matches!(o, Outcome::Allow | Outcome::Warn | Outcome::AllowWithTransform)
 }
 
+/// Whether a flow of `p` or of its org names `uncategorised` in
+/// `match.categories`: only such a flow covers content that gets no
+/// category (W1-19c).
+fn names_uncategorised(p: &DataPolicy, org: Option<&DataPolicy>) -> bool {
+    std::iter::once(p)
+        .chain(org)
+        .flat_map(|d| d.file.flow.iter())
+        .any(|fl| fl.matcher.categories.as_ref().is_some_and(|l| l.iter().any(|c| c == UNCATEGORISED_CATEGORY)))
+}
+
 fn flows(cx: &mut Ctx, p: &DataPolicy) {
     let k = known(p, cx.org);
     let checked = cx.org.is_some();
     let f = &p.file;
+    let uncategorised_named = names_uncategorised(p, cx.org);
     for fl in &f.flow {
         let loc = format!("flow '{}'", fl.id);
         let m = &fl.matcher;
+        if is_allowing(fl.outcome) && m.categories.is_none() && !uncategorised_named {
+            cx.push(
+                Severity::Warning,
+                "uncategorised-not-covered",
+                &loc,
+                "an allowing rule without match.categories does not cover content that gets no category (uncategorised), and no rule's \
+                 match.categories names uncategorised, so such content falls to the default deny; add a rule that names uncategorised \
+                 if it should be allowed",
+            );
+        }
         if is_allowing(fl.outcome) && m.detected.is_some() && m.class.is_none() && m.source.is_none() {
             cx.push(
                 Severity::Warning,

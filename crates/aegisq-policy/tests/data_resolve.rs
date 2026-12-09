@@ -696,7 +696,8 @@ mod model {
     /// allow-with-transform, the transform kinds of every matching transform
     /// flow. A destination the policy does not declare is denied, and so is
     /// a request with a category no matching permissive flow covers (a
-    /// flow's match names it and, for a transform, its transform does), or
+    /// flow's match names it, or names no categories unless it is
+    /// `uncategorised` (W1-19c), and, for a transform, its transform does), or
     /// with a source or detection no matching permissive flow names
     /// (W1-19a: all-of, as categories).
     pub fn decide(p: &DataPolicy, raw: &Raw, dest: &str, op: Operation, as_of: Date) -> (u8, BTreeSet<&'static str>) {
@@ -725,9 +726,17 @@ mod model {
             return (best, BTreeSet::new());
         }
         let names = |l: &Option<Vec<String>>, c: &String| l.as_ref().is_none_or(|l| l.contains(c));
+        // W1-19c: only a match that names `uncategorised` covers it.
+        let match_names = |l: &Option<Vec<String>>, c: &String| {
+            if c == "uncategorised" {
+                l.as_ref().is_some_and(|l| l.contains(c))
+            } else {
+                names(l, c)
+            }
+        };
         for c in &f.categories {
             let covered = matched.iter().any(|(fl, o)| {
-                names(&fl.matcher.categories, c) && (*o != 2 || fl.transform.as_ref().is_none_or(|t| names(&t.categories, c)))
+                match_names(&fl.matcher.categories, c) && (*o != 2 || fl.transform.as_ref().is_none_or(|t| names(&t.categories, c)))
             });
             if !covered {
                 return deny;
@@ -1150,6 +1159,39 @@ fn w1_19a_a_binding_that_gives_categories_to_uncategorised_data_is_checked_witho
     // The same binding without categories leaves the data uncategorised.
     let child = project(&org, "[[source]]\nid = \"kb-articles\"\nmatch = { mcp_server = [\"kb\"] }\nclass = \"confidential\"\n");
     ok(&org, &child);
+}
+
+#[test]
+fn w1_19c_a_project_flow_that_names_uncategorised_where_the_org_flow_names_no_categories_is_refused() {
+    // The org's `public-internal-anywhere-declared` names no categories: it
+    // matches public, uncategorised content for anthropic-us but no longer
+    // covers it (W1-19c), so the org denies it. A project flow that names
+    // `uncategorised` would let it out.
+    let org = org();
+    let cats: std::collections::BTreeSet<&str> = ["uncategorised"].into();
+    let at = |p: &DataPolicy| {
+        resolve::reference_decision(
+            p,
+            Class::Public,
+            &cats,
+            &Default::default(),
+            &Default::default(),
+            "anthropic-us",
+            format::Operation::LlmChat,
+            time::macros::date!(2027 - 02 - 01),
+        )
+        .outcome
+    };
+    assert_eq!(at(&policy(&org)), format::Outcome::Deny);
+    let flow = "[[flow]]\nid = \"public-uncategorised-to-us-llm\"\n\
+                match = { class = [\"public\"], categories = [\"uncategorised\"], destination = [\"anthropic-us\"] }\noutcome = \"allow\"\n";
+    assert_eq!(at(&policy(&(org.clone() + "\n" + flow))), format::Outcome::Allow);
+    refused_with(&org, &project(&org, flow), "flow-loosens");
+    // Categorised public content is still covered by the org flow, so a
+    // project flow for it changes nothing.
+    let pii = "[[flow]]\nid = \"public-pii-to-us-llm\"\n\
+               match = { class = [\"public\"], categories = [\"pii\"], destination = [\"anthropic-us\"] }\noutcome = \"allow\"\n";
+    ok(&org, &project(&org, pii));
 }
 
 #[test]

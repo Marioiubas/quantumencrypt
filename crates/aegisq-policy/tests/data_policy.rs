@@ -308,6 +308,42 @@ fn lint_reports_a_transform_narrower_than_its_match() {
 }
 
 #[test]
+fn lint_warns_on_an_allowing_flow_without_categories_when_nothing_names_uncategorised() {
+    // W1-19c: a flow without match.categories no longer covers content that
+    // gets no category; only a flow that names `uncategorised` does.
+    const CODE: &str = "uncategorised-not-covered";
+    let found = |r: &LintReport| r.findings.iter().filter(|f| f.code == CODE).map(|f| (f.severity, f.location.clone())).collect::<Vec<_>>();
+    // The org fixture: one allowing flow names no categories, and no flow names `uncategorised`.
+    let r = lint_text(&org(), "2027-01-01");
+    assert_eq!(found(&r), vec![(Severity::Warning, "flow 'public-internal-anywhere-declared'".to_string())]);
+    let f = r.findings.iter().find(|f| f.code == CODE).unwrap();
+    assert!(f.message.contains("uncategorised") && f.message.contains("default deny"), "{}", f.message);
+    // A deny or reroute without categories is not warned about; only allowing flows.
+    let r = lint_text(&org_with("outcome = \"allow\"", "outcome = \"deny\""), "2027-01-01");
+    assert_eq!(found(&r), Vec::<(Severity, String)>::new());
+    // A flow anywhere in the policy that names `uncategorised` silences it.
+    let named = "\n[[flow]]\nid = \"uncategorised-to-eu-llm\"\n\
+                 match = { class = [\"public\"], categories = [\"uncategorised\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"allow\"\n";
+    let r = lint_text(&(org() + named), "2027-01-01");
+    assert_eq!(found(&r), Vec::<(Severity, String)>::new(), "{:?}", r.findings);
+    // A transform that names it alone does not: the match must name it to cover it.
+    let in_transform = "\n[[flow]]\nid = \"conf-to-eu-llm-redacted\"\n\
+                        match = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"openai-eu-gpt\"] }\n\
+                        transform = { kind = \"redact\", categories = [\"pii\", \"uncategorised\"] }\noutcome = \"allow-with-transform\"\n";
+    let r = lint_text(&(org() + in_transform), "2027-01-01");
+    assert_eq!(found(&r).len(), 1, "{:?}", r.findings);
+    // Allowing flows of each permissive outcome are warned about.
+    for outcome in ["warn", "allow-with-transform"] {
+        let extra = format!(
+            "\n[[flow]]\nid = \"all-to-eu-llm\"\nmatch = {{ class = [\"confidential\"], destination = [\"openai-eu-gpt\"] }}\n{}outcome = \"{outcome}\"\n",
+            if outcome == "warn" { "" } else { "transform = { kind = \"redact\" }\n" }
+        );
+        let r = lint_text(&(org() + &extra), "2027-01-01");
+        assert!(found(&r).contains(&(Severity::Warning, "flow 'all-to-eu-llm'".to_string())), "{outcome}: {:?}", r.findings);
+    }
+}
+
+#[test]
 fn waivers_are_checked_where_they_stand() {
     let w = fixture("waivers.toml");
     for (from, to, why) in [
@@ -424,8 +460,9 @@ fn v1_rule_files_and_aegisq_toml_load_unchanged() {
 fn the_org_fixture_lints_clean_before_its_dates() {
     let r = lint_text(&org(), "2027-01-01");
     assert_eq!(codes(&r, Severity::Error), Vec::<&str>::new(), "{:#?}", r.findings);
-    assert_eq!(codes(&r, Severity::Warning), Vec::<&str>::new(), "{:#?}", r.findings);
-    assert_eq!((r.errors, r.warnings), (0, 0));
+    // Its allowing flow without categories does not cover uncategorised content (W1-19c).
+    assert_eq!(codes(&r, Severity::Warning), vec!["uncategorised-not-covered"], "{:#?}", r.findings);
+    assert_eq!((r.errors, r.warnings), (0, 1));
     assert_eq!(r.status, "UNREVIEWED");
     assert_eq!(r.sha256, sha256_hex(org().as_bytes()));
     let d = r.destinations.iter().find(|d| d.id == "openai-eu-gpt").unwrap();

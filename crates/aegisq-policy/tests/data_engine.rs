@@ -687,6 +687,16 @@ const SOURCE_RULES: &str = "\n[[source]]\nid = \"kb-articles\"\nmatch = { mcp_se
      match = { class = [\"confidential\", \"internal\"], detected = [\"email\"], destination = [\"anthropic-us\"] }\n\
      transform = { kind = \"redact\", categories = [\"pii\", \"uncategorised\"] }\noutcome = \"allow-with-transform\"\n";
 
+/// The example org's two flows that name `uncategorised`, made to name
+/// another category: its flows without match.categories then match
+/// uncategorised content without covering it (W1-19c).
+const NO_UNCATEGORISED_OUT: (&str, &str) =
+    ("categories = [\"uncategorised\"], destination = [\"*external\"]", "categories = [\"source-code\"], destination = [\"*external\"]");
+const NO_UNCATEGORISED_INTERNAL: (&str, &str) = (
+    "categories = [\"uncategorised\"], destination = [\"internal-llm\"]",
+    "categories = [\"source-code\"], destination = [\"internal-llm\"]",
+);
+
 #[test]
 fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
     // The resolver's outcome check (resolve.rs) decides with its own model
@@ -706,11 +716,16 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
         transform_org(&[CLASS_SCOPES, TRANSFORMING_TARGET], SOURCE_CODE_RULES),
         transform_org(&[], SOURCE_RULES),
         transform_org(&[TRANSFORMING_TARGET], &(SOURCE_RULES.to_string() + SOURCE_CODE_RULES)),
+        transform_org(&[NO_UNCATEGORISED_OUT, NO_UNCATEGORISED_INTERNAL], ""),
+        transform_org(&[NO_UNCATEGORISED_OUT, NO_UNCATEGORISED_INTERNAL, TRANSFORMING_TARGET], SOURCE_RULES),
     ];
     let mut g = Lcg(0x5eed_006b);
     let (mut compared, mut ceiling, mut multi, mut combined, mut rerouted) = (0, 0, 0, 0, 0);
     // W1-19a: uncategorised content beside a category; several sources or detections.
     let (mut uncategorised, mut mixed) = (0, 0);
+    // W1-19c: uncategorised content that a matching flow without
+    // match.categories does not cover, denied by both.
+    let mut strict = 0;
     for (n, p) in policies.iter().enumerate() {
         for i in 0..5_000 {
             let mut f = gen_facts(&mut g);
@@ -759,6 +774,15 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
                 }
             }
             compared += 1;
+            if d.would_be == Outcome::Deny
+                && d.rule() == engine::DEFAULT_DENY
+                && c.categories.contains(format::UNCATEGORISED_CATEGORY)
+                && d.rules
+                    .iter()
+                    .any(|r| p.file.flow.iter().any(|fl| &fl.id == r && fl.matcher.categories.is_none() && permissive(fl.outcome)))
+            {
+                strict += 1;
+            }
             if c.categories.len() > 1 {
                 multi += 1;
                 if c.categories.contains(format::UNCATEGORISED_CATEGORY) {
@@ -782,6 +806,11 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
     assert!(rerouted >= 100, "reroutes with a transforming target: {rerouted}");
     assert!(uncategorised >= 500, "uncategorised content beside a category: {uncategorised}");
     assert!(mixed >= 500, "several sources, or sources and detections, under source-keyed flows: {mixed}");
+    assert!(strict >= 100, "uncategorised content a flow without match.categories matches but does not cover: {strict}");
+}
+
+fn permissive(o: Outcome) -> bool {
+    o.restrictiveness() <= Outcome::AllowWithTransform.restrictiveness()
 }
 
 fn str_set(s: &std::collections::BTreeSet<String>) -> std::collections::BTreeSet<&str> {
@@ -1205,8 +1234,64 @@ fn w1_19a_content_with_no_category_carries_uncategorised() {
     // Per part: the request carries the union over its parts.
     let d = decide(&p, &format!("{PAYMENTS}{PII_AND_UNCATEGORISED}{}", to("internal-llm")));
     assert_eq!(d.categories, vec!["pii".to_string(), "uncategorised".to_string()]);
-    // A flow that names no categories covers it, as every other category.
-    assert_eq!(d.outcome, Outcome::Allow, "anything-to-internal-model names no categories");
+    // The example org covers it to the internal model with a flow that names it (W1-19c).
+    assert_eq!(d.outcome, Outcome::Allow);
+    assert!(d.rules.iter().any(|r| r == "uncategorised-to-internal-model"), "{:?}", d.rules);
+}
+
+/// A part that no binding, label or detector gives a category.
+const UNBOUND: &str = "{ role = \"user\" }";
+
+#[test]
+fn w1_19c_only_a_flow_that_names_uncategorised_covers_uncategorised_content() {
+    // The owner's strict reading (2026-12-09): a flow without
+    // match.categories matches uncategorised content but does not cover it.
+    let any = sources_org("[[flow]]\nid = \"anything-to-internal\"\nmatch = { destination = [\"internal-llm\"] }\noutcome = \"allow\"\n");
+    let ask = |p: &DataPolicy, parts: &str| decide(p, &format!("parts = [{parts}]\n{}", to("internal-llm")));
+    let d = ask(&any, UNBOUND);
+    assert_eq!(d.categories, vec![format::UNCATEGORISED_CATEGORY.to_string()]);
+    assert_eq!((d.mode, d.outcome, d.would_be, d.rule()), (Mode::FailClosed, Outcome::Deny, Outcome::Deny, engine::DEFAULT_DENY));
+    assert!(d.rules.iter().any(|r| r == "anything-to-internal"), "the flow matched: {:?}", d.rules);
+    // A request without parts is uncategorised content as well.
+    assert_eq!(decide(&any, &to("internal-llm")).outcome, Outcome::Deny);
+    // Categorised content is still covered by the flow that names no categories.
+    assert_eq!(ask(&any, FROM_CRM).outcome, Outcome::Allow);
+    // Content of both kinds needs both covered.
+    assert_eq!(ask(&any, &format!("{FROM_CRM}, {UNBOUND}")).outcome, Outcome::Deny);
+
+    // A flow that names `uncategorised` covers it.
+    let named = sources_org(
+        "[[flow]]\nid = \"anything-to-internal\"\nmatch = { destination = [\"internal-llm\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"uncategorised-to-internal\"\nmatch = { categories = [\"uncategorised\"], destination = [\"internal-llm\"] }\n\
+         outcome = \"allow\"\n",
+    );
+    assert_eq!(ask(&named, UNBOUND).outcome, Outcome::Allow);
+    assert_eq!(ask(&named, &format!("{FROM_CRM}, {UNBOUND}")).outcome, Outcome::Allow);
+    assert_eq!(decide(&named, &to("internal-llm")).outcome, Outcome::Allow);
+
+    // A transform flow that names it in its match covers it when its
+    // transform names it or no categories; not when the transform leaves it out.
+    let transform = |t: &str| {
+        sources_org(&format!(
+            "[[flow]]\nid = \"uncategorised-redacted\"\nmatch = {{ categories = [\"uncategorised\"], destination = [\"internal-llm\"] }}\n\
+             transform = {{ kind = \"redact\"{t} }}\noutcome = \"allow-with-transform\"\n"
+        ))
+    };
+    assert_eq!(ask(&transform(""), UNBOUND).outcome, Outcome::AllowWithTransform);
+    assert_eq!(ask(&transform(", categories = [\"uncategorised\"]"), UNBOUND).outcome, Outcome::AllowWithTransform);
+    assert_eq!(ask(&transform(", categories = [\"customer-content\"]"), UNBOUND).outcome, Outcome::Deny);
+    // A transform flow without match.categories does not cover it either.
+    let unnamed = sources_org(
+        "[[flow]]\nid = \"all-redacted\"\nmatch = { destination = [\"internal-llm\"] }\n\
+         transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
+    );
+    assert_eq!(ask(&unnamed, UNBOUND).outcome, Outcome::Deny);
+    assert_eq!(ask(&unnamed, FROM_CRM).outcome, Outcome::AllowWithTransform);
+    // The coverage function the resolver shares says the same.
+    let fl = &unnamed.file.flow[0];
+    assert!(!engine::flow_covers(fl, Outcome::AllowWithTransform, format::UNCATEGORISED_CATEGORY));
+    assert!(engine::flow_covers(fl, Outcome::AllowWithTransform, "customer-content"));
+    assert!(engine::flow_covers(&named.file.flow[1], Outcome::Allow, format::UNCATEGORISED_CATEGORY));
 }
 
 #[test]
@@ -1283,6 +1368,14 @@ fn w1_19a_a_request_mixing_a_matched_source_with_an_unmatched_one_is_denied() {
 fn w1_19a_every_detection_must_be_covered_as_well() {
     let p = sources_org(
         "[[flow]]\nid = \"email-to-internal\"\nmatch = { class = [\"confidential\"], detected = [\"email\"] }\n\
+         transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
+    );
+    // No detector is declared here, so the part is uncategorised content,
+    // which a flow without match.categories does not cover (W1-19c).
+    let ask = |dets: &str| decide(&p, &format!("parts = [{{ detections = [{dets}] }}]\n{}", to("internal-llm")));
+    assert_eq!(ask("{ detector = \"email\", count = 1 }").rule(), engine::DEFAULT_DENY);
+    let p = sources_org(
+        "[[flow]]\nid = \"email-to-internal\"\nmatch = { class = [\"confidential\"], categories = [\"uncategorised\"], detected = [\"email\"] }\n\
          transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
     );
     let ask = |dets: &str| decide(&p, &format!("parts = [{{ detections = [{dets}] }}]\n{}", to("internal-llm")));

@@ -87,6 +87,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] Held-out call-site labels for the AI corpus: seven application-style packages in Python, Go, JavaScript, TypeScript, Rust, Java and C#, agent-written and awaiting the owner's spot-check (W1-08d, `experimental-ai`, UNREVIEWED)
   - [x] Call-site rule fixes from the holdout report: `package.json` keywords, async-openai configuration values, constants holding environment variable names, and Gemini, Vertex AI, Ollama and Cohere clients (W1-08e, `experimental-ai`, UNREVIEWED)
   - [x] Category-coverage gaps closed, failing closed: implicit `uncategorised` category, all-of coverage of sources and detections, lint for narrow transforms (W1-19a, `experimental-data-policy`, UNREVIEWED)
+  - [x] Only a flow that names `uncategorised` covers uncategorised content, with a lint warning for broad allowing flows (W1-19c, `experimental-data-policy`, UNREVIEWED)
 
 ## Explicit non-goals
 

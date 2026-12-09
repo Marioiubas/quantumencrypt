@@ -44,8 +44,9 @@
 //! names the category or is absent, and for a transform its
 //! `transform.categories` does too. A category no such flow covers sends
 //! the request to the default deny, which is final (PR-policy-design-1).
-//! `uncategorised` is covered like any category: by a flow that names it,
-//! or that names no categories. Every source binding id and every
+//! `uncategorised` is covered only by a flow whose `match.categories`
+//! names it: a flow that names no categories matches such content but does
+//! not cover it (W1-19c, the owner's strict reading). Every source binding id and every
 //! detection of the request must be covered the same way, by a matching
 //! permissive flow whose `match.source` (`match.detected`) names it or is
 //! absent; matching itself stays any-of (W1-19a, [`all_covered`]).
@@ -461,11 +462,19 @@ fn flow_matches(fl: &Flow, r: &Request, d: &Destination, op: Operation) -> bool 
 /// category `c` (PR-policy-design-1): its match names `c` (or no
 /// categories) and, for `allow-with-transform`, its transform applies to
 /// `c` (or to every category). A category no permissive flow covers falls
-/// to the default deny. `uncategorised` is a category like any other here:
-/// a flow that lists categories covers it only by naming it (W1-19a).
+/// to the default deny. `uncategorised` is the exception (W1-19c, the
+/// owner's strict reading of 2026-12-09): only a flow whose
+/// `match.categories` names it covers it; a flow without
+/// `match.categories` still matches such content but does not cover it.
+/// Its transform covers it when it names it or no categories.
 pub fn flow_covers(fl: &Flow, outcome: Outcome, c: &str) -> bool {
     let named = |l: &Option<Vec<String>>| l.as_ref().is_none_or(|l| l.iter().any(|x| x == c));
-    named(&fl.matcher.categories) && (outcome != Outcome::AllowWithTransform || fl.transform.as_ref().is_none_or(|t| named(&t.categories)))
+    let matched = if c == UNCATEGORISED_CATEGORY {
+        fl.matcher.categories.as_ref().is_some_and(|l| l.iter().any(|x| x == c))
+    } else {
+        named(&fl.matcher.categories)
+    };
+    matched && (outcome != Outcome::AllowWithTransform || fl.transform.as_ref().is_none_or(|t| named(&t.categories)))
 }
 
 /// Whether a matching flow covers the request's source binding id `s`: its

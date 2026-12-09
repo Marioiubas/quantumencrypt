@@ -69,6 +69,42 @@ fn the_examples_pass_with_full_coverage() {
 }
 
 #[test]
+fn w1_19c_uncategorised_content_matched_only_by_a_flow_without_categories_is_denied() {
+    // The example org's fixture case for uncategorised content passes with
+    // the flow that names `uncategorised`, and fails without it: the flow
+    // that names no categories still matches but does not cover it.
+    let case = "uncategorised-content-needs-a-flow-that-names-it";
+    let run = |policy: &str| {
+        aegisq(&["policy", "test", "--policy", policy, &ex("org.fixtures.toml"), "--as-of", "2027-02-01", "--format", "json"])
+    };
+    let out = run(&ex("org.policy.toml"));
+    assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
+
+    let org = std::fs::read_to_string(repo().join(ex("org.policy.toml"))).unwrap();
+    let named = "match = { categories = [\"uncategorised\"], destination = [\"internal-llm\"] }";
+    assert!(org.contains(named));
+    let tmp = tempfile::tempdir().unwrap();
+    let without = write(
+        &tmp,
+        "org.policy.toml",
+        &org.replacen(named, "match = { categories = [\"source-code\"], destination = [\"internal-llm\"] }", 1),
+    );
+    let out = run(&without);
+    assert_eq!(code(&out), 1, "{}{}", stdout(&out), stderr(&out));
+    let v = json(&out);
+    let failed: Vec<&serde_json::Value> = v["cases"].as_array().unwrap().iter().filter(|c| c["passed"] == false).collect();
+    // The restricted reroute to the internal model fails as well: the
+    // rerouted request is uncategorised content there too.
+    let ids: Vec<&str> = failed.iter().filter_map(|c| c["id"].as_str()).collect();
+    assert_eq!(ids, vec!["a-listed-asserter-raises-the-class", case], "{v:#}");
+    let c = failed[1];
+    let rules: Vec<&str> = c["decision"]["rules"].as_array().unwrap().iter().filter_map(|r| r.as_str()).collect();
+    assert_eq!(c["decision"]["outcome"], "deny", "{c:#}");
+    // The default deny decides; the flow without categories matched.
+    assert_eq!(rules, vec!["aegisq.default-deny", "anything-to-internal-model"], "{c:#}");
+}
+
+#[test]
 fn the_three_design_examples_decide_as_section_11_1_says() {
     let out = support(&["--format", "json"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));

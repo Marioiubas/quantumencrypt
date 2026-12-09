@@ -100,6 +100,14 @@ id = "public-internal-anywhere-declared"
 match = { class = ["public", "internal"], destination = ["*external"] }
 outcome = "allow"
 
+# A flow without match.categories matches content that gets no category
+# (`uncategorised`) but does not cover it: only a flow that names it does
+# (section 5.3; the owner's strict reading, W1-19c).
+[[flow]]
+id = "public-internal-uncategorised-anywhere-declared"
+match = { class = ["public", "internal"], categories = ["uncategorised"], destination = ["*external"] }
+outcome = "allow"
+
 [[flow]]
 id = "conf-pii-to-eu-llm-redacted"
 match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"] }
@@ -128,6 +136,13 @@ reroute_to = "internal-llm"
 [[flow]]
 id = "anything-to-internal-model"
 match = { destination = ["internal-llm"] }
+outcome = "allow"
+
+# The flow above matches content that gets no category but does not cover
+# it; this one does, for the internal model.
+[[flow]]
+id = "uncategorised-to-internal-model"
+match = { categories = ["uncategorised"], destination = ["internal-llm"] }
 outcome = "allow"
 
 [mode]
