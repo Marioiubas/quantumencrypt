@@ -35,7 +35,10 @@
 //!
 //! No policy file holds a secret value: credentials are named by reference
 //! (`credential_ref`), and nothing in this module copies a file's text into
-//! an output other than the validated ids, names and dates it parsed.
+//! an output other than the validated ids, names and dates it parsed. A file
+//! holding credential-shaped text anywhere is refused, naming only the shape
+//! and where it is, and parse errors give a key path and a fixed description,
+//! never a value or a line of the file.
 
 use crate::config::Policy as CryptoPolicy;
 use crate::rules::{self, parse_date, sha256_hex, RuleSet};
@@ -370,11 +373,12 @@ impl<'de> Deserialize<'de> for PolicyDate {
                     let month = Month::try_from(day.month).map_err(|_| D::Error::custom(EXPECTED))?;
                     Date::from_calendar_date(i32::from(day.year), month, day.day)
                         .map(PolicyDate)
-                        .map_err(|_| D::Error::custom(format!("{dt} is not a calendar date")))
+                        .map_err(|_| D::Error::custom("the date is not a calendar date"))
                 }
                 _ => Err(D::Error::custom(EXPECTED)),
             },
-            toml::Value::String(s) => parse_date(&s).map(PolicyDate).map_err(D::Error::custom),
+            // parse_date's message quotes its input; this one does not.
+            toml::Value::String(s) => parse_date(&s).map(PolicyDate).map_err(|_| D::Error::custom(EXPECTED)),
             _ => Err(D::Error::custom(EXPECTED)),
         }
     }
@@ -536,8 +540,13 @@ impl<'de> Deserialize<'de> for Window {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error;
         let s = String::deserialize(d)?;
-        let bad = || D::Error::custom("window must be a positive number followed by s, m, h or d (for example \"1h\"), at most 31 days");
-        let (num, unit) = s.split_at(s.len().saturating_sub(1));
+        let bad = || D::Error::custom("window must be a positive number followed by s, m, h or d (for example 1h), at most 31 days");
+        // ASCII only before splitting: `split_at` takes a byte index, and a
+        // multi-byte last character would put it inside that character.
+        if s.is_empty() || s.len() > 8 || !s.is_ascii() {
+            return Err(bad());
+        }
+        let (num, unit) = s.split_at(s.len() - 1);
         if num.is_empty() || num.len() > 7 || !num.bytes().all(|b| b.is_ascii_digit()) {
             return Err(bad());
         }
@@ -1442,7 +1451,8 @@ pub fn parse(bytes: &[u8]) -> Result<Document, FormatError> {
     }
     let sha256 = sha256_hex(bytes);
     let text = std::str::from_utf8(bytes).map_err(|_| FormatError::Parse("the file is not UTF-8".into()))?;
-    let header: Header = toml::from_str(text).map_err(|e| FormatError::Parse(e.to_string()))?;
+    refuse_credential_shapes(text)?;
+    let header: Header = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
     match header.schema_version {
         Some(toml::Value::Integer(2)) => {}
         Some(toml::Value::Integer(1)) => {
@@ -1455,16 +1465,176 @@ pub fn parse(bytes: &[u8]) -> Result<Document, FormatError> {
     }
     match header.kind {
         Some(toml::Value::String(k)) if k == POLICY_KIND => {
-            let file: PolicyFile = toml::from_str(text).map_err(|e| FormatError::Parse(e.to_string()))?;
+            let file: PolicyFile = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
             validate_policy(sha256, file).map(|p| Document::Policy(Box::new(p)))
         }
         Some(toml::Value::String(k)) if k == WAIVERS_KIND => {
-            let file: WaiverFile = toml::from_str(text).map_err(|e| FormatError::Parse(e.to_string()))?;
+            let file: WaiverFile = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
             validate_waiver_file(&file)?;
             Ok(Document::Waivers(WaiverDocument { sha256, file }))
         }
         _ => Err(invalid(format!("kind must be \"{POLICY_KIND}\" or \"{WAIVERS_KIND}\""))),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Errors that never repeat the input
+//
+// A parse error names a key path (an entry by its validated id, or a list
+// entry by its index) and a fixed description. It never quotes a value or a
+// line of the file: an unquoted `credential_ref = sk-...` must not reach
+// stderr or a CI log through the error that refuses it (pre-review finding
+// PR-policy-parse-3).
+
+/// Longest error description kept from a nested parser.
+const MAX_ERROR_CHARS: usize = 512;
+
+fn line_of(text: &str, offset: usize) -> usize {
+    text.as_bytes()[..offset.min(text.len())].iter().filter(|b| **b == b'\n').count() + 1
+}
+
+/// Keep a quoted piece of a serde or toml message only when it comes from
+/// the schema: a short plain token (or, between backticks, a grammar token
+/// of at most three punctuation characters such as `"`) after "expected" or
+/// "missing field". Anything else may be the input and becomes `(value)`,
+/// and so does a number after "got"; control characters become spaces and
+/// the result is capped.
+fn scrub(message: &str) -> String {
+    let mut msg = String::new();
+    let mut chars = message.chars();
+    while let Some(c) = chars.next() {
+        if !matches!(c, '"' | '`' | '\'') {
+            msg.push(if c.is_control() { ' ' } else { c });
+            continue;
+        }
+        let mut piece = String::new();
+        let mut closed = false;
+        for d in chars.by_ref() {
+            if d == c {
+                closed = true;
+                break;
+            }
+            piece.push(d);
+        }
+        let schema = msg.contains("expected") || msg.ends_with("missing field ");
+        let plain = !piece.is_empty() && piece.len() <= 32 && piece.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+        let token = c == '`' && !piece.is_empty() && piece.len() <= 3 && piece.bytes().all(|b| b.is_ascii_punctuation());
+        if closed && schema && (plain || token) {
+            msg.push('`');
+            msg.push_str(&piece);
+            msg.push('`');
+        } else {
+            msg.push_str("(value)");
+        }
+    }
+    let words: Vec<&str> = msg.split_whitespace().collect();
+    let mut out: Vec<&str> = Vec::with_capacity(words.len());
+    for w in words {
+        // `..., got -5`: the value read.
+        if out.last().is_some_and(|p| *p == "got") && w.bytes().any(|b| b.is_ascii_digit()) {
+            out.push("(value)");
+        } else {
+            out.push(w);
+        }
+    }
+    out.join(" ").chars().take(MAX_ERROR_CHARS).collect()
+}
+
+/// A TOML error by its line and scrubbed message: `toml`'s `Display` would
+/// print the offending source line.
+fn toml_error(text: &str, e: &toml::de::Error) -> FormatError {
+    let at = e.span().map(|s| format!(" (line {})", line_of(text, s.start))).unwrap_or_default();
+    FormatError::Parse(format!("{}{at}", scrub(e.message())))
+}
+
+/// The error of a nested loader (`aegisq.toml`, v1 rules) that reads text
+/// re-serialised from this document: drop `toml`'s source excerpt (the
+/// gutter lines `N | ...` and the caret line), then scrub what is left.
+fn nested_error(what: &str, e: &dyn std::fmt::Display) -> FormatError {
+    let full = e.to_string();
+    // The excerpt's line numbers are those of the re-serialised text, not of
+    // the file: drop them with it.
+    let kept: Vec<&str> = full
+        .lines()
+        .filter(|l| {
+            let t = l.trim_start();
+            !(t.starts_with('|') || t.split_once('|').is_some_and(|(n, _)| n.trim().bytes().all(|b| b.is_ascii_digit())))
+        })
+        .map(|l| l.split("TOML parse error at line").next().unwrap_or_default())
+        .collect();
+    invalid(format!("{what}: {}", scrub(&kept.join(" "))))
+}
+
+/// A key path segment: a key of plain characters as it is, anything else
+/// (a free key such as a label value) as `(key)`.
+fn path_segment(k: &str) -> &str {
+    if !k.is_empty() && k.len() <= MAX_ID && k.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) {
+        k
+    } else {
+        "(key)"
+    }
+}
+
+/// Every credential shape in a decoded TOML value, with its key path.
+fn value_shapes(v: &toml::Value, path: &str, out: &mut BTreeSet<(String, &'static str)>) {
+    if out.len() >= 8 {
+        return;
+    }
+    let at = |p: &str| if p.is_empty() { "(top level)".to_string() } else { p.to_string() };
+    match v {
+        toml::Value::String(s) => out.extend(super::fixture::credential_shapes(s).into_iter().map(|n| (at(path), n))),
+        toml::Value::Array(a) => {
+            for (i, v) in a.iter().enumerate() {
+                value_shapes(v, &format!("{path}[{i}]"), out);
+            }
+        }
+        toml::Value::Table(t) => {
+            for (k, v) in t {
+                out.extend(super::fixture::credential_shapes(k).into_iter().map(|n| (format!("a key in {}", at(path)), n)));
+                let child = if path.is_empty() { path_segment(k).to_string() } else { format!("{path}.{}", path_segment(k)) };
+                value_shapes(v, &child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Refuse a document holding credential-shaped text anywhere (pre-review
+/// finding PR-policy-parse-4): a data policy names credentials, it never
+/// holds one. The raw text is scanned before any parser can quote it, and
+/// every decoded string and key too (a TOML escape such as `\u0067` would
+/// hide a shape from the raw scan). The error names the shape and where it
+/// is (key path, or line when the file does not parse), never the text.
+fn refuse_credential_shapes(text: &str) -> Result<(), FormatError> {
+    let mut found = BTreeSet::new();
+    if let Ok(v) = toml::from_str::<toml::Value>(text) {
+        value_shapes(&v, "", &mut found);
+    }
+    if found.is_empty() && !super::fixture::credential_shapes(text).is_empty() {
+        for (i, line) in text.split('\n').enumerate() {
+            for n in super::fixture::credential_shapes(line) {
+                found.insert((format!("line {}", i + 1), n));
+            }
+            if found.len() >= 8 {
+                break;
+            }
+        }
+        if found.is_empty() {
+            // A shape that spans lines.
+            found.extend(super::fixture::credential_shapes(text).into_iter().map(|n| ("the file".to_string(), n)));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    // A key path is made of plain keys, but nesting is deep enough to need a cap.
+    let short =
+        |at: &str| if at.chars().count() > 160 { format!("{}...", at.chars().take(157).collect::<String>()) } else { at.to_string() };
+    let list: Vec<String> = found.iter().take(8).map(|(at, n)| format!("'{n}' at {}", short(at))).collect();
+    Err(invalid(format!(
+        "credential-shaped text ({}); a data policy names a credential (credential_ref), it never holds one",
+        list.join(", ")
+    )))
 }
 
 // ---------------------------------------------------------------------------
@@ -1528,13 +1698,9 @@ fn valid_token(s: &str) -> bool {
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
-fn shown(s: &str) -> String {
-    s.chars().take(80).map(|c| if c.is_control() { '?' } else { c }).collect()
-}
-
 fn id(what: &str, id: &str) -> Result<(), FormatError> {
     if !valid_id(id) {
-        return Err(invalid(format!("{what} id {:?} must be 1-{MAX_ID} of A-Z a-z 0-9 . _ - and start with a letter or digit", shown(id))));
+        return Err(invalid(format!("{what} id must be 1-{MAX_ID} of A-Z a-z 0-9 . _ - and start with a letter or digit")));
     }
     if id.to_ascii_lowercase().starts_with(RESERVED_PREFIX) {
         return Err(invalid(format!("{what} '{id}': ids starting with 'aegisq.' are reserved for built-in rules")));
@@ -1569,10 +1735,7 @@ fn principal(what: &str, p: &str) -> Result<(), FormatError> {
     if ok {
         Ok(())
     } else {
-        Err(invalid(format!(
-            "{what}: {:?} is not a principal (spiffe://trust-domain/path or oidc:subject; no spaces or wildcards)",
-            shown(p)
-        )))
+        Err(invalid(format!("{what} is not a principal (spiffe://trust-domain/path or oidc:subject; no spaces or wildcards)")))
     }
 }
 
@@ -1639,14 +1802,15 @@ fn glob(what: &str, pattern: &str) -> Result<GlobMatcher, FormatError> {
         .literal_separator(false)
         .build()
         .map(|g| g.compile_matcher())
-        .map_err(|e| invalid(format!("{what}: invalid glob {:?}: {e}", shown(pattern))))
+        // globset's error quotes the pattern: give a fixed description.
+        .map_err(|_| invalid(format!("{what}: invalid glob (check its brackets, braces and escapes)")))
 }
 
 fn categories(what: &str, l: &Option<Vec<String>>) -> Result<(), FormatError> {
     list(what, l)?;
-    for c in l.iter().flatten() {
+    for (i, c) in l.iter().flatten().enumerate() {
         if !valid_token(c) {
-            return Err(invalid(format!("{what}: {:?} is not a category name (a-z 0-9 -, at most 64)", shown(c))));
+            return Err(invalid(format!("{what}[{i}] is not a category name (a-z 0-9 -, at most 64)")));
         }
     }
     Ok(())
@@ -1655,12 +1819,12 @@ fn categories(what: &str, l: &Option<Vec<String>>) -> Result<(), FormatError> {
 /// Destination references: declared ids (checked by lint) or `*external`.
 fn destination_refs(what: &str, l: &Option<Vec<String>>) -> Result<(), FormatError> {
     list(what, l)?;
-    for d in l.iter().flatten() {
+    for (i, d) in l.iter().flatten().enumerate() {
         if d.starts_with('*') && d != EXTERNAL_SET {
-            return Err(invalid(format!("{what}: the only named set is {EXTERNAL_SET}; hosts and ids are never patterns")));
+            return Err(invalid(format!("{what}[{i}]: the only named set is {EXTERNAL_SET}; hosts and ids are never patterns")));
         }
         if d != EXTERNAL_SET && !valid_destination_id(d) {
-            return Err(invalid(format!("{what}: {:?} is not a destination id (a-z 0-9 -, at most 64) or {EXTERNAL_SET}", shown(d))));
+            return Err(invalid(format!("{what}[{i}] is not a destination id (a-z 0-9 -, at most 64) or {EXTERNAL_SET}")));
         }
     }
     Ok(())
@@ -1668,16 +1832,16 @@ fn destination_refs(what: &str, l: &Option<Vec<String>>) -> Result<(), FormatErr
 
 fn destination_ref(what: &str, d: &str) -> Result<(), FormatError> {
     if !valid_destination_id(d) {
-        return Err(invalid(format!("{what}: {:?} is not a destination id (a-z 0-9 -, at most 64)", shown(d))));
+        return Err(invalid(format!("{what} is not a destination id (a-z 0-9 -, at most 64)")));
     }
     Ok(())
 }
 
 fn tokens(what: &str, l: &Option<Vec<String>>) -> Result<(), FormatError> {
     list(what, l)?;
-    for t in l.iter().flatten() {
+    for (i, t) in l.iter().flatten().enumerate() {
         if !valid_token(t) {
-            return Err(invalid(format!("{what}: {:?} must be 1-64 of a-z 0-9 -", shown(t))));
+            return Err(invalid(format!("{what}[{i}] must be 1-64 of a-z 0-9 -")));
         }
     }
     Ok(())
@@ -1695,7 +1859,7 @@ fn require(what: &str, r: &Require) -> Result<(), FormatError> {
 
 fn scope_name(what: &str, s: &Option<String>) -> Result<(), FormatError> {
     match s {
-        Some(s) if !valid_id(s) => Err(invalid(format!("{what}: {:?} must be 1-64 of A-Z a-z 0-9 . _ -", shown(s)))),
+        Some(s) if !valid_id(s) => Err(invalid(format!("{what} must be 1-64 of A-Z a-z 0-9 . _ -"))),
         _ => Ok(()),
     }
 }
@@ -1737,17 +1901,14 @@ fn validate_source(s: &SourceBinding) -> Result<(), FormatError> {
 
 fn validate_detector(d: &DetectorConfig) -> Result<(), FormatError> {
     if !is_builtin_detector(&d.name) {
-        return Err(invalid(format!(
-            "detector {:?} is not a built-in detector; user-defined detectors are not supported in this version",
-            shown(&d.name)
-        )));
+        return Err(invalid("a detector name is not a built-in detector; user-defined detectors are not supported in this version"));
     }
     categories(&format!("detector '{}': adds", d.name), &d.adds)
 }
 
 fn validate_destination(d: &Destination) -> Result<(), FormatError> {
     if !valid_destination_id(&d.id) {
-        return Err(invalid(format!("destination id {:?} must be 1-{MAX_ID} of a-z 0-9 -", shown(&d.id))));
+        return Err(invalid(format!("destination id must be 1-{MAX_ID} of a-z 0-9 -")));
     }
     let ctx = format!("destination '{}'", d.id);
     text(&format!("{ctx}: provider"), &d.provider, MAX_SHORT, false)?;
@@ -1762,18 +1923,17 @@ fn validate_destination(d: &Destination) -> Result<(), FormatError> {
         return Err(invalid(format!("{ctx}: an llm or embedding destination needs deployments (exact model or deployment ids)")));
     }
     list(&format!("{ctx}: endpoints"), &Some(d.endpoints.iter().collect::<Vec<_>>()))?;
-    for e in &d.endpoints {
+    for (i, e) in d.endpoints.iter().enumerate() {
         if !valid_endpoint(e) {
             return Err(invalid(format!(
-                "{ctx}: endpoint {:?} must be an exact host:port with an optional path prefix (no scheme, userinfo or wildcard)",
-                shown(e)
+                "{ctx}: endpoints[{i}] must be an exact host:port with an optional path prefix (no scheme, userinfo or wildcard)"
             )));
         }
     }
     list(&format!("{ctx}: tls.server_names"), &Some(d.tls.server_names.iter().collect::<Vec<_>>()))?;
-    for n in &d.tls.server_names {
+    for (i, n) in d.tls.server_names.iter().enumerate() {
         if !valid_host(n) {
-            return Err(invalid(format!("{ctx}: tls.server_names entry {:?} must be an exact DNS name, without wildcards", shown(n))));
+            return Err(invalid(format!("{ctx}: tls.server_names[{i}] must be an exact DNS name, without wildcards")));
         }
     }
     if !valid_token(&d.region) {
@@ -1783,6 +1943,16 @@ fn validate_destination(d: &Destination) -> Result<(), FormatError> {
     if let Some(c) = &d.credential_ref {
         if !valid_id(c) {
             return Err(invalid(format!("{ctx}: credential_ref is a name (1-64 of A-Z a-z 0-9 . _ -), never a value")));
+        }
+        // A token such as `ghp_...` is a valid id: refuse the shapes by name
+        // (PR-policy-parse-4). `parse` refuses them first for the whole file;
+        // this keeps the check where the field is validated.
+        let shapes = super::fixture::credential_shapes(c);
+        if !shapes.is_empty() {
+            return Err(invalid(format!(
+                "{ctx}: credential_ref matches the credential shape '{}'; it is a name, never a value",
+                shapes.join("', '")
+            )));
         }
     }
     text(&format!("{ctx}: declared_by"), &d.declared_by, MAX_SHORT, false)?;
@@ -1807,15 +1977,15 @@ fn validate_flow(f: &Flow) -> Result<(), FormatError> {
     destination_refs(&format!("{ctx}: match.destination"), &m.destination)?;
     list(&format!("{ctx}: match.operation"), &m.operation)?;
     list(&format!("{ctx}: match.source"), &m.source)?;
-    for s in m.source.iter().flatten() {
+    for (i, s) in m.source.iter().flatten().enumerate() {
         if !valid_id(s) {
-            return Err(invalid(format!("{ctx}: match.source {:?} is not a source binding id", shown(s))));
+            return Err(invalid(format!("{ctx}: match.source[{i}] is not a source binding id")));
         }
     }
     list(&format!("{ctx}: match.detected"), &m.detected)?;
-    for d in m.detected.iter().flatten() {
+    for (i, d) in m.detected.iter().flatten().enumerate() {
         if !is_builtin_detector(d) {
-            return Err(invalid(format!("{ctx}: match.detected {:?} is not a built-in detector", shown(d))));
+            return Err(invalid(format!("{ctx}: match.detected[{i}] is not a built-in detector")));
         }
     }
     if let Some(r) = &f.require {
@@ -1985,28 +2155,25 @@ fn validate_crypto(c: &Crypto) -> Result<(Option<CryptoPolicy>, Option<RuleSet>)
     }
     let scopes = c.scope.as_deref().unwrap_or(&[]);
     bounded("crypto scopes", scopes, MAX_ENTRIES)?;
-    for s in scopes {
-        text("crypto.scope name", &s.name, MAX_SHORT, false)?;
+    for (i, s) in scopes.iter().enumerate() {
+        text(&format!("crypto.scope[{i}].name"), &s.name, MAX_SHORT, false)?;
         bounded("paths in a crypto scope", &s.paths, MAX_LIST)?;
         for p in &s.paths {
-            text(&format!("crypto.scope '{}': paths", shown(&s.name)), p, MAX_SHORT, false)?;
+            text(&format!("crypto.scope[{i}].paths"), p, MAX_SHORT, false)?;
         }
     }
     let policy = if c.mosca.is_some() || c.thresholds.is_some() || c.scope.is_some() {
-        let toml = toml::to_string(c).map_err(|e| invalid(format!("crypto: {e}")))?;
-        Some(CryptoPolicy::from_toml(&toml).map_err(|e| invalid(format!("crypto: {e}")))?)
+        let toml = toml::to_string(c).map_err(|e| nested_error("crypto", &e))?;
+        Some(CryptoPolicy::from_toml(&toml).map_err(|e| nested_error("crypto", &e))?)
     } else {
         None
     };
     if let Some(t) = &c.tls {
         list("crypto.tls.allowed_groups", &t.allowed_groups)?;
-        for g in t.allowed_groups.iter().flatten() {
+        for (i, g) in t.allowed_groups.iter().flatten().enumerate() {
             let ok = !g.is_empty() && g.len() <= MAX_ID && g.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
             if !ok {
-                return Err(invalid(format!(
-                    "crypto.tls.allowed_groups: {:?} is not a TLS group name (1-64 of A-Z a-z 0-9 _ -)",
-                    shown(g)
-                )));
+                return Err(invalid(format!("crypto.tls.allowed_groups[{i}] is not a TLS group name (1-64 of A-Z a-z 0-9 _ -)")));
             }
         }
     }
@@ -2016,8 +2183,8 @@ fn validate_crypto(c: &Crypto) -> Result<(Option<CryptoPolicy>, Option<RuleSet>)
             let mut root = toml::Table::new();
             root.insert("schema_version".into(), toml::Value::Integer(i64::from(rules::RULES_SCHEMA_VERSION)));
             root.insert("rule".into(), toml::Value::Array(r.iter().cloned().map(toml::Value::Table).collect()));
-            let text = toml::to_string(&root).map_err(|e| invalid(format!("crypto.rule: {e}")))?;
-            let set = RuleSet::from_bytes(text.as_bytes()).map_err(|e| invalid(format!("crypto.rule: {e}")))?;
+            let text = toml::to_string(&root).map_err(|e| nested_error("crypto.rule", &e))?;
+            let set = RuleSet::from_bytes(text.as_bytes()).map_err(|e| nested_error("crypto.rule", &e))?;
             // AI rule keys (feature `ai`) belong to the v1 rule file only;
             // AIBOM rules in a data policy are a later workstream.
             if set.uses_ai() {
@@ -2032,11 +2199,10 @@ fn validate_crypto(c: &Crypto) -> Result<(Option<CryptoPolicy>, Option<RuleSet>)
 
 fn validate_discovery(d: &Discovery) -> Result<(), FormatError> {
     let Some(ai) = &d.ai else { return Ok(()) };
-    for h in ai.approved_hosts.iter().flatten() {
+    for (i, h) in ai.approved_hosts.iter().flatten().enumerate() {
         if !valid_host(h) {
             return Err(invalid(format!(
-                "discovery.ai.approved_hosts: {:?} must be an exact host name; wildcards and patterns are never approved",
-                shown(h)
+                "discovery.ai.approved_hosts[{i}] must be an exact host name; wildcards and patterns are never approved"
             )));
         }
     }
@@ -2107,9 +2273,9 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
     validate_classes(&f.class)?;
     if let Some(c) = &f.categories {
         bounded("categories", &c.names, MAX_CATEGORIES)?;
-        for n in &c.names {
+        for (i, n) in c.names.iter().enumerate() {
             if !valid_token(n) {
-                return Err(invalid(format!("categories.names: {:?} must be 1-64 of a-z 0-9 -", shown(n))));
+                return Err(invalid(format!("categories.names[{i}] must be 1-64 of a-z 0-9 -")));
             }
             if n == CREDENTIALS_CATEGORY {
                 return Err(invalid("categories.names: credentials is built in; leave it out"));

@@ -313,6 +313,12 @@ def main():
     # and waiver file, synthetic.
     for name in ("org.policy.toml", "support.policy.toml", "waivers.toml"):
         write("data_policy", name, read("crates/aegisq-policy/tests/data_policy/" + name))
+    # A limit window ending in a multi-byte character (W1-18b: it panicked
+    # before), and an unquoted value that toml would quote in its error.
+    org = read("crates/aegisq-policy/tests/data_policy/org.policy.toml")
+    assert b'window = "1h"' in org and b'credential_ref = "openai-eu-prod"' in org
+    write("data_policy", "window-multibyte.policy.toml", org.replace(b'window = "1h"', 'window = "1é"'.encode(), 1))
+    write("data_policy", "unquoted.policy.toml", org.replace(b'credential_ref = "openai-eu-prod"', b"credential_ref = openai-eu-prod", 1))
     # The same target reads its input as an `aegisq policy test` fixture file.
     for name in ("support.fixtures.toml", "org.fixtures.toml"):
         write("data_policy", name, read("examples/data-policy/" + name))

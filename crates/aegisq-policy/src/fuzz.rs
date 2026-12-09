@@ -175,12 +175,24 @@ pub fn fuzz_config(data: &[u8]) {
 /// deterministically, `fail-closed` enforces `would_be`, and credentials
 /// are always denied. The same bytes are also read as a fixture file of
 /// `aegisq policy test` (`data::fixture`) and replayed against the example
-/// effective policy (`data::replay`).
+/// effective policy (`data::replay`). A document that is refused gets one
+/// bounded line without control characters that matches no credential shape.
 pub fn fuzz_data_policy(data: &[u8]) {
     use crate::data::format::{self, Document, Level, Retention, TrainingUse};
     use crate::data::lint;
     check_fixture(data);
-    let Ok(doc) = format::parse(data) else { return };
+    let doc = match format::parse(data) {
+        Ok(doc) => doc,
+        Err(e) => {
+            // A refusal is one bounded line that quotes no TOML source line
+            // and no credential-shaped text (W1-18b).
+            let msg = e.to_string();
+            assert!(msg.chars().count() <= 2048, "a data-policy error is unbounded");
+            assert!(!msg.chars().any(char::is_control), "a data-policy error has control characters or several lines");
+            assert!(crate::data::fixture::credential_shapes(&msg).is_empty(), "a data-policy error quotes a credential shape");
+            return;
+        }
+    };
     assert_eq!(doc.sha256(), rules::sha256_hex(data));
     if let Document::Policy(p) = &doc {
         if p.level() == Level::Project {

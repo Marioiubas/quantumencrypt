@@ -1,0 +1,154 @@
+# Synthetic org data policy for tests (docs/design/data-policy.md section 12,
+# with the transform kinds of the first version). No real data; every host is
+# under .invalid. waivers.file_sha256 pins waivers.toml, and
+# support.policy.toml pins this file: a test fails with the new pin when
+# either changes.
+schema_version = 2
+kind = "aegisq-policy"
+level = "org"
+name = "Corp data and crypto policy (test fixture)"
+default_class = "confidential"
+
+[class.public]
+description = "Published material"
+[class.internal]
+description = "Internal, low harm if disclosed"
+[class.confidential]
+description = "Customer and business data"
+declassifiable_by = ["redact"]
+[class.restricted]
+description = "Regulated data, secrets of the business"
+waivable = false
+declassifiable_by = []
+require = { jurisdictions = ["eu"], retention = ["zdr-contracted"] }
+
+[categories]
+names = ["pii", "phi", "pci", "source-code", "customer-content"]
+
+[labels]
+label_asserters = ["spiffe://corp/ns/platform/sa/doc-connector"]
+map = { "Corp-Restricted" = "restricted", "Corp-Confidential" = "confidential" }
+
+[[source]]
+id = "crm-customers"
+match = { mcp_server = ["crm"], tool = ["get_customer", "search_customers"] }
+class = "confidential"
+categories = ["pii", "customer-content"]
+
+[[source]]
+id = "payments-db"
+match = { db = ["payments"], table = ["cards*"] }
+class = "restricted"
+categories = ["pci"]
+
+[[detector]]
+name = "email"
+raises_to = "confidential"
+adds = ["pii"]
+
+[[destination]]
+id = "openai-eu-gpt"
+kind = "llm"
+provider = "openai"
+api = "openai-chat"
+deployments = ["gpt-example-2027-01"]
+endpoints = ["api.example-provider.invalid:443"]
+tls = { server_names = ["api.example-provider.invalid"] }
+region = "eu-west"
+jurisdictions = ["eu"]
+retention = "zdr-contracted"
+training_use = "excluded-by-contract"
+credential_ref = "openai-eu-prod"
+declared_by = "Procurement, contract C-2027-014"
+declared_on = 2026-11-30
+review_by = 2027-11-30
+evidence = "https://contracts.corp.invalid/C-2027-014"
+
+[[destination]]
+id = "anthropic-us"
+kind = "llm"
+provider = "anthropic"
+api = "anthropic-messages"
+deployments = ["model-example-2027"]
+endpoints = ["api.other-provider.invalid:443/v1"]
+tls = { server_names = ["api.other-provider.invalid"] }
+region = "us-east"
+jurisdictions = ["us"]
+retention = "days:30"
+training_use = "excluded-by-contract"
+declared_by = "Procurement, contract C-2027-020"
+declared_on = 2026-11-30
+review_by = 2027-05-30
+
+[[destination]]
+id = "internal-llm"
+kind = "internal-model"
+provider = "self-hosted"
+api = "openai-chat"
+deployments = ["corp-llm-8b"]
+endpoints = ["llm.internal.corp.invalid:8443"]
+tls = { server_names = ["llm.internal.corp.invalid"] }
+region = "eu-central"
+jurisdictions = ["eu"]
+retention = "days:0"
+training_use = "excluded-by-contract"
+declared_by = "Platform team"
+declared_on = 2026-11-30
+review_by = 2027-05-30
+
+[[flow]]
+id = "public-internal-anywhere-declared"
+match = { class = ["public", "internal"], destination = ["*external"] }
+outcome = "allow"
+
+[[flow]]
+id = "conf-pii-to-eu-llm-redacted"
+match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"] }
+require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
+transform = { kind = "redact", categories = ["pii"] }
+declassifies_to = "internal"
+outcome = "allow-with-transform"
+
+[[flow]]
+id = "restricted-stays-internal"
+match = { class = ["restricted"], destination = ["*external"] }
+outcome = "reroute"
+reroute_to = "internal-llm"
+
+[mode]
+default = "observe"
+scopes = [{ project = "payments", mode = "fail-closed" }]
+
+[[limit]]
+id = "pii-entities-per-hour"
+match = { categories = ["pii"], destination = ["*external"] }
+window = "1é"
+max_distinct_entities = 200
+max_bytes = "50MB"
+on_exceed = "deny"
+
+[kill_switch]
+operators = ["oidc:security-oncall@corp.invalid"]
+fallback = { default = "deny", "openai-eu-gpt" = "internal-llm" }
+
+[waivers]
+max_days = 90
+file_sha256 = "cdaf105068501813625df5d9dc98856efa483ffd9526e8cc16806e52902805b6"
+
+[crypto.mosca]
+data_lifetime_years = 10
+migration_years = 5
+
+[crypto.tls]
+min_version = "1.3"
+allowed_groups = ["x25519", "secp256r1"]
+
+[[crypto.rule]]
+id = "no-sha1"
+description = "No SHA-1, anywhere"
+match = { family = ["sha1"] }
+severity = "critical"
+
+[discovery.ai]
+approved_hosts = ["ai-gateway.corp.invalid"]
+approved_mcp_servers = ["@corp/mcp-crm"]
