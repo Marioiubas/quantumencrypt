@@ -13,13 +13,13 @@
 #
 # Entry format (TOML; `scope`, `notes` and `verified_by` are optional):
 #
-#   [[review]]
-#   path = "crates/aegisq-core/tests/snapshots/classification.txt"
-#   sha256 = "<64 lowercase hex digits>"
-#   gate = "G-CRYPTO"             
-#   reviewer = "<Marios Xenos>"
-#   date = 2026-12-13             # a TOML date, not a string
-#   scope = "<Reviewed cryptographic algorithm classifications, post-quantum security status, hybrid classifications, NIST security categories, classical security estimates, parameter sets, algorithm aliases and OID mappings against applicable standards. Excludes cryptographic implementation correctness, side-channel resistance and gateway security.>"
-#   verified_by = "<Marios Xenos>"
+  [[review]]
+   path = "crates/aegisq-core/tests/snapshots/classification.txt"
+   sha256 = "<a05e7aabfc6754d1663cab754e7479cd4ef15d88837e98f67644be8934af9709>"
+   gate = "G-CRYPTO"             
+   reviewer = "<Marios Xenos>"
+   date = 2026-12-13             # a TOML date, not a string
+   scope = "<Reviewed cryptographic algorithm classifications, post-quantum security status, hybrid classifications, NIST security categories, classical security estimates, parameter sets, algorithm aliases and OID mappings against applicable standards. Excludes cryptographic implementation correctness, side-channel resistance and gateway security.>"
+   verified_by = "<Marios Xenos>"
 #
 # No entries yet: nothing in AegisQ has had independent human review.
