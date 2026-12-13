@@ -262,13 +262,17 @@ class CheckReviewGatesTest(unittest.TestCase):
 
     # --- The repository's own files ----------------------------------------
 
-    def test_real_ledger_is_empty_with_owner_only_header(self):
+    def test_real_ledger_parses_with_owner_only_header(self):
+        # The owner adds entries; this only checks that every entry is
+        # well-formed and names a gated path, never what the entries say.
         with open(LEDGER, encoding="utf-8") as fh:
             text = fh.read()
         self.assertIn("only the owner", text.lower())
         ledger, problems = gates.load_ledger(LEDGER)
         self.assertEqual(problems, [])
-        self.assertEqual(ledger, [])
+        gated = {(g.path, g.gate) for g in gates.GATED}
+        for entry in ledger:
+            self.assertIn((entry.path, entry.gate), gated, entry.path)
 
     def test_real_repository_warns_only_in_normal_mode(self):
         code, output = self.run_main(repo=REPO)
