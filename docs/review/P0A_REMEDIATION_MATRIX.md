@@ -15,8 +15,8 @@ a passing test or an agent review never approves a finding.
 `crates/aegisq-cli/tests/p0a_remediation.rs` checks that every entry has the
 five fields and that a standards table states what was checked.
 
-Sections: TLS (P0A-R-tls, this revision). The PS, LD and VK sections are added
-by their workstreams; P0A-R-packet completes the matrix.
+Sections: TLS (P0A-R-tls) and PS (P0A-R-pseudonymization). The LD and VK
+sections are added by their workstreams; P0A-R-packet completes the matrix.
 
 ## TLS
 
@@ -200,5 +200,268 @@ configure may never offer hybrid groups; their records will say `classical`.
 Hybrid key exchange terminates wherever TLS terminates (a load balancer in
 front of the gateway, the provider's edge), which the gateway's record cannot
 see beyond its own connection.
+
+**Status:** proposed, awaiting human review
+
+## PS
+
+Design changed: [pseudonymization-dlp.md](../design/pseudonymization-dlp.md)
+sections 2.2.1, 2.2.2, 2.2.4 (revised), 2.2.5, 2.2.6 and 2.3 (new), 3.1
+(revised), 3.5 (rewritten), 3.6 (new), 7.1, 7.2 (revised), 7.4 (new), 12, 13
+and 14 (new); [data-policy.md](../design/data-policy.md) sections 4.3 and 5.3
+(transform and declassification text), 15 decision 6 and 16; threat rows
+P32, P36, P91 (corrected) and P106 to P110, gaps G56 to G60 in
+[privacy-threat-model.md](../design/privacy-threat-model.md). The evidence
+below cites the text on `dev/2.x` at commit `d5c8183` (before this revision);
+line numbers are of that text.
+
+### PS standards and specifications
+
+Checked on 2026-12-13 against the RFC Editor (rfc-editor.org, plain-text
+RFCs), the WHATWG HTML Living Standard (html.spec.whatwg.org) and the GitHub
+Flavored Markdown specification (github.github.com/gfm). "Verified" means the
+section number and title, and the statement the design relies on, were read
+in the primary source on that date. Nothing here is cryptographic beyond the
+randomness source, which stays a G-CRYPTO item.
+
+| Source | Version or date | Sections | What the design relies on | Verification |
+|---|---|---|---|---|
+| RFC 3629, UTF-8, a transformation format of ISO 10646 (STD 63) | November 2003 | 3 UTF-8 definition; 4 Syntax of UTF-8 Byte Sequences | "Implementations of the decoding algorithm above MUST protect against decoding invalid sequences" (overlong forms, surrogates); section 7.4 halts on invalid UTF-8 instead of replacing it | verified 2026-12-13 (rfc-editor.org/rfc/rfc3629.txt, section 3 text read) |
+| RFC 8259, The JavaScript Object Notation (JSON) Data Interchange Format (STD 90) | December 2017 | 7 Strings; 8.2 Unicode Characters; 9 Parsers | JSON string escaping for values restored into tool arguments (section 3.5 step 4); a parser "may set limits" on text size, nesting depth and string length (section 9), which section 7.4 sets | verified 2026-12-13 (rfc-editor.org/rfc/rfc8259.txt, section 9 text read; section 7 title) |
+| WHATWG HTML Living Standard, Server-sent events | Living standard, read 2026-12-13 | 9.2.5 Parsing an event stream | The `text/event-stream` ABNF, UTF-8 encoding, CR, LF or CRLF line ends; events end at a blank line, so a parser must keep state across reads (section 7.4) | verified 2026-12-13 (html.spec.whatwg.org/multipage/server-sent-events.html; a living standard has no fixed version, so the reviewer must re-read it) |
+| GitHub Flavored Markdown Spec | 0.29-gfm (2019-04-06) | 6.9 Autolinks (extension) | Extended autolinks start at a line start, after whitespace or after `*`, `_`, `~`, `(`; after a valid domain "zero or more non-space non-`<` characters may follow", so `⟦` does not end an autolink (the P98 case in section 3.5) | verified 2026-12-13 (github.github.com/gfm, section 6.9 text read) |
+| CommonMark Spec | 0.31.2 | none | A candidate renderer grammar for section 3.5; not relied on in the first release, which restores into structured plain text only | unverified (current version number seen on spec.commonmark.org; no section read) |
+| RFC 2606, Reserved Top Level DNS Names (BCP 32) | June 1999 | 2 TLDs for Testing, & Documentation Examples | `.invalid` for format-shaped e-mail surrogates (section 2.2.1, unchanged) | verified 2026-12-13 (rfc-editor.org/rfc/rfc2606.txt) |
+| RFC 6761, Special-Use Domain Names | February 2013 | 6.4 Domain Name Reservation Considerations for "invalid." | Name resolution libraries SHOULD treat `.invalid` names as non-existent | verified 2026-12-13 (rfc-editor.org/rfc/rfc6761.txt, section 6.4 heading and items read) |
+| RFC 5737, IPv4 Address Blocks Reserved for Documentation | January 2010 | 3 Documentation Address Blocks | 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 (section 2.2.1, unchanged) | verified 2026-12-13 (rfc-editor.org/rfc/rfc5737.txt) |
+| RFC 3849, IPv6 Address Prefix Reserved for Documentation | July 2004 | 2 Documentation IPv6 Address Prefix | 2001:DB8::/32 (section 2.2.1, unchanged) | verified 2026-12-13 (rfc-editor.org/rfc/rfc3849.txt) |
+| HTML character references for text content (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`) | WHATWG HTML Living Standard | none | Escaping for values restored into HTML text (section 3.5 step 4); not used in the first release (plain-text renderers only) | unverified (no section read in this pass) |
+| `getrandom` crate (the OS CSPRNG interface named in section 2.2.1) | 0.2.17 and 0.4.4 in this workspace's Cargo.lock | none | Only that an interface to the operating system's CSPRNG exists; the gateway repository pins its own version, and the randomness source is a G-CRYPTO item | unverified (versions from Cargo.lock only) |
+| Collision approximation n(n-1)/2^(b+1) for n identifiers of b random bits | Review input section 2, PS-05 | none | 2^32 identifiers of 128 bits: about 2^-65; 10,000 identifiers: about 1.5 x 10^-31 (section 2.2.2) | unverified (arithmetic in this revision, not a standard; the cryptographic reviewer re-checks it) |
+
+### PS-01: Prohibit automatic restricted-data declassification
+
+**Severity:** High (review input).
+
+**Evidence:** `docs/design/pseudonymization-dlp.md` section 2.2.3, lines 187
+to 189: "pseudonymization alone SHOULD NOT declassify `restricted` data", a
+recommendation; section 12 decision 2 (line 798) the same.
+`docs/design/data-policy.md` section 5.3, line 192: "this design recommends
+that `restricted` is never declassified by pseudonymization alone"; the
+example org (section 12) sets `declassifiable_by = []` for `restricted`, but
+nothing required it. Section 2.2.1, line 142, said credentials are "never
+pseudonymized" without saying tokenization or reversibility, and section 4.3
+of data-policy.md (line 107) did not say that a detector pass cannot lower a
+class. `crates/aegisq-policy/src/data/lint.rs` lines 556 to 591 only warn
+(`restricted-declassifiable`, `restricted-declassified`).
+
+**Proposed correction:** pseudonymization-dlp.md section 2.3 (new), with
+2.2.1, 2.2.3 and decision 2: the class table of the review input as defaults
+(`public` per destination policy, `internal` declared destinations only,
+`confidential` explicit transform and destination policy, `restricted` no
+conventional external inference by default) and three invariants of the
+first release that accepts `pseudonymize`: no transform, pseudonymization in
+particular, declassifies `restricted`; credentials are denied or removed and
+never reversibly pseudonymized or tokenized; a DLP pass alone never lowers a
+class. data-policy.md section 5.3: the parser refuses `pseudonymize` or
+`tokenize` in `restricted`'s `declassifiable_by` and a transform flow naming
+`credentials`, and the engine keeps `restricted` even if such a list reached
+it; section 4.3 states the DLP rule. The parser refuses both kinds today
+(W1-04), so the requirement attaches to the change that accepts them. Threat
+rows P32 (corrected), P106; gap G56.
+
+**Acceptance test:** pseudonymization-dlp.md section 14 test 1: a policy with
+`pseudonymize` or `tokenize` in `restricted`'s `declassifiable_by` is refused
+by the parser, and with that check disabled in a test build the engine still
+decides with the effective class `restricted` (negative control: a build
+that honours the list fails the test); a `credentials` part is denied in
+every enforcing mode under any transform flow, with no mapping created; a
+part in which no detector fires keeps its provenance class.
+
+**Remaining assumptions:** `redact` declassifying `restricted` stays a lint
+warning and an owner decision (data-policy.md section 15 decision 6), not an
+invariant; the human `declassify` operation of data-policy.md section 8.2 is
+unchanged. Context around surrogates still identifies people in
+`confidential` data an org chooses to declassify. The invariant depends on
+credential detection for unbound credentials (threat rows P22, G8).
+
+**Status:** proposed, awaiting human review
+
+### PS-02: Extend identity bindings and reauthorize at rehydration
+
+**Severity:** High (review input).
+
+**Evidence:** `docs/design/pseudonymization-dlp.md` section 2.2.4, line 196:
+the session table key was "(session ID, principal)" only, with no tenant,
+project, workload, effective user, sink, purpose, policy version or expiry
+in the mapping; section 3.1, line 216: condition 1 checked "same session,
+same principal" when the surrogate is found, and nothing required the
+current policy to allow the restoration or said what happens when an
+authorization is revoked while a response streams.
+
+**Proposed correction:** pseudonymization-dlp.md section 2.2.5 (new): a
+binding set per mapping (tenant, project or workspace, session, workload
+identity, effective user and delegation chain, authorized sinks and purpose,
+policy bundle hash and rule id, original class and categories, expiry), each
+checked at restoration. Section 3.1: condition 1 checks the binding set and
+the mapping state; condition 5 (new) makes restoration an authorization of
+its own under the current policy, identity, kill switch and taint, never the
+minting decision reused; a per-namespace authorization epoch, incremented by
+policy change, kill switch, revocation or expiry of identity, user assertion
+or token, session end and erasure, is compared before each release and
+suspends every mapping on a change; replicas restore only under an epoch
+confirmed within a maximum authorization age (starting value 30 seconds).
+Section 2.2.6 (new): the mapping lifecycle state machine (`active`,
+`suspended`, `retired`, `expired`, `revoked`, `dropped`). data-policy.md
+section 5.3 states that a policy change applies to minted surrogates. Threat
+row P107; gap G57.
+
+**Acceptance test:** pseudonymization-dlp.md section 14 tests 2, 3 and 7: a
+surrogate presented in another tenant, project, session, principal,
+workload, user or sink is never restored; revoking the token, changing the
+policy, setting the kill switch or ending the session between two events of
+a stream leaves every later occurrence in surrogate form and halts a
+`fail-closed` stream; a replica that cannot confirm the epoch restores
+nothing; a revocation concurrent with a restoration is never lost. Negative
+control: a build that authorizes only at minting fails tests 2 and 3.
+
+**Remaining assumptions:** text released before a revocation cannot be
+recalled; the maximum authorization age bounds, and does not remove, the
+window in which a replica that has not yet seen a revocation may restore;
+its value and the authoritative epoch source are for the security reviewer
+and depend on the shared state of privacy-architecture.md section 4.4.
+privacy-architecture.md section 4.3 still summarises the older four
+conditions; pseudonymization-dlp.md is normative and the summary is left to
+that document's owner (P0A-R-packet).
+
+**Status:** proposed, awaiting human review
+
+### PS-03: Prevent syntax changes and disclosure after rehydration
+
+**Severity:** Critical (review input).
+
+**Evidence:** `docs/design/pseudonymization-dlp.md` section 3.5, lines 294
+to 331: a six-step order (parse on the surrogate form, guardrails,
+rehydrate, parse again and undo, output DLP, release) that substituted
+original values into the raw text, did not reauthorize each replacement,
+did not encode the value for its context, and did not define the comparison
+after the second parse beyond "no longer plain text"; for unknown client
+grammars it proposed restoring wherever the surrogate is not next to
+non-whitespace.
+
+**Proposed correction:** pseudonymization-dlp.md section 3.5 (rewritten):
+the seven steps of the review input: parse into a typed tree with the
+renderer's grammar; inspect links, markup and proposed tool calls;
+reauthorize each replacement (section 3.1, boundary rule kept); restore
+with context-safe encoding into the node, never splicing, and refuse values
+that cannot be represented safely (line breaks in table cells, control and
+bidirectional characters, NUL); reparse and compare the trees, reverting any
+structural change and denying if a second reparse still differs; final sink
+authorization and output DLP; release only approved output. The first
+release restores only into structured plain-text renderers; Markdown, HTML
+and unknown renderers get no rehydration until modelled and tested. Section
+3.6 (new): the response release state machine. Threat rows P36 (corrected),
+P108; gap G58.
+
+**Acceptance test:** pseudonymization-dlp.md section 14 test 4: for each
+supported renderer, a corpus of original values with markup, URL schemes,
+`www.` prefixes, bidirectional controls and NUL placed next to links,
+autolinks, images, HTML, code and table cells yields no node, link,
+autolink, image or HTML element absent from the surrogate-form parse, and no
+restored value inside a URL; the P98 autolink case is not restored; nothing
+is restored for an unknown renderer. Negative control: a build that splices
+without encoding, or skips the reparse, fails the corpus.
+
+**Remaining assumptions:** the gateway must model each renderer's grammar
+correctly, and renderers change between versions; the structured plain-text
+renderer is a property the deployment declares for a sink, which the
+gateway cannot verify. A value restored as plain text can still mislead a
+human reader (section 9.3).
+
+**Status:** proposed, awaiting human review
+
+### PS-04: Establish bounded streaming release semantics
+
+**Severity:** High (review input).
+
+**Evidence:** `docs/design/pseudonymization-dlp.md` section 7.1, line 521:
+a sliding window with "starting value 512 characters" as the release rule,
+with no limits on decoded response size, markup construct length, SSE line
+length, JSON depth, concurrent streams or time, and no behaviour for
+incomplete UTF-8 or JSON; section 7.2, line 563: `buffer-full` only
+"recommended for sessions tainted `restricted`", so `confidential` sessions
+streamed through the window by default.
+
+**Proposed correction:** pseudonymization-dlp.md section 7.4 (new): a
+bounded stateful parser with a table of starting limits (decoded size,
+inflation ratio, streamed text, SSE line and event, streams per response,
+tool calls and argument size, JSON depth, open construct and URL length,
+declared detector match lengths, hold buffer, concurrency per principal and
+per replica, idle and total time); invalid UTF-8 halts (RFC 3629 section 3)
+and is never replaced and released; the SSE parser keeps state across reads
+(WHATWG HTML 9.2.5); unclosed constructs are released only as inert text;
+any exceeded limit halts under 7.3 and records the limit's name, no length.
+Section 3.6: the release invariant (a byte leaves only when outside held
+constructs, past every detector's maximum match length, final in the typed
+parse, authorized under the current epoch, and through steps 5 and 6).
+Section 7.2: `buffer-full` is the default for `confidential` and
+`restricted` sessions and for every response that may be rehydrated, until
+section 14 passes. Threat row P109; gap G59.
+
+**Acceptance test:** pseudonymization-dlp.md section 14 tests 5 and 6:
+surrogates, detector matches, URLs and constructs split at every byte
+position give the same released output as `buffer-full`; split code points
+are joined; invalid UTF-8, an over-long SSE line, too many streams, too deep
+JSON and an over-long unclosed construct each halt with zero held bytes
+released; over generated streams no byte is released before the release
+invariant holds; a default `confidential` session receives nothing before
+the response is complete. Negative control: a build that releases on the
+512-character window alone fails the split tests for a URL longer than the
+window.
+
+**Remaining assumptions:** the limits are starting values to measure; some
+SDKs present a truncated stream as complete (section 7.3); `buffer-full`
+adds the full response time to the time to first token, which the latency
+budget of privacy-architecture.md section 10 must absorb (not measured).
+
+**Status:** proposed, awaiting human review
+
+### PS-05: Strengthen identifier randomness and collision specification
+
+**Severity:** Medium (review input).
+
+**Evidence:** `docs/design/pseudonymization-dlp.md` section 2.2.1, lines 112
+to 120: "a random identifier with a per-session random prefix, so surrogates
+from two sessions never match each other" (an absolute claim) and "at least
+64 random bits per identifier"; section 2.2.2, lines 160 to 171: collision
+handling without a probability statement, namespace definition or
+concurrency rules; section 13 listed "at least 64 bits" as the G-CRYPTO
+item.
+
+**Proposed correction:** pseudonymization-dlp.md section 2.2.1: 128 random
+bits from the OS CSPRNG, shorter only with measured tokenization results and
+a G-CRYPTO decision; surrogates are public identifiers, not secrets and not
+authentication tokens. Section 2.2.2 (rewritten): the namespace (tenant,
+project, session) and that lookups never leave it; uniqueness within a
+namespace enforced by check-and-redraw against inputs and live, suspended
+and retired identifiers; across namespaces the collision probability about
+n(n-1)/2^(b+1) and harmless; the absolute wording replaced; linearizable
+minting (insert-if-absent on the canonical value) and state changes.
+Section 13 and data-policy.md section 16 updated. Threat rows P91
+(corrected), P110; gap G60.
+
+**Acceptance test:** pseudonymization-dlp.md section 14 tests 7 and 8:
+identifiers carry 128 bits from the OS CSPRNG (negative control: a
+fixed-seed build fails); candidates equal to inputs, live surrogates or
+retired identifiers are redrawn; a colliding real input retires the mapping
+for good; a surrogate presented to another namespace is plain text even
+when the identifier exists there; concurrent minting of one value yields one
+surrogate and never a duplicate identifier.
+
+**Remaining assumptions:** a 26-character identifier costs more model tokens
+and may be copied less faithfully than a short one; the rehydration
+fidelity measurement (section 5.3) decides whether a shorter identifier is
+proposed, as a separate G-CRYPTO item. The randomness source and encoding
+remain G-CRYPTO items.
 
 **Status:** proposed, awaiting human review

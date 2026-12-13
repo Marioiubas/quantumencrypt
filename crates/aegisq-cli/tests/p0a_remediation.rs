@@ -13,6 +13,13 @@
 //! * The TLS design (privacy-architecture.md section 11) answers each TLS
 //!   finding, has a connection state machine, and the threat model has rows
 //!   that cite them.
+//! * The pseudonymization findings PS-01 to PS-05 all have entries
+//!   (P0A-R-pseudonymization); pseudonymization-dlp.md answers each of them,
+//!   has a mapping lifecycle and a response release state machine, the
+//!   seven-step response pipeline and 128-bit identifiers, and no longer says
+//!   surrogates of two sessions "never match"; data-policy.md states the
+//!   PS-01 invariant where classification and transforms meet; the threat
+//!   model has rows that cite each finding.
 //!
 //! These read files only, so they give the same answer in every feature set.
 
@@ -22,10 +29,13 @@ const MATRIX: &str = "docs/review/P0A_REMEDIATION_MATRIX.md";
 const REVIEW: &str = "docs/review/p0a-owner-design-review-2026-12-13.md";
 const ARCH: &str = "docs/design/privacy-architecture.md";
 const THREAT_MODEL: &str = "docs/design/privacy-threat-model.md";
+const DLP: &str = "docs/design/pseudonymization-dlp.md";
+const POLICY: &str = "docs/design/data-policy.md";
 
 const FIELDS: &[&str] = &["Evidence", "Proposed correction", "Acceptance test", "Remaining assumptions", "Status"];
 const STATUS: &str = "proposed, awaiting human review";
 const TLS_FINDINGS: &[&str] = &["TLS-01", "TLS-02", "TLS-03", "TLS-04"];
+const PS_FINDINGS: &[&str] = &["PS-01", "PS-02", "PS-03", "PS-04", "PS-05"];
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -231,6 +241,92 @@ fn tls_design_answers_each_finding() {
     assert!(section.contains("RecordOnly"), "section 11 does not name the probe's record-only verifier");
     let tm = read(THREAT_MODEL);
     for id in TLS_FINDINGS {
+        assert!(tm.lines().any(|l| l.starts_with("| P") && l.contains(id)), "no threat-model row cites {id}");
+    }
+}
+
+#[test]
+fn ps_findings_all_have_entries() {
+    let matrix = read(MATRIX);
+    let ids: Vec<String> = entries(&matrix).into_iter().map(|(id, _)| id).collect();
+    for id in PS_FINDINGS {
+        assert!(ids.iter().any(|i| i == id), "{id} has no entry in {MATRIX}");
+    }
+}
+
+/// The text of the section that starts at the heading line `start` (exact
+/// prefix, e.g. `### 3.5 `) and ends at the next heading of the same or a
+/// higher level.
+fn section<'a>(text: &'a str, start: &str) -> &'a str {
+    let level = start.chars().take_while(|c| *c == '#').count();
+    let begin = text.find(&format!("\n{start}")).unwrap_or_else(|| panic!("no section {start:?}")) + 1;
+    let rest = &text[begin..];
+    let mut end = rest.len();
+    let mut offset = 0;
+    for (n, line) in rest.split_inclusive('\n').enumerate() {
+        if n > 0 {
+            let hashes = line.chars().take_while(|c| *c == '#').count();
+            if hashes > 0 && hashes <= level && line[hashes..].starts_with(' ') {
+                end = offset;
+                break;
+            }
+        }
+        offset += line.len();
+    }
+    &rest[..end]
+}
+
+#[test]
+fn section_helper_stops_at_the_next_heading() {
+    let text = "# T\n## 3. A\n### 3.1 B\nb\n#### 3.1.1 C\nc\n### 3.2 D\nd\n## 4. E\n";
+    assert_eq!(section(text, "### 3.1 "), "### 3.1 B\nb\n#### 3.1.1 C\nc\n");
+    assert_eq!(section(text, "## 3. "), "## 3. A\n### 3.1 B\nb\n#### 3.1.1 C\nc\n### 3.2 D\nd\n");
+}
+
+#[test]
+fn pseudonymization_design_answers_each_finding() {
+    let dlp = read(DLP);
+    for id in PS_FINDINGS {
+        assert!(dlp.contains(id), "{DLP} does not answer {id}");
+    }
+    // PS-02 and PS-04: the two state machines the plan asks for.
+    let lower = dlp.to_lowercase();
+    assert!(lower.contains("mapping lifecycle state machine"), "{DLP} has no mapping lifecycle state machine");
+    assert!(lower.contains("response release state machine"), "{DLP} has no response release state machine");
+    // PS-03: the typed seven-step pipeline with a reparse before release.
+    let pipeline = section(&dlp, "### 3.5 ");
+    assert!(pipeline.contains("PS-03"), "section 3.5 does not answer PS-03");
+    for step in 1..=7 {
+        assert!(pipeline.contains(&format!("\n{step}. ")), "section 3.5 has no step {step}");
+    }
+    assert!(!pipeline.contains("\n8. "), "section 3.5 has more than seven steps");
+    assert!(pipeline.to_lowercase().contains("reparse"), "section 3.5 does not reparse after restoring");
+    // PS-05: 128-bit identifiers, the collision bound, and no absolute claim.
+    assert!(dlp.contains("128 random bits"), "{DLP} does not specify 128-bit surrogate identifiers");
+    assert!(dlp.contains("n(n-1)/2^(b+1)"), "{DLP} does not state the collision bound");
+    assert!(!lower.contains("never match each other"), "{DLP} still says surrogates of two sessions never match");
+    assert!(!dlp.contains("at least 64 random bits"), "{DLP} still names the 64-bit minimum");
+    // PS-01: an invariant, not a recommendation.
+    assert!(!dlp.contains("SHOULD NOT declassify"), "{DLP} still states PS-01 as a recommendation");
+}
+
+#[test]
+fn data_policy_states_the_declassification_invariant() {
+    let policy = read(POLICY);
+    let flows = section(&policy, "### 5.3 ");
+    assert!(flows.contains("PS-01"), "{POLICY} section 5.3 does not state the PS-01 invariant");
+    assert!(
+        !flows.contains("this design recommends that `restricted` is never declassified"),
+        "{POLICY} 5.3 still recommends rather than requires"
+    );
+    let classes = section(&policy, "### 4.3 ");
+    assert!(classes.contains("never lowers"), "{POLICY} section 4.3 does not say a detector pass never lowers a class");
+}
+
+#[test]
+fn threat_model_cites_each_ps_finding() {
+    let tm = read(THREAT_MODEL);
+    for id in PS_FINDINGS {
         assert!(tm.lines().any(|l| l.starts_with("| P") && l.contains(id)), "no threat-model row cites {id}");
     }
 }

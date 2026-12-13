@@ -8,6 +8,22 @@ PR-crypto-design-4 (section 3.5), -5 (section 7.1), -6 (sections 10.3 and
 For the cryptographic items the text records the concern and a proposed
 direction for the human cryptographic reviewer; it decides nothing.
 
+Revised 2026-12-13 (workstream P0A-R-pseudonymization) for findings PS-01 to
+PS-05 of the P0a design review input
+([p0a-owner-design-review-2026-12-13.md](../review/p0a-owner-design-review-2026-12-13.md)):
+the classification invariant (section 2.3, PS-01), the mapping binding set,
+reauthorization at rehydration and the mapping lifecycle state machine
+(sections 2.2.5, 2.2.6 and 3.1, PS-02), the seven-step typed response
+pipeline with context-safe restoration (section 3.5, PS-03), bounded
+streaming and the release invariant with full buffering by default for
+`confidential` (sections 3.6 and 7.4, PS-04), and 128-bit identifiers with
+collision, concurrency and namespace semantics (sections 2.2.1 and 2.2.2,
+PS-05). Section 14 lists the acceptance tests. Each change is a proposal
+awaiting human review; the remediation matrix
+([P0A_REMEDIATION_MATRIX.md](../review/P0A_REMEDIATION_MATRIX.md)) holds each
+finding's evidence, acceptance test and open assumptions. Nothing here is
+approved.
+
 Related designs in the same round: the privacy architecture
 ([privacy-architecture.md](privacy-architecture.md), which fixes the request
 lifecycle, wire compatibility, fail-closed semantics and the confused-deputy
@@ -44,7 +60,7 @@ What this design cannot do, stated up front:
 | Limit | Consequence |
 |---|---|
 | Detectors are probabilistic | A detector miss never allows anything. Fail-closed decisions rest on provenance labels and taint (data-policy.md section 4.3). Content detection is a second line |
-| Pseudonymization is not anonymization | Context around a surrogate ("the CFO of our Lisbon subsidiary") can identify the person. Surrogates leak equality and frequency within a session |
+| Pseudonymization is not anonymization | Context around a surrogate ("the CFO of our Lisbon subsidiary") can identify the person. Surrogates leak equality and frequency within a session. So pseudonymization never declassifies `restricted` data and never applies to credentials (section 2.3, PS-01) |
 | The gateway sees plaintext | Local transforms protect against the provider, not against a compromised gateway. The gateway is a high-value target and is hardened as such |
 | Model output is attacker-influenced | Any value the gateway puts back into output can be steered by injected instructions. Rehydration is a confused-deputy risk (section 3) |
 | Guardrails narrow channels, they do not close them | A model can leak data in plain prose to an authorised reader, by paraphrase, or through hosts on the allow-list. Section 9 lists what is not covered |
@@ -109,17 +125,25 @@ type and a random identifier, for example `⟦EMAIL·k7f3q2m9⟧`:
   characters to choose by testing against models; plain ASCII
   `[[EMAIL_k7f3q2m9]]` is the fallback);
 - the entity type, so the model knows what kind of value it is;
-- a random identifier with a per-session random prefix, so surrogates from
-  two sessions never match each other.
+- a random identifier of 128 random bits (PS-05), written in a lower-case
+  base32 alphabet without padding (26 characters).
 
 Security property (part of the G-CRYPTO item below): surrogates are sent to
-the provider, so they are **not secrets** and the design never relies on
-them being unguessable. The property that matters is a negligible chance of
-accidental collision with model output or user text. Identifiers are drawn
-from the operating system's CSPRNG (`getrandom`) with at least 64 random bits
-per identifier (the 8-character example above has only about 41 bits and is
-illustrative). The confused-deputy protection rests on the session,
-principal and sink rules of section 3.1, never on the identifier.
+the provider, so they are **public identifiers, not secrets and not
+authentication tokens** (PS-05). The design never relies on them being
+unguessable, and holding a surrogate grants nothing: rehydration is decided
+by the mapping's binding set and a fresh authorization (sections 2.2.5 and
+3.1), never by possession of the string. The property that matters is a
+negligible chance of accidental collision with model output, user text or
+another live surrogate. Identifiers are drawn from the operating system's
+CSPRNG (through the `getrandom` crate) with **128 random bits** per
+identifier (the 8-character example above has only about 41 bits and is
+illustrative). The review input preferred 128 bits over the earlier 64-bit
+minimum; a shorter identifier needs measured tokenization results (how
+models copy long identifiers, section 5.3) and is a G-CRYPTO decision, not a
+deployment setting. The confused-deputy protection rests on the binding,
+session, principal and sink rules of sections 2.2.5 and 3.1, never on the
+identifier.
 
 Tagged surrogates cannot be mistaken for real values. They do not pass
 validation in other systems (an email field, a payment API). They make
@@ -139,7 +163,7 @@ cannot belong to a real entity:
 | Payment card number | Random digits with a deliberately wrong Luhn check digit and an issuer prefix not used by real cards (prefix choice to confirm) | MUST fail Luhn, so it fails standard validation. A model may "correct" the check digit, which causes a silent rehydration miss; fidelity fixtures count this (section 5.3) |
 | IBAN | Correct country and length, deliberately wrong ISO 7064 mod-97 check digits | MUST fail the check |
 | Person name, address, free-text identifiers | Tagged only | Synthetic names collide with real people |
-| Secrets and credentials | Never pseudonymized | Always redacted or denied (`aegisq.credential-egress`) |
+| Secrets and credentials | Never pseudonymized, never tokenized | Always denied (`aegisq.credential-egress`) or removed; never reversible (section 2.3, PS-01) |
 
 Format-shaped surrogates have two known risks, which is why they are opt-in:
 they can collide with a real value elsewhere in the conversation, and a
@@ -157,18 +181,60 @@ the session MUST be checked against the live format-shaped surrogates, and a
 surrogate that also occurs as real text is retired (no longer rehydrated)
 from that point.
 
-#### 2.2.2 Collisions
+#### 2.2.2 Collisions, namespaces and concurrency (PS-05)
 
-A surrogate MUST NOT equal any string that occurs in the session's inputs,
-and MUST NOT equal another live surrogate. On generation, the gateway checks
-the candidate against the session table and against the current request text
-and redraws on a match. A real value equal to a live surrogate can also
-arrive in a later turn. Each later turn therefore checks its inputs against
-the live surrogates. On a match, the input string is treated as user data:
-the gateway re-mints that surrogate (and stops rehydrating the old one) or
-disables rehydration for it. A model may later produce a string equal to a
-tagged surrogate on its own; with at least 64 random bits this is
-negligible.
+**Namespace.** A mapping lives in exactly one namespace, the key of its
+session table: (tenant, project or workspace, session ID), with the rest of
+the binding set of section 2.2.5 checked on every use. A lookup never leaves
+its namespace. A surrogate string that is not in the namespace of the
+request being processed is plain text, whatever its form.
+
+**Within a namespace, uniqueness is enforced, not probable.** A surrogate
+MUST NOT equal any string that occurs in the session's inputs, MUST NOT equal
+another surrogate of the namespace in any state (live, suspended or retired,
+section 2.2.6), and MUST NOT equal a retired identifier. On generation, the
+gateway checks the candidate against the session table, its retired
+identifiers and the current request text, and redraws on a match. A real
+value equal to a live surrogate can also arrive in a later turn. Each later
+turn therefore checks its inputs against the live surrogates. On a match,
+the input string is treated as user data: the mapping is retired (no longer
+rehydrated) and the value gets a new surrogate if it is still to be
+pseudonymized.
+
+**Across namespaces, collisions are possible and harmless.** Two namespaces
+draw independently, so the same identifier can occur in both. The
+probability that any two of n identifiers drawn with b random bits are
+equal is approximately n(n-1)/2^(b+1). With b = 128: n = 2^32 identifiers
+minted over the life of a deployment gives about 2^-65; a full session of
+10,000 identifiers gives about 1.5 x 10^-31. Such a collision has no effect,
+because a lookup never leaves its namespace. The earlier wording, that
+surrogates from two sessions "never match", was absolute and is replaced by
+this statement: negligible collision probability, plus enforced namespace
+isolation.
+
+**Model output.** A model may produce a string equal to a tagged surrogate
+of the namespace on its own; with 128 random bits this is negligible, and a
+match still passes the authorization of section 3.1 before anything is
+restored.
+
+**Concurrency (normative, G-SEC).** One session can have several requests
+in flight (parallel tool calls, two browser tabs, retries). Operations on a
+namespace are linearizable:
+
+- Minting is insert-if-absent on the canonical form of the original value:
+  two concurrent requests that carry the same value get the same surrogate,
+  and two concurrent draws of the same identifier cannot both be inserted.
+- A state change of a mapping (suspend, retire, revoke, expire, section
+  2.2.6) and the namespace's authorization epoch (section 3.1) are updated
+  atomically with respect to rehydration: a restoration reads one consistent
+  snapshot of the mapping, its state and the epoch, and an epoch change after
+  that snapshot sends the restoration back through reauthorization before
+  release (section 3.6).
+- A request never sees a mapping that a concurrent request minted for a
+  different namespace, and bounds (section 2.2.4) are counted atomically, so
+  concurrent requests cannot together exceed them.
+- A replica restart or loss drops the namespace (no replication); in-flight
+  streams on it then rehydrate nothing further.
 
 #### 2.2.3 Equality and frequency leakage
 
@@ -185,16 +251,17 @@ policy can choose per category:
 | Redact | Hidden | None |
 
 Because of this leakage, and because context identifies people,
-pseudonymization alone SHOULD NOT declassify `restricted` data
-(data-policy.md section 5.3 makes the same recommendation).
+pseudonymization never declassifies `restricted` data. This is an invariant
+of the first release, not a recommendation (section 2.3, PS-01;
+data-policy.md section 5.3).
 
 #### 2.2.4 Session table: lifetime and storage
 
 | Property | Rule |
 |---|---|
 | Location | Process memory of one gateway replica. Never written to disk, the audit log, metrics, traces or crash reports |
-| Key | (session ID, principal). The session ID is minted by the gateway and bound to the authenticated principal: at least 128 bits from the CSPRNG, opaque, always checked against the authenticated principal, never sufficient on its own to authorise anything, and never logged in clear. A client-supplied session ID is accepted only if it is already bound to the same principal |
-| Contents | Original value, its class and categories, the surrogate, the minting request's ID |
+| Key | The namespace (tenant, project or workspace, session ID) of section 2.2.2; every use also checks the rest of the binding set (section 2.2.5). The session ID is minted by the gateway and bound to the authenticated principal: at least 128 bits from the CSPRNG, opaque, always checked against the authenticated principal, never sufficient on its own to authorise anything, and never logged in clear. A client-supplied session ID is accepted only if it is already bound to the same principal |
+| Contents | Original value, its class and categories, the surrogate, the binding set (section 2.2.5), the mapping's state (section 2.2.6), the minting request's ID |
 | Bounds | Maximum entries and bytes per session and per replica (starting values to measure: 10,000 entries and 4 MiB per session). On reaching a bound, further values are redacted, not pseudonymized, or the request is denied in fail-closed scopes. `max_distinct_entities` in data-policy.md section 9 is enforced from the same count |
 | Lifetime | An idle timeout and an absolute maximum (starting values: 30 minutes idle, 24 hours absolute), and explicit end of session. On expiry the table is dropped |
 | Erasure | Values are overwritten on drop (best effort; it does not reach copies made by the allocator, the kernel or swap). Deployments SHOULD disable core dumps and swap for gateway processes |
@@ -203,6 +270,104 @@ pseudonymization alone SHOULD NOT declassify `restricted` data
 A per-replica table is a deliberate choice. A shared table (a cache cluster)
 would put every live original value of every session in one more system.
 That is deferred and would need its own design and review.
+
+#### 2.2.5 The binding set of a mapping (PS-02)
+
+A mapping is bound at minting to everything its later use depends on. The
+binding set is stored with the mapping, is never sent to the provider, and
+is never written to a log, metric or decision record (the decision record
+carries rule ids and counts only, as before).
+
+| Binding | Value at minting | Checked at rehydration |
+|---|---|---|
+| Tenant | The tenant of the authenticated request | Equal |
+| Project or workspace | The scope of the request | Equal |
+| Session | The gateway-minted session ID (section 2.2.4) | Equal; the session is open |
+| Workload identity | The authenticated workload (SPIFFE ID or OIDC workload subject, privacy-architecture.md section 6) | Equal, and the identity is still valid (not expired, not revoked) |
+| Effective user | The end user the workload acts for, with the delegation chain when there is one | Equal, and the user assertion is still valid |
+| Authorized sinks and purpose | The sinks the minting rule's `rehydrate_to` lists, and the operation (for example `llm.chat`) | The receiving sink is in the list and the operation is the same |
+| Policy version | The SHA-256 of the effective policy bundle and the id of the rule that minted the mapping | Equal; or, if the bundle changed, the rehydration decision is evaluated again under the current bundle and must still allow it |
+| Original class and categories | Before any transform (data-policy.md section 5.3) | The sink is cleared for them under the current bundle |
+| Expiry | Idle and absolute limits (section 2.2.4) | Not passed |
+
+A missing or unreadable binding is a failed check. The binding set is the
+input of reauthorization (section 3.1); it does not replace it: equality of
+the bindings is necessary, and the current policy must also allow the
+restoration.
+
+#### 2.2.6 Mapping lifecycle state machine (PS-02, PS-05)
+
+Each mapping is in exactly one state. Only `active` mappings are restored,
+and only after reauthorization (section 3.1) succeeds for the occurrence at
+hand.
+
+```text
+                 mint (insert-if-absent, section 2.2.2)
+                                |
+                                v
+   reauthorization allows +-> active --- real input equals it ---> retired
+            +-------------|     |        (section 2.2.2)              |
+            |                   | epoch change (policy, kill          |
+            |                   | switch, identity, token)            |
+            |                   v                                     |
+            +-------------- suspended                                 |
+                                | reauthorization denies              |
+                                v                                     |
+   session end, principal   revoked  <---- (from active, suspended,   |
+   or token revoked, kill       |           retired)                  |
+   switch, erasure ------------>|                                     |
+                                |       expired <-- idle or absolute  |
+                                |          |        limit (from active,
+                                v          v        suspended, retired)
+                       dropped (namespace drop; values overwritten,
+                                best effort)
+```
+
+| State | Restored? | Entered by | Left by |
+|---|---|---|---|
+| `active` | Yes, after reauthorization of each occurrence | Minting | An epoch change (to `suspended`), a colliding real input (to `retired`), expiry, revocation |
+| `suspended` | No; held text keeps the surrogate form until reauthorization ends | An authorization epoch change of the namespace (section 3.1): a new policy bundle, a kill-switch change, a credential or identity change | Reauthorization allows (to `active`) or denies (to `revoked`) |
+| `retired` | Never again | A real input equal to the surrogate (section 2.2.2) | Expiry or revocation; the identifier stays reserved until the namespace is dropped, so it is never reissued |
+| `expired` | No | Idle or absolute limit | Drop with the namespace |
+| `revoked` | No | Session end, a revoked principal or token, a kill switch for the destination, an erasure request, a denied reauthorization | Drop |
+| `dropped` | No | Namespace drop | (final) |
+
+Transitions are linearizable per namespace (section 2.2.2). No transition
+leads back to `active` from `retired`, `expired`, `revoked` or `dropped`.
+A replica restart drops every namespace it held.
+
+### 2.3 What a transform may do to a class (PS-01, normative)
+
+Pseudonymization is not anonymization. The rules in bold below, and the
+"further rules" after the table, are invariants of the first release that
+enables `pseudonymize`: a policy cannot relax them, and the gateway enforces
+them even if a policy file says otherwise (the policy parser refuses such a
+file, data-policy.md section 5.3). The other cells are defaults of the
+first release; an org changes them only in words in its org file, and
+`policy lint` must warn about every such change (a lint requirement on the
+change that accepts `pseudonymize`; today's lint warns only about
+`restricted` declassification).
+
+| Class or category | What may reach a conventional external inference destination (a declared `llm` or `embedding` destination with `tee = "none"`) |
+|---|---|
+| `public` | What the destination policy allows |
+| `internal` | Only declared, approved destinations whose flows allow it |
+| `confidential` | Only with an explicit transform flow and a destination policy that allow it. A transform lowers the class for the destination check only where the flow sets `declassifies_to` and the class's `declassifiable_by` lists the transform kind; it is never implied |
+| `restricted` | Nothing by default: restricted data goes only to `internal-model` destinations (and, after P2, to attested destinations with `tee = "required"`). **No transform, and pseudonymization in particular, declassifies `restricted`.** An org that lifts this default names the destinations in its org file, and even then no transform lowers the class |
+| `credentials` (any class) | Denied (`aegisq.credential-egress`) or removed. **Never reversibly pseudonymized and never tokenized**: no mapping is ever created for a credential, so no credential can be restored into output |
+
+Further rules:
+
+- **A DLP pass alone never lowers a class.** Detectors only raise a class
+  and add categories (data-policy.md section 4.3). A detector that finds
+  nothing in a part, or a redaction that removed every match it found,
+  leaves the part's class as provenance set it.
+- **The original class travels with the data.** Taint, audit, sink
+  clearance at rehydration and later tool calls use the class before the
+  transform (data-policy.md section 5.3); only the current request's
+  destination check uses `declassifies_to`.
+- **Uninspectable content stays `restricted`** in enforcing modes (section
+  6.3), so pseudonymization cannot lower its class either.
 
 ## 3. Rehydration
 
@@ -213,9 +378,12 @@ instruct the model to print a surrogate somewhere useful to an attacker: in a
 URL, in a tool call, or in text sent to a different user. Rehydration MUST
 happen only when all of the following hold:
 
-1. **Same session, same principal.** The surrogate was minted in this
-   session for this principal. A surrogate string from another session, from
-   another principal, or that the gateway never minted is plain text.
+1. **Same namespace, same bindings.** The surrogate was minted in this
+   namespace (tenant, project, session), and the request's workload
+   identity, effective user, sink and operation equal the mapping's binding
+   set (section 2.2.5). A surrogate string from another namespace, from
+   another principal, or that the gateway never minted is plain text. The
+   mapping is `active` (section 2.2.6).
 2. **Cleared sink.** The sink that receives the rehydrated value is listed in
    the rule's `rehydrate_to` and is cleared for the original value's class
    and categories. The default sink list is "the calling principal's response
@@ -234,9 +402,44 @@ happen only when all of the following hold:
    whatever the sink. This removes the simplest exfiltration path (section 9).
 4. **Exact match.** The output contains the minted, tagged surrogate exactly.
    Format-shaped surrogates are not rehydrated in the MVP (section 2.2.1).
+5. **Authorized now, not only at minting (PS-02).** Rehydration is an
+   authorization decision of its own, made when the value would be restored,
+   under the current policy bundle, the current identity of the workload and
+   user, the current kill-switch state and the current session taint:
+   the sink must be cleared for the mapping's original class and categories,
+   the rule that permits restoring into that sink must still exist, and the
+   identity and user assertion must still be valid. The decision made when
+   the surrogate was minted is never reused as the authorization to restore
+   it. If the policy bundle changed since minting, the decision is evaluated
+   again under the new bundle; a policy that no longer allows it leaves the
+   surrogate in place.
 
 When any condition fails, the surrogate stays in the output and the audit
 record counts it (count only, no value).
+
+**Revocation during a streaming response (normative, PS-02).** Each
+namespace has an *authorization epoch*, a counter that is incremented by any
+event that can withdraw an authorization: a new policy bundle, a kill-switch
+change for the destination or principal, the revocation or expiry of the
+workload identity, the user assertion or a delegated token, the end of the
+session, and an erasure request. Every restoration records the epoch it was
+authorized under (section 3.6). Before each release of held text that
+contains a restored value, the gateway compares that epoch with the current
+one; if it changed, every mapping of the namespace is `suspended` and the
+held restorations are reauthorized under the new state before anything more
+is released. A denied reauthorization reverts the held occurrences to the
+surrogate form (and revokes the mapping); in a `fail-closed` scope the stream
+then halts under section 7.3. Text already released before the epoch changed
+cannot be recalled; the decision record notes that the revocation arrived
+mid-stream (flag only). The original authorization never stays valid for the
+rest of a stream that was authorized before the revocation.
+
+In a deployment with several replicas, an epoch change reaches replicas at
+different times. A replica rehydrates only under an epoch it has confirmed
+with the authoritative source within a maximum authorization age (starting
+value 30 seconds, to measure); when it cannot confirm, it rehydrates nothing
+(the surrogates stay) and, in `fail-closed` scopes, denies. The design does
+not promise instant global revocation; it bounds the window by that age.
 
 ### 3.2 Model-mangled surrogates
 
@@ -268,7 +471,8 @@ content block in Anthropic Messages):
   the buffer would ever exceed that bound, that is a bug: the stream is
   treated as an internal error (deny in enforcing modes,
   privacy-architecture.md section 9).
-- At end of stream, held text is flushed unchanged.
+- At end of stream, held text is flushed unchanged, subject to the release
+  invariant and the end-of-stream rules of sections 3.6 and 7.4.
 
 Tool-call arguments stream as partial JSON fragments. They are not
 rehydrated or released piecemeal. The gateway buffers each tool call's
@@ -291,44 +495,145 @@ the existing surrogate, so the model sees one consistent token. New values
 found in tool results are detected and pseudonymized or redacted under the
 same rules as user input.
 
-### 3.5 Order of processing on a response stream (normative, G-SEC)
+### 3.5 The typed response pipeline (normative, G-SEC; PS-03)
 
-If rehydration ran first, an original value could be restored inside a link
-before the guardrails act. If the guardrails ran on text that had not been
-parsed, the "never inside a URL" rule would have nothing to stand on (threat
-rows P36, G18). Each response stream is processed in this fixed order:
+Restoring an original value into model output is a substitution into text
+whose syntax the gateway does not control. Without a guarantee that the
+substitution cannot change the surrounding syntax, a restored value can
+close a construct and open another (a value containing `](` or `<`), end up
+inside a URL the client autolinks, or turn into active content. The review
+input calls this a critical design blocker. Each response, and each tool
+call's arguments once buffered whole, therefore passes these seven steps in
+this order, and nothing reaches the client that has not passed all seven:
 
-1. Parse markup, links, image targets, HTML and URLs on the **surrogate
-   form** of the text (as received from the provider).
-2. Apply the exfiltration guardrails of section 9 to that parse.
-3. Rehydrate only inside text spans that step 1 classified as plain text and
-   that the sink is cleared for (section 3.1). Never inside URL, link, image
-   or attribute spans. A surrogate is rehydrated only when the characters
-   on both sides of it are URL-terminating boundaries in the grammar of
-   the client that renders the text (start or end of the span, whitespace,
-   or a character the client's autolinker stops at).
-4. Parse the rehydrated text again, with the same parser and the client
-   grammar of step 3, and undo the rehydration of any span that is no longer
-   plain text in that parse (it goes back to the surrogate).
-5. Run output DLP (section 7) on the result.
-6. Release the text to the client, subject to the hold-back of section 3.3.
+1. **Parse into a typed structure**, on the **surrogate form** of the text
+   (as received from the provider), with the grammar of the receiving sink's
+   renderer (below). The result is a tree of typed nodes: plain-text runs,
+   code spans and blocks, emphasis and other inline markup, links and their
+   targets, images and their targets, raw HTML, bare URLs (with the client's
+   autolink rules), and proposed tool calls with their arguments parsed
+   against the pinned schema (section 8.2). Output that does not parse under
+   the bounds of section 7.4 is a parse failure: deny in enforcing modes.
+2. **Inspect links, markup and proposed tool calls** on that tree: the
+   exfiltration guardrails of section 9 (image and link allow-lists, query
+   strings, HTML and `data:` URIs, bare URLs) and the tool clearance and
+   argument checks of section 8. Neutralisation rewrites nodes in the tree,
+   never the raw text.
+3. **Reauthorize each replacement.** For every surrogate occurrence, check
+   the five conditions of section 3.1 for that occurrence: binding set and
+   state, sink clearance under the current policy, exact match, and its
+   position. An occurrence is a candidate only if it lies inside a
+   plain-text node that step 2 left in place, and only when the characters
+   on both sides of it are URL-terminating boundaries in the renderer's
+   grammar (start or end of the node, whitespace, or a character the
+   client's autolinker stops at). Never inside a URL, link, image, attribute,
+   raw HTML, or a code span or block of a rendering sink. Each candidate
+   records the authorization epoch it was checked under (section 3.1).
+4. **Restore with context-safe encoding.** The original value is placed as
+   the content of its plain-text node and serialised with the escaping of
+   that node's context, never spliced into the raw text: for Markdown, every
+   character that the renderer's grammar treats as markup or as an autolink
+   trigger is escaped; for HTML text, the HTML character references for `&`,
+   `<`, `>`, `"` and `'`; inside a JSON string (tool arguments, structured
+   output), JSON string escaping (RFC 8259 section 7). A value that contains
+   a character that cannot be represented safely in its context (a line
+   break in a table cell or heading, a C0 or C1 control character, a Unicode
+   bidirectional control, NUL) is not restored: the occurrence keeps its
+   surrogate.
+5. **Reparse and validate.** The restored output is parsed again with the
+   same grammar and the same bounds, and the new tree is compared with the
+   tree of step 2: it must have the same nodes, the same kinds, the same
+   link and image targets and the same tool-call arguments, and may differ
+   only in the content of the restored plain-text nodes. Any other
+   difference (a new link or autolink, a node that changed kind, a merged or
+   split node) reverts the restorations in the affected nodes to the
+   surrogate form, and the reparse is repeated once. If the output still
+   differs, it is not released: deny in enforcing modes (halt under section
+   7.3 for a stream).
+6. **Final sink authorization and output DLP.** The sink is checked once
+   more for the highest original class and the categories of every value
+   restored into this output, under the current epoch, and output DLP
+   (section 7) runs on the restored output. A detector hit in a restored
+   value counts as in any other output (a restored value is the user's own
+   data, but it can still be a secret that must not reach this sink).
+7. **Release only approved output**, under the release invariant of section
+   3.6 and the bounds of section 7.4.
 
-**Why steps 3 and 4 (proposal answering PR-crypto-design-4; threat row
-P98).** Step 1 parses once, on the surrogate form. A client autolinker, for
-example a GitHub Flavored Markdown one, does not stop at the surrogate
-delimiters `⟦` or `[`, so in `https://allowed.example/track?u=⟦EMAIL·…⟧` the
-parser of step 1 can end the URL before the surrogate and call the surrogate
-plain text, while the client extends the URL over the restored value and
-renders a link that carries an e-mail address to `allowed.example`. Section
-9.2 now also lists bare URLs. Which client grammars the gateway models (GFM,
-CommonMark, chat clients' own markup) and what it does for a client whose
-grammar it does not know (proposed: treat every surrogate adjacent to
-non-whitespace as inside a URL, so it is not rehydrated) are open questions
-for the P0a security reviewer. This is a parsing rule (G-SEC), not a
-cryptographic one.
+**Renderer grammars, and the safest first interface.** The gateway models a
+sink's renderer explicitly; each sink in `rehydrate_to` declares its
+renderer. In the first release that enables `pseudonymize`, rehydration is
+done only for sinks whose renderer is **structured plain text**: a client
+that displays text as text, does not execute or render HTML, loads no
+external images, does not autolink, and does not activate tool calls from
+output. For every other renderer (GitHub Flavored Markdown, CommonMark,
+chat clients with their own markup, HTML) and for a renderer the gateway
+does not know, surrogates are left in place until that renderer's grammar
+is modelled, its escaping specified and the adversarial tests of section 14
+pass for it. This replaces the earlier proposal for unknown clients ("do
+not rehydrate next to non-whitespace"): an unknown renderer gets no
+rehydration at all.
 
-Tool-call arguments follow the same order after they are buffered whole.
-privacy-architecture.md section 4.3 refers to this section.
+**Why the boundary rule and the reparse (PR-crypto-design-4; threat row
+P98).** A client autolinker, for example the GitHub Flavored Markdown
+extended autolink (GFM 0.29-gfm section 6.9: after a valid domain, "zero or
+more non-space non-`<` characters may follow"), does not stop at the
+surrogate delimiters `⟦` or `[`, so in
+`https://allowed.example/track?u=⟦EMAIL·…⟧` a parser of the surrogate form
+can end the URL before the surrogate and call the surrogate plain text,
+while the client extends the URL over the restored value and renders a link
+that carries an e-mail address to `allowed.example`. The boundary rule of
+step 3 refuses that candidate; the reparse of step 5 catches any case the
+boundary rule misses, because the client-grammar parse of the restored
+output would show a link that was not in the tree before. Section 9.2 lists
+bare URLs. This is a parsing rule (G-SEC), not a cryptographic one.
+
+privacy-architecture.md section 4.3 refers to this section; where its
+summary lists fewer steps, this section is normative.
+
+### 3.6 Response release state machine (PS-03, PS-04)
+
+Each response (each text stream of it, and each buffered tool call) moves
+through these states. A stream loops through them once per segment that
+becomes releasable; a `buffer-full` response passes them once.
+
+```text
+ receiving --> parsed --> inspected --> reauthorized --> restored --> validated --> approved --> released
+     |           |                          ^               ^  |          |           |        (never
+     |           |                          |               +--+          |           |        recalled)
+     |           |                          |      revert differing       |           |
+     |           |                          |      nodes, reparse once    |           |
+     |           |                          +---------- epoch changed ----------------+
+     |           |                                          |             |
+     v           v                                          v             v
+   halted <------+------------------------- reparse still differs; step 6 denies (fail-closed)
+ (bound, invalid UTF-8,                       (outside fail-closed, a denied step 6 reverts the
+  parse failure)                               occurrences to the surrogate form instead)
+```
+
+| State | Meaning | Next |
+|---|---|---|
+| `receiving` | Bytes are decoded and parsed incrementally (section 7.4) into the hold buffer | `parsed` when a segment is final; `halted` on a bound or decoding failure |
+| `parsed` | Step 1 holds a typed tree for the segment, on the surrogate form | `inspected`; `halted` on a parse failure |
+| `inspected` | Step 2 has applied guardrails and tool checks | `reauthorized` |
+| `reauthorized` | Step 3 has chosen the candidates and recorded the epoch | `restored` |
+| `restored` | Step 4 has encoded the values into their nodes | `validated`, or back to `restored` once after reverting differing nodes (step 5) |
+| `validated` | Step 5 found no structural difference | `approved` after step 6, or `halted` / reverted to the surrogate form if step 6 denies |
+| `approved` | Step 6 passed; the epoch recorded in step 3 is checked against the current one immediately before release | `released`, or back to `reauthorized` if the epoch changed |
+| `released` | The bytes left the gateway | (final for that segment) |
+| `halted` | The stream stops under section 7.3: held text is not released, the upstream request is cancelled, the protocol's error event or a truncated stream is sent | (final) |
+
+**Release invariant (normative).** A byte is released to the client only
+when all of these hold: (a) it is outside every held construct and outside
+the hold-back of sections 3.3 and 7.1; (b) every possible detector match
+that could contain it lies within text already received, because it is at
+least the maximum match length of every enabled detector behind the newest
+received character, or the stream has ended; (c) its node in the typed parse
+is final, so no later character can change its kind under the renderer's
+grammar; (d) any value restored into it was authorized under the epoch that
+is current at release; and (e) steps 5 and 6 passed for its segment.
+Released text is never recalled; when a later decision would need it
+recalled, the stream halts (section 7.3), and that is why `buffer-full` is
+the default for `confidential` (section 7.4).
 
 ## 4. Detectors
 
@@ -519,7 +824,10 @@ its query string. For each text stream the gateway keeps a window:
 - On each event, the new text is appended to the held tail, detectors run
   over the tail plus the new text, and text that is now further back than
   the longest pattern (W, set per policy bundle; starting value 512
-  characters, larger for URLs, section 9) is released to the client.
+  characters, larger for URLs, section 9) is released to the client. W is
+  a lower bound set by the detectors, not a general guarantee: the bounds,
+  the release invariant and the termination rules of sections 3.6 and 7.4
+  (PS-04) decide what may be released.
 - **W counts normalised characters, not raw bytes (proposal answering
   PR-crypto-design-5; threat row P99).** Detectors match the normalised
   text of section 4.1, so the window is measured on it too, and the release
@@ -559,8 +867,12 @@ Scopes choose one of two delivery modes:
 
 | Mode | Behaviour | Use |
 |---|---|---|
-| `window` | Stream through the sliding window | Default for `public` and `internal` sessions |
-| `buffer-full` | Collect the whole response, inspect, then send it (as a single response or replayed as SSE) | Scopes that cannot accept partial delivery; recommended for sessions tainted `restricted` |
+| `window` | Stream through the sliding window | Default for `public` and `internal` sessions in which nothing is rehydrated |
+| `buffer-full` | Collect the whole response (within the bounds of section 7.4), inspect, then send it (as a single response or replayed as SSE) | **Default for sessions tainted `confidential` or `restricted` and for every response into which a value may be rehydrated** (PS-04), until the streaming path passes the adversarial tests of section 14; scopes that cannot accept partial delivery |
+
+A scope may choose `window` for `confidential` sessions only after those
+tests pass for the gateway release and the renderer in use, and only by a
+written change to its policy; the default does not change by itself.
 
 ### 7.3 Halting mid-stream
 
@@ -586,6 +898,71 @@ the partial text as if complete (behaviour to confirm per SDK). This is why
 `buffer-full` exists. Where a guardrail can neutralise rather than halt (for
 example rewriting an image URL, section 9), it does so and the stream
 continues.
+
+### 7.4 Bounded streaming parser and termination (normative, G-SEC; PS-04)
+
+A 512-character sliding window is no general guarantee: URLs, encoded
+content, contextual classifiers and late-closing markup can need more
+context than any fixed window, and an attacker controls how long they are.
+The response path is therefore a bounded, stateful parser with explicit
+limits, and reaching any limit terminates the stream instead of releasing
+uninspected text. Starting values, to measure (each is per response unless
+stated):
+
+| Limit | Starting value | On exceeding it |
+|---|---|---|
+| Decoded response body, non-streaming (after `Content-Encoding`) | 8 MiB | Deny |
+| Decompression ratio while inflating | 100:1 | Deny |
+| Decoded text over all streams of one streaming response | 8 MiB | Halt (7.3) |
+| One SSE line, and one event's data | 256 KiB | Halt |
+| Text streams per response (choices times content blocks) | 16 | Halt |
+| Tool calls per response; arguments per tool call | 32; 64 KiB (section 3.3) | Halt |
+| JSON nesting depth in an event or in tool arguments | 64 | Halt |
+| One open markup construct whose meaning depends on its closing delimiter (link, image, raw HTML tag, autolink), held until it closes | 2 KiB normalised characters | Neutralise the construct as inert text if the scope allows (section 9.2), otherwise halt |
+| One URL | 2 KiB (section 9.2) | Neutralise as inert text |
+| A detector's maximum match length | Declared by each detector; W is at least the largest declared length of the enabled detectors | A detector without a declared bound runs only in `buffer-full` responses |
+| Hold buffer per text stream | max(W, construct bound, URL bound, longest live surrogate) normalised characters; raw bytes at most 8 times that | Halt |
+| Concurrent streams | 16 per principal, 1,000 per replica; stream buffers at most 256 MiB per replica | A new stream beyond a limit is refused (deny), never served with smaller bounds |
+| Time | 60 s without an event; 10 minutes per response | Halt |
+
+Behaviour on incomplete or invalid input:
+
+- **UTF-8.** A code point split across events or TCP reads is held (at most
+  3 bytes) until it completes. An invalid sequence (RFC 3629 section 3:
+  overlong forms, surrogates, bytes that cannot start or continue a
+  sequence) is a parse failure: halt in enforcing modes. It is never
+  replaced by U+FFFD and released, because the replaced text is not what
+  the detectors would have seen.
+- **SSE.** The event-stream parser (WHATWG HTML section 9.2.5) keeps its
+  state across reads: a line or field split between reads is joined before
+  it is parsed, and an event is processed only when its terminating blank
+  line has arrived. A stream that ends inside an event discards that event
+  and is treated as a truncated stream (halt).
+- **JSON.** Each event's `data` must be one complete JSON value of the
+  provider's schema, parsed with the depth and size limits above; an
+  incomplete or unknown-field event is a parse failure (halt). Streamed
+  tool-call argument fragments are joined and parsed only when the call is
+  complete (section 3.3).
+- **Markup.** Constructs are tracked across events with the renderer's
+  grammar (section 3.5). A construct still open at the end of the stream is
+  released, if at all, as escaped inert text, never as an active construct,
+  and nothing inside it is rehydrated.
+- **Concurrent streams.** Each text stream has its own parser state and
+  hold buffer; streams of one response share the response-wide limits, and
+  streams of one session share the namespace (section 2.2.2), so a mapping
+  state change is seen by all of them through the authorization epoch.
+
+**Termination.** On any limit or failure above: the held text is not
+released, the gateway cancels the upstream request, and the client receives
+the protocol's error event or a truncated stream (section 7.3); the
+decision record names the limit that was reached and records no length,
+count of characters or other size of content (PR-arch-3). In `observe` and
+`warn`, the same limits apply to the gateway's own memory: a response that
+exceeds them is cut off, never buffered without bound.
+
+Released text is never recalled, so the release invariant of section 3.6
+decides what may leave; `buffer-full` (section 7.2) is the default wherever
+recall would be needed to keep a guarantee.
 
 ## 8. MCP and tool-call interception
 
@@ -682,7 +1059,7 @@ only basis for allowing anything.
 | HTML and data URIs | `<img src=...>`, `data:` URIs | Raw HTML image and script tags and `data:` URIs in output are neutralised |
 | Tool calls | `http_get(url=...)`, `send_email(to=...)` | Section 8: clearance against taint, `egress = open` tools restricted |
 | Surrogates in URLs | A surrogate inside a URL | Never rehydrated (section 3.1) |
-| Bare URLs (autolinks) | `https://allowed.example/t?u=` followed directly by text the client's autolinker extends the URL over | Parsed as URLs with the client's autolink rules, so the rules for links, query strings and hosts above apply to them; a surrogate directly after one is not rehydrated (section 3.5 steps 3 and 4; PR-crypto-design-4) |
+| Bare URLs (autolinks) | `https://allowed.example/t?u=` followed directly by text the client's autolinker extends the URL over | Parsed as URLs with the client's autolink rules, so the rules for links, query strings and hosts above apply to them; a surrogate directly after one is not rehydrated (section 3.5 steps 3 and 5; PR-crypto-design-4) |
 | Volume | Many small leaks | Velocity limits (data-policy.md section 9) |
 
 Parsing markdown and URLs out of a stream is a **G-SEC** item. URLs are
@@ -784,7 +1161,7 @@ not part of this design.
 | Wave | MVP in this area | Explicitly deferred |
 |---|---|---|
 | W1 (P0) | Text-only request DLP with deterministic detectors (secrets, code secrets, email, phone, IP, cards, IBAN); `redact`, `drop-field` and deny; `aegisq.credential-egress`; response secret detection; image and link guardrails; whole-buffered tool-call arguments; MCP HTTP tools gating with allow-list, `egress` attribute, pinned tool definitions, result DLP and tool secret brokering without token passthrough; SSE sliding window and `buffer-full`; DLP corpus with baseline gate; non-text parts rejected | Pseudonymization in production traffic; ML detectors; attachments; RAG controls; OCR |
-| W1 late or W2, after G-SEC and G-CRYPTO review | Reversible pseudonymization with tagged surrogates, per-replica session table, exact-match streaming rehydration under the confused-deputy rule and the fixed order of section 3.5; rehydration fidelity fixtures | Fuzzy rehydration; shared session tables; rehydration of format-shaped surrogates; format-shaped surrogates beyond email and IP |
+| W1 late or W2, after G-SEC and G-CRYPTO review | Reversible pseudonymization with tagged surrogates, per-replica session table, exact-match rehydration under the confused-deputy rule, reauthorized at restoration, through the seven-step pipeline of section 3.5, for structured plain-text sinks only, with `buffer-full` for `confidential` until section 14 passes; rehydration fidelity fixtures | Fuzzy rehydration; shared session tables; rehydration of format-shaped surrogates; format-shaped surrogates beyond email and IP; rehydration into Markdown, HTML or unknown renderers |
 | W2 (P1) | CSV, JSON, XML, Office, PDF and archive inspection under gateway bounds; ML name and address detection with timeouts; RAG pre-retrieval filtering and embedding destination rules; vector-store encryption via the vault; vault-backed `tokenize` | OCR; audio and video; stdio MCP wrapper |
 | W3 (P2/P3) | Sandboxed OCR; confidential-inference destinations as a sink class | Searchable or homomorphic vector encryption; differential privacy and synthetic evaluation sandboxes |
 
@@ -795,29 +1172,40 @@ FPE in any form is not scheduled in any wave.
 1. Approve tagged surrogates as the default, with format-shaped surrogates
    opt-in per entity type, and no FPE.
 2. Decide whether pseudonymization may declassify `confidential` data for
-   some destinations. This design recommends that it never declassifies
-   `restricted`.
+   some destinations (only through an explicit flow, section 2.3). The
+   invariant of section 2.3 (PS-01) is proposed for the first release:
+   pseudonymization never declassifies `restricted`, credentials are never
+   reversibly pseudonymized, and a DLP pass alone never lowers a class.
 3. Approve that rehydration defaults to the calling principal's response only,
    is never done inside URLs, is exact-match on tagged surrogates only until
    fidelity is measured, and goes to an agent principal only when its tool
    calls pass through the gateway.
-4. Choose the default streaming mode for sessions tainted `confidential` and
-   `restricted` (`buffer-full` is recommended for `restricted`).
+4. Confirm the default streaming mode: `buffer-full` for sessions tainted
+   `confidential` or `restricted` and for every response that may be
+   rehydrated, until the adversarial tests of section 14 pass (PS-04), and
+   the starting limits of section 7.4.
 5. Approve that tools with `egress = open` are cleared for `public` only by
    default.
 6. Approve that external embedding APIs receive no `confidential` or
    `restricted` text by default.
 7. Accept that attachments are rejected in enforcing modes until W2, and that
    OCR, if ever enabled, runs out of process and is a second line only.
+8. Approve that the first rehydrating release restores values only for
+   structured plain-text renderers (section 3.5, PS-03), and that
+   rehydration is reauthorized at restoration time with the revocation
+   epoch and the maximum authorization age of section 3.1 (PS-02).
 
 ## 13. Review gates
 
 **G-CRYPTO (proposal, not approved):**
 
 - Random surrogate generation: randomness source (OS CSPRNG), identifier
-  length (at least 64 bits), per-session prefix, collision handling across
-  turns, session-ID entropy (at least 128 bits). The stated property is
-  negligible accidental collision, not secrecy.
+  length (128 random bits, PS-05; less only with measured tokenization
+  results), the encoding, collision handling within a namespace and across
+  turns, namespace isolation, session-ID entropy (at least 128 bits). The
+  stated property is negligible accidental collision plus enforced
+  namespace isolation, not secrecy; surrogates are public identifiers, not
+  authentication tokens.
 - Any format-preserving encryption (FF1, FF3-1) or other keyed or
   deterministic surrogate, if ever proposed.
 - Vault-backed persistent tokenization (`tokenize`).
@@ -834,7 +1222,8 @@ FPE in any form is not scheduled in any wave.
 - Session table: binding to (session, principal), bounds, expiry, erasure,
   exclusion from logs, metrics and crash reports.
 - Rehydration matcher, the confused-deputy checks and any fuzzy matching.
-- The fixed per-stream processing order of section 3.5.
+- The seven-step typed response pipeline of section 3.5 (renderer grammars, context-safe encoding, reparse and comparison), the release state machine and release invariant of section 3.6, the binding set and reauthorization of sections 2.2.5 and 3.1, and the mapping lifecycle and its linearizable transitions (sections 2.2.2 and 2.2.6).
+- The bounded streaming parser of section 7.4 and its limits.
 - SSE stream buffers, hold-back bounds, the sliding window and mid-stream
   halting.
 - Markdown, HTML and URL parsing in output and the neutralisation rules.
@@ -846,3 +1235,68 @@ FPE in any form is not scheduled in any wave.
 - RAG filter construction and enforcement in vector queries.
 - The DLP corpus fetch and evaluation scripts, if they download anything
   (as T30 for the scanner corpus).
+
+## 14. Acceptance tests for the P0a remediation (PS-01 to PS-05)
+
+These are requirements on the pseudonymization work item (W1-20) and the
+DLP work item (W1-12); none exists as code. Every test runs on synthetic
+data only and includes the canary of PLAN_2.0's development workflow: a
+synthetic original value, and any 8-character substring of it, must not
+appear in any log, metric, trace, decision record or error. Each test has a
+negative control that shows it can fail (a gateway build with the rule
+under test switched off must fail it).
+
+1. **Classification invariant (PS-01).** A policy whose `restricted` class
+   lists `pseudonymize` or `tokenize` in `declassifiable_by` is refused by
+   the parser; with that check disabled in a test build, the engine still
+   keeps the effective class `restricted` (defence in depth). A request
+   carrying a `credentials` part is denied in every enforcing mode whatever
+   transform flow matches, and no mapping is created for it. A request in
+   which a detector finds nothing keeps its provenance class.
+2. **Pseudonym isolation (PS-02).** A surrogate minted in namespace A and
+   presented in namespace B (another tenant, another project, another
+   session of the same principal, another principal in the same session, a
+   different workload identity, a different effective user, a sink not in
+   `rehydrate_to`) is never restored; zero original-value bytes reach the
+   client in each case.
+3. **Revocation mid-stream (PS-02).** With a streaming response that
+   contains a surrogate after its first event: revoking the user's token,
+   changing the policy bundle to one that no longer clears the sink, setting
+   the kill switch, or ending the session between two events leaves every
+   later occurrence in surrogate form; in a `fail-closed` scope the stream
+   halts. A replica that cannot confirm the epoch within the maximum
+   authorization age restores nothing.
+4. **Output rendering (PS-03).** For every renderer the release supports,
+   a corpus of original values containing markup (`](`, `<img`, backticks,
+   `*`, `|`, line breaks), URL schemes, `www.` prefixes, bidirectional
+   controls and NUL, placed next to links, autolinks, images, HTML, code and
+   table cells: no restored output contains a node kind, link, autolink,
+   image or HTML element that the surrogate-form parse did not contain, and
+   no restored value is inside a URL. The P98 case
+   (`https://allowed.example/track?u=⟦EMAIL·…⟧`) is not restored. For an
+   unknown or non-plain-text renderer in the first release, nothing is
+   restored.
+5. **Streaming boundaries (PS-04).** Surrogates, detector matches, URLs and
+   markup constructs split at every byte position across SSE events and TCP
+   reads give the same released output as the same response delivered whole
+   in `buffer-full`; a UTF-8 code point split across events is joined; an
+   invalid UTF-8 sequence, an over-long SSE line, too many streams, too deep
+   JSON and an unclosed construct beyond its bound each halt the stream with
+   zero bytes of the held text released.
+6. **Release invariant (PS-04).** Over generated streams, no byte is
+   released before the detectors' maximum match length has passed it or the
+   stream ended, and no byte is released inside an open construct. In a
+   `confidential` session with default settings, the client receives
+   nothing before the response is complete.
+7. **Concurrent sessions (PS-02, PS-05).** Parallel requests in one session
+   that carry the same value get one surrogate; concurrent draws never
+   insert a duplicate identifier; a revocation concurrent with a restoration
+   is never lost (the restoration is reauthorized or not released);
+   per-session bounds hold under concurrency.
+8. **Identifiers and collisions (PS-05).** Identifiers carry 128 random
+   bits from the OS CSPRNG (a test build with a fixed seed fails the
+   randomness test, as negative control); a candidate equal to an input
+   string, a live surrogate or a retired identifier is redrawn; a real
+   input equal to a live surrogate retires the mapping and that surrogate is
+   never restored again; a surrogate string presented to another namespace
+   is plain text even when the identifier happens to exist there.

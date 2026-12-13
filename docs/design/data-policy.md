@@ -104,7 +104,7 @@ Detectors run on content after provenance. Their results are names and counts. A
 - add a category;
 - trigger a transform (for example, redact matches) in modes that allow transforms.
 
-A detector miss never allows anything a provenance class would deny, and, since W1-19e, a detector hit never allows anything a miss would deny: what a detection adds is covered in a view of its own, and the request is decided at its class before and after the detector's raise (section 5.3, step 5, "Coverage per data part"). Lint warns when a flow rule's only condition is a detector (`match.detected` without a class or source condition) and the rule is an allow, because such a rule makes a detector miss an allow.
+A detector pass never lowers a class: a part in which no detector fires, or whose matches were all redacted, keeps the class its provenance gives it (P0a review finding PS-01). A detector miss never allows anything a provenance class would deny, and, since W1-19e, a detector hit never allows anything a miss would deny: what a detection adds is covered in a view of its own, and the request is decided at its class before and after the detector's raise (section 5.3, step 5, "Coverage per data part"). Lint warns when a flow rule's only condition is a detector (`match.detected` without a class or source condition) and the rule is an allow, because such a rule makes a detector miss an allow.
 
 ### 4.4 Built-in invariant: detected or source-bound credentials are denied
 
@@ -189,9 +189,20 @@ Evaluation:
 6. **Every required transform is applied (normative; changed in answer to the pre-review, PR-policy-design-2).** When the outcome is `allow-with-transform`, the transforms of every matching transform flow are all applied, each kind once, in a fixed order that does not depend on file order: `drop-field`, then `redact` (fields are removed before what remains is redacted). The decision's `transform` names them all (`drop-field+redact`). A pair of kinds that cannot be applied together denies the request; the two kinds of the first version always combine. The effective class is the highest class any applied flow leaves: its `declassifies_to` when the class's `declassifiable_by` honours it, otherwise the request's class. So the request is declassified only when every applied flow declassifies it. Before this change the first matching transform flow in file order was the only one applied.
 7. Built-in invariants (credential egress, kill switch, unknown destination, TEE-required-but-unavailable) are applied after, and cannot be overridden.
 
-**Declassifying transforms.** `pseudonymize`, `redact` and `tokenize` may lower the *effective* class for the destination check when the policy says so (`declassifies_to`). The org decides, per class, whether any transform may declassify it; this design recommends that `restricted` is never declassified by pseudonymization alone, because surrogates leak equality and frequency and models leak context around them (lead note 3). Transforms are described in the pseudonymization design. Two policy-level constraints:
+**Declassifying transforms.** `pseudonymize`, `redact` and `tokenize` may lower the *effective* class for the destination check when the policy says so (`declassifies_to`), and only then: a declassification is never implied by a transform, a destination or a detector result. The org decides, per class, whether a transform may declassify it, within the invariant below. Transforms are described in the pseudonymization design.
 
-- `rehydrate_to` lists sinks cleared to receive original values. Rehydration happens only for surrogates minted in the same session for the same principal, and only into a sink cleared for the original class. The policy names sinks; the gateway enforces them (confused-deputy risk).
+**Declassification invariant (normative for the first release that accepts `pseudonymize` or `tokenize`; P0a review finding PS-01, proposed, awaiting human review).** Pseudonymization is not anonymization: surrogates leak equality and frequency, and models leak context around them (lead note 3). Therefore:
+
+- No transform, and pseudonymization in particular, declassifies `restricted`. The policy parser refuses a file whose `class.restricted.declassifiable_by` lists `pseudonymize` or `tokenize`, and the engine keeps `restricted` as the effective class even if such a list reached it. `policy lint` keeps warning about a `restricted` class that lists `redact` (`restricted-declassifiable`, `restricted-declassified`). By default `restricted` data goes to no conventional external inference destination (a declared `llm` or `embedding` destination with `tee = "none"`), only to `internal-model` destinations, as the example org's `restricted-stays-internal` reroute does; an org that changes that default does so in words in its org file.
+- `credentials` content is denied (`aegisq.credential-egress`, section 4.4) or removed, and is never reversibly pseudonymized or tokenized: a transform flow whose `transform.categories` names `credentials` is refused, and the gateway creates no mapping for it.
+- `confidential` content is declassified only by an explicit transform flow that sets `declassifies_to`, whose destination meets its `require`, and only when the class's `declassifiable_by` lists the transform kind. `internal` content goes only to declared destinations whose flows allow it; `public` content follows the destination policy.
+- A DLP pass alone never lowers a class (section 4.3).
+
+As built, the parser refuses the kinds `pseudonymize` and `tokenize` altogether (W1-04), so the invariant has nothing to enforce yet; it becomes a parser and engine requirement in the same change that accepts either kind ([pseudonymization-dlp.md](pseudonymization-dlp.md) section 2.3).
+
+Policy-level constraints:
+
+- `rehydrate_to` lists sinks cleared to receive original values. Rehydration happens only for surrogates minted in the same session for the same principal, and only into a sink cleared for the original class. The policy names sinks; the gateway enforces them (confused-deputy risk). A mapping is bound to the tenant, project, session, workload identity, effective user, sinks and purpose, policy version and expiry, and restoring a value is authorized again under the current policy when it happens, not only when the surrogate was minted (P0a review finding PS-02; [pseudonymization-dlp.md](pseudonymization-dlp.md) sections 2.2.5 and 3.1). A policy change therefore applies to surrogates already minted.
 - **Taint records the pre-transform class (normative).** Session taint (section 8) MUST record the class and categories of the data *before* any transform. Only the destination check of the current request uses `declassifies_to`. A later tool call or output in the same session is checked against the original class (threat rows P31, G15).
 - The policy names a transform kind, not a cryptographic construction. If format-preserving encryption (FF1/FF3-1) is ever proposed as a transform kind, it is **G-CRYPTO (proposal, not approved)**; the recommended default is random surrogates from a local, ephemeral session table.
 
@@ -699,7 +710,7 @@ These are additive 1.x features: new subcommands and a new file format accepted 
 3. **Credential egress in observe mode**: block even in observe (recommended; a leaked credential cannot be recalled), or record only.
 4. **Unparseable requests in observe mode**: deny in every mode (recommended), or forward flagged in observe only.
 5. **`transform` mode on transform failure**: deny (fail-closed default, adopted after review finding P27). Confirm; warn-and-forward remains only in `observe` and `warn`.
-6. **Can `restricted` ever be declassified** by a transform or by a human `declassify` operation? Recommended: not by transforms; by humans only if the org explicitly enables it.
+6. **Can `restricted` ever be declassified** by a transform or by a human `declassify` operation? Recommended: not by transforms; by humans only if the org explicitly enables it. Since the P0a remediation (PS-01) "not by pseudonymization or tokenization" is proposed as an invariant of the first release that accepts those kinds (5.3); what remains open is `redact` and the human `declassify` operation.
 7. **Projects adding destinations**: forbidden without a waiver (recommended), or allowed for `internal-model` destinations only.
 8. **Waiver maximum** (90 days proposed) and whether waivers need two approvers for `confidential`.
 9. **Inheritance depth**: two levels in W1, three later.
@@ -717,7 +728,7 @@ These are additive 1.x features: new subcommands and a new file format accepted 
 | Keyed representation of entity values for cross-session distinct-entity counting | 9.1 |
 | Allowed TLS groups and what counts as hybrid; any per-destination `require_groups` | 10 |
 | Any format-preserving encryption transform (FF1/FF3-1) if ever proposed; random session surrogates are the recommended alternative | 5.3 |
-| Surrogate generation (randomness source, length, collision handling with real values) | 5.3, pseudonymization design |
+| Surrogate generation (randomness source, 128-bit identifiers, collision handling with real values, namespace isolation) | 5.3, pseudonymization design 2.2.1, 2.2.2 |
 | Policy file signatures, if added instead of SHA-256 pinning | 14 |
 | Keyed tags in decision records shared with the audit ledger | [vault-and-ledger.md](vault-and-ledger.md) section 2.3 |
 | `tee = "required"` and attestation binding | 5.1, attestation design (P2) |
