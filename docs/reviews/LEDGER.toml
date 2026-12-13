@@ -16,10 +16,10 @@
 #   [[review]]
 #   path = "crates/aegisq-core/tests/snapshots/classification.txt"
 #   sha256 = "<64 lowercase hex digits>"
-#   gate = "G-CRYPTO"             # or "G-SEC"
-#   reviewer = "<full name of the human reviewer>"
-#   date = 2027-01-31             # a TOML date, not a string
-#   scope = "<what was reviewed, and what was not>"
-#   verified_by = "<owner, confirming the reviewer and the hash>"
+#   gate = "G-CRYPTO"             
+#   reviewer = "<Marios Xenos>"
+#   date = 2026-12-13             # a TOML date, not a string
+#   scope = "<Reviewed cryptographic algorithm classifications, post-quantum security status, hybrid classifications, NIST security categories, classical security estimates, parameter sets, algorithm aliases and OID mappings against applicable standards. Excludes cryptographic implementation correctness, side-channel resistance and gateway security.>"
+#   verified_by = "<Marios Xenos>"
 #
 # No entries yet: nothing in AegisQ has had independent human review.
