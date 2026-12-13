@@ -149,11 +149,15 @@ gateway is a separate binary with its own versioning.
    ▼
  7 credential injection: strip client auth; inject brokered provider credential
    ▼
+ 7a audit intent: durable ledger record of the authorized transmission;
+      no durable acknowledgement -> deny in enforcing modes, nothing sent
+   ▼
    ═══ hybrid PQ TLS where negotiated ═══► provider
    ▼
  8 response inspection: parse (incl. SSE), DLP, guardrails, rehydration
    ▼
- 9 audit: one ledger record, no prompt or response content
+ 9 audit outcome: completed, halted, upstream error, not sent, cancelled
+      or unresolved; no prompt or response content
    ▼
  client
 ```
@@ -197,15 +201,35 @@ Step details:
    certificate's SAN and issuer and flags a change against the pinned
    identity (drift). Model and region in the response (where the API returns
    them) are checked against the destination's allow-list.
-7. **Inject credentials.** Section 7.
+7. **Inject credentials.** Section 7. The credential is placed in the
+   outgoing request in memory; nothing is written to the connection yet.
+
+   7a. **Record the intent (LD-02).** Before the first application byte is
+   written to the destination, the gateway appends an `intent` record of the
+   authorized transmission and waits for the ledger store's durable
+   acknowledgement ([vault-and-ledger.md](vault-and-ledger.md) section
+   2.2.1). In both enforcing modes, a request whose intent cannot be made
+   durable is denied and nothing is transmitted; `observe` and `warn` follow
+   section 2.2.2 of that document. In the TLS connection state machine
+   (section 11.8) this step sits between `Verified` and the first write. The
+   same rule applies to every egress action of 4.2 (tool calls to MCP
+   servers, reroutes). Before this revision the only record was written at
+   step 9, after transmission, which contradicted the rule that an enforcing
+   request is denied when its record cannot be written (review finding
+   LD-02).
 8. **Inspect the response.** Parse to schema, including SSE events. Run DLP
    on output and tool-call arguments the model proposes. Apply exfiltration
    guardrails: markdown image URLs, links with query parameters, and tool
    calls whose arguments carry tainted data to sinks not cleared for it.
    Rehydrate surrogates only under the confused-deputy rule in 4.3.
-9. **Audit.** One decision record per request, as specified in
+9. **Audit the outcome.** An `outcome` record closes the intent of step 7a
+   with the result (`completed`, `halted`, `upstream-error`, `not-sent`,
+   `cancelled`, or `unresolved` when a crash or timeout leaves it unknown
+   whether the destination received data) and the response-side decisions.
+   A denied request, which sends nothing, has one `event` record instead.
+   Together these are the decision records of
    [vault-and-ledger.md](vault-and-ledger.md) section 2.2, which is
-   normative for its fields: principal IDs, decision, rule IDs, policy hash,
+   normative for their fields: principal IDs, decision, rule IDs, policy hash,
    destination ID, model, negotiated TLS group, detection counts by type,
    latency. The record holds no byte, character or token count and no other
    length of a prompt, a response, a tool argument or a detected value: a
@@ -767,7 +791,8 @@ Failure semantics:
 ### 11.8 TLS connection state machine
 
 The audit intent record that review finding LD-02 asks for, before egress, is
-specified by the ledger workstream (P0A-R-ledger); in this machine it sits
+specified in [vault-and-ledger.md](vault-and-ledger.md) section 2.2.1
+(section 4.1 step 7a); in this machine it sits
 between `Verified` and the first write of a request, and a failure to write it
 denies the request without writing to the connection.
 

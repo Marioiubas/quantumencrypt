@@ -20,6 +20,15 @@
 //!   surrogates of two sessions "never match"; data-policy.md states the
 //!   PS-01 invariant where classification and transforms meet; the threat
 //!   model has rows that cite each finding.
+//! * The signed-ledger findings LD-01 to LD-07 all have entries
+//!   (P0A-R-ledger); vault-and-ledger.md part 2 answers each of them, with
+//!   the intent and outcome state machine and the checkpoint acceptance state
+//!   machine, RFC 8785 in place of sorted-key JSON, golden-vector
+//!   specification, the six verifier result classes, the corrected ratchet
+//!   text, the offline and online verification split, `content_tag` disabled
+//!   in the first profile and signature agility fields; privacy-architecture.md
+//!   4.1 records the intent before transmission; the threat model has rows
+//!   that cite each finding.
 //!
 //! These read files only, so they give the same answer in every feature set.
 
@@ -36,6 +45,8 @@ const FIELDS: &[&str] = &["Evidence", "Proposed correction", "Acceptance test", 
 const STATUS: &str = "proposed, awaiting human review";
 const TLS_FINDINGS: &[&str] = &["TLS-01", "TLS-02", "TLS-03", "TLS-04"];
 const PS_FINDINGS: &[&str] = &["PS-01", "PS-02", "PS-03", "PS-04", "PS-05"];
+const LD_FINDINGS: &[&str] = &["LD-01", "LD-02", "LD-03", "LD-04", "LD-05", "LD-06", "LD-07"];
+const LEDGER: &str = "docs/design/vault-and-ledger.md";
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -327,6 +338,89 @@ fn data_policy_states_the_declassification_invariant() {
 fn threat_model_cites_each_ps_finding() {
     let tm = read(THREAT_MODEL);
     for id in PS_FINDINGS {
+        assert!(tm.lines().any(|l| l.starts_with("| P") && l.contains(id)), "no threat-model row cites {id}");
+    }
+}
+
+#[test]
+fn ld_findings_all_have_entries() {
+    let matrix = read(MATRIX);
+    let ids: Vec<String> = entries(&matrix).into_iter().map(|(id, _)| id).collect();
+    for id in LD_FINDINGS {
+        assert!(ids.iter().any(|i| i == id), "{id} has no entry in {MATRIX}");
+    }
+    // The plan asks for the RFC 8785 sections to be verified.
+    let ld = section(&matrix, "## LD");
+    let jcs = ld.lines().find(|l| l.starts_with("| RFC 8785")).expect("the LD standards table has no RFC 8785 row");
+    assert!(jcs.contains("| verified"), "the RFC 8785 row is not verified: {jcs}");
+}
+
+/// Part 2 of vault-and-ledger.md: the audit ledger, up to the owner
+/// decisions.
+fn ledger_part(text: &str) -> &str {
+    let start = text.find("\n## Part 2: Audit ledger").expect("no part 2");
+    let rest = &text[start..];
+    let end = rest.find("\n## Decisions for the owner").expect("no decisions section after part 2");
+    &rest[..end]
+}
+
+#[test]
+fn ledger_design_answers_each_finding() {
+    let text = read(LEDGER);
+    let part = ledger_part(&text);
+    let lower = part.to_lowercase();
+    for id in LD_FINDINGS {
+        assert!(part.contains(id), "{LEDGER} part 2 does not answer {id}");
+    }
+    // LD-01: the independent signer is mandatory for the strong profile.
+    assert!(lower.contains("strong assurance profile"), "part 2 defines no strong assurance profile");
+    // LD-02 and LD-01: the two state machines the plan asks for.
+    assert!(lower.contains("intent and outcome state machine"), "part 2 has no intent and outcome state machine");
+    assert!(lower.contains("checkpoint acceptance state machine"), "part 2 has no checkpoint acceptance state machine");
+    // LD-03: the verifier result classes, and no first-checkpoint trust root.
+    for class in ["chain valid", "signature valid", "anchor verified", "freshness verified", "completeness unknown", "verification failed"]
+    {
+        assert!(lower.contains(class), "part 2 does not name the verifier result class {class:?}");
+    }
+    assert!(!lower.contains("which acts as a new trust root"), "part 2 still makes the first retained checkpoint a trust root");
+    // LD-04: RFC 8785 with exact integer rules and golden vectors.
+    assert!(part.contains("RFC 8785"), "part 2 does not adopt RFC 8785");
+    assert!(!lower.contains("deterministic json with sorted keys"), "part 2 still offers sorted-key JSON as the canonical form");
+    assert!(lower.contains("golden vector"), "part 2 has no golden-vector specification");
+    assert!(lower.contains("2^53"), "part 2 does not state the integer range rule");
+    // LD-05: the ratchet direction corrected, independent keys preferred.
+    assert!(
+        !lower.contains("an old epoch cannot be shredded while a newer one is kept"),
+        "part 2 still states the ratchet direction backwards"
+    );
+    assert!(lower.contains("independent random epoch keys"), "part 2 does not prefer independent random epoch keys");
+    // LD-06: offline and online verification, and `content_tag` off.
+    assert!(lower.contains("tag verification: not performed"), "part 2 does not report tag verification as not performed offline");
+    assert!(lower.contains("authorized online"), "part 2 has no authorized online verification mode");
+    assert!(lower.contains("`content_tag` is disabled in the first profile"), "part 2 does not disable `content_tag` in the first profile");
+    // LD-07: signature agility.
+    for field in ["`sig_alg`", "`signing_key_version`"] {
+        assert!(part.contains(field), "part 2 has no checkpoint field {field}");
+    }
+}
+
+#[test]
+fn architecture_records_intent_before_transmission() {
+    let arch = read(ARCH);
+    let lifecycle = section(&arch, "### 4.1 ");
+    assert!(lifecycle.contains("LD-02"), "privacy-architecture.md 4.1 does not answer LD-02");
+    let wire = lifecycle.find("═══").expect("no transmission line in the 4.1 diagram");
+    let intent = lifecycle.find("audit intent").expect("4.1 does not record the audit intent");
+    let outcome = lifecycle.find("audit outcome").expect("4.1 does not record the audit outcome");
+    assert!(intent < wire, "4.1 records the intent after transmission");
+    assert!(outcome > wire, "4.1 records the outcome before transmission");
+    assert!(!lifecycle.contains("9 audit: one ledger record"), "4.1 still audits only after the response");
+}
+
+#[test]
+fn threat_model_cites_each_ld_finding() {
+    let tm = read(THREAT_MODEL);
+    for id in LD_FINDINGS {
         assert!(tm.lines().any(|l| l.starts_with("| P") && l.contains(id)), "no threat-model row cites {id}");
     }
 }

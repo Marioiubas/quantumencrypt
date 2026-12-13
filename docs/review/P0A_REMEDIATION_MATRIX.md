@@ -15,8 +15,9 @@ a passing test or an agent review never approves a finding.
 `crates/aegisq-cli/tests/p0a_remediation.rs` checks that every entry has the
 five fields and that a standards table states what was checked.
 
-Sections: TLS (P0A-R-tls) and PS (P0A-R-pseudonymization). The LD and VK
-sections are added by their workstreams; P0A-R-packet completes the matrix.
+Sections: TLS (P0A-R-tls), PS (P0A-R-pseudonymization) and LD
+(P0A-R-ledger). The VK section is added by its workstream; P0A-R-packet
+completes the matrix.
 
 ## TLS
 
@@ -463,5 +464,312 @@ and may be copied less faithfully than a short one; the rehydration
 fidelity measurement (section 5.3) decides whether a shorter identifier is
 proposed, as a separate G-CRYPTO item. The randomness source and encoding
 remain G-CRYPTO items.
+
+**Status:** proposed, awaiting human review
+
+## LD
+
+Design changed: [vault-and-ledger.md](../design/vault-and-ledger.md) part 2:
+sections 2.1.1, 2.2.1, 2.2.2, 2.2.3, 2.4.1, 2.4.2, 2.5.1 to 2.5.4, 2.7.1 to
+2.7.3 and 2.11 (new); 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9 and 2.10
+(revised); the owner decisions 6, 7, 8, 12, 13 and 14 and the gate items C10
+to C13, S7, S8, S11 and S12; [privacy-architecture.md](../design/privacy-architecture.md)
+section 4.1 (audit ordering only: step 7a new, step 9 revised) and the
+pointer in 11.8; threat rows P62, P63, P66, P67, P82, P96, P97 (corrected)
+and P111 to P116, gaps G61 to G67 in
+[privacy-threat-model.md](../design/privacy-threat-model.md). The evidence
+below cites the text on `dev/2.x` at commit `5b88773` (before this
+revision); line numbers are of that text.
+
+### LD standards and specifications
+
+Checked on 2026-12-13 against the RFC Editor (rfc-editor.org, plain-text
+RFCs), the OpenSSH source repository (PROTOCOL.sshsig and ssh-keygen.1 on
+the `master` branch), the DSSE specification repository and the AWS KMS API
+Reference. "Verified" means the section number and title, and the statement
+the design relies on, were read in the primary source on that date. The
+design computes no vector and adds no construction; every item stays
+G-CRYPTO.
+
+| Source | Version or date | Sections | What the design relies on | Verification |
+|---|---|---|---|---|
+| RFC 8785, JSON Canonicalization Scheme (JCS) (Informational, Independent Submission) | June 2020 | 3.1 Creation of Input Data; 3.2.1 Whitespace; 3.2.2.2 Serialization of Strings; 3.2.2.3 Serialization of Numbers; 3.2.3 Sorting of Object Properties; 3.2.4 UTF-8 Generation; 5 Security Considerations; Appendix D Dealing with Big Numbers | Input MUST be I-JSON: no duplicate property names, Unicode strings, numbers expressible as IEEE 754 doubles, and higher-precision or longer integers RECOMMENDED as JSON strings (3.1); no whitespace (3.2.1); lone surrogates MUST terminate with an error (3.2.2.2); numbers serialised as ECMAScript does (3.2.2.3); properties sorted by UTF-16 code units, recursively, array order kept (3.2.3); output UTF-8 (3.2.4); parse and check I-JSON, check ecosystem conventions, then verify the signature, aborting on any failure (5); numbers without a natural JSON place MUST be wrapped as strings (Appendix D). Not a Standards Track document: the RFC Editor makes no statement about its value for deployment | verified 2026-12-13 (rfc-editor.org/rfc/rfc8785.txt; sections 3 to 5 and Appendices D and F read in full) |
+| RFC 8785 errata | Read 2026-12-13 | none | The RFC's information page lists errata; their content was not read in this pass and may affect the sorting or number text | unverified (the reviewer reads the errata at rfc-editor.org/errata/rfc8785) |
+| ECMA-262, Number::toString as cited by RFC 8785 section 3.2.2.3 ("Section 7.1.12.1 of [ECMA-262], including Note 2") | Edition cited by RFC 8785 | none | Only that JSON numbers would follow ECMAScript formatting; the design removes JSON numbers from hashed objects (vault-and-ledger.md 2.4.1 item 2), so the section number in the current edition is not relied on | unverified (the current edition's numbering was not checked) |
+| RFC 7493, The I-JSON Message Format (Standards Track) | March 2015 | 2.2 Numbers; 2.3 Object Constraints | An I-JSON sender cannot expect an integer outside [-(2**53)+1, (2**53)-1] to be treated exactly; exact interchange of larger numbers RECOMMENDED as JSON strings, 64-bit integers named as the example (2.2) | verified 2026-12-13 (rfc-editor.org/rfc/rfc7493.txt; section 2.2 text read, 2.3 heading) |
+| RFC 8259, JSON (STD 90) | December 2017 | 6 Numbers | Integers in [-(2**53)+1, (2**53)-1] are interoperable in the sense that implementations agree on their values; the design does not rely on more | verified 2026-12-13 (rfc-editor.org/rfc/rfc8259.txt; section 6 text read) |
+| RFC 6962, Certificate Transparency (Experimental) | June 2013 | 2.1 Merkle Hash Trees | SHA-256 with a `0x00` prefix for leaf hashes and a `0x01` prefix for node hashes (section 2.4's later Merkle option, unchanged) | verified 2026-12-13 (rfc-editor.org/rfc/rfc6962.txt; section 2.1 text read) |
+| RFC 9162, Certificate Transparency Version 2.0 (Experimental; obsoletes RFC 6962) | December 2021 | none | Status only: Experimental, obsoletes RFC 6962 (section 2.4) | unverified (header read; no section relied on) |
+| RFC 3161, Time-Stamp Protocol (TSP) (Standards Track), updated by RFC 5816 | August 2001 | 2.4.2 Response Format; 4 Security Considerations | Time-stamp tokens as timestamp evidence over a checkpoint hash (2.5.4) and as anchor option A2; the response parser is G-SEC | verified 2026-12-13 (rfc-editor.org/rfc/rfc3161.txt; table of contents and section titles read; updated-by RFC 5816 from the RFC's information page) |
+| OpenSSH PROTOCOL.sshsig | `master`, read 2026-12-13 | `MAGIC_PREAMBLE`, `namespace`, `hash_algorithm` | The namespace MUST NOT be empty and separates signature domains (`aegisq-ledger` vs `aegisq-report`); hash algorithms `sha256` and `sha512` | verified 2026-12-13 (raw.githubusercontent.com/openssh/openssh-portable/master/PROTOCOL.sshsig) |
+| ssh-keygen(1), ALLOWED SIGNERS | `master`, read 2026-12-13 | `valid-after`, `valid-before` | Allowed-signers entries carry validity windows (2.5.4) | verified 2026-12-13 (ssh-keygen.1 in openssh-portable; option names read, semantics not re-read) |
+| SSHSIG with ML-DSA keys | none | none | No SSHSIG profile for ML-DSA was found; archival migration (2.5.4) waits for one or for DSSE | unverified |
+| DSSE protocol (secure-systems-lab/dsse) | `master` protocol.md, read 2026-12-13 | `PAE`, "DSSEv1" | Signatures are over `PAE(UTF8(PAYLOAD_TYPE), SERIALIZED_BODY)`, binding the payload type (alternative format in 2.5.1) | verified 2026-12-13 (raw.githubusercontent.com/secure-systems-lab/dsse/master/protocol.md) |
+| AWS KMS API Reference, `Sign` | Read 2026-12-13 | `SigningAlgorithm`, `MessageType` | Valid signing algorithms include `ECDSA_SHA_256`, `ED25519_SHA_512` and `ML_DSA_SHAKE_256` (2.5.1, 2.5.4) | verified 2026-12-13 (docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html) |
+| AWS KMS API Reference, `GenerateMac` and `VerifyMac` | Read 2026-12-13 | `Message`, `MacAlgorithm` | `VerifyMac` takes the message itself, so the KMS receives the candidate input (2.2.3, 2.7.3) | verified 2026-12-13 (docs.aws.amazon.com/kms/latest/APIReference/API_VerifyMac.html) |
+| Whether AWS KMS request logging records the `Message` of MAC operations; Google Cloud and Azure equivalents | none | none | LD-06 residual risk | unverified |
+
+### LD-01: Require an independent checkpoint signer for strong assurance
+
+**Severity:** Critical (review input).
+
+**Evidence:** `docs/design/vault-and-ledger.md` section 2.5, line 343: "The
+design SHOULD use a separate signer service with its own identity and rate
+limits, which signs a checkpoint only if it extends the previous anchored
+head", a recommendation without invariants, state or separation rules; line
+338: the checkpoint is signed by KMS "invoked by the gateway's ledger writer
+identity"; decision 13 (line 427) left the signer optional. No section said
+which deployments may be called independently verifiable.
+
+**Proposed correction:** vault-and-ledger.md section 2.1.1: profiles `basic`
+and `strong`, only `strong` may be called independently verifiable, and a
+deployment without the signer is `basic`. Section 2.5.2: the signer is
+mandatory for `strong`, with its own identity, credentials and storage, the
+only identity with `Sign` on the checkpoint key, reading intervals from
+write-once storage; invariants 1 to 9 (trusted state, monotonic numbers,
+extension of the accepted checkpoint and of each stream head, authorised
+stream creation and retirement, consistent counts and heads, atomic
+acceptance, refusal of conflicting histories, independent anchoring and
+monitoring, rate and age limits); it strengthens history consistency, not
+the truth of observations. Section 2.5.3: checkpoint acceptance state
+machine. Decisions 13 and 14, C12, S12. Threat rows P63 (corrected), P111;
+gap G61.
+
+**Acceptance test:** vault-and-ledger.md section 2.11 tests 3 and 4: the
+signer refuses a skipped or repeated number, a wrong previous hash, a
+non-extending head, a stream removed without retirement, an unauthorised
+genesis, inconsistent counts and a second body for an accepted number (then
+halts signing); the KMS refuses `Sign` from the gateway's identity; fault
+injection around the atomic commit never leaves a released signature
+without state or state without signature. Negative control: a signer that
+only authenticates the request signs at least one of these and fails.
+
+**Remaining assumptions:** the signer can read the interval's records from
+write-once storage within the checkpoint interval (throughput not measured);
+the platform lets the KMS key policy exclude the gateway's identities; a
+joint compromise of the signer and the anchor store is out of reach of the
+design; the operator identity that authorises stream creation is itself an
+insider risk.
+
+**Status:** proposed, awaiting human review
+
+### LD-02: Durably log transmission intent before egress
+
+**Severity:** Critical (review input).
+
+**Evidence:** `docs/design/privacy-architecture.md` section 4.1, line 156
+(diagram step 9, "audit: one ledger record", after the provider leg) and
+line 206 (step 9, "Audit"), wrote the record after transmission and response
+inspection; `docs/design/vault-and-ledger.md` section 2.2, line 297: "In
+both enforcing modes ... a request whose record cannot be written is
+denied". The first ordering makes the second rule impossible; nothing said
+what a crash between transmission and completion leaves.
+
+**Proposed correction:** vault-and-ledger.md section 2.2.1: a two-phase
+lifecycle for every egress action (evaluate and resolve; append an `intent`
+record; wait for the durable acknowledgement, defined as committed on
+storage that survives a restart; transmit only after it; append an
+`outcome` with `completed`, `halted`, `upstream-error`, `not-sent`,
+`cancelled` or `unresolved`; checkpoints carry open-intent counts); a
+restart scan and a maximum age close open intents as `unresolved`; the
+intent and outcome state machine; section 2.2.2 failure semantics per mode,
+with the review's proposed `observe` default (explicit degraded state,
+alert, no enforcement claim) under decision 7. privacy-architecture.md 4.1:
+step 7a records the intent before the provider leg, step 9 records the
+outcome; 11.8 points to 2.2.1. S7. Threat rows P66 (corrected), P112; gap
+G62.
+
+**Acceptance test:** vault-and-ledger.md section 2.11 tests 1 and 2: with the
+intent store unwritable, an enforcing request is denied and a capture on the
+destination side shows zero application bytes and no credential (negative
+control: a build that records after transmission fails); killing the replica
+after the first byte and restarting yields an `unresolved` outcome before
+any new intent and a consistent open-intent count. A file-reading test
+(`crates/aegisq-cli/tests/p0a_remediation.rs`) checks that 4.1 records the
+intent before the transmission line and the outcome after it.
+
+**Remaining assumptions:** the durable store's acknowledgement means what it
+says (fsync semantics of the platform or the service); the write-ahead
+latency fits the budget of privacy-architecture.md section 10 (not
+measured); `observe` and `warn` remain blind while degraded if the owner
+adopts the proposed default.
+
+**Status:** proposed, awaiting human review
+
+### LD-03: Establish checkpoint freshness and anti-rollback verification
+
+**Severity:** High (review input).
+
+**Evidence:** `docs/design/vault-and-ledger.md` section 2.8, line 383:
+after prefix deletion "The verifier then starts from the first retained
+signed checkpoint, which acts as a new trust root"; line 384 recorded a
+proposed direction only; section 2.7, line 370 (check 5a) left the exit
+status without a trusted head to the reviewer and named no result classes;
+line 375 had one exit 0 for "verified".
+
+**Proposed correction:** vault-and-ledger.md section 2.7.1: result classes
+chain valid, signature valid, anchor verified, freshness verified,
+completeness unknown (always) and verification failed, plus tags and the
+profile established; under `--profile strong` (proposed default) a class
+that is not checked or not verified is exit 1. Section 2.7.2: trust roots
+are the allowed-signers file with validity windows, a trusted head from the
+anchor store within a freshness window, and retention evidence; the first
+supplied checkpoint is never a trust root because earlier records are
+missing. Section 2.8: retention evidence (signed, anchored, naming the first
+retained checkpoint and the retention policy) is the only way a retained
+checkpoint becomes a starting point. C13, S8. Threat rows P96, P97
+(corrected), P113; gap G63.
+
+**Acceptance test:** vault-and-ledger.md section 2.11 tests 5, 6 and 11: an
+older, correctly signed ledger with a newer trusted head fails freshness and
+exits 1; without a head it is `not verified` and exits 1 under the strong
+profile; a truncated ledger without retention evidence never uses its first
+retained checkpoint as a trust root (negative control: a verifier that
+trusts the first checkpoint passes it and fails the test); every summary
+lists every class.
+
+**Remaining assumptions:** auditors obtain the head from the anchor store
+independently of the ledger's holder; the freshness window's starting value
+is a guess to tune; how the verifier trusts anchor evidence (inclusion
+proofs, RFC 3161 tokens) stays C13 for the cryptographic reviewer.
+
+**Status:** proposed, awaiting human review
+
+### LD-04: Standardize canonical encoding
+
+**Severity:** High (review input).
+
+**Evidence:** `docs/design/vault-and-ledger.md` section 2.2, line 296: "A
+record is serialised in a canonical form (deterministic JSON with sorted
+keys, or a fixed binary layout)", with no integer, string, Unicode or
+duplicate-key rules; section 2.4 (line 319) hashed `canonical(...)` without
+defining it; no test vectors were specified.
+
+**Proposed correction:** vault-and-ledger.md section 2.4.1: RFC 8785 for every
+hashed or signed object, under schema restrictions: I-JSON input (duplicates
+and lone surrogates rejected); no JSON numbers in hashed objects, every
+integer a canonical decimal string (`0|[1-9][0-9]*`, at most 20 digits, at
+most 2^64-1), because RFC 8785 numbers are IEEE 754 doubles and I-JSON only
+promises exact integers up to 2^53-1; no `null`; lowercase hexadecimal for
+binary values; one RFC 3339 timestamp form; ASCII property names; a closed
+schema; bounds; the RFC 8785 section 5 verification order. Section 2.4.2:
+the golden-vector format (directory, manifest, per-vector keys), coverage
+(records of each phase, genesis, checkpoints, retention evidence, integer
+edges `"9007199254740992"` and `"18446744073709551615"`, property order,
+chains, signatures, nine negative classes) and consumers in Rust, Python and
+JavaScript; vectors are produced by existing implementations, at least two
+independent JCS implementations agreeing, never by a new construction. C11,
+S8. Threat row P114; gap G64.
+
+**Acceptance test:** vault-and-ledger.md section 2.11 test 7: the three
+consumers reproduce every canonical form and hash and reject every negative
+vector with its class; negative control: an encoder that sorts keys but
+emits JSON numbers fails the integer vectors.
+
+**Remaining assumptions:** maintained JCS libraries exist for the three
+languages at implementation time (RFC 8785 Appendix G lists some; not
+re-checked); the RFC 8785 errata are not read yet (standards table); the
+domain-tag form of the hash input stays a C11 item.
+
+**Status:** proposed, awaiting human review
+
+### LD-05: Correct ratchet erasure semantics
+
+**Severity:** Medium (review input).
+
+**Evidence:** `docs/design/vault-and-ledger.md` section 2.3, line 308: under
+the ratchet `K_{e+1} = KDF(K_e, label)` "an old epoch cannot be shredded
+while a newer one is kept", which is the wrong way round;
+`docs/design/privacy-threat-model.md` row P82 (line 232) repeated it in its
+residual column. The section offered the two options as equals.
+
+**Proposed correction:** vault-and-ledger.md section 2.3: independent random
+epoch keys (KMS-generated or KMS-held) are preferred, so any epoch can be
+shredded alone and auditors receive exactly the epochs they review; the
+ratchet text states that later keys derive from earlier ones and not the
+reverse, so old epochs can be shredded oldest first while newer ones are
+kept, no newer epoch can be shredded while an earlier key survives anywhere,
+and an auditor given `K_e` can derive every later key; a recoverable root is
+excluded under both. C10. Threat row P82 (corrected); gap G65.
+
+**Acceptance test:** vault-and-ledger.md section 2.11 test 8: destroying the
+key of epoch `e` leaves epochs `e-1` and `e+1` verifiable and `e`
+unverifiable, and no key derives another; negative control: an
+HKDF-from-root design recovers the destroyed key. The file-reading test
+checks that the backwards sentence is gone and that independent keys are
+preferred.
+
+**Remaining assumptions:** the KDF of a ratchet, if ever chosen, is one-way
+(G-CRYPTO); KMS key destruction rests on the vendor's controls (threat row
+P69).
+
+**Status:** proposed, awaiting human review
+
+### LD-06: Separate offline and KMS-assisted verification
+
+**Severity:** Medium (review input).
+
+**Evidence:** `docs/design/vault-and-ledger.md` section 2.7, line 361: "A
+new, offline subcommand ... It reads files only; no network", while check 6
+(line 371) preferred to "ask the tenant's KMS to verify the MAC"; section
+2.2, line 285: `content_tag` "Off by default" but configurable, and nothing
+said that a KMS MAC operation receives the candidate message.
+
+**Proposed correction:** vault-and-ledger.md section 2.7.3: offline
+`ledger verify` (files only: chains, encoding, signatures, saved anchor
+evidence, freshness, retention evidence) reports `tag verification: not
+performed`; a separate authorized online subcommand verifies selected tags
+through the customer's KMS `VerifyMac` with the caller's credentials,
+contacts only that endpoint, takes no key files and is G-SEC (S11); the KMS
+receiving the candidate input is named as a new data-processing boundary.
+Sections 2.2 and 2.2.3: `content_tag` is disabled in the first profile, as
+absence from record schema version 1, with the conditions a later profile
+needs. Section 2.3 limits KMS-held MACs to low-sensitivity inputs.
+Decisions 6 and 12. Threat rows P62, P67 (corrected), P115; gap G66.
+
+**Acceptance test:** vault-and-ledger.md section 2.11 test 9: `ledger verify`
+runs with no network namespace, reports tag verification as not performed
+and reads no key file; the online subcommand reaches only the configured
+KMS endpoint through a proxy that refuses every other host; a version 1
+record carrying `content_tag` is rejected.
+
+**Remaining assumptions:** what KMS request logging records for MAC
+operations is unverified (standards table); Google Cloud KMS and Azure Key
+Vault MAC support is to confirm; the owner may still choose the raw-key
+exception (decision 12).
+
+**Status:** proposed, awaiting human review
+
+### LD-07: Define long-term signature migration
+
+**Severity:** Medium (review input).
+
+**Evidence:** `docs/design/vault-and-ledger.md` section 2.5, line 339:
+"ECDSA P-256 is (to confirm per vendor)" offered by KMS, and line 341:
+post-quantum checkpoint signatures "deferred"; the checkpoint body (lines 329
+to 332) had no algorithm identifier, key version or timestamp evidence, and
+no migration path was described; decision 8 (line 422).
+
+**Proposed correction:** vault-and-ledger.md section 2.5.1: `sig_alg`,
+`signing_key_id`, `signing_key_version`, `hash_alg` and
+`timestamp_evidence_ref` inside the signed checkpoint body. Section 2.5.4:
+a closed algorithm list per profile; allowed signers with `valid-after` and
+`valid-before`; RFC 3161 timestamp evidence over each checkpoint in the
+strong profile; hash agility through the schema version; later,
+post-quantum archival checkpoints by an independent witness that list the
+classical checkpoint hashes and keep the classical signatures, with a
+verifier policy date after which classical-only evidence needs earlier
+timestamp evidence. AWS KMS now lists `ML_DSA_SHAKE_256` for `Sign`
+(standards table); an SSHSIG profile for ML-DSA was not found. Decision 8,
+C12. Threat row P116; gap G67.
+
+**Acceptance test:** vault-and-ledger.md section 2.11 test 10: a checkpoint
+whose `sig_alg` is outside the verifier's policy, or whose key version is
+outside its validity window, fails check 3; relabelling `sig_alg` on a valid
+checkpoint fails because the field is signed.
+
+**Remaining assumptions:** a TSA the customer trusts is available for the
+strong profile; the archival witness and its post-quantum format are future
+G-CRYPTO items; vendors other than AWS are to confirm.
 
 **Status:** proposed, awaiting human review
