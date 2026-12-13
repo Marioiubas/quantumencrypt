@@ -274,36 +274,52 @@ session taint.
 ### 4.3 Rehydration and the confused deputy
 
 Model output is attacker-influenced (indirect prompt injection through
-retrieved documents and tool results). Output that contains surrogate strings
-MUST rehydrate only if all of these hold:
+retrieved documents and tool results). This section summarises
+[pseudonymization-dlp.md](pseudonymization-dlp.md) sections 3.1, 3.5, 3.6 and
+7, which are normative (summary brought in line with the P0a remediation of
+PS-02 to PS-04 by workstream P0A-R-packet). Output that contains surrogate
+strings MUST rehydrate only if all of these hold:
 
-- the surrogate was minted in the same session, for the same principal;
-- the sink that will receive the rehydrated value is cleared for the
-  original value's class. When the principal is an agent that runs tools
-  outside the gateway, its response body is not a controlled sink:
-  `rehydrate_to = principal` is allowed for agent principals only when their
-  tool calls are routed through the gateway's MCP proxy (threat rows P33,
-  G16);
-- the surrogate is not inside a URL, link or image target, HTML attribute or
-  query string, whatever the sink;
-- the match is exact on the minted, tagged surrogate form. Format-shaped
-  surrogates are not rehydrated in the MVP (threat rows P34, G17). Fuzzy
-  matching (case, spacing, partial copies) is not done in the MVP. Misses
-  are left as surrogates and counted in the audit record.
+- **same namespace, same bindings:** the surrogate was minted in this
+  (tenant, project, session) namespace, the mapping is `active`, and the
+  request's workload identity, effective user, sink and operation equal the
+  mapping's binding set (PS-02);
+- **cleared sink:** the sink that will receive the rehydrated value is
+  cleared for the original value's class and categories. When the principal
+  is an agent that runs tools outside the gateway, its response body is not a
+  controlled sink: `rehydrate_to = principal` is allowed for agent principals
+  only when their tool calls are routed through the gateway's MCP proxy
+  (threat rows P33, G16);
+- **not inside a URL:** the surrogate is not inside a URL, link or image
+  target, HTML attribute or query string, whatever the sink;
+- **exact match:** the match is exact on the minted, tagged surrogate form.
+  Format-shaped surrogates are not rehydrated in the MVP (threat rows P34,
+  G17). Fuzzy matching (case, spacing, partial copies) is not done in the
+  MVP. Misses are left as surrogates and counted in the audit record;
+- **authorized now:** restoring is an authorization decision of its own under
+  the current policy bundle, identity, kill-switch state and taint, never the
+  minting decision reused; a change of the namespace's authorization epoch
+  (policy change, kill switch, revocation or expiry, session end, erasure)
+  suspends every mapping before more held text is released, and a replica
+  that cannot confirm the epoch within the maximum authorization age restores
+  nothing (PS-02).
 
-[pseudonymization-dlp.md](pseudonymization-dlp.md) section 3 is normative for
-these rules, and its section 3.5 fixes the order of processing per stream:
-parse markup and URLs on the surrogate form, apply exfiltration guardrails,
-rehydrate only in cleared text spans that end at a URL-terminating boundary,
-parse again after rehydration and undo it in any span that is no longer
-plain text, run output DLP, release (PR-crypto-design-4; threat row P98).
+Restoration follows the seven-step typed pipeline of pseudonymization-dlp.md
+section 3.5 (PS-03; PR-crypto-design-4; threat row P98): parse into a typed
+tree with the renderer's grammar; inspect links, markup and proposed tool
+calls; reauthorize each replacement; restore with context-safe encoding into
+the node, never by splicing; reparse and compare, reverting any structural
+change; final sink authorization and output DLP; release only approved
+output. The first release restores only into structured plain-text sinks.
 
-For SSE, the gateway holds back only the longest suffix of the stream that
-could be the start of a live surrogate (usually zero bytes with tagged
-surrogates), so a surrogate split across chunks can be recognised. The bound
-is the longest live surrogate; it holds by construction, so an overflow is an
-internal error (deny in enforcing modes), not a policy event. The hold-back
-adds latency per stream (section 10).
+For SSE, the gateway uses the bounded stateful parser and the release
+invariant of pseudonymization-dlp.md sections 3.6 and 7.4 (PS-04): a byte
+leaves only outside held constructs, past every detector's maximum match
+length, final in the typed parse and authorized under the current epoch; any
+exceeded limit halts the stream. `buffer-full` is the default for
+`confidential` and `restricted` sessions and for every response that may be
+rehydrated until the adversarial tests pass. The hold-back adds latency per
+stream (section 10).
 
 ### 4.4 Taint granularity
 

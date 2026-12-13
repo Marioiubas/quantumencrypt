@@ -16,7 +16,48 @@ a passing test or an agent review never approves a finding.
 five fields and that a standards table states what was checked.
 
 Sections: TLS (P0A-R-tls), PS (P0A-R-pseudonymization), LD
-(P0A-R-ledger) and VK (P0A-R-vault). P0A-R-packet completes the matrix.
+(P0A-R-ledger) and VK (P0A-R-vault). P0A-R-packet completed the matrix with
+the summary below, the planned adversarial test of each finding and the
+privacy-architecture.md section 4.3 summary that PS-02 left open.
+
+## Summary
+
+All 23 findings of the review input's findings register (section 5) have an
+entry below with the five fields; none is closed and nothing is approved.
+Planned tests are the `AT-` ids of
+[P0A_ADVERSARIAL_TEST_PLAN.md](P0A_ADVERSARIAL_TEST_PLAN.md); the consolidated
+status is in [P0A_CRYPTO_SECURITY_REVIEW.md](P0A_CRYPTO_SECURITY_REVIEW.md),
+the vector and interoperability formats in
+[P0A_TEST_VECTORS.md](P0A_TEST_VECTORS.md), and the document hashes and
+reviewer questions in [P0A_HANDOFF.md](P0A_HANDOFF.md).
+`crates/aegisq-cli/tests/p0a_packet.rs` checks that every finding of the
+register has an entry and a summary row.
+
+| Finding | Severity | Title | Status | Planned tests |
+|---|---|---|---|---|
+| [TLS-01](#tls-01-separate-authenticated-gateway-tls-from-record-only-probe-tls) | Critical | Separate authenticated gateway TLS from record-only probe TLS | proposed, awaiting human review | AT-01 |
+| [TLS-02](#tls-02-formalize-resumption-and-disable-early-data) | High | Formalize resumption and disable early data | proposed, awaiting human review | AT-03 |
+| [TLS-03](#tls-03-enforce-hybrid-negotiation-before-application-transmission) | High | Enforce hybrid negotiation before application transmission | proposed, awaiting human review | AT-02 |
+| [TLS-04](#tls-04-preserve-per-leg-plaintext-and-authentication-limitations) | Informational | Preserve per-leg plaintext and authentication limitations | proposed, awaiting human review | AT-15, AT-17 |
+| [PS-01](#ps-01-prohibit-automatic-restricted-data-declassification) | High | Prohibit automatic restricted-data declassification | proposed, awaiting human review | AT-18 |
+| [PS-02](#ps-02-extend-identity-bindings-and-reauthorize-at-rehydration) | High | Extend identity bindings and reauthorize at rehydration | proposed, awaiting human review | AT-04, AT-07 |
+| [PS-03](#ps-03-prevent-syntax-changes-and-disclosure-after-rehydration) | Critical | Prevent syntax changes and disclosure after rehydration | proposed, awaiting human review | AT-06 |
+| [PS-04](#ps-04-establish-bounded-streaming-release-semantics) | High | Establish bounded streaming release semantics | proposed, awaiting human review | AT-05 |
+| [PS-05](#ps-05-strengthen-identifier-randomness-and-collision-specification) | Medium | Strengthen identifier randomness and collision specification | proposed, awaiting human review | AT-04, AT-07, AT-19 |
+| [LD-01](#ld-01-require-an-independent-checkpoint-signer-for-strong-assurance) | Critical | Require an independent checkpoint signer for strong assurance | proposed, awaiting human review | AT-09, AT-16 |
+| [LD-02](#ld-02-durably-log-transmission-intent-before-egress) | Critical | Durably log transmission intent before egress | proposed, awaiting human review | AT-08, AT-16 |
+| [LD-03](#ld-03-establish-checkpoint-freshness-and-anti-rollback-verification) | High | Establish checkpoint freshness and anti-rollback verification | proposed, awaiting human review | AT-10 |
+| [LD-04](#ld-04-standardize-canonical-encoding) | High | Standardize canonical encoding | proposed, awaiting human review | AT-09, AT-20 |
+| [LD-05](#ld-05-correct-ratchet-erasure-semantics) | Medium | Correct ratchet erasure semantics | proposed, awaiting human review | AT-14 |
+| [LD-06](#ld-06-separate-offline-and-kms-assisted-verification) | Medium | Separate offline and KMS-assisted verification | proposed, awaiting human review | AT-15, AT-21 |
+| [LD-07](#ld-07-define-long-term-signature-migration) | Medium | Define long-term signature migration | proposed, awaiting human review | AT-10 |
+| [VK-01](#vk-01-finalize-nonce-and-dek-lifecycle) | Critical | Finalize nonce and DEK lifecycle | proposed, awaiting human review | AT-11, AT-13 |
+| [VK-02](#vk-02-use-authoritative-credential-version-state) | High | Use authoritative credential version state | proposed, awaiting human review | AT-11, AT-12, AT-15, AT-16 |
+| [VK-03](#vk-03-define-independently-destroyable-keys-for-erasure) | Critical | Define independently destroyable keys for erasure | proposed, awaiting human review | AT-14 |
+| [VK-04](#vk-04-authenticate-object-manifests-and-recipient-policy) | High | Authenticate object manifests and recipient policy | proposed, awaiting human review | AT-11, AT-16 |
+| [VK-05](#vk-05-adopt-a-simpler-default-envelope-profile) | High | Adopt a simpler default envelope profile | proposed, awaiting human review | AT-22 |
+| [VK-06](#vk-06-define-cache-invalidation-and-revocation-semantics) | High | Define cache invalidation and revocation semantics | proposed, awaiting human review | AT-07 |
+| [VK-07](#vk-07-independently-authorize-attested-workloads) | High | Independently authorize attested workloads | proposed, awaiting human review | AT-23 |
 
 ## TLS
 
@@ -330,9 +371,10 @@ recalled; the maximum authorization age bounds, and does not remove, the
 window in which a replica that has not yet seen a revocation may restore;
 its value and the authoritative epoch source are for the security reviewer
 and depend on the shared state of privacy-architecture.md section 4.4.
-privacy-architecture.md section 4.3 still summarises the older four
-conditions; pseudonymization-dlp.md is normative and the summary is left to
-that document's owner (P0A-R-packet).
+privacy-architecture.md section 4.3 summarised the older four conditions;
+P0A-R-packet brought the summary in line with the five conditions, the
+seven-step pipeline and the release rules, and pseudonymization-dlp.md stays
+normative.
 
 **Status:** proposed, awaiting human review
 
