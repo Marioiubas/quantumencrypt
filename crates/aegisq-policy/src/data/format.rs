@@ -1179,6 +1179,7 @@ pub struct Grant {
     #[serde(default)]
     #[schemars(length(min = 1, max = 4))]
     pub class: Option<Vec<Class>>,
+    /// Must name every category of a request the waiver applies to. Left out, it reaches every category except uncategorised, which only a grant that names it reaches.
     #[serde(default)]
     #[schemars(length(min = 1, max = 256))]
     pub categories: Option<Vec<String>>,

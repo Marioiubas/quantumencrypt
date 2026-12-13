@@ -105,6 +105,42 @@ fn w1_19c_uncategorised_content_matched_only_by_a_flow_without_categories_is_den
 }
 
 #[test]
+fn w1_19d_uncategorised_content_is_not_waived_by_a_grant_without_categories() {
+    // The example project's case for uncategorised content passes with the
+    // org grant that names `uncategorised`, and fails without it: the grant
+    // without categories reaches customer records, but not content that
+    // gets no category.
+    let case = "evaluation-waiver-warns";
+    let org = std::fs::read_to_string(repo().join(ex("org.policy.toml"))).unwrap();
+    let project = std::fs::read_to_string(repo().join(ex("support.policy.toml"))).unwrap();
+    let named = "categories = [\"uncategorised\"], outcome = \"warn\"";
+    assert!(org.contains(named));
+    let without = org.replacen(named, "categories = [\"source-code\"], outcome = \"warn\"", 1);
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = write(&tmp, "org.policy.toml", &without);
+    let pin = aegisq_policy::rules::sha256_hex(org.as_bytes());
+    assert!(project.contains(&pin), "the example project pins the example org");
+    let child = write(&tmp, "support.policy.toml", &project.replacen(&pin, &aegisq_policy::rules::sha256_hex(without.as_bytes()), 1));
+    let fixtures = ex("support.fixtures.toml");
+    let out = aegisq(&["policy", "test", "--policy", &child, "--parent", &parent, &fixtures, "--as-of", "2027-02-01", "--format", "json"]);
+    assert_eq!(code(&out), 1, "{}{}", stdout(&out), stderr(&out));
+    let v = json(&out);
+    let failed: Vec<&serde_json::Value> = v["cases"].as_array().unwrap().iter().filter(|c| c["passed"] == false).collect();
+    let ids: Vec<&str> = failed.iter().filter_map(|c| c["id"].as_str()).collect();
+    assert_eq!(ids, vec![case], "{v:#}");
+    let c = failed[0];
+    assert_eq!((&c["decision"]["outcome"], &c["decision"]["would_be"]), (&"deny".into(), &"deny".into()), "{c:#}");
+    assert_eq!(c["decision"]["rules"][0], "aegisq.default-deny", "{c:#}");
+    assert_eq!(c["decision"]["waivers"], serde_json::json!([]), "{c:#}");
+    // With the examples as committed, the case passes through the named grant.
+    let out = support(&["--format", "json"]);
+    assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
+    let v = json(&out);
+    let c = v["cases"].as_array().unwrap().iter().find(|c| c["id"] == case).unwrap();
+    assert_eq!(c["decision"]["waivers"], serde_json::json!(["support-eval-anthropic-uncategorised-2027q1"]), "{c:#}");
+}
+
+#[test]
 fn the_three_design_examples_decide_as_section_11_1_says() {
     let out = support(&["--format", "json"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));

@@ -877,6 +877,7 @@
       "properties": {
         "categories": {
           "default": null,
+          "description": "Must name every category of a request the waiver applies to. Left out, it reaches every category except uncategorised, which only a grant that names it reaches.",
           "items": {
             "type": "string"
           },

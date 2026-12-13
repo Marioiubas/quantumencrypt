@@ -344,6 +344,41 @@ fn lint_warns_on_an_allowing_flow_without_categories_when_nothing_names_uncatego
 }
 
 #[test]
+fn lint_warns_on_a_waiver_without_categories_when_no_waiver_names_uncategorised() {
+    // W1-19d: a waiver grant without categories no longer reaches content
+    // that gets no category; only a grant that names `uncategorised` does.
+    const CODE: &str = "waiver-uncategorised-not-reached";
+    let found = |r: &LintReport| r.findings.iter().filter(|f| f.code == CODE).map(|f| (f.severity, f.location.clone())).collect::<Vec<_>>();
+    let waiver = |id: &str, cats: &str| {
+        format!(
+            "\n[[waiver]]\nid = \"{id}\"\nloosens = \"flow\"\n\
+             grant = {{ class = [\"internal\"], destination = [\"anthropic-us\"]{cats}, outcome = \"allow\" }}\n\
+             approved_by = \"Example Approver\"\nreason = \"Synthetic evaluation\"\ngranted_on = 2027-01-17\nuntil = 2027-01-31\n"
+        )
+    };
+    let r = lint_text(&(org() + &waiver("eval", "")), "2027-01-01");
+    assert_eq!(found(&r), vec![(Severity::Warning, "waiver 'eval'".to_string())], "{:#?}", r.findings);
+    let f = r.findings.iter().find(|f| f.code == CODE).unwrap();
+    assert!(f.message.contains("uncategorised") && f.message.contains("grant.categories"), "{}", f.message);
+    // A grant that lists categories is not warned about.
+    let r = lint_text(&(org() + &waiver("eval", ", categories = [\"pii\"]")), "2027-01-01");
+    assert_eq!(found(&r), Vec::<(Severity, String)>::new());
+    // A waiver anywhere in the policy whose grant names `uncategorised` silences it.
+    let r = lint_text(&(org() + &waiver("eval", "") + &waiver("eval-uncategorised", ", categories = [\"uncategorised\"]")), "2027-01-01");
+    assert_eq!(found(&r), Vec::<(Severity, String)>::new(), "{:#?}", r.findings);
+    // A flow that names it does not: flows and waivers are separate.
+    let flow = "\n[[flow]]\nid = \"uncategorised-to-eu-llm\"\n\
+                match = { class = [\"public\"], categories = [\"uncategorised\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"allow\"\n";
+    let r = lint_text(&(org() + flow + &waiver("eval", "")), "2027-01-01");
+    assert_eq!(found(&r).len(), 1, "{:#?}", r.findings);
+    // The pinned waiver file is linted the same way, with the org's waivers counted.
+    let org_doc = format::parse(org().as_bytes()).unwrap();
+    let waivers = format::parse(fixture("waivers.toml").as_bytes()).unwrap();
+    let r = lint::lint(&waivers, Some(&org_doc), date("2027-01-01")).unwrap();
+    assert_eq!(found(&r), vec![(Severity::Warning, "waiver 'support-eval-anthropic-2027q1'".to_string())], "{:#?}", r.findings);
+}
+
+#[test]
 fn waivers_are_checked_where_they_stand() {
     let w = fixture("waivers.toml");
     for (from, to, why) in [

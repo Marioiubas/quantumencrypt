@@ -163,6 +163,11 @@ fallback = { default = "deny", "openai-eu-gpt" = "internal-llm" }
 [waivers]
 max_days = 90
 
+# A waiver grant without `categories` reaches every category but the
+# built-in `uncategorised`: only a grant that names it reaches content that
+# gets no category (section 6.3; the owner's choice, W1-19d). A grant's list
+# is all-of, so a request mixing customer records with uncategorised content
+# is reached by neither waiver below.
 [[waiver]]
 id = "support-eval-anthropic-2027q1"
 loosens = "flow"
@@ -171,5 +176,16 @@ scope = { project = "support" }
 approved_by = "Example Approver"
 ticket = "SEC-0000"
 reason = "Synthetic example: a short model evaluation, with a warning on each request"
+granted_on = 2027-01-15
+until = 2027-03-31
+
+[[waiver]]
+id = "support-eval-anthropic-uncategorised-2027q1"
+loosens = "flow"
+grant = { class = ["confidential"], destination = ["anthropic-us"], operation = ["llm.chat"], categories = ["uncategorised"], outcome = "warn" }
+scope = { project = "support" }
+approved_by = "Example Approver"
+ticket = "SEC-0000"
+reason = "Synthetic example: the same evaluation, for prompts that get no category"
 granted_on = 2027-01-15
 until = 2027-03-31

@@ -59,7 +59,10 @@
 //!   effective `default_class` (the class the org would have assigned).
 //!   A change that moves data out of a class-keyed mode scope or velocity
 //!   limit, or into a class a waiver may loosen and the old class it may
-//!   not, is refused as well (`classification-leaves-scope`,
+//!   not, or that gives categories to data the org gives none when a
+//!   waiver that does not name `uncategorised` reaches them (W1-19d: such
+//!   a grant does not reach uncategorised content, so the change moves the
+//!   data into it), is refused as well (`classification-leaves-scope`,
 //!   `classification-leaves-limit`, `classification-enters-waiver`;
 //!   PR-policy-engine-1 and -2): the flows do not decide those, so the
 //!   outcome comparison would not see them.
@@ -1064,7 +1067,8 @@ fn looser(after: &Dec, before: &Dec) -> bool {
 }
 
 /// The decision engine's decision, as the reference model makes it (no
-/// built-ins, waivers, limits or modes).
+/// built-ins, limits or modes; waivers only through
+/// [`reference_decision_waived`]).
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReferenceDecision {
@@ -1073,6 +1077,18 @@ pub struct ReferenceDecision {
     /// decision, or of the reroute target's decision.
     pub transforms: Vec<TransformKind>,
     pub reroute_to: Option<String>,
+    /// Flow waivers that lowered the decision, here or at the reroute
+    /// target, sorted (always empty from [`reference_decision`]).
+    pub waivers: Vec<String>,
+}
+
+/// The facts a waiver reads beyond those of the flows (section 6.3): the
+/// request's project and environment.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReferenceScope<'a> {
+    pub project: Option<&'a str>,
+    pub env: Option<&'a str>,
 }
 
 /// The outcome check's model of the flows (most restrictive matching flow;
@@ -1095,25 +1111,138 @@ pub fn reference_decision(
     op: Operation,
     as_of: Date,
 ) -> ReferenceDecision {
-    let deny = ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None };
-    let Some(d) = policy.destination(dest) else { return deny };
     let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
+    reference(policy, &fact, dest, op, as_of, None)
+}
+
+/// [`reference_decision`] with the policy's waivers for a request in
+/// `scope` (section 6.3; W1-19d): a destination waiver keeps a lapsed
+/// declaration in force, and the least restrictive flow waiver that applies
+/// lowers the decision, at the destination and at a reroute target alike. A
+/// waiver applies when it is in force on `as_of`, in scope, the class is
+/// waivable, and its grant matches the class, destination, operation and
+/// categories, where a grant's `categories` must name every category of the
+/// request and a grant without the list reaches every category but
+/// `uncategorised`. For tests that compare the model with the decision
+/// engine before built-ins, limits and modes.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn reference_decision_waived(
+    policy: &DataPolicy,
+    class: Class,
+    categories: &BTreeSet<&str>,
+    sources: &BTreeSet<&str>,
+    detected: &BTreeSet<&str>,
+    dest: &str,
+    op: Operation,
+    as_of: Date,
+    scope: ReferenceScope,
+) -> ReferenceDecision {
+    let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
+    reference(policy, &fact, dest, op, as_of, Some(scope))
+}
+
+fn reference(policy: &DataPolicy, fact: &Fact, dest: &str, op: Operation, as_of: Date, scope: Option<ReferenceScope>) -> ReferenceDecision {
+    let deny = ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None, waivers: Vec::new() };
+    let Some(d) = policy.destination(dest) else { return deny };
     let side = Side::new(policy);
     let mut checker = Checker { steps: 0 };
-    let Ok(dec) = checker.decide(&side, &fact, d, op, d.lapsed(as_of)) else { return deny };
+    let Ok((dec, waiver)) = decide_waived(&side, &mut checker, fact, d, op, as_of, scope) else { return deny };
     if dec.rank != REROUTE {
-        return ReferenceDecision { outcome: outcome_of(dec.rank), transforms: dec.transforms, reroute_to: None };
+        return ReferenceDecision {
+            outcome: outcome_of(dec.rank),
+            transforms: dec.transforms,
+            reroute_to: None,
+            waivers: waiver.into_iter().collect(),
+        };
     }
     let target = dec.reroute.and_then(|i| side.flows[i].reroute_to.as_deref()).and_then(|t| policy.destination(t));
     match target {
-        Some(t) if t.tee != format::Tee::Required => match checker.decide(&side, &fact, t, op, t.lapsed(as_of)) {
-            Ok(td) if td.rank < REROUTE => {
-                ReferenceDecision { outcome: format::Outcome::Reroute, transforms: td.transforms, reroute_to: Some(t.id.clone()) }
-            }
+        Some(t) if t.tee != format::Tee::Required => match decide_waived(&side, &mut checker, fact, t, op, as_of, scope) {
+            Ok((td, tw)) if td.rank < REROUTE => ReferenceDecision {
+                outcome: format::Outcome::Reroute,
+                transforms: td.transforms,
+                reroute_to: Some(t.id.clone()),
+                waivers: tw.into_iter().collect(),
+            },
             _ => deny,
         },
         _ => deny,
     }
+}
+
+/// The flows' decision at `d`, then the waivers when `scope` is given: a
+/// destination waiver that applies keeps `d`'s lapsed declaration, and the
+/// least restrictive flow waiver (the first in file order among equals)
+/// whose grant is less restrictive than the flows' decision replaces it,
+/// keeping no reroute and, unless it grants `allow-with-transform`, no
+/// transform.
+fn decide_waived(
+    side: &Side,
+    checker: &mut Checker,
+    f: &Fact,
+    d: &Destination,
+    op: Operation,
+    as_of: Date,
+    scope: Option<ReferenceScope>,
+) -> Result<(Dec, Option<String>), ResolveError> {
+    let policy = side.policy;
+    let applying: Vec<&format::Waiver> = match scope {
+        Some(sc) if waivable(policy, f.class) => {
+            policy.file.waiver.iter().filter(|w| waiver_in_force(w, sc, as_of) && grant_hits(&w.grant, f, d, op)).collect()
+        }
+        _ => Vec::new(),
+    };
+    let kept = applying
+        .iter()
+        .any(|w| w.loosens == format::Loosens::Destination && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id)));
+    let dec = checker.decide(side, f, d, op, d.lapsed(as_of) && !kept)?;
+    let mut best: Option<(format::Outcome, &str)> = None;
+    for w in applying.iter().filter(|w| w.loosens == format::Loosens::Flow) {
+        let Some(g) = w.grant.outcome else { continue };
+        if g.restrictiveness() < dec.rank && best.is_none_or(|(b, _)| g.restrictiveness() < b.restrictiveness()) {
+            best = Some((g, w.id.as_str()));
+        }
+    }
+    Ok(match best {
+        None => (dec, None),
+        Some((g, id)) => {
+            let transforms = if g == format::Outcome::AllowWithTransform { dec.transforms } else { Vec::new() };
+            (Dec { rank: g.restrictiveness(), transforms, reroute: None }, Some(id.to_string()))
+        }
+    })
+}
+
+/// Whether `w` is in force on `as_of` and its scope names no other project
+/// or environment.
+fn waiver_in_force(w: &format::Waiver, sc: ReferenceScope, as_of: Date) -> bool {
+    let scoped = w
+        .scope
+        .as_ref()
+        .is_none_or(|s| s.project.as_deref().is_none_or(|p| sc.project == Some(p)) && s.env.as_deref().is_none_or(|e| sc.env == Some(e)));
+    scoped && w.granted_on.0 <= as_of && as_of <= w.until.0
+}
+
+/// Whether a grant matches the request's class, destination, operation and
+/// categories.
+fn grant_hits(g: &format::Grant, f: &Fact, d: &Destination, op: Operation) -> bool {
+    g.class.as_ref().is_none_or(|c| c.contains(&f.class))
+        && g.destination.as_ref().is_none_or(|l| l.iter().any(|x| *x == d.id || (x == EXTERNAL_SET && d.is_external())))
+        && g.operation.as_ref().is_none_or(|o| o.contains(&op))
+        && grant_reaches(&g.categories, &f.categories)
+}
+
+/// Whether a waiver grant's `categories` reaches every category of a
+/// request (sections 5.3 and 6.3): a grant that lists categories must name
+/// each one; a grant without the list reaches every category except the
+/// built-in `uncategorised`, which only a grant that names it reaches
+/// (W1-19d, the owner's choice of 2026-12-13).
+fn grant_reaches(list: &Option<Vec<String>>, categories: &BTreeSet<&str>) -> bool {
+    !categories.is_empty()
+        && categories.iter().all(|c| match list {
+            Some(l) => l.iter().any(|x| x == c),
+            None => *c != UNCATEGORISED_CATEGORY,
+        })
 }
 
 fn single(m: &FlowMatch, class: Class, dest: &Destination, op: Operation) -> bool {
@@ -1459,8 +1588,9 @@ fn waivable(p: &DataPolicy, c: Class) -> bool {
 /// for its class (unless a scope at least as broad keeps the mode for the
 /// new class), out of a velocity limit that lists its class, or into a
 /// waiver that lists the new class but not the old one (or into a waivable
-/// class from one that is not). Each loosens what is enforced for that data
-/// while every flow outcome may stay the same, so the change is refused.
+/// class from one that is not), or into a waiver by its categories (W1-19d,
+/// below). Each loosens what is enforced for that data while every flow
+/// outcome may stay the same, so the change is refused.
 fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
     let to = ch.floor;
     let settings = e.file.mode.as_ref();
@@ -1518,6 +1648,32 @@ fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
                         "it moves {} data to {}, which waiver '{}' may loosen and the old class it may not",
                         from.label(),
                         to.label(),
+                        w.id
+                    ),
+                );
+            }
+        }
+    }
+    // W1-19d: a change that gives categories to data the org gives none
+    // may take `uncategorised` away (when that data was the request's only
+    // uncategorised part). A grant that does not name `uncategorised` did
+    // not reach the data before; it reaches it after when it leaves
+    // `categories` out or names every added category. Every class the
+    // data may have after the change is considered.
+    if !ch.categories.is_empty() && ch.pre.categories.is_empty() {
+        for w in &e.file.waiver {
+            let g = &w.grant;
+            let class_hit = Class::ALL.into_iter().any(|c| c >= to && waivable(e, c) && g.class.as_ref().is_none_or(|l| l.contains(&c)));
+            let named = g.categories.as_ref().is_some_and(|l| l.iter().any(|c| c == UNCATEGORISED_CATEGORY));
+            let reaches = g.categories.as_ref().is_none_or(|l| ch.categories.iter().all(|c| l.iter().any(|x| x == c)));
+            if class_hit && !named && reaches && found.insert("classification-enters-waiver") {
+                refuse(
+                    out,
+                    "classification-enters-waiver",
+                    ch.why.clone(),
+                    format!(
+                        "it gives categories to data that gets none, which waiver '{}' may loosen and that data, uncategorised, it may not \
+                         (only a grant that names uncategorised reaches uncategorised content)",
                         w.id
                     ),
                 );

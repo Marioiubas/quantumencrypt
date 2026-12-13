@@ -1243,3 +1243,47 @@ fn w1_19a_a_project_flow_that_covers_a_source_the_org_left_uncovered_is_refused(
     );
     ok(&org, &child);
 }
+
+// ---------------------------------------------------------------------------
+// Waivers follow the strict reading (W1-19d)
+
+#[test]
+fn w1_19d_a_binding_that_gives_categories_to_uncategorised_data_may_not_bring_it_into_a_waiver() {
+    // A waiver grant without `categories` no longer reaches uncategorised
+    // content (W1-19d). A project binding that gives such data a category
+    // takes `uncategorised` away, so the data would enter the waiver: the
+    // flows decide the same (no org flow covers confidential source code or
+    // uncategorised content for anthropic-us), but the waiver would warn.
+    let waiver = |cats: &str| {
+        format!(
+            "\n[[waiver]]\nid = \"eval\"\nloosens = \"flow\"\n\
+             grant = {{ destination = [\"anthropic-us\"], operation = [\"llm.chat\"]{cats}, outcome = \"warn\" }}\n\
+             scope = {{ project = \"support\" }}\napproved_by = \"Example Approver\"\nreason = \"Synthetic evaluation\"\n\
+             granted_on = 2027-01-17\nuntil = 2027-01-31\n"
+        )
+    };
+    // The grants name no class: a grant that names one the new binding's
+    // class is in, and the class the org would otherwise give is not, is
+    // refused already (PR-policy-engine-2).
+    let binding =
+        "[[source]]\nid = \"code-search\"\nmatch = { mcp_server = [\"code\"] }\nclass = \"confidential\"\ncategories = [\"source-code\"]\n";
+    // Without a waiver the binding only tightens.
+    ok(&org(), &project(&org(), binding));
+    for cats in ["", ", categories = [\"source-code\"]", ", categories = [\"pii\", \"source-code\"]"] {
+        let org = org() + &waiver(cats);
+        let msg = refused_with(&org, &project(&org, binding), "classification-enters-waiver");
+        assert!(msg.contains("source 'code-search'") && msg.contains("waiver 'eval'") && msg.contains("gets none"), "{cats}: {msg}");
+    }
+    // A grant that names `uncategorised` reached the data before the change:
+    // nothing is gained, so nothing is refused. Nor is a grant the new
+    // categories do not reach, or one for another class.
+    for cats in [", categories = [\"uncategorised\", \"source-code\"]", ", categories = [\"uncategorised\"]", ", categories = [\"pii\"]"] {
+        let org = org() + &waiver(cats);
+        assert!(!codes(&org, &project(&org, binding)).contains(&"classification-enters-waiver"), "{cats}");
+    }
+    let internal = org() + &waiver("").replace("grant = { destination", "grant = { class = [\"internal\"], destination");
+    assert!(!codes(&internal, &project(&internal, binding)).contains(&"classification-enters-waiver"));
+    // A binding that gives no category leaves the data uncategorised.
+    let broad = org() + &waiver("");
+    ok(&broad, &project(&broad, "[[source]]\nid = \"code-search\"\nmatch = { mcp_server = [\"code\"] }\nclass = \"confidential\"\n"));
+}

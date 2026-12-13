@@ -16,7 +16,10 @@
 //!   transform flows whose `transform.categories` is narrower than their
 //!   `match.categories` (they cover less than they match), allowing flows
 //!   without `match.categories` when no flow names `uncategorised` (they
-//!   match content that gets no category but do not cover it, W1-19c), expired and
+//!   match content that gets no category but do not cover it, W1-19c),
+//!   waivers without `grant.categories` when no waiver names
+//!   `uncategorised` (they do not reach content that gets no category,
+//!   W1-19d), expired and
 //!   soon-expiring waivers, destinations that require a TEE (unreachable);
 //! * notes: declarations that lapse within 30 days.
 //!
@@ -634,11 +637,31 @@ fn destination_status(cx: &mut Ctx, d: &Destination) -> DestinationStatus {
     }
 }
 
+/// Whether a waiver grant of `ws`, or of the org, names `uncategorised` in
+/// `grant.categories`: only such a grant reaches content that gets no
+/// category (W1-19d).
+fn grant_names_uncategorised(ws: &[Waiver], org: Option<&DataPolicy>) -> bool {
+    ws.iter()
+        .chain(org.into_iter().flat_map(|o| o.file.waiver.iter()))
+        .any(|w| w.grant.categories.as_ref().is_some_and(|l| l.iter().any(|c| c == UNCATEGORISED_CATEGORY)))
+}
+
 fn waivers(cx: &mut Ctx, ws: &[Waiver]) -> Vec<WaiverStatus> {
     let max_days = cx.org.map(DataPolicy::waiver_max_days);
+    let uncategorised_named = grant_names_uncategorised(ws, cx.org);
     let mut out = Vec::new();
     for w in ws {
         let loc = format!("waiver '{}'", w.id);
+        if w.grant.categories.is_none() && !uncategorised_named {
+            cx.push(
+                Severity::Warning,
+                "waiver-uncategorised-not-reached",
+                &loc,
+                "a waiver without grant.categories does not reach content that gets no category (uncategorised), and no waiver's \
+                 grant.categories names uncategorised, so such content is not waived; add a waiver that names uncategorised if it \
+                 should be",
+            );
+        }
         let length = days_between(w.granted_on.0, w.until.0);
         if let Some(max) = max_days {
             if length > i64::from(max) {

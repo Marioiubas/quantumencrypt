@@ -89,6 +89,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] `scan --policy` renamed `scan --data-policy`, with no alias, so it is not confused with the crypto policy of `--config` (W1-08f, `experimental-ai`, UNREVIEWED)
   - [x] Category-coverage gaps closed, failing closed: implicit `uncategorised` category, all-of coverage of sources and detections, lint for narrow transforms (W1-19a, `experimental-data-policy`, UNREVIEWED)
   - [x] Only a flow that names `uncategorised` covers uncategorised content, with a lint warning for broad allowing flows (W1-19c, `experimental-data-policy`, UNREVIEWED)
+  - [x] Only a waiver grant that names `uncategorised` reaches uncategorised content, with a lint warning for waivers without categories (W1-19d, `experimental-data-policy`, UNREVIEWED)
 
 ## Explicit non-goals
 

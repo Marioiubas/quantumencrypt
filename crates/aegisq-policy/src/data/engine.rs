@@ -55,7 +55,10 @@
 //! ([`combine_transforms`]; PR-policy-design-2). Org waivers
 //! (`loosens = "flow"`) that are in force, in scope, match the request and
 //! name a waivable class lower the outcome to what they grant; a grant's
-//! `categories` must list every category of the request. A destination
+//! `categories` must list every category of the request, and a grant that
+//! leaves `categories` out reaches every category but `uncategorised`
+//! (W1-19d: only a grant that names it reaches content that gets no
+//! category, for every kind of waiver). A destination
 //! waiver keeps a lapsed declaration only for the classes it lists, and
 //! never for a class with `waivable = false` (PR-policy-design-4). Velocity
 //! limits that the counters exceed add their `on_exceed` outcome (`kill`
@@ -441,11 +444,18 @@ fn any_of(list: &Option<Vec<String>>, set: &BTreeSet<String>) -> bool {
     list.as_ref().is_none_or(|l| l.iter().any(|x| set.contains(x)))
 }
 
-/// Whether a waiver grant's category list covers the request: left out, or
-/// the request has categories and the list names every one of them. A
-/// waiver loosens, so it may not loosen data it does not name.
+/// Whether a waiver grant's category list covers the request: the request
+/// has categories and the list names every one of them, or the list is
+/// left out and none of them is `uncategorised`. A waiver loosens, so it
+/// may not loosen data it does not name; content that gets no category is
+/// reached only by a grant that names `uncategorised` (W1-19d, the owner's
+/// choice of 2026-12-13, following W1-19c for flows).
 fn covered_by(list: &Option<Vec<String>>, set: &BTreeSet<String>) -> bool {
-    list.as_ref().is_none_or(|l| !set.is_empty() && set.iter().all(|x| l.contains(x)))
+    !set.is_empty()
+        && match list {
+            Some(l) => set.iter().all(|x| l.contains(x)),
+            None => !set.contains(UNCATEGORISED_CATEGORY),
+        }
 }
 
 fn flow_matches(fl: &Flow, r: &Request, d: &Destination, op: Operation) -> bool {

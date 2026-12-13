@@ -516,11 +516,13 @@ fn an_explicit_deny_beside_a_class_ceiling_deny_is_final_unless_transformable() 
 #[test]
 fn an_org_waiver_applies_in_scope_in_force_and_to_waivable_classes_only() {
     let p = org();
-    let support = "scope = { project = \"support\" }\n";
+    // Customer records (pii, customer-content): the grant without
+    // categories reaches them (it would not reach uncategorised content, W1-19d).
+    let support = format!("scope = {{ project = \"support\" }}\n{CRM}");
     let d = decide(&p, &format!("{support}{}", to("anthropic-us")));
     assert_eq!((d.would_be, d.waivers.clone()), (Outcome::Warn, vec!["support-eval-anthropic-2027q1".to_string()]));
     // Out of scope, out of window, another operation: no waiver.
-    assert_eq!(decide(&p, &format!("{OTHER}{}", to("anthropic-us"))).would_be, Outcome::Deny);
+    assert_eq!(decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us"))).would_be, Outcome::Deny);
     let late = case(&format!("{support}{}as_of = 2027-04-01", to("anthropic-us")));
     assert_eq!(engine::evaluate(&p, &late.facts(AS_OF)).would_be, Outcome::Deny);
     let early = case(&format!("{support}{}as_of = 2027-01-14", to("anthropic-us")));
@@ -529,7 +531,7 @@ fn an_org_waiver_applies_in_scope_in_force_and_to_waivable_classes_only() {
     assert_eq!(d.would_be, Outcome::Deny);
     // A grant for a non-waivable class never applies.
     let p = org_with("grant = { class = [\"confidential\"]", "grant = { class = [\"confidential\", \"restricted\"]");
-    let d = decide(&p, &format!("{support}{CARDS}{}", to("anthropic-us")));
+    let d = decide(&p, &format!("scope = {{ project = \"support\" }}\n{CARDS}{}", to("anthropic-us")));
     assert!(d.waivers.is_empty(), "{:?}", d.waivers);
     assert_ne!(d.would_be, Outcome::Warn);
 }
@@ -807,6 +809,164 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
     assert!(uncategorised >= 500, "uncategorised content beside a category: {uncategorised}");
     assert!(mixed >= 500, "several sources, or sources and detections, under source-keyed flows: {mixed}");
     assert!(strict >= 100, "uncategorised content a flow without match.categories matches but does not cover: {strict}");
+}
+
+/// Waivers of every kind the reference model reads, with and without
+/// `categories`, some unscoped, some for one project and environment, in
+/// force on some of the generated dates (W1-19d).
+fn generated_waivers() -> String {
+    let w = |id: &str, loosens: &str, grant: &str, scope: &str, from: &str, until: &str| {
+        format!(
+            "\n[[waiver]]\nid = \"{id}\"\nloosens = \"{loosens}\"\ngrant = {{ {grant} }}\n{scope}\
+             approved_by = \"Example Approver\"\nreason = \"Synthetic example\"\ngranted_on = {from}\nuntil = {until}\n"
+        )
+    };
+    [
+        w(
+            "eu-redeclared",
+            "destination",
+            "class = [\"internal\", \"confidential\"], destination = [\"openai-eu-gpt\"]",
+            "",
+            "2027-11-15",
+            "2027-12-31",
+        ),
+        w(
+            "us-redeclared-uncategorised",
+            "destination",
+            "destination = [\"anthropic-us\"], categories = [\"pii\", \"uncategorised\"]",
+            "",
+            "2027-05-15",
+            "2027-07-31",
+        ),
+        w(
+            "eu-transform-eval",
+            "flow",
+            "class = [\"confidential\"], destination = [\"openai-eu-gpt\"], outcome = \"allow-with-transform\"",
+            "",
+            "2027-01-05",
+            "2027-03-31",
+        ),
+        w(
+            "us-uncategorised-allowed",
+            "flow",
+            "destination = [\"anthropic-us\"], categories = [\"uncategorised\"], outcome = \"allow\"",
+            "scope = { project = \"support\", env = \"prod\" }\n",
+            "2027-01-05",
+            "2027-03-31",
+        ),
+        w(
+            "external-warned",
+            "flow",
+            "class = [\"confidential\"], destination = [\"*external\"], operation = [\"llm.embed\", \"rag.retrieve\"], outcome = \"warn\"",
+            "",
+            "2027-05-15",
+            "2027-07-31",
+        ),
+        w(
+            "internal-allowed",
+            "flow",
+            "destination = [\"internal-llm\"], categories = [\"pii\", \"customer-content\", \"uncategorised\"], outcome = \"allow\"",
+            "scope = { project = \"payments\" }\n",
+            "2027-05-15",
+            "2027-07-31",
+        ),
+        w("internal-allowed-categorised", "flow", "destination = [\"internal-llm\"], outcome = \"allow\"", "", "2027-11-15", "2027-12-31"),
+    ]
+    .concat()
+}
+
+#[test]
+fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers_included() {
+    // W1-19d: with waivers, the reference model (resolve.rs) and the engine
+    // must still decide alike, before built-ins, limits and modes: the flow
+    // waiver that lowers a decision (at the destination or a reroute
+    // target), a destination waiver that keeps a lapsed declaration, and a
+    // grant without `categories` that does not reach uncategorised content.
+    let waivers = generated_waivers();
+    // Confidential PII to anthropic-us is rerouted to internal-llm, where a
+    // waiver may lower the target's decision.
+    let reroute = "\n[[flow]]\nid = \"conf-pii-to-us-rerouted\"\n\
+                   match = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"anthropic-us\"] }\n\
+                   outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n";
+    let policies = [
+        parse_policy(&(ex("org.policy.toml") + &waivers)),
+        transform_org(&[TRANSFORMING_TARGET], &(SOURCE_RULES.to_string() + reroute + &waivers)),
+        transform_org(
+            &[NO_UNCATEGORISED_OUT, NO_UNCATEGORISED_INTERNAL, TRANSFORMING_TARGET],
+            &(SOURCE_CODE_RULES.to_string() + reroute + &waivers),
+        ),
+        transform_org(&[CONF_CEILING], &(us_redaction(TO_INTERNAL) + &waivers)),
+    ];
+    let projects = [Some("support"), Some("payments"), None];
+    let mut g = Lcg(0x5eed_019d);
+    let (mut compared, mut waived, mut at_target, mut kept, mut strict) = (0, 0, 0, 0, 0);
+    for (n, p) in policies.iter().enumerate() {
+        for i in 0..5_000 {
+            let mut f = gen_facts(&mut g);
+            f.scope = Scope { project: projects[g.below(3)].map(String::from), env: g.chance(2).then(|| "prod".to_string()) };
+            f.kill_switch.clear();
+            f.drift.clear();
+            f.counters = Counters::default();
+            f.transform_fails = false;
+            f.unreachable.clear();
+            for part in &mut f.parts {
+                part.detections.retain(|d| !format::CREDENTIAL_DETECTORS.contains(&d.detector.as_str()));
+            }
+            if p.destination(&f.destination).is_none() {
+                continue;
+            }
+            let c = engine::classified(p, &f);
+            let (cats, srcs, dets) = (str_set(&c.categories), str_set(&c.sources), str_set(&c.detected));
+            let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: f.scope.env.as_deref() };
+            let reference =
+                resolve::reference_decision_waived(p, c.class, &cats, &srcs, &dets, &f.destination, f.operation, f.as_of, scope);
+            let d = engine::evaluate(p, &f);
+            let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Deny } else { d.would_be };
+            let ctx = || format!("policy {n}, case {i}: engine {d:?}\nreference {reference:?}\nfacts {f:?}");
+            assert_eq!(flows, reference.outcome, "{}", ctx());
+            assert_eq!(d.waivers, reference.waivers, "{}", ctx());
+            if d.outcome == d.would_be && d.rule() != engine::REROUTE_FAILED {
+                assert_eq!((&d.transforms, &d.reroute_to), (&reference.transforms, &reference.reroute_to), "{}", ctx());
+            }
+            compared += 1;
+            if !reference.waivers.is_empty() {
+                waived += 1;
+                if reference.outcome == Outcome::Reroute {
+                    at_target += 1;
+                }
+            }
+            let unwaived = resolve::reference_decision(p, c.class, &cats, &srcs, &dets, &f.destination, f.operation, f.as_of);
+            if reference.waivers.is_empty() && reference.outcome != unwaived.outcome {
+                kept += 1;
+            }
+            // A flow waiver without categories that matches everything else
+            // of the request, which carries `uncategorised`: not applied.
+            let dest = p.destination(&f.destination).unwrap();
+            let blind = p.file.waiver.iter().any(|w| {
+                w.loosens == format::Loosens::Flow
+                    && w.grant.categories.is_none()
+                    && w.granted_on.0 <= f.as_of
+                    && f.as_of <= w.until.0
+                    && w.scope.as_ref().is_none_or(|s| s.project.is_none() || s.project == f.scope.project)
+                    && w.grant.class.as_ref().is_none_or(|l| l.contains(&c.class))
+                    && w.grant
+                        .destination
+                        .as_ref()
+                        .is_none_or(|l| l.iter().any(|x| *x == dest.id || (x == "*external" && dest.is_external())))
+                    && w.grant.operation.as_ref().is_none_or(|l| l.contains(&f.operation))
+                    && w.grant.outcome.is_some_and(|o| o.restrictiveness() < unwaived.outcome.restrictiveness())
+                    && !d.waivers.contains(&w.id)
+            });
+            if blind && c.categories.contains(format::UNCATEGORISED_CATEGORY) && c.class != Class::Restricted {
+                strict += 1;
+            }
+        }
+    }
+    assert!(compared >= 14_000, "{compared}");
+    assert!(waived >= 300, "decisions a flow waiver lowered: {waived}");
+    assert!(at_target >= 20, "reroutes whose target a flow waiver lowered: {at_target}");
+    assert!(kept >= 20, "decisions a destination waiver changed: {kept}");
+    assert!(strict >= 200, "uncategorised content a grant without categories would otherwise reach: {strict}");
 }
 
 fn permissive(o: Outcome) -> bool {
@@ -1404,3 +1564,119 @@ fn w1_19a_uncategorised_is_reserved_in_declarations_bindings_and_detectors() {
     let p = org_with("[mode]", &uncategorised_flow("[\"uncategorised\"]", "[\"uncategorised\"]"));
     assert_eq!(p.file.flow.iter().filter(|f| f.id.starts_with("conf-uncategorised")).count(), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Waivers follow the strict reading (W1-19d)
+
+/// The example org's `support-eval-anthropic-2027q1` grant, as written.
+const EVAL_GRANT: &str =
+    "grant = { class = [\"confidential\"], destination = [\"anthropic-us\"], operation = [\"llm.chat\"], outcome = \"warn\" }";
+
+/// The example org with only its first evaluation waiver: the second, which
+/// names `uncategorised`, made to name `source-code` instead.
+fn without_uncategorised_waiver() -> Box<DataPolicy> {
+    org_with("categories = [\"uncategorised\"], outcome = \"warn\"", "categories = [\"source-code\"], outcome = \"warn\"")
+}
+
+/// The example org with the first evaluation waiver granted for `cats`, and
+/// the second one moved to another operation so that it never applies.
+fn eval_waiver(cats: &str) -> Box<DataPolicy> {
+    let to_cats = format!(
+        "grant = {{ class = [\"confidential\"], destination = [\"anthropic-us\"], operation = [\"llm.chat\"], categories = {cats}, outcome = \"warn\" }}"
+    );
+    org_edits(&[
+        (EVAL_GRANT, to_cats.as_str()),
+        ("operation = [\"llm.chat\"], categories = [\"uncategorised\"]", "operation = [\"llm.embed\"], categories = [\"uncategorised\"]"),
+    ])
+}
+
+#[test]
+fn w1_19d_a_waiver_grant_without_categories_does_not_reach_uncategorised_content() {
+    // The owner's choice (2026-12-13): waivers follow W1-19c. A grant that
+    // leaves `categories` out reaches every category but `uncategorised`;
+    // only a grant that names `uncategorised` reaches content that gets no
+    // category.
+    let support = "scope = { project = \"support\" }\n";
+    let ask = |p: &DataPolicy, parts: &str| decide(p, &format!("{support}parts = [{parts}]\n{}", to("anthropic-us")));
+    let id = |s: &str| vec![s.to_string()];
+
+    // Only the grant without categories applies.
+    let p = without_uncategorised_waiver();
+    let d = ask(&p, UNBOUND);
+    assert_eq!(d.categories, id(format::UNCATEGORISED_CATEGORY));
+    assert_eq!((d.would_be, d.rule(), d.waivers.clone()), (Outcome::Deny, engine::DEFAULT_DENY, Vec::<String>::new()), "{d:?}");
+    // A request without parts is uncategorised content as well.
+    assert_eq!(decide(&p, &format!("{support}{}", to("anthropic-us"))).would_be, Outcome::Deny);
+    // Categorised content is still waived by it.
+    let d = ask(&p, FROM_CRM_EXAMPLE);
+    assert_eq!((d.would_be, d.waivers.clone()), (Outcome::Warn, id("support-eval-anthropic-2027q1")), "{d:?}");
+    // Content of both kinds: the grant does not reach all of it.
+    assert_eq!(ask(&p, &format!("{FROM_CRM_EXAMPLE}, {UNBOUND}")).would_be, Outcome::Deny);
+
+    // The example org's second grant names `uncategorised`: it waives such content.
+    let p = org();
+    let d = ask(&p, UNBOUND);
+    assert_eq!((d.would_be, d.waivers.clone()), (Outcome::Warn, id("support-eval-anthropic-uncategorised-2027q1")), "{d:?}");
+    // A grant's list is all-of: neither grant reaches both kinds at once.
+    assert_eq!(ask(&p, &format!("{FROM_CRM_EXAMPLE}, {UNBOUND}")).would_be, Outcome::Deny);
+
+    // One grant that names every category of the request reaches it; one
+    // that names `uncategorised` alone reaches only uncategorised content.
+    let p = eval_waiver("[\"pii\", \"customer-content\", \"uncategorised\"]");
+    assert_eq!(ask(&p, &format!("{FROM_CRM_EXAMPLE}, {UNBOUND}")).would_be, Outcome::Warn);
+    assert_eq!(ask(&p, UNBOUND).would_be, Outcome::Warn);
+    let p = eval_waiver("[\"uncategorised\"]");
+    assert_eq!(ask(&p, UNBOUND).would_be, Outcome::Warn);
+    assert_eq!(ask(&p, FROM_CRM_EXAMPLE).would_be, Outcome::Deny);
+}
+
+#[test]
+fn w1_19d_mode_and_destination_waivers_follow_the_strict_reading_too() {
+    // Every kind of waiver reaches a request through the same grant match.
+    // A mode waiver without categories lowers payments' fail-closed for
+    // categorised content only.
+    let mode_waiver = |cats: &str| {
+        parse_policy(&format!(
+            "{}\n[[waiver]]\nid = \"payments-observe\"\nloosens = \"mode\"\n\
+             grant = {{ class = [\"confidential\"]{cats}, mode = \"observe\" }}\nscope = {{ project = \"payments\" }}\n\
+             approved_by = \"Example Approver\"\nreason = \"Synthetic example\"\ngranted_on = 2027-01-15\nuntil = 2027-03-31\n",
+            ex("org.policy.toml")
+        ))
+    };
+    let ask = |p: &DataPolicy, parts: &str| decide(p, &format!("{PAYMENTS}parts = [{parts}]\n{}", to("anthropic-us")));
+    let p = mode_waiver("");
+    let d = ask(&p, UNBOUND);
+    assert_eq!((d.mode, d.outcome, d.waivers.clone()), (Mode::FailClosed, Outcome::Deny, Vec::<String>::new()), "{d:?}");
+    let d = ask(&p, FROM_CRM_EXAMPLE);
+    assert_eq!((d.mode, d.outcome), (Mode::Observe, Outcome::Allow), "{d:?}");
+    let p = mode_waiver(", categories = [\"uncategorised\"]");
+    let d = ask(&p, UNBOUND);
+    assert_eq!((d.mode, d.outcome), (Mode::Observe, Outcome::Allow), "{d:?}");
+
+    // A destination waiver without categories keeps a lapsed declaration
+    // for categorised content only. With a redaction for uncategorised
+    // content beside the PII one, both rest on openai-eu-gpt's retention,
+    // which reads as unknown once its declaration lapses (2027-11-30).
+    let lapsed = |p: &DataPolicy, parts: &str| {
+        let c = case(&format!("{PAYMENTS}{parts}{}as_of = 2027-12-15", to("openai-eu-gpt")));
+        engine::evaluate(p, &c.facts(AS_OF)).outcome
+    };
+    let conf = "parts = [{ label = \"Corp-Confidential\" }]\n";
+    let base = ex("org.policy.toml").replacen("[mode]", &uncategorised_flow("[\"uncategorised\"]", "[\"uncategorised\"]"), 1);
+    let dest_waiver = |cats: &str| {
+        parse_policy(
+            &(base.clone()
+                + &destination_waiver("\"confidential\"")
+                    .replace("destination = [\"openai-eu-gpt\"] }", &format!("destination = [\"openai-eu-gpt\"]{cats} }}"))),
+        )
+    };
+    assert_eq!((lapsed(&parse_policy(&base), PII), lapsed(&parse_policy(&base), conf)), (Outcome::Deny, Outcome::Deny));
+    let p = dest_waiver("");
+    assert_eq!((lapsed(&p, PII), lapsed(&p, conf)), (Outcome::AllowWithTransform, Outcome::Deny));
+    let p = dest_waiver(", categories = [\"uncategorised\"]");
+    assert_eq!((lapsed(&p, PII), lapsed(&p, conf)), (Outcome::Deny, Outcome::AllowWithTransform));
+}
+
+/// A part from the example org's CRM binding: confidential, `pii` and
+/// `customer-content`.
+const FROM_CRM_EXAMPLE: &str = "{ role = \"user\", source = { mcp_server = \"crm\", tool = \"get_customer\" } }";

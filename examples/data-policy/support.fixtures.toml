@@ -187,7 +187,11 @@ parts = [{ role = "user", label = "Corp-Internal" }]
 session_taint = { class = "internal", categories = ["source-code"] }
 expect = { outcome = "deny", rule = "support-no-source-code-out" }
 
-# The org's waiver for the support project.
+# The org's waivers for the support project. A grant without `categories`
+# reaches every category but `uncategorised`; content that gets no category
+# needs a grant that names it (docs/design/data-policy.md 6.3; the owner's
+# choice, docs/PLAN_2.0.md W1-19d). Without
+# `support-eval-anthropic-uncategorised-2027q1` the first case is denied.
 
 [[case]]
 id = "evaluation-waiver-warns"
@@ -197,6 +201,25 @@ operation = "llm.chat"
 destination = "anthropic-us"
 parts = [{ role = "user" }]
 expect = { outcome = "warn", would_be = "warn" }
+
+[[case]]
+id = "evaluation-waiver-warns-for-customer-records"
+as_of = 2027-02-01
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+expect = { outcome = "warn", would_be = "warn" }
+
+[[case]]
+id = "evaluation-waivers-do-not-reach-a-mix"
+description = "Customer records beside uncategorised content: each grant's list is all-of, and neither names both."
+as_of = 2027-02-01
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }, { role = "user" }]
+expect = { outcome = "deny", rule = "aegisq.default-deny" }
 
 [[case]]
 id = "evaluation-waiver-has-expired"
