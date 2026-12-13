@@ -436,6 +436,90 @@ Acceptance:
 - `scan --ai --data-policy FILE` behaves as `--policy FILE` did; `--policy` is an unknown-flag usage error.
 - Generated help and `docs/CLI.md` match.
 
+### Owner follow-ups of 2026-12-13 (CLI track and P0a design remediation)
+
+#### W1-19d-waiver-strict-uncategorised: Waivers follow the strict reading
+
+The owner chose (2026-12-13) that waivers follow W1-19c: a waiver grant without `categories` no longer reaches `uncategorised` content; only a grant that names `uncategorised` does. Engine, resolver and reference model agree; lint warns as for flows.
+
+Owns: `crates/aegisq-policy/src/data/engine.rs`, `resolve.rs`, `lint.rs`, waiver parsing in `format.rs` (semantics only), `docs/design/data-policy.md` (waivers), examples and fixtures  
+Depends on: W1-19c  
+Gate: G-SEC
+
+Acceptance:
+- Fixture: uncategorised content is not waived by a grant without `categories`; a grant naming `uncategorised` waives it.
+- Resolver and engine agree on generated facts, waivers included.
+- CHANGELOG entry under Changed.
+
+#### W1-19e-per-part-coverage: Coverage per request part, so a detector hit cannot loosen a decision
+
+The owner chose (2026-12-13) to close the residual risk recorded in data-policy.md 5.3: coverage is decided for each data part separately (its categories, its detected types, its source binding), and the request is allowed only if every part is covered by an allowing flow; a part with no source binding counts as an unmatched source. A detector adding a category to one part must never make a request pass that would be denied without the detection. The resolver and its reference model follow. Build it independently of the existing combined-set code path: write the per-part semantics and the property test first, then change the engine.
+
+Owns: `crates/aegisq-policy/src/data/engine.rs`, `resolve.rs`, fixtures, `docs/design/data-policy.md` 5.3 and 6.2, `examples/data-policy/`  
+Depends on: W1-19d  
+Gate: G-SEC
+
+Acceptance:
+- Property test over generated policies and requests: adding a detection to any part never turns a deny into an allow.
+- Fixture: the e-mail example of 5.3 is denied.
+- Fixture: a part without a source binding is denied in fail-closed mode.
+- Resolver and engine agree on generated facts.
+
+#### P0A-R-tls: Hybrid TLS remediation (findings TLS-01 to TLS-04)
+
+Design text and specifications only; no gateway code. Input: [p0a-owner-design-review-2026-12-13.md](review/p0a-owner-design-review-2026-12-13.md). Verify RFC 10024 (or the current number of the X25519MLKEM768 TLS document), RFC 8446 and its current revision, and the current rustls and aws-lc-rs support against primary sources; record exact sections and versions, and mark anything unverifiable as an unresolved assumption. Specify strict TLS 1.3 profiles, group offering, certificate validation, resumption and tickets disabled for strict scopes, 0-RTT disabled, pooling partitions, policy-change invalidation, downgrade failure, and the rule that no application byte is written before authentication and group checks pass. Specify how the gateway is prevented from constructing the probe's record-only verifier (separate crates or types), as a requirement for W1-10, without changing the probe. Add a TLS connection state machine with failure semantics and per-leg posture records.
+
+Owns: `docs/design/privacy-architecture.md` section 11, a TLS section of `docs/review/P0A_REMEDIATION_MATRIX.md`, `docs/design/privacy-threat-model.md` (TLS rows)  
+Depends on: none  
+Gate: P0a (design text only)
+
+Acceptance:
+- Each finding TLS-01..04 has an evidence reference (file and line or section), proposed correction, acceptance test, remaining assumptions and status "proposed, awaiting human review".
+- Standards table with verified sections and versions, or explicit "unverified".
+
+#### P0A-R-pseudonymization: Pseudonymization remediation (findings PS-01 to PS-05)
+
+Design text only. PS-01 becomes an invariant (restricted data never declassified by pseudonymization; credentials never reversibly pseudonymized); PS-02 binding set and reauthorization at rehydration, including revocation mid-stream; PS-03 the seven-step typed response pipeline with context-safe substitution and reparse; PS-04 bounded streaming parser limits and release invariant, full buffering by default for confidential; PS-05 128-bit identifiers, collision handling, concurrency and namespace semantics, wording fixed. data-policy.md updated where classification and transforms meet. State machines for mapping lifecycle and response release.
+
+Owns: `docs/design/pseudonymization-dlp.md`, `docs/design/data-policy.md` (transform and declassification text only), matrix and threat-model rows for PS  
+Depends on: P0A-R-tls  
+Gate: P0a (design text only)
+
+Acceptance: as P0A-R-tls, for PS-01..05.
+
+#### P0A-R-ledger: Signed ledger remediation (findings LD-01 to LD-07)
+
+Design text only. Resolve the LD-02 contradiction between privacy-architecture.md 4.1 and vault-and-ledger.md 2.2 with a two-phase intent/outcome lifecycle; mandatory independent signer for the strong assurance profile with its enforced invariants; verifier result classes and freshness/retention roots; RFC 8785 canonical encoding with exact integer rules and a cross-language golden-vector specification (format, not vectors computed by a new construction); LD-05 ratchet text corrected and independent random epoch keys preferred; offline vs online verification split; `content_tag` disabled in the first profile; signature agility and archival migration. State machines for intent/outcome and checkpoint acceptance.
+
+Owns: `docs/design/vault-and-ledger.md` part 2, `docs/design/privacy-architecture.md` 4.1 (audit ordering only), matrix and threat-model rows for LD  
+Depends on: P0A-R-pseudonymization  
+Gate: P0a (design text only)
+
+Acceptance: as P0A-R-tls, for LD-01..07; RFC 8785 sections verified.
+
+#### P0A-R-vault: Vault remediation (findings VK-01 to VK-07)
+
+Design text only. VK-01 per-object or per-credential-version data keys through a reviewed envelope implementation, with NIST SP 800-38D limits recorded; VK-02 authoritative version metadata outside KMS context, and no sensitive data in encryption context; VK-03 erasure hierarchy table per granularity including backups, caches and recovery recipients, with the five lifecycle states; VK-04 authenticated manifest and recipient-policy integrity with authorized rewrapping (RFC 5083, RFC 9629, RFC 9936 verified); VK-05 E4 default, E1 experimental, E2 deferred, E3 after review; VK-06 cache partitioning, invalidation and in-flight semantics; VK-07 independently authenticated workload authorization, HPKE (RFC 9180) limits, design-only until P2. Record the owner-decision recommendations of review section 7 as proposed defaults in the "Decisions for the owner" list, not as decided.
+
+Owns: `docs/design/vault-and-ledger.md` part 1, matrix and threat-model rows for VK, PLAN "Decisions for the owner"  
+Depends on: P0A-R-ledger  
+Gate: P0a (design text only)
+
+Acceptance: as P0A-R-tls, for VK-01..07.
+
+#### P0A-R-packet: Consolidated review, test plan and human handoff packet
+
+Write `docs/review/P0A_CRYPTO_SECURITY_REVIEW.md` (summary of all 23 findings, current status, what changed in each design, what remains open), complete `docs/review/P0A_REMEDIATION_MATRIX.md`, an adversarial security test plan covering every row of review section 6 (`docs/review/P0A_ADVERSARIAL_TEST_PLAN.md`), a test-vector and interoperability specification (`docs/review/P0A_TEST_VECTORS.md`), and a human reviewer handoff packet (`docs/review/P0A_HANDOFF.md`) listing each document with its current SHA-256, the questions each reviewer must answer, and the exact LEDGER.toml entry shape the owner records after a named human review. Update PLAN_2.0.md: the enforcement-track items cite the findings they depend on, and the implementation order follows review section 8. Nothing is marked approved.
+
+Owns: the `docs/review/P0A_*` files, PLAN_2.0.md enforcement-track text  
+Depends on: P0A-R-vault  
+Gate: P0a (design text only)
+
+Acceptance:
+- Every finding appears in the matrix with all five fields; none is marked approved.
+- Every section 6 test row maps to a planned test with an acceptance criterion and the work item that builds it.
+- Handoff hashes match the committed documents.
+
 ### Blocked on P0a human approval (enforcement track)
 
 None of these starts before the owner creates the gateway repository and P0a approves the relevant design. Each needs its own G-SEC review, and P0b before production customer data.
