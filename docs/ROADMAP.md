@@ -90,6 +90,7 @@ These depend on mature, validated providers, and each needs independent cryptogr
   - [x] Category-coverage gaps closed, failing closed: implicit `uncategorised` category, all-of coverage of sources and detections, lint for narrow transforms (W1-19a, `experimental-data-policy`, UNREVIEWED)
   - [x] Only a flow that names `uncategorised` covers uncategorised content, with a lint warning for broad allowing flows (W1-19c, `experimental-data-policy`, UNREVIEWED)
   - [x] Only a waiver grant that names `uncategorised` reaches uncategorised content, with a lint warning for waivers without categories (W1-19d, `experimental-data-policy`, UNREVIEWED)
+  - [x] Coverage per data part, so a detector hit cannot loosen a decision; a part without a source binding counts as an unmatched source (W1-19e, `experimental-data-policy`, UNREVIEWED)
 
 ## Explicit non-goals
 

@@ -34,6 +34,15 @@ match = { mcp_server = ["crm"], tool = ["get_customer", "search_customers"] }
 class = "confidential"
 categories = ["pii", "customer-content"]
 
+# Staff records from the directory: personal data only. A flow covers a
+# part by what its provenance gives it (W1-19e): this binding's `pii` is
+# what lets the PII redaction flow carry such a part out.
+[[source]]
+id = "directory-people"
+match = { mcp_server = ["directory"], tool = ["get_person"] }
+class = "confidential"
+categories = ["pii"]
+
 [[source]]
 id = "payments-db"
 match = { db = ["payments"], table = ["cards*"] }

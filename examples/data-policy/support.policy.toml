@@ -5,7 +5,7 @@ schema_version = 2
 kind = "aegisq-policy"
 level = "project"
 name = "Example support project"
-extends = { sha256 = "4e664da6fb548ebee41225fba601f6ba89b123ba9415a73f73d0556a323850e6" }
+extends = { sha256 = "9c7809444e8cb40822af235aa03a9fe8dca9bc433f125df43dd196dc098dfb5b" }
 project = "support"
 
 [mode]

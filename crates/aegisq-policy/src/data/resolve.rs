@@ -90,8 +90,19 @@
 //! unnamed category); the transforms of every
 //! matching transform flow are combined (drop-field, then redact); and a
 //! reroute takes the target's decision with its transforms
-//! (PR-policy-design-3). [`reference_decision`] is that model, and a test
-//! checks that the engine decides the same on generated facts.
+//! (PR-policy-design-3). [`reference_decision`] is that model on one set of
+//! facts. Since W1-19e the engine covers each data part on its own
+//! (data-policy.md 5.3, "Coverage per data part"); [`reference_decision_parts`]
+//! is the model per part, and tests check that the engine decides the same
+//! on generated facts. The search below treats one set of facts as one
+//! view of one part, on which the per-part rule is this combined rule (a
+//! matching reroute flow matches the view); its candidate sources always
+//! include [`engine::UNBOUND_SOURCE`], and a new binding no org binding
+//! covers may take it away (as with `uncategorised`). A detector's
+//! categories are a view of their own and never take `uncategorised`
+//! away. Multi-part requests are not searched: for flows, a loosening of
+//! one is a loosening of one of its views; for classification changes the
+//! step is argued (data-policy.md 6.2, an open question for the reviewers).
 //!
 //! Coverage makes matching non-monotone in the category, source and
 //! detection sets (one more value can turn an allow into a deny), so the
@@ -972,10 +983,14 @@ impl<'a> Change<'a> {
         Change { why: why.into(), floor, categories: BTreeSet::new(), sources: BTreeSet::new(), pre: Fact::none() }
     }
 
-    /// The facts after the change. A change that gives categories to data
+    /// The facts after the change. A binding that gives categories to data
     /// the org gives none (`pre` has no categories) may also take away
     /// `uncategorised`, when that data was the only uncategorised part
-    /// (W1-19a); both are checked.
+    /// (W1-19a), and a new binding no org binding covers may take away
+    /// [`engine::UNBOUND_SOURCE`], when that data was the only unbound part
+    /// (W1-19e); every combination is checked. A detector never takes
+    /// either away: what it adds is a view of its own beside the part's
+    /// provenance (W1-19e).
     fn apply(&self, f: &Fact<'a>) -> Vec<Fact<'a>> {
         let moved = Fact {
             class: f.class.max(self.floor),
@@ -983,11 +998,19 @@ impl<'a> Change<'a> {
             sources: f.sources.union(&self.sources).copied().collect(),
             detected: f.detected.clone(),
         };
-        let mut out = vec![moved.clone()];
-        if !self.categories.is_empty() && self.pre.categories.is_empty() && moved.categories.contains(UNCATEGORISED_CATEGORY) {
-            let mut dropped = moved;
+        let binding = self.pre.detected.is_empty();
+        let mut out = vec![moved];
+        if binding && !self.categories.is_empty() && self.pre.categories.is_empty() && f.categories.contains(UNCATEGORISED_CATEGORY) {
+            let mut dropped = out[0].clone();
             dropped.categories.remove(UNCATEGORISED_CATEGORY);
             out.push(dropped);
+        }
+        if binding && !self.sources.is_empty() && self.pre.sources.is_empty() && f.sources.contains(engine::UNBOUND_SOURCE) {
+            for i in 0..out.len() {
+                let mut dropped = out[i].clone();
+                dropped.sources.remove(engine::UNBOUND_SOURCE);
+                out.push(dropped);
+            }
         }
         out
     }
@@ -1112,7 +1135,7 @@ pub fn reference_decision(
     as_of: Date,
 ) -> ReferenceDecision {
     let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
-    reference(policy, &fact, dest, op, as_of, None)
+    reference(policy, &fact, &[], dest, op, as_of, None)
 }
 
 /// [`reference_decision`] with the policy's waivers for a request in
@@ -1139,15 +1162,91 @@ pub fn reference_decision_waived(
     scope: ReferenceScope,
 ) -> ReferenceDecision {
     let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
-    reference(policy, &fact, dest, op, as_of, Some(scope))
+    reference(policy, &fact, &[], dest, op, as_of, Some(scope))
 }
 
-fn reference(policy: &DataPolicy, fact: &Fact, dest: &str, op: Operation, as_of: Date, scope: Option<ReferenceScope>) -> ReferenceDecision {
+/// One data part for [`reference_decision_parts`] (W1-19e): the categories
+/// its provenance gives it (`uncategorised` when none, with the session
+/// taint's), its source binding ids ([`engine::UNBOUND_SOURCE`] when no
+/// binding matches it), and each detection with the categories it adds.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default)]
+pub struct ReferencePart<'a> {
+    pub categories: BTreeSet<&'a str>,
+    pub sources: BTreeSet<&'a str>,
+    pub detections: Vec<(&'a str, BTreeSet<&'a str>)>,
+}
+
+/// The reference model per data part (W1-19e, the owner's choice of
+/// 2026-12-13), with waivers as in [`reference_decision_waived`] when
+/// `scope` is given (none without it). Flows
+/// match the request by the unions of its parts' sets, and the most
+/// restrictive matching flow decides as before; a decision other than a
+/// flow's deny then stands only when every view of every part is decided:
+/// the part's provenance view (its categories and sources) and, for each
+/// detection, a view with the categories it adds and the detector's name.
+/// A view is decided when a matching `reroute` flow matches it, or when
+/// every element of it is covered by a matching permissive flow whose match
+/// holds for the view. A detector can raise the class, so the request is
+/// decided at every class from `provenance_class` to `class` and the most
+/// restrictive decision stands (among equals, the one at the higher
+/// class). For tests that compare the model with the decision engine
+/// before built-ins, limits and modes; the model is written apart from the
+/// engine and shares only the coverage of one element by one flow.
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn reference_decision_parts(
+    policy: &DataPolicy,
+    provenance_class: Class,
+    class: Class,
+    parts: &[ReferencePart],
+    dest: &str,
+    op: Operation,
+    as_of: Date,
+    scope: Option<ReferenceScope>,
+) -> ReferenceDecision {
+    let mut best: Option<ReferenceDecision> = None;
+    for k in Class::ALL.into_iter().filter(|k| provenance_class <= *k && *k <= class) {
+        let mut union = Fact { class: k, ..Fact::none() };
+        let mut views = Vec::new();
+        for part in parts {
+            let base = Fact { class: k, categories: part.categories.clone(), sources: part.sources.clone(), detected: BTreeSet::new() };
+            union.categories.extend(base.categories.iter().copied());
+            union.sources.extend(base.sources.iter().copied().filter(|s| *s != engine::UNBOUND_SOURCE));
+            for (d, adds) in &part.detections {
+                let mut v = base.clone();
+                v.categories.extend(adds.iter().copied());
+                v.detected.insert(d);
+                union.categories.extend(adds.iter().copied());
+                union.detected.insert(d);
+                views.push(v);
+            }
+            views.push(base);
+        }
+        let dec = reference(policy, &union, &views, dest, op, as_of, scope);
+        if best.as_ref().is_none_or(|b| dec.outcome.restrictiveness() >= b.outcome.restrictiveness()) {
+            best = Some(dec);
+        }
+    }
+    best.unwrap_or(ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None, waivers: Vec::new() })
+}
+
+/// The model's decision for the request `fact` (the unions of its parts),
+/// covered view by view (`views`; one view, `fact` itself, when empty).
+fn reference(
+    policy: &DataPolicy,
+    fact: &Fact,
+    views: &[Fact],
+    dest: &str,
+    op: Operation,
+    as_of: Date,
+    scope: Option<ReferenceScope>,
+) -> ReferenceDecision {
     let deny = ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None, waivers: Vec::new() };
     let Some(d) = policy.destination(dest) else { return deny };
     let side = Side::new(policy);
     let mut checker = Checker { steps: 0 };
-    let Ok((dec, waiver)) = decide_waived(&side, &mut checker, fact, d, op, as_of, scope) else { return deny };
+    let Ok((dec, waiver)) = decide_waived(&side, &mut checker, fact, views, d, op, as_of, scope) else { return deny };
     if dec.rank != REROUTE {
         return ReferenceDecision {
             outcome: outcome_of(dec.rank),
@@ -1158,7 +1257,7 @@ fn reference(policy: &DataPolicy, fact: &Fact, dest: &str, op: Operation, as_of:
     }
     let target = dec.reroute.and_then(|i| side.flows[i].reroute_to.as_deref()).and_then(|t| policy.destination(t));
     match target {
-        Some(t) if t.tee != format::Tee::Required => match decide_waived(&side, &mut checker, fact, t, op, as_of, scope) {
+        Some(t) if t.tee != format::Tee::Required => match decide_waived(&side, &mut checker, fact, views, t, op, as_of, scope) {
             Ok((td, tw)) if td.rank < REROUTE => ReferenceDecision {
                 outcome: format::Outcome::Reroute,
                 transforms: td.transforms,
@@ -1177,10 +1276,12 @@ fn reference(policy: &DataPolicy, fact: &Fact, dest: &str, op: Operation, as_of:
 /// whose grant is less restrictive than the flows' decision replaces it,
 /// keeping no reroute and, unless it grants `allow-with-transform`, no
 /// transform.
+#[allow(clippy::too_many_arguments)]
 fn decide_waived(
     side: &Side,
     checker: &mut Checker,
     f: &Fact,
+    views: &[Fact],
     d: &Destination,
     op: Operation,
     as_of: Date,
@@ -1196,7 +1297,7 @@ fn decide_waived(
     let kept = applying
         .iter()
         .any(|w| w.loosens == format::Loosens::Destination && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id)));
-    let dec = checker.decide(side, f, d, op, d.lapsed(as_of) && !kept)?;
+    let dec = checker.decide_views(side, f, views, d, op, d.lapsed(as_of) && !kept)?;
     let mut best: Option<(format::Outcome, &str)> = None;
     for w in applying.iter().filter(|w| w.loosens == format::Loosens::Flow) {
         let Some(g) = w.grant.outcome else { continue };
@@ -1415,6 +1516,8 @@ impl Checker {
         cats.extend(pre.categories.iter().copied());
         cats.extend(change.categories.iter().copied());
         srcs.extend(pre.sources.iter().copied().chain(change.sources.iter().copied()).chain(unnamed_src));
+        // A part no binding matches (W1-19e): no flow can name it.
+        srcs.insert(engine::UNBOUND_SOURCE);
         dets.extend(pre.detected.iter().copied().chain(unnamed_det));
 
         // What `b` decides: a witness of one of its flows, or a value none
@@ -1517,6 +1620,23 @@ impl Checker {
 
     /// The model's decision for facts `f` at `dest` (see [`reference_decision`]).
     fn decide(&mut self, side: &Side, f: &Fact, dest: &Destination, op: Operation, lapsed: bool) -> Result<Dec, ResolveError> {
+        self.decide_views(side, f, &[], dest, op, lapsed)
+    }
+
+    /// The model's decision for a request whose unions are `f`, covered
+    /// view by view (W1-19e; see [`reference_decision_parts`]); one view,
+    /// `f` itself, when `views` is empty. With one view this is the
+    /// decision of the combined facts: a matching reroute flow matches the
+    /// view, and permissive flows must cover every element.
+    fn decide_views(
+        &mut self,
+        side: &Side,
+        f: &Fact,
+        views: &[Fact],
+        dest: &Destination,
+        op: Operation,
+        lapsed: bool,
+    ) -> Result<Dec, ResolveError> {
         self.step(side.flows.len() as u64 + 1)?;
         let matched: Vec<(usize, &Flow, u8)> = side
             .flows
@@ -1526,13 +1646,22 @@ impl Checker {
             .map(|(i, fl)| (i, *fl, side.outcome(fl, f.class, &dest.id, lapsed)))
             .collect();
         let Some(best) = matched.iter().map(|m| m.2).max() else { return Ok(Dec::deny()) };
-        if best >= REROUTE {
-            let reroute = (best == REROUTE).then(|| matched.iter().find(|m| m.2 == REROUTE).map(|m| m.0)).flatten();
-            return Ok(Dec { rank: best, transforms: Vec::new(), reroute });
-        }
-        let flows: Vec<(&Flow, format::Outcome)> = matched.iter().map(|(_, fl, o)| (*fl, outcome_of(*o))).collect();
-        if !engine::all_covered(&flows, &f.categories, &f.sources, &f.detected) {
+        if best == DENY {
             return Ok(Dec::deny());
+        }
+        let one = [f.clone()];
+        let views = if views.is_empty() { &one[..] } else { views };
+        for v in views {
+            let at: Vec<(&Flow, u8)> =
+                matched.iter().filter(|(_, fl, _)| matches(&fl.matcher, v, dest, op)).map(|(_, fl, o)| (*fl, *o)).collect();
+            let decided = at.iter().any(|(_, o)| *o == REROUTE) || v.elems().all(|e| at.iter().any(|(fl, o)| covers_elem(fl, *o, e)));
+            if !decided {
+                return Ok(Dec::deny());
+            }
+        }
+        if best == REROUTE {
+            let reroute = matched.iter().find(|m| m.2 == REROUTE).map(|m| m.0);
+            return Ok(Dec { rank: best, transforms: Vec::new(), reroute });
         }
         let transforms = engine::combine_transforms(
             matched.iter().filter(|m| m.2 == TRANSFORM).filter_map(|(_, fl, _)| fl.transform.as_ref().map(|t| t.kind.0)),
@@ -1660,7 +1789,9 @@ fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
     // not reach the data before; it reaches it after when it leaves
     // `categories` out or names every added category. Every class the
     // data may have after the change is considered.
-    if !ch.categories.is_empty() && ch.pre.categories.is_empty() {
+    // A detector's categories are a view of their own and never take
+    // `uncategorised` away (W1-19e), so only a binding is checked here.
+    if !ch.categories.is_empty() && ch.pre.categories.is_empty() && ch.pre.detected.is_empty() {
         for w in &e.file.waiver {
             let g = &w.grant;
             let class_hit = Class::ALL.into_iter().any(|c| c >= to && waivable(e, c) && g.class.as_ref().is_none_or(|l| l.contains(&c)));

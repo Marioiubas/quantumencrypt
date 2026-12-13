@@ -65,12 +65,26 @@ destination = "openai-eu-gpt"
 parts = [{ role = "tool", label = "Corp-Internal", asserted_label = "Corp-Restricted" }]
 expect = { outcome = "allow", class = "internal", rule = "public-internal-anywhere-declared" }
 
+# A detector hit only adds conditions (section 5.3; the owner's choice,
+# docs/PLAN_2.0.md W1-19e). The e-mail detector raises internal text to
+# confidential and adds `pii` beside the part's own `uncategorised`; no flow
+# covers confidential content that gets no category to this destination, so
+# the request is denied, where before W1-19e the PII redaction carried the
+# whole text out. Staff records, whose binding gives `pii`, are redacted.
 [[case]]
 id = "the-email-detector-raises-internal-data"
 scope = { project = "payments" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [{ role = "user", label = "Corp-Internal", detections = [{ detector = "email", count = 2 }] }]
+expect = { outcome = "deny", class = "confidential", rule = "aegisq.default-deny" }
+
+[[case]]
+id = "staff-records-are-redacted"
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] }]
 expect = { outcome = "allow-with-transform", class = "confidential", effective_class = "internal", transform = "redact" }
 
 # Content that gets no category carries `uncategorised`, which only a flow

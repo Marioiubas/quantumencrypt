@@ -23,11 +23,13 @@
 //! session taint and the policy's detectors can only raise that class and
 //! add categories. A credential detector always adds the built-in
 //! `credentials` category; a part that gets no category from its bindings
-//! and detectors carries the built-in `uncategorised` (W1-19a). The
-//! request's class is the maximum over its parts (a request without parts
-//! is one part to which nothing applies) and the session taint; its
-//! categories, sources and detections are the unions (the taint adds its
-//! categories as recorded).
+//! carries the built-in `uncategorised` (W1-19a), which a detection never
+//! takes away (W1-19e), and a part no binding matches has the source
+//! [`UNBOUND_SOURCE`] (W1-19e). The session taint's categories are added to
+//! every part. The request's class is the maximum over its parts (a
+//! request without parts is one part to which nothing applies) and the
+//! session taint; its provenance class is the same without detector
+//! raises; its categories, sources and detections are the unions.
 //!
 //! **Flows** (section 5.3). A flow matches when every key it gives holds: a
 //! list matches when the fact's value is in it (class, destination, with
@@ -39,17 +41,24 @@
 //! restrictive outcome wins, `deny > reroute > allow-with-transform > warn
 //! > allow`, regardless of order; no matching flow is `deny`
 //! (`aegisq.default-deny`). A permissive outcome (`allow`, `warn`,
-//! `allow-with-transform`) stands only when every category of the request
-//! is covered by a matching flow of that outcome: its `match.categories`
-//! names the category or is absent, and for a transform its
-//! `transform.categories` does too. A category no such flow covers sends
-//! the request to the default deny, which is final (PR-policy-design-1).
+//! `allow-with-transform`), and since W1-19e a `reroute`, stands only when
+//! every part of the request is covered ([`parts_covered`]), view by view:
+//! each category of a view is covered by a matching flow whose match holds
+//! for the view and whose `match.categories` names the category or is
+//! absent, and for a transform its `transform.categories` does too; a view
+//! a matching `reroute` flow matches is covered by it. Anything not covered
+//! sends the request to the default deny, which is final
+//! (PR-policy-design-1, W1-19e).
 //! `uncategorised` is covered only by a flow whose `match.categories`
 //! names it: a flow that names no categories matches such content but does
-//! not cover it (W1-19c, the owner's strict reading). Every source binding id and every
-//! detection of the request must be covered the same way, by a matching
-//! permissive flow whose `match.source` (`match.detected`) names it or is
-//! absent; matching itself stays any-of (W1-19a, [`all_covered`]).
+//! not cover it (W1-19c, the owner's strict reading). Every source binding
+//! id (or [`UNBOUND_SOURCE`]) and every detection of a view must be covered
+//! the same way, by a flow whose `match.source` (`match.detected`) names it
+//! or is absent; matching itself stays any-of (W1-19a, [`all_covered`]).
+//! A part's provenance view holds its categories and sources; each
+//! detection adds a view with the categories it adds and the detector's
+//! name, so a flow matching only through a detection, or through another
+//! part, covers nothing of a part's provenance (W1-19e).
 //! The transforms of every matching `allow-with-transform` flow are all
 //! applied, each kind once, in a fixed order: `drop-field`, then `redact`
 //! ([`combine_transforms`]; PR-policy-design-2). Org waivers
@@ -105,6 +114,11 @@
 //! destination meets. Limits, waivers, failed reroutes and transforms and
 //! built-in invariants are never replaced.
 //!
+//! **Detector raises** (W1-19e). Flows need not be monotone in the class,
+//! so the request is decided at every class from its provenance class up
+//! to its class, and the most restrictive decision stands ([`evaluate`]):
+//! a detector hit never loosens a decision.
+//!
 //! `effective_class` is the class after a declassifying transform
 //! (`declassifies_to`, honoured only when the class's `declassifiable_by`
 //! lists the transform kind); it never feeds back into the decision.
@@ -134,6 +148,10 @@ pub const DESTINATION_DRIFT: &str = "aegisq.destination-drift";
 pub const REROUTE_FAILED: &str = "aegisq.reroute-failed";
 /// Built-in: the transform failed.
 pub const TRANSFORM_FAILED: &str = "aegisq.transform-failed";
+/// The source of a data part that no source binding matches (W1-19e). It
+/// is not a valid id, so no flow can name it: only a flow that leaves
+/// `match.source` out covers it, as for any source its list does not name.
+pub const UNBOUND_SOURCE: &str = "(unbound)";
 
 /// A request's scope, derived by the gateway from the principal's registration.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -332,13 +350,22 @@ pub fn required_builtins(policy: &DataPolicy) -> Vec<&'static str> {
 // ---------------------------------------------------------------------------
 // Classification
 
-/// The request as the flows see it.
+/// The request as the flows see it at one class (see [`evaluate`]).
 #[derive(Clone, Debug)]
 struct Request {
+    /// The class the flows are judged at: a class between `provenance`
+    /// and the request's class.
     class: Class,
+    /// The request's class before any detector raised it.
+    provenance: Class,
+    /// The unions over the parts (the views' sets, without
+    /// [`UNBOUND_SOURCE`]); used for matching, waivers, limits and the
+    /// credential invariant.
     categories: BTreeSet<String>,
     sources: BTreeSet<String>,
     detected: BTreeSet<String>,
+    /// Each part, for coverage (W1-19e).
+    parts: Vec<ClassifiedPart>,
 }
 
 fn glob_match(globs: &[String], value: &str) -> bool {
@@ -369,18 +396,28 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
     let labels = p.file.labels.as_ref();
     let map = labels.and_then(|l| l.map.as_ref());
     let asserter = f.principal.as_ref().is_some_and(|pr| labels.and_then(|l| l.label_asserters.as_ref()).is_some_and(|a| a.contains(pr)));
-    let mut req = Request { class: Class::Public, categories: BTreeSet::new(), sources: BTreeSet::new(), detected: BTreeSet::new() };
+    let mut req = Request {
+        class: Class::Public,
+        provenance: Class::Public,
+        categories: BTreeSet::new(),
+        sources: BTreeSet::new(),
+        detected: BTreeSet::new(),
+        parts: Vec::new(),
+    };
     let empty = [Part::default()];
     let parts: &[Part] = if f.parts.is_empty() { &empty } else { &f.parts };
+    let taint_cats: Vec<String> = f.session_taint.iter().flat_map(|t| t.categories.iter().cloned()).collect();
     for part in parts {
         let mut provenance: Option<Class> = None;
-        // The categories this part gets; none makes it `uncategorised`.
+        // The categories the part's provenance gives it; none makes it
+        // `uncategorised`, whatever a detector adds (W1-19e).
         let mut cats: BTreeSet<String> = BTreeSet::new();
+        let mut sources: BTreeSet<String> = BTreeSet::new();
         if let Some(src) = &part.source {
             for b in p.file.source.iter().filter(|b| binding_matches(&b.matcher, src)) {
                 provenance = Some(provenance.map_or(b.class, |c| c.max(b.class)));
                 cats.extend(b.categories.iter().flatten().cloned());
-                req.sources.insert(b.id.clone());
+                sources.insert(b.id.clone());
             }
         }
         if let Some(c) = part.label.as_ref().and_then(|l| map.and_then(|m| m.get(l))) {
@@ -392,37 +429,78 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
                 class = class.max(*c);
             }
         }
-        for d in part.detections.iter().filter(|d| d.count > 0) {
-            req.detected.insert(d.detector.clone());
-            if CREDENTIAL_DETECTORS.contains(&d.detector.as_str()) {
-                cats.insert(CREDENTIALS_CATEGORY.to_string());
-            }
-            for cfg in p.file.detector.iter().filter(|c| c.name == d.detector) {
-                class = class.max(cfg.raises_to);
-                cats.extend(cfg.adds.iter().flatten().cloned());
-            }
-        }
+        req.provenance = req.provenance.max(class);
         if cats.is_empty() {
             cats.insert(UNCATEGORISED_CATEGORY.to_string());
         }
-        req.categories.extend(cats);
+        // The session taint colours every part of the request.
+        cats.extend(taint_cats.iter().cloned());
+        req.sources.extend(sources.iter().cloned());
+        if sources.is_empty() {
+            sources.insert(UNBOUND_SOURCE.to_string());
+        }
+        let mut detections: Vec<(String, BTreeSet<String>)> = Vec::new();
+        for d in part.detections.iter().filter(|d| d.count > 0) {
+            req.detected.insert(d.detector.clone());
+            let mut adds = BTreeSet::new();
+            if CREDENTIAL_DETECTORS.contains(&d.detector.as_str()) {
+                adds.insert(CREDENTIALS_CATEGORY.to_string());
+            }
+            for cfg in p.file.detector.iter().filter(|c| c.name == d.detector) {
+                class = class.max(cfg.raises_to);
+                adds.extend(cfg.adds.iter().flatten().cloned());
+            }
+            match detections.iter_mut().find(|(n, _)| *n == d.detector) {
+                Some((_, a)) => a.extend(adds),
+                None => detections.push((d.detector.clone(), adds)),
+            }
+        }
+        detections.sort();
+        req.categories.extend(cats.iter().cloned());
+        for (_, adds) in &detections {
+            req.categories.extend(adds.iter().cloned());
+        }
         req.class = req.class.max(class);
+        req.parts.push(ClassifiedPart { categories: cats, sources, detections });
     }
     if let Some(t) = &f.session_taint {
         req.class = req.class.max(t.class);
+        req.provenance = req.provenance.max(t.class);
         req.categories.extend(t.categories.iter().cloned());
     }
     req
 }
 
-/// The request as the flows see it: its class and the union of its
-/// categories, source binding ids and detector names.
+/// One data part as coverage sees it (W1-19e): what its provenance gives
+/// it and, apart, what each detection adds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassifiedPart {
+    /// The categories of its source bindings, or `uncategorised` when they
+    /// give none, plus the session taint's categories. A detection never
+    /// takes `uncategorised` away.
+    pub categories: BTreeSet<String>,
+    /// The ids of the source bindings that match it, or [`UNBOUND_SOURCE`]
+    /// when none does.
+    pub sources: BTreeSet<String>,
+    /// Each detector that fired on it (sorted by name), with the
+    /// categories it adds (`credentials` for a credential detector).
+    pub detections: Vec<(String, BTreeSet<String>)>,
+}
+
+/// The request as the flows see it: its class, the class before any
+/// detector raised it, the unions of its categories, source binding ids
+/// and detector names, and its parts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Classified {
     pub class: Class,
+    /// The request's class from provenance alone: bindings, labels,
+    /// `default_class`, asserted labels and the session taint, without
+    /// detector raises.
+    pub provenance_class: Class,
     pub categories: BTreeSet<String>,
     pub sources: BTreeSet<String>,
     pub detected: BTreeSet<String>,
+    pub parts: Vec<ClassifiedPart>,
 }
 
 /// The classification of section 4.2 that [`evaluate`] decides on; for
@@ -430,7 +508,14 @@ pub struct Classified {
 #[doc(hidden)]
 pub fn classified(policy: &DataPolicy, facts: &Facts) -> Classified {
     let r = classify(policy, facts);
-    Classified { class: r.class, categories: r.categories, sources: r.sources, detected: r.detected }
+    Classified {
+        class: r.class,
+        provenance_class: r.provenance,
+        categories: r.categories,
+        sources: r.sources,
+        detected: r.detected,
+        parts: r.parts,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -499,9 +584,11 @@ pub fn flow_covers_detected(fl: &Flow, d: &str) -> bool {
     fl.matcher.detected.as_ref().is_none_or(|l| l.iter().any(|x| x == d))
 }
 
-/// Whether every category, source and detection of a request is covered by
-/// one of `flows` (each with its outcome at the request): the condition for
-/// a permissive decision (data-policy.md section 5.3, step 5).
+/// Whether every category, source and detection of one view is covered by
+/// one of `flows` (each with its outcome at the request); [`parts_covered`]
+/// applies it to each view of each part with the flows that match the view
+/// (data-policy.md section 5.3, step 5). The resolver's search applies it to
+/// one set of facts.
 pub fn all_covered<C, S, D>(flows: &[(&Flow, Outcome)], categories: C, sources: S, detected: D) -> bool
 where
     C: IntoIterator,
@@ -514,6 +601,46 @@ where
     categories.into_iter().all(|c| flows.iter().any(|(fl, o)| flow_covers(fl, *o, c.as_ref())))
         && sources.into_iter().all(|s| flows.iter().any(|(fl, _)| flow_covers_source(fl, s.as_ref())))
         && detected.into_iter().all(|d| flows.iter().any(|(fl, _)| flow_covers_detected(fl, d.as_ref())))
+}
+
+/// Whether a flow's match holds for one view of a part on its sets (the
+/// class, destination and operation are the request's, checked apart).
+fn view_matches(fl: &Flow, categories: &BTreeSet<String>, sources: &BTreeSet<String>, detected: &BTreeSet<String>) -> bool {
+    let m = &fl.matcher;
+    any_of(&m.categories, categories) && any_of(&m.source, sources) && any_of(&m.detected, detected)
+}
+
+/// Whether every part of a request is covered by `flows`, the matching
+/// flows that do not deny, each with its outcome at the request
+/// (data-policy.md section 5.3, step 5; W1-19e, the owner's choice of
+/// 2026-12-13).
+///
+/// Each part is covered on its own, in views. Its provenance view holds its
+/// categories (`uncategorised` when its bindings give none) and its source
+/// binding ids ([`UNBOUND_SOURCE`] when no binding matches it); each
+/// detection adds a view of its own: the provenance view's sets, the
+/// categories the detection adds and the detector's name. Every category,
+/// source and detection of a view must be covered by a flow whose match
+/// holds for that view ([`flow_covers`], [`flow_covers_source`],
+/// [`flow_covers_detected`]), or the view is matched by a `reroute` flow,
+/// which takes all of it to its target (where it is decided again). So a
+/// flow that matches only through another
+/// part, or only through a detection, covers nothing of the part's own
+/// provenance, and a detection only adds what has to be covered: a
+/// detector hit can never make a request pass that would be denied
+/// without it.
+pub fn parts_covered(flows: &[(&Flow, Outcome)], parts: &[ClassifiedPart]) -> bool {
+    let view = |cats: &BTreeSet<String>, srcs: &BTreeSet<String>, dets: &BTreeSet<String>| {
+        let eligible: Vec<(&Flow, Outcome)> = flows.iter().filter(|(fl, _)| view_matches(fl, cats, srcs, dets)).copied().collect();
+        eligible.iter().any(|(_, o)| *o == Outcome::Reroute) || all_covered(&eligible, cats, srcs, dets)
+    };
+    parts.iter().all(|p| {
+        view(&p.categories, &p.sources, &BTreeSet::new())
+            && p.detections.iter().all(|(d, adds)| {
+                let cats: BTreeSet<String> = p.categories.union(adds).cloned().collect();
+                view(&cats, &p.sources, &BTreeSet::from([d.clone()]))
+            })
+    })
 }
 
 fn permissive(o: Outcome) -> bool {
@@ -669,10 +796,10 @@ impl Ctx<'_> {
         (c < self.r.class).then_some(c)
     }
 
-    /// Whether every category, source and detection of the request is
-    /// covered by one of `flows` (each with its outcome).
+    /// Whether every part of the request is covered by `flows` (each with
+    /// its outcome), view by view ([`parts_covered`]).
     fn covered(&self, flows: &[(&Flow, Outcome)]) -> bool {
-        all_covered(flows, &self.r.categories, &self.r.sources, &self.r.detected)
+        parts_covered(flows, &self.r.parts)
     }
 
     /// What a matching flow may offer `transform` mode in place of a
@@ -695,11 +822,11 @@ impl Ctx<'_> {
     /// Flows, waivers and limits for one destination (sections 5.3, 6.3,
     /// 9.1).
     ///
-    /// The most restrictive matching flow decides. When that is a permissive
-    /// outcome (`allow`, `warn`, `allow-with-transform`), every category,
-    /// source and detection of the request must be covered by a matching
-    /// permissive flow ([`all_covered`]); an uncovered one falls to the
-    /// default deny (PR-policy-design-1, W1-19a). An `allow-with-transform` decision carries the
+    /// The most restrictive matching flow decides. When that is not a deny
+    /// (`allow`, `warn`, `allow-with-transform`, `reroute`), every part of
+    /// the request must be covered by the matching flows ([`parts_covered`]);
+    /// an uncovered one falls to the default deny (PR-policy-design-1,
+    /// W1-19a, W1-19e). An `allow-with-transform` decision carries the
     /// transforms of every matching transform flow, combined
     /// (PR-policy-design-2).
     ///
@@ -736,20 +863,23 @@ impl Ctx<'_> {
                 let i = matched.iter().position(|m| m.outcome.restrictiveness() == b).unwrap_or(0);
                 let m = matched[i];
                 let rules = rules_with(&m.flow.id, &matched);
-                if !permissive(m.outcome) {
+                if m.outcome != Outcome::Deny && !self.covered(&matched.iter().map(|m| (m.flow, m.outcome)).collect::<Vec<_>>()) {
+                    // No matching flow denies, but some part is not covered
+                    // by them: a reroute needs coverage as a permissive
+                    // outcome does (W1-19e), so that a flow matching only
+                    // through a detection or another part cannot turn this
+                    // default deny into a reroute.
+                    self.exercised.insert(DEFAULT_DENY.to_string());
+                    let mut rules = rules;
+                    rules.insert(0, DEFAULT_DENY.to_string());
+                    Stage::new(Outcome::Deny, rules)
+                } else if !permissive(m.outcome) {
                     let mut st = Stage::new(m.outcome, rules);
                     st.replaceable = m.outcome == Outcome::Deny && !matched.iter().any(Matched::final_deny);
                     if m.outcome == Outcome::Reroute {
                         st.reroute_to = m.flow.reroute_to.clone();
                     }
                     st
-                } else if !self.covered(&matched.iter().map(|m| (m.flow, m.outcome)).collect::<Vec<_>>()) {
-                    // Every matching flow is permissive, but some category,
-                    // source or detection is decided by none of them.
-                    self.exercised.insert(DEFAULT_DENY.to_string());
-                    let mut rules = rules;
-                    rules.insert(0, DEFAULT_DENY.to_string());
-                    Stage::new(Outcome::Deny, rules)
                 } else {
                     let mut st = Stage::new(m.outcome, rules);
                     if m.outcome == Outcome::AllowWithTransform {
@@ -767,8 +897,10 @@ impl Ctx<'_> {
         };
         if st.outcome == Outcome::Deny && st.replaceable {
             let alts: Vec<(&Flow, Outcome)> = matched.iter().filter_map(|m| self.alternative_outcome(m, d).map(|o| (m.flow, o))).collect();
-            // A reroute (the first in file order) stands in before a transform.
-            st.alternative = if let Some((fl, _)) = alts.iter().find(|(_, o)| *o == Outcome::Reroute) {
+            // A reroute (the first in file order) stands in before a
+            // transform, when the alternatives cover every part (W1-19e).
+            let reroute = alts.iter().find(|(_, o)| *o == Outcome::Reroute).filter(|_| self.covered(&alts));
+            st.alternative = if let Some((fl, _)) = reroute {
                 let mut a = Stage::new(Outcome::Reroute, rules_with(&fl.id, &matched));
                 a.reroute_to = fl.reroute_to.clone();
                 Some(Box::new(a))
@@ -983,8 +1115,48 @@ fn fire(st: &mut Stage, cx: &mut Ctx, id: &str, level: Builtin) -> Builtin {
 /// Decide one request. `policy` is an org or effective data policy; one
 /// without `default_class` classifies unbound data as `restricted`
 /// (callers should refuse such a policy, as `policy test` does).
+///
+/// A detector can raise the request's class (section 4.3), and flows need
+/// not be monotone in the class: a policy may allow `confidential` data
+/// where it has no rule for `internal` data. So that a detector hit never
+/// loosens a decision (W1-19e), the request is decided at every class from
+/// its provenance class (without detector raises) up to its class, and the
+/// most restrictive outcome stands; among equals, the decision at the
+/// higher class. `would_be` is the most restrictive over those classes as
+/// well. When no detector raised the class, that is the one decision at
+/// the request's class. `class` is always the request's class.
 pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
     let r = classify(policy, facts);
+    let (low, high) = (r.provenance, r.class);
+    let mut out: Option<Decision> = None;
+    let mut would_be = Outcome::Allow;
+    let mut exercised = BTreeSet::new();
+    for k in Class::ALL.into_iter().filter(|k| low <= *k && *k <= high) {
+        let mut rk = r.clone();
+        rk.class = k;
+        let d = evaluate_at(policy, facts, rk);
+        if d.would_be.restrictiveness() > would_be.restrictiveness() {
+            would_be = d.would_be;
+        }
+        exercised.extend(d.exercised.iter().cloned());
+        if out.as_ref().is_none_or(|o| d.outcome.restrictiveness() >= o.outcome.restrictiveness()) {
+            out = Some(d);
+        }
+    }
+    // `low <= high` always holds, so at least one class was decided.
+    let mut d = out.unwrap_or_else(|| evaluate_at(policy, facts, r));
+    d.would_be = would_be;
+    d.exercised = exercised;
+    // The class the decision was made at, unless a transform declassified it.
+    if d.effective_class == d.class {
+        d.effective_class = high;
+    }
+    d.class = high;
+    d
+}
+
+/// Decide one request with its flows judged at `r.class`.
+fn evaluate_at(policy: &DataPolicy, facts: &Facts, r: Request) -> Decision {
     let mut cx = Ctx { p: policy, f: facts, r, exercised: BTreeSet::new() };
     let mut waivers = Vec::new();
     let mode = mode_in_force(policy, facts, &cx.r, &mut waivers, &mut cx.exercised);

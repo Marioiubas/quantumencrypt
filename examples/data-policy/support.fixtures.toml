@@ -24,7 +24,7 @@ operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [
   { role = "user", source = { mcp_server = "crm", tool = "get_customer" } },
-  { role = "user", text = "Customer jane@example.invalid asked about invoice 42", detections = [{ detector = "email", count = 1 }] },
+  { role = "tool", source = { mcp_server = "directory", tool = "get_person" }, text = "Account manager: jane@example.invalid", detections = [{ detector = "email", count = 1 }] },
 ]
 expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "drop-field+redact", effective_class = "internal" }
 
@@ -53,7 +53,7 @@ id = "pii-alone-is-only-redacted"
 scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
-parts = [{ role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] }]
+parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" } }]
 expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "redact", effective_class = "internal" }
 
 [[case]]
@@ -62,14 +62,16 @@ description = "Card data in the session is covered by no flow to this destinatio
 scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
-parts = [{ role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] }]
+parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" } }]
 session_taint = { class = "confidential", categories = ["pci"] }
 expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
 
 # Content that gets no category carries `uncategorised`, which a flow that
 # lists categories covers only by naming it (section 5.3, docs/PLAN_2.0.md
-# W1-19a). Without the e-mail detection, the user message of the first case
-# would be such content.
+# W1-19a). Coverage is decided for each part, and a detection only adds
+# conditions (W1-19e): an e-mail address in otherwise unclassified text adds
+# `pii` beside the part's `uncategorised`, so the PII redaction does not
+# carry that text out.
 
 [[case]]
 id = "uncategorised-content-beside-pii-is-denied"
@@ -78,9 +80,18 @@ scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [
-  { role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] },
+  { role = "tool", source = { mcp_server = "directory", tool = "get_person" } },
   { role = "user", label = "Corp-Confidential" },
 ]
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
+
+[[case]]
+id = "an-e-mail-address-does-not-carry-unclassified-text"
+description = "The e-mail example of section 5.3: the detection adds pii beside uncategorised, which no flow to this destination covers."
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] }]
 expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
 
 # Transform and reroute failures deny in `transform` mode (section 7.1, P27).

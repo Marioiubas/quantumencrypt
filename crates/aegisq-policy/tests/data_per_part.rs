@@ -1,0 +1,566 @@
+//! Coverage per data part (docs/PLAN_2.0.md W1-19e-per-part-coverage;
+//! docs/design/data-policy.md 5.3 and 6.2, the owner's choice of
+//! 2026-12-13): each data part is covered on its own, a part with no source
+//! binding counts as an unmatched source, and a detector hit can only add
+//! conditions, so it never turns a deny into an allow.
+//!
+//! The property test generates policies and requests, adds one detection to
+//! one part, and checks that the decision is at least as restrictive as it
+//! was before. A second test checks that the resolver's reference model
+//! decides per part as the engine does, on generated policies and facts.
+//!
+//! Everything is synthetic: hosts are under `.invalid`, names are made up.
+
+use aegisq_policy::data::engine::{self, Counters, Decision, Detection, Facts, Part, Scope, SourceFacts, Taint};
+use aegisq_policy::data::fixture;
+use aegisq_policy::data::format::{self, Class, DataPolicy, Document, Mode, Operation, Outcome};
+use aegisq_policy::data::resolve;
+use std::collections::BTreeSet;
+use std::path::Path;
+use time::macros::date;
+use time::Date;
+
+const AS_OF: Date = date!(2027 - 02 - 01);
+
+fn ex(name: &str) -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/data-policy").join(name)).unwrap()
+}
+
+fn parse_policy(text: &str) -> Box<DataPolicy> {
+    match format::parse(text.as_bytes()) {
+        Ok(Document::Policy(p)) => p,
+        Ok(Document::Waivers(_)) => panic!("a waiver file"),
+        Err(e) => panic!("{e}\n---\n{text}"),
+    }
+}
+
+fn org() -> Box<DataPolicy> {
+    parse_policy(&ex("org.policy.toml"))
+}
+
+fn case(body: &str) -> fixture::Case {
+    let expect = if body.contains("expect") { "" } else { "expect = { outcome = \"deny\" }\n" };
+    let text = format!("schema_version = 1\n[[case]]\nid = \"t\"\n{body}\n{expect}");
+    match fixture::parse(text.as_bytes()) {
+        Ok(mut f) => f.cases.remove(0),
+        Err(e) => panic!("{e}\n---\n{text}"),
+    }
+}
+
+fn decide(p: &DataPolicy, body: &str) -> Decision {
+    engine::evaluate(p, &case(body).facts(AS_OF))
+}
+
+const PAYMENTS: &str = "scope = { project = \"payments\" }\n"; // fail-closed in the example org
+const TO_EU: &str = "operation = \"llm.chat\"\ndestination = \"openai-eu-gpt\"\n";
+
+// ---------------------------------------------------------------------------
+// Fixtures
+
+#[test]
+fn the_email_example_of_5_3_is_denied() {
+    // Otherwise unclassified confidential text with one e-mail address in
+    // it. Before W1-19e the detection gave the part `pii` and took away
+    // `uncategorised`, so the PII redaction flow decided the whole text.
+    // Now the e-mail address adds `pii` beside `uncategorised`, which no
+    // flow to this destination covers: the request falls to the default
+    // deny, as it does without the detection.
+    let p = org();
+    let without = decide(&p, &format!("{PAYMENTS}{TO_EU}parts = [{{ label = \"Corp-Confidential\" }}]\n"));
+    assert_eq!((without.outcome, without.rule()), (Outcome::Deny, engine::DEFAULT_DENY));
+    let with = decide(
+        &p,
+        &format!("{PAYMENTS}{TO_EU}parts = [{{ label = \"Corp-Confidential\", detections = [{{ detector = \"email\", count = 1 }}] }}]\n"),
+    );
+    assert_eq!((with.mode, with.outcome, with.rule()), (Mode::FailClosed, Outcome::Deny, engine::DEFAULT_DENY));
+    assert!(with.categories.iter().any(|c| c == format::UNCATEGORISED_CATEGORY), "{with:?}");
+    assert!(with.categories.iter().any(|c| c == "pii"), "{with:?}");
+    // Internal text raised to confidential by the same detection: denied
+    // too, never allowed because of the hit.
+    let internal = decide(
+        &p,
+        &format!("{PAYMENTS}{TO_EU}parts = [{{ label = \"Corp-Internal\", detections = [{{ detector = \"email\", count = 2 }}] }}]\n"),
+    );
+    assert_eq!((internal.outcome, internal.class), (Outcome::Deny, Class::Confidential));
+    // Customer records, whose binding gives `pii`, are still redacted, and
+    // an e-mail address found in them changes nothing.
+    let crm = "{ source = { mcp_server = \"crm\", tool = \"get_customer\" }";
+    for part in [format!("{crm} }}"), format!("{crm}, detections = [{{ detector = \"email\", count = 1 }}] }}")] {
+        let d = decide(&p, &format!("{PAYMENTS}{TO_EU}parts = [{part}]\n"));
+        assert_eq!((d.outcome, engine::transforms_label(&d.transforms).as_str()), (Outcome::AllowWithTransform, "drop-field+redact"));
+    }
+}
+
+fn sources_org(extra: &str) -> Box<DataPolicy> {
+    parse_policy(&format!(
+        "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"org\"\nname = \"Sources\"\ndefault_class = \"confidential\"\n\
+         [categories]\nnames = [\"customer-content\"]\n\
+         [[source]]\nid = \"crm\"\nmatch = {{ mcp_server = [\"crm\"] }}\nclass = \"confidential\"\ncategories = [\"customer-content\"]\n\
+         [[destination]]\nid = \"internal-llm\"\nkind = \"internal-model\"\nprovider = \"self-hosted\"\napi = \"openai-chat\"\n\
+         deployments = [\"corp-llm-8b\"]\nendpoints = [\"llm.internal.corp.invalid:8443\"]\n\
+         tls = {{ server_names = [\"llm.internal.corp.invalid\"] }}\nregion = \"eu-central\"\njurisdictions = [\"eu\"]\n\
+         retention = \"days:0\"\ntraining_use = \"excluded-by-contract\"\ndeclared_by = \"Platform team\"\n\
+         declared_on = 2026-11-30\nreview_by = 2027-11-30\n\
+         {extra}\n[mode]\ndefault = \"fail-closed\"\n"
+    ))
+}
+
+#[test]
+fn a_part_without_a_source_binding_is_denied_in_fail_closed_mode() {
+    // A flow for the CRM binding, and one for uncategorised content from it.
+    let p = sources_org(
+        "[[flow]]\nid = \"crm-to-internal\"\nmatch = { source = [\"crm\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"crm-uncategorised-to-internal\"\nmatch = { source = [\"crm\"], categories = [\"uncategorised\"] }\noutcome = \"allow\"\n",
+    );
+    let ask = |parts: &str| decide(&p, &format!("operation = \"llm.chat\"\ndestination = \"internal-llm\"\nparts = [{parts}]\n"));
+    let crm = "{ source = { mcp_server = \"crm\" } }";
+    assert_eq!(ask(crm).outcome, Outcome::Allow);
+    // Beside it, a part no binding matches (from another server, or with
+    // no source at all) and that carries a category the CRM flows cover:
+    // before W1-19e it added no source id, so the CRM flow decided it.
+    let customer = "session_taint = { class = \"confidential\", categories = [\"customer-content\"] }\n";
+    for other in ["{ source = { mcp_server = \"wiki\" } }", "{ }"] {
+        let d = decide(&p, &format!("operation = \"llm.chat\"\ndestination = \"internal-llm\"\n{customer}parts = [{crm}, {other}]\n"));
+        assert_eq!((d.mode, d.outcome, d.rule()), (Mode::FailClosed, Outcome::Deny, engine::DEFAULT_DENY), "{other}");
+        let d = ask(other);
+        assert_eq!((d.mode, d.outcome), (Mode::FailClosed, Outcome::Deny), "{other}");
+    }
+    // A flow that names no source covers unbound content.
+    let any = sources_org(
+        "[[flow]]\nid = \"crm-to-internal\"\nmatch = { source = [\"crm\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"uncategorised-to-internal\"\nmatch = { categories = [\"uncategorised\"] }\noutcome = \"allow\"\n",
+    );
+    let d = decide(&any, &format!("operation = \"llm.chat\"\ndestination = \"internal-llm\"\nparts = [{crm}, {{ }}]\n"));
+    assert_eq!(d.outcome, Outcome::Allow);
+}
+
+#[test]
+fn coverage_is_decided_for_each_part_not_for_the_union() {
+    // The CRM flow covers customer content from the CRM. A second part
+    // carries the same category from an unbound source: the CRM flow does
+    // not match that part, so it does not cover it there.
+    let p = sources_org(
+        "[[flow]]\nid = \"crm-to-internal\"\nmatch = { source = [\"crm\"], categories = [\"customer-content\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"crm-uncategorised-to-internal\"\nmatch = { source = [\"crm\"], categories = [\"uncategorised\"] }\noutcome = \"allow\"\n\
+         [[detector]]\nname = \"email\"\nraises_to = \"confidential\"\nadds = [\"customer-content\"]\n",
+    );
+    let ask = |parts: &str| decide(&p, &format!("operation = \"llm.chat\"\ndestination = \"internal-llm\"\nparts = [{parts}]\n"));
+    assert_eq!(ask("{ source = { mcp_server = \"crm\" } }").outcome, Outcome::Allow);
+    let d = ask("{ source = { mcp_server = \"crm\" } }, { detections = [{ detector = \"email\", count = 1 }] }");
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::DEFAULT_DENY));
+}
+
+#[test]
+fn a_flow_keyed_by_a_detection_covers_only_what_the_detection_adds() {
+    // A flow that matches only because the e-mail detector fired may cover
+    // the detection and the categories it adds, never the rest of the part:
+    // without the detection the part is uncategorised content no flow
+    // covers, and a detection cannot make it pass.
+    let p = sources_org(
+        "[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\nadds = [\"customer-content\"]\n\
+         [[flow]]\nid = \"email-to-internal\"\nmatch = { categories = [\"uncategorised\", \"customer-content\"], detected = [\"email\"] }\n\
+         transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
+    );
+    let ask = |dets: &str| {
+        decide(&p, &format!("operation = \"llm.chat\"\ndestination = \"internal-llm\"\nparts = [{{ detections = [{dets}] }}]\n"))
+    };
+    assert_eq!(ask("").outcome, Outcome::Deny);
+    let d = ask("{ detector = \"email\", count = 1 }");
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::DEFAULT_DENY));
+    // With a flow for the part itself, the detection flow covers what the
+    // detection adds and its transform applies.
+    let p = sources_org(
+        "[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\nadds = [\"customer-content\"]\n\
+         [[flow]]\nid = \"uncategorised-to-internal\"\nmatch = { categories = [\"uncategorised\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"email-to-internal\"\nmatch = { categories = [\"customer-content\"], detected = [\"email\"] }\n\
+         transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
+    );
+    let ask = |dets: &str| {
+        decide(&p, &format!("operation = \"llm.chat\"\ndestination = \"internal-llm\"\nparts = [{{ detections = [{dets}] }}]\n"))
+    };
+    assert_eq!(ask("").outcome, Outcome::Allow);
+    let d = ask("{ detector = \"email\", count = 1 }");
+    assert_eq!((d.outcome, engine::transforms_label(&d.transforms).as_str()), (Outcome::AllowWithTransform, "redact"));
+}
+
+#[test]
+fn a_reroute_needs_coverage_too() {
+    // A reroute flow keyed by a detection must not turn the default deny of
+    // content no flow covers into a reroute.
+    let p = parse_policy(
+        &(ex("org.policy.toml").replacen("default = \"observe\"", "default = \"fail-closed\"", 1)
+            + "\n[[flow]]\nid = \"phone-to-internal\"\nmatch = { detected = [\"phone\"], destination = [\"openai-eu-gpt\"] }\n\
+           outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n"),
+    );
+    let without = decide(&p, &format!("{TO_EU}parts = [{{ label = \"Corp-Confidential\" }}]\n"));
+    assert_eq!(without.outcome, Outcome::Deny);
+    let with = decide(
+        &p,
+        &format!("{TO_EU}parts = [{{ label = \"Corp-Confidential\", detections = [{{ detector = \"phone\", count = 1 }}] }}]\n"),
+    );
+    assert_eq!((with.outcome, with.rule()), (Outcome::Deny, engine::DEFAULT_DENY), "{with:?}");
+}
+
+#[test]
+fn a_detector_raise_never_loosens_a_class_keyed_policy() {
+    // A policy that allows confidential data to the EU model and has no rule
+    // for internal data there: internal text with an e-mail address in it,
+    // raised to confidential, must still be denied.
+    let p = parse_policy(
+        &(ex("org.policy.toml")
+            .replacen("default = \"observe\"", "default = \"fail-closed\"", 1)
+            .replacen("match = { class = [\"public\", \"internal\"], destination = [\"*external\"] }", "match = { class = [\"public\"], destination = [\"*external\"] }", 1)
+            .replacen(
+                "match = { class = [\"public\", \"internal\"], categories = [\"uncategorised\"], destination = [\"*external\"] }",
+                "match = { class = [\"public\"], categories = [\"uncategorised\"], destination = [\"*external\"] }",
+                1,
+            )
+            + "\n[[flow]]\nid = \"conf-to-eu\"\nmatch = { class = [\"confidential\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"allow\"\n\
+               \n[[flow]]\nid = \"conf-uncategorised-to-eu\"\nmatch = { class = [\"confidential\"], categories = [\"uncategorised\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"allow\"\n"),
+    );
+    let without = decide(&p, &format!("{TO_EU}parts = [{{ label = \"Corp-Internal\" }}]\n"));
+    assert_eq!((without.outcome, without.class), (Outcome::Deny, Class::Internal));
+    let with =
+        decide(&p, &format!("{TO_EU}parts = [{{ label = \"Corp-Internal\", detections = [{{ detector = \"email\", count = 1 }}] }}]\n"));
+    assert_eq!((with.outcome, with.class), (Outcome::Deny, Class::Confidential), "{with:?}");
+    // Confidential text decides as before.
+    let conf = decide(
+        &p,
+        &format!("{TO_EU}parts = [{{ label = \"Corp-Confidential\", detections = [{{ detector = \"email\", count = 1 }}] }}]\n"),
+    );
+    assert_eq!(conf.outcome, Outcome::AllowWithTransform, "{conf:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Generated policies and requests
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn chance(&mut self, of: u64) -> bool {
+        self.next().is_multiple_of(of)
+    }
+    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[self.below(from.len())]
+    }
+    /// A non-empty random subset, as a TOML array.
+    fn subset(&mut self, from: &[&str]) -> String {
+        let mut v: Vec<&str> = from.iter().copied().filter(|_| self.chance(2)).collect();
+        if v.is_empty() {
+            v.push(self.pick(from));
+        }
+        format!("[{}]", v.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", "))
+    }
+}
+
+const CLASSES: [&str; 4] = ["public", "internal", "confidential", "restricted"];
+const CATS: [&str; 3] = ["pii", "pci", "hr"];
+const DESTS: [&str; 3] = ["openai-eu-gpt", "anthropic-us", "internal-llm"];
+/// Detectors the generated policies configure, and others they do not.
+const DETECTORS: [&str; 6] = ["email", "phone", "iban", "payment-card", "jwt", "national-id"];
+
+/// The example org's destinations, labels and classes, with generated
+/// bindings, detectors, flows, limits, waivers and modes.
+fn gen_policy(g: &mut Lcg) -> String {
+    let o = ex("org.policy.toml");
+    let dest_start = o.find("[[destination]]").unwrap();
+    let dest_end = o.find("[[flow]]").unwrap();
+    let destinations = &o[dest_start..dest_end];
+    let mut s = String::from("schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"org\"\nname = \"Generated\"\n");
+    s += &format!("default_class = \"{}\"\n", g.pick(&["internal", "confidential", "restricted"]));
+    s += "[class.public]\ndescription = \"p\"\n[class.internal]\ndescription = \"i\"\n";
+    if g.chance(3) {
+        s += "require = { jurisdictions = [\"eu\"] }\n";
+    }
+    s += "[class.confidential]\ndescription = \"c\"\ndeclassifiable_by = [\"redact\", \"drop-field\"]\n";
+    if g.chance(3) {
+        s += "require = { retention = [\"zdr-contracted\"] }\n";
+    }
+    s += "[class.restricted]\ndescription = \"r\"\n";
+    if g.chance(2) {
+        s += "waivable = false\n";
+    }
+    if g.chance(2) {
+        s += "require = { jurisdictions = [\"eu\"] }\n";
+    }
+    s += "[categories]\nnames = [\"pii\", \"pci\", \"hr\"]\n";
+    s += "[labels]\nmap = { \"Corp-Restricted\" = \"restricted\", \"Corp-Confidential\" = \"confidential\", \"Corp-Internal\" = \"internal\", \"Corp-Public\" = \"public\" }\n";
+    for (id, server) in [("crm-records", "crm"), ("wiki-pages", "wiki")] {
+        s += &format!("[[source]]\nid = \"{id}\"\nmatch = {{ mcp_server = [\"{server}\"] }}\nclass = \"{}\"\n", g.pick(&CLASSES));
+        if g.chance(2) {
+            s += &format!("categories = {}\n", g.subset(&CATS));
+        }
+    }
+    for d in &DETECTORS[..3] {
+        if g.chance(4) {
+            continue;
+        }
+        s += &format!("[[detector]]\nname = \"{d}\"\nraises_to = \"{}\"\n", g.pick(&CLASSES));
+        if g.chance(3) {
+            s += &format!("adds = {}\n", g.subset(&CATS));
+        }
+    }
+    s += destinations;
+    let cats_u = ["pii", "pci", "hr", "uncategorised"];
+    for i in 0..1 + g.below(7) {
+        s += &format!("[[flow]]\nid = \"f{i}\"\n");
+        let mut m = Vec::new();
+        if g.chance(2) {
+            m.push(format!("class = {}", g.subset(&CLASSES)));
+        }
+        if g.chance(2) {
+            m.push(format!("categories = {}", g.subset(&cats_u)));
+        }
+        if g.chance(3) {
+            m.push(format!("source = {}", g.subset(&["crm-records", "wiki-pages"])));
+        }
+        if g.chance(3) {
+            m.push(format!("detected = {}", g.subset(&DETECTORS[..4])));
+        }
+        if !g.chance(4) {
+            m.push(format!("destination = {}", g.subset(&["openai-eu-gpt", "anthropic-us", "internal-llm", "*external"])));
+        }
+        s += &format!("match = {{ {} }}\n", m.join(", "));
+        if g.chance(5) {
+            s += "require = { jurisdictions = [\"eu\"] }\n";
+        }
+        match g.below(6) {
+            0 => s += "outcome = \"deny\"\n",
+            1 => {
+                if g.chance(2) {
+                    s += "transformable = true\n";
+                }
+                s += "outcome = \"deny\"\n";
+            }
+            2 => s += &format!("outcome = \"reroute\"\nreroute_to = \"{}\"\n", g.pick(&DESTS)),
+            3 => {
+                let kind = g.pick(&["redact", "drop-field"]);
+                if g.chance(2) {
+                    s += &format!("transform = {{ kind = \"{kind}\", categories = {} }}\n", g.subset(&cats_u));
+                } else {
+                    s += &format!("transform = {{ kind = \"{kind}\" }}\n");
+                }
+                if g.chance(3) {
+                    s += "declassifies_to = \"internal\"\n";
+                }
+                s += "outcome = \"allow-with-transform\"\n";
+            }
+            4 => s += "outcome = \"warn\"\n",
+            _ => s += "outcome = \"allow\"\n",
+        }
+    }
+    if g.chance(3) {
+        s += &format!(
+            "[[limit]]\nid = \"l0\"\nmatch = {{ categories = {} }}\nwindow = \"1h\"\nmax_distinct_entities = 50\non_exceed = \"{}\"\n",
+            g.subset(&cats_u),
+            g.pick(&["deny", "warn"])
+        );
+    }
+    let mode = g.pick(&["fail-closed", "fail-closed", "transform", "warn", "observe"]);
+    s += &format!("[mode]\ndefault = \"{mode}\"\n");
+    if g.chance(3) {
+        s += &format!("scopes = [{{ class = \"{}\", mode = \"fail-closed\" }}]\n", g.pick(&CLASSES));
+    }
+    if g.chance(2) {
+        s += "[waivers]\nmax_days = 90\n";
+        let mut grant = vec![format!("destination = [\"{}\"]", g.pick(&DESTS))];
+        if g.chance(2) {
+            grant.push(format!("categories = {}", g.subset(&cats_u)));
+        }
+        if g.chance(2) {
+            grant.push(format!("class = {}", g.subset(&CLASSES)));
+        }
+        grant.push(format!("outcome = \"{}\"", g.pick(&["allow", "warn", "allow-with-transform"])));
+        s += &format!(
+            "[[waiver]]\nid = \"w0\"\nloosens = \"flow\"\ngrant = {{ {} }}\napproved_by = \"Example Approver\"\n\
+             reason = \"Synthetic example\"\ngranted_on = 2027-01-15\nuntil = 2027-03-31\n",
+            grant.join(", ")
+        );
+    }
+    s
+}
+
+fn gen_part(g: &mut Lcg) -> Part {
+    let source = match g.below(4) {
+        0 => Some(SourceFacts { mcp_server: Some("crm".into()), ..Default::default() }),
+        1 => Some(SourceFacts { mcp_server: Some("wiki".into()), ..Default::default() }),
+        2 => Some(SourceFacts { mcp_server: Some("unbound".into()), ..Default::default() }),
+        _ => None,
+    };
+    let mut detections = Vec::new();
+    for d in DETECTORS {
+        if g.chance(6) {
+            detections.push(Detection { detector: d.into(), count: 1 + g.below(3) as u64 });
+        }
+    }
+    Part {
+        source,
+        label: g
+            .chance(2)
+            .then(|| g.pick(&["Corp-Restricted", "Corp-Confidential", "Corp-Internal", "Corp-Public", "Unmapped"]).to_string()),
+        asserted_label: None,
+        detections,
+    }
+}
+
+fn gen_facts(g: &mut Lcg) -> Facts {
+    let parts = (0..g.below(4)).map(|_| gen_part(g)).collect();
+    Facts {
+        as_of: AS_OF,
+        principal: None,
+        scope: Scope { project: Some("support".into()), env: None },
+        operation: Operation::LlmChat,
+        destination: g.pick(&DESTS).to_string(),
+        parts,
+        session_taint: g.chance(5).then(|| Taint {
+            class: Class::ALL[g.below(4)],
+            categories: if g.chance(2) { vec![g.pick(&CATS).to_string()] } else { Vec::new() },
+        }),
+        kill_switch: if g.chance(10) { vec![g.pick(&DESTS).to_string()] } else { Vec::new() },
+        drift: Vec::new(),
+        counters: Counters { distinct_entities: g.chance(4).then_some(60), ..Default::default() },
+        transform_fails: g.chance(10),
+        unreachable: Vec::new(),
+    }
+}
+
+/// `f` with one more detection in one part (a request without parts is one
+/// empty part).
+fn with_detection(g: &mut Lcg, f: &Facts) -> Option<Facts> {
+    let mut f = f.clone();
+    if f.parts.is_empty() {
+        f.parts.push(Part::default());
+    }
+    let i = g.below(f.parts.len());
+    let d = g.pick(&DETECTORS);
+    if f.parts[i].detections.iter().any(|x| x.detector == d && x.count > 0) {
+        return None;
+    }
+    f.parts[i].detections.push(Detection { detector: d.into(), count: 1 });
+    Some(f)
+}
+
+#[test]
+fn property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow() {
+    let mut g = Lcg(0x5eed_019e);
+    let (mut policies, mut compared, mut tightened, mut raised, mut keyed, mut multi) = (0, 0, 0, 0, 0, 0);
+    while policies < 400 {
+        let text = gen_policy(&mut g);
+        let p = parse_policy(&text);
+        policies += 1;
+        let detector_keyed = p.file.flow.iter().any(|f| f.matcher.detected.is_some() && f.outcome != Outcome::Deny);
+        for _ in 0..150 {
+            let before = gen_facts(&mut g);
+            let Some(after) = with_detection(&mut g, &before) else { continue };
+            let (b, a) = (engine::evaluate(&p, &before), engine::evaluate(&p, &after));
+            let ctx = || format!("policy:\n{text}\nbefore {b:?}\nafter {a:?}\nfacts before {before:?}\nfacts after {after:?}");
+            assert!(a.outcome.restrictiveness() >= b.outcome.restrictiveness(), "the outcome loosened: {}", ctx());
+            assert!(a.would_be.restrictiveness() >= b.would_be.restrictiveness(), "would_be loosened: {}", ctx());
+            compared += 1;
+            if a.outcome.restrictiveness() > b.outcome.restrictiveness() {
+                tightened += 1;
+            }
+            if a.class > b.class {
+                raised += 1;
+            }
+            if detector_keyed {
+                keyed += 1;
+            }
+            if before.parts.len() > 1 {
+                multi += 1;
+            }
+        }
+    }
+    assert!(compared >= 40_000, "{compared}");
+    assert!(tightened >= 2_000, "detections that tightened a decision: {tightened}");
+    assert!(raised >= 2_000, "detections that raised the class: {raised}");
+    assert!(keyed >= 10_000, "requests under detection-keyed permissive flows: {keyed}");
+    assert!(multi >= 10_000, "multi-part requests: {multi}");
+}
+
+#[test]
+fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
+    // The reference model (resolve.rs) is written apart from the engine; on
+    // generated policies and facts, without built-ins, limits and modes, it
+    // decides per part as the engine does: the outcome, the transforms, a
+    // reroute's target and the waivers.
+    let mut g = Lcg(0x5eed_e19e);
+    let (mut compared, mut permissive, mut denied_per_part, mut intervals) = (0, 0, 0, 0);
+    for _ in 0..400 {
+        let text = gen_policy(&mut g)
+            .replace("default = \"transform\"", "default = \"fail-closed\"")
+            .replace("default = \"warn\"", "default = \"fail-closed\"");
+        let text = text.replace("default = \"observe\"", "default = \"fail-closed\"");
+        let p = parse_policy(&text);
+        for _ in 0..100 {
+            let mut f = gen_facts(&mut g);
+            f.kill_switch.clear();
+            f.counters = Counters::default();
+            f.transform_fails = false;
+            for part in &mut f.parts {
+                part.detections.retain(|d| !format::CREDENTIAL_DETECTORS.contains(&d.detector.as_str()));
+            }
+            let c = engine::classified(&p, &f);
+            let parts: Vec<resolve::ReferencePart> = c
+                .parts
+                .iter()
+                .map(|cp| resolve::ReferencePart {
+                    categories: cp.categories.iter().map(String::as_str).collect(),
+                    sources: cp.sources.iter().map(String::as_str).collect(),
+                    detections: cp.detections.iter().map(|(d, adds)| (d.as_str(), adds.iter().map(String::as_str).collect())).collect(),
+                })
+                .collect();
+            let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: f.scope.env.as_deref() };
+            let reference = resolve::reference_decision_parts(
+                &p,
+                c.provenance_class,
+                c.class,
+                &parts,
+                &f.destination,
+                f.operation,
+                f.as_of,
+                Some(scope),
+            );
+            let d = engine::evaluate(&p, &f);
+            let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Deny } else { d.would_be };
+            let ctx = || format!("policy:\n{text}\nengine {d:?}\nreference {reference:?}\nfacts {f:?}");
+            assert_eq!(flows, reference.outcome, "{}", ctx());
+            if d.rule() != engine::REROUTE_FAILED {
+                assert_eq!((&d.transforms, &d.reroute_to), (&reference.transforms, &reference.reroute_to), "{}", ctx());
+                assert_eq!(d.waivers, reference.waivers, "{}", ctx());
+            }
+            compared += 1;
+            if reference.outcome.restrictiveness() <= Outcome::AllowWithTransform.restrictiveness() {
+                permissive += 1;
+            }
+            // The union of the request's sets would have been covered by
+            // the matching flows: the per-part rule decided the deny.
+            let union: Vec<(&format::Flow, Outcome)> = p.file.flow.iter().map(|fl| (fl, fl.outcome)).collect();
+            if reference.outcome == Outcome::Deny
+                && d.rule() == engine::DEFAULT_DENY
+                && c.parts.len() > 1
+                && engine::all_covered(&union, &c.categories, &c.sources, &c.detected)
+            {
+                denied_per_part += 1;
+            }
+            if c.provenance_class < c.class {
+                intervals += 1;
+            }
+        }
+    }
+    assert!(compared >= 35_000, "{compared}");
+    assert!(permissive >= 3_000, "permissive decisions: {permissive}");
+    assert!(denied_per_part >= 500, "denies the union would not explain: {denied_per_part}");
+    assert!(intervals >= 3_000, "requests a detector raised: {intervals}");
+}
+
+#[allow(dead_code)]
+fn str_set(s: &BTreeSet<String>) -> BTreeSet<&str> {
+    s.iter().map(String::as_str).collect()
+}

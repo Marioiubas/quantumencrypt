@@ -71,8 +71,11 @@ const OTHER: &str = "scope = { project = \"other\" }\n"; // observe
 const CRM: &str = "parts = [{ source = { mcp_server = \"crm\", tool = \"get_customer\" } }]\n";
 const CARDS: &str = "parts = [{ source = { db = \"payments\", table = \"cards_2027\" } }]\n";
 
-/// A confidential part with one e-mail address in it: categories `pii` only.
-const PII: &str = "parts = [{ label = \"Corp-Confidential\", detections = [{ detector = \"email\", count = 1 }] }]\n";
+/// Staff records from the directory: a confidential part whose binding
+/// gives it `pii` only. (Confidential text with an e-mail address in it is
+/// no longer such a request: the detection adds `pii` beside the part's
+/// `uncategorised`, W1-19e.)
+const PII: &str = "parts = [{ source = { mcp_server = \"directory\", tool = \"get_person\" } }]\n";
 
 /// The decision's combined transform label (`none` when empty).
 fn tl(d: &Decision) -> String {
@@ -104,7 +107,9 @@ fn unbound_data_gets_the_default_class_and_bindings_labels_detectors_and_taint_r
             to("internal-llm")
         ),
     );
-    assert_eq!((d.class, d.categories.clone()), (Class::Confidential, vec!["pii".to_string()]));
+    // The part's own content still gets no category from its provenance, so
+    // it keeps `uncategorised` beside what the detection adds (W1-19e).
+    assert_eq!((d.class, d.categories.clone()), (Class::Confidential, vec!["pii".to_string(), "uncategorised".to_string()]));
     // Session taint raises the class and adds categories (the request
     // without parts is one part with no category: `uncategorised`, W1-19a).
     let d = decide(&p, &format!("{PAYMENTS}{}session_taint = {{ class = \"restricted\", categories = [\"pci\"] }}", to("internal-llm")));
@@ -747,15 +752,15 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
                 continue;
             }
             let c = engine::classified(p, &f);
-            let reference = resolve::reference_decision(
+            let reference = resolve::reference_decision_parts(
                 p,
+                c.provenance_class,
                 c.class,
-                &str_set(&c.categories),
-                &str_set(&c.sources),
-                &str_set(&c.detected),
+                &reference_parts(&c),
                 &f.destination,
                 f.operation,
                 f.as_of,
+                None,
             );
             let d = engine::evaluate(p, &f);
             // A reroute that fails at its target is the flows' reroute,
@@ -916,10 +921,18 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
                 continue;
             }
             let c = engine::classified(p, &f);
-            let (cats, srcs, dets) = (str_set(&c.categories), str_set(&c.sources), str_set(&c.detected));
+            let parts = reference_parts(&c);
             let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: f.scope.env.as_deref() };
-            let reference =
-                resolve::reference_decision_waived(p, c.class, &cats, &srcs, &dets, &f.destination, f.operation, f.as_of, scope);
+            let reference = resolve::reference_decision_parts(
+                p,
+                c.provenance_class,
+                c.class,
+                &parts,
+                &f.destination,
+                f.operation,
+                f.as_of,
+                Some(scope),
+            );
             let d = engine::evaluate(p, &f);
             let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Deny } else { d.would_be };
             let ctx = || format!("policy {n}, case {i}: engine {d:?}\nreference {reference:?}\nfacts {f:?}");
@@ -935,7 +948,8 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
                     at_target += 1;
                 }
             }
-            let unwaived = resolve::reference_decision(p, c.class, &cats, &srcs, &dets, &f.destination, f.operation, f.as_of);
+            let unwaived =
+                resolve::reference_decision_parts(p, c.provenance_class, c.class, &parts, &f.destination, f.operation, f.as_of, None);
             if reference.waivers.is_empty() && reference.outcome != unwaived.outcome {
                 kept += 1;
             }
@@ -973,8 +987,16 @@ fn permissive(o: Outcome) -> bool {
     o.restrictiveness() <= Outcome::AllowWithTransform.restrictiveness()
 }
 
-fn str_set(s: &std::collections::BTreeSet<String>) -> std::collections::BTreeSet<&str> {
-    s.iter().map(String::as_str).collect()
+/// The engine's parts, for the resolver's reference model (W1-19e).
+fn reference_parts(c: &engine::Classified) -> Vec<resolve::ReferencePart<'_>> {
+    c.parts
+        .iter()
+        .map(|p| resolve::ReferencePart {
+            categories: p.categories.iter().map(String::as_str).collect(),
+            sources: p.sources.iter().map(String::as_str).collect(),
+            detections: p.detections.iter().map(|(d, adds)| (d.as_str(), adds.iter().map(String::as_str).collect())).collect(),
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1526,25 +1548,34 @@ fn w1_19a_a_request_mixing_a_matched_source_with_an_unmatched_one_is_denied() {
 
 #[test]
 fn w1_19a_every_detection_must_be_covered_as_well() {
+    // Since W1-19e each detection is covered in a view of its own: the
+    // part's provenance with what the detection adds. A flow that covers the
+    // part's provenance matches every such view and covers the detection's
+    // name, so what remains to cover is the categories a detection adds.
     let p = sources_org(
-        "[[flow]]\nid = \"email-to-internal\"\nmatch = { class = [\"confidential\"], detected = [\"email\"] }\n\
+        "[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\nadds = [\"customer-content\"]\n\
+         [[detector]]\nname = \"phone\"\nraises_to = \"confidential\"\nadds = [\"customer-content\"]\n\
+         [[flow]]\nid = \"uncategorised-to-internal\"\nmatch = { class = [\"confidential\"], categories = [\"uncategorised\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"email-to-internal\"\nmatch = { class = [\"confidential\"], categories = [\"customer-content\"], detected = [\"email\"] }\n\
          transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
     );
-    // No detector is declared here, so the part is uncategorised content,
-    // which a flow without match.categories does not cover (W1-19c).
     let ask = |dets: &str| decide(&p, &format!("parts = [{{ detections = [{dets}] }}]\n{}", to("internal-llm")));
-    assert_eq!(ask("{ detector = \"email\", count = 1 }").rule(), engine::DEFAULT_DENY);
+    assert_eq!(ask("").outcome, Outcome::Allow);
+    let d = ask("{ detector = \"email\", count = 1 }");
+    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::AllowWithTransform, "redact"));
+    let d = ask("{ detector = \"email\", count = 1 }, { detector = \"phone\", count = 2 }");
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::DEFAULT_DENY), "what the phone number adds is covered by no flow");
+    // A detector that did not fire (count 0) is not a detection.
+    assert_eq!(ask("{ detector = \"email\", count = 1 }, { detector = \"phone\", count = 0 }").outcome, Outcome::AllowWithTransform);
+    // A flow keyed by the detection alone covers nothing of the part's own
+    // provenance (W1-19e): without the flow for uncategorised content, the
+    // e-mail detection cannot make the part pass.
     let p = sources_org(
         "[[flow]]\nid = \"email-to-internal\"\nmatch = { class = [\"confidential\"], categories = [\"uncategorised\"], detected = [\"email\"] }\n\
          transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
     );
-    let ask = |dets: &str| decide(&p, &format!("parts = [{{ detections = [{dets}] }}]\n{}", to("internal-llm")));
-    let d = ask("{ detector = \"email\", count = 1 }");
-    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::AllowWithTransform, "redact"));
-    let d = ask("{ detector = \"email\", count = 1 }, { detector = \"phone\", count = 2 }");
-    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::DEFAULT_DENY), "the phone number is covered by no flow");
-    // A detector that did not fire (count 0) is not a detection.
-    assert_eq!(ask("{ detector = \"email\", count = 1 }, { detector = \"phone\", count = 0 }").outcome, Outcome::AllowWithTransform);
+    let d = decide(&p, &format!("parts = [{{ detections = [{{ detector = \"email\", count = 1 }}] }}]\n{}", to("internal-llm")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::DEFAULT_DENY));
 }
 
 #[test]
