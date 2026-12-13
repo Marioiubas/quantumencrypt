@@ -550,37 +550,282 @@ features. Targets below are design goals to measure, not measured results.
 | Audit | Local durable spool, async shipping; spool full -> deny in enforcing modes |
 | Vault / secret manager | Cached credentials with a short bounded lifetime so a brief outage does not stop traffic |
 
-## 11. Hybrid post-quantum TLS on both legs
+## 11. Hybrid post-quantum TLS on every leg
 
-The gateway uses rustls with the aws-lc-rs provider, as `aegisq-probe`
-already does, and offers only key exchange groups that rustls ships (today
-`X25519MLKEM768` first, then classical groups). AegisQ never builds a group
-by hand (PLAN_1.0 "Never"). The group list and preference order are a
-G-CRYPTO (proposal, not approved) choice.
+Revised 2026-12-13 (workstream P0A-R-tls) to answer findings TLS-01 to TLS-04
+of the P0a design review input
+([p0a-owner-design-review-2026-12-13.md](../review/p0a-owner-design-review-2026-12-13.md)
+section 1). Every rule below is a proposal, awaiting human review; the
+remediation matrix ([P0A_REMEDIATION_MATRIX.md](../review/P0A_REMEDIATION_MATRIX.md),
+section "TLS") records the evidence, the acceptance test and the open
+assumptions of each finding, and its standards table records which standard
+sections and library versions were checked against primary sources on
+2026-12-13. The group list, the strict profile and the resumption rules are
+G-CRYPTO (proposal, not approved); the certificate verifier, the connection
+state machine and the pool are G-SEC. This section is design text: no gateway
+code exists, and nothing here changes `aegisq-probe`.
+
+The gateway uses rustls with the aws-lc-rs provider and offers only key
+exchange groups that rustls ships. AegisQ never builds a group, a combiner or
+a key schedule by hand (PLAN_1.0 "Never"). Versions checked for this text:
+rustls 0.23.48 and aws-lc-rs 1.19.0, the versions in this workspace's
+`Cargo.lock`. The gateway repository pins its own versions, and the G-CRYPTO
+item for W1-14 re-checks every library statement below against the pinned
+version.
+
+### 11.1 Legs
 
 | Leg | Who controls both ends | Behaviour |
 |---|---|---|
 | Client -> gateway | The organisation | Hybrid can be required. Policy can reject classical-only clients per scope |
-| Gateway -> provider | The provider controls the server | Hybrid only if the provider supports it. Policy per destination: `prefer` or `require` (deny if not negotiated). Negotiated group recorded in audit |
-| Gateway -> its own dependencies: KMS, secret manager, ledger storage, taint store, MCP servers, kill-switch and policy channels | The organisation or the service's operator | Each outbound leg is listed with its TLS posture (`prefer` or `require` hybrid, minimum version) in policy, and the negotiated group is recorded. These legs carry credentials and audit data and need the same protection as the provider leg (threat rows P58, G21) |
+| Gateway -> provider | The provider controls the server | Hybrid only if the provider supports it. Policy per destination: a `strict-hybrid` or `prefer-hybrid` profile (11.3). Posture recorded per connection (11.9) |
+| Gateway -> its own dependencies: KMS, secret manager, ledger storage, taint store, policy service, MCP servers, kill-switch channel, SIEM export | The organisation or the service's operator | Each outbound leg is a destination with its own profile and trust roots in policy, and a posture record per connection. These legs carry credentials, policy and audit data and need the same protection as the provider leg (threat rows P58, G21) |
 
-Rules for `require` (G-CRYPTO, proposal, not approved):
+### 11.2 Two TLS stacks: discovery and authenticated (TLS-01)
 
-- The check is made on the group actually negotiated in the completed
-  handshake, including after a HelloRetryRequest, never on what was offered.
-- A resumed session inherits the key-exchange strength of the original full
-  handshake. The group recorded for a resumption is the original one, and a
-  `require` policy rejects resumption of a session whose original handshake
-  was classical.
-- The rustls version and its default group order are pinned in the G-CRYPTO
-  item; the claim that rustls offers `X25519MLKEM768` first depends on the
-  version.
-- Downgrade protection rests on the classical TLS 1.3 transcript signature.
-  That is enough against today's active attackers; hybrid key exchange is
-  aimed at recorded traffic decrypted later.
+`aegisq probe` is a read-only discovery tool. Its verifier `RecordOnly`
+(`crates/aegisq-probe/src/tls.rs` lines 67 to 105) records the server's
+certificate chain without validating it: `verify_server_cert` returns
+`ServerCertVerified::assertion()` (line 81) and is installed through the
+builder's `.dangerous().with_custom_certificate_verifier(..)` (lines 107 to
+118). It still checks the handshake signature against the presented
+certificate, and the probe writes no application data (it sends
+`close_notify` after the handshake). That is correct for discovery and never
+acceptable for the gateway, which sends credentials, prompts and artifacts.
+The probe stays as it is.
 
-What it protects: the confidentiality of the key exchange on each leg
-against later decryption of recorded traffic by a future quantum computer.
+Requirements for W1-10 (gateway core), each with a check the gateway's CI
+runs:
+
+1. **Separate crates.** The gateway repository MUST NOT depend on
+   `aegisq-probe`, directly or transitively. `aegisq_probe::tls::handshake`
+   is public and builds the record-only configuration internally, so
+   visibility inside the probe crate is not a barrier; only the absence of the
+   dependency is. Check: a `cargo-deny` `bans.deny` entry for `aegisq-probe`
+   in the gateway repository, and a CI step that fails if
+   `cargo tree -i aegisq-probe` finds it.
+2. **One constructor.** Exactly one module of the gateway (proposed name
+   `tls::authenticated`) builds a rustls `ClientConfig`. It exposes a newtype
+   (proposed `AuthenticatedClientConfig`) with private fields, built only from
+   a `TrustRoots` value (a pinned web PKI root bundle or customer-configured
+   roots) and a leg profile (11.3). No gateway API accepts a
+   `ServerCertVerifier`, a `ClientConfig` or a closure that could carry one.
+3. **No dangerous API.** rustls exposes `dangerous()` both on the config
+   builder (the probe's path) and on `ClientConfig` itself, taking `&mut self`,
+   so a type wrapper alone cannot stop a later edit from swapping the
+   verifier. The gateway's `clippy.toml` lists both methods under
+   `disallowed-methods`, the gateway crates are `#![forbid(unsafe_code)]`, and
+   a source test fails on any occurrence of `dangerous(`,
+   `ServerCertVerified::assertion`, `impl ServerCertVerifier` or
+   `impl ClientCertVerifier` outside a test-only module that builds no
+   gateway configuration.
+4. **What is verified.** rustls' WebPKI server verifier
+   (`WebPkiServerVerifier`) with: path validation to the configured roots
+   (RFC 5280 section 6); the DNS-ID of the destination's exact host
+   (RFC 9525 sections 6.2 and 6.3), never a pattern from policy; validity at
+   the current time; the provider's signature schemes. Revocation: CRLs where
+   the customer supplies them, with unknown status treated as an error (the
+   rustls default) and expired CRLs as errors in `strict-hybrid` profiles.
+   OCSP is not checked by this verifier as far as its documentation says;
+   that is a residual (matrix, TLS-01 assumptions). An SPKI pin, where policy
+   sets one, is checked in addition to path validation, never instead of it.
+5. **Roots.** Per leg, either a web PKI root bundle pinned by version or
+   customer roots for internal legs. There is no "accept any certificate"
+   option, in any mode, `observe` included: sending a brokered credential to
+   an unauthenticated server is never an observation.
+6. **Authentication before content.** No credential, prompt, tool argument
+   or artifact byte is written before the connection reaches `Verified` in
+   the state machine of 11.8.
+
+### 11.3 Strict TLS 1.3 profiles and group offering (TLS-02, TLS-03)
+
+Two profiles, named per destination and per own leg:
+
+| Parameter | `strict-hybrid` | `prefer-hybrid` |
+|---|---|---|
+| Protocol versions | TLS 1.3 only | TLS 1.3; TLS 1.2 only if the leg's policy sets a minimum of 1.2 |
+| Groups in `supported_groups` and `key_share` | Approved hybrid groups only. Proposal: `X25519MLKEM768` (RFC 10024 section 7.1, codepoint 0x11EC); `SecP256r1MLKEM768` (section 7.2) only if the G-CRYPTO reviewer adds it. No classical group is offered | Approved hybrid groups first, then classical groups from an explicit list (X25519, P-256). Never the provider's default list unpinned |
+| Accepted negotiated group | One of the offered hybrid groups | Any offered group; a classical result is recorded as `prefer-unmet` |
+| Classical fallback | Never. A failed handshake is not retried with other groups | Not a retry: classical groups are in the same ClientHello |
+| Resumption | Disabled (`Resumption::disabled()`) | Disabled in W1 (11.5) |
+| Session tickets | None requested (`send_ticket_request` unset); tickets the server sends are not stored because resumption is disabled | Same |
+| 0-RTT (early data) | Disabled (`enable_early_data = false`, which is the rustls default; the constructor sets it explicitly and a test asserts it) | Disabled |
+| Certificate verification | 11.2 item 4, revocation errors fatal | 11.2 item 4 |
+
+Offering only hybrid groups is what makes TLS-03 hold on the wire: a server
+that supports no offered group fails the handshake (no HelloRetryRequest can
+select a group the client never listed), so no classical session ever exists
+to be inspected afterwards. The post-handshake check in 11.4 still runs, as
+defence against a configuration error. Whether rustls with a hybrid-only
+group list sends any classical key share is an unresolved assumption with its
+own test (matrix, TLS-03): the ClientHello of a `strict-hybrid` leg is
+captured and must list only approved groups in `supported_groups` and
+`key_share`.
+
+### 11.4 No application byte before authentication and group checks (TLS-03)
+
+rustls buffers plaintext written while the handshake is still running and
+sends it as soon as the handshake completes (documentation of
+`CommonState::is_handshaking`, rustls 0.23.48). A gateway that wrote a
+request early would therefore send it before its own group check ran. The
+rule:
+
+- The gateway's connection type exposes no writer until the state machine is
+  in `Verified`. The HTTP client layer receives a stream only from
+  `Verified`; credential injection (4.1 step 7) produces a request object that
+  can only be serialised into a `Verified` connection.
+- `Verified` requires, after the handshake completed: the verifier accepted
+  the chain (11.2); `protocol_version()` is allowed by the profile;
+  `handshake_kind()` is `Full` or `FullWithHelloRetryRequest` (any `Resumed`
+  is an internal error while resumption is disabled); and
+  `negotiated_key_exchange_group()` is in the profile's accepted list.
+- Any failed check closes the connection with an alert or `close_notify` and
+  writes nothing else.
+
+The acceptance test runs against a classical-only server and against a
+hybrid server with an invalid certificate, each recording every byte after
+the handshake: it receives zero application-data bytes, and neither a prompt
+canary nor a credential canary appears in its capture.
+
+### 11.5 Resumption, tickets and 0-RTT (TLS-02)
+
+This corrects the earlier text, which said a resumed session "inherits the
+key-exchange strength of the original full handshake". That is not precise:
+in `psk_ke` mode the server supplies no key share, so no fresh key exchange
+happens; in `psk_dhe_ke` mode client and server run a fresh key exchange in a
+named group (RFC 9846 section 4.3.9). The protection of a resumed connection
+then depends on the original handshake, the ticket's protection by the server
+and, for `psk_dhe_ke`, the fresh group. These are separate properties.
+
+W1 decision (proposal): resumption, ticket storage and 0-RTT are disabled on
+every gateway leg, `strict-hybrid` and `prefer-hybrid` alike. 0-RTT data can be
+replayed (RFC 9846 sections 2.3 and 8), and a replayed provider call is a
+second charge and a second disclosure. Resumption may be proposed later only
+after a separate lifecycle review (G-CRYPTO), and then only with:
+
+- `psk_dhe_ke` only, and the fresh negotiated group checked against the
+  current profile exactly as for a full handshake;
+- the posture record keeping the original handshake's group, whether a fresh
+  hybrid key agreement occurred, the ticket age and the current policy
+  decision;
+- ticket stores partitioned exactly as the pool (11.6). rustls documents that
+  a `Resumption` store shared between configurations whose verifiers differ
+  can let a session from a less strictly validated configuration resume under
+  a stricter one; the gateway never shares a store across partitions;
+- tickets dropped on every invalidation event of 11.6.
+
+### 11.6 Connection pools: partitions and invalidation (TLS-02)
+
+A pooled connection is reused only for requests with the same partition key:
+
+- leg and destination ID, exact host, port and SNI name;
+- trust-root set ID and leg profile ID;
+- the SHA-256 of the policy bundle in force when the connection was verified;
+- credential context: tenant, credential reference and version, and the
+  principal scope where the credential is per principal;
+- the client certificate identity, on legs that use mTLS.
+
+Connections are never shared across partition keys, so a connection
+authorised under one tenant's credential or one policy version never carries
+another's request.
+
+Invalidation events: a new policy bundle that changes the destination, its
+leg or its profile; a kill-switch set; a credential rotation or revocation; a
+change of the destination's pin or trust roots. On each, every affected pool
+entry becomes `Stale`. Each request also compares the connection's recorded
+partition key with the current one before writing, so a replica that missed a
+broadcast still refuses a stale connection. In-flight requests: a kill-switch
+set aborts them; on any other event, a request already being written finishes
+only if the connection still satisfies the new policy, and is aborted
+otherwise. The design does not promise that every replica stops at the same
+instant (review finding VK-06 makes the same point for caches). Connections
+also have a maximum age and idle time, set per leg.
+
+### 11.7 Downgrade and failure semantics
+
+Downgrade protection on a TLS 1.3 connection rests on the handshake
+transcript, authenticated by the server's classical signature in
+CertificateVerify and by Finished (RFC 9846 sections 4.5.2 and 4.5.3), and on
+the downgrade sentinel in the ServerHello random (section 4.2.3). That is
+enough against today's active attackers; hybrid key exchange is aimed at
+recorded traffic decrypted later. That rustls 0.23.48 enforces the sentinel is
+an assumption to confirm in the G-CRYPTO item (matrix, TLS-03).
+
+Failure semantics:
+
+- A handshake failure, a certificate failure or a group or version outside
+  the profile denies the request. The gateway never reconnects to the same
+  destination with a weaker profile. A transport error before the handshake
+  completed may be retried with the same profile, a bounded number of times.
+- Certificate failures deny in every mode, `observe` included (11.2 item 5).
+- A `strict-hybrid` group failure denies in every mode as well (proposal; the
+  owner may decide otherwise for `observe`, section 15 decision 14). A
+  `prefer-hybrid` classical outcome is recorded and is not a failure.
+- The request's decision record names the failure class; the posture record
+  (11.9) names the connection. Neither holds request content.
+
+### 11.8 TLS connection state machine
+
+The audit intent record that review finding LD-02 asks for, before egress, is
+specified by the ledger workstream (P0A-R-ledger); in this machine it sits
+between `Verified` and the first write of a request, and a failure to write it
+denies the request without writing to the connection.
+
+```
+ Idle ──acquire(partition key)──► PoolLookup
+ PoolLookup ──usable Verified connection──► Verified
+ PoolLookup ──none──► Connecting ──TCP up──► Handshaking
+ Handshaking ──handshake complete──► Checking
+ Checking ──all checks of 11.4 pass──► Verified
+ Verified ──request (partition key still current)──► InUse
+ InUse ──response complete──► Pooled (Verified) | Closed
+ Verified / InUse ──invalidation event (11.6)──► Stale
+ Stale ──in-flight request finished or aborted──► Closed
+ Connecting / Handshaking / Checking ──any failure──► Failed(class) ──► Closed
+```
+
+| State | Writer exposed | Leaves on | Failure classes | On failure |
+|---|---|---|---|---|
+| `Connecting` | No | TCP connected | `unreachable`, `timeout` | Bounded retry with the same profile, then deny |
+| `Handshaking` | No | Handshake complete | `handshake_alert`, `no_common_group`, `cert_untrusted`, `cert_hostname`, `cert_expired`, `cert_revoked`, `revocation_unknown`, `timeout` | Close, deny, no retry with another profile |
+| `Checking` | No | All checks pass | `version_not_allowed`, `group_not_approved`, `unexpected_resumption`, `pin_mismatch` | Close with an alert, deny |
+| `Verified` | Yes, to the HTTP layer only | Request, invalidation, max age or idle | `policy_changed` (partition key differs) | Do not write; move to `Stale`; acquire a new connection |
+| `InUse` | Yes | Response complete, invalidation | `kill_switch`, `policy_changed` | 11.6 in-flight rule |
+| `Stale` | No new writes | In-flight request done | none | Close |
+
+Every transition into `Verified` emits the posture record of 11.9 once per
+connection; every `Failed` emits a posture record with the failure class and
+no chain beyond what the verifier saw.
+
+### 11.9 Per-leg posture records (TLS-04)
+
+One record per actual connection on every leg (client, provider, KMS, secret
+manager, MCP servers, policy service, ledger storage, taint store, kill-switch
+channel, SIEM export), referenced by ID from the decision records that used
+it:
+
+| Field | Content |
+|---|---|
+| `connection_id` | Random ID of this connection |
+| `leg`, `destination_id`, `host`, `port`, `sni` | Which leg and which configured destination |
+| `profile`, `profile_met` | `strict-hybrid` or `prefer-hybrid`; true, or the failure class |
+| `protocol_version`, `cipher_suite` | As negotiated |
+| `group`, `hybrid` | Negotiated group name; `hybrid`, `classical` or `none` (failed before negotiation) |
+| `handshake_kind` | `full`, `full_with_hrr` (resumption is disabled in W1) |
+| `leaf_spki_sha256`, `issuer` | Of the verified leaf; never a private key, never a credential |
+| `trust_roots_id`, `verifier_outcome` | Which root set; `verified` or the certificate failure class |
+| `tls_library` | rustls and aws-lc-rs versions |
+| `policy_bundle_sha256`, `partition_id` | The policy the connection was verified under; an opaque partition ID (no credential reference in clear) |
+| `time` | Handshake completion time |
+
+The record holds no request or response content, no credential and no
+credential hash.
+
+### 11.10 What hybrid TLS protects, and what it does not (TLS-04)
+
+What it protects: the confidentiality of the key exchange on each leg against
+later decryption of recorded traffic by a future quantum computer, on legs
+where a hybrid group was negotiated.
 
 What it does not protect:
 
@@ -588,7 +833,38 @@ What it does not protect:
 - Plaintext at the gateway. The gateway terminates TLS and sees everything.
 - Plaintext at the provider during inference, and whatever the provider
   stores or logs.
+- Plaintext wherever TLS terminates in front of the gateway (a load balancer)
+  or at the provider's edge.
 - Data in other paths that do not pass the gateway.
+
+Hybrid transport is per leg, not end to end. User interfaces, reports,
+marketing text and audit reports state the posture of each leg separately
+and never describe a request as end-to-end protected or post-quantum secure
+because one leg was hybrid.
+
+### 11.11 Acceptance tests for W1-10 and W1-14
+
+These are the tests the matrix attaches to TLS-01 to TLS-04; W1-10 and W1-14
+build them.
+
+1. Wrong hostname, untrusted root, expired certificate and (with a supplied
+   CRL) revoked certificate are each rejected, in every mode.
+2. The gateway's source and dependency checks of 11.2 items 1 and 3 fail on a
+   planted `aegisq-probe` dependency and on a planted `dangerous()` call
+   (negative control).
+3. A `strict-hybrid` leg against a classical-only server is denied and the
+   server captures zero application-data bytes, no prompt canary and no
+   credential canary.
+4. The ClientHello of a `strict-hybrid` leg lists only approved groups.
+5. With resumption disabled, a second connection to the same server performs
+   a full handshake; a server that offers a ticket does not cause a resumed
+   handshake; early data is never sent.
+6. A policy change that tightens a destination's profile makes the next
+   request on a pooled connection open a new connection, and a request under
+   another tenant's credential never reuses a pooled connection.
+7. Every connection on every leg produces exactly one posture record, and a
+   canary run shows no credential or content in it.
+8. An interop matrix like PLAN_1.0 workstream 04-06 for each leg's profile.
 
 ## 12. Integration with IntelligenceOS, ComputeMesh and CodeProof
 
@@ -671,6 +947,9 @@ production customer data passes the gateway.
     reconciliation, or no size information at all (the default; PR-arch-3).
 13. Choose the taint store (section 4.4) for W1 and its availability target,
     accepting that it is on the request path in enforcing modes (PR-arch-1).
+14. Confirm that a `strict-hybrid` TLS leg denies a non-hybrid result in
+    every mode, `observe` included (section 11.7; the default proposed by
+    P0A-R-tls), or allow `observe` scopes to record it instead.
 
 ## 16. Review gates
 
@@ -683,7 +962,9 @@ G-CRYPTO (proposal, not approved) items:
   key custody ([vault-and-ledger.md](vault-and-ledger.md) C10 to C13).
 - Signing and verification of policy bundles (deferred; SHA-256 pinning
   until then).
-- The `require` hybrid rule on negotiated and resumed sessions (section 11).
+- The `strict-hybrid` and `prefer-hybrid` profiles, the approved hybrid group
+  list, and the W1 rule that resumption, tickets and 0-RTT are disabled
+  (section 11.3 to 11.5); any later proposal to enable resumption.
 - Crypto-shredding: per-subject or per-tenant keys for any recoverable field.
 - Vault: PQ envelope encryption per CMS KEMRecipientInfo, key wrapping, CMK
   integration and rotation.
@@ -706,6 +987,9 @@ G-SEC items:
 - Policy evaluator on the request path, and the gateway policy file parser.
 - Rehydration matcher and session table.
 - Destination pinning, redirect handling and drift detection.
+- The gateway's authenticated TLS stack: the single config constructor, the
+  ban on the probe crate and on rustls' dangerous API, the connection state
+  machine, pool partitions and invalidation (section 11.2, 11.6, 11.8).
 - Provider-executed feature allow-lists per API version.
 - MCP tool-definition pinning, shadowing refusal and no token passthrough.
 - Kill-switch control channel and state persistence.
