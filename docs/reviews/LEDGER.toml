@@ -1,25 +1,8 @@
-# AegisQ human review ledger.
-#
-# ONLY THE OWNER ADDS ENTRIES TO THIS FILE. Agents, bots and contributors must
-# never add, change or remove an entry, including `verified_by` fields; a
-# review written or recorded by an agent never counts (CONTRIBUTING.md).
-#
-# Each entry records one independent human review of one gated path at one
-# exact content hash (docs/REVIEW_GATES.md). scripts/check_review_gates.py
-# compares the current SHA-256 of every gated path with these entries; print
-# the current values with `python3 scripts/check_review_gates.py --list`.
-# When a gated file changes, its old entry stays as history and the change
-# needs a new review and a new entry.
-#
-# Entry format (TOML; `scope`, `notes` and `verified_by` are optional):
-#
-  [[review]]
-   path = "crates/aegisq-core/tests/snapshots/classification.txt"
-   sha256 = "<a05e7aabfc6754d1663cab754e7479cd4ef15d88837e98f67644be8934af9709>"
-   gate = "G-CRYPTO"             
-   reviewer = "<Marios Xenos>"
-   date = 2026-12-13             # a TOML date, not a string
-   scope = "<Reviewed cryptographic algorithm classifications, post-quantum security status, hybrid classifications, NIST security categories, classical security estimates, parameter sets, algorithm aliases and OID mappings against applicable standards. Excludes cryptographic implementation correctness, side-channel resistance and gateway security.>"
-   verified_by = "<Marios Xenos>"
-#
-# No entries yet: nothing in AegisQ has had independent human review.
+[[review]]
+path = "crates/aegisq-core/tests/snapshots/classification.txt"
+sha256 = "a05e7aabfc6754d1663cab754e7479cd4ef15d88837e98f67644be8934af9709"
+gate = "G-CRYPTO"
+reviewer = "Marios Xenos"
+date = 2026-12-13
+scope = "Reviewed cryptographic algorithm classifications, post-quantum security status, hybrid classifications, NIST security categories, classical security estimates, parameter sets, algorithm aliases and OID mappings against applicable standards. Excludes cryptographic implementation correctness, side-channel resistance and gateway security."
+verified_by = "Marios Xenos"
