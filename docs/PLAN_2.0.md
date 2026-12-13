@@ -703,6 +703,23 @@ Answered on 2026-12-09 (second round):
 - **Release tags:** the owner asked for v0.4.0 to v0.8.0 and v1.0.0-rc.1 on their release commits; this environment cannot push tags, so the owner pushes them.
 - **Gateway repository:** `Marioiubas/aegisq-gateway` (private), created empty.
 
+Proposed by the P0a design review input of 2026-12-13 (section 7 of [p0a-owner-design-review-2026-12-13.md](review/p0a-owner-design-review-2026-12-13.md)); recorded by workstream P0A-R-vault as proposed defaults, not decided. Each applies as a default only through the numbered decision or design-document decision it names, until the owner answers:
+- **Credential custody:** external secret manager or federation only for W1 (decision 1 below; vault-and-ledger.md decision 1).
+- **First KMS:** AWS KMS, subject to customer requirements (decision 5 below; vault-and-ledger.md decision 2).
+- **KMS outage:** fail closed where an authorized unwrap is unavailable (vault-and-ledger.md decision 3).
+- **Credential cache:** short, bounded and revocation-aware (vault-and-ledger.md decision 3 and section 1.6.1).
+- **Envelope encryption:** E4 by default; E1 experimental, E2 deferred, E3 after interoperability and independent review (vault-and-ledger.md decision 4 and section 1.8.2).
+- **Erasure granularity:** tenant-level initially; no unsupported per-subject guarantees (vault-and-ledger.md decision 5 and section 1.10.1).
+- **Ledger class visibility:** explicit class metadata, accessible only to cleared reviewers (vault-and-ledger.md decision 6).
+- **Prompt content tags:** disabled (vault-and-ledger.md decision 6 and section 2.2.3).
+- **Observe-mode audit failure:** an explicit degraded state and an alert, with no enforcement claim (vault-and-ledger.md decision 7).
+- **Checkpoint signatures:** an established format, classical initially, crypto-agile (decision 11 below; vault-and-ledger.md decision 8).
+- **External anchoring:** a separate customer-controlled account with independent monitoring (vault-and-ledger.md decision 9).
+- **Confidential computing:** P2, independently reviewed (vault-and-ledger.md decision 10).
+- **HSM integration:** the out-of-process bridge as proposed (vault-and-ledger.md decision 11).
+- **Tag verification:** KMS-side verification where authorized; no raw key export (vault-and-ledger.md decision 12).
+- **Checkpoint signer:** a separate service, mandatory for strong assurance (vault-and-ledger.md decision 13).
+
 
 1. **Repository and track.** Default: CLI-track features in this repository on `dev/2.x`; gateway and vault in a new repository the owner creates. Alternative: new crates in this workspace after 1.0.
 2. **Release and development branches.** Default: the owner creates `release/1.0` and `dev/2.x` at `5862c1c`; rc fixes on `release/1.0`, forward-ported.

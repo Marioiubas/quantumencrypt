@@ -29,6 +29,22 @@
 //!   in the first profile and signature agility fields; privacy-architecture.md
 //!   4.1 records the intent before transmission; the threat model has rows
 //!   that cite each finding.
+//! * The vault findings VK-01 to VK-07 all have entries (P0A-R-vault), with
+//!   NIST SP 800-38D and RFC 5083, RFC 9629, RFC 9936 and RFC 9180 verified in
+//!   the VK standards table; vault-and-ledger.md part 1 answers each of them:
+//!   a data key per immutable object or credential version with the SP
+//!   800-38D limits recorded and the open nonce choice removed (VK-01),
+//!   authoritative version state outside the KMS encryption context and no
+//!   sensitive data in that context (VK-02), an erasure hierarchy with the
+//!   five lifecycle states and an erasure lifecycle state machine (VK-03), an
+//!   authenticated manifest and recipient policy (VK-04), E4 as the default,
+//!   E1 experimental, E2 deferred and E3 after review (VK-05), cache
+//!   partitioning, invalidation and in-flight semantics with a credential
+//!   cache state machine (VK-06), and independently authenticated workload
+//!   authorization with the RFC 9180 limits, design-only until P2 (VK-07);
+//!   the threat model has rows that cite each finding; and PLAN_2.0.md lists
+//!   the owner-decision recommendations of review section 7 as proposed
+//!   defaults, not as decided.
 //!
 //! These read files only, so they give the same answer in every feature set.
 
@@ -47,6 +63,8 @@ const TLS_FINDINGS: &[&str] = &["TLS-01", "TLS-02", "TLS-03", "TLS-04"];
 const PS_FINDINGS: &[&str] = &["PS-01", "PS-02", "PS-03", "PS-04", "PS-05"];
 const LD_FINDINGS: &[&str] = &["LD-01", "LD-02", "LD-03", "LD-04", "LD-05", "LD-06", "LD-07"];
 const LEDGER: &str = "docs/design/vault-and-ledger.md";
+const VK_FINDINGS: &[&str] = &["VK-01", "VK-02", "VK-03", "VK-04", "VK-05", "VK-06", "VK-07"];
+const PLAN: &str = "docs/PLAN_2.0.md";
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -422,5 +440,134 @@ fn threat_model_cites_each_ld_finding() {
     let tm = read(THREAT_MODEL);
     for id in LD_FINDINGS {
         assert!(tm.lines().any(|l| l.starts_with("| P") && l.contains(id)), "no threat-model row cites {id}");
+    }
+}
+
+#[test]
+fn vk_findings_all_have_entries() {
+    let matrix = read(MATRIX);
+    let ids: Vec<String> = entries(&matrix).into_iter().map(|(id, _)| id).collect();
+    for id in VK_FINDINGS {
+        assert!(ids.iter().any(|i| i == id), "{id} has no entry in {MATRIX}");
+    }
+    // The plan asks for these sources to be verified.
+    let vk = section(&matrix, "## VK");
+    for source in ["| NIST SP 800-38D", "| RFC 5083", "| RFC 9629", "| RFC 9936", "| RFC 9180"] {
+        let row = vk.lines().find(|l| l.starts_with(source)).unwrap_or_else(|| panic!("the VK standards table has no {source} row"));
+        assert!(row.contains("| verified"), "the {source} row is not verified: {row}");
+    }
+}
+
+/// Part 1 of vault-and-ledger.md: the vault, up to part 2.
+fn vault_part(text: &str) -> &str {
+    let start = text.find("\n## Part 1: Vault").expect("no part 1");
+    let rest = &text[start..];
+    let end = rest.find("\n## Part 2: Audit ledger").expect("no part 2 after part 1");
+    &rest[..end]
+}
+
+/// The first table row of `text` whose first cell is `id`.
+fn table_row<'a>(text: &'a str, id: &str) -> &'a str {
+    let start = format!("| {id} |");
+    text.lines().find(|l| l.starts_with(&start)).unwrap_or_else(|| panic!("no table row {id}"))
+}
+
+#[test]
+fn vault_design_answers_each_finding() {
+    let text = read(LEDGER);
+    let part = vault_part(&text);
+    let lower = part.to_lowercase();
+    for id in VK_FINDINGS {
+        assert!(part.contains(id), "{LEDGER} part 1 does not answer {id}");
+    }
+    // VK-01: a data key per immutable object or credential version, the SP
+    // 800-38D limits recorded, and the open nonce choice gone.
+    assert!(lower.contains("per credential version"), "part 1 does not use a data key per credential version");
+    assert!(part.contains("SP 800-38D"), "part 1 does not record the NIST SP 800-38D limits");
+    assert!(part.contains("2^32"), "part 1 does not state the 2^32 invocation limit");
+    assert!(
+        !part.contains("random 96-bit nonces with a bounded number of encryptions per DEK, or a counter"),
+        "part 1 still leaves the nonce choice open"
+    );
+    assert!(
+        !part.contains("under a per-tenant data encryption key (DEK)"),
+        "part 1 still encrypts secrets under a long-lived per-tenant DEK"
+    );
+    // VK-02: authoritative version state outside the encryption context, and
+    // nothing sensitive in the context.
+    assert!(
+        !part.contains("(in the KMS encryption context or the secret manager)"),
+        "V8 still treats the encryption context as a version store"
+    );
+    assert!(part.contains("CloudTrail"), "part 1 does not say the encryption context appears in plaintext in logs");
+    assert!(lower.contains("rollback-resistant"), "part 1 names no rollback-resistant version record");
+    // VK-03: the erasure hierarchy and the five lifecycle states.
+    for state in ["active", "disabled (reversible)", "pending deletion", "destruction confirmed by kms", "erasure incomplete"] {
+        assert!(lower.contains(state), "part 1 does not name the erasure state {state:?}");
+    }
+    assert!(lower.contains("erasure lifecycle state machine"), "part 1 has no erasure lifecycle state machine");
+    assert!(lower.contains("erasure hierarchy"), "part 1 has no erasure hierarchy table");
+    // VK-04: an authenticated manifest and recipient policy.
+    assert!(lower.contains("authenticated manifest"), "part 1 has no authenticated manifest");
+    assert!(lower.contains("recipient policy"), "part 1 has no recipient policy");
+    assert!(part.contains("RFC 5083"), "part 1 does not cite RFC 5083");
+    // VK-05: E4 default, E1 experimental, E2 deferred, E3 after review.
+    assert!(table_row(part, "E4").contains("Default"), "E4 is not the default profile");
+    assert!(table_row(part, "E1").contains("Experimental"), "E1 is not marked experimental");
+    assert!(table_row(part, "E2").contains("Deferred"), "E2 is not deferred");
+    assert!(table_row(part, "E3").contains("After interoperability and independent review"), "E3 is not held until review");
+    assert!(!part.contains("E1 until then"), "part 1 still recommends E1 until a composite exists");
+    // VK-06: cache identity, invalidation and in-flight semantics.
+    assert!(lower.contains("principal scope"), "the cache identity does not include the principal scope");
+    assert!(lower.contains("in-flight"), "part 1 does not define in-flight behaviour");
+    assert!(lower.contains("credential cache state machine"), "part 1 has no credential cache state machine");
+    assert!(lower.contains("does not promise immediate global revocation"), "part 1 does not disclaim immediate global revocation");
+    // VK-07: independently authenticated workload authorization and HPKE
+    // limits, design-only until P2.
+    assert!(lower.contains("independently authenticated"), "part 1 has no independently authenticated workload binding");
+    assert!(part.contains("RFC 9180"), "part 1 does not cite RFC 9180");
+    assert!(lower.contains("design-only until p2"), "part 1 does not keep key release design-only until P2");
+}
+
+#[test]
+fn threat_model_cites_each_vk_finding() {
+    let tm = read(THREAT_MODEL);
+    for id in VK_FINDINGS {
+        assert!(tm.lines().any(|l| l.starts_with("| P") && l.contains(id)), "no threat-model row cites {id}");
+    }
+}
+
+/// Review section 7 recommendations, by the name of their decision.
+const REVIEW_DECISIONS: &[&str] = &[
+    "Credential custody",
+    "First KMS",
+    "KMS outage",
+    "Credential cache",
+    "Envelope encryption",
+    "Erasure granularity",
+    "Ledger class visibility",
+    "Prompt content tags",
+    "Observe-mode audit failure",
+    "Checkpoint signatures",
+    "External anchoring",
+    "Confidential computing",
+    "HSM integration",
+    "Tag verification",
+    "Checkpoint signer",
+];
+
+#[test]
+fn plan_lists_review_recommendations_as_proposed_defaults() {
+    let plan = read(PLAN);
+    let decisions = section(&plan, "## Decisions for the owner");
+    let start =
+        decisions.find("Proposed by the P0a design review input").expect("PLAN decisions do not list the review section 7 recommendations");
+    // The heading line and its list, up to the next blank line.
+    let block = &decisions[start..];
+    let block = &block[..block.find("\n\n").unwrap_or(block.len())];
+    assert!(block.contains("not decided"), "the recommendations are not marked as not decided");
+    assert!(!block.contains("Answered"), "the recommendations are listed as answered");
+    for name in REVIEW_DECISIONS {
+        assert!(block.contains(&format!("**{name}:**")), "PLAN decisions do not list the recommendation {name:?}");
     }
 }

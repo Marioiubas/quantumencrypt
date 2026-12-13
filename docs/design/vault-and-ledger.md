@@ -2,7 +2,9 @@
 
 Status: **UNREVIEWED design proposal (P0a)**. Nothing here is built. Date: 2026-12-08. Revised 2026-12-09 to answer findings of the W1 AI-assisted pre-review ([w1-ai-prereview.md](../review/w1-ai-prereview.md)): PR-crypto-design-2 (section 2.7), -3 (section 2.8), -6 (section 1.10) and PR-arch-3 (section 2.2). For the cryptographic items each revision records the concern and a proposed direction for the human cryptographic reviewer of P0a; it decides nothing, and the pre-review approves nothing. This document changes no code, schema or existing document. It is written for the owner and for the independent human reviewers of the P0a threat-model and architecture review, and of the later P0b implementation and crypto audit. Every cryptographic construction or composition below is marked **G-CRYPTO (proposal, not approved)**; every security-sensitive parsing or enforcement path is marked **G-SEC**. Both gates are defined in [REVIEW_GATES.md](../REVIEW_GATES.md). No item may become code before its gate is passed and recorded.
 
-Revised 2026-12-13 (workstream P0A-R-ledger): part 2 answers findings LD-01 to LD-07 of the P0a design review input ([p0a-owner-design-review-2026-12-13.md](../review/p0a-owner-design-review-2026-12-13.md)); the revision note at the start of part 2 lists what changed. Part 1 is unchanged by that workstream. Every change is a proposal awaiting human review, and the review input approves nothing.
+Revised 2026-12-13 (workstream P0A-R-ledger): part 2 answers findings LD-01 to LD-07 of the P0a design review input ([p0a-owner-design-review-2026-12-13.md](../review/p0a-owner-design-review-2026-12-13.md)); the revision note at the start of part 2 lists what changed. Part 1 was unchanged by that workstream. Every change is a proposal awaiting human review, and the review input approves nothing.
+
+Revised 2026-12-13 (workstream P0A-R-vault): part 1 answers findings VK-01 to VK-07 of the same review input; the revision note at the start of part 1 lists what changed. Every change is a proposal awaiting human review; nothing here is approved.
 
 Sibling designs: [privacy-architecture.md](privacy-architecture.md) (component map, credential brokering rule, deployment model, repository split), [data-policy.md](data-policy.md) (classes, destinations, modes), [pseudonymization-dlp.md](pseudonymization-dlp.md) (transforms and session tables), [aibom.md](aibom.md) and the threat model [privacy-threat-model.md](privacy-threat-model.md) (rows P1 onward). The gateway and vault are customer-deployed; a "tenant" here is a business unit or customer of the operating organisation inside one deployment (privacy-architecture.md section 1). The existing report-signing design is [signing.md](signing.md). This document goes deeper on custody and evidence only.
 
@@ -15,13 +17,15 @@ Two rules from the 1.0 tool carry over unchanged:
 
 ## Part 1: Vault
 
+Revised 2026-12-13 (workstream P0A-R-vault) for findings VK-01 to VK-07 of the P0a design review input ([p0a-owner-design-review-2026-12-13.md](../review/p0a-owner-design-review-2026-12-13.md)). New: a data key per immutable object or credential version with the NIST SP 800-38D limits recorded (1.3.1, VK-01); authoritative version state outside the KMS encryption context, and opaque identifiers only in that context (1.3.2, VK-02); cache identity, invalidation and in-flight semantics with a credential cache state machine (1.6.1, VK-06); an authenticated manifest and recipient policy with authorized rewrapping (1.8.1, VK-04); the envelope profiles E4 (default), E1 (experimental), E2 (deferred) and E3 (after review) (1.8.2, VK-05); an erasure hierarchy per granularity with five lifecycle states and an erasure lifecycle state machine (1.10.1, 1.10.2, VK-03); independently authenticated workload authorization and the RFC 9180 limits for attestation-bound key release, which stays design-only until P2 (1.11, VK-07); acceptance tests (1.13). Corrected: the open nonce choice under a long-lived per-tenant key (1.3), the encryption context as a version store (1.2 V8), and the recommendation to use E1 until a composite exists (1.8). The evidence, acceptance test and open assumptions of each finding are in [P0A_REMEDIATION_MATRIX.md](../review/P0A_REMEDIATION_MATRIX.md), section VK. Every construction stays **G-CRYPTO (proposal, not approved)**; nothing here is approved.
+
 ### 1.1 Purpose and non-goals
 
 `aegisq-vault` is the custody component of the spine. It does four jobs:
 
 1. **Credential brokering.** Hold or fetch provider API keys and MCP tool credentials so that workloads and agents never hold them. The gateway asks the vault for a credential by reference, per destination, and injects it.
 2. **Customer-managed keys (CMK).** Use the customer's existing KMS (later HSM) as the root of every key the vault uses. The vault never owns a root key.
-3. **Envelope encryption.** Encrypt datasets, model artefacts, backups and recoverable ledger fields under data keys wrapped to the CMK and, optionally, to a post-quantum KEM recipient.
+3. **Envelope encryption.** Encrypt datasets, model artefacts, backups and recoverable ledger fields under data keys wrapped to the CMK (profile E4, the proposed default) and, only in the experimental export profile E1, to a post-quantum KEM recipient (section 1.8.2).
 4. **Attestation-bound key release (P2, research).** Release a data key only to a confidential-computing environment that proves what it runs.
 
 Non-goals:
@@ -41,7 +45,7 @@ Non-goals:
 | V5 Confused deputy | A client causes the gateway to inject tenant A's key into tenant B's request | Credential choice depends only on the authenticated identity and the resolved destination, never on request fields |
 | V6 Stale or compromised credential | Key leaked from a developer laptop | Rotation, provider-side scope and spend limits, kill switch, AIBOM detection of stray keys (provider and location only) |
 | V7 Key loss | KMS key deleted by mistake | KMS deletion waiting periods, backup of wrapped keys, documented recovery |
-| V8 Rollback | Attacker restores an old wrapped credential | Before use, the vault checks the version against an authoritative current-version record held outside the store (in the KMS encryption context or the secret manager). The ledger is read only after the fact and is not the check |
+| V8 Rollback | Attacker restores an old wrapped credential | Before use, the vault checks the version against an authoritative current-version record held outside the store: the secret manager's current version (option B) or a separately protected, rollback-resistant version record (option C), section 1.3.2. The KMS encryption context binds a ciphertext to its version; it does not say which version is current (VK-02). The ledger is read only after the fact and is not the check |
 
 These are carried as P-rows in [privacy-threat-model.md](privacy-threat-model.md) and become T-rows in [THREAT_MODEL.md](../THREAT_MODEL.md) (or the gateway repository's threat model) in the commit that adds the feature, as REVIEW_GATES.md requires. This document does not edit the threat model.
 
@@ -53,19 +57,61 @@ Three storage options, in order of preference:
 |---|---|---|
 | A. Workload identity federation | Nothing long-lived | The gateway exchanges its own workload identity for a short-lived provider token. Works for cloud-hosted model endpoints that accept cloud IAM. Which providers support this is to be confirmed per provider |
 | B. External secret manager by reference | A reference (name, version) | The customer's secret manager holds the value and its access policy. The vault reads it at use time |
-| C. Built-in store | The secret, wrapped | Each secret is encrypted under a per-tenant data key, which is wrapped by a CMK in the customer's KMS. Only for customers without a secret manager |
+| C. Built-in store | The secret, wrapped | Each credential version is encrypted under its own data key, which is wrapped by a CMK in the customer's KMS (section 1.3.1). Only for customers without a secret manager |
 
 For option C:
 
-- Each secret is encrypted with an AEAD (AES-256-GCM through `aws-lc-rs`) under a per-tenant data encryption key (DEK). The associated data binds the tenant id, secret name, secret version and destination id, so a ciphertext moved to another record fails to decrypt. **G-CRYPTO (proposal, not approved):** the AEAD choice, nonce strategy (random 96-bit nonces with a bounded number of encryptions per DEK, or a counter) and the associated-data layout.
-- The DEK is wrapped by the CMK using the KMS's own encrypt call (the KMS does the wrapping; the vault never sees the CMK). **G-CRYPTO (proposal, not approved):** the wrapping scheme per KMS.
-- The store is a file or database table of `{tenant, name, version, destination, wrapped_dek_ref, nonce, ciphertext, created, expires}`. No plaintext field is a secret.
+- Each credential version is encrypted once, with an AEAD (AES-256-GCM), under a data encryption key (DEK) generated for that version alone, through a reviewed envelope-encryption implementation (section 1.3.1, VK-01). The associated data binds the tenant id, the credential reference id, the version and the destination id, so a ciphertext moved to another record fails to decrypt. The nonce is no longer an open choice: with one encryption per data key, the IV the implementation draws is used once under that key. **G-CRYPTO (proposal, not approved):** the envelope implementation and the associated-data layout (C1).
+- The DEK is generated and wrapped by the KMS (AWS KMS `GenerateDataKey` returns a plaintext copy and a copy encrypted under the CMK; the vault never sees the CMK). The plaintext copy is used for the one encryption and zeroized. **G-CRYPTO (proposal, not approved):** the wrapping call and the encryption-context layout per KMS (C2, section 1.3.2).
+- The store is a file or database table of `{tenant, credential_ref, version, destination, wrapped_dek, ciphertext, created, expires}`, where `ciphertext` carries the IV and tag as the envelope implementation encodes them. No plaintext field is a secret. The store is not the authority on which version is current (section 1.3.2).
+
+#### 1.3.1 Data keys per immutable unit and AES-GCM limits (VK-01)
+
+The earlier text left the nonce strategy for a long-lived per-tenant DEK open: random 96-bit nonces with a bounded count, or a counter. Both carry a lifecycle hazard. NIST SP 800-38D limits random-IV invocations under one key to 2^32 (section 8.3), and a counter shared by gateway replicas, restarts and retries must never repeat across any of them. The design removes the long-lived key instead of managing its nonces. Rules (proposal, **G-CRYPTO**, C1):
+
+1. **One data key per immutable unit.** A data key encrypts exactly one immutable unit: one credential version (option C), one envelope object or one split part of an object (section 1.8), or one recoverable ledger block. A new credential version, a re-encryption, or a retried write gets a fresh data key, never the key of an earlier attempt.
+2. **Fresh keys from the KMS or the reviewed implementation.** Data keys come from the KMS (`GenerateDataKey` or its equivalent) or from the key generation of the reviewed envelope implementation, never from a derivation of a long-lived key. RFC 5084 section 2 states the same condition for CMS: AES-GCM can be used safely with AuthEnvelopedData as long as a fresh content-authenticated-encryption key is used for each content.
+3. **Invocation budget.** A data key performs one AES-GCM encryption in the built-in store and in non-chunked envelope objects. If a chunked construction (C5) with several invocations under one key passes its review later, its IVs follow one SP 800-38D construction for the life of the key (section 8.2) and C5 fixes a budget far below the 2^32 bound of section 8.3.
+4. **No nonce state across replicas.** No IV counter is shared between replicas, processes or restarts, and nothing is persisted to remember IVs, so restart, retry and concurrency cannot cause reuse.
+5. **Plaintext per invocation.** One invocation accepts at most 2^39-256 bits of plaintext (SP 800-38D section 5.2.1.1, about 64 GiB); the split-object rule of section 1.8 keeps each part far below it.
+6. **Short-lived plaintext keys.** The plaintext copy of a data key exists for the one encryption, or within the bounded decryption cache of section 1.6.1, typed and zeroized (section 1.5).
+
+Recorded limits (NIST SP 800-38D, November 2007; the remediation matrix records the sections read):
+
+| Limit | Value | SP 800-38D | How the design meets it |
+|---|---|---|---|
+| IV uniqueness | probability that one key is used with the same IV on two distinct inputs at most 2^-32 | section 8 | One invocation per key |
+| Random-IV invocations | at most 2^32 per key, across all instances | section 8.3 | One per key; C5 sets a bounded budget if chunking passes review |
+| Random field of the IV | at least 96 bits | section 8.2.2 | The 96-bit IV the implementation draws |
+| Plaintext per invocation | at most 2^39-256 bits | section 5.2.1.1 | Split-object rule, section 1.8 |
+| Key freshness | a key is fresh with high probability | section 8.1 | A KMS-generated data key per unit |
+
+NIST announced on 2024-03-06 that it will revise SP 800-38D; a revision may change these values, and the reviewer checks its status.
+
+Cost: one KMS call per credential-version write and per object or part, and unwraps cached under 1.6.1. The design accepts these KMS calls in exchange for having no nonce state. Candidate implementations are a reviewed envelope-encryption library (for example the AWS Encryption SDK, whose Rust status is to confirm) or the CMS profile of section 1.8; the choice is C1.
+
+#### 1.3.2 Authoritative version state and encryption context (VK-02)
+
+An AWS KMS encryption context (and the additional authenticated data of other KMS services) binds a ciphertext to the values given when it was made: decryption fails unless the same values are given again. It does not record which version is current, so a restored older wrapped credential still decrypts with its own, correct context. The current version comes from an authority outside both the context and the store:
+
+| Storage option | Authority on the current version | Check before use |
+|---|---|---|
+| A. Federation | None needed: tokens are short-lived and minted per use | Token expiry |
+| B. External secret manager | The secret manager's version record (AWS Secrets Manager: `VersionId` and the `AWSCURRENT` staging label; other managers to confirm) | The vault fetches by reference at the current version; a cached version that is no longer current is dropped at the next revalidation (1.6.1) |
+| C. Built-in store | A separately protected, rollback-resistant version record: per credential reference, the current and previous version numbers and the digest of each store record, in a store with conditional (compare-and-set) writes that the vault's read path cannot rewrite; its integrity rests on that store's access control or on a signature by a separate identity (G-CRYPTO C1, G-SEC S10) | The vault refuses a store record whose version is not current or previous, or whose digest differs |
+
+Rules:
+
+- A superseded version is rejected even though it decrypts. The previous version stays usable only during the rotation overlap of section 1.6, as an explicit `previous` entry of the version record, never because it is found in the store.
+- A version record that cannot be read denies use of the credential (fail closed), as a KMS outage does (1.7).
+- **Encryption context content.** The context is not secret and not encrypted: AWS documents that it appears in plaintext in AWS CloudTrail logs and should not contain sensitive information (remediation matrix, standards table). It therefore carries only opaque identifiers: a tenant id that is an opaque key, not a customer name; a purpose label from a fixed list (`credential`, `object`, `ledger-block`); the credential reference or object id as a random identifier the vault assigns, not an operator-chosen name; and the version number. It never carries personal data, principal or user names, e-mail addresses, secret values or any part or digest of them, prompt- or response-derived values, the class of specific content, or file paths that name people. The same rule applies to Google Cloud KMS additional authenticated data and to Azure equivalents; what each logs is to confirm per vendor.
+- The context still binds: decrypting a data key under another tenant's, purpose's, object's or version's context fails (test 1 of section 1.13).
 
 ### 1.4 Credential brokering: access
 
 - **Who can read.** Only the gateway's injection path, running as a distinct workload identity, can ask for an unwrapped credential. Operators, the admin API and the CLI can list references and metadata (name, version, destination, expiry, last rotation), never values. There is no "show secret" operation.
 - **Request binding.** A credential request carries `(tenant, destination_id, principal)` resolved by the gateway from the authenticated principal and the routing decision. It never carries a name taken from the client request (V5). For provider credentials the principal selects among credentials only where the policy defines per-principal credentials. For tool credentials it always matters: an agent acting for a user must not receive a service-account credential broader than the user's rights, so per-user delegated tokens (RFC 8693 token exchange) are used where the tool supports them (threat rows P9, G5). A brokered credential is never released for an unauthenticated request.
-- **KMS policy.** The KMS key policy names the gateway's identity as the only principal allowed to decrypt, with an encryption context (AWS) or equivalent binding to the tenant where the KMS supports it. Administrators who can change the key policy are a trust anchor; this is stated, not solved.
+- **KMS policy.** The KMS key policy names the gateway's identity as the only principal allowed to decrypt, with an encryption context (AWS) or equivalent binding to the tenant where the KMS supports it, holding opaque identifiers only (section 1.3.2). Administrators who can change the key policy are a trust anchor; this is stated, not solved.
 - **Every unwrap is a ledger event** (Part 2): who, which reference, which version, for which decision id. The value is never recorded.
 - **G-SEC:** the injection path (header removal, header insertion, per-destination selection) and the admin API.
 
@@ -75,7 +121,7 @@ For option C:
 |---|---|---|
 | Typed secrets | Wrap values in `secrecy::SecretBox` (or equivalent) so they have no `Debug`/`Display` of the value and are zeroized on drop | Copies made by HTTP or TLS libraries (header buffers) are outside the wrapper |
 | Zeroize on drop | `zeroize` crate | The compiler and allocator may leave copies after reallocation; pre-size buffers and avoid growth |
-| Short lifetime | Cache an unwrapped credential for a bounded time (default to decide, for example 5 minutes) per destination; drop on rotation or kill switch | A bounded window is still a window |
+| Short lifetime | Cache an unwrapped credential for a bounded time under its full cache identity (section 1.6.1, VK-06); drop on rotation, revocation, kill switch or relevant policy change | A bounded window is still a window |
 | No swap | `mlock` on the pages holding secrets where the platform allows, or run with swap disabled | `mlock` limits vary; not available in every container runtime |
 | No core dumps | `prctl(PR_SET_DUMPABLE, 0)` on Linux; container settings | Platform-specific |
 | No panic payloads with secrets | `panic = "abort"` in the gateway profile is an option; panic messages never format a secret type | Review item |
@@ -89,6 +135,46 @@ The honest limit: the gateway must hold the credential in plaintext in memory to
 - Rotation flow: create new provider key (outside AegisQ, or through a provider API where available, to confirm per provider), store as version n+1, switch the gateway to n+1, observe, revoke version n at the provider, delete n from the vault.
 - Maximum age is a policy attribute per destination (for example 90 days). A credential past its maximum age is a policy finding; in `fail-closed` scopes it stops routing to that destination.
 - The kill switch revokes routing to a destination in one operation and, where the provider allows, revokes the key.
+- Rotation updates the authoritative version record (section 1.3.2) and invalidates every cache entry of the old version (section 1.6.1).
+
+#### 1.6.1 Credential cache: identity, invalidation and in-flight semantics (VK-06)
+
+**Cache identity.** An unwrapped credential, and an unwrapped data key, is cached under `(tenant, destination_id, credential_ref, credential_version, principal_scope)`. `principal_scope` is the per-principal or per-delegation scope that selected the credential (section 1.4); for an RFC 8693 delegated token it is the subject and the actor. Two requests share an entry only if every field matches. There is no lookup by destination alone, so a credential cached for one tenant or principal scope is never served to another.
+
+**Invalidation triggers.** Each removes every matching entry and raises the replica's invalidation generation for that reference:
+
+1. Rotation: the version record names a new current version.
+2. Emergency revocation of a credential or a version by an operator.
+3. The kill switch on the destination, the tenant or the credential.
+4. A relevant policy change: a new policy version that changes the destination, the credential selected for a principal scope, or the scope's rights.
+5. A failed version check or an unreadable version record.
+6. Expiry: the maximum cache lifetime (owner decision 3; proposed default from the review input: short and bounded, for example 5 minutes) or the credential's own expiry, whichever comes first.
+
+**In-flight semantics.**
+
+- The entry is checked at the moment of injection, not when the request arrives: a request that has not had its credential injected when an invalidation lands fetches again or is denied.
+- A request whose credential was injected and whose first application byte was sent is not recalled, because the bytes have left. It is allowed to finish, except under the kill switch, which also terminates open upstream streams (the kill switch of data-policy.md; a stream ends as privacy-architecture.md section 9 describes). Its intent and outcome records name the credential version used (section 2.2.1).
+- A retry after an invalidation fetches again; it never reuses the header injected into the earlier attempt.
+
+**Propagation bound.** Invalidations reach every replica through a push channel with a pull fallback. A replica that has not confirmed the current invalidation generation within `T_inv` (proposed default 30 seconds, to measure) stops using its cache and fetches from the authority for each request until it catches up; a replica that cannot reach the authority denies. The design does not promise immediate global revocation: between an invalidation and its confirmation by every replica, up to `T_inv` plus the duration of requests already transmitting, a revoked credential can still be used. Revocation at the provider (section 1.6) is the only control that stops a leaked key used outside the gateway.
+
+**Credential cache state machine** (per entry, per replica):
+
+| State | Entered when | Injection | Leaves to |
+|---|---|---|---|
+| `absent` | Start; eviction; zeroization after invalidation | No; fetch first | `valid` after a fetch with a passing version check; the request is denied if the authority or the KMS is unavailable |
+| `valid` | Fetch with a passing version check | Yes, while the replica's generation is confirmed | `invalidated` on triggers 1 to 6; `stale` if the generation is not confirmed within `T_inv` |
+| `stale` | The replica cannot confirm the current generation within `T_inv` | No; each request fetches from the authority | `valid` after confirmation; `absent` on eviction |
+| `invalidated` | A trigger matched | No | `absent` once zeroized; requests already transmitting finish, or are terminated under the kill switch |
+
+```
+ absent ──fetch + version check──► valid ──trigger 1-6──► invalidated ──zeroize──► absent
+   ▲                                 │ ▲
+   │                    T_inv missed │ │ generation confirmed
+   └───────────evict──────────────── stale
+```
+
+**G-SEC (S13):** the invalidation channel, the generation check at injection and the stale-replica rule.
 
 ### 1.7 Customer-managed keys through existing KMS services
 
@@ -104,28 +190,29 @@ The vault uses each KMS as an oracle for wrap/unwrap and, where needed, sign. It
 Design rules:
 
 - **Per-tenant CMK or per-tenant key ring.** A tenant's data keys are wrapped only by that tenant's CMK. Deleting or disabling the CMK makes the tenant's wrapped data unrecoverable (crypto-shredding, section 1.10).
-- **Context binding.** Every wrap carries a context (tenant, purpose, object id) where the KMS supports one. **G-CRYPTO (proposal, not approved):** the context layout per KMS.
+- **Context binding.** Every wrap carries a context of opaque identifiers (tenant, purpose, object or credential reference, version) where the KMS supports one, under the content rule of section 1.3.2. The context binds a ciphertext; it is not a version authority (VK-02). **G-CRYPTO (proposal, not approved):** the context layout per KMS.
 - **Post-quantum note.** A cloud KMS wraps DEKs with its own symmetric keys (AES-256 in the KMS, as documented by each vendor; to confirm per vendor). Symmetric wrapping with 256-bit keys is not the part threatened by a quantum computer. The quantum exposure is in transport (TLS to the KMS endpoint) and in any asymmetric wrapping. This is why the PQ envelope in section 1.8 adds a KEM recipient for data that leaves the KMS trust domain.
-- **Availability.** KMS calls are on the hot path only for cache misses. A KMS outage is a fail-closed condition for operations that need an unwrap, by design. The owner decides the DEK cache lifetime (Decision 3).
+- **Availability.** KMS calls are on the hot path only for cache misses. A KMS outage is a fail-closed condition for operations that need an unwrap, by design (proposed default from the review input: fail closed where an authorized unwrap is unavailable). The owner decides the DEK and credential cache lifetimes (Decision 3, section 1.6.1).
 
 ### 1.8 Envelope encryption for datasets, model artefacts and backups
 
 Target objects: training datasets, evaluation sets, model weights and adapters, vector-database snapshots, gateway configuration backups, and recoverable ledger fields.
 
-Format: **CMS AuthEnvelopedData with a KEMRecipientInfo recipient**, as already named in [ROADMAP.md](../ROADMAP.md). KEMRecipientInfo is specified in RFC 9629 and is carried as an `OtherRecipientInfo`. The use of ML-KEM in CMS is specified in RFC 9936 ("Use of ML-KEM in the Cryptographic Message Syntax (CMS)", March 2026). The KDF and key-wrap algorithms for each ML-KEM parameter set are taken exactly as RFC 9936 specifies them, not paraphrased here (the crypto review reports that it requires AES-Wrap-256 support for ML-KEM-768 and ML-KEM-1024). AES-GCM content encryption in CMS is defined only for AuthEnvelopedData (RFC 5083 and RFC 5084, numbers to confirm). EnvelopedData without separate authentication is **forbidden**: unauthenticated modes give no integrity for model weights or datasets.
+Format: **CMS AuthEnvelopedData** (RFC 5083), with a KMS recipient in the default profile E4 and, in the experimental export profile E1 only, a **KEMRecipientInfo** recipient as named in [ROADMAP.md](../ROADMAP.md) (section 1.8.2, VK-05). KEMRecipientInfo is specified in RFC 9629 (section 3) and is carried as an `OtherRecipientInfo`. The use of ML-KEM in CMS is specified in RFC 9936 ("Use of ML-KEM in the Cryptographic Message Syntax (CMS)", March 2026). The KDF and key-wrap algorithms for each ML-KEM parameter set are taken exactly as RFC 9936 specifies them, not paraphrased here: RFC 9936 section 2.1 requires implementations to support HKDF with SHA-256 and, for ML-KEM-768 and ML-KEM-1024, AES-Wrap-256. AES-GCM content encryption in CMS is defined for AuthEnvelopedData (RFC 5083 section 2; RFC 5084 section 3.2, verified). EnvelopedData without separate authentication is **forbidden**: unauthenticated modes give no integrity for model weights or datasets. Content authentication is still not authentication of the publisher, the version or the recipient configuration; the authenticated manifest of section 1.8.1 supplies those (VK-04).
 
-Reasons to use CMS rather than a new format: it is an existing, reviewed IETF format and it supports several recipients per object. The interoperability claim is limited: other tools (OpenSSL 3.5 CMS support for KEMRecipientInfo, to confirm) can open an object only through its standard ML-KEM KEMRecipientInfo recipient. The KMS recipient is not standard (see below).
+Reasons to use CMS rather than a new format: it is an existing, reviewed IETF format and it supports several recipients per object. The interoperability claim is limited: other tools (OpenSSL 3.5 CMS support for KEMRecipientInfo, to confirm) can open an object only through its standard ML-KEM KEMRecipientInfo recipient, which only E1 objects have. The KMS recipient is not standard (see below), so E4 objects, the default, open only with KMS-aware tooling.
 
 Structure (proposal):
 
 ```
 ContentInfo
-  AuthEnvelopedData
+  AuthEnvelopedData                              -- RFC 5083
     recipientInfos:
-      [1] KMS recipient                          -- CMK path (customer KMS); AegisQ-specific profile
-      [2] KEMRecipientInfo (ML-KEM-768 or -1024) -- PQ path; only where the policy names a PQ recipient
-      (an offline recovery recipient is NOT part of the default; opt-in only, see E2)
-    authEncryptedContentInfo: AES-256-GCM over one object of bounded size
+      [1] KMS recipient                          -- E4 (default): the only recipient; AegisQ-specific profile
+      [2] KEMRecipientInfo (ML-KEM-768 or -1024) -- E1 (experimental export profile) only; RFC 9629, RFC 9936
+      (no recovery recipient: E2 is deferred, section 1.8.2)
+    authEncryptedContentInfo: AES-256-GCM over one object or split part of bounded size, under a fresh data key (1.3.1)
+    authAttrs: object id, object version, part index, manifest id   -- binding to the manifest (1.8.1)
 ```
 
 **The KMS recipient.** A cloud KMS `Encrypt` or `GenerateDataKey` output is a vendor-specific ciphertext blob. It is not an RFC 3394 key-wrap output under a KEK the recipient holds, so it does not fit `KEKRecipientInfo`. Two options, both **G-CRYPTO (proposal, not approved)**:
@@ -133,24 +220,15 @@ ContentInfo
 - (K1) An AegisQ-specific profile: an `OtherRecipientInfo` with a private OID (or a sidecar file) that carries the KMS blob and key id. Only KMS-aware tooling can open it. Stated plainly as lock-in for the CMK path.
 - (K2) Use the KMS to obtain or unwrap a KEK, and wrap the content-encryption key with a standard RFC 3394 `KEKRecipientInfo`. Standard on the wire, but a composition that needs review, and the KEK is then outside the KMS for the duration of the operation.
 
-**Object size.** A single AES-GCM invocation has a length limit (about 64 GiB per invocation) and forces buffering for authentication. Until a chunked construction (C5) is approved, objects above a set size (for example 1 GiB, to decide) MUST be split into independent AuthEnvelopedData objects plus an integrity-protected manifest. The manifest format is **G-CRYPTO (proposal, not approved)**.
+**Object size.** A single AES-GCM invocation has a length limit (2^39-256 bits, about 64 GiB, NIST SP 800-38D section 5.2.1.1) and forces buffering for authentication. Until a chunked construction (C5) is approved, objects above a set size (for example 1 GiB, to decide) MUST be split into independent AuthEnvelopedData objects, each under its own data key (1.3.1), plus the authenticated manifest of section 1.8.1. The manifest format is **G-CRYPTO (proposal, not approved)**, C14.
 
-Options, every one **G-CRYPTO (proposal, not approved)**:
-
-| ID | Option | Description | Comment |
-|---|---|---|---|
-| E1 | ML-KEM only | One KEMRecipientInfo with ML-KEM-768 (or -1024), with the KDF and key wrap that RFC 9936 specifies | Simplest PQ path; relies on ML-KEM alone for the asymmetric part |
-| E2 | Two independent recipients | One KMS recipient (classical or symmetric) and one ML-KEM recipient for the same content-encryption key | Either recipient alone can decrypt. This is not a hybrid: it gives two ways in, so security is the weaker of the two, not the stronger. The second key survives destruction of the CMK, so it defeats crypto-shredding unless it is scoped to the same tenant or subject and destroyed with it (section 1.10). It also decrypts outside the KMS access policy and its logs. Opt-in only, for recovery, never for hedging |
-| E3 | Composite (hybrid) KEM recipient | One KEMRecipientInfo whose KEM is a composite of ML-KEM and X25519 or ECDH P-256/P-384, as defined by the IETF LAMPS composite ML-KEM work (draft, reference to confirm) | The only option here that hedges against a break of either component. Must use a published composite definition, never a home-made combiner |
-| E4 | Symmetric-only for at-rest objects that never leave the KMS domain | KMS-wrapped DEK, AES-256-GCM content | Adequate where no asymmetric step exists; no PQ recipient needed |
-
-Recommendation for review: **E4 for data that stays in one KMS domain, E3 when a published composite KEM for CMS is stable and implemented in a reviewed library, E1 until then**, with E2 only as an explicit, opt-in recovery-key feature that is included in the shred procedure. The owner decides (Decision 4).
+The envelope profiles are in section 1.8.2.
 
 Further G-CRYPTO items:
 
 - Chunked streaming encryption for large model files (tens to hundreds of GB). A chunked construction (for example, STREAM-style segments) is a composition and needs review. Until then, the split-object rule above applies. **G-CRYPTO (proposal, not approved).**
-- Integrity binding of the manifest (object id, chunk count, chunk hashes, model or dataset version). **G-CRYPTO (proposal, not approved).**
-- Parsing CMS from untrusted storage is a **G-SEC** path: a fuzz target is required.
+- Integrity binding of the manifest (object id, chunk count, chunk hashes, model or dataset version): section 1.8.1. **G-CRYPTO (proposal, not approved)**, C14.
+- Parsing CMS and manifests from untrusted storage is a **G-SEC** path: a fuzz target is required.
 
 Candidate libraries (status at time of writing, to confirm):
 
@@ -159,19 +237,55 @@ Candidate libraries (status at time of writing, to confirm):
 | AEAD, HKDF, AES key wrap, ML-KEM | `aws-lc-rs` | 1.x, maintained by AWS; ML-KEM available (feature status to confirm) |
 | CMS encode/decode | `cms` (RustCrypto formats) | Pre-1.0; KEMRecipientInfo support to confirm |
 | CMS (alternative) | OpenSSL 3.5 through a separate process | Mature CMS; a subprocess is G-SEC. No FFI: PLAN_1.0 "Never" forbids Rust FFI to C providers |
-
-RustCrypto `ml-kem` is not a candidate for the vault: PLAN_1.0 "Never" forbids RustCrypto ml-kem, ml-dsa and slh-dsa outside `aegisq-bench`. ML-KEM in the vault comes from `aws-lc-rs` only.
 | Zeroization | `zeroize` | 1.x, maintained |
 | Secret wrapper | `secrecy` | Pre-1.0 (0.10), maintained |
+
+RustCrypto `ml-kem` is not a candidate for the vault: PLAN_1.0 "Never" forbids RustCrypto ml-kem, ml-dsa and slh-dsa outside `aegisq-bench`. ML-KEM in the vault comes from `aws-lc-rs` only.
+
+#### 1.8.1 Authenticated manifest and recipient policy (VK-04)
+
+AuthEnvelopedData authenticates the content and the authenticated attributes under the content-authenticated-encryption key (RFC 5083 section 2.2). Anyone who can wrap such a key to a recipient can make an object that authenticates correctly, and RFC 9629 section 7 states that KEM algorithms do not provide data origin authentication. So the envelope shows that the content was not changed by someone without the key; it does not show who published it, which version is current, whether a part was swapped for a part of another version, or that its recipients are the ones the customer authorised. Model weights and datasets need all of these. The manifest supplies them (proposal, **G-CRYPTO**, C14):
+
+| Field | Meaning |
+|---|---|
+| `manifest_id`, `manifest_version` | Stable identity of the manifest; the version strictly increases |
+| `object_id`, `object_version` | The model, adapter, dataset or backup and its version |
+| `parts` | The part count and, per part, a digest of the part's authenticated portion: the DER encoding of its `authEncryptedContentInfo`, `authAttrs` and `mac` fields, not of its `recipientInfos`, so that an authorized rewrap does not change it (the exact digest input is part of C14) |
+| `encryption_profile` | `E4` or `E1`, from a closed list, with its profile version |
+| `recipient_policy` | The authorised recipients (KMS key ids and, for E1, recipient certificate identifiers), the policy id and the policy version |
+| `publisher` | The publishing identity and its signing-key id and version |
+| `created`, `not_after` | Times |
+
+No plaintext digest of the content appears anywhere: RFC 5083 section 3 warns that a digest of the plaintext lets anyone confirm candidate contents.
+
+Rules:
+
+1. **Publisher signature.** The manifest is signed by the publisher identity through the customer's KMS or HSM, in an established signature format (SSHSIG with its own namespace, DSSE, or CMS SignedData; the same choice as decision 8 for the ledger). The publisher identity is not the identity allowed to rewrap. **G-CRYPTO**, C14.
+2. **What a consumer checks before opening an object.** The manifest signature verifies against an allowed publisher; `manifest_version` is the current version for the object, read from a rollback-resistant record as in section 1.3.2; the object's authenticated attributes name the same object id, version, part index and manifest id; the part's digest matches its entry and every part is present; the object's profile matches; and every recipient in the object's `recipientInfos` is in the manifest's recipient policy. Any failure refuses the object; there is no partial open.
+3. **Recipient policy changes are authorised separately.** A recipient-policy administrator, who is neither the publisher nor the rewrap service, authorises a new recipient policy version; the change is a ledger event; the publisher identity then signs a new manifest version that carries it. Mutable storage metadata (tags, labels, object-store attributes) is never trusted for any decision.
+4. **Authorized rewrapping.** The rewrap service, a separate identity, may replace an object's `recipientInfos` only to match the current signed recipient policy. It cannot change the content, the authenticated attributes or the `mac`, because the part digest covers them. Each rewrap is a ledger event naming the object, the policy version and the recipients added and removed. A rewrap that adds a recipient outside the policy makes the object fail rule 2. Removing a recipient does not revoke anyone who already holds the key, nor backups made earlier (section 1.9); erasure is section 1.10.
+
+#### 1.8.2 Envelope profiles (VK-05)
+
+Every profile is **G-CRYPTO (proposal, not approved)**. The status column is the proposed default from the review input; the owner decides (decision 4).
+
+| ID | Profile | Description | Status (proposal) |
+|---|---|---|---|
+| E4 | KMS-wrapped data key | One KMS recipient; AES-256-GCM content under a fresh data key per object or part (1.3.1) | **Default** for the first vault release. Adequate where no asymmetric step exists: a cloud KMS wraps with its own symmetric keys (section 1.7), so no post-quantum recipient is needed while the object stays in the customer's KMS domain |
+| E1 | ML-KEM recipient | One KEMRecipientInfo with ML-KEM-768 or ML-KEM-1024, with the KDF and key wrap RFC 9936 section 2.1 specifies, beside or instead of the KMS recipient | **Experimental** export profile, for objects that must leave the KMS domain: behind an experimental setting, never the default, objects labelled with the profile in the manifest. The private key of the recipient is an erasure path (section 1.10.1) |
+| E2 | Two independent recipients | One KMS recipient and one ML-KEM recipient for the same content-encryption key | **Deferred.** Either recipient alone can decrypt, so this gives two ways in: recovery redundancy, not hybrid hedging; security is the weaker of the two. The second key survives destruction of the CMK, defeats crypto-shredding unless scoped to the same tenant and destroyed with it, and decrypts outside the KMS access policy and its logs |
+| E3 | Composite (hybrid) KEM recipient | One KEMRecipientInfo whose KEM is a composite of ML-KEM and a classical KEM, as defined by the IETF LAMPS composite ML-KEM work (draft, reference to confirm) | **After interoperability and independent review.** The only option here that hedges against a break of either component; it needs a published composite definition, an implementation in a reviewed library, interoperability tests with an independent implementation, and its own G-CRYPTO review. Never a home-made combiner |
+
+The earlier recommendation (E1 until a composite KEM is stable) is withdrawn: E1 relies on ML-KEM alone for the asymmetric step and adds a recipient whose private key must be accounted for in every erasure, so it is not a default.
 
 ### 1.9 Key rotation lifecycles
 
 | Key | Holder | Lifetime (proposal) | Rotation | Old versions |
 |---|---|---|---|---|
 | CMK | Customer KMS/HSM | Per customer policy; KMS automatic rotation where offered | KMS-managed; old versions kept by the KMS for unwrap | Disabled, then scheduled for deletion only on crypto-shred |
-| Tenant DEK (secrets store) | Wrapped in vault store | 90 days or N encryptions | Re-encrypt secrets under new DEK lazily on next write; background re-wrap | Kept until no record references it |
-| Object DEK (envelopes) | Wrapped inside each object | One per object | Rotating the CMK re-wraps the DEK (rewrite recipientInfos), not the content | n/a |
-| PQ recipient key (ML-KEM) | Customer, offline or in HSM | 1 to 2 years | New objects use new key; old objects re-wrapped on schedule | Private key retained until all objects re-wrapped. Re-wrapping does not revoke anyone who already obtained a CEK, and backups made before the re-wrap still hold the old recipientInfos, so the old private key protects those backups until it is destroyed |
+| Data key per credential version (secrets store) | Wrapped in the vault store | One per credential version, one encryption (1.3.1, VK-01) | A new version gets a new key; CMK rotation re-wraps the wrapped key, not the ciphertext | Deleted with the version; erasure as section 1.10.1 |
+| Object DEK (envelopes) | Wrapped inside each object | One per object or split part | Rotating the CMK re-wraps the DEK (rewrite recipientInfos) through the authorized rewrap of section 1.8.1, not the content | Wrapped copies in backups stay until their backups expire (1.10.1) |
+| PQ recipient key (ML-KEM, E1 only) | Customer, offline or in HSM | 1 to 2 years | New objects use new key; old objects re-wrapped on schedule | Private key retained until all objects re-wrapped. Re-wrapping does not revoke anyone who already obtained a CEK, and backups made before the re-wrap still hold the old recipientInfos, so the old private key protects those backups until it is destroyed |
 | Provider credentials | Provider / secret manager | Per destination policy | Section 1.6 | Two live versions |
 | Ledger tag key | Vault (wrapped), or held in the KMS as a MAC key | Per epoch (for example monthly) | A new, independent random key per epoch, never derived from a long-lived root (section 2.3); epoch id in each record | Retained for verification while records are retained; destroyed on erasure (section 2.8) |
 | Ledger checkpoint signing key | KMS/HSM | 1 year | New key announced in a signed checkpoint by the old key and in the allowed-signers file | Public key kept forever for verification |
@@ -182,7 +296,7 @@ Re-wrapping changes only the recipient information, so rotating a CMK does not r
 
 Erasure by key destruction: if every copy of a datum is encrypted under a key, destroying that key makes the datum unrecoverable, including in backups and append-only logs.
 
-- **Granularity.** Per tenant by default. Per subject (data subject or end user) only where a recoverable field is tied to an identifiable person, because per-subject keys multiply key count and KMS calls.
+- **Granularity.** Tenant-level initially (proposed default from the review input): no per-subject erasure guarantee is offered until per-subject keys are reviewed (decision 5). Per subject (data subject or end user) only where a recoverable field is tied to an identifiable person, because per-subject keys multiply key count and KMS calls. Section 1.10.1 states, per granularity, which key is destroyed and which copies survive.
 - **Binding to retention.** Each key carries a `retain_until` attribute derived from the data policy's retention rule for the class it protects. A scheduler disables the key at `retain_until` and schedules deletion (AWS KMS and Google Cloud KMS have deletion waiting periods; Azure has soft delete and purge protection; exact periods to confirm per vendor).
 - **Concern: one `retain_until` does not fit a per-tenant key (PR-crypto-design-6; threat row P100).** A per-tenant key is written to over the tenant's whole life, so no single `retain_until` derived from a retention period fits it: set early, it destroys data still inside its retention; set late, it keeps data past it. **Proposed direction, for the cryptographic reviewer (G-CRYPTO, C7):** time-bucketed keys per (tenant, class, period), for example one data key per month, each with `retain_until` = end of its period plus the class's retention, so whole buckets are shredded as they expire. This document then claims shredding per bucket, not per record or per document: deleting one document by key destruction needs a key per source (pseudonymization-dlp.md section 10.4), and without one the document is deleted, not shredded. Snapshots and backups of a store (vector-store snapshots included) taken before a deletion are copies the C7 "no surviving copy" claim must cover: they are either encrypted under the same bucket or source keys, or kept no longer than the deletion deadline. The bucket length, how a key is chosen for data whose class changes, and whether per-source keys are offered are for the reviewer and the owner (Decision 5).
 - **What is shredded.** Wrapped DEKs and the CMK or KEK that wraps them. Destroying only a cached copy proves nothing.
@@ -192,11 +306,53 @@ Erasure by key destruction: if every copy of a datum is encrypted under a key, d
 - **Limits.** Crypto-shredding does not reach plaintext that was already sent to a provider, copied out of the system, or kept by the provider. It does not reach data that was never encrypted under the shredded key.
 - **G-CRYPTO (proposal, not approved):** the key hierarchy for shredding and the claim that no other copy of the key survives (caches, HSM backups, KMS multi-region replicas, other recipients, keys from which a shredded key could be derived again).
 
+#### 1.10.1 Erasure hierarchy per granularity (VK-03)
+
+A wrapped data key that survives in a backup while the key that wraps it still exists is decryptable. Deleting a wrapped data key from the live store is therefore deletion, not erasure: erasure at a granularity finer than the CMK needs a key at that granularity, and that key itself destroyed. For each granularity the erasure hierarchy is:
+
+| Granularity | Independently destroyable key that is deleted | Wrapped copies that survive | Recipients that can still recover plaintext | Claim allowed once every path is accounted for |
+|---|---|---|---|---|
+| Tenant (default) | The tenant's CMK in the customer's KMS, every key version | Every data key wrapped under it (store, objects, backups, snapshots, caches), undecryptable once the CMK is gone; the CMK itself stays usable in each KMS multi-Region replica until that replica is deleted, and in any HSM backup of it | E1 recipients of the tenant's objects while their private keys exist; unwrapped data keys in vault caches until expiry (1.6.1); plaintext already sent to a provider (never recoverable by AegisQ) | "Data protected under this CMK is erased" |
+| Class-and-period bucket (C7, proposal) | The bucket's own KMS key, or a bucket key-encryption key held only in the KMS | Data keys wrapped under the bucket key in backups and snapshots, undecryptable after; any copy of the bucket key wrapped elsewhere | As for the tenant, for the bucket's objects | "Bucket erased" |
+| Object or dataset version | Only a per-object KMS key, if the object has one. Under E4 with a tenant CMK, deleting the object's wrapped data key from live storage erases nothing while the CMK exists | Every backup or replica that holds the object's `recipientInfos` | The CMK holder, for as long as the CMK exists; the object's E1 recipients | "Object deleted", never "erased", unless the object had its own key and that key reached `destruction confirmed by KMS` |
+| Credential version | The version in the secret manager (option B), or the version's wrapped data key in the store (option C) | Store backups holding the wrapped data key, decryptable while the CMK exists; secret-manager version history and backups | The CMK holder; the provider still accepts the key until it is revoked at the provider | "Version deleted"; revocation at the provider, not erasure, is what stops its use |
+| Subject | Not offered in the first vault release; per-subject keys (section 2.8; pseudonymization-dlp.md 10.4) are a later G-CRYPTO decision | n/a | n/a | None |
+
+The vault keeps a **recovery-path inventory** per key: where wrapped copies are (store, each backup with its retention end, snapshots, KMS replicas, exported copies) and which recipients each object has. Erasure reports list the remaining paths; a backup whose retention ends after the deletion leaves the erasure incomplete until that date. **G-SEC (S14):** the inventory and the erasure report.
+
+#### 1.10.2 Erasure lifecycle states (VK-03)
+
+Each erasure request moves through five states, recorded as ledger events:
+
+| State | Meaning | Reversible | What may be claimed |
+|---|---|---|---|
+| `active` | The key is usable | n/a | Nothing |
+| `disabled (reversible)` | The KMS key is disabled (AWS `DisableKey`), or the vault refuses its use; the key material still exists | Yes | "Use suspended", never "erased" |
+| `pending deletion` | Deletion is scheduled in the KMS waiting period (AWS KMS: 7 to 30 days, key state `PendingDeletion`; a multi-Region primary with replicas stays `PendingReplicaDeletion` until every replica is deleted) | Yes, by cancelling the deletion | "Deletion scheduled" |
+| `destruction confirmed by KMS` | The KMS reports the key deleted; how each vendor reports it is to confirm | No | "The KMS reports the key destroyed", resting on the vendor's controls (threat row P69) |
+| `erasure incomplete` | The key is scheduled or destroyed, but the recovery-path inventory for the granularity is not empty: a replica, an HSM backup, an E1 or E2 recipient whose private key exists, an exported copy, an unexpired cache or a backup still holding a wrapped copy under a live key | n/a | "Erasure incomplete", with the list of remaining paths |
+
+A granularity is reported as erased only in `destruction confirmed by KMS` with an empty recovery-path inventory.
+
+**Erasure lifecycle state machine:**
+
+```
+ active ──disable──► disabled (reversible) ──schedule──► pending deletion ──KMS deletes──► destruction confirmed by KMS
+   ▲                    │    ▲                                 │                                 │
+   └──────enable────────┘    └────────cancel deletion──────────┘                                 │
+                                                                                                 ▼
+                       inventory empty? ── yes ──► reported erased (granularity X)
+                              │
+                              no ──► erasure incomplete ──last remaining path destroyed or expired──► reported erased
+```
+
+A request in `pending deletion` whose inventory is not empty is also reported `erasure incomplete` at each status query; the inventory is evaluated again on each change.
+
 ### 1.11 Attestation-bound key release (P2, research, G-CRYPTO)
 
 Goal: release a data key (for a dataset, model weights or a session) only to a confidential VM or GPU that proves, through hardware attestation, that it runs an approved image, so the operator of the inference host cannot read the plaintext.
 
-This entire section is **G-CRYPTO (proposal, not approved)** and P2. It needs independent human cryptographic review before any code. It relies on vendor attestation infrastructure (signing keys, certificate chains, revocation, TCB version numbers) that AegisQ does not control.
+This entire section is **G-CRYPTO (proposal, not approved)** and P2, and stays design-only until P2: no key-release code before its review (VK-07). It needs independent human cryptographic review before any code. It relies on vendor attestation infrastructure (signing keys, certificate chains, revocation, TCB version numbers) that AegisQ does not control.
 
 Attestation shows which code was loaded, not what that code does. If the approved image logs or forwards plaintext, attestation releases the key to it all the same. So approved images MUST be reproducibly built and reviewed for egress and logging, and reference values MUST come from the customer's own build or an independent reproduction. Measurements published only by the inference provider, which the customer cannot reproduce, reduce the guarantee to trust in that provider (threat rows P73, G27).
 
@@ -219,11 +375,11 @@ The architecture follows the IETF RATS roles (RFC 9334): the enclave is the Atte
    - the certificate chain, and collateral freshness (CRLs and TCB information within their `nextUpdate`);
    - the TCB status against policy (which statuses are accepted, for example whether `SWHardeningNeeded` or `OutOfDate` are accepted, is an explicit policy setting);
    - the measurement against an allow-list of approved images, **and** a replayed event log matched against RTMR reference values for TDX (MRTD covers only the initial image and firmware; kernel, initrd and command line are in the RTMRs);
-   - a launch-configuration or owner field that carries the tenant and job identity (TDX `MRCONFIGID` or `MROWNER`, SEV-SNP `HOST_DATA` or the ID block; field names to confirm), so that an instance of the approved image launched in an attacker's own account does not pass;
+   - a launch-configuration or owner field that carries the tenant and job identity (TDX `MRCONFIGID` or `MROWNER`, SEV-SNP `HOST_DATA` or the ID block; field names to confirm). The launcher sets these fields, so they are a consistency check, not proof of ownership; ownership comes from the independently authenticated job approval record and workload identity below (VK-07);
    - SEV-SNP policy fields (debug, migration, SMT, VMPL) and TDX TD attributes (debug off);
    - that report data matches the encoding above with its own fresh nonce;
-   - an authorisation that this job may receive this key.
-   A measurement allow-list alone is not sufficient: it authorises any instance of the approved image.
+   - an authorisation that this job may receive this key, from the job approval record below.
+   A measurement allow-list alone is not sufficient: it authorises any instance of the approved image. Nor is a tenant or job identifier inside the evidence.
 5. The nonce is at least 128 bits, single-use, and valid for a short window that the vault records.
 6. Only then does the vault release the DEK, encrypted to the ephemeral public key.
 
@@ -238,6 +394,23 @@ HPKE Base mode does not authenticate the sender: anyone who sees the attested pu
 
 Recommendation for review: **HPKE for key release** (dataset and model keys are released once per job), **RA-TLS later for per-request confidential inference**, both after review.
 
+**Independently authenticated workload authorization (VK-07).** A tenant or job identifier in an attested field shows only what the launcher wrote there: whoever launches the instance chooses `MRCONFIGID`, `MROWNER` or `HOST_DATA`, so an attacker able to launch the approved image can write the victim's tenant and job identifiers. The vault therefore needs a binding that does not come from the evidence itself (proposal, **G-CRYPTO** C8, **G-SEC** S6):
+
+1. **Job approval record.** Before launch, the customer's own control plane creates a job approval record: tenant, job id, the approved image's reference values, the requested key ids, the expected launch-configuration digest, the account and platform identity the instance must run under, a validity window and a single-use job nonce. The control plane is an identity the vault authenticates independently; it is neither the launcher of the instance nor the inference provider. The record is signed by that identity in an established format, and the vault stores it.
+2. **Provisioned workload identity.** A release request is accepted only over a channel authenticated as the provisioned workload: the platform's identity for that instance (an instance identity document or workload identity token issued to it; names to confirm per platform) must name the account and instance the job record allows. This binds the attested environment to the provisioning the customer authorised, not merely to an approved image.
+3. **Binding the ephemeral key.** The report-data digest of step 2 above also covers the job approval record's digest and job nonce. The vault checks that the evidence, the workload identity and the job approval record name the same job, and that the requested key id is listed in the record.
+4. **Single use.** The job nonce and the vault nonce are each accepted once; another release for the same job needs a new approval record.
+
+**HPKE limits (RFC 9180).** The HPKE option is bounded by what RFC 9180 provides, as read for the remediation matrix:
+
+- Base mode does not authenticate the sender (section 5.1.1). Auth mode authenticates only the sender's key pair, not any other identifier, which belongs in `info` to avoid misbinding (section 5.1.3).
+- HPKE provides no replay protection beyond ordering within one context (section 9.7.3) and no downgrade prevention (section 9.7.2): the single-use nonces above and one fixed suite per profile supply them.
+- The DHKEM variants are vulnerable to key-compromise impersonation in Auth mode (section 9.1.1); the RFC suggests a signature over `(enc, ct)` where that matters, which is the vault-signature alternative of C9.
+- The KEMs RFC 9180 registers are classical DHKEMs (section 7.1); a post-quantum or hybrid KEM for HPKE comes from a later specification and needs its own review (section 9.1.3).
+- HPKE ciphertexts are not forward secret with respect to recipient compromise (section 9.7.4): the enclave's ephemeral private key is destroyed after the release.
+
+The suite (KEM, KDF, AEAD), the mode, the `info` and `aad` contents and the sender authentication are C9 items for a reviewed suite. Everything in this section remains design-only until P2.
+
 Open problems to state plainly:
 
 - Vendor PKI and revocation: AegisQ trusts Intel, AMD and NVIDIA roots. A compromised vendor key or an unpatched TCB breaks the guarantee. TCB minimums must be policy, updated as vendors publish advisories.
@@ -251,8 +424,24 @@ Open problems to state plainly:
 | Wave | MVP | Deferred |
 |---|---|---|
 | W1 (P0) | No built-in store. Credential brokering by reference to an external secret manager or workload identity federation; typed secrets with zeroize; no secret in any output; unwrap events in the decision log | Built-in store (option C); HSM; envelopes; attestation |
-| W2 (P1) | CMK via AWS KMS first, then Google Cloud KMS and Azure Key Vault; built-in store option C; envelope encryption E4 and E1 (or E3 if a reviewed composite exists); rotation; per-tenant crypto-shredding | Per-subject keys at scale; chunked streaming format beyond a reviewed design; HSM |
+| W2 (P1) | CMK via AWS KMS first, then Google Cloud KMS and Azure Key Vault; built-in store option C with a data key per credential version and a rollback-resistant version record; envelope encryption E4 by default with the authenticated manifest; E1 only as an experimental export profile; rotation; tenant-level crypto-shredding with the erasure states of 1.10.2 | E2 (deferred); E3 until interoperability and independent review; per-subject keys; chunked streaming format beyond a reviewed design; HSM |
 | W3 (P2/P3) | Design and research only for attestation-bound key release; HSM via PKCS#11 | Any key-release code before review; RA-TLS |
+
+### 1.13 Acceptance tests (P0A-R-vault)
+
+Each test names its negative control: a build or input that must fail it. They are tests the later vault implementation must pass; none exists yet, and none may be written before the design it tests passes its gate. Rows of the review input's section 6 that they cover are named.
+
+1. **Vault substitution (VK-01, VK-02; section 6 "Vault substitution").** A ciphertext or wrapped data key moved to another tenant's, credential's, version's, object's or purpose's record fails to decrypt. Negative control: a store whose associated data omits the version decrypts a record moved between versions.
+2. **Credential rollback (VK-02; "Credential rollback").** Restoring an earlier store record, which decrypts, is refused before use because the version record names a newer version; an unreadable version record denies. Negative control: a vault that trusts the store's own version field or the encryption context uses the restored credential.
+3. **Nonce lifecycle (VK-01; "Nonce lifecycle").** Under restarts, retries and many concurrent writers of one credential, no data key is used for more than one encryption: an instrumented KMS and envelope library count encryptions per data key. Negative control: a build with a shared per-tenant key and random IVs is flagged by the counter.
+4. **Encryption context content (VK-02; "Secret leakage").** A capture of every KMS request of the test suite (the CloudTrail equivalent of a local KMS emulator) contains no canary marker, principal name, e-mail address or prompt-derived value, nor any 8-character substring of a canary. Negative control: a context carrying a destination display name that holds a canary fails.
+5. **Erasure accounting (VK-03; "Erasure").** For each granularity of 1.10.1, a test deployment with a backup, a snapshot, a KMS replica and an E1 recipient reports `erasure incomplete` and lists each remaining path until it is destroyed or expires, and reports erased only after; `disabled (reversible)` and `pending deletion` are never reported as erased. Negative control: a reporter that inspects only the live store reports erased too early.
+6. **Manifest and recipient policy (VK-04).** An object with a valid envelope is refused when its manifest is missing or signed by a key outside the allowed publishers, when the manifest is an earlier version, when a part belongs to another object version, when a part is missing, or when a recipient is outside the recipient policy; an authorized rewrap to the current policy is accepted and leaves every part digest unchanged. Negative control: a consumer that checks only the AuthEnvelopedData authentication opens the substituted object.
+7. **Profiles (VK-05).** The default configuration produces only E4 objects; producing E1 needs the experimental setting and labels the manifest; an E2 or E3 configuration is refused.
+8. **Cache identity and invalidation (VK-06; "Concurrent sessions").** After rotation, revocation, the kill switch or a relevant policy change, no injection uses the old entry once the replica has confirmed the generation; a replica cut off from the invalidation channel stops using its cache within `T_inv`; a request for tenant B never receives tenant A's entry for the same destination; a request already transmitting finishes and its records name the old version. Negative control: a cache keyed by destination alone serves the cross-tenant entry.
+9. **Workload authorization (VK-07; P2 only).** Evidence of the approved image launched in another account, with the victim's tenant and job identifiers in its launch fields, is refused because no job approval record and workload identity match; a replayed release message is refused. Negative control: a vault that checks only the measurement and the launch fields releases the key.
+10. **Recovery (section 6 "Recovery").** An interrupted credential write leaves the version record naming either the old or the new version, never a record that does not exist; an interrupted rewrap leaves the object openable under the old or the new recipient set, both inside the policy.
+11. **No secret canary.** The canary rule of PLAN_2.0 "Development workflow" runs over every vault output, error, log line, ledger event and KMS context.
 
 ---
 
@@ -649,20 +838,21 @@ Each test names its negative control: a build or input that must fail it. These 
 
 ## Decisions for the owner
 
-1. **Brokering source in W1.** Approve "reference only" in W1 (external secret manager or workload identity), with the built-in store deferred to W2.
-2. **First KMS.** Choose the order of KMS integrations (recommendation: AWS KMS, then Google Cloud KMS, then Azure Key Vault; HSM in W3).
-3. **Fail-closed on KMS outage.** Approve that an unavailable KMS denies operations that need an unwrap, and set the DEK and credential cache lifetimes.
-4. **Envelope option.** Choose among E1 (ML-KEM only), E3 (composite hybrid when a reviewed definition and library exist) and E4 (symmetric only within a KMS domain), and whether E2 recovery keys are offered.
-5. **Erasure granularity.** Per tenant by default; decide whether per-subject keys are offered in W2.
+1. **Brokering source in W1.** Approve "reference only" in W1 (external secret manager or workload identity), with the built-in store deferred to W2. Proposed default (review input section 7): external secret manager or federation only for W1.
+2. **First KMS.** Choose the order of KMS integrations (recommendation: AWS KMS, then Google Cloud KMS, then Azure Key Vault; HSM in W3). Proposed default (review input section 7): AWS KMS first, subject to customer requirements.
+3. **Fail-closed on KMS outage.** Approve that an unavailable KMS denies operations that need an unwrap, and set the DEK and credential cache lifetimes and the invalidation bound `T_inv` (section 1.6.1, VK-06). Proposed defaults (review input section 7): fail closed where an authorized unwrap is unavailable; a short, bounded and revocation-aware credential cache.
+4. **Envelope option.** Confirm the profiles of section 1.8.2 (VK-05): E4 as the default for the first vault release, E1 as an experimental export profile, E2 deferred, E3 after interoperability and independent review. Proposed default (review input section 7): E4 by default.
+5. **Erasure granularity.** Per tenant by default; decide whether per-subject keys are offered in W2, and confirm the erasure hierarchy and states of sections 1.10.1 and 1.10.2 (VK-03). Proposed default (review input section 7): tenant-level initially, with no unsupported per-subject guarantees.
 6. **Class hiding and tag style.** Whether the data class is secret from ledger readers (if so, every class-revealing field is tagged or encrypted, section 2.2), and per field whether tags are deterministic (auditable, leak equality within an epoch) or salted (unlinkable, need decryption to verify). `content_tag` does not exist in the first profile (section 2.2.3, LD-06); enabling it in a later profile is a separate decision with the conditions listed there. Proposed default (review input section 7): explicit class metadata, readable only by cleared reviewers; prompt content tags disabled.
 7. **Ledger write failure in observe mode.** Deny, or allow and alert. Proposed default (review input section 7; section 2.2.2): an explicit degraded state and an alert, with no enforcement or recording claim for the scope while degraded. Enforcing modes deny without a durable intent in any case (section 2.2.1, LD-02).
 8. **Checkpoint signature format and algorithm.** SSHSIG with namespace `aegisq-ledger` (reuses the 1.0 verifier) or in-toto/DSSE via cosign; ECDSA P-256 now, a post-quantum algorithm when an SSHSIG or DSSE profile and KMS support exist and are reviewed, through the agility fields and archival migration of section 2.5.4 (LD-07). Proposed default (review input section 7): an established format, classical initially, crypto-agile. Confirm that the "AegisQ never signs" rule becomes "AegisQ requests signatures from a customer KMS or HSM and never holds the key" for the ledger only.
-9. **Anchoring.** Write-once storage only, or also a transparency log or an IntelligenceOS interface.
-10. **Attestation research.** Approve that attestation-bound key release stays design-only until P2 and a named cryptographic reviewer is engaged.
-11. **HSM access.** Approve the out-of-process PKCS#11 bridge (recommended), or grant an explicit exception to PLAN_1.0 "Never: Rust FFI to C providers" for in-process `cryptoki`.
+9. **Anchoring.** Write-once storage only, or also a transparency log or an IntelligenceOS interface. Proposed default (review input section 7): a separate customer-controlled account with independent monitoring.
+10. **Attestation research.** Approve that attestation-bound key release stays design-only until P2 and a named cryptographic reviewer is engaged, with the independently authenticated workload authorization of section 1.11 (VK-07). Proposed default (review input section 7): P2, independently reviewed.
+11. **HSM access.** Approve the out-of-process PKCS#11 bridge (recommended), or grant an explicit exception to PLAN_1.0 "Never: Rust FFI to C providers" for in-process `cryptoki`. Proposed default (review input section 7): the out-of-process bridge as proposed.
 12. **Tag keys in the CLI.** Approve KMS-side MAC verification only (recommended), in the separate authorized online subcommand of section 2.7.3 (LD-06), or record reading a raw tag key into the CLI as an exception to the no-secret-material invariant. Proposed default (review input section 7): KMS-side verification where authorized; no raw key export.
 13. **Checkpoint signer.** The independent signer of section 2.5.2 is mandatory for the strong assurance profile (LD-01; review input section 7, proposed default); the decision left is whether a deployment may run the `basic` profile at all outside W1, and which profile is the default. A deployment that signs directly with the ledger writer identity is `basic` and is never described as independently verifiable (section 2.1.1).
 14. **Assurance profile names and claims.** Confirm the two profiles of section 2.1.1 and the wording each may use.
+15. **Manifest publisher and recipient-policy administrator.** Name the identities that publish manifests and authorise recipient policies (section 1.8.1, VK-04), and confirm they are separate from the rewrap service.
 
 ## Review gates
 
@@ -670,19 +860,20 @@ Each test names its negative control: a build or input that must fail it. These 
 
 | # | Item | Section |
 |---|---|---|
-| C1 | AEAD choice, nonce strategy and associated-data layout for the built-in secret store | 1.3 |
-| C2 | DEK wrapping and encryption-context layout per KMS (AWS, Google Cloud, Azure) and per HSM | 1.3, 1.7 |
-| C3 | Envelope encryption profile: CMS AuthEnvelopedData with AES-256-GCM only (EnvelopedData forbidden), KEMRecipientInfo (RFC 9629) with ML-KEM (RFC 9936) and its KDF and key wrap exactly as specified; the KMS recipient profile (K1 private-OID `OtherRecipientInfo` or K2 standard `KEKRecipientInfo`); the size limit and split-object manifest | 1.8 |
-| C4 | Hybrid option: composite ML-KEM plus classical KEM recipient from a published definition; rejection of home-made combiners; E2 security statement | 1.8 |
+| C1 | Envelope implementation for the built-in secret store: a data key per credential version and one AES-GCM encryption per key, the NIST SP 800-38D limits of 1.3.1, the associated-data layout, and the rollback-resistant version record (VK-01, VK-02) | 1.3, 1.3.1, 1.3.2 |
+| C2 | DEK generation and wrapping and the encryption-context layout per KMS (AWS, Google Cloud, Azure) and per HSM, with opaque identifiers only in the context (VK-02) | 1.3, 1.3.2, 1.7 |
+| C3 | Envelope encryption profile: CMS AuthEnvelopedData with AES-256-GCM only (EnvelopedData forbidden), KEMRecipientInfo (RFC 9629) with ML-KEM (RFC 9936) and its KDF and key wrap exactly as specified; the KMS recipient profile (K1 private-OID `OtherRecipientInfo` or K2 standard `KEKRecipientInfo`); the size limit and split-object rule; E4 as the default and E1 as an experimental export profile (VK-05) | 1.8, 1.8.2 |
+| C4 | Hybrid option E3: composite ML-KEM plus classical KEM recipient from a published definition, after interoperability tests and independent review; rejection of home-made combiners; E2 deferred and its security statement (VK-05) | 1.8.2 |
 | C5 | Chunked streaming encryption and manifest integrity for large objects | 1.8 |
 | C6 | Re-wrap procedure on CMK rotation and its atomicity | 1.9 |
-| C7 | Crypto-shredding key hierarchy (per tenant, per subject, time-bucketed per class and period, per source) and the no-surviving-copy claim, including every recipient of an object, old recipientInfos in backups, store and vector-store snapshots, and no root from which a shredded key can be derived again; the granularity the shredding claim states (PR-crypto-design-6) | 1.10, 2.8 |
-| C8 | Attestation-bound key release: the injective report-data encoding (version, KEM id, public key, nonce, tenant, job, key id) under SHA-512; nonce size, single use and window; launch-configuration or owner binding; RTMR event-log replay; SNP policy and TDX attributes; accepted TCB statuses and collateral freshness; vendor PKI and revocation; CPU-GPU binding; published hybrid KEMs only | 1.11 |
-| C9 | HPKE key release to the enclave: suite choice (including any PQ or hybrid KEM), Auth mode or a vault signature, `info`/`aad` binding, remote-verifier result tokens; RA-TLS binding | 1.11 |
+| C7 | Crypto-shredding key hierarchy (per tenant, per subject, time-bucketed per class and period, per source) and the no-surviving-copy claim, including every recipient of an object, old recipientInfos in backups, store and vector-store snapshots, and no root from which a shredded key can be derived again; the granularity the shredding claim states (PR-crypto-design-6); the erasure hierarchy and the five lifecycle states (VK-03) | 1.10, 1.10.1, 1.10.2, 2.8 |
+| C8 | Attestation-bound key release: the injective report-data encoding (version, KEM id, public key, nonce, tenant, job, key id) under SHA-512; nonce size, single use and window; launch-configuration or owner binding; RTMR event-log replay; SNP policy and TDX attributes; accepted TCB statuses and collateral freshness; vendor PKI and revocation; CPU-GPU binding; published hybrid KEMs only; the job approval record, the provisioned workload identity and their binding to the ephemeral key (VK-07) | 1.11 |
+| C9 | HPKE key release to the enclave: suite choice (including any PQ or hybrid KEM), Auth mode or a vault signature, `info`/`aad` binding, replay and downgrade protection outside HPKE, key-compromise impersonation, remote-verifier result tokens (RFC 9180 limits, VK-07); RA-TLS binding | 1.11 |
 | C10 | Ledger keyed tags (HMAC construction, injective encoding with fixed-width lengths, tenant and epoch in the input, independent random per-epoch keys preferred over a forward-secure ratchet whose direction section 2.3 states (LD-05), KMS-held MAC keys) and the salted alternative | 2.3 |
 | C11 | Canonical record encoding: RFC 8785 with the schema restrictions of 2.4.1 (no JSON numbers, canonical decimal strings up to 2^64-1, closed schema, bounds) and the golden-vector specification of 2.4.2 (LD-04); hash-chain format with domain tags for record, genesis and checkpoint; RFC 6962-style Merkle hashing if adopted | 2.2, 2.4 |
 | C12 | Checkpoint signing via KMS/HSM, SSHSIG namespace `aegisq-ledger` or DSSE profile, algorithm choice and key rollover; signature agility fields, validity windows, timestamp evidence and archival migration (LD-07); the independent signer, its invariants and its acceptance state machine (LD-01) | 2.5 |
 | C13 | Anchoring evidence (RFC 3161 tokens, transparency-log inclusion proofs) and how the verifier trusts them, including the trusted latest anchored head of check 5a, the freshness window, the result classes and the retention evidence that alone makes a retained checkpoint a starting point after prefix deletion (PR-crypto-design-2, -3; LD-03) | 2.6, 2.7, 2.8 |
+| C14 | The authenticated manifest: fields, digest input (the authenticated portion of each part), publisher signature format, rollback-resistant current version, recipient-policy integrity and authorized rewrapping (VK-04) | 1.8.1 |
 
 ### G-SEC
 
@@ -696,10 +887,12 @@ Each test names its negative control: a build or input that must fail it. These 
 | S6 | Attestation evidence parsers (TDX quotes, SEV-SNP reports, GPU reports, certificate chains) and RA-TLS certificate verification | 1.11 |
 | S7 | Ledger record writer on the decision path: the durable-acknowledgement rule before egress, the restart scan that closes open intents as `unresolved`, and fail-closed on write failure (LD-02) | 2.2, 2.2.1 |
 | S8 | `ledger verify` parser of records, checkpoints, anchors, retention evidence and allowed-signers files (fuzz target required), including the canonical-encoding rules, the prefix-only gap rule, the freshness check against a trusted head, the result classes and the trust-root rule after prefix deletion | 2.4.1, 2.7, 2.8 |
-| S10 | Current-version check before using a stored credential (rollback, V8) | 1.2 |
+| S10 | Current-version check before using a stored credential against the authoritative version record, fail closed when it is unreadable (rollback, V8, VK-02) | 1.2, 1.3.2 |
 | S9 | Output lint and tests proving that no secret value, surrogate, prompt or response text reaches any ledger field, log or report | 2.2 |
 | S11 | The authorized online tag check: a separate subcommand, the only network path of the ledger tooling, KMS endpoint only, no key files, no candidate values in output (LD-06) | 2.7.3 |
 | S12 | The independent signer service: request parsing, state storage and atomic acceptance, stream lifecycle authorisation, anchor publication and monitoring, KMS key-policy separation from the gateway (LD-01) | 2.5.2, 2.5.3 |
+| S13 | Credential cache: full cache identity, invalidation channel, generation check at injection, the stale-replica rule and in-flight behaviour (VK-06) | 1.6.1 |
+| S14 | Recovery-path inventory and erasure state reporting (VK-03); manifest and recipient-policy checks before opening an object, and the rewrap service's limits (VK-04) | 1.8.1, 1.10.1, 1.10.2 |
 
 ## Candidate crates summary
 
