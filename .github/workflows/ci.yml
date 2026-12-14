@@ -40,10 +40,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -122,10 +125,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -155,10 +161,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -194,10 +203,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -232,10 +244,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -277,10 +292,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -304,10 +322,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -363,10 +384,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -401,10 +425,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
@@ -469,10 +496,13 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # A self-hosted runner reuses this folder between jobs.
+          git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdq -e target
           git log -1 --format='Checked out %H (%s)'
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
