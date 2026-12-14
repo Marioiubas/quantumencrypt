@@ -141,8 +141,12 @@ pub fn handshake(
         Ok(c) => c,
         Err(e) => return Ok(Err(e.to_string())),
     };
+    // The whole handshake within one timeout, not one timeout per read
+    // (AQ-07).
+    let until = crate::legacy::deadline(&sock);
+    let mut io = crate::legacy::ByDeadline { s: &mut sock, until };
     while conn.is_handshaking() {
-        if let Err(e) = conn.complete_io(&mut sock) {
+        if let Err(e) = conn.complete_io(&mut io) {
             return Ok(Err(e.to_string()));
         }
     }
@@ -153,7 +157,7 @@ pub fn handshake(
         chain: conn.peer_certificates().map(|c| c.iter().map(|d| d.as_ref().to_vec()).collect()).unwrap_or_default(),
     };
     conn.send_close_notify();
-    let _ = conn.complete_io(&mut sock);
+    let _ = conn.complete_io(&mut io);
     Ok(Ok(hs))
 }
 
@@ -169,4 +173,48 @@ pub fn probe(host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>
     use aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519};
     obs.tls12 = Some(handshake(host, connect, vec![X25519, SECP256R1, SECP384R1], &[&TLS12])?.is_ok());
     Ok(obs)
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+
+    /// AQ-07: a server that answers the ClientHello one byte at a time is
+    /// cut off at one read timeout for the whole handshake.
+    #[test]
+    fn a_trickling_handshake_is_cut_off_at_one_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut hello = [0u8; 2048];
+            let _ = c.read(&mut hello);
+            // A handshake record header promising 16 KiB, then a byte
+            // every 50 ms.
+            let _ = c.write_all(&[22, 3, 3, 0x40, 0, 2]);
+            for _ in 0..150 {
+                if c.write_all(&[0]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let started = Instant::now();
+        let r = handshake(
+            "bank.example",
+            &mut || {
+                let s = TcpStream::connect(addr)?;
+                s.set_read_timeout(Some(Duration::from_millis(400)))?;
+                Ok(s)
+            },
+            probe_groups().into_iter().take(1).collect(),
+            &[&rustls::version::TLS13],
+        );
+        let took = started.elapsed();
+        assert!(matches!(r, Ok(Err(_))), "{:?}", r.map(|h| h.map(|_| ())).map_err(|_| ()));
+        assert!(took < Duration::from_secs(2), "took {took:?}");
+        let _ = server.join();
+    }
 }

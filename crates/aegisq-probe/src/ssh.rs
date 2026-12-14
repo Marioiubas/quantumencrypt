@@ -111,11 +111,16 @@ pub(crate) fn read_kexinit(r: &mut impl BufRead) -> Result<KexInit, SshError> {
 }
 
 /// Probe one connected stream.
-pub fn probe_stream(stream: TcpStream) -> Result<KexInit, SshError> {
-    let mut w = stream.try_clone()?;
-    w.write_all(format!("{CLIENT_BANNER}\r\n").as_bytes())?;
-    let k = read_kexinit(&mut BufReader::new(stream))?;
-    let _ = w.shutdown(std::net::Shutdown::Both);
+///
+/// The banner and the KEXINIT must arrive within one timeout (the stream's
+/// read timeout), not one timeout per read: a server sending a byte at a
+/// time could otherwise hold the probe for days (AQ-07).
+pub fn probe_stream(mut stream: TcpStream) -> Result<KexInit, SshError> {
+    let until = crate::legacy::deadline(&stream);
+    let mut io = crate::legacy::ByDeadline { s: &mut stream, until };
+    io.write_all(format!("{CLIENT_BANNER}\r\n").as_bytes())?;
+    let k = read_kexinit(&mut BufReader::new(&mut io))?;
+    let _ = stream.shutdown(std::net::Shutdown::Both);
     Ok(k)
 }
 
@@ -127,6 +132,33 @@ pub fn is_pseudo_algorithm(name: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// AQ-07: a server that sends its banner one byte at a time is cut off
+    /// at one read timeout for the whole exchange, not one per read.
+    #[test]
+    fn a_trickling_banner_is_cut_off_at_one_timeout() {
+        use std::time::{Duration, Instant};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            // 150 pre-banner bytes, one every 50 ms (7.5 s in all).
+            for _ in 0..150 {
+                if c.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
+        let started = Instant::now();
+        let r = probe_stream(s);
+        let took = started.elapsed();
+        assert!(r.is_err(), "{r:?}");
+        assert!(took < Duration::from_secs(2), "took {took:?}");
+        let _ = server.join();
+    }
 
     fn put_list(out: &mut Vec<u8>, list: &str) {
         out.extend((list.len() as u32).to_be_bytes());

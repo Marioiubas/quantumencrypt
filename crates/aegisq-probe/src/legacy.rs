@@ -333,24 +333,51 @@ fn server_hello(offered: Version, body: &[u8]) -> Verdict {
 
 /// Reply budget when the stream carries no read timeout (connections made by
 /// the probe always do).
-const DEFAULT_REPLY_BUDGET: Duration = Duration::from_secs(10);
+pub(crate) const DEFAULT_REPLY_BUDGET: Duration = Duration::from_secs(10);
 
-/// A reader that fails with `TimedOut` once `until` has passed, setting the
-/// socket's read timeout to the time left before every read.
-struct ByDeadline<'a> {
-    s: &'a mut TcpStream,
-    until: Instant,
+/// A stream whose reads and writes together must finish by `until`: each
+/// read or write may wait only for the time left, so a peer trickling a
+/// byte at a time cannot hold the probe past one budget. Used for the legacy
+/// ServerHello, the rustls handshake and the SSH banner and KEXINIT (AQ-07).
+pub(crate) struct ByDeadline<'a> {
+    pub(crate) s: &'a mut TcpStream,
+    pub(crate) until: Instant,
+}
+
+impl ByDeadline<'_> {
+    fn left(&self) -> std::io::Result<Duration> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(ErrorKind::TimedOut, "the server did not finish within the probe timeout"));
+        }
+        Ok(left)
+    }
 }
 
 impl Read for ByDeadline<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let left = self.until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(ErrorKind::TimedOut.into());
-        }
+        let left = self.left()?;
         self.s.set_read_timeout(Some(left))?;
         self.s.read(buf)
     }
+}
+
+impl Write for ByDeadline<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let left = self.left()?;
+        self.s.set_write_timeout(Some(left))?;
+        self.s.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.s.flush()
+    }
+}
+
+/// The deadline for one exchange on `s`: its read timeout (the probe's
+/// timeout) from now.
+pub(crate) fn deadline(s: &TcpStream) -> Instant {
+    Instant::now() + s.read_timeout().ok().flatten().unwrap_or(DEFAULT_REPLY_BUDGET)
 }
 
 /// Offer `version` over one fresh connection from `connect` and judge the
@@ -367,8 +394,8 @@ pub fn probe_version(version: Version, host: &str, connect: &mut dyn FnMut() -> 
     // The whole reply must arrive within one timeout, not one timeout per
     // read: a server trickling a byte at a time would otherwise hold the
     // probe for days.
-    let budget = sock.read_timeout().ok().flatten().unwrap_or(DEFAULT_REPLY_BUDGET);
-    let verdict = read_server_hello(version, &mut ByDeadline { s: &mut sock, until: Instant::now() + budget });
+    let until = deadline(&sock);
+    let verdict = read_server_hello(version, &mut ByDeadline { s: &mut sock, until });
     let _ = sock.shutdown(std::net::Shutdown::Both);
     verdict
 }
