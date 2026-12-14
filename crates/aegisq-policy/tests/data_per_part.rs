@@ -52,7 +52,8 @@ fn decide(p: &DataPolicy, body: &str) -> Decision {
 }
 
 const PAYMENTS: &str = "scope = { project = \"payments\" }\n"; // fail-closed in the example org
-const TO_EU: &str = "operation = \"llm.chat\"\ndestination = \"openai-eu-gpt\"\n";
+// A counter for the PII limit, which a missing counter now trips (AQ-03).
+const TO_EU: &str = "operation = \"llm.chat\"\ndestination = \"openai-eu-gpt\"\ncounters = { distinct_entities = 1 }\n";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -501,7 +502,9 @@ fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
         for _ in 0..100 {
             let mut f = gen_facts(&mut g);
             f.kill_switch.clear();
-            f.counters = Counters::default();
+            // Counters that exceed no limit: the model decides without limits,
+            // and an absent counter now trips one (AQ-03).
+            f.counters = Counters { requests: Some(0), bytes: Some(0), distinct_entities: Some(0), tool_calls: Some(0) };
             f.transform_fails = false;
             for part in &mut f.parts {
                 part.detections.retain(|d| !format::CREDENTIAL_DETECTORS.contains(&d.detector.as_str()));

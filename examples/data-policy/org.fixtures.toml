@@ -84,6 +84,7 @@ id = "staff-records-are-redacted"
 scope = { project = "payments" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
+counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
 parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] }]
 expect = { outcome = "allow-with-transform", class = "confidential", effective_class = "internal", transform = "redact" }
 

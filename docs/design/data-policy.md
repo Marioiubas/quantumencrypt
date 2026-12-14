@@ -413,6 +413,8 @@ on_exceed = "deny"                # deny | warn | reroute | kill
 
 Counters: requests, request bytes, tool calls, distinct entities pseudonymized, rehydrations, and denied attempts (a burst of denials is itself a signal). Distinct-entity counting across sessions needs a keyed representation of entity values; that is **G-CRYPTO (proposal, not approved)** and the counter is session-scoped until approved. A limit's `on_exceed` follows the mode table: in observe mode it is recorded only; in `transform` mode an exceeded `deny`, `kill` or `reroute` limit is never replaced by a transform (7.1, PR-policy-engine-3). A project may turn an org `reroute` limit into a `deny` limit; the effective limit then has no `reroute_to` (6.2, PR-policy-engine-4). `kill` sets the kill switch for that principal and destination (section 9.2) and is allowed only if the owner approves automatic switches (section 15).
 
+**A missing counter counts as exceeded (normative; code review of 2026-12-14, AQ-03).** When a limit matches a request and caps a counter (`max_requests`, `max_bytes`, `max_distinct_entities`, `max_tool_calls`) that the request facts do not carry, the limit is treated as exceeded and its `on_exceed` applies. An unknown count must not pass a limit; before this change it did. A counter the limit does not cap is not needed, and a limit that does not match the request needs none.
+
 ### 9.2 Kill switch
 
 A kill switch stops traffic to a destination, a provider, a deployment, a category of destination or everything, at once.

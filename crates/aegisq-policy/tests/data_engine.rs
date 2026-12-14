@@ -54,6 +54,16 @@ fn effective() -> Box<DataPolicy> {
 /// One fixture case from its body (without `id`); a placeholder `expect`
 /// is added when the body gives none.
 fn case(body: &str) -> fixture::Case {
+    // A count of one distinct entity, as a gateway always supplies, unless
+    // the body states its counters (AQ-03; see `decide`).
+    if body.contains("counters") {
+        case_raw(body)
+    } else {
+        case_raw(&format!("counters = {{ distinct_entities = 1 }}\n{body}"))
+    }
+}
+
+fn case_raw(body: &str) -> fixture::Case {
     let expect = if body.contains("expect") { "" } else { "expect = { outcome = \"deny\" }\n" };
     let text = format!("schema_version = 1\n[[case]]\nid = \"t\"\n{body}\n{expect}");
     match fixture::parse(text.as_bytes()) {
@@ -62,8 +72,16 @@ fn case(body: &str) -> fixture::Case {
     }
 }
 
+/// Decide a case. A body that states no `counters` gets a count of one
+/// distinct entity, as a gateway always supplies, so that the example's PII
+/// limit decides on a count rather than on its absence (AQ-03); use
+/// [`decide_raw`] to leave the counters out.
 fn decide(p: &DataPolicy, body: &str) -> Decision {
     engine::evaluate(p, &case(body).facts(AS_OF))
+}
+
+fn decide_raw(p: &DataPolicy, body: &str) -> Decision {
+    engine::evaluate(p, &case_raw(body).facts(AS_OF))
 }
 
 const PAYMENTS: &str = "scope = { project = \"payments\" }\n"; // fail-closed
@@ -562,6 +580,21 @@ fn a_velocity_limit_adds_its_on_exceed_outcome() {
     assert_eq!(d.outcome, Outcome::Deny);
 }
 
+#[test]
+fn aq_03_a_missing_counter_does_not_pass_a_limit() {
+    // AQ-03: a matching limit that caps a counter the request does not carry
+    // counts as exceeded. Before the fix an absent count passed every limit.
+    let p = org();
+    let d = decide_raw(&p, &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "pii-entities-per-hour"));
+    // A counter the limit does not cap is not needed.
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}counters = {{ distinct_entities = 3, requests = 1 }}", to("openai-eu-gpt")));
+    assert_eq!(d.outcome, Outcome::AllowWithTransform);
+    // A limit that does not match the request needs no counter.
+    let d = decide_raw(&p, &format!("{PAYMENTS}{CRM}{}", to("internal-llm")));
+    assert_eq!(d.outcome, Outcome::Allow);
+}
+
 // ---------------------------------------------------------------------------
 // Differential: the effective policy is at least as restrictive as its org
 
@@ -742,7 +775,7 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
             f.scope = Scope { project: Some("payments".into()), env: None };
             f.kill_switch.clear();
             f.drift.clear();
-            f.counters = Counters::default();
+            f.counters = zero_counters(); // limits never fire (AQ-03: absent counters would)
             f.transform_fails = false;
             f.unreachable.clear();
             for part in &mut f.parts {
@@ -911,7 +944,7 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
             f.scope = Scope { project: projects[g.below(3)].map(String::from), env: g.chance(2).then(|| "prod".to_string()) };
             f.kill_switch.clear();
             f.drift.clear();
-            f.counters = Counters::default();
+            f.counters = zero_counters(); // limits never fire (AQ-03: absent counters would)
             f.transform_fails = false;
             f.unreachable.clear();
             for part in &mut f.parts {
@@ -1711,3 +1744,9 @@ fn w1_19d_mode_and_destination_waivers_follow_the_strict_reading_too() {
 /// A part from the example org's CRM binding: confidential, `pii` and
 /// `customer-content`.
 const FROM_CRM_EXAMPLE: &str = "{ role = \"user\", source = { mcp_server = \"crm\", tool = \"get_customer\" } }";
+
+/// Counters that exceed no limit: the differential tests compare flows and
+/// waivers, which the reference model decides without limits.
+fn zero_counters() -> Counters {
+    Counters { requests: Some(0), bytes: Some(0), distinct_entities: Some(0), tool_calls: Some(0) }
+}

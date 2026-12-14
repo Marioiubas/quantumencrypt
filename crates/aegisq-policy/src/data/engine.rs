@@ -954,7 +954,13 @@ impl Ctx<'_> {
                 && m.operation.as_ref().is_none_or(|o| o.contains(&op))
                 && any_of(&m.categories, &self.r.categories);
             let c = &self.f.counters;
-            let over = |count: Option<u64>, max: Option<u64>| matches!((count, max), (Some(n), Some(m)) if n > m);
+            // A limit that caps a counter the request does not carry counts
+            // as exceeded: an unknown count must not pass a limit (AQ-03).
+            let over = |count: Option<u64>, max: Option<u64>| match (count, max) {
+                (_, None) => false,
+                (None, Some(_)) => true,
+                (Some(n), Some(m)) => n > m,
+            };
             let exceeded = over(c.requests, l.max_requests)
                 || over(c.bytes, l.max_bytes.map(|b| b.0))
                 || over(c.distinct_entities, l.max_distinct_entities)
