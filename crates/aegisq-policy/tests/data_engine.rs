@@ -1775,3 +1775,66 @@ fn aq_02_a_detection_keeps_the_lower_class_transform() {
 fn zero_counters() -> Counters {
     Counters { requests: Some(0), bytes: Some(0), distinct_entities: Some(0), tool_calls: Some(0) }
 }
+
+#[test]
+fn aq_04_an_effect_must_be_expected_and_waivers_can_be() {
+    // AQ-04: a case that expects allow-with-transform or reroute must state
+    // the transform or the target, so it cannot pass on the outcome alone.
+    let head = "schema_version = 1\n[[case]]\nid = \"a\"\noperation = \"llm.chat\"\ndestination = \"openai-eu-gpt\"\n";
+    for (expect, why) in [
+        ("expect = { outcome = \"allow-with-transform\" }", "needs expect.transform"),
+        ("expect = { outcome = \"reroute\" }", "needs expect.reroute_to"),
+        ("expect = { outcome = \"deny\", waivers = [\"not an id\"] }", "not a waiver id"),
+    ] {
+        let err = fixture::parse(format!("{head}{expect}\n").as_bytes()).unwrap_err().to_string();
+        assert!(err.contains(why), "{expect}: {err}");
+    }
+    // `expect.waivers` is compared: a case that expects no waiver fails
+    // when one decides it, and passes when it names it.
+    let e = effective();
+    let body = "id = \"w\"\nas_of = 2027-02-01\nscope = { project = \"support\" }\noperation = \"llm.chat\"\n\
+                destination = \"anthropic-us\"\ncounters = { distinct_entities = 1 }\n\
+                parts = [{ role = \"user\", source = { mcp_server = \"crm\", tool = \"get_customer\" } }]\n";
+    let run_case = |waivers: &str| {
+        let text = format!("schema_version = 1\n[[case]]\n{body}expect = {{ outcome = \"warn\", waivers = {waivers} }}\n");
+        let fx = vec![("f".to_string(), fixture::parse(text.as_bytes()).unwrap())];
+        run_with(&e, &fx, None, None).unwrap()
+    };
+    let r = run_case("[]");
+    assert!(!r.passed && r.to_json().contains("waivers: expected none, got support-eval-anthropic-2027q1"), "{}", r.to_json());
+    assert!(run_case("[\"support-eval-anthropic-2027q1\"]").passed);
+}
+
+#[test]
+fn aq_04_the_baseline_sees_a_change_of_waiver_rule_or_class_with_the_same_outcome() {
+    // AQ-04: the baseline used to compare outcome, would_be, target and
+    // transform only, so a decision that a waiver started to make, or that a
+    // different rule made, passed `--fail-on-change` unnoticed.
+    let e = effective();
+    let fx = vec![("support.fixtures.toml".to_string(), fixture::parse(ex("support.fixtures.toml").as_bytes()).unwrap())];
+    let json = run_with(&e, &fx, None, None).unwrap().to_json();
+    let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    for field in ["waivers", "rules", "effective_class", "mode"] {
+        let mut b = v.clone();
+        let d = &mut b["cases"][0]["decision"];
+        assert!(d.get(field).is_some(), "the report records {field}");
+        d[field] = match field {
+            "waivers" => serde_json::json!(["a-waiver-the-baseline-did-not-have"]),
+            "rules" => serde_json::json!(["another-rule"]),
+            "effective_class" => serde_json::json!("restricted"),
+            _ => serde_json::json!("observe"),
+        };
+        let r = run_with(&e, &fx, Some(b.to_string().as_bytes()), Some(FailOnChange::Loosening)).unwrap();
+        assert!(r.change_gate_failed(), "{field}: {}", r.to_json());
+    }
+    // A baseline written before these fields existed is still read; the
+    // fields it lacks are not compared.
+    for c in v["cases"].as_array_mut().unwrap() {
+        let d = c["decision"].as_object_mut().unwrap();
+        for field in ["waivers", "rules", "effective_class", "mode"] {
+            d.remove(field);
+        }
+    }
+    let r = run_with(&e, &fx, Some(v.to_string().as_bytes()), Some(FailOnChange::Any)).unwrap();
+    assert!(!r.change_gate_failed(), "{}", r.to_json());
+}

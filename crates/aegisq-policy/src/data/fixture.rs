@@ -286,6 +286,8 @@ struct RawExpect {
     class: Option<Class>,
     #[serde(default)]
     effective_class: Option<Class>,
+    #[serde(default)]
+    waivers: Option<Vec<String>>,
 }
 
 /// What a case expects. Fields left out are not checked.
@@ -301,6 +303,9 @@ pub struct Expect {
     pub mode: Option<Mode>,
     pub class: Option<Class>,
     pub effective_class: Option<Class>,
+    /// The flow, mode, limit and destination waivers the decision reports,
+    /// in any order; an empty list expects none (AQ-04).
+    pub waivers: Option<Vec<String>>,
 }
 
 /// One case: its facts (without the evaluation date, when the case gives
@@ -636,6 +641,23 @@ fn case(c: RawCase) -> Result<Case, FixtureError> {
     if let Some(r) = &e.reroute_to {
         dest_id(&format!("{ctx}: expect.reroute_to"), r)?;
     }
+    // AQ-04: an outcome that carries an effect must state it, so a case
+    // cannot pass on the outcome alone while the transform or the target
+    // changes.
+    if e.outcome == Outcome::AllowWithTransform && transform.is_none() {
+        return Err(invalid(format!("{ctx}: expect.outcome allow-with-transform needs expect.transform")));
+    }
+    if e.outcome == Outcome::Reroute && e.reroute_to.is_none() {
+        return Err(invalid(format!("{ctx}: expect.outcome reroute needs expect.reroute_to")));
+    }
+    if let Some(ws) = &e.waivers {
+        if ws.len() > MAX_LIST {
+            return Err(invalid(format!("{ctx}: expect.waivers has more than {MAX_LIST} entries")));
+        }
+        if ws.iter().any(|w| !valid_id(w)) {
+            return Err(invalid(format!("{ctx}: expect.waivers holds a value that is not a waiver id")));
+        }
+    }
     let expect = Expect {
         outcome: e.outcome,
         would_be: e.would_be,
@@ -645,6 +667,7 @@ fn case(c: RawCase) -> Result<Case, FixtureError> {
         mode: e.mode,
         class: e.class,
         effective_class: e.effective_class,
+        waivers: e.waivers,
     };
     let facts = Facts {
         as_of: Date::MIN,

@@ -106,6 +106,8 @@ pub struct ExpectOut {
     pub class: Option<super::format::Class>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_class: Option<super::format::Class>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waivers: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -143,6 +145,37 @@ pub struct Compared {
     #[serde(default)]
     pub reroute_to: Option<String>,
     pub transform: String,
+    /// The facts beyond the outcome that a change must not hide (AQ-04). A
+    /// baseline written before they were recorded leaves them out, and they
+    /// are then not compared.
+    #[serde(default)]
+    pub mode: Option<Mode>,
+    #[serde(default)]
+    pub effective_class: Option<super::format::Class>,
+    /// Sorted.
+    #[serde(default)]
+    pub waivers: Option<Vec<String>>,
+    #[serde(default)]
+    pub rules: Option<Vec<String>>,
+}
+
+impl Compared {
+    /// Whether `after` decides as this baseline entry recorded: the same
+    /// outcome, `would_be`, target and transform, and the same mode,
+    /// effective class, waivers and rules where the entry recorded them.
+    fn same_as(&self, after: &Compared) -> bool {
+        fn held<T: PartialEq>(before: &Option<T>, after: &Option<T>) -> bool {
+            before.is_none() || before == after
+        }
+        self.outcome == after.outcome
+            && self.would_be == after.would_be
+            && self.reroute_to == after.reroute_to
+            && self.transform == after.transform
+            && held(&self.mode, &after.mode)
+            && held(&self.effective_class, &after.effective_class)
+            && held(&self.waivers, &after.waivers)
+            && held(&self.rules, &after.rules)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -258,7 +291,18 @@ fn date(d: Date) -> String {
 }
 
 fn compared(d: &Decision) -> Compared {
-    Compared { outcome: d.outcome, would_be: d.would_be, reroute_to: d.reroute_to.clone(), transform: transforms_label(&d.transforms) }
+    let mut waivers = d.waivers.clone();
+    waivers.sort();
+    Compared {
+        outcome: d.outcome,
+        would_be: d.would_be,
+        reroute_to: d.reroute_to.clone(),
+        transform: transforms_label(&d.transforms),
+        mode: Some(d.mode),
+        effective_class: Some(d.effective_class),
+        waivers: Some(waivers),
+        rules: Some(d.rules.clone()),
+    }
 }
 
 fn check(c: &Case, d: &Decision) -> Vec<String> {
@@ -302,6 +346,15 @@ fn check(c: &Case, d: &Decision) -> Vec<String> {
             out.push(format!("effective_class: expected {}, got {}", cl.label(), d.effective_class.label()));
         }
     }
+    if let Some(ws) = &e.waivers {
+        let (mut want, mut got) = (ws.clone(), d.waivers.clone());
+        want.sort();
+        got.sort();
+        if want != got {
+            let list = |v: &[String]| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+            out.push(format!("waivers: expected {}, got {}", list(&want), list(&got)));
+        }
+    }
     out
 }
 
@@ -316,6 +369,7 @@ fn expect_out(c: &Case) -> ExpectOut {
         mode: e.mode,
         class: e.class,
         effective_class: e.effective_class,
+        waivers: e.waivers.clone(),
     }
 }
 
@@ -366,7 +420,7 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
     for (id, b) in &before {
         match after.get(id.as_str()) {
             None => out.push(Change { id: id.clone(), change: ChangeKind::Removed, before: Some(b.clone()), after: None }),
-            Some(a) if a == b => {}
+            Some(a) if b.same_as(a) => {}
             Some(a) => {
                 let d1 = a.outcome.restrictiveness() as i16 - b.outcome.restrictiveness() as i16;
                 let d2 = a.would_be.restrictiveness() as i16 - b.would_be.restrictiveness() as i16;
