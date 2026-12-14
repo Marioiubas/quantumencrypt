@@ -267,16 +267,24 @@ mod ai {
         b.into_inner().unwrap()
     }
 
+    /// `sha256:<hex>` of `bytes`: fixtures carry real digests, as AegisQ
+    /// checks each layer against its digest (AQ-09).
+    fn sha256_of(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        format!("sha256:{}", sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>())
+    }
+
     /// An OCI layout tarball holding `layers` (blobs as given).
     fn oci_tarball(layers: &[Vec<u8>]) -> Vec<u8> {
-        let digest = |i: usize| format!("sha256:{}", format!("{i:02x}").repeat(32));
-        let descs: Vec<Value> = (0..layers.len()).map(|i| serde_json::json!({"digest": digest(i + 1)})).collect();
+        let digests: Vec<String> = layers.iter().map(|l| sha256_of(l)).collect();
+        let descs: Vec<Value> = digests.iter().map(|d| serde_json::json!({"digest": d})).collect();
         let manifest = serde_json::to_vec(&serde_json::json!({"schemaVersion": 2, "layers": descs})).unwrap();
-        let index = serde_json::to_vec(&serde_json::json!({"schemaVersion": 2, "manifests": [{"digest": digest(0xaa)}]})).unwrap();
+        let md = sha256_of(&manifest);
+        let index = serde_json::to_vec(&serde_json::json!({"schemaVersion": 2, "manifests": [{"digest": md}]})).unwrap();
         let mut files: Vec<(String, Vec<u8>)> = vec![("oci-layout".into(), b"{}".to_vec()), ("index.json".into(), index)];
-        files.push((format!("blobs/sha256/{}", &digest(0xaa)[7..]), manifest));
-        for (i, l) in layers.iter().enumerate() {
-            files.push((format!("blobs/sha256/{}", &digest(i + 1)[7..]), l.clone()));
+        files.push((format!("blobs/sha256/{}", &md[7..]), manifest));
+        for (d, l) in digests.iter().zip(layers) {
+            files.push((format!("blobs/sha256/{}", &d[7..]), l.clone()));
         }
         let entries: Vec<(&str, &[u8])> = files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
         tar_of(&entries)
@@ -351,12 +359,12 @@ mod ai {
         let env = dotenv();
         let layer = gz(&tar_of(&[("app/requirements.txt", REQUIREMENTS), ("app/.env", env.as_bytes())]));
         let image = dir.path().join("svc.oci.tar");
-        std::fs::write(&image, oci_tarball(&[layer])).unwrap();
+        std::fs::write(&image, oci_tarball(std::slice::from_ref(&layer))).unwrap();
         let out = dir.path().join("out");
         std::fs::create_dir(&out).unwrap();
         let outs = every_output(&out, &["--image", image.to_str().unwrap()]);
         let report = json(&outs.iter().find(|(n, _)| n == "r.json").unwrap().1);
-        let prefix = format!("svc.oci.tar!sha256:{}!app/", "01".repeat(32));
+        let prefix = format!("svc.oci.tar!{}!app/", sha256_of(&layer));
         let got = assets(&report);
         let find = |file: &str, name: &str| {
             got.iter().find(|a| a.0 == format!("{prefix}{file}") && a.2 == name).unwrap_or_else(|| panic!("no {name} in {file}: {got:?}"))

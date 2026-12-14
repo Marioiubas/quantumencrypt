@@ -23,6 +23,8 @@ thiserror = "2"
 time.workspace = true
 toml.workspace = true
 walkdir.workspace = true
+# Layer digests of container images are checked against the bytes (AQ-09).
+sha2.workspace = true
 x509-parser.workspace = true
 zip.workspace = true
 tree-sitter = { workspace = true, optional = true }

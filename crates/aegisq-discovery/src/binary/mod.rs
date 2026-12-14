@@ -22,6 +22,7 @@
 //! member path and offset, never member bytes.
 
 pub(crate) mod archive;
+pub(crate) mod digest;
 pub mod elf_pe;
 pub mod jar;
 pub mod limits;

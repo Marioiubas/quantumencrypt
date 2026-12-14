@@ -263,16 +263,24 @@ fn raw_tar(entries: &[(&str, E)]) -> Vec<u8> {
     b.into_inner().unwrap()
 }
 
+/// `sha256:<hex>` of `bytes`: fixtures carry real digests, as AegisQ
+/// checks each layer against its digest (AQ-09).
+fn sha256_of(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    format!("sha256:{}", sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
 /// An OCI layout tarball holding `layers` (blobs as given).
 fn oci_tarball(layers: &[Vec<u8>]) -> Vec<u8> {
-    let digest = |i: usize| format!("sha256:{}", format!("{i:02x}").repeat(32));
-    let descs: Vec<Value> = (0..layers.len()).map(|i| serde_json::json!({"digest": digest(i + 1)})).collect();
+    let digests: Vec<String> = layers.iter().map(|l| sha256_of(l)).collect();
+    let descs: Vec<Value> = digests.iter().map(|d| serde_json::json!({"digest": d})).collect();
     let manifest = serde_json::to_vec(&serde_json::json!({"schemaVersion": 2, "layers": descs})).unwrap();
-    let index = serde_json::to_vec(&serde_json::json!({"schemaVersion": 2, "manifests": [{"digest": digest(0xaa)}]})).unwrap();
+    let md = sha256_of(&manifest);
+    let index = serde_json::to_vec(&serde_json::json!({"schemaVersion": 2, "manifests": [{"digest": md}]})).unwrap();
     let mut files: Vec<(String, Vec<u8>)> = vec![("oci-layout".into(), b"{}".to_vec()), ("index.json".into(), index)];
-    files.push((format!("blobs/sha256/{}", &digest(0xaa)[7..]), manifest));
-    for (i, l) in layers.iter().enumerate() {
-        files.push((format!("blobs/sha256/{}", &digest(i + 1)[7..]), l.clone()));
+    files.push((format!("blobs/sha256/{}", &md[7..]), manifest));
+    for (d, l) in digests.iter().zip(layers) {
+        files.push((format!("blobs/sha256/{}", &d[7..]), l.clone()));
     }
     let entries: Vec<(&str, E)> = files.iter().map(|(n, b)| (n.as_str(), E::File(b))).collect();
     raw_tar(&entries)
@@ -295,6 +303,7 @@ fn a_layer_bomb_and_traversal_names_write_nothing_and_follow_nothing() {
         ("rootfs/etc/through-link.pem", E::File(KEY)),
         ("passwd-link", E::Symlink("/etc/passwd")),
     ]));
+    let (l1, l2) = (format!("evil.oci.tar!{}", sha256_of(&bomb)), format!("evil.oci.tar!{}", sha256_of(&traversal)));
     std::fs::write(dir.path().join("evil.oci.tar"), oci_tarball(&[bomb, traversal])).unwrap();
     let listing = |p: &Path| -> Vec<String> {
         let mut v: Vec<String> = walk(p).into_iter().map(|e| e.strip_prefix(p).unwrap().display().to_string()).collect();
@@ -305,8 +314,6 @@ fn a_layer_bomb_and_traversal_names_write_nothing_and_follow_nothing() {
 
     let r = scan_json(&["--image", dir.path().join("evil.oci.tar").to_str().unwrap()]);
     let warnings: Vec<&str> = r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
-    let l1 = format!("evil.oci.tar!sha256:{}", "01".repeat(32));
-    let l2 = format!("evil.oci.tar!sha256:{}", "02".repeat(32));
     assert_eq!(warnings.len(), 2, "{warnings:?}");
     assert!(warnings[0].starts_with(&format!("{l1}: stopped: the gzip stream inflates past 100:1 of its ")), "{warnings:?}");
     assert_eq!(warnings[1], format!("{l1}: 1 members over the 2097152-byte text cap were not scanned"));

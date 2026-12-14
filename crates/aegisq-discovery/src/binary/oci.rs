@@ -20,7 +20,10 @@
 //! references are followed. A digest is only used as a blob name when it is
 //! `algorithm:encoded` with a lowercase alphanumeric algorithm and an
 //! encoded part of letters, digits, `=`, `_` and `-` (so never `/` or `..`).
-//! Digests are labels: AegisQ does not hash blobs to verify them.
+//! Each layer blob is hashed and checked against its SHA-256 or SHA-512
+//! digest (AQ-09, [`check_digest`]); a layer that does not match is still
+//! scanned, labelled `unverified:<digest>`, with a warning. Manifests and
+//! the index are not checked.
 //!
 //! Each layer (gzip through `flate2`'s pure-Rust backend, or plain tar) is
 //! walked as a stream, never extracted: the scan's [`Budget`] is charged for
@@ -1016,20 +1019,28 @@ fn scan_layers(
     let mut scanned = BTreeSet::new();
     let mut warnings = Warnings::default();
     let max = session.budget.limits().max_artefact_bytes;
-    for layers in &images {
+    for mut layers in images {
         let mut vis = Visibility::default();
-        for (j, layer) in layers.iter().enumerate() {
-            if !scanned.insert(layer.label.clone()) {
+        for j in 0..layers.len() {
+            if !scanned.insert(layers[j].label.clone()) {
                 continue;
             }
-            let label = format!("{image}!{}", layer.label);
-            let blob = match src.read(&layer.path, max) {
+            let label = format!("{image}!{}", layers[j].label);
+            let blob = match src.read(&layers[j].path, max) {
                 Ok(blob) => blob,
                 Err(why) => {
                     warnings.warn(session, &label, format!("skipped a layer: {why}"));
                     continue;
                 }
             };
+            // The digest is checked against the bytes; a layer that does not
+            // match is still scanned, under an `unverified:` label (AQ-09).
+            if let Some((relabel, why)) = check_digest(&layers[j].label, &blob) {
+                warnings.warn(session, &label, why);
+                layers[j].label = relabel;
+            }
+            let label = format!("{image}!{}", layers[j].label);
+            let layers = &layers;
             let walked = walk_layer(&label, &blob, session, &mut |entry, session| {
                 let TarEntry { path, label, bytes } = entry;
                 vis.apply(&path, j, layers, &mut findings);
@@ -1048,6 +1059,18 @@ fn scan_layers(
     }
     warnings.finish(session, image);
     findings
+}
+
+/// Check a layer label that is a digest against the layer's bytes:
+/// `None` when it matches, or when the label is a path (a legacy docker
+/// save layer) and claims no digest; otherwise the label to use instead,
+/// `unverified:<digest>`, and the warning to give (AQ-09).
+fn check_digest(label: &str, blob: &[u8]) -> Option<(String, String)> {
+    let (alg, encoded) = label.split_once(':').filter(|_| blob_path(label).is_some())?;
+    let Some(hex) = super::digest::hex(alg, blob) else {
+        return Some((format!("unverified:{label}"), format!("digest algorithm '{alg}' is not checked; layer labelled unverified")));
+    };
+    (hex != encoded).then(|| (format!("unverified:{label}"), "the layer does not match its digest; labelled unverified".to_string()))
 }
 
 /// Walk one layer blob: a gzip-compressed or plain tar. An empty layer (no
@@ -1131,17 +1154,29 @@ pub(crate) mod tests {
         serde_json::to_vec(&v).unwrap()
     }
 
-    /// An OCI layout tarball of `layers` (blobs as given), one manifest.
+    /// `sha256:<hex>` of `bytes`.
+    pub(crate) fn sha256_of(bytes: &[u8]) -> String {
+        format!("sha256:{}", crate::binary::digest::hex("sha256", bytes).unwrap())
+    }
+
+    /// An OCI layout tarball of `layers` (blobs as given, under their real
+    /// digests), one manifest.
     pub(crate) fn oci_tar(layers: &[Vec<u8>]) -> Vec<u8> {
+        let real: Vec<String> = layers.iter().map(|l| sha256_of(l)).collect();
+        oci_tar_claiming(layers, &real)
+    }
+
+    /// As [`oci_tar`], with each layer stored under the digest given.
+    pub(crate) fn oci_tar_claiming(layers: &[Vec<u8>], digests: &[String]) -> Vec<u8> {
         let mut blobs: Vec<(String, Vec<u8>)> = Vec::new();
         let mut descs = Vec::new();
-        for (i, l) in layers.iter().enumerate() {
-            let d = digest(i as u8 + 1);
+        for (l, d) in layers.iter().zip(digests) {
+            let d = d.clone();
             descs.push(serde_json::json!({"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": d, "size": l.len()}));
             blobs.push((d, l.clone()));
         }
         let manifest = json(serde_json::json!({"schemaVersion": 2, "layers": descs}));
-        let md = digest(0xaa);
+        let md = sha256_of(&manifest);
         blobs.push((md.clone(), manifest));
         let index = json(serde_json::json!({"schemaVersion": 2, "manifests": [{"digest": md}]}));
         let mut entries: Vec<(String, Vec<u8>)> =
@@ -1360,7 +1395,7 @@ pub(crate) mod tests {
         let found = scan_bytes("img.tar", &image, &mut s).unwrap();
         assert_eq!(found.kind, "image");
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
-        let (l1, l2) = (digest(1), digest(2));
+        let (l1, l2) = (sha256_of(&layer1()), sha256_of(&layer2()));
         let rows: Vec<(String, Vec<String>)> = found.findings.iter().map(|f| (f.location.path.clone(), f.notes.clone())).collect();
         let hidden = |how: &str| format!("not in the image's final file system ({how}), but still shipped in layer {l1}");
         let row = |p: &str, n: Option<String>| {
@@ -1376,18 +1411,41 @@ pub(crate) mod tests {
         row(&format!("img.tar!{l2}!opt/cache/b.pem"), None);
     }
 
+    /// AQ-09: a layer's digest is checked against its bytes. A blob that
+    /// does not match is still scanned (its files ship in the image), but
+    /// labelled `unverified:` with a warning, so a report never names a
+    /// digest the bytes do not have. The scanner used to take the digest
+    /// from the manifest on trust.
+    #[test]
+    fn aq_09_a_layer_that_does_not_match_its_digest_is_labelled_unverified() {
+        let (l1, l2) = (layer1(), layer2());
+        let claimed = [digest(1), digest(2)];
+        let image = oci_tar_claiming(&[l1.clone(), l2.clone()], &claimed);
+        let mut s = session(Limits::default());
+        let found = scan_bytes("img.tar", &image, &mut s).unwrap();
+        assert!(found.findings.iter().all(|f| f.location.path.starts_with("img.tar!unverified:sha256:")), "{:?}", paths(&found));
+        assert_eq!(s.warnings.len(), 2, "{:?}", s.warnings);
+        assert!(s.warnings.iter().all(|w| w.contains("does not match its digest")), "{:?}", s.warnings);
+
+        let image = oci_tar(&[l1.clone(), l2]);
+        let mut s = session(Limits::default());
+        let found = scan_bytes("img.tar", &image, &mut s).unwrap();
+        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+        let real = sha256_of(&l1);
+        assert!(found.findings.iter().any(|f| f.location.path.starts_with(&format!("img.tar!{real}!"))), "{:?}", paths(&found));
+    }
+
     #[test]
     fn a_docker_save_tarball_is_scanned_with_its_layer_paths_as_labels() {
         let l1 = tar_of(&[("etc/k.pem", E::File(KEY))]);
         let l2 = tar_of(&[("etc/.wh.k.pem", E::File(b"")), ("app/k2.pem", E::File(KEY))]);
-        let manifest =
-            json(serde_json::json!([{"Config": "c.json", "Layers": ["aaa/layer.tar", format!("blobs/sha256/{}", "b".repeat(64))]}]));
-        let b2 = format!("blobs/sha256/{}", "b".repeat(64));
+        let d2 = sha256_of(&l2);
+        let b2 = format!("blobs/sha256/{}", &d2[7..]);
+        let manifest = json(serde_json::json!([{"Config": "c.json", "Layers": ["aaa/layer.tar", b2.clone()]}]));
         let tar = tar_of(&[("aaa/layer.tar", E::File(&l1)), (b2.as_str(), E::File(&l2)), ("manifest.json", E::File(&manifest))]);
         let mut s = session(Limits::default());
         let found = scan_bytes("d.tar", &tar, &mut s).unwrap();
         assert_eq!(found.kind, "image");
-        let d2 = format!("sha256:{}", "b".repeat(64));
         assert_eq!(paths(&found), ["d.tar!aaa/layer.tar!etc/k.pem".to_string(), format!("d.tar!{d2}!app/k2.pem")]);
         assert!(found.findings[0].notes.last().unwrap().contains(&format!("deleted by a whiteout in layer {d2}")));
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
@@ -1488,7 +1546,7 @@ pub(crate) mod tests {
         #[cfg(unix)]
         {
             // A blob replaced by a symbolic link is refused, not followed.
-            let blob = root.join(format!("blobs/sha256/{}", &digest(1)[7..]));
+            let blob = root.join(format!("blobs/sha256/{}", &sha256_of(&layer1())[7..]));
             std::fs::remove_file(&blob).unwrap();
             std::os::unix::fs::symlink("/etc/passwd", &blob).unwrap();
             let r = scan_image(root, &opts).unwrap();

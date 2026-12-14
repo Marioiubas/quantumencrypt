@@ -185,7 +185,13 @@ fn scanning_this_repository_ignores_fixtures_in_rust_string_literals() {
 
     let with = scan(&crates, &[]);
     let syntax = rows_of(&with);
-    assert_eq!(in_discovery(&syntax), Vec::<Row>::new());
+    // The one real use (AQ-09): binary/digest.rs hashes image layers with
+    // SHA-256 and SHA-512, and syntax analysis must report exactly that.
+    let digest = "aegisq-discovery/src/binary/digest.rs";
+    let (real, rest): (Vec<Row>, Vec<Row>) = in_discovery(&syntax).into_iter().partition(|r| r.0 == digest);
+    assert_eq!(rest, Vec::<Row>::new());
+    let named: Vec<(&str, &str)> = real.iter().map(|r| (r.2.as_str(), r.3.as_str())).collect();
+    assert_eq!(named, [("SHA-256", "rs.hash"), ("SHA-512", "rs.hash")], "{real:?}");
     // Every .rs file was parsed; none fell back to line rules.
     assert_eq!(with["stats"]["syntax_fallbacks"], 0, "{}", with["stats"]);
     // Code that does use crypto APIs is still reported (aegisq-bench names
