@@ -1190,7 +1190,8 @@ pub struct ReferencePart<'a> {
 /// holds for the view. A detector can raise the class, so the request is
 /// decided at every class from `provenance_class` to `class` and the most
 /// restrictive decision stands (among equals, the one at the higher
-/// class). For tests that compare the model with the decision engine
+/// class, with the transforms of both, and a deny for two reroutes to
+/// different targets; AQ-02). For tests that compare the model with the decision engine
 /// before built-ins, limits and modes; the model is written apart from the
 /// engine and shares only the coverage of one element by one flow.
 #[doc(hidden)]
@@ -1223,10 +1224,22 @@ pub fn reference_decision_parts(
             }
             views.push(base);
         }
-        let dec = reference(policy, &union, &views, dest, op, as_of, scope);
-        if best.as_ref().is_none_or(|b| dec.outcome.restrictiveness() >= b.outcome.restrictiveness()) {
-            best = Some(dec);
-        }
+        let mut dec = reference(policy, &union, &views, dest, op, as_of, scope);
+        best = match best.take() {
+            Some(b) if b.outcome.restrictiveness() > dec.outcome.restrictiveness() => Some(b),
+            // Equals (AQ-02): the transforms of both apply, and two reroutes
+            // to different targets deny.
+            Some(b) if b.outcome == dec.outcome => {
+                if dec.outcome == format::Outcome::AllowWithTransform {
+                    dec.transforms = engine::combine_transforms(b.transforms.iter().chain(dec.transforms.iter()).copied());
+                } else if dec.outcome == format::Outcome::Reroute && b.reroute_to != dec.reroute_to {
+                    dec =
+                        ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None, waivers: Vec::new() };
+                }
+                Some(dec)
+            }
+            _ => Some(dec),
+        };
     }
     best.unwrap_or(ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None, waivers: Vec::new() })
 }
@@ -1310,9 +1323,7 @@ fn decide_waived(
     }
     Ok(match best {
         None => (dec, None),
-        Some((g, id)) => {
-            (Dec { rank: g.restrictiveness(), transforms: Vec::new(), reroute: None }, Some(id.to_string()))
-        }
+        Some((g, id)) => (Dec { rank: g.restrictiveness(), transforms: Vec::new(), reroute: None }, Some(id.to_string())),
     })
 }
 

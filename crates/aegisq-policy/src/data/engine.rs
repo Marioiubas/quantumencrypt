@@ -1149,9 +1149,14 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
             would_be = d.would_be;
         }
         exercised.extend(d.exercised.iter().cloned());
-        if out.as_ref().is_none_or(|o| d.outcome.restrictiveness() >= o.outcome.restrictiveness()) {
-            out = Some(d);
-        }
+        out = Some(match out.take() {
+            None => d,
+            Some(o) if d.outcome.restrictiveness() > o.outcome.restrictiveness() => d,
+            Some(o) if d.outcome.restrictiveness() < o.outcome.restrictiveness() => o,
+            // Equals: the decision at the higher class, keeping what the
+            // lower one required (AQ-02).
+            Some(o) => merge_equal(o, d),
+        });
     }
     // `low <= high` always holds, so at least one class was decided.
     let mut d = out.unwrap_or_else(|| evaluate_at(policy, facts, r));
@@ -1163,6 +1168,39 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
     }
     d.class = high;
     d
+}
+
+/// Combine two decisions of equal restrictiveness made at two classes, `hi`
+/// at the higher one. Before AQ-02 the higher decision replaced the lower
+/// one whole, so a detector that raised the class could drop a transform the
+/// lower class required. Now the transforms of both apply; two reroutes to
+/// different targets cannot both be honoured and deny
+/// (`aegisq.reroute-failed`).
+fn merge_equal(lo: Decision, mut hi: Decision) -> Decision {
+    match hi.outcome {
+        Outcome::AllowWithTransform => {
+            hi.transforms = combine_transforms(lo.transforms.iter().chain(hi.transforms.iter()).copied());
+            if lo.effective_class > hi.effective_class {
+                hi.effective_class = lo.effective_class;
+            }
+        }
+        Outcome::Reroute if lo.reroute_to != hi.reroute_to => {
+            hi.outcome = Outcome::Deny;
+            hi.reroute_to = None;
+            hi.transforms.clear();
+            hi.rules.retain(|x| x != REROUTE_FAILED);
+            hi.rules.insert(0, REROUTE_FAILED.to_string());
+        }
+        _ => {}
+    }
+    for r in lo.rules {
+        if !hi.rules.contains(&r) {
+            hi.rules.push(r);
+        }
+    }
+    // `waivers` stays the higher decision's: the waivers that decided it.
+    // Every waiver either decision used is in `exercised` all the same.
+    hi
 }
 
 /// Decide one request with its flows judged at `r.class`.

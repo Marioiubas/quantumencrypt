@@ -52,7 +52,7 @@ fn decide(p: &DataPolicy, body: &str) -> Decision {
 }
 
 const PAYMENTS: &str = "scope = { project = \"payments\" }\n"; // fail-closed in the example org
-// A counter for the PII limit, which a missing counter now trips (AQ-03).
+                                                               // A counter for the PII limit, which a missing counter now trips (AQ-03).
 const TO_EU: &str = "operation = \"llm.chat\"\ndestination = \"openai-eu-gpt\"\ncounters = { distinct_entities = 1 }\n";
 
 // ---------------------------------------------------------------------------
@@ -451,6 +451,7 @@ fn with_detection(g: &mut Lcg, f: &Facts) -> Option<Facts> {
 fn property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow() {
     let mut g = Lcg(0x5eed_019e);
     let (mut policies, mut compared, mut tightened, mut raised, mut keyed, mut multi) = (0, 0, 0, 0, 0, 0);
+    let mut same_transform = 0;
     while policies < 400 {
         let text = gen_policy(&mut g);
         let p = parse_policy(&text);
@@ -463,6 +464,11 @@ fn property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow() {
             let ctx = || format!("policy:\n{text}\nbefore {b:?}\nafter {a:?}\nfacts before {before:?}\nfacts after {after:?}");
             assert!(a.outcome.restrictiveness() >= b.outcome.restrictiveness(), "the outcome loosened: {}", ctx());
             assert!(a.would_be.restrictiveness() >= b.would_be.restrictiveness(), "would_be loosened: {}", ctx());
+            // AQ-02: at an equal allow-with-transform, no transform is dropped.
+            if a.outcome == Outcome::AllowWithTransform && b.outcome == Outcome::AllowWithTransform {
+                assert!(b.transforms.iter().all(|t| a.transforms.contains(t)), "a transform was dropped: {}", ctx());
+                same_transform += 1;
+            }
             compared += 1;
             if a.outcome.restrictiveness() > b.outcome.restrictiveness() {
                 tightened += 1;
@@ -483,6 +489,7 @@ fn property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow() {
     assert!(raised >= 2_000, "detections that raised the class: {raised}");
     assert!(keyed >= 10_000, "requests under detection-keyed permissive flows: {keyed}");
     assert!(multi >= 10_000, "multi-part requests: {multi}");
+    assert!(same_transform >= 200, "allow-with-transform before and after: {same_transform}");
 }
 
 #[test]

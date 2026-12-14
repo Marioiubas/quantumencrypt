@@ -1745,6 +1745,31 @@ fn w1_19d_mode_and_destination_waivers_follow_the_strict_reading_too() {
 /// `customer-content`.
 const FROM_CRM_EXAMPLE: &str = "{ role = \"user\", source = { mcp_server = \"crm\", tool = \"get_customer\" } }";
 
+#[test]
+fn aq_02_a_detection_keeps_the_lower_class_transform() {
+    // AQ-02: with a detection that raises the class, the request is decided
+    // at each class from its provenance class up. Two allow-with-transform
+    // decisions of equal restrictiveness used to resolve to the higher
+    // class's alone, so the email detection below dropped the drop-field
+    // the internal flow required. Both transforms now apply.
+    let extra = "\n[[flow]]\nid = \"t-internal-dropfield\"\n\
+                 match = { class = [\"internal\"], categories = [\"uncategorised\", \"pii\"], destination = [\"openai-eu-gpt\"] }\n\
+                 transform = { kind = \"drop-field\" }\noutcome = \"allow-with-transform\"\n\
+                 \n[[flow]]\nid = \"t-conf-uncat-redact\"\n\
+                 match = { class = [\"confidential\"], categories = [\"uncategorised\"], destination = [\"openai-eu-gpt\"] }\n\
+                 transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n\n[mode]";
+    let p = org_with("\n[mode]", extra);
+    let counters = "counters = { distinct_entities = 1 }\n";
+    let plain = "parts = [{ label = \"Corp-Internal\" }]\n";
+    let email = "parts = [{ label = \"Corp-Internal\", detections = [{ detector = \"email\", count = 1 }] }]\n";
+    let d = decide(&p, &format!("{PAYMENTS}{counters}{}{plain}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, engine::transforms_label(&d.transforms)), (Outcome::AllowWithTransform, "drop-field".to_string()));
+    let d = decide(&p, &format!("{PAYMENTS}{counters}{}{email}", to("openai-eu-gpt")));
+    assert_eq!(d.outcome, Outcome::AllowWithTransform, "{:?}", d.rules);
+    assert_eq!(engine::transforms_label(&d.transforms), "drop-field+redact");
+    assert!(d.rules.iter().any(|r| r == "t-internal-dropfield"), "{:?}", d.rules);
+}
+
 /// Counters that exceed no limit: the differential tests compare flows and
 /// waivers, which the reference model decides without limits.
 fn zero_counters() -> Counters {
