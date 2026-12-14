@@ -109,7 +109,7 @@ Accepting TLS 1.2 sets `classical_offered`, because TLS 1.2 has no standardised 
 
 **Suppressions are flags, not deletions.** `aegisq:ignore` sets `Finding.suppressed` to the reason. Every writer filters on `AssessedFinding::is_active()` for counts and gates, and still shows the suppressed finding somewhere a reviewer will see it.
 
-**Merged components in the CBOM, identity per occurrence.** All occurrences of one algorithm become one `algorithm` component with `evidence.occurrences`, and all manifests that name one library one `library` component. The component's `aegisq:priority` is that of its worst occurrence; each occurrence's own fingerprint, usage, priority, status and scope travel in its `aegisq:occurrenceIdentity` property, so reading the CBOM back loses no finding.
+**Merged components in the CBOM, identity per occurrence.** All occurrences of one algorithm become one `algorithm` component with `evidence.occurrences`, and all manifests that name one library one `library` component. The component's `aegisq:priority` is that of its worst occurrence; each occurrence's own fingerprint, usage, priority, status and scope travel in its `aegisq:occurrenceIdentity` property, so reading the CBOM back loses no finding. A CBOM that cannot be read whole is refused rather than read in part (code review of 2026-12-14, AQ-06): a reportable asset without identities beside identified ones, a component with `cryptoProperties` whose type is not `cryptographic-asset`, a repeated `bom-ref`, or a repeated fingerprint. Any note the reader makes about what it left out is printed by `policy check` as well as by `diff`.
 
 ## Build and supply chain
 

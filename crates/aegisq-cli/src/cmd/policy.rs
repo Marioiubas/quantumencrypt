@@ -101,6 +101,11 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
             a.report.display()
         );
     }
+    // What the CBOM reader left out, so a gate never passes silently on an
+    // input it read only in part (AQ-06).
+    for n in &snapshot.notes {
+        eprintln!("aegisq: note: {}: {n}", a.report.display());
+    }
 
     #[cfg(feature = "experimental-ai")]
     let ai_assets = ai_assets(&a.report, &bytes, &ruleset)?;

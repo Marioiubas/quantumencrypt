@@ -341,17 +341,21 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    fn new(all: &[&'a Component]) -> Self {
+    /// A `bom-ref` must be unique in a BOM (CycloneDX 1.6); a duplicate is
+    /// refused rather than resolved first-wins (AQ-06).
+    fn new(all: &[&'a Component]) -> Result<Self, CbomError> {
         let mut components = BTreeMap::new();
         let mut algorithms = BTreeMap::new();
         for c in all {
             let Some(r) = c.bom_ref.as_deref() else { continue };
-            components.entry(r).or_insert(*c);
+            if components.insert(r, *c).is_some() {
+                return Err(CbomError::Invalid(format!("bom-ref {:?} appears more than once", clean(r))));
+            }
             if c.crypto.as_ref().is_some_and(|p| p.asset_type == "algorithm") && !algorithms.contains_key(r) {
                 algorithms.insert(r, algorithm_of(c));
             }
         }
-        Index { components, algorithms }
+        Ok(Index { components, algorithms })
     }
 
     fn algorithm(&self, r: Option<&str>) -> Option<Algorithm> {
@@ -473,12 +477,23 @@ fn is_fingerprint(s: &str) -> bool {
 /// Findings of a CBOM with AegisQ's per-occurrence identities.
 fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<Vec<AssessedFinding>, CbomError> {
     let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     let mut unidentified = 0;
     for c in all {
         let occurrences = c.evidence.as_ref().map(|e| e.occurrences.as_slice()).unwrap_or_default();
         let ids: Vec<&str> =
             c.properties.iter().filter(|p| p.name == OCCURRENCE_PROPERTY).map(|p| p.value.as_deref().unwrap_or("")).collect();
         if ids.is_empty() {
+            // A reportable asset without identities in a CBOM that has them
+            // elsewhere cannot be compared, and leaving it out would read
+            // its findings as resolved (AQ-06).
+            if !occurrences.is_empty() && c.kind == "cryptographic-asset" && asset_of(c, index).is_some() {
+                return Err(CbomError::Invalid(format!(
+                    "component {:?} has occurrences but no {OCCURRENCE_PROPERTY}, while other components have one; \
+                     a CBOM is read either with every occurrence identified or with none",
+                    component_ref(c)
+                )));
+            }
             unidentified += usize::from(!occurrences.is_empty());
             continue;
         }
@@ -518,7 +533,13 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<V
                 rationale: String::new(),
                 recommendation: String::new(),
             };
-            out.push(AssessedFinding { finding: f, assessment, fingerprint: id.fingerprint.to_ascii_lowercase() });
+            let fingerprint = id.fingerprint.to_ascii_lowercase();
+            if !seen.insert(fingerprint.clone()) {
+                // Two findings under one fingerprint would collapse into one
+                // when compared (AQ-06).
+                return Err(CbomError::Invalid(format!("fingerprint {fingerprint:?} appears more than once")));
+            }
+            out.push(AssessedFinding { finding: f, assessment, fingerprint });
         }
     }
     if unidentified > 0 {
@@ -608,7 +629,17 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     }
     let mut all = Vec::new();
     flatten(&bom.components, &mut all);
-    let index = Index::new(&all);
+    // A component that carries cryptoProperties but whose type is not
+    // `cryptographic-asset` (a misspelt type, for instance) would be skipped
+    // and its findings would read as resolved (AQ-06).
+    if let Some(c) = all.iter().find(|c| c.kind != "cryptographic-asset" && c.crypto.is_some()) {
+        return Err(CbomError::Invalid(format!(
+            "component {:?} has cryptoProperties but type {:?}, not \"cryptographic-asset\"",
+            component_ref(c),
+            clean(&c.kind)
+        )));
+    }
+    let index = Index::new(&all)?;
     let identified = all.iter().any(|c| c.properties.iter().any(|p| p.name == OCCURRENCE_PROPERTY));
     let mut notes = Vec::new();
     let findings = if identified { exact(&all, &index, &mut notes)? } else { best_effort(&all, &index, &mut notes) };

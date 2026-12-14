@@ -441,3 +441,66 @@ fn foreign_strings_are_capped_and_stripped_of_control_characters() {
     assert!(f.finding.name().chars().count() <= cbom_in::MAX_STRING_CHARS + 1);
     assert_eq!(f.finding.location.path, "src/ a.py");
 }
+
+/// AQ-06: four inputs that used to make a finding read as resolved, so a
+/// diff or a policy gate passed on a CBOM read only in part. Each is now
+/// refused.
+#[test]
+fn aq_06_a_cbom_read_only_in_part_is_refused() {
+    let good: Value = serde_json::from_slice(&cbom_bytes(&report())).unwrap();
+    let refused = |doc: &Value, why: &str| {
+        let e = Snapshot::from_bytes(&serde_json::to_vec(doc).unwrap()).map(|_| ()).unwrap_err().to_string();
+        assert!(e.contains(why), "expected {why:?}: {e}");
+    };
+    let comps = |d: &mut Value| d["components"].as_array_mut().unwrap().clone();
+    let first_with =
+        |d: &Value, pred: &dyn Fn(&Value) -> bool| d["components"].as_array().unwrap().iter().position(pred).expect("such a component");
+    let identified = |c: &Value| {
+        c["type"] == "cryptographic-asset"
+            && c["properties"].as_array().is_some_and(|p| p.iter().any(|p| p["name"] == "aegisq:occurrenceIdentity"))
+    };
+
+    // 1. A reportable asset without identities beside identified ones.
+    let mut d = good.clone();
+    let i = first_with(&d, &identified);
+    d["components"][i]["properties"].as_array_mut().unwrap().retain(|p| p["name"] != "aegisq:occurrenceIdentity");
+    refused(&d, "no aegisq:occurrenceIdentity");
+
+    // 2. A misspelt component type on a component with cryptoProperties.
+    let mut d = good.clone();
+    let i = first_with(&d, &identified);
+    d["components"][i]["type"] = json!("cryptographic_asset");
+    refused(&d, "has cryptoProperties but type");
+
+    // 3. A duplicate bom-ref.
+    let mut d = good.clone();
+    let mut all = comps(&mut d);
+    let i = first_with(&d, &identified);
+    let mut twin = all[i].clone();
+    twin["evidence"] = json!({});
+    twin["properties"] = json!([]);
+    all.push(twin);
+    d["components"] = Value::Array(all);
+    refused(&d, "appears more than once");
+
+    // 4. Two occurrences under one fingerprint.
+    let mut d = good.clone();
+    let mut ids: Vec<(usize, usize)> = Vec::new();
+    for (ci, c) in d["components"].as_array().unwrap().iter().enumerate() {
+        for (pi, p) in c["properties"].as_array().map(|v| v.as_slice()).unwrap_or_default().iter().enumerate() {
+            if p["name"] == "aegisq:occurrenceIdentity" {
+                ids.push((ci, pi));
+            }
+        }
+    }
+    assert!(ids.len() >= 2);
+    let first: Value = serde_json::from_str(d["components"][ids[0].0]["properties"][ids[0].1]["value"].as_str().unwrap()).unwrap();
+    let (ci, pi) = ids[1];
+    let mut second: Value = serde_json::from_str(d["components"][ci]["properties"][pi]["value"].as_str().unwrap()).unwrap();
+    second["fingerprint"] = first["fingerprint"].clone();
+    d["components"][ci]["properties"][pi]["value"] = json!(second.to_string());
+    refused(&d, "appears more than once");
+
+    // The unchanged CBOM still reads.
+    read_cbom(&serde_json::to_vec(&good).unwrap());
+}
