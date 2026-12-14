@@ -251,9 +251,10 @@ fn read(home: &Path, rel: &str, scan_root: Option<&Path>) -> Result<Vec<u8>, Ski
     if meta.len() > mcp::MAX_FILE as u64 {
         return Err(Skip::Warn(format!("over {} bytes; not read", mcp::MAX_FILE)));
     }
-    let file = std::fs::File::open(&path).map_err(kind)?;
-    let opened = file.metadata().map_err(kind)?;
-    if !same_file(&meta, &opened) {
+    // Opened without following a link and without blocking on a FIFO
+    // swapped in since the check (AQ-08).
+    let (file, opened) = crate::fsread::open_regular(&path, false).map_err(kind)?;
+    if !crate::fsread::same_file(&meta, &opened) {
         return Err(Skip::Warn("changed while it was opened; not read".into()));
     }
     let mut bytes = Vec::new();
@@ -262,18 +263,6 @@ fn read(home: &Path, rel: &str, scan_root: Option<&Path>) -> Result<Vec<u8>, Ski
         return Err(Skip::Warn(format!("over {} bytes; not read", mcp::MAX_FILE)));
     }
     Ok(bytes)
-}
-
-/// Whether the opened file is the one checked by path.
-#[cfg(unix)]
-fn same_file(checked: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    opened.is_file() && checked.dev() == opened.dev() && checked.ino() == opened.ino()
-}
-
-#[cfg(not(unix))]
-fn same_file(checked: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
-    opened.is_file() && checked.len() == opened.len() && checked.modified().ok() == opened.modified().ok()
 }
 
 #[cfg(test)]

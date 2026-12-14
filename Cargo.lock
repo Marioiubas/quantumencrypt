@@ -81,6 +81,7 @@ dependencies = [
  "flate2",
  "globset",
  "hcl-rs",
+ "libc",
  "object",
  "regex",
  "serde",

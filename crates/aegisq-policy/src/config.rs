@@ -121,6 +121,9 @@ pub enum ConfigError {
     Invalid(String),
 }
 
+/// Policy files (`aegisq.toml`) larger than this are refused unparsed.
+pub const MAX_POLICY_BYTES: usize = 1024 * 1024;
+
 fn check_years(name: &str, v: f64) -> Result<f64, ConfigError> {
     if v.is_finite() && (0.0..=200.0).contains(&v) {
         Ok(v)
@@ -130,9 +133,23 @@ fn check_years(name: &str, v: f64) -> Result<f64, ConfigError> {
 }
 
 impl Policy {
+    /// Read and parse a policy file of at most [`MAX_POLICY_BYTES`].
     pub fn from_file(path: &Path) -> Result<Self, ConfigError> {
-        let text = std::fs::read_to_string(path).map_err(|e| ConfigError::Io(path.display().to_string(), e))?;
-        Self::from_toml(&text)
+        use std::io::Read;
+        let io = |e| ConfigError::Io(path.display().to_string(), e);
+        let mut bytes = Vec::new();
+        std::fs::File::open(path).and_then(|f| f.take(MAX_POLICY_BYTES as u64 + 1).read_to_end(&mut bytes)).map_err(io)?;
+        Self::from_bytes(&path.display().to_string(), &bytes)
+    }
+
+    /// Parse a policy file already read, refusing one larger than
+    /// [`MAX_POLICY_BYTES`] (AQ-08). `name` is for the error only.
+    pub fn from_bytes(name: &str, bytes: &[u8]) -> Result<Self, ConfigError> {
+        if bytes.len() > MAX_POLICY_BYTES {
+            return Err(ConfigError::Invalid(format!("{name} is larger than {MAX_POLICY_BYTES} bytes; not read")));
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| ConfigError::Parse(format!("{name} is not UTF-8")))?;
+        Self::from_toml(text)
     }
 
     pub fn from_toml(text: &str) -> Result<Self, ConfigError> {

@@ -35,6 +35,7 @@ pub mod ai;
 pub mod ast;
 pub mod binary;
 pub mod deps;
+mod fsread;
 #[doc(hidden)]
 pub mod fuzz;
 pub mod kms;
@@ -400,19 +401,35 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
             stats.skipped_excluded += 1;
             continue;
         }
-        match entry.metadata() {
-            Ok(m) if m.len() > opts.max_file_bytes && !reads_large_artefact(entry.path(), m.len(), &session.budget) => {
-                stats.skipped_too_large += 1;
-                continue;
-            }
+        // Type and size come from the open handle, and the read goes through
+        // it, so a file swapped after the walk listed it (for a link, a FIFO
+        // or something larger) is not read past the cap (AQ-08). The scan
+        // root itself may be a link the user named.
+        let (file, meta) = match fsread::open_regular(entry.path(), entry.depth() == 0) {
+            Ok(x) => x,
             Err(e) => {
                 warnings.push(format!("{rel}: {e}"));
                 continue;
             }
-            _ => {}
-        }
-        match std::fs::read(entry.path()) {
-            Ok(bytes) => {
+        };
+        let mut bytes = Vec::new();
+        let cap = if meta.len() <= opts.max_file_bytes {
+            opts.max_file_bytes
+        } else if reads_large_artefact(&file, meta.len(), &session.budget, &mut bytes) {
+            session.budget.limits().max_artefact_bytes
+        } else {
+            stats.skipped_too_large += 1;
+            continue;
+        };
+        let read = fsread::read_rest(&file, cap, &mut bytes);
+        drop(file);
+        match read {
+            Ok(false) => {
+                stats.skipped_too_large += 1;
+                warnings.push(format!("{rel}: grew past {cap} bytes while it was read; not scanned"));
+            }
+            Err(e) => warnings.push(format!("{rel}: {e}")),
+            Ok(true) => {
                 let fallbacks = stats.syntax_fallbacks;
                 let handled = session.handled;
                 let mut found = scan_bytes_in(&rel, &bytes, &mut stats, &mut session);
@@ -432,7 +449,6 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 }
                 ai_assets.append(&mut assets);
             }
-            Err(e) => warnings.push(format!("{rel}: {e}")),
         }
     }
     read_kms_exports(exports.iter().filter(|x| !x.done), opts, &mut stats, &mut session, &mut findings, &mut warnings);
@@ -517,18 +533,19 @@ fn read_kms_export(
     stats: &mut ScanStats,
     session: &mut binary::Session,
 ) -> Option<Vec<Finding>> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(path).and_then(|f| f.take(opts.max_file_bytes.saturating_add(1)).read_to_end(&mut bytes));
-    if let Err(e) = read {
-        session.warn(rel, e);
-        return Some(Vec::new());
-    }
-    if bytes.len() as u64 > opts.max_file_bytes {
+    // Named by the user, so a link is followed; a FIFO is still refused.
+    let bytes = match fsread::read_regular(path, true, opts.max_file_bytes) {
+        Ok(b) => b,
+        Err(e) => {
+            session.warn(rel, e);
+            return Some(Vec::new());
+        }
+    };
+    let Some(bytes) = bytes else {
         stats.skipped_too_large += 1;
         session.warn(rel, format_args!("KMS export larger than {} bytes; not read", opts.max_file_bytes));
         return Some(Vec::new());
-    }
+    };
     match kms::cli_json::scan_export(rel, &bytes, session) {
         Some(found) => {
             stats.files_scanned += 1;
@@ -542,15 +559,14 @@ fn read_kms_export(
 /// Whether a file over the text size cap is still read: an artefact whose
 /// module reads large files ([`binary::ArtefactKind::reads_large_files`]),
 /// within [`binary::Limits::max_artefact_bytes`]. Only its first bytes are
-/// read to tell.
-fn reads_large_artefact(path: &Path, len: u64, budget: &binary::Budget) -> bool {
+/// read to tell, into `head`, where the rest of the read continues.
+fn reads_large_artefact(file: &std::fs::File, len: u64, budget: &binary::Budget, head: &mut Vec<u8>) -> bool {
     use std::io::Read;
     if !binary::ArtefactKind::any_reads_large_files() || budget.check_artefact(len).is_err() {
         return false;
     }
-    let mut head = Vec::with_capacity(binary::SNIFF_BYTES);
-    match std::fs::File::open(path).and_then(|f| f.take(binary::SNIFF_BYTES as u64).read_to_end(&mut head)) {
-        Ok(_) => binary::sniff(&head).is_some_and(binary::ArtefactKind::reads_large_files),
+    match file.take(binary::SNIFF_BYTES as u64).read_to_end(head) {
+        Ok(_) => binary::sniff(head).is_some_and(binary::ArtefactKind::reads_large_files),
         Err(_) => false,
     }
 }

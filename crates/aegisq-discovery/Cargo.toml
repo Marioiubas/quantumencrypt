@@ -34,6 +34,10 @@ tree-sitter-javascript = { workspace = true, optional = true }
 tree-sitter-c-sharp = { workspace = true, optional = true }
 tree-sitter-rust = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# O_NOFOLLOW and O_NONBLOCK for opening files found by the walk (AQ-08).
+libc.workspace = true
+
 [features]
 default = ["ast"]
 # Syntax-aware source analysis (tree-sitter: C runtime and grammars).

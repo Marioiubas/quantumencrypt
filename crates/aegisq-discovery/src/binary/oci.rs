@@ -736,6 +736,7 @@ impl<'a> Source<'a> {
 fn read_layout_file(root: &Path, rel: &str, cap: u64) -> Result<Vec<u8>, String> {
     let parts: Vec<&str> = rel.split('/').collect();
     let mut path = root.to_path_buf();
+    let mut checked = None;
     for (i, part) in parts.iter().enumerate() {
         if part.is_empty() || *part == "." || *part == ".." {
             return Err(format!("{rel}: not a plain relative name"));
@@ -750,12 +751,16 @@ fn read_layout_file(root: &Path, rel: &str, cap: u64) -> Result<Vec<u8>, String>
         if last && meta.len() > cap {
             return Err(format!("{rel}: {}", LimitExceeded::Size { limit: cap, size: meta.len() }));
         }
+        checked = Some(meta);
+    }
+    // The file opened must be the one checked: not a link or FIFO swapped in
+    // since, and not blocking on one (AQ-08).
+    let (file, opened) = crate::fsread::open_regular(&path, false).map_err(|e| format!("{rel}: {}", clean(e)))?;
+    if !checked.is_some_and(|m| crate::fsread::same_file(&m, &opened)) {
+        return Err(format!("{rel}: changed while it was opened; not read"));
     }
     let mut out = Vec::new();
-    std::fs::File::open(&path)
-        .and_then(|f| f.take(cap.saturating_add(1)).read_to_end(&mut out))
-        .map_err(|e| format!("{rel}: {}", clean(e)))?;
-    if out.len() as u64 > cap {
+    if !crate::fsread::read_rest(&file, cap, &mut out).map_err(|e| format!("{rel}: {}", clean(e)))? {
         return Err(format!("{rel}: {}", LimitExceeded::Size { limit: cap, size: out.len() as u64 }));
     }
     Ok(out)

@@ -90,10 +90,46 @@ fn load_policy(explicit: Option<&Path>, root: &Path) -> Result<(Policy, Option<P
         return Ok((Policy::from_file(p)?, Some(p.to_path_buf())));
     }
     let candidate = if root.is_dir() { root.join("aegisq.toml") } else { root.with_file_name("aegisq.toml") };
-    if candidate.is_file() {
-        return Ok((Policy::from_file(&candidate)?, Some(candidate)));
+    match read_found(&candidate, aegisq_policy::config::MAX_POLICY_BYTES as u64)? {
+        Some(bytes) => Ok((Policy::from_bytes(&candidate.display().to_string(), &bytes)?, Some(candidate))),
+        None => Ok((Policy::default(), None)),
     }
-    Ok((Policy::default(), None))
+}
+
+/// Read a file AegisQ found in a scanned tree rather than one the user
+/// named: a symbolic link is refused, never followed, so a planted link
+/// cannot make AegisQ read (and quote back in an error) a file elsewhere,
+/// and a FIFO does not block. The type comes from the open handle and the
+/// read stops one byte past `cap` (AQ-08). `None`: there is no such file.
+fn read_found(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let shown = path.display();
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {shown}")),
+        Ok(m) if m.file_type().is_symlink() => {
+            bail!("{shown} is a symbolic link; not followed (name the file with --config to use it)")
+        }
+        Ok(m) if !m.is_file() => return Ok(None),
+        Ok(_) => {}
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).with_context(|| format!("reading {shown}: it changed while it was opened"))?;
+    if !file.metadata().with_context(|| format!("reading {shown}"))?.is_file() {
+        bail!("{shown} changed while it was opened; not read");
+    }
+    let mut bytes = Vec::new();
+    file.take(cap + 1).read_to_end(&mut bytes).with_context(|| format!("reading {shown}"))?;
+    if bytes.len() as u64 > cap {
+        bail!("{shown} is larger than {cap} bytes; not read");
+    }
+    Ok(Some(bytes))
 }
 
 /// Write an output file. Reports map an organisation's weaknesses, so on Unix
