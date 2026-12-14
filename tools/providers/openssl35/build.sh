@@ -50,7 +50,16 @@ done
 prefix=${prefix:-${AEGISQ_OPENSSL35_PREFIX:-$HOME/.cache/aegisq/openssl-3.5}}
 [ -f "$prefix/include/openssl/opensslv.h" ] ||
     fail "no OpenSSL headers in $prefix/include (build OpenSSL 3.5 with scripts/build_openssl.sh)"
-[ -e "$prefix/lib/libcrypto.so" ] || fail "no libcrypto.so in $prefix/lib"
+# macOS names the shared library .dylib and its linker has no
+# --disable-new-dtags (Mach-O records the rpath as LC_RPATH).
+if [ "$(uname -s)" = Darwin ]; then
+    libcrypto=libcrypto.dylib
+    dtags=()
+else
+    libcrypto=libcrypto.so
+    dtags=(-Wl,--disable-new-dtags)
+fi
+[ -e "$prefix/lib/$libcrypto" ] || fail "no $libcrypto in $prefix/lib"
 prefix=$(cd "$prefix" && pwd)
 
 if [ -z "$out" ]; then
@@ -71,6 +80,6 @@ fi
 tmp="$out.tmp.$$"
 trap 'rm -f "$tmp"' EXIT
 "${CC:-cc}" "${flags[@]}" -I"$prefix/include" -o "$tmp" "$here/harness.c" \
-    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -Wl,--disable-new-dtags -lcrypto
+    -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" ${dtags[@]+"${dtags[@]}"} -lcrypto
 mv -f "$tmp" "$out"
 echo "$out"
