@@ -844,9 +844,9 @@ fn generated_waivers() -> String {
             "2027-07-31",
         ),
         w(
-            "eu-transform-eval",
+            "eu-warn-eval",
             "flow",
-            "class = [\"confidential\"], destination = [\"openai-eu-gpt\"], outcome = \"allow-with-transform\"",
+            "class = [\"confidential\"], destination = [\"openai-eu-gpt\"], outcome = \"warn\"",
             "",
             "2027-01-05",
             "2027-03-31",

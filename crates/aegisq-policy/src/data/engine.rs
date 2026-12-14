@@ -920,6 +920,12 @@ impl Ctx<'_> {
             let mut grant: Option<(Outcome, &str)> = None;
             for w in self.p.file.waiver.iter().filter(|w| w.loosens == super::format::Loosens::Flow) {
                 let Some(g) = w.grant.outcome else { continue };
+                // A grant carries no transform, so it can never stand for
+                // `allow-with-transform`; validation refuses such a grant,
+                // and the engine skips one that reaches it anyway (AQ-01).
+                if g == Outcome::AllowWithTransform {
+                    continue;
+                }
                 if waiver_applies(w, self.f)
                     && grant_matches(w, &self.r, d, op)
                     && g.restrictiveness() < st.outcome.restrictiveness()
@@ -931,10 +937,8 @@ impl Ctx<'_> {
             if let Some((g, id)) = grant {
                 self.exercised.insert(id.to_string());
                 st.waivers.push(id.to_string());
-                if g != Outcome::AllowWithTransform {
-                    st.transforms.clear();
-                    st.declassifies_to = None;
-                }
+                st.transforms.clear();
+                st.declassifies_to = None;
                 st.outcome = g;
                 st.replaceable = false;
                 st.reroute_to = None;

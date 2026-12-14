@@ -1189,7 +1189,7 @@ pub struct Grant {
     #[serde(default)]
     #[schemars(length(min = 1, max = 5))]
     pub operation: Option<Vec<Operation>>,
-    /// loosens = "flow": the outcome granted (allow, warn or allow-with-transform).
+    /// loosens = "flow": the outcome granted (allow or warn; AQ-01).
     #[serde(default)]
     pub outcome: Option<Outcome>,
     /// loosens = "mode": the mode granted.
@@ -2120,8 +2120,9 @@ fn validate_waiver(w: &Waiver) -> Result<(), FormatError> {
         Loosens::Flow => {
             need(g.mode.is_none() && g.limit.is_none(), "a flow waiver grants an outcome, not a mode or limit")?;
             need(
-                matches!(g.outcome, Some(Outcome::Allow | Outcome::Warn | Outcome::AllowWithTransform)),
-                "a flow waiver needs grant.outcome allow, warn or allow-with-transform",
+                matches!(g.outcome, Some(Outcome::Allow | Outcome::Warn)),
+                "a flow waiver needs grant.outcome allow or warn (a grant carries no transform, so \
+                 allow-with-transform is refused; AQ-01)",
             )?;
         }
         Loosens::Mode => {

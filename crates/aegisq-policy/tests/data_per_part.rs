@@ -376,7 +376,7 @@ fn gen_policy(g: &mut Lcg) -> String {
         if g.chance(2) {
             grant.push(format!("class = {}", g.subset(&CLASSES)));
         }
-        grant.push(format!("outcome = \"{}\"", g.pick(&["allow", "warn", "allow-with-transform"])));
+        grant.push(format!("outcome = \"{}\"", g.pick(&["allow", "warn"])));
         s += &format!(
             "[[waiver]]\nid = \"w0\"\nloosens = \"flow\"\ngrant = {{ {} }}\napproved_by = \"Example Approver\"\n\
              reason = \"Synthetic example\"\ngranted_on = 2027-01-15\nuntil = 2027-03-31\n",

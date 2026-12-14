@@ -296,6 +296,7 @@ until = 2027-01-31                   # required
 Rules:
 
 - **Where waivers may live.** A loosening waiver is accepted only from the org file, or from a separate waiver file whose SHA-256 the org file pins (`waivers.file_sha256`). A waiver found in a project file is refused (exit 2), because the project is the party being restricted (threat rows P25, G10). The approval control is code-owner review of the org or waiver file by the org's owners, enforced by the repository host, not by the parser.
+- **A flow waiver grants `allow` or `warn` only (AQ-01, code review of 2026-12-14).** A grant carries no transform, so `grant.outcome = "allow-with-transform"` would turn a deny into an allow-with-transform with nothing to apply. Such a waiver is refused (exit 2), and the engine never applies one. Loosening to a transform is written as a flow with a `transform`, not as a waiver.
 - `until` is required and at most `org.waivers.max_days` (default 90) after the waiver's `granted_on`.
 - `approved_by` is filled in by a person, never by a tool or agent, as with `verified_by` today. It is a record of who approved, not authentication: the parser cannot check that the named person approved.
 - The org can forbid waivers per class (`[class.restricted] waivable = false`, recommended).

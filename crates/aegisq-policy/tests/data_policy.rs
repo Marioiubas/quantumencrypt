@@ -384,6 +384,8 @@ fn waivers_are_checked_where_they_stand() {
     for (from, to, why) in [
         ("until = 2027-01-31", "until = 2027-01-01", "before granted_on"),
         ("outcome = \"allow\" }", "outcome = \"deny\" }", "grant.outcome"),
+        // AQ-01: a grant carries no transform, so it cannot grant one.
+        ("outcome = \"allow\" }", "outcome = \"allow-with-transform\" }", "allow-with-transform is refused"),
         ("loosens = \"flow\"", "loosens = \"limit\"", "grant.limit"),
         ("approved_by = \"Example Approver\"", "approved_by = \" \"", "empty"),
         ("until = 2027-01-31\n", "", "missing field `until`"),

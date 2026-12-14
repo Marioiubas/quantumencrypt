@@ -954,7 +954,7 @@
             }
           ],
           "default": null,
-          "description": "loosens = \"flow\": the outcome granted (allow, warn or allow-with-transform)."
+          "description": "loosens = \"flow\": the outcome granted (allow or warn; AQ-01)."
         }
       },
       "type": "object"

@@ -1274,8 +1274,8 @@ fn reference(
 /// destination waiver that applies keeps `d`'s lapsed declaration, and the
 /// least restrictive flow waiver (the first in file order among equals)
 /// whose grant is less restrictive than the flows' decision replaces it,
-/// keeping no reroute and, unless it grants `allow-with-transform`, no
-/// transform.
+/// keeping no reroute and no transform. A grant of `allow-with-transform`
+/// is never applied: it carries no transform (AQ-01).
 #[allow(clippy::too_many_arguments)]
 fn decide_waived(
     side: &Side,
@@ -1301,6 +1301,9 @@ fn decide_waived(
     let mut best: Option<(format::Outcome, &str)> = None;
     for w in applying.iter().filter(|w| w.loosens == format::Loosens::Flow) {
         let Some(g) = w.grant.outcome else { continue };
+        if g == format::Outcome::AllowWithTransform {
+            continue; // never granted (AQ-01)
+        }
         if g.restrictiveness() < dec.rank && best.is_none_or(|(b, _)| g.restrictiveness() < b.restrictiveness()) {
             best = Some((g, w.id.as_str()));
         }
@@ -1308,8 +1311,7 @@ fn decide_waived(
     Ok(match best {
         None => (dec, None),
         Some((g, id)) => {
-            let transforms = if g == format::Outcome::AllowWithTransform { dec.transforms } else { Vec::new() };
-            (Dec { rank: g.restrictiveness(), transforms, reroute: None }, Some(id.to_string()))
+            (Dec { rank: g.restrictiveness(), transforms: Vec::new(), reroute: None }, Some(id.to_string()))
         }
     })
 }
