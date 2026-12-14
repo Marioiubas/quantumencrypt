@@ -36,7 +36,7 @@ The order follows the vision document's recommendation: get the inventory right 
 
 - [x] **Scan diff**: `aegisq diff before.json after.json` reports resolved, new, worsened, improved and newly suppressed findings, as text, JSON or a Markdown progress report; `--fail-on-new` gates pull requests on regressions only
 - [x] Diff directly from CBOMs, AegisQ's own (exactly, by per-occurrence identity) and other tools' (best effort); done in v0.5
-- [x] Signed scan reports, so a diff can serve as tamper-evident evidence for auditors: in-toto statements and verification of SSHSIG signatures made outside AegisQ (`attest`, `verify`, `diff --require-signed`), behind the non-default `experimental-signing` feature and UNREVIEWED until a human review is recorded; done in v0.5
+- [x] Signed scan reports, so a changed byte in a report is detected and the report names a key from an allowed-signers file (not who ran the scan, when, or that the two reports of a diff belong together; see the limits in [design/signing.md](design/signing.md)): in-toto statements and verification of SSHSIG signatures made outside AegisQ (`attest`, `verify`, `diff --require-signed`), behind the non-default `experimental-signing` feature and UNREVIEWED until a human review is recorded; done in v0.5
 - [x] **Policy as code**: declarative rules (for example "no RSA key transport in scope *Archive* after 2027-06-30") evaluated against a report or a CBOM; done in v0.5
 - [x] Mapping to regulatory timelines (configurable; nothing hard-coded): example packs in v0.5, unverified
 

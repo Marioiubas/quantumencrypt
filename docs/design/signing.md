@@ -4,7 +4,7 @@ Status: **UNREVIEWED**. Written for the human cryptographic reviewer of the G-CR
 
 ## Goal and non-goals
 
-A scan report is evidence: an auditor compares the report from before a migration with the one after it (`aegisq diff`). The goal is that a report can be tied to whoever vouched for it, and that a changed byte is detected.
+A scan report is evidence: an auditor compares the report from before a migration with the one after it (`aegisq diff`). The goal is that a changed byte is detected and that a report can be tied to a key listed in an allowed-signers file. It does not identify a person: the listed principal is a label from that file, and whoever holds the key can sign.
 
 Non-goals:
 
@@ -96,6 +96,7 @@ Sigstore bundles are not verified by AegisQ: use `cosign verify-blob --bundle re
 | A key not trusted for reports signs | Only keys in the allowed-signers file whose namespaces permit `aegisq-report` count |
 | The allowed-signers file is edited by an attacker | Out of AegisQ's control: keep it outside the code under review (as with policy files, T26) |
 | A signing key is stolen | Out of AegisQ's control: remove the key from allowed signers; AegisQ has no revocation list or time check |
+| An old, validly signed report is replayed as current, or the two inputs of `diff --require-signed` are swapped or come from different signers | **Not stopped** (code review of 2026-12-14, AQ-12). Verification has no freshness check, does not require one signer for both inputs, does not bind a report to a subject, scope or the other diff input, and does not match the principal against an expected one. Changes to this are G-CRYPTO and wait for the review. Until then, check dates, the subject and the signer of both reports by hand |
 | A crafted signature, statement or allowed-signers file attacks the parser | Size caps, typed parsing (`ssh-key`, `serde_json`), errors not panics (tested with truncations and garbage), no content echoed |
 | A private key is passed in place of a signature or allowed signers | Refused before parsing on its header; never read |
 
