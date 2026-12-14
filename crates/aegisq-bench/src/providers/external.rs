@@ -423,7 +423,9 @@ impl Process {
             return Err(io::Error::other("the provider's standard streams are not available"));
         };
         let (req_tx, req_rx) = mpsc::channel::<Vec<u8>>();
-        let (resp_tx, resp_rx) = mpsc::channel();
+        // Bounded: a provider that writes without being asked fills its pipe
+        // and stalls, instead of growing this process's memory (AQ-05).
+        let (resp_tx, resp_rx) = mpsc::sync_channel(1);
         let tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL)));
         let tail_w = Arc::clone(&tail);
         let spawned = std::thread::Builder::new()

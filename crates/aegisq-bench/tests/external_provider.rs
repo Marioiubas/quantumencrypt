@@ -624,3 +624,27 @@ fn arguments_reach_the_helper() {
     }
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "--flag|two words|");
 }
+
+/// This process's resident memory in KiB (Linux only).
+#[cfg(target_os = "linux")]
+fn rss_kib() -> u64 {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap();
+    s.lines().find_map(|l| l.strip_prefix("VmRSS:")).and_then(|v| v.split_whitespace().next()).and_then(|n| n.parse().ok()).unwrap()
+}
+
+/// AQ-05: a helper that keeps writing after it answered must not grow this
+/// process's memory. The response queue used to be unbounded: the parent
+/// grew by about 700 MB a second while the helper ran `yes`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_helper_that_floods_its_output_does_not_grow_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = "x".repeat(100_000);
+    let exe = script(dir.path(), "flood.sh", &format!("yes '{line}'"));
+    let ext = start(&exe, &[], Duration::from_secs(10));
+    let before = rss_kib();
+    std::thread::sleep(Duration::from_secs(2));
+    let grew = rss_kib().saturating_sub(before);
+    drop(ext);
+    assert!(grew < 64 * 1024, "the process grew by {grew} KiB while the helper flooded its output");
+}
