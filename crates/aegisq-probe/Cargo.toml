@@ -20,5 +20,5 @@ toml.workspace = true
 [dev-dependencies]
 # effective_status of probe findings (tests/legacy_tls.rs).
 aegisq-policy.workspace = true
-rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile.workspace = true
