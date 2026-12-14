@@ -116,6 +116,16 @@ fn build(prefix: &Path, sanitize: bool) -> PathBuf {
     .clone()
 }
 
+/// Whether LeakSanitizer runs. Apple's clang has no leak detection, and its
+/// AddressSanitizer aborts at startup when `detect_leaks=1` is asked for, so
+/// on macOS leaks are not checked; the Linux gate of record checks them.
+const LEAKS_DETECTED: bool = !cfg!(target_os = "macos");
+
+/// The exit statuses `sanitizer_env` gives a sanitizer report (ASan 86,
+/// UBSan 87, LSan 88). A program that dies any other way, for example by
+/// aborting before it starts, is not a report.
+const SANITIZER_EXIT_CODES: [i32; 3] = [86, 87, 88];
+
 /// Sanitizer settings for the `--sanitize` build: any report ends the
 /// process with a failure status and is written under `log`'s directory.
 /// AddressSanitizer and LeakSanitizer write to `log.<pid>`; UBSan, when
@@ -124,10 +134,13 @@ fn build(prefix: &Path, sanitize: bool) -> PathBuf {
 fn sanitizer_env(cmd: &mut Command, log: &Path) {
     let stderr = std::fs::File::create(format!("{}-stderr", log.display())).unwrap();
     let log = log.display();
-    cmd.env("ASAN_OPTIONS", format!("detect_leaks=1:halt_on_error=1:abort_on_error=0:exitcode=86:log_path={log}"))
-        .env("UBSAN_OPTIONS", format!("halt_on_error=1:print_stacktrace=1:exitcode=87:log_path={log}"))
-        .env("LSAN_OPTIONS", format!("exitcode=88:log_path={log}"))
-        .stderr(stderr);
+    cmd.env(
+        "ASAN_OPTIONS",
+        format!("detect_leaks={}:halt_on_error=1:abort_on_error=0:exitcode=86:log_path={log}", u8::from(LEAKS_DETECTED)),
+    )
+    .env("UBSAN_OPTIONS", format!("halt_on_error=1:print_stacktrace=1:exitcode=87:log_path={log}"))
+    .env("LSAN_OPTIONS", format!("exitcode=88:log_path={log}"))
+    .stderr(stderr);
 }
 
 fn rows<'a>(r: &'a KatReport, set: &'a str, op: &'a str) -> impl Iterator<Item = &'a CaseResult> + 'a {
@@ -485,9 +498,9 @@ fn malformed_requests_leave_no_sanitizer_report() {
 }
 
 /// Negative control for the two sanitizer tests above: with the same compiler
-/// flags as `build.sh --sanitize` and the same sanitizer settings, a leak, a
-/// heap overflow and signed overflow are each seen (non-zero exit and a
-/// report in the log), so "no report" means the run was clean, not that
+/// flags as `build.sh --sanitize` and the same sanitizer settings, a leak (not
+/// on macOS, see `LEAKS_DETECTED`), a heap overflow and signed overflow are
+/// each seen (a sanitizer exit status and a report in the log), so "no report" means the run was clean, not that
 /// reports went unnoticed.
 #[test]
 fn the_sanitizer_settings_catch_a_deliberate_bug() {
@@ -517,7 +530,15 @@ fn the_sanitizer_settings_catch_a_deliberate_bug() {
         let mut cmd = Command::new(&exe);
         sanitizer_env(&mut cmd, &logs.join("san"));
         let status = cmd.stdin(Stdio::null()).stdout(Stdio::null()).status().unwrap();
-        assert!(!status.success(), "{name}: a deliberate bug went unnoticed");
+        if name == "leak" && !LEAKS_DETECTED {
+            // No leak detection here: the program must run to a clean exit.
+            assert!(status.success(), "{name}: {status:?}");
+            continue;
+        }
+        assert!(
+            status.code().is_some_and(|c| SANITIZER_EXIT_CODES.contains(&c)),
+            "{name}: a deliberate bug went unnoticed, or the program died without a sanitizer report: {status:?}"
+        );
         let reports = sanitizer_reports(&logs);
         let reported = |r: &String| r.contains("Sanitizer") || r.contains("runtime error:");
         assert!(reports.iter().any(reported), "{name}: no report in the log: {reports:?}");
