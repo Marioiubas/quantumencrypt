@@ -339,7 +339,7 @@ jobs:
       # On a hit the build script prints "reusing OpenSSL <version>"; a
       # changed pin or build script misses and rebuilds.
       - name: Cache the OpenSSL 3.5 build
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/aegisq/openssl-3.5
           key: openssl35-${{ runner.os }}-${{ hashFiles('tools/interop/PINS.toml', 'scripts/build_openssl.sh') }}
@@ -403,7 +403,7 @@ jobs:
         with:
           toolchain: stable
       - name: Cache the corpus archives
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/aegisq/corpus
           key: corpus-${{ runner.os }}-${{ hashFiles('tests/corpus/MANIFEST.toml') }}
