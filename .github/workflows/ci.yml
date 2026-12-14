@@ -36,7 +36,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           components: rustfmt, clippy
@@ -111,7 +111,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       # Go crypto/tls is the other side of the hybrid TLS interoperability
@@ -144,7 +144,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           components: clippy
@@ -183,7 +183,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.90"
       - run: cargo +1.90 check --locked --workspace --all-targets
@@ -209,7 +209,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       # Same version as scripts/verify.sh expects; built from crates.io with
@@ -236,7 +236,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       - run: cargo run --locked --release -q -p aegisq-cli -- scan examples/simulated-bank --cbom bank.cbom.json --sarif bank.sarif --json bank.json
@@ -295,7 +295,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       # The full NIST ACVP sets the embedded subset was trimmed from, checked
@@ -333,7 +333,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       # On a hit the build script prints "reusing OpenSSL <version>"; a
@@ -399,7 +399,7 @@ jobs:
           git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           git log -1 --format='Checked out %H (%s)'
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       - name: Cache the corpus archives

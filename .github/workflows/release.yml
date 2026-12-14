@@ -148,7 +148,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_RELEASE_TOOLCHAIN }}
           targets: ${{ matrix.target }}
@@ -212,7 +212,7 @@ jobs:
         run: |
           mkdir -p second/build
           tar -xzf source-archive/source.tar.gz -C second/build
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_RELEASE_TOOLCHAIN }}
           targets: x86_64-unknown-linux-gnu
