@@ -107,7 +107,7 @@ Changes to G-SEC paths still need the owner's review entries in `docs/reviews/LE
 
 ### Remediation status
 
-Agent-written fixes; none is reviewed. The policy files changed are G-SEC paths, so each needs an owner ledger entry after review.
+Agent-written fixes; none is reviewed. Most files changed are G-SEC paths (policy engine and loaders, `cbom_in.rs`, the probe, `acvp.rs`, `providers/external.rs`, `oci.rs`, `user_configs.rs`), so each needs an owner ledger entry after review. Each fix has a test that fails on the code before it, except where noted.
 
 | ID | Status | Commit subject |
 |---|---|---|
@@ -115,3 +115,15 @@ Agent-written fixes; none is reviewed. The policy files changed are G-SEC paths,
 | AQ-02 | Part (a) fixed: equal decisions across classes combine their transforms, and conflicting reroutes deny. Part (b), the categories each transform covers, is open | `fix(policy): equal decisions across classes keep every transform (AQ-02)` |
 | AQ-03 | Fixed: a missing counter counts as exceeded | `fix(policy): a missing counter does not pass a velocity limit (AQ-03)` |
 | AQ-04 | Fixed for effects, waivers and the baseline's decision facts; categories are still not compared | `fix(policy): policy test checks effects, waivers and the baseline's decision facts (AQ-04)` |
+| AQ-05 | Fixed: the response queue holds one line, so a flooding helper blocks instead of growing memory | `fix(bench): bound an external provider's response queue (AQ-05)` |
+| AQ-06 | Fixed: duplicate bom-refs and fingerprints, cryptoProperties on another component type, and unidentified components in exact mode are refused; `policy check` prints the snapshot notes | `fix(report): refuse a CBOM that can only be read in part (AQ-06)` |
+| AQ-07 | Fixed for each connection: the TLS handshake and the SSH banner and KEXINIT finish within one timeout. No budget per target across its connections | `fix(probe): one deadline per TLS handshake and SSH exchange (AQ-07)` |
+| AQ-08 | Fixed for the walker, OCI layout files, `--ai-user-configs` and the auto-loaded `aegisq.toml` (a link is refused; policy files capped at 1 MiB). A directory swapped on the way is not caught (no `openat` walk without unsafe code). The swap race itself is not reproduced in a test; the tests cover the opening helper and the `aegisq.toml` link, which leaked the target's text before | `fix(discovery): read what was checked, through one handle (AQ-08)` |
+| AQ-09 | Fixed for layers: each is hashed, and a mismatch is labelled `unverified:`. Manifests and the index are not checked | `fix(discovery): check image layers against their digests (AQ-09)` |
+| AQ-10 | Fixed: both directions of ciphers and MACs are reported, and the KEXINIT and its packet are read whole and strictly | `fix(probe): report SSH ciphers and MACs both ways, read KEXINIT whole (AQ-10)` |
+| AQ-11 | Not started: `attest.rs` is G-CRYPTO with changes requested | |
+| AQ-12 | Wording fixed in ROADMAP.md, signing.md and THREAT_MODEL T28. Verification changes wait for G-CRYPTO review | `docs(signing): state what a signed report does not show (AQ-12 wording)` |
+| AQ-13 | Fixed: 1 MiB, 4,096 targets and 64 proxies; duplicates and requests by lookup | `fix(probe): cap the allow-list and match by lookup (AQ-13)` |
+| AQ-14 | Fixed: npx pinned only with one exact version, Docker only with a `@sha256:` digest of 64 hex digits | `fix(discovery): count only exact versions and digests as MCP pins (AQ-14)` |
+| AQ-15 | Fixed: tcId, tgId and empty-group checks; no interface defaults; unrunnable sets refused; a `MANIFEST.json` in `--vectors DIR` is checked (without one, a warning). The runnable and manifest tests use new interfaces, so only the parser tests were run against the old code | `fix(bench): check ACVP vector sets before their cases count (AQ-15)` |
+| AQ-16 | Fixed: PEM block lines are counted on from the previous block; reported lines unchanged | `fix(discovery): count PEM block lines on from the previous block (AQ-16)` |
