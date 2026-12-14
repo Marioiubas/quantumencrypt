@@ -14,6 +14,9 @@ Only list systems you own or are explicitly authorised to assess.
 TOML. Unknown keys are rejected at every level, so a misspelt key is an error,
 never a silently ignored setting.
 
+A file larger than 1 MiB, or with more than 4,096 `[[target]]` or 64
+`[[proxy]]` entries, is refused (exit 2) before any entry is checked.
+
 ```toml
 [[target]]
 host = "online.bank.example"   # one host name or IP address
@@ -206,3 +209,5 @@ Credentials never appear in the audit log.
   probing through SOCKS5 proxies, and `proxy_address` in the audit log.
   Files from earlier versions load unchanged
   (`tests/compat/v0.4.0/allow-list.toml`).
+- Unreleased: the 1 MiB, 4,096-target and 64-proxy limits (code review of
+  2026-12-14, AQ-13).

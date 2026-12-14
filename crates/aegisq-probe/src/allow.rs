@@ -29,9 +29,17 @@
 
 use serde::de::IgnoredAny;
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
+
+/// Allow-list files larger than this are refused unparsed (AQ-13).
+pub const MAX_ALLOW_LIST_BYTES: usize = 1024 * 1024;
+/// At most this many `[[target]]` entries (AQ-13).
+pub const MAX_TARGETS: usize = 4096;
+/// At most this many `[[proxy]]` entries (AQ-13).
+pub const MAX_PROXIES: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -330,16 +338,29 @@ fn parse_error(text: &str, e: &toml::de::Error) -> String {
 
 impl AllowList {
     pub fn from_toml(s: &str) -> Result<Self, AllowListError> {
+        if s.len() > MAX_ALLOW_LIST_BYTES {
+            return Err(AllowListError::Parse(format!("larger than {MAX_ALLOW_LIST_BYTES} bytes; not read")));
+        }
         let file: File = toml::from_str(s).map_err(|e| AllowListError::Parse(parse_error(s, &e)))?;
+        if file.target.len() > MAX_TARGETS {
+            return Err(AllowListError::Parse(format!("more than {MAX_TARGETS} targets")));
+        }
+        if file.proxy.len() > MAX_PROXIES {
+            return Err(AllowListError::Parse(format!("more than {MAX_PROXIES} proxies")));
+        }
         let mut proxies: Vec<Proxy> = Vec::new();
+        let mut proxy_at: HashMap<String, usize> = HashMap::new();
         for (i, e) in file.proxy.into_iter().enumerate() {
             let p = proxy_from(e).map_err(|m| AllowListError::InvalidProxy(i + 1, m))?;
-            if proxies.iter().any(|q| q.name == p.name) {
+            if proxy_at.insert(p.name.clone(), proxies.len()).is_some() {
                 return Err(AllowListError::InvalidProxy(i + 1, format!("proxy '{}' is defined twice", p.name)));
             }
             proxies.push(p);
         }
         let mut targets: Vec<Target> = Vec::new();
+        // Each endpoint once, keyed on its text, so duplicates are found in
+        // linear time (AQ-13).
+        let mut target_at: HashMap<String, usize> = HashMap::new();
         for (i, e) in file.target.into_iter().enumerate() {
             let invalid = |m: String| AllowListError::Invalid(i + 1, m);
             if e.port == 0 {
@@ -349,8 +370,8 @@ impl AllowList {
             let address = e.address.as_deref().map(|a| validate_pin(a, &host)).transpose().map_err(invalid)?;
             let proxy = match e.proxy {
                 None => None,
-                Some(name) => match proxies.iter().find(|p| p.name == name) {
-                    Some(p) => Some(p.clone()),
+                Some(name) => match proxy_at.get(&name) {
+                    Some(&at) => Some(proxies[at].clone()),
                     None => {
                         let shown: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
                         return Err(invalid(format!(
@@ -360,10 +381,13 @@ impl AllowList {
                 },
             };
             let t = Target { protocol: e.protocol, host, port: e.port, address, proxy };
-            match targets.iter().find(|o| o.endpoint() == t.endpoint()) {
-                Some(o) if *o == t => {} // an exact repeat, counted once
+            match target_at.get(&t.endpoint()) {
+                Some(&at) if targets[at] == t => {} // an exact repeat, counted once
                 Some(_) => return Err(invalid(format!("{} is listed twice with a different address or proxy", t.endpoint()))),
-                None => targets.push(t),
+                None => {
+                    target_at.insert(t.endpoint(), targets.len());
+                    targets.push(t);
+                }
             }
         }
         if targets.is_empty() {
@@ -372,8 +396,16 @@ impl AllowList {
         Ok(AllowList { targets, proxies })
     }
 
+    /// Read and parse an allow-list file of at most [`MAX_ALLOW_LIST_BYTES`].
     pub fn from_file(path: &Path) -> Result<Self, AllowListError> {
-        let s = std::fs::read_to_string(path).map_err(|e| AllowListError::Io(path.display().to_string(), e))?;
+        use std::io::Read;
+        let io = |e| AllowListError::Io(path.display().to_string(), e);
+        let mut bytes = Vec::new();
+        std::fs::File::open(path).and_then(|f| f.take(MAX_ALLOW_LIST_BYTES as u64 + 1).read_to_end(&mut bytes)).map_err(io)?;
+        if bytes.len() > MAX_ALLOW_LIST_BYTES {
+            return Err(AllowListError::Parse(format!("{} is larger than {MAX_ALLOW_LIST_BYTES} bytes; not read", path.display())));
+        }
+        let s = String::from_utf8(bytes).map_err(|_| io(std::io::Error::new(std::io::ErrorKind::InvalidData, "not UTF-8")))?;
         Self::from_toml(&s)
     }
 
@@ -385,15 +417,17 @@ impl AllowList {
         if requested.is_empty() {
             return Ok(self.targets.clone());
         }
+        let index = self.index();
         let mut out = Vec::new();
+        let mut taken = HashSet::new();
         for r in requested {
-            let matches = self.matching(r);
+            let matches = index.matching(r);
             if matches.is_empty() {
                 return Err(AllowListError::NotAllowed(r.clone()));
             }
-            for t in matches {
-                if !out.contains(t) {
-                    out.push(t.clone());
+            for &at in matches {
+                if taken.insert(at) {
+                    out.push(self.targets[at].clone());
                 }
             }
         }
@@ -403,12 +437,32 @@ impl AllowList {
     /// The requests that match no entry, in the order given, so every
     /// refused request can be recorded, not only the first.
     pub fn unlisted(&self, requested: &[String]) -> Vec<String> {
-        requested.iter().filter(|r| self.matching(r).is_empty()).cloned().collect()
+        let index = self.index();
+        requested.iter().filter(|r| index.matching(r).is_empty()).cloned().collect()
     }
 
-    fn matching(&self, request: &str) -> Vec<&Target> {
-        let wanted = canonical_request(request);
-        self.targets.iter().filter(|t| t.to_string() == wanted || t.authority() == wanted).collect()
+    /// The entries by `protocol://host:port` and by `host:port`, built once
+    /// per call so that each request is a lookup, not a pass over every
+    /// entry (AQ-13).
+    fn index(&self) -> Index {
+        let mut by: HashMap<String, Vec<usize>> = HashMap::new();
+        for (at, t) in self.targets.iter().enumerate() {
+            by.entry(t.to_string()).or_default().push(at);
+            by.entry(t.authority()).or_default().push(at);
+        }
+        Index { by }
+    }
+}
+
+/// Entry positions by the two spellings a request can use.
+struct Index {
+    by: HashMap<String, Vec<usize>>,
+}
+
+impl Index {
+    /// The positions of the entries a request names, in file order.
+    fn matching(&self, request: &str) -> &[usize] {
+        self.by.get(&canonical_request(request)).map(Vec::as_slice).unwrap_or(&[])
     }
 }
 
