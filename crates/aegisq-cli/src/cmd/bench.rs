@@ -78,9 +78,20 @@ pub fn run(command: BenchCommand) -> Result<ExitCode> {
 
 fn run_kat(a: KatArgs) -> Result<ExitCode> {
     let sets = match &a.vectors {
-        Some(dir) => aegisq_bench::load_dir(dir).map_err(anyhow::Error::msg)?,
+        Some(dir) => {
+            let loaded = aegisq_bench::load_dir(dir).map_err(anyhow::Error::msg)?;
+            if !loaded.manifest_checked {
+                eprintln!(
+                    "aegisq: warning: {} has no MANIFEST.json; the vector sets were not checked against listed SHA-256 digests",
+                    dir.display()
+                );
+            }
+            loaded.sets
+        }
         None => aegisq_bench::embedded(),
     };
+    // A set the harness cannot run is an error, not a run of skips (AQ-15).
+    aegisq_bench::kat::check_runnable(&sets).map_err(anyhow::Error::msg)?;
     let builtin = if a.providers.is_empty() {
         providers::all()
     } else {

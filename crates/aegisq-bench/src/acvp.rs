@@ -3,6 +3,7 @@
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct VectorSet {
@@ -40,8 +41,66 @@ pub struct Group {
 }
 
 impl VectorSet {
+    /// Parse and check a vector set: see [`VectorSet::check`].
     pub fn from_json(s: &str) -> Result<Self, String> {
-        serde_json::from_str(s).map_err(|e| format!("not an ACVP internalProjection vector set: {e}"))
+        let set: VectorSet = serde_json::from_str(s).map_err(|e| format!("not an ACVP internalProjection vector set: {e}"))?;
+        set.check()?;
+        Ok(set)
+    }
+
+    /// What must hold before any case counts (code review of 2026-12-14,
+    /// AQ-15): at least one group, each with a distinct `tgId` and at least
+    /// one case; every case with an integer `tcId` unique in the set; and
+    /// every ML-DSA or SLH-DSA signature group naming the interface it
+    /// tests, never left to a default.
+    fn check(&self) -> Result<(), String> {
+        if self.groups.is_empty() {
+            return Err(format!("{} has no test groups", self.label()));
+        }
+        let mut tg_ids = BTreeSet::new();
+        let mut tc_ids = BTreeSet::new();
+        for g in &self.groups {
+            let at = |m: String| format!("{} test group {}: {m}", self.label(), g.tg_id);
+            if !tg_ids.insert(g.tg_id) {
+                return Err(format!("{}: tgId {} appears more than once", self.label(), g.tg_id));
+            }
+            if g.tests.is_empty() {
+                return Err(at("has no test cases".into()));
+            }
+            for t in &g.tests {
+                let id = t.get("tcId").and_then(Value::as_u64).ok_or_else(|| at("a test case has no integer tcId".into()))?;
+                if !tc_ids.insert(id) {
+                    return Err(at(format!("tcId {id} appears more than once")));
+                }
+            }
+            self.check_interface(g).map_err(at)?;
+        }
+        Ok(())
+    }
+
+    /// The interface fields of a signature group, as the published sets
+    /// carry them: `signatureInterface` internal (with `preHash` none) or
+    /// external (with `preHash` pure or preHash); for ML-DSA `externalMu`,
+    /// true only with the internal interface; for sigGen `deterministic`.
+    fn check_interface(&self, g: &Group) -> Result<(), String> {
+        let ml_dsa = self.algorithm == "ML-DSA";
+        if !(ml_dsa || self.algorithm == "SLH-DSA") || !matches!(self.mode.as_str(), "sigGen" | "sigVer") {
+            return Ok(());
+        }
+        let interface = g.signature_interface.as_deref().ok_or("has no signatureInterface")?;
+        let pre_hash = g.pre_hash.as_deref().ok_or("has no preHash")?;
+        match (interface, pre_hash) {
+            ("internal", "none") | ("external", "pure" | "preHash") => {}
+            ("internal" | "external", _) => return Err(format!("preHash '{pre_hash}' does not fit signatureInterface '{interface}'")),
+            _ => return Err(format!("signatureInterface '{interface}' is neither internal nor external")),
+        }
+        if ml_dsa && g.external_mu.ok_or("has no externalMu")? && interface != "internal" {
+            return Err("externalMu is only for the internal interface".into());
+        }
+        if self.mode == "sigGen" && g.deterministic.is_none() {
+            return Err("has no deterministic".into());
+        }
+        Ok(())
     }
 
     /// `ML-KEM keyGen`, `ML-DSA sigVer`, ...

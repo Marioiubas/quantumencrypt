@@ -14,10 +14,12 @@ pub(super) fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provide
         }
         mode @ ("sigGen" | "sigVer") => {
             let param = DsaParam::parse(&g.parameter_set).ok_or("unknown ML-DSA parameter set")?;
+            // As the group says; never a default (AQ-15).
             let interface = match (g.signature_interface.as_deref(), g.external_mu) {
-                (_, Some(true)) => DsaInterface::ExternalMu,
-                (Some("internal"), _) => DsaInterface::Internal,
-                _ => DsaInterface::External,
+                (Some("internal"), Some(true)) => DsaInterface::ExternalMu,
+                (Some("internal"), Some(false)) => DsaInterface::Internal,
+                (Some("external"), Some(false)) => DsaInterface::External,
+                _ => return Err("the group does not say which interface it tests".into()),
             };
             let pre_hash = if g.pre_hash.as_deref() == Some("preHash") { c.text("hashAlg") } else { None };
             let message = if interface == DsaInterface::ExternalMu { c.hex("mu")? } else { c.hex("message")? };
@@ -34,7 +36,7 @@ pub(super) fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provide
                 op.push_str(" pre-hash");
             }
             if mode == "sigGen" {
-                let deterministic = g.deterministic.unwrap_or(false);
+                let deterministic = g.deterministic.ok_or("the group does not say whether signing is deterministic")?;
                 op.push_str(if deterministic { " deterministic" } else { " hedged" });
                 let rnd = if deterministic { None } else { Some(c.hex("rnd")?) };
                 let (sk, sig) = (c.hex("sk")?, c.hex("signature")?);

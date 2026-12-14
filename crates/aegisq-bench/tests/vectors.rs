@@ -27,7 +27,9 @@ fn embedded_files_match_manifest() {
 #[test]
 fn load_dir_reads_vector_sets_and_ignores_other_json() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("vectors");
-    let sets = aegisq_bench::load_dir(&dir).unwrap();
+    let loaded = aegisq_bench::load_dir(&dir).unwrap();
+    assert!(loaded.manifest_checked, "the vectors directory has a MANIFEST.json");
+    let sets = loaded.sets;
     assert_eq!(sets.len(), aegisq_bench::EMBEDDED.len(), "MANIFEST.json is not a vector set");
     assert_eq!(sets.iter().map(|(_, s)| s.cases()).sum::<usize>(), aegisq_bench::embedded().iter().map(|(_, s)| s.cases()).sum::<usize>());
 }

@@ -22,9 +22,11 @@ pub(super) fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provide
         }
         mode @ ("sigGen" | "sigVer") => {
             let param = SlhParam::parse(&g.parameter_set).ok_or("unknown SLH-DSA parameter set")?;
+            // As the group says; never a default (AQ-15).
             let interface = match g.signature_interface.as_deref() {
                 Some("internal") => SlhInterface::Internal,
-                _ => SlhInterface::External,
+                Some("external") => SlhInterface::External,
+                _ => return Err("the group does not say which interface it tests".into()),
             };
             let pre_hash = if g.pre_hash.as_deref() == Some("preHash") {
                 Some(c.text("hashAlg").ok_or("pre-hash test case has no 'hashAlg'")?)

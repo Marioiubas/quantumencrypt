@@ -200,6 +200,34 @@ fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provider) -> Resul
     }
 }
 
+/// The vector sets the harness has a runner for: (algorithm, mode).
+const RUNNABLE: &[(&str, &str)] = &[
+    ("ML-KEM", "keyGen"),
+    ("ML-KEM", "encapDecap"),
+    ("ML-DSA", "keyGen"),
+    ("ML-DSA", "sigGen"),
+    ("ML-DSA", "sigVer"),
+    ("SLH-DSA", "keyGen"),
+    ("SLH-DSA", "sigGen"),
+    ("SLH-DSA", "sigVer"),
+];
+
+/// Refuse sets the harness has no runner for, naming each with its
+/// source. Run case by case they would only be skipped, and the run could
+/// still pass on the other sets (AQ-15).
+pub fn check_runnable(sets: &[(String, VectorSet)]) -> Result<(), String> {
+    let refused: Vec<String> = sets
+        .iter()
+        .filter(|(_, s)| !RUNNABLE.contains(&(s.algorithm.as_str(), s.mode.as_str())))
+        .map(|(src, s)| format!("{} ({src})", s.label()))
+        .collect();
+    if refused.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("the harness has no runner for {}", refused.join(", ")))
+    }
+}
+
 /// Run every case of every set against every provider.
 pub fn run(sets: &[(String, VectorSet)], providers: &[&dyn Provider]) -> KatReport {
     let mut results = Vec::new();
