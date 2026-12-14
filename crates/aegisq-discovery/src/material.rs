@@ -125,11 +125,19 @@ pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding
         let begin = format!("-----BEGIN {label}-----");
         let end = format!("-----END {label}-----");
         let mut search_from = 0usize;
+        // Newlines before `counted`, counted on from the previous block, not
+        // from the start of the text for every block (quadratic; AQ-16).
+        let (mut counted, mut newlines) = (0usize, 0usize);
         while let Some(start) = text[search_from..].find(&begin).map(|s| s + search_from) {
             let body_start = start + begin.len();
             let Some(stop) = text[body_start..].find(&end).map(|s| s + body_start) else { break };
             search_from = stop + end.len();
-            let line = text[..start].lines().count() + 1;
+            newlines += text.as_bytes()[counted..start].iter().filter(|&&b| b == b'\n').count();
+            counted = start;
+            // As `text[..start].lines().count() + 1` gave: a header in the
+            // middle of a line counts that line as one more.
+            let mid_line = start > 0 && text.as_bytes()[start - 1] != b'\n';
+            let line = newlines + usize::from(mid_line) + 1;
             let b64: String = text[body_start..stop].chars().filter(|c| !c.is_whitespace()).collect();
             let Ok(der) = base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) else { continue };
             match label {
@@ -237,6 +245,38 @@ pub fn scan_ssh_public_keys(path: &str, text: &str) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Many empty PEM blocks used to cost a line count from the start of the
+    /// text each (quadratic; code review of 2026-12-14, AQ-16): 2 MiB took
+    /// 11 s. Counting on from the previous block keeps it linear.
+    #[test]
+    fn aq_16_many_pem_blocks_are_counted_in_linear_time() {
+        let block = "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n";
+        let text = block.repeat(2 * 1024 * 1024 / block.len());
+        let started = std::time::Instant::now();
+        assert!(scan_pem_text("many.pem", &text, OffsetDateTime::UNIX_EPOCH).is_empty());
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    }
+
+    /// The line of each block is the one the old count from the start gave,
+    /// with CRLF line ends and a header in the middle of a line included.
+    #[test]
+    fn aq_16_block_lines_are_unchanged() {
+        let pem = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/simulated-bank/pki/root-ca.pem")).unwrap();
+        let text = format!("a\r\nb\n{pem}\nx = {pem}\r\n\r\n{pem}");
+        let begin = "-----BEGIN CERTIFICATE-----";
+        let mut want = Vec::new();
+        let mut from = 0;
+        while let Some(at) = text[from..].find(begin).map(|s| s + from) {
+            want.push(text[..at].lines().count() + 1);
+            from = at + begin.len();
+        }
+        let got: Vec<usize> = scan_pem_text("t", &text, OffsetDateTime::UNIX_EPOCH).iter().filter_map(|f| f.location.line).collect();
+        assert_eq!(want.len(), 3);
+        assert_eq!(got, want);
+    }
+
     use super::*;
 
     #[test]
