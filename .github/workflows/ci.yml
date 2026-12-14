@@ -366,9 +366,15 @@ jobs:
       - name: Scan performance smoke (50,000 lines)
         timeout-minutes: 10
         run: |
-          test -x /usr/bin/time || { sudo apt-get update -q && sudo apt-get install -y -q time; }
+          # macOS ships BSD time; GNU time comes from Homebrew as gtime.
+          if [ "$RUNNER_OS" = macOS ]; then
+            time_bin=$(command -v gtime) || { echo "::error::GNU time not found; on the runner run: brew install gnu-time"; exit 1; }
+          else
+            test -x /usr/bin/time || { sudo apt-get update -q && sudo apt-get install -y -q time; }
+            time_bin=/usr/bin/time
+          fi
           cargo build --locked --release -p aegisq-cli
-          python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --lines 50000 --max-seconds 60 --max-rss-mib 512 --record perf-50k.json
+          python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --time "$time_bin" --lines 50000 --max-seconds 60 --max-rss-mib 512 --record perf-50k.json
 
   acvp-full:
     name: Known-answer tests on the full ACVP vector sets
@@ -451,6 +457,7 @@ jobs:
       # ASan cannot map its shadow memory with the 32 bits of mmap randomness
       # some runner kernels use; 28 is the long-standing default.
       - name: Allow AddressSanitizer
+        if: runner.os == 'Linux'
         run: sudo sysctl -w vm.mmap_rnd_bits=28
       - name: Build the OpenSSL 3.5 KAT harness (normal, and ASan/UBSan)
         run: |
