@@ -20,7 +20,11 @@ pub struct KexInit {
     pub banner: String,
     pub kex: Vec<String>,
     pub host_keys: Vec<String>,
+    /// Client to server. A weak cipher or MAC offered in one direction only
+    /// is still offered (AQ-10).
+    pub ciphers_c2s: Vec<String>,
     pub ciphers_s2c: Vec<String>,
+    pub macs_c2s: Vec<String>,
     pub macs_s2c: Vec<String>,
 }
 
@@ -66,7 +70,14 @@ fn name_list(p: &[u8], i: &mut usize) -> Result<Vec<String>, SshError> {
         return Err(SshError::Malformed("name-list has a character outside printable US-ASCII"));
     }
     let s = std::str::from_utf8(raw).map_err(|_| SshError::Malformed("name-list is not ASCII"))?;
-    Ok(s.split(',').filter(|v| !v.is_empty()).map(str::to_string).collect())
+    if s.is_empty() {
+        return Ok(Vec::new());
+    }
+    // A name is never empty: no leading, trailing or doubled comma (AQ-10).
+    if s.split(',').any(str::is_empty) {
+        return Err(SshError::Malformed("name-list has an empty name"));
+    }
+    Ok(s.split(',').map(str::to_string).collect())
 }
 
 /// Parse the payload of an unencrypted binary packet holding a KEXINIT.
@@ -74,14 +85,37 @@ pub fn parse_kexinit(payload: &[u8]) -> Result<KexInit, SshError> {
     if payload.first() != Some(&20) {
         return Err(SshError::Malformed("first packet is not SSH_MSG_KEXINIT"));
     }
+    if payload.len() < 1 + 16 {
+        return Err(SshError::Malformed("truncated cookie"));
+    }
     let mut i = 1 + 16; // message type, cookie
     let kex = name_list(payload, &mut i)?;
     let host_keys = name_list(payload, &mut i)?;
-    let _ciphers_c2s = name_list(payload, &mut i)?;
+    let ciphers_c2s = name_list(payload, &mut i)?;
     let ciphers_s2c = name_list(payload, &mut i)?;
-    let _macs_c2s = name_list(payload, &mut i)?;
+    let macs_c2s = name_list(payload, &mut i)?;
     let macs_s2c = name_list(payload, &mut i)?;
-    Ok(KexInit { banner: String::new(), kex, host_keys, ciphers_s2c, macs_s2c })
+    // All ten lists are read, not six (AQ-10). Every algorithm list but the
+    // languages must name at least one algorithm.
+    let compression_c2s = name_list(payload, &mut i)?;
+    let compression_s2c = name_list(payload, &mut i)?;
+    let _languages_c2s = name_list(payload, &mut i)?;
+    let _languages_s2c = name_list(payload, &mut i)?;
+    let lists = [&kex, &host_keys, &ciphers_c2s, &ciphers_s2c, &macs_c2s, &macs_s2c, &compression_c2s, &compression_s2c];
+    if lists.iter().any(|l| l.is_empty()) {
+        return Err(SshError::Malformed("an algorithm name-list is empty"));
+    }
+    // boolean first_kex_packet_follows, uint32 reserved, then nothing.
+    let tail = payload.get(i..).unwrap_or_default();
+    match tail.len() {
+        0..5 => return Err(SshError::Malformed("truncated after the name-lists")),
+        5 => {}
+        _ => return Err(SshError::Malformed("trailing bytes after the reserved field")),
+    }
+    if tail[0] > 1 {
+        return Err(SshError::Malformed("first_kex_packet_follows is not a boolean"));
+    }
+    Ok(KexInit { banner: String::new(), kex, host_keys, ciphers_c2s, ciphers_s2c, macs_c2s, macs_s2c })
 }
 
 /// Read one unencrypted binary packet (RFC 4253 §6) and return its payload.
@@ -97,6 +131,14 @@ fn read_packet(r: &mut impl Read) -> Result<Vec<u8>, SshError> {
     let padding = body[0] as usize;
     if padding + 1 > len {
         return Err(SshError::Malformed("padding longer than packet"));
+    }
+    // RFC 4253 §6: at least four bytes of padding, and the whole packet a
+    // multiple of eight bytes before any cipher is agreed (AQ-10).
+    if padding < 4 {
+        return Err(SshError::Malformed("padding shorter than four bytes"));
+    }
+    if !(len + 4).is_multiple_of(8) {
+        return Err(SshError::Malformed("packet length is not a multiple of 8"));
     }
     Ok(body[1..len - padding].to_vec())
 }
@@ -213,6 +255,70 @@ pub(crate) mod tests {
         assert!(read_banner(&mut BufReader::new(&mut r)).is_err());
         let mut r = &b"welcome\r\nSSH-2.0-OpenSSH_9.9\r\n"[..];
         assert_eq!(read_banner(&mut BufReader::new(&mut r)).unwrap(), "SSH-2.0-OpenSSH_9.9");
+    }
+
+    /// A KEXINIT payload of ten name-lists and the given tail (the
+    /// first_kex_packet_follows byte and the reserved word).
+    fn payload(lists: [&str; 10], tail: &[u8]) -> Vec<u8> {
+        let mut p = vec![20u8];
+        p.extend([7u8; 16]);
+        for l in lists {
+            put_list(&mut p, l);
+        }
+        p.extend(tail);
+        p
+    }
+
+    const GOOD: [&str; 10] =
+        ["curve25519-sha256", "ssh-ed25519", "aes128-ctr", "aes128-ctr", "hmac-sha2-256", "hmac-sha2-256", "none", "none", "", ""];
+
+    /// AQ-10: every one of the ten name-lists is read, the payload ends
+    /// with the boolean and reserved word and nothing after them, and no
+    /// name is empty. The parser used to stop after the sixth list.
+    #[test]
+    fn aq_10_the_kexinit_structure_is_checked_whole() {
+        assert!(parse_kexinit(&payload(GOOD, &[0, 0, 0, 0, 0])).is_ok());
+        let refused = |p: Vec<u8>, why: &str| {
+            let e = parse_kexinit(&p).expect_err(why).to_string();
+            assert!(e.contains(why), "expected {why:?}: {e}");
+        };
+        // Only six lists: the old parser accepted this.
+        let mut six = vec![20u8];
+        six.extend([7u8; 16]);
+        for l in &GOOD[..6] {
+            put_list(&mut six, l);
+        }
+        refused(six, "truncated name-list");
+        refused(payload(GOOD, &[0]), "truncated after the name-lists");
+        refused(payload(GOOD, &[0, 0, 0, 0, 0, 9]), "trailing bytes");
+        refused(payload(GOOD, &[2, 0, 0, 0, 0]), "first_kex_packet_follows");
+        for (at, bad) in [(0, "a,,b"), (2, ",aes128-ctr"), (4, "hmac-sha2-256,"), (6, "")] {
+            let mut lists = GOOD;
+            lists[at] = bad;
+            refused(payload(lists, &[0, 0, 0, 0, 0]), "empty");
+        }
+    }
+
+    /// AQ-10: the packet's padding is at least four bytes and the packet a
+    /// multiple of eight bytes long (RFC 4253 §6).
+    #[test]
+    fn aq_10_packet_padding_and_alignment_are_checked() {
+        let good = kexinit_packet("curve25519-sha256", "ssh-ed25519", "aes128-ctr", "hmac-sha2-256");
+        assert!(read_packet(&mut &good[..]).is_ok());
+        // Padding of 3: the old reader accepted it.
+        let mut short = 12u32.to_be_bytes().to_vec();
+        short.push(3);
+        short.extend([20u8; 8]);
+        short.extend([0u8; 3]);
+        let e = read_packet(&mut &short[..]).unwrap_err().to_string();
+        assert!(e.contains("padding"), "{e}");
+        // 4 + 13 bytes: not a multiple of eight.
+        let mut odd = 13u32.to_be_bytes().to_vec();
+        odd.push(4);
+        odd.extend([20u8; 8]);
+        odd.extend([0u8; 4]);
+        let e = read_packet(&mut &odd[..]).unwrap_err().to_string();
+        assert!(e.contains("multiple of 8"), "{e}");
     }
 
     #[test]

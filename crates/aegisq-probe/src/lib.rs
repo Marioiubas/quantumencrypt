@@ -685,11 +685,18 @@ pub fn legacy_findings(t: &Target, obs: &legacy::LegacyObservation) -> Vec<Findi
 
 /// Turn one SSH KEXINIT into findings.
 pub fn ssh_findings(t: &Target, k: &ssh::KexInit) -> Vec<Finding> {
+    // Both directions: what the server offers either way is offered (AQ-10).
+    // Server to client first, then names offered only client to server.
+    let both = |s2c: &[String], c2s: &[String]| -> Vec<String> {
+        let mut out = s2c.to_vec();
+        out.extend(c2s.iter().filter(|n| !s2c.contains(n)).cloned());
+        out
+    };
+    let ciphers = both(&k.ciphers_s2c, &k.ciphers_c2s);
+    let macs = both(&k.macs_s2c, &k.macs_c2s);
     let join = |v: &[String]| v.iter().filter(|n| !ssh::is_pseudo_algorithm(n)).cloned().collect::<Vec<_>>().join(",");
     let mut text = String::new();
-    for (directive, list) in
-        [("KexAlgorithms", &k.kex), ("HostKeyAlgorithms", &k.host_keys), ("Ciphers", &k.ciphers_s2c), ("MACs", &k.macs_s2c)]
-    {
+    for (directive, list) in [("KexAlgorithms", &k.kex), ("HostKeyAlgorithms", &k.host_keys), ("Ciphers", &ciphers), ("MACs", &macs)] {
         let names = join(list);
         if !names.is_empty() {
             text.push_str(&format!("{directive} {names}\n"));
@@ -789,13 +796,37 @@ mod tests {
         assert!(tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc()).is_empty());
     }
 
+    /// AQ-10: a weak cipher or MAC offered only from client to server is
+    /// still offered, and must be reported. The probe used to read the
+    /// server-to-client lists only, so this server got a clean report.
+    #[test]
+    fn aq_10_a_weak_algorithm_offered_one_way_is_reported() {
+        let k = ssh::KexInit {
+            banner: "SSH-2.0-OpenSSH_9.9".into(),
+            kex: vec!["curve25519-sha256".into()],
+            host_keys: vec!["ssh-ed25519".into()],
+            ciphers_c2s: vec!["aes256-gcm@openssh.com".into(), "3des-cbc".into()],
+            ciphers_s2c: vec!["aes256-gcm@openssh.com".into()],
+            macs_c2s: vec!["hmac-sha2-256".into(), "hmac-md5".into()],
+            macs_s2c: vec!["hmac-sha2-256".into()],
+        };
+        let mut t = target(Protocol::Ssh);
+        t.port = 22;
+        let fs = ssh_findings(&t, &k);
+        let shown = format!("{fs:?}");
+        assert!(shown.contains("3des-cbc"), "{shown}");
+        assert!(shown.contains("hmac-md5"), "{shown}");
+    }
+
     #[test]
     fn ssh_kexinit_maps_to_findings() {
         let k = ssh::KexInit {
             banner: "SSH-2.0-OpenSSH_9.9".into(),
             kex: vec!["mlkem768x25519-sha256".into(), "curve25519-sha256".into(), "kex-strict-s-v00@openssh.com".into()],
             host_keys: vec!["ssh-ed25519".into()],
+            ciphers_c2s: vec!["aes256-gcm@openssh.com".into()],
             ciphers_s2c: vec!["aes256-gcm@openssh.com".into()],
+            macs_c2s: vec!["hmac-sha2-256".into()],
             macs_s2c: vec!["hmac-sha2-256".into()],
         };
         let mut t = target(Protocol::Ssh);
