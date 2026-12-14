@@ -29,6 +29,8 @@ review.
 
 ## Documents and hashes
 
+`docs/design/data-policy.md` changed after this packet was first written: the fixes for findings AQ-01 to AQ-04 of the code review of 2026-12-14 ([aegisq-code-review-2026-12-14.md](aegisq-code-review-2026-12-14.md)) added rules on flow waiver grants, missing counters, equal decisions across classes and fixture expectations. The hash below is of the changed file; `git log -- docs/design/data-policy.md` shows each change.
+
 PLAN_2.0.md is context, not a reviewed design: it changes with every
 workstream and is not hashed here. This handoff cannot list its own hash; the
 owner pins it by the commit id.
@@ -36,7 +38,7 @@ owner pins it by the commit id.
 | Document | SHA-256 | Role in the review |
 |---|---|---|
 | `docs/design/privacy-architecture.md` | `4c9457da5dd21905adc9ea7c119cfc0ec87a546737d4e9cc0dc7d67f425be83e` | Design: component map, request lifecycle (4.1 intent before egress), rehydration summary (4.3), hybrid TLS (section 11) |
-| `docs/design/data-policy.md` | `a02a1115286399b6e75d94375ae93c4686d58fba2deae0f20fd6c8b6a22b5e42` | Design: classes, flows, modes, waivers, per-part coverage, declassification invariant (4.3, 5.3) |
+| `docs/design/data-policy.md` | `eb7bdb6deb1de7b23ffb405c0f5a43b6dbdc51f2d602ceb0d9967d1b681a9e72` | Design: classes, flows, modes, waivers, per-part coverage, declassification invariant (4.3, 5.3) |
 | `docs/design/pseudonymization-dlp.md` | `83fe0831105c1974b097c70c32742a6976aa276aaf0c37ec3604ba567ae6a8e5` | Design: surrogates, binding set, restoration pipeline, streaming limits, acceptance tests (section 14) |
 | `docs/design/vault-and-ledger.md` | `c2e06665b0cdc649a3801ea6dee7deb11746694ed384e6dfbc5be8e18dfb9652` | Design: vault (part 1) and audit ledger (part 2), G-CRYPTO items C1 to C14, acceptance tests (1.13, 2.11) |
 | `docs/design/aibom.md` | `2254c42f9bd5e7b9901b28c94f74447c0ad9afee769aaf6178035336e2614949` | Design: AI discovery in `aegisq scan --ai` (no P0a finding; reviewed for completeness of P0a scope) |

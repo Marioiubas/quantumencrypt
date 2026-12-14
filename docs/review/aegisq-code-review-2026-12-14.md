@@ -104,3 +104,14 @@ Checked read-only against `2bddd9f` by agents working in this repository. This i
 5. AQ-11 and the verification part of AQ-12 wait for the G-CRYPTO review of `attest.rs` and `cmd/attest.rs`.
 
 Changes to G-SEC paths still need the owner's review entries in `docs/reviews/LEDGER.toml` after they land; agents do not add them.
+
+### Remediation status
+
+Agent-written fixes; none is reviewed. The policy files changed are G-SEC paths, so each needs an owner ledger entry after review.
+
+| ID | Status | Commit subject |
+|---|---|---|
+| AQ-01 | Fixed: the grant is refused at parse time; the engine and the reference model skip it | `fix(policy): a flow waiver cannot grant allow-with-transform (AQ-01)` |
+| AQ-02 | Part (a) fixed: equal decisions across classes combine their transforms, and conflicting reroutes deny. Part (b), the categories each transform covers, is open | `fix(policy): equal decisions across classes keep every transform (AQ-02)` |
+| AQ-03 | Fixed: a missing counter counts as exceeded | `fix(policy): a missing counter does not pass a velocity limit (AQ-03)` |
+| AQ-04 | Fixed for effects, waivers and the baseline's decision facts; categories are still not compared | `fix(policy): policy test checks effects, waivers and the baseline's decision facts (AQ-04)` |
