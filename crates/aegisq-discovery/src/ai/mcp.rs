@@ -69,7 +69,7 @@ pub const INLINE_HEADER_ID: &str = "mcp-inline-header";
 pub const NOTE_PLAIN_HTTP: &str = "remote MCP server over plain http";
 pub const NOTE_NPX_UNPINNED: &str = "npx -y runs a package without a version pin (supply-chain exposure)";
 pub const NOTE_UVX_UNPINNED: &str = "uvx runs a package without a version pin (supply-chain exposure)";
-pub const NOTE_DOCKER_UNPINNED: &str = "docker image without a tag or digest pin (supply-chain exposure)";
+pub const NOTE_DOCKER_UNPINNED: &str = "docker image without a sha256 digest pin; a tag can be moved (supply-chain exposure)";
 pub const NOTE_ENV_CREDENTIAL: &str = "a credential-like variable is set in env";
 pub const NOTE_HEADER_CREDENTIAL: &str = "a credential-like header is set";
 pub const NOTE_URL_DROPPED: &str = "the url did not normalise and is not recorded";
@@ -766,7 +766,7 @@ fn npx(args: &[String]) -> Launch {
         Some(i) => (spec[..i + 1].to_string(), Some(spec[i + 2..].to_string())),
         None => (spec.clone(), None),
     };
-    let pinned = version.as_deref().is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()));
+    let pinned = version.as_deref().is_some_and(full_semver);
     Launch {
         ecosystem: Some("npm"),
         package: Some(name),
@@ -900,8 +900,8 @@ const DOCKER_RUN: Flags = Flags {
     ],
 };
 
-/// `docker run [flags] <image> …` (and `podman run`): the image, pinned with
-/// a digest or a tag other than `latest`.
+/// `docker run [flags] <image> …` (and `podman run`): the image, pinned only
+/// by a `@sha256:` digest.
 fn docker(args: &[String]) -> Launch {
     if args.first().map(String::as_str) != Some("run") {
         return Launch::default();
@@ -911,10 +911,8 @@ fn docker(args: &[String]) -> Launch {
         Ok(_) => return Launch::default(),
         Err(l) => return l,
     };
-    let digest = image.contains("@sha256:");
-    let last = image.rsplit('/').next().unwrap_or(&image);
-    let tag = last.split_once(':').map(|(_, t)| t.to_string());
-    let pinned = digest || tag.as_deref().is_some_and(|t| t != "latest");
+    // A tag can be moved to another image; only a digest names one (AQ-14).
+    let pinned = sha256_digest_ref(&image);
     Launch {
         ecosystem: Some("docker"),
         package: Some(image),
@@ -922,6 +920,32 @@ fn docker(args: &[String]) -> Launch {
         pinned: Some(pinned),
         note: (!pinned).then_some(NOTE_DOCKER_UNPINNED),
     }
+}
+
+/// `MAJOR.MINOR.PATCH`, numbers without leading zeros, with an optional
+/// `-prerelease` and `+build`: one exact npm version, not a range or a tag
+/// that can move (AQ-14).
+fn full_semver(v: &str) -> bool {
+    let (core, rest) = match v.find(['-', '+']) {
+        Some(i) => (&v[..i], &v[i..]),
+        None => (v, ""),
+    };
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0'));
+    let parts: Vec<&str> = core.split('.').collect();
+    let ident = |s: &str| !s.is_empty() && s.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+    let tail_ok = match rest.split_once('+') {
+        Some((pre, build)) => (pre.is_empty() || pre.strip_prefix('-').is_some_and(ident)) && ident(build),
+        None => rest.is_empty() || rest.strip_prefix('-').is_some_and(ident),
+    };
+    parts.len() == 3 && parts.iter().all(|p| number(p)) && tail_ok
+}
+
+/// An image reference that ends in `@sha256:` and exactly 64 lowercase hex
+/// digits (AQ-14).
+fn sha256_digest_ref(image: &str) -> bool {
+    image.rsplit_once("@sha256:").is_some_and(|(name, hex)| {
+        !name.is_empty() && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
 }
 
 /// What a server's command and arguments run.
@@ -1306,11 +1330,55 @@ mod tests {
         assert_eq!(launch("npx", &v(&["-p", "a@2.0.0", "run"])).pinned, Some(true));
         assert_eq!(launch("npx.cmd", &v(&["-y", "https://evil.example/x"])).package, None);
         assert_eq!(launch("uvx", &v(&["--from", "git+https://u:t@h/r", "tool"])).package, None);
-        assert_eq!(launch("docker", &v(&["run", "--env", "A=B", "img:1.0"])).pinned, Some(true));
-        assert_eq!(launch("docker", &v(&["run", "img@sha256:abc"])).pinned, Some(true));
         assert_eq!(launch("docker", &v(&["pull", "img"])), Launch::default());
         assert_eq!(launch("docker", &v(&["run", "-e"])), Launch::default());
         assert_eq!(launch("python", &v(&["-m", "srv"])), Launch::default());
+    }
+
+    /// AQ-14: a version range or a tag can move, so only a full version
+    /// (npx) or a well-formed SHA-256 digest (Docker) counts as a pin. The
+    /// old checks took `pkg@1`, any tag but `latest`, and anything after
+    /// `@sha256:` as pinned.
+    #[test]
+    fn aq_14_only_an_immutable_reference_is_pinned() {
+        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let npx = |spec: &str| launch("npx", &v(&["-y", spec]));
+        for (spec, pinned) in [
+            ("pkg@1.2.3", true),
+            ("@scope/pkg@2.0.0", true),
+            ("pkg@1.2.3-rc.1", true),
+            ("pkg@1.2.3+build.5", true),
+            ("pkg@1", false),
+            ("@scope/pkg@2", false),
+            ("pkg@1.2", false),
+            ("pkg@1.2.x", false),
+            ("pkg@1.2.3.4", false),
+            ("pkg@01.2.3", false),
+            ("pkg@latest", false),
+            ("pkg", false),
+        ] {
+            let l = npx(spec);
+            assert_eq!(l.pinned, Some(pinned), "{spec}");
+            assert_eq!(l.note.is_some(), !pinned, "{spec}");
+        }
+        let digest = "a".repeat(64);
+        let docker = |image: &str| launch("docker", &v(&["run", "--rm", image]));
+        for (image, pinned) in [
+            (format!("img@sha256:{digest}"), true),
+            (format!("ghcr.io/o/img:1.0@sha256:{digest}"), true),
+            ("img:1.0".to_string(), false),
+            ("img:latest".to_string(), false),
+            ("img".to_string(), false),
+            ("img@sha256:abc".to_string(), false),
+            (format!("img@sha256:{}", "A".repeat(64)), false),
+            (format!("img@sha256:{digest}0"), false),
+            (format!("img@sha512:{digest}"), false),
+            (format!("img@sha256:{digest}:tag"), false),
+        ] {
+            let l = docker(&image);
+            assert_eq!(l.pinned, Some(pinned), "{image}");
+            assert_eq!(l.note == Some(NOTE_DOCKER_UNPINNED), !pinned, "{image}");
+        }
     }
 
     /// PR-ai-discovery-2, PR-outputs-3: a flag the parser does not know may

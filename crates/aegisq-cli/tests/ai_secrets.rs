@@ -238,9 +238,9 @@ fn the_canary_reaches_no_output_format() {
     assert_eq!(gh["package"], "@modelcontextprotocol/server-github");
     assert_eq!(gh["env"], serde_json::json!(["GITHUB_TOKEN", "OPENAI_API_KEY", "PLAIN"]));
     let img = assets.iter().find(|a| a["name"] == "img").unwrap();
-    assert_eq!((img["package"].as_str(), img["pinned"].as_bool()), (Some("mcp/img:1.0"), Some(true)));
-    // W1-18a: the launchers were read, and record no package after an
-    // unknown flag and no command with embedded arguments.
+    assert_eq!((img["package"].as_str(), img["pinned"].as_bool()), (Some("mcp/img:1.0"), Some(false))); // a tag can move (AQ-14)
+                                                                                                        // W1-18a: the launchers were read, and record no package after an
+                                                                                                        // unknown flag and no command with embedded arguments.
     for name in ["pod", "envfile", "reg", "npmrc"] {
         let s = assets.iter().find(|a| a["name"] == name).unwrap_or_else(|| panic!("server {name}"));
         assert!(s.get("package").is_none() && s.get("pinned").is_none(), "{s}");
@@ -354,7 +354,7 @@ fn the_fixture_gives_endpoints_models_servers_and_credentials() {
     assert_eq!(docs["transport"], "sse");
     assert!(docs["notes"].as_array().unwrap().contains(&"remote MCP server over plain http".into()));
     let sqlite = find(&a, ".mcp.json", "mcp-server", "sqlite").unwrap();
-    assert_eq!((sqlite["package"].as_str(), sqlite["pinned"].as_bool()), (Some("mcp/sqlite:1.0.0"), Some(true)));
+    assert_eq!((sqlite["package"].as_str(), sqlite["pinned"].as_bool()), (Some("mcp/sqlite:1.0.0"), Some(false))); // a tag can move (AQ-14)
     let search = find(&a, ".mcp.json", "mcp-server", "search").unwrap();
     assert_eq!(search["endpoint"]["host"], "mcp.search.example");
     // A reference in a header is not an inline credential.
