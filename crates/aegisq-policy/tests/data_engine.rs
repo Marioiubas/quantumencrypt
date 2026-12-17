@@ -1806,6 +1806,43 @@ fn aq_04_an_effect_must_be_expected_and_waivers_can_be() {
 }
 
 #[test]
+fn aq_04_expect_categories_is_checked_and_compared() {
+    // AQ-04: the categories a decision was made for were never compared, so
+    // a detector or taint change that moved a request into other categories
+    // passed whenever the outcome stayed the same.
+    let head = "schema_version = 1\n[[case]]\nid = \"a\"\noperation = \"llm.chat\"\ndestination = \"openai-eu-gpt\"\n";
+    let err = fixture::parse(format!("{head}expect = {{ outcome = \"deny\", categories = [\"not a category\"] }}\n").as_bytes())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("expect.categories"), "{err}");
+
+    let e = effective();
+    let fx = vec![("support.fixtures.toml".to_string(), fixture::parse(ex("support.fixtures.toml").as_bytes()).unwrap())];
+    let report: serde_json::Value = serde_json::from_str(&run_with(&e, &fx, None, None).unwrap().to_json()).unwrap();
+    let case = report["cases"].as_array().unwrap().iter().find(|c| c["decision"]["categories"].as_array().is_some_and(|a| !a.is_empty()));
+    let case = case.expect("an example case with categories");
+    let id = case["id"].as_str().unwrap();
+    let got: Vec<String> = case["decision"]["categories"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
+    let text = ex("support.fixtures.toml");
+
+    // The same case expecting its own categories passes; expecting none, or
+    // another, fails with both lists named.
+    let with = |cats: &str| {
+        let marker = format!("id = \"{id}\"");
+        let start = text.find(&marker).unwrap();
+        let at = start + text[start..].find("expect = {").unwrap() + "expect = {".len();
+        let t = format!("{} categories = {cats},{}", &text[..at], &text[at..]);
+        let fx = vec![("f".to_string(), fixture::parse(t.as_bytes()).unwrap())];
+        run_with(&e, &fx, None, None).unwrap()
+    };
+    let own = format!("[{}]", got.iter().rev().map(|c| format!("\"{c}\"")).collect::<Vec<_>>().join(", "));
+    assert!(with(&own).passed, "{}", with(&own).to_json());
+    let r = with("[]");
+    assert!(!r.passed && r.to_json().contains(&format!("categories: expected none, got {}", got.join(", "))), "{}", r.to_json());
+    assert!(!with("[\"another\"]").passed);
+}
+
+#[test]
 fn aq_04_the_baseline_sees_a_change_of_waiver_rule_or_class_with_the_same_outcome() {
     // AQ-04: the baseline used to compare outcome, would_be, target and
     // transform only, so a decision that a waiver started to make, or that a
@@ -1814,7 +1851,7 @@ fn aq_04_the_baseline_sees_a_change_of_waiver_rule_or_class_with_the_same_outcom
     let fx = vec![("support.fixtures.toml".to_string(), fixture::parse(ex("support.fixtures.toml").as_bytes()).unwrap())];
     let json = run_with(&e, &fx, None, None).unwrap().to_json();
     let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
-    for field in ["waivers", "rules", "effective_class", "mode"] {
+    for field in ["waivers", "rules", "effective_class", "mode", "categories"] {
         let mut b = v.clone();
         let d = &mut b["cases"][0]["decision"];
         assert!(d.get(field).is_some(), "the report records {field}");
@@ -1822,6 +1859,7 @@ fn aq_04_the_baseline_sees_a_change_of_waiver_rule_or_class_with_the_same_outcom
             "waivers" => serde_json::json!(["a-waiver-the-baseline-did-not-have"]),
             "rules" => serde_json::json!(["another-rule"]),
             "effective_class" => serde_json::json!("restricted"),
+            "categories" => serde_json::json!(["a-category-the-baseline-did-not-have"]),
             _ => serde_json::json!("observe"),
         };
         let r = run_with(&e, &fx, Some(b.to_string().as_bytes()), Some(FailOnChange::Loosening)).unwrap();
@@ -1831,7 +1869,7 @@ fn aq_04_the_baseline_sees_a_change_of_waiver_rule_or_class_with_the_same_outcom
     // fields it lacks are not compared.
     for c in v["cases"].as_array_mut().unwrap() {
         let d = c["decision"].as_object_mut().unwrap();
-        for field in ["waivers", "rules", "effective_class", "mode"] {
+        for field in ["waivers", "rules", "effective_class", "mode", "categories"] {
             d.remove(field);
         }
     }

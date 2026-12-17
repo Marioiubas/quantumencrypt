@@ -288,6 +288,8 @@ struct RawExpect {
     effective_class: Option<Class>,
     #[serde(default)]
     waivers: Option<Vec<String>>,
+    #[serde(default)]
+    categories: Option<Vec<String>>,
 }
 
 /// What a case expects. Fields left out are not checked.
@@ -306,6 +308,9 @@ pub struct Expect {
     /// The flow, mode, limit and destination waivers the decision reports,
     /// in any order; an empty list expects none (AQ-04).
     pub waivers: Option<Vec<String>>,
+    /// The request's categories, the decision's `categories`, in any order;
+    /// an empty list expects none (AQ-04).
+    pub categories: Option<Vec<String>>,
 }
 
 /// One case: its facts (without the evaluation date, when the case gives
@@ -658,6 +663,14 @@ fn case(c: RawCase) -> Result<Case, FixtureError> {
             return Err(invalid(format!("{ctx}: expect.waivers holds a value that is not a waiver id")));
         }
     }
+    if let Some(cats) = &e.categories {
+        if cats.len() > MAX_LIST {
+            return Err(invalid(format!("{ctx}: expect.categories has more than {MAX_LIST} entries")));
+        }
+        for cat in cats {
+            token(&format!("{ctx}: expect.categories"), cat)?;
+        }
+    }
     let expect = Expect {
         outcome: e.outcome,
         would_be: e.would_be,
@@ -668,6 +681,7 @@ fn case(c: RawCase) -> Result<Case, FixtureError> {
         class: e.class,
         effective_class: e.effective_class,
         waivers: e.waivers,
+        categories: e.categories,
     };
     let facts = Facts {
         as_of: Date::MIN,

@@ -108,6 +108,8 @@ pub struct ExpectOut {
     pub effective_class: Option<super::format::Class>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waivers: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -157,12 +159,16 @@ pub struct Compared {
     pub waivers: Option<Vec<String>>,
     #[serde(default)]
     pub rules: Option<Vec<String>>,
+    /// The request's categories, sorted.
+    #[serde(default)]
+    pub categories: Option<Vec<String>>,
 }
 
 impl Compared {
     /// Whether `after` decides as this baseline entry recorded: the same
     /// outcome, `would_be`, target and transform, and the same mode,
-    /// effective class, waivers and rules where the entry recorded them.
+    /// effective class, waivers, rules and categories where the entry
+    /// recorded them.
     fn same_as(&self, after: &Compared) -> bool {
         fn held<T: PartialEq>(before: &Option<T>, after: &Option<T>) -> bool {
             before.is_none() || before == after
@@ -175,6 +181,7 @@ impl Compared {
             && held(&self.effective_class, &after.effective_class)
             && held(&self.waivers, &after.waivers)
             && held(&self.rules, &after.rules)
+            && held(&self.categories, &after.categories)
     }
 }
 
@@ -302,6 +309,11 @@ fn compared(d: &Decision) -> Compared {
         effective_class: Some(d.effective_class),
         waivers: Some(waivers),
         rules: Some(d.rules.clone()),
+        categories: Some({
+            let mut c = d.categories.clone();
+            c.sort();
+            c
+        }),
     }
 }
 
@@ -355,6 +367,15 @@ fn check(c: &Case, d: &Decision) -> Vec<String> {
             out.push(format!("waivers: expected {}, got {}", list(&want), list(&got)));
         }
     }
+    if let Some(cs) = &e.categories {
+        let (mut want, mut got) = (cs.clone(), d.categories.clone());
+        want.sort();
+        got.sort();
+        if want != got {
+            let list = |v: &[String]| if v.is_empty() { "none".to_string() } else { v.join(", ") };
+            out.push(format!("categories: expected {}, got {}", list(&want), list(&got)));
+        }
+    }
     out
 }
 
@@ -370,6 +391,7 @@ fn expect_out(c: &Case) -> ExpectOut {
         class: e.class,
         effective_class: e.effective_class,
         waivers: e.waivers.clone(),
+        categories: e.categories.clone(),
     }
 }
 
