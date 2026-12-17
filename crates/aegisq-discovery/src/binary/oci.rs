@@ -22,8 +22,11 @@
 //! encoded part of letters, digits, `=`, `_` and `-` (so never `/` or `..`).
 //! Each layer blob is hashed and checked against its SHA-256 or SHA-512
 //! digest (AQ-09, [`check_digest`]); a layer that does not match is still
-//! scanned, labelled `unverified:<digest>`, with a warning. Manifests and
-//! the index are not checked.
+//! scanned, labelled `unverified:<digest>`, with a warning. Each manifest
+//! and nested index blob is checked the same way; one that does not match
+//! is still followed, with a warning, and every layer it names is labelled
+//! `unverified:`. The top `index.json` has no digest to check against, and
+//! a legacy `docker save` names its layers by path, so neither is checked.
 //!
 //! Each layer (gzip through `flate2`'s pure-Rust backend, or plain tar) is
 //! walked as a stream, never extracted: the scan's [`Budget`] is charged for
@@ -786,6 +789,9 @@ struct LayerRef {
     label: String,
     /// Where its blob is in the [`Source`].
     path: String,
+    /// The manifest (or an index above it) that names this layer did not
+    /// match its own digest, so the list of layers is not verified (AQ-09).
+    listed_unverified: bool,
 }
 
 /// An OCI index or manifest: only the descriptors' digests are kept.
@@ -829,23 +835,28 @@ fn image_layers(src: &Source, format: Format, image: &str, session: &mut Session
 
 fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut Warnings) -> Result<Vec<Vec<LayerRef>>, String> {
     let index: OciDoc = parse_json(&src.read("index.json", MAX_JSON_BYTES)?, "index.json")?;
-    let mut queue: VecDeque<(Descriptor, u32)> = VecDeque::new();
+    // `bool`: an index above this descriptor did not match its digest.
+    let mut queue: VecDeque<(Descriptor, u32, bool)> = VecDeque::new();
     let mut seen = BTreeSet::new();
     let mut images = Vec::new();
     let mut layer_refs = 0usize;
-    let enqueue =
-        |queue: &mut VecDeque<(Descriptor, u32)>, children: Vec<Descriptor>, depth: u32, warnings: &mut Warnings, session: &mut Session| {
-            for d in children {
-                if queue.len() >= MAX_MANIFESTS {
-                    warnings.warn(session, image, format!("skipped manifests past the first {MAX_MANIFESTS}"));
-                    break;
-                }
-                queue.push_back((d, depth));
+    let enqueue = |queue: &mut VecDeque<(Descriptor, u32, bool)>,
+                   children: Vec<Descriptor>,
+                   depth: u32,
+                   unverified: bool,
+                   warnings: &mut Warnings,
+                   session: &mut Session| {
+        for d in children {
+            if queue.len() >= MAX_MANIFESTS {
+                warnings.warn(session, image, format!("skipped manifests past the first {MAX_MANIFESTS}"));
+                break;
             }
-        };
-    enqueue(&mut queue, index.manifests.unwrap_or_default(), 1, warnings, session);
+            queue.push_back((d, depth, unverified));
+        }
+    };
+    enqueue(&mut queue, index.manifests.unwrap_or_default(), 1, false, warnings, session);
     let mut followed = 0usize;
-    'manifests: while let Some((descriptor, depth)) = queue.pop_front() {
+    'manifests: while let Some((descriptor, depth, parent_unverified)) = queue.pop_front() {
         let Some(path) = blob_path(&descriptor.digest) else {
             warnings.warn(session, image, "skipped a manifest whose digest is not algorithm:encoded");
             continue;
@@ -859,7 +870,21 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
             break;
         }
         let label = format!("{image}!{}", descriptor.digest);
-        let doc: OciDoc = match src.read(&path, MAX_JSON_BYTES).and_then(|b| parse_json(&b, "the manifest")) {
+        let bytes = match src.read(&path, MAX_JSON_BYTES) {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                warnings.warn(session, &label, format!("skipped a manifest: {why}"));
+                continue;
+            }
+        };
+        // A manifest or index that does not match its digest is still
+        // followed, but every layer it names is labelled unverified (AQ-09).
+        let mismatch = digest_mismatch(&descriptor.digest, &bytes);
+        if let Some(why) = &mismatch {
+            warnings.warn(session, &label, format!("{why}; manifest followed, the layers it names labelled unverified"));
+        }
+        let unverified = parent_unverified || mismatch.is_some();
+        let doc: OciDoc = match parse_json(&bytes, "the manifest") {
             Ok(doc) => doc,
             Err(why) => {
                 warnings.warn(session, &label, format!("skipped a manifest: {why}"));
@@ -870,7 +895,7 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
             if depth >= MAX_INDEX_DEPTH {
                 warnings.warn(session, &label, format!("skipped an index nested more than {MAX_INDEX_DEPTH} deep"));
             } else {
-                enqueue(&mut queue, children, depth + 1, warnings, session);
+                enqueue(&mut queue, children, depth + 1, unverified, warnings, session);
             }
             continue;
         }
@@ -883,7 +908,7 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
                 break 'manifests;
             }
             match blob_path(&d.digest) {
-                Some(path) => layers.push(LayerRef { label: d.digest, path }),
+                Some(path) => layers.push(LayerRef { label: d.digest, path, listed_unverified: unverified }),
                 None => warnings.warn(session, &label, "skipped a layer whose digest is not algorithm:encoded"),
             }
         }
@@ -919,7 +944,7 @@ fn docker_layers(src: &Source, image: &str, session: &mut Session, warnings: &mu
                 .map(|(alg, enc)| format!("{alg}:{enc}"))
                 .filter(|digest| blob_path(digest).as_deref() == Some(path.as_str()))
                 .unwrap_or_else(|| path.clone());
-            layers.push(LayerRef { label, path });
+            layers.push(LayerRef { label, path, listed_unverified: false });
         }
         images.push(layers);
     }
@@ -1038,6 +1063,8 @@ fn scan_layers(
             if let Some((relabel, why)) = check_digest(&layers[j].label, &blob) {
                 warnings.warn(session, &label, why);
                 layers[j].label = relabel;
+            } else if layers[j].listed_unverified {
+                layers[j].label = format!("unverified:{}", layers[j].label);
             }
             let label = format!("{image}!{}", layers[j].label);
             let layers = &layers;
@@ -1066,11 +1093,19 @@ fn scan_layers(
 /// save layer) and claims no digest; otherwise the label to use instead,
 /// `unverified:<digest>`, and the warning to give (AQ-09).
 fn check_digest(label: &str, blob: &[u8]) -> Option<(String, String)> {
-    let (alg, encoded) = label.split_once(':').filter(|_| blob_path(label).is_some())?;
-    let Some(hex) = super::digest::hex(alg, blob) else {
-        return Some((format!("unverified:{label}"), format!("digest algorithm '{alg}' is not checked; layer labelled unverified")));
-    };
-    (hex != encoded).then(|| (format!("unverified:{label}"), "the layer does not match its digest; labelled unverified".to_string()))
+    let why = digest_mismatch(label, blob)?;
+    Some((format!("unverified:{label}"), format!("{why}; layer labelled unverified")))
+}
+
+/// Why `bytes` cannot be taken as the blob `digest` names (`the blob does
+/// not match its digest`, or an algorithm that is not checked), or `None`
+/// when they match or `digest` is not `algorithm:encoded` at all.
+fn digest_mismatch(digest: &str, bytes: &[u8]) -> Option<String> {
+    let (alg, encoded) = digest.split_once(':').filter(|_| blob_path(digest).is_some())?;
+    match super::digest::hex(alg, bytes) {
+        None => Some(format!("digest algorithm '{alg}' is not checked")),
+        Some(hex) => (hex != encoded).then(|| "the blob does not match its digest".to_string()),
+    }
 }
 
 /// Walk one layer blob: a gzip-compressed or plain tar. An empty layer (no
@@ -1425,7 +1460,7 @@ pub(crate) mod tests {
         let found = scan_bytes("img.tar", &image, &mut s).unwrap();
         assert!(found.findings.iter().all(|f| f.location.path.starts_with("img.tar!unverified:sha256:")), "{:?}", paths(&found));
         assert_eq!(s.warnings.len(), 2, "{:?}", s.warnings);
-        assert!(s.warnings.iter().all(|w| w.contains("does not match its digest")), "{:?}", s.warnings);
+        assert!(s.warnings.iter().all(|w| w.contains("does not match its digest; layer labelled unverified")), "{:?}", s.warnings);
 
         let image = oci_tar(&[l1.clone(), l2]);
         let mut s = session(Limits::default());
@@ -1433,6 +1468,50 @@ pub(crate) mod tests {
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
         let real = sha256_of(&l1);
         assert!(found.findings.iter().any(|f| f.location.path.starts_with(&format!("img.tar!{real}!"))), "{:?}", paths(&found));
+    }
+
+    /// An OCI layout tarball whose manifest (and, with `nested`, an index
+    /// above it) is stored under `digest(9)` (and `digest(8)`), which its
+    /// bytes do not match; the layers are stored under their real digests.
+    fn oci_tar_with_unmatched_manifest(layers: &[Vec<u8>], nested: bool) -> Vec<u8> {
+        let descs: Vec<_> = layers.iter().map(|l| serde_json::json!({"digest": sha256_of(l), "size": l.len()})).collect();
+        let manifest = json(serde_json::json!({"schemaVersion": 2, "layers": descs}));
+        let mut blobs: Vec<(String, Vec<u8>)> = layers.iter().map(|l| (sha256_of(l), l.clone())).collect();
+        blobs.push((digest(9), manifest));
+        let top = if nested {
+            let inner = json(serde_json::json!({"schemaVersion": 2, "manifests": [{"digest": digest(9)}]}));
+            blobs.push((digest(8), inner));
+            digest(8)
+        } else {
+            digest(9)
+        };
+        let index = json(serde_json::json!({"schemaVersion": 2, "manifests": [{"digest": top}]}));
+        let mut entries: Vec<(String, Vec<u8>)> =
+            vec![("oci-layout".into(), b"{\"imageLayoutVersion\":\"1.0.0\"}".to_vec()), ("index.json".into(), index)];
+        for (d, b) in blobs {
+            entries.push((format!("blobs/sha256/{}", &d[7..]), b));
+        }
+        let refs: Vec<(&str, E)> = entries.iter().map(|(n, b)| (n.as_str(), E::File(b))).collect();
+        tar_of(&refs)
+    }
+
+    #[test]
+    fn aq_09_the_layers_of_a_manifest_that_does_not_match_its_digest_are_unverified() {
+        for nested in [false, true] {
+            let image = oci_tar_with_unmatched_manifest(&[layer1(), layer2()], nested);
+            let mut s = session(Limits::default());
+            let found = scan_bytes("img.tar", &image, &mut s).unwrap();
+            assert!(!found.findings.is_empty());
+            assert!(
+                found.findings.iter().all(|f| f.location.path.starts_with("img.tar!unverified:sha256:")),
+                "nested {nested}: {:?}",
+                paths(&found)
+            );
+            // A warning for each blob that does not match (the manifest, and
+            // the index above it); none for the layers, which match theirs.
+            assert_eq!(s.warnings.len(), if nested { 2 } else { 1 }, "nested {nested}: {:?}", s.warnings);
+            assert!(s.warnings.iter().all(|w| w.contains("does not match its digest; manifest followed")), "{:?}", s.warnings);
+        }
     }
 
     #[test]
@@ -1500,13 +1579,16 @@ pub(crate) mod tests {
         assert_eq!(found.kind, "image");
         assert!(found.findings.is_empty());
 
-        // 70 indexes, each naming the next: the manifest cap stops it.
+        // 70 indexes, each naming the next under its real digest (built from
+        // the last one up): the nesting cap stops it.
         let mut entries: Vec<(String, Vec<u8>)> = vec![("oci-layout".into(), b"{}".to_vec())];
-        entries.push(("index.json".into(), json(serde_json::json!({"manifests": [{"digest": digest(0)}]}))));
-        for i in 0..70u8 {
-            entries
-                .push((format!("blobs/sha256/{}", &digest(i)[7..]), json(serde_json::json!({"manifests": [{"digest": digest(i + 1)}]}))));
+        let mut next = json(serde_json::json!({"manifests": []}));
+        for _ in 0..70 {
+            let d = sha256_of(&next);
+            entries.push((format!("blobs/sha256/{}", &d[7..]), next));
+            next = json(serde_json::json!({"manifests": [{"digest": d}]}));
         }
+        entries.push(("index.json".into(), next));
         let refs: Vec<(&str, E)> = entries.iter().map(|(n, b)| (n.as_str(), E::File(b))).collect();
         let mut s = session(Limits::default());
         assert!(scan_bytes("deep.tar", &tar_of(&refs), &mut s).unwrap().findings.is_empty());
