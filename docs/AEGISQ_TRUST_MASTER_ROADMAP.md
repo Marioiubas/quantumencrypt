@@ -1,0 +1,160 @@
+# AegisQ trust master roadmap
+
+Status: PROPOSED, agent-written, UNREVIEWED. It approves nothing and records no review. It sits beside [PLAN_1.0.md](PLAN_1.0.md), [PLAN_2.0.md](PLAN_2.0.md) and [REVIEW_GATES.md](REVIEW_GATES.md) and does not replace them: where they differ, they win.
+
+The aim is a tool whose security claims hold up under independent scrutiny, not the largest feature set. A clean scan is never evidence that a system is secure, and an incomplete scan or an unknown asset is never treated as safe.
+
+## How status is stated
+
+Every item below carries exactly one of these states. An item moves forward only with the evidence named in its row.
+
+| State | Meaning | Evidence that moves an item here |
+|---|---|---|
+| Planned | Written down, no code | This document or a plan |
+| Implemented | Code on `dev/2.x` | A commit |
+| Tested | Tests in the repository pass and fail on the code before the change | `scripts/verify.sh` "all gates passed", a regression test, CI where it runs |
+| Independently reviewed | A qualified human outside the development loop reviewed it | An owner-written entry in `docs/reviews/LEDGER.toml` (agents never write one) |
+| Production-validated | Run on real workloads under controlled deployment | P0b review passed, deployment evidence (section P7) |
+
+Nothing in AegisQ is in the last state today. No path is independently reviewed yet unless `docs/reviews/LEDGER.toml` says so.
+
+## Where things stand (2026-12-17)
+
+### Code review findings AQ-01 to AQ-16
+
+From [the code review of 2026-12-14](review/aegisq-code-review-2026-12-14.md). Every fix is agent-written and unreviewed, and most touch G-SEC paths that need owner ledger entries after human review.
+
+| ID | State | Remaining |
+|---|---|---|
+| AQ-01, AQ-03, AQ-05, AQ-06, AQ-10, AQ-13, AQ-14, AQ-15, AQ-16 | Tested | Review |
+| AQ-02 | Part (a) tested | Part (b): a decision does not record which categories each transform covers. Needs the semantics pinned in FORMAL_POLICY_SPEC.md first (owner decision, see "Decisions needed") |
+| AQ-04 | Tested: effects, waivers, categories, mode, class and rules are compared | Per-transform categories follow AQ-02(b) |
+| AQ-07 | Tested: one deadline per handshake and exchange, and four timeouts per target | Review |
+| AQ-08 | Tested for the opened file (no link followed, regular file only, capped, one handle) | A parent directory swapped during the walk is not caught. Closing it needs `openat`-style traversal; with `#![forbid(unsafe_code)]` that means a dependency such as `cap-std` (owner decision) |
+| AQ-09 | Tested: layers, manifests and nested indexes are checked against their digests | The top `index.json` and `docker save` `manifest.json` have no digest to check; registry provenance is out of scope |
+| AQ-11 | Not started | G-CRYPTO: `attest.rs` has "changes requested". A review request went to an outside cryptographer on 2026-12-15; no answer recorded |
+| AQ-12 | Wording fixed | Signer role, freshness, subject and input binding are G-CRYPTO, as above |
+
+### Discovery accuracy
+
+From `tests/corpus/BASELINE.json`, last written at 0.6.0-dev, before the Go, Python, Java, TypeScript and C# syntax analysis landed. These figures are stale and must be rerun before anyone relies on them.
+
+| Split | Language | Labels | Precision | Recall |
+|---|---|---:|---:|---:|
+| train | Rust | 217 | 1.00 | 0.79 |
+| train | JavaScript | 107 | 1.00 | 0.10 |
+| train | Python | 68 | 1.00 | 0.06 |
+| train | Java | 34 | 1.00 | 0.12 |
+| train | Go | 22 | 1.00 | 0.14 |
+| train | TypeScript | 11 | 0.33 | 0.09 |
+| holdout | all | 44 | 1.00 | 0.11 |
+
+The holdout has 44 labels in two languages. No confidence interval can support the proposed targets from it: with 44 labels and 5 hits the 95% Wilson interval for recall is roughly 5% to 24%. The AI corpus is better (holdout recall 0.76 to 1.0 by kind) but also small.
+
+### Fuzzing
+
+From [fuzz/STATUS.md](../fuzz/STATUS.md): 37 targets, 3.26 CPU-hours in all, 0 of 37 at the 24 CPU-hours each that 1.0 needs (888 in all), 3 crashed or failed runs recorded.
+
+### CI
+
+- The CI workflow runs on a self-hosted runner. Its run for `dev/2.x` of 2026-12-17 21:23 UTC was still queued hours later: the runner was not online.
+- The scheduled Fuzz and Perf workflows still name `ubuntu-latest`. Every run since 2026-12-14 has failed without a runner being assigned, so no fuzz hours or perf results have been recorded by CI.
+
+## The tracks
+
+Each track lists its objective, the gate it cannot pass without, and its first concrete steps. Numbers are proposed targets, not claims.
+
+### P0: Release closure
+
+Objective: every authorized part of AQ-01 to AQ-16 done, CI green, roadmap and docs matching the code.
+
+1. Finish AQ-02(b) once its semantics are in FORMAL_POLICY_SPEC.md: a decision carries `(transform, categories, source flow)` and replay compares them.
+2. AQ-08 directory substitution, if the owner approves a capability-based filesystem dependency.
+3. Move the Fuzz and Perf workflows to the self-hosted runner, as CI was moved, and make a job fail, not skip, when a mandatory tool or dependency is missing.
+4. Revised G-CRYPTO packet for AQ-11 and AQ-12: the threat (replay, swapped inputs, other signers), the proposed checks, test vectors to be written only after approval. No code before approval.
+5. Reconcile branches: `main`, `release/1.0`, `dev/2.x` and the default branch `claude/serene-gauss-gga9t0`; five open dependabot branches.
+
+Gates: G-SEC entries for every changed G-SEC path; G-CRYPTO for AQ-11 and AQ-12.
+
+### P1: Discovery accuracy
+
+Objective, proposed and subject to independently labelled data: precision at least 98% on supported patterns, recall at least 90% on supported cryptographic patterns and 95% on supported critical-risk patterns and AI inventory, reported per language and category with 95% intervals.
+
+1. Rerun both corpora at the current revision and record the results as they are, low numbers included.
+2. Find why recall outside Rust is low: label each miss as unsupported pattern, missing rule, analysis limit (imports, wrappers, constants across files) or label error.
+3. Grow the corpus with labels written by someone who did not write the rules, in three splits: development, calibration and a held-out set never used for tuning.
+4. Semantic analysis, in order of expected recall gain: cross-file symbol resolution, constant propagation across modules, bounded interprocedural following of wrappers, type-aware API matching, dependency-aware classification. Each lands behind the corpus gate: no language may lose recall or precision.
+5. Report unsupported patterns in the output rather than dropping them, and mark a scan incomplete whenever a file, archive or language was skipped.
+
+Gate: the targets count only on a held-out set labelled independently.
+
+### P2: Continuous adversarial assurance
+
+1. CI green on every supported platform, testing the release binaries.
+2. 24 CPU-hours per fuzz target with no open crash, each crash fixed with a regression input. A planning estimate on two 8-core workers at 80% use is about 69 hours elapsed. That is an estimate, not a scheduled campaign.
+3. Property-based, differential (against OpenSSL and Go, already in `tools/`), mutation and sanitizer runs, and resource-exhaustion and malformed-input tests for every parser.
+
+Fuzzing finds bugs; it does not show their absence.
+
+### P3: Formal policy correctness
+
+1. FORMAL_POLICY_SPEC.md: the semantics of authorization, classification, transformations, routing, waivers, counters and inheritance as written in the engine, with every point where the code and the design differ.
+2. Invariants to state and check: a project never widens the org (A_project ⊆ A_org); every mandatory obligation of every applicable decision is kept, and incompatible or unverifiable obligations deny; uncertainty fails closed; a reroute takes the target's full decision.
+3. Bounded checks first: Kani on the resolver and transform combination, proptest against the existing reference models, then an SMT encoding of inheritance and obligation conflicts. TLA+ only for revocation and ledger state machines once they exist.
+
+Every formal result states its assumptions and scope and is kept apart from test results.
+
+### P4: Independent review and 1.0
+
+Source snapshots with file hashes, the threat model, regression evidence, corpus reports, fuzz ledgers, interoperability matrices, SBOMs and provenance attestations for qualified human reviewers. Release only after the mandatory gates pass. Agents never write approvals.
+
+### P5: Privacy infrastructure (conditional)
+
+No gateway, vault or G-CRYPTO code before P0a approval and the item's own approval. After approval: an authenticated egress gateway that sends nothing before authentication, policy, transformation and a durable intent record succeed; the probe's record-only certificate verifier unreachable from it by construction (separate crate, no dependency path); external KMS first; reviewed cryptographic implementations only.
+
+Pseudonymization is not anonymization, and post-quantum transport does not stop the provider reading what it receives.
+
+### P6: Noetform integration
+
+Sandbox, ComputeMesh, CodeProof, NeuralSurgeon, Chronos and IntelligenceOS, through narrow interfaces. No component may override a deny from another mandatory authority: the effective authorization is the intersection, the effective obligations the union. Specifications only until those repositories are available to this work.
+
+### P7: Production assurance
+
+P0b implementation and deployment review before any production customer data. Controlled deployments, load and failure tests, backup and restore, credential revocation drills, incident rehearsals, measured latency, throughput, memory and classification accuracy.
+
+## Pure Rust
+
+Code the project runs is to be Rust where that is practical. Today that is not so:
+
+| Code | Lines | Plan |
+|---|---:|---|
+| `scripts/*.py`, `scripts/tests/*.py` (release, corpus evaluation, schema validation, review gates, ACVP vectors, policy packs) | about 7,500 | Rewrite as a Rust `xtask` crate, one script at a time, each checked against the Python output before the Python is removed |
+| `scripts/*.sh` (`verify.sh`, `build_openssl.sh`) | about 370 | `verify.sh` into the `xtask`; keep a short shell entry point so the gate command stays the same |
+| `fuzz/*.py` (ledger, target selection, seeding) | about 1,200 | Into the `xtask` |
+| `examples/artefacts/*/build.py`, `make_pe.py` | about 550 | Into the `xtask`; they only generate committed fixtures |
+| `tools/providers/openssl35/harness.c`, `tools/providers/go-mlkem`, `tools/interop/go-tls` | about 1,600 | Keep. They exist to be independent implementations for differential and interoperability tests; rewriting them in Rust would remove the independence they provide |
+| Example and corpus sources in Python, Go, TypeScript, Java and C# | — | Keep. They are test inputs for those languages |
+| `.github/workflows/*.yml` | — | Keep (GitHub requires YAML); move logic out of them into the `xtask` |
+
+## Decisions needed from the owner
+
+1. AQ-02(b): the semantics of a transform's categories (which categories a transform must cover, and how two flows' obligations combine), to be written in FORMAL_POLICY_SPEC.md before code.
+2. AQ-08: approve a capability-based filesystem dependency (for example `cap-std`) to close the directory-substitution race without unsafe code, or accept the residual risk as documented.
+3. CI: move the Fuzz and Perf workflows to the self-hosted runner, and bring the runner online.
+4. Pure Rust: approve the `xtask` rewrite plan above, including what stays non-Rust and why.
+5. Noetform: give this work access to the context document and the ComputeMesh, Chronos and CodeProof repositories, or keep P6 at specification level.
+
+## Deliverables and their state
+
+| Deliverable | State |
+|---|---|
+| AEGISQ_TRUST_MASTER_ROADMAP.md | This document, proposed |
+| DISCOVERY_ACCURACY_REPORT.md | Planned: after the corpus rerun (P1.1) |
+| FORMAL_POLICY_SPEC.md | Planned: first, as AQ-02(b) depends on it |
+| SECURITY_INVARIANTS.md | Planned |
+| ADVERSARIAL_TEST_MATRIX.md | Planned |
+| Fuzzing and interoperability evidence | Blocked on CI runners |
+| Reviewer handoff packets | P0a packet exists; G-CRYPTO packet for AQ-11 and AQ-12 planned |
+| Release acceptance matrix | Planned |
+| Noetform integration specifications | Planned, specification only |
+| Privacy infrastructure runbooks | Not started: gated on P0a |
