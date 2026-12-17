@@ -36,13 +36,50 @@ use aegisq_core::algorithm::{self as alg, Primitive};
 use aegisq_core::finding::redact;
 use aegisq_core::{AssetKind, Confidence, Finding, Location, ProtocolInfo, Usage};
 use allow::{Protocol, Proxy, Target};
+use std::cell::Cell;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
 /// Longest per-connection timeout accepted.
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A target's whole probe (every connection, SOCKS and STARTTLS exchange
+/// and handshake) must finish within this many timeouts (AQ-07). A TLS
+/// target takes nine connections; a server that answers each just inside
+/// the timeout is stopped here instead of holding the probe for nine or
+/// more timeouts.
+pub const TARGET_BUDGET_TIMEOUTS: u32 = 4;
+
+/// The time left for one target's probe ([`TARGET_BUDGET_TIMEOUTS`]).
+struct Clock {
+    until: Instant,
+    budget: Duration,
+    spent: Cell<bool>,
+}
+
+impl Clock {
+    fn new(timeout: Duration) -> Clock {
+        let budget = timeout * TARGET_BUDGET_TIMEOUTS;
+        Clock { until: Instant::now() + budget, budget, spent: Cell::new(false) }
+    }
+
+    /// `timeout`, or less if less is left of the target's budget; an error
+    /// once it is spent.
+    fn limit(&self, timeout: Duration) -> std::io::Result<Duration> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            self.spent.set(true);
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, self.why()));
+        }
+        Ok(timeout.min(left))
+    }
+
+    fn why(&self) -> String {
+        format!("stopped: the target's time budget ({} s, {TARGET_BUDGET_TIMEOUTS} timeouts) was spent", self.budget.as_secs_f32())
+    }
+}
 
 /// Resolves a host name and port to socket addresses, in preference order.
 /// The probe contacts only the first address returned, and only its IP.
@@ -251,12 +288,16 @@ impl Route<'_> {
     /// Open one connection for the target: a TCP connection to exactly
     /// [`Route::connect`] ([`connect_to`]), then, through a proxy, the SOCKS5
     /// exchange to the target.
-    fn open(&self, port: u16, timeout: Duration) -> std::io::Result<TcpStream> {
-        let mut s = connect_to(self.connect, timeout)?;
+    /// Each step gets the timeout, or what is left of the target's
+    /// [`Clock`] if that is less, so the stream's timeouts never reach past
+    /// the target's budget.
+    fn open(&self, port: u16, timeout: Duration, clock: &Clock) -> std::io::Result<TcpStream> {
+        let mut s = connect_to(self.connect, clock.limit(timeout)?)?;
         if let Some(v) = &self.via {
-            socks::connect(&mut s, &v.dest, port, v.creds.as_ref(), timeout).map_err(|e| std::io::Error::other(e.to_string()))?;
-            s.set_read_timeout(Some(timeout))?;
+            let t = clock.limit(timeout)?;
+            socks::connect(&mut s, &v.dest, port, v.creds.as_ref(), t).map_err(|e| std::io::Error::other(e.to_string()))?;
         }
+        rearm(&s, clock.limit(timeout)?)?;
         Ok(s)
     }
 
@@ -281,6 +322,12 @@ impl Route<'_> {
             ),
         })
     }
+}
+
+/// Set the read and write timeouts of `s` for the next exchange.
+fn rearm(s: &TcpStream, timeout: Duration) -> std::io::Result<()> {
+    s.set_read_timeout(Some(timeout))?;
+    s.set_write_timeout(Some(timeout))
 }
 
 /// Open a TCP connection to exactly `addr`. There is no fallback to any
@@ -371,10 +418,11 @@ fn probe_one(
     c.resolved_by = Some(path.resolved_by);
     c.proxy_address = path.via.as_ref().map(|_| path.connect.ip());
     on_contact(&Contact { outcome: Outcome::Attempt, ..c.clone() })?;
+    let clock = Clock::new(timeout);
     let mut found = Vec::new();
     match t.protocol {
         Protocol::Tls | Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {
-            match probe_tls(t, &path, timeout) {
+            match probe_tls(t, &path, timeout, &clock) {
                 Ok(obs) => {
                     r.stats.reachable += 1;
                     r.stats.tls_handshakes += obs.successes();
@@ -389,7 +437,7 @@ fn probe_one(
                     // route, TLS 1.0 then TLS 1.1 (STARTTLS targets are not
                     // checked for legacy versions; their summary says so).
                     if t.protocol == Protocol::Tls {
-                        let mut conn = || path.open(t.port, timeout);
+                        let mut conn = || path.open(t.port, timeout, &clock);
                         let old = legacy::probe(&t.host, &mut conn);
                         for (v, verdict) in &old.results {
                             if let legacy::Verdict::Unknown(why) = verdict {
@@ -402,6 +450,12 @@ fn probe_one(
                         found.extend(legacy_findings(t, &old));
                     }
                 }
+                // The budget ran out between handshakes: the target answered,
+                // but what it was asked is not complete, so nothing is reported.
+                Err(TlsFailure::Unreachable(_)) if clock.spent.get() => {
+                    r.stats.reachable += 1;
+                    fail(r, &mut c, t, &at, Outcome::Failed, &clock.why());
+                }
                 Err(TlsFailure::Unreachable(e)) => fail(r, &mut c, t, &at, Outcome::Unreachable, &e),
                 Err(TlsFailure::Starttls(e)) => {
                     r.stats.reachable += 1;
@@ -409,7 +463,7 @@ fn probe_one(
                 }
             }
         }
-        Protocol::Ssh => match path.open(t.port, timeout) {
+        Protocol::Ssh => match path.open(t.port, timeout, &clock) {
             Ok(s) => {
                 r.stats.reachable += 1;
                 match ssh::probe_stream(s) {
@@ -443,16 +497,22 @@ enum TlsFailure {
 
 /// The TLS handshakes of [`tls::probe`], each over a fresh connection by
 /// `path`, upgraded first by the target's STARTTLS exchange if it has one.
-fn probe_tls(t: &Target, path: &Route<'_>, timeout: Duration) -> Result<tls::TlsObservation, TlsFailure> {
+fn probe_tls(t: &Target, path: &Route<'_>, timeout: Duration, clock: &Clock) -> Result<tls::TlsObservation, TlsFailure> {
     let mut starttls_error = None;
     let result = {
         let mut conn = || {
-            let s = path.open(t.port, timeout)?;
-            starttls::upgrade(t.protocol, s, timeout).map_err(|e| {
+            let s = path.open(t.port, timeout, clock)?;
+            if t.protocol == Protocol::Tls {
+                return Ok(s);
+            }
+            let s = starttls::upgrade(t.protocol, s, clock.limit(timeout)?).map_err(|e| {
                 let why = e.to_string();
                 starttls_error = Some(why.clone());
                 std::io::Error::other(why)
-            })
+            })?;
+            // The handshake that follows gets what is left, too.
+            rearm(&s, clock.limit(timeout)?)?;
+            Ok(s)
         };
         tls::probe(&t.host, &mut conn)
     };

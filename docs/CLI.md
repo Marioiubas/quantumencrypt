@@ -129,7 +129,7 @@ Options:
       --allow-list <FILE>
           Allow-list of endpoints you are authorised to probe (TOML, `[[target]]` entries with host, port and protocol). Nothing outside it is ever contacted
       --timeout <TIMEOUT>
-          Connect, read and write timeout per connection, in seconds (1 to 60) [default: 5]
+          Connect, read and write timeout per connection, in seconds (1 to 60). Each target's whole probe must finish within four of these [default: 5]
       --audit-log <FILE>
           Append one JSON line per target to FILE (time, user, target, address contacted, outcome), including failures and refused requests. Opened before anything is contacted; see docs/ALLOWLIST.md
   -f, --format <FORMAT>

@@ -21,7 +21,7 @@ pub struct ProbeArgs {
     /// `smtp-starttls://`, `ldap-starttls://`, `postgres-starttls://` or `host:port`).
     /// Default: every entry.
     targets: Vec<String>,
-    /// Connect, read and write timeout per connection, in seconds (1 to 60).
+    /// Connect, read and write timeout per connection, in seconds (1 to 60). Each target's whole probe must finish within four of these.
     #[arg(long, default_value_t = 5)]
     timeout: u64,
     /// Append one JSON line per target to FILE (time, user, target, address
