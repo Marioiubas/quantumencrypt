@@ -20,13 +20,13 @@ No file from these packages is copied into this repository. The labels hold only
 ## Running it
 
 ```sh
-python3 scripts/corpus.py fetch           # download, verify the SHA-256, extract (once; cached)
+cargo xtask corpus fetch               # download, verify the SHA-256, extract (once; cached)
 cargo build --release -p aegisq-cli
-python3 scripts/corpus_eval.py            # print the table and compare it with BASELINE.json
-python3 scripts/corpus_eval.py --details  # also list misses and false positives (training split only)
+cargo xtask corpus-eval                # print the table and compare it with BASELINE.json
+cargo xtask corpus-eval --details      # also list misses and false positives (training split only)
 ```
 
-`corpus.py fetch` stores the packages in `~/.cache/aegisq/corpus`, or in `$AEGISQ_CORPUS_CACHE` if that is set. With `--mirror DIR` it copies archives from a local directory instead of downloading them, so it works offline; it checks them against the same SHA-256s. A download that a registry rate-limits (HTTP 429, as Maven Central does to bursts) or fails with a 5xx status is retried four times with growing pauses; any other error fails at once.
+`cargo xtask corpus fetch` stores the packages in `~/.cache/aegisq/corpus`, or in `$AEGISQ_CORPUS_CACHE` if that is set. With `--mirror DIR` it copies archives from a local directory instead of downloading them, so it works offline; it checks them against the same SHA-256s. Downloads go through curl, over HTTPS only (no redirect off HTTPS) and capped at the archive size limit. A download that a registry rate-limits (HTTP 429, as Maven Central does to bursts), that times out or that fails with a 5xx status is retried three times with growing pauses; any other error fails at once.
 
 It refuses an archive whose SHA-256 does not match the manifest, and it does so before extracting anything. It also refuses archives with:
 
@@ -34,7 +34,7 @@ It refuses an archive whose SHA-256 does not match the manifest, and it does so 
 - links or device files;
 - more than the member or size caps.
 
-A stamp records the digest of each extracted tree. Fetching into two empty caches gives identical stamps, so extraction is reproducible. `corpus_eval.py` refuses to scan an edited tree.
+A stamp records the digest of each extracted tree. Fetching into two empty caches gives identical stamps, so extraction is reproducible. `cargo xtask corpus-eval` refuses to scan an edited tree.
 
 The eval exits with:
 
@@ -42,9 +42,11 @@ The eval exits with:
 - **1** on a regression, or when the labels or manifest no longer match the baseline's `labels_sha256`;
 - **2** when a package has not been fetched or the scanner fails. A missing package is never skipped.
 
-After a reviewed improvement or label change, run `python3 scripts/corpus_eval.py --update-baseline` and commit the new `BASELINE.json` in the same commit. `scripts/verify.sh --full` and the `corpus` job in `.github/workflows/ci.yml` run the gate. `scripts/tests/test_corpus.py` tests the tooling offline in the lint job.
+After a reviewed improvement or label change, run `cargo xtask corpus-eval --update-baseline` and commit the new `BASELINE.json` in the same commit. `scripts/verify.sh --full` and the `corpus` job in `.github/workflows/ci.yml` run the gate. The xtask tests (`cargo test -p xtask`, in the lint job) test the tooling offline.
 
-Only `corpus.py` touches the network. `aegisq scan` never does.
+Only `cargo xtask corpus fetch` touches the network. `aegisq scan` never does.
+
+These commands replaced `scripts/corpus.py`, `scripts/corpus_eval.py` and `scripts/corpus_eval_ai.py`. On the fetched corpus they printed the same tables, details and regressions, wrote the same stamps and accepted the same caches, and wrote the same baselines apart from the `description` that names the command.
 
 ## The packages
 
@@ -63,7 +65,7 @@ Only `corpus.py` touches the network. `aegisq scan` never does.
 | ssh-key | rust | holdout | crates.io ssh-key 0.7.0 | 2 | 41 | 284 |
 | crypto-js | javascript | holdout | npm crypto-js 4.2.0 | 3 | 3 | 15 |
 
-Two of the twelve packages (17%) are held out. `corpus.py check` enforces that roughly 20% of the entries are held out: at least one, and within one entry of a fifth.
+Two of the twelve packages (17%) are held out. `cargo xtask corpus check` enforces that roughly 20% of the entries are held out: at least one, and within one entry of a fifth.
 
 Every archive's SHA-256 was checked against the checksum its registry publishes before it was pinned: the crates.io checksum, the npm `integrity` (SHA-512), the SHA-256 PyPI lists for the sdist, Maven Central's `.sha256` file, and for the Go module the `h1:` dirhash recorded in the Go checksum database (sum.golang.org). `commit` is recorded where the registry names one: crates.io's `.cargo_vcs_info.json` and the Go proxy's `.info`. npm, PyPI and Maven Central do not record a commit, so those entries are pinned by archive hash and version (the nimbus-jose-jwt POM names the scm tag `10.11`).
 
@@ -122,7 +124,7 @@ The second labeller applied the same reference rule mechanically to pyjwt and go
 
 ## How findings are matched
 
-`corpus_eval.py --help` describes matching in full. In short:
+`cargo xtask corpus-eval --help` and the module documentation of `xtask/src/corpus_eval.rs` describe matching in full. In short:
 
 - A finding matches a label when its line is within the label's lines and its algorithm is in the same family in the classification table.
 - A match is *exact* when the names are equal. Exact pairs are matched first.
@@ -140,7 +142,7 @@ The eval prints only the aggregate numbers for the holdout split, and `--details
 
 ## The gate fails when a rule is removed or over-matches
 
-Local checks confirmed the negative control the plan asks for. Each change was temporary, the release binary was rebuilt, and `corpus_eval.py` was run against the committed baseline:
+Local checks confirmed the negative control the plan asks for. Each change was temporary, the release binary was rebuilt, and the gate (then `scripts/corpus_eval.py`) was run against the committed baseline:
 
 1. First labeller: the rule `rs.ring.ecdsa` in `crates/aegisq-discovery/src/ast/rust.rs` was commented out. The eval exited 1: train/rust recall fell from 0.7926 to 0.6590, exact matches from 172 to 143 and usage agreement from 166 to 137.
 2. Second labeller, against the twelve-package baseline: the rule `jvm.cipher` in `crates/aegisq-discovery/src/source.rs` was commented out. The eval exited 1: train/java precision fell from 1.0000 to none (no findings), recall from 0.1176 to 0.0000, exact matches from 4 to 0 and usage agreement from 4 to 0.
@@ -150,7 +152,7 @@ After each check the source was restored, the binary rebuilt and the gate passed
 
 A rule whose findings another rule also produces may not move the numbers. Removing `rs.ring.agreement`, whose lines `rs.rustls.named_group` also reports, left the gate passing.
 
-`scripts/tests/test_corpus.py` repeats these checks on every run with a stub scanner that drops one detector or reports an extra finding.
+The xtask tests (`xtask/src/corpus_eval.rs`) repeat these checks on every run with a stub scanner that drops one detector or reports an extra finding.
 
 ## Measured baseline
 
@@ -200,13 +202,13 @@ The W1-08e build agent wrote the rules from the W1-08d description above and its
 
 A person still has to check a random sample of 50 labels against the pinned sources: whether each line names that algorithm, and whether the name and usage are right. The labels are agent-written and unverified until then. `docs/REVIEW_STATUS.md` lists the spot-check as pending; only the owner records it as done, and no agent marks a label as verified.
 
-One way to draw the sample, after `corpus.py fetch`:
+One way to draw the sample, after `cargo xtask corpus fetch`:
 
 ```sh
 python3 -c 'import glob,random,tomllib; L=[(f,l) for f in sorted(glob.glob("tests/corpus/*/*.toml")) for l in tomllib.load(open(f,"rb"))["label"] if not l.get("optional")]; random.seed(6005); [print(f, l["file"], l["line"], l["algorithm"], l["usage"]) for f,l in random.sample(L,50)]'
 ```
 
-`python3 scripts/corpus.py path ID` prints the directory each label's `file` is relative to.
+`cargo xtask corpus path ID` prints the directory each label's `file` is relative to.
 
 ## AI corpus (experimental, UNREVIEWED)
 
@@ -220,13 +222,13 @@ A second, separate corpus measures `aegisq scan --ai` (experimental AI discovery
 | `AI_BASELINE.json` | Precision, recall and provider agreement for each split, by kind and by language, with the SHA-256 of the manifest, labels and synthetic files. Aggregates only; held-out packages appear only in the holdout totals. |
 
 ```sh
-python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml fetch
+cargo xtask corpus --manifest tests/corpus/AI_MANIFEST.toml fetch
 cargo build --release -p aegisq-cli --features experimental-ai
-python3 scripts/corpus_eval_ai.py             # compare with AI_BASELINE.json
-python3 scripts/corpus_eval_ai.py --details   # misses, false positives, provider disagreements (training split)
+cargo xtask corpus-eval-ai             # compare with AI_BASELINE.json
+cargo xtask corpus-eval-ai --details   # misses, false positives, provider disagreements (training split)
 ```
 
-The gate works like the one above. It exits 1 on any fall in precision, recall or provider agreement for a split and kind or language, or when the manifest, labels or synthetic files changed since the baseline. It exits 2 when a package is not fetched or the scanner fails, including a build without `experimental-ai`. It never gates on an absolute threshold. `scripts/tests/test_corpus_ai.py` tests it offline in the lint job; the `corpus` CI job and `scripts/verify.sh --full` run it. It never prints a credential value: an asset is shown by kind, provider, path and line.
+The gate works like the one above. It exits 1 on any fall in precision, recall or provider agreement for a split and kind or language, or when the manifest, labels or synthetic files changed since the baseline. It exits 2 when a package is not fetched or the scanner fails, including a build without `experimental-ai`. It never gates on an absolute threshold. The xtask tests test it offline in the lint job; the `corpus` CI job and `scripts/verify.sh --full` run it. It never prints a credential value: an asset is shown by kind, provider, path and line.
 
 ### The AI packages
 
@@ -251,7 +253,7 @@ The gate works like the one above. It exits 1 on any fall in precision, recall o
 | ai-dotnet-ai-chat-template | csharp | holdout | NuGet Microsoft.Extensions.AI.Templates 11.1.0-preview.3.26607.12 (AI chat web app template) | 2 | 15 | 23 |
 | synthetic-negatives | (several) | train | `tests/corpus/ai-synthetic/` (negatives; `callsites/` fixtures) | 14 | 28 | 4 |
 
-Nine of the seventeen packages (53%) are held out. `AI_MANIFEST.toml` declares `holdout_fraction = 0.5`, which `corpus.py check` then enforces instead of the default fifth (a manifest may declare from 0.2 to 0.6). The AI holdout was enlarged on purpose by W1-08d so that call-site detection is measured on code no rule author has read; the cryptography corpus keeps the default.
+Nine of the seventeen packages (53%) are held out. `AI_MANIFEST.toml` declares `holdout_fraction = 0.5`, which `cargo xtask corpus check` then enforces instead of the default fifth (a manifest may declare from 0.2 to 0.6). The AI holdout was enlarged on purpose by W1-08d so that call-site detection is measured on code no rule author has read; the cryptography corpus keeps the default.
 
 The corpus covers:
 
@@ -375,11 +377,11 @@ These are the numbers the gate protects from falling; they are not a target.
 The local check the plan asks for was run once:
 
 1. The exact-host rule for `api.anthropic.com` in `crates/aegisq-discovery/src/ai/endpoint.rs` was commented out.
-2. The release binary was rebuilt with `experimental-ai`, and `corpus_eval_ai.py` was run against the committed baseline.
+2. The release binary was rebuilt with `experimental-ai`, and the gate (then `scripts/corpus_eval_ai.py`) was run against the committed baseline.
 3. The eval exited 1. train/ai-endpoint recall fell from 0.6923 to 0.5000 and its provider agreement from 18 to 13; holdout/ai-endpoint recall fell from 0.4286 to 0.1429; train/python recall fell from 0.3846 to 0.1538; the train/rust and train/go rows fell too.
 4. After the source was restored and the binary rebuilt, the gate passed again.
 
-`scripts/tests/test_corpus_ai.py` repeats this check on every run, with a stub scanner that drops one detector or over-matches.
+The xtask tests repeat this check on every run, with a stub scanner that drops one detector or over-matches.
 
 ### AI spot-check (pending)
 
@@ -391,4 +393,4 @@ One way to draw the sample, after fetching:
 python3 -c 'import glob,random,tomllib; L=[(f,l) for f in sorted(glob.glob("tests/corpus/*/ai/*.toml")) for l in tomllib.load(open(f,"rb")).get("label",[]) if not l.get("optional")]; random.seed(1003); [print(f, l["file"], l["line"], l["kind"], l.get("provider","-")) for f,l in random.sample(L,50)]'
 ```
 
-`python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml path ID` prints the directory each label's `file` is relative to.
+`cargo xtask corpus --manifest tests/corpus/AI_MANIFEST.toml path ID` prints the directory each label's `file` is relative to.

@@ -2762,12 +2762,15 @@ dependencies = [
 name = "xtask"
 version = "1.1.0-dev"
 dependencies = [
+ "flate2",
  "jsonschema",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "time",
  "toml",
+ "zip",
 ]
 
 [[package]]

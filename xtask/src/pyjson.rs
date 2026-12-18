@@ -3,13 +3,14 @@
 //! output matches `json.dumps` byte for byte for the separators, indentation,
 //! `sort_keys` and `ensure_ascii=True` the ported scripts used.
 //!
-//! Integers are kept exactly (as 64-bit values). A fraction or exponent is
-//! refused when read, since Python's float repr is not reproduced here and no
-//! file these commands read has one.
+//! Integers are kept exactly (as 64-bit values). Other numbers are 64-bit
+//! floats, written as Python's `repr` writes them (the shortest digits that
+//! read back to the same value, `1e-05` and `1e+16` past Python's limits, and
+//! `.0` on an integral value).
 
 use std::fmt;
 
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum J {
@@ -18,6 +19,7 @@ pub enum J {
     Bool(bool),
     Int(i64),
     UInt(u64),
+    Float(f64),
     Str(String),
     Arr(Vec<J>),
     Obj(Vec<(String, J)>),
@@ -77,6 +79,7 @@ impl J {
             J::Bool(true) => true,
             J::Int(i) => *i != 0,
             J::UInt(u) => *u != 0,
+            J::Float(f) => *f != 0.0,
             J::Str(s) => !s.is_empty(),
             J::Arr(a) => !a.is_empty(),
             J::Obj(o) => !o.is_empty(),
@@ -104,8 +107,8 @@ impl<'de> Deserialize<'de> for J {
             fn visit_u64<E>(self, u: u64) -> Result<J, E> {
                 Ok(i64::try_from(u).map(J::Int).unwrap_or(J::UInt(u)))
             }
-            fn visit_f64<E: de::Error>(self, f: f64) -> Result<J, E> {
-                Err(E::custom(format!("non-integer number {f} (not supported)")))
+            fn visit_f64<E>(self, f: f64) -> Result<J, E> {
+                Ok(J::Float(f))
             }
             fn visit_str<E>(self, s: &str) -> Result<J, E> {
                 Ok(J::Str(s.to_string()))
@@ -134,6 +137,41 @@ impl<'de> Deserialize<'de> for J {
 
 pub fn parse(bytes: &[u8]) -> Result<J, String> {
     serde_json::from_slice(bytes).map_err(|e| e.to_string())
+}
+
+/// A float as Python's `repr` (and so `json.dumps`) writes it.
+pub fn float_repr(f: f64) -> String {
+    if f.is_nan() {
+        return "NaN".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+    }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+    }
+    // Rust's `{:e}` gives the shortest round-tripping digits, as Python does.
+    let sci = format!("{:e}", f.abs());
+    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let digits: String = mant.chars().filter(char::is_ascii_digit).collect();
+    let sign = if f < 0.0 { "-" } else { "" };
+    if !(-4..16).contains(&exp) {
+        let (head, tail) = digits.split_at(1);
+        let frac = if tail.is_empty() { String::new() } else { format!(".{tail}") };
+        let esign = if exp < 0 { '-' } else { '+' };
+        return format!("{sign}{head}{frac}e{esign}{:02}", exp.abs());
+    }
+    let n = digits.len() as i32;
+    let body = if exp < 0 {
+        format!("0.{}{digits}", "0".repeat((-exp - 1) as usize))
+    } else if exp + 1 >= n {
+        format!("{digits}{}.0", "0".repeat((exp + 1 - n) as usize))
+    } else {
+        let (a, b) = digits.split_at((exp + 1) as usize);
+        format!("{a}.{b}")
+    };
+    format!("{sign}{body}")
 }
 
 /// A string as Python writes it with `ensure_ascii=True`.
@@ -197,6 +235,7 @@ fn write(v: &J, st: Style, depth: usize, out: &mut String) {
         J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         J::Int(i) => out.push_str(&i.to_string()),
         J::UInt(u) => out.push_str(&u.to_string()),
+        J::Float(f) => out.push_str(&float_repr(*f)),
         J::Str(s) => quote(s, out),
         J::Arr(a) if a.is_empty() => out.push_str("[]"),
         J::Obj(o) if o.is_empty() => out.push_str("{}"),
@@ -261,10 +300,39 @@ mod tests {
     }
 
     #[test]
-    fn integers_are_exact_and_floats_refused() {
+    fn integers_are_exact() {
         let v = parse(b"[-9223372036854775808, 18446744073709551615, 0]").unwrap();
         assert_eq!(dumps(&v, COMPACT), "[-9223372036854775808,18446744073709551615,0]");
-        assert!(parse(b"[1.5]").is_err());
-        assert!(parse(b"[1e3]").is_err());
+    }
+
+    #[test]
+    fn floats_are_written_as_python_repr_writes_them() {
+        // Each pair: the value, and Python 3's repr(float(value)).
+        let cases = [
+            (1.5, "1.5"),
+            (1e3, "1000.0"),
+            (0.1, "0.1"),
+            (1.0 / 3.0, "0.3333333333333333"),
+            (0.0001, "0.0001"),
+            (0.00001, "1e-05"),
+            (0.000012345, "1.2345e-05"),
+            (1e15, "1000000000000000.0"),
+            (1e16, "1e+16"),
+            (1.5e16, "1.5e+16"),
+            (123456789012345.6, "123456789012345.6"),
+            (1e300, "1e+300"),
+            (5e-324, "5e-324"),
+            (-2.5, "-2.5"),
+            (-0.0, "-0.0"),
+            (0.0, "0.0"),
+            (0.857143, "0.857143"),
+            (f64::INFINITY, "Infinity"),
+            (f64::NAN, "NaN"),
+        ];
+        for (v, want) in cases {
+            assert_eq!(float_repr(v), want, "{v:e}");
+        }
+        let v = parse(b"[0.5, 1e-7, 2.0]").unwrap();
+        assert_eq!(dumps(&v, COMPACT), "[0.5,1e-07,2.0]");
     }
 }

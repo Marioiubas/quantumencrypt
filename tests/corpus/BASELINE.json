@@ -1,8 +1,8 @@
 {
  "schema_version": 1,
- "description": "Precision and recall of `aegisq scan` on tests/corpus, written by scripts/corpus_eval.py --update-baseline. CI fails when any split and language falls below these values.",
- "aegisq_version": "0.6.0-dev",
- "labels_sha256": "bd59d333389e9f32a975f54811f64612b51468cf74e90d8c815019d3c386f50d",
+ "description": "Precision and recall of `aegisq scan` on tests/corpus, written by `cargo xtask corpus-eval --update-baseline`. CI fails when any split and language falls below these values.",
+ "aegisq_version": "1.1.0-dev",
+ "labels_sha256": "cf9504117dd90563c67485d5e3d3679463379f96a8010ded187ded64b7de225e",
  "splits": {
   "holdout": {
    "languages": {

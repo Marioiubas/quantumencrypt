@@ -16,9 +16,10 @@
 # (rustup toolchain install 1.90), Go 1.24 or later, cargo-deny 0.22.3
 # (cargo install --locked cargo-deny@0.22.3), python3 (3.11+) with venv and
 # GNU time at /usr/bin/time (apt-get install time) for the performance smoke;
-# --full also needs curl and a C toolchain (gcc, make, perl) for OpenSSL.
-# The schema validators, the review-gate and policy-pack checks, the feature
-# matrix and the synthetic repository are Rust (`cargo xtask`, xtask/).
+# --full also needs curl (the ACVP and corpus downloads) and a C toolchain
+# (gcc, make, perl) for OpenSSL. The schema validators, the review-gate and
+# policy-pack checks, the feature matrix, the synthetic repository, the ACVP
+# and corpus tooling and the fuzz ledger are Rust (`cargo xtask`, xtask/).
 #
 # Exit status: 0 when every gate passes, non-zero at the first failure.
 
@@ -42,7 +43,7 @@ fail() { echo "error: $*" >&2; exit 1; }
 
 # Missing tools are errors, never skips: a gate that did not run did not pass.
 command -v go >/dev/null || fail "go not found (gofmt, go vet, and the interop and external provider tests need Go 1.24+)"
-command -v python3 >/dev/null || fail "python3 not found (the corpus, release, fuzz ledger, ACVP and OpenSSL tooling tests need it)"
+command -v python3 >/dev/null || fail "python3 not found (the release and OpenSSL build script tests need it)"
 cargo +1.90 --version >/dev/null 2>&1 || fail "Rust 1.90 not installed (rustup toolchain install 1.90)"
 cargo deny --version >/dev/null 2>&1 || fail "cargo-deny not installed (cargo install --locked cargo-deny@0.22.3)"
 [ -x /usr/bin/time ] || fail "GNU time not found at /usr/bin/time (apt-get install time); the performance smoke needs it"
@@ -68,10 +69,6 @@ cargo test --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --targ
 
 step "lint: review gates (the check is advisory)"
 cargo xtask review-gates
-
-step "lint: labelled corpus tooling tests (offline)"
-python3 scripts/tests/test_corpus.py
-python3 scripts/tests/test_corpus_ai.py
 
 step "lint: fuzz target selection self-test"
 cargo xtask fuzz-targets --self-test
@@ -204,12 +201,12 @@ if [ "$full" = 1 ]; then
     step "corpus: precision and recall on the labelled corpus, no regression from the baseline"
     # Fetches into ~/.cache/aegisq/corpus (or AEGISQ_CORPUS_CACHE), verified by
     # SHA-256, and reuses verified trees afterwards.
-    python3 scripts/corpus.py fetch ${AEGISQ_CORPUS_MIRROR:+--mirror "$AEGISQ_CORPUS_MIRROR"}
-    python3 scripts/corpus_eval.py --aegisq target/release/aegisq
+    cargo xtask corpus fetch ${AEGISQ_CORPUS_MIRROR:+--mirror "$AEGISQ_CORPUS_MIRROR"}
+    cargo xtask corpus-eval --aegisq target/release/aegisq
     # The AI corpus (experimental): the same gate with an experimental-ai build.
-    python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml fetch ${AEGISQ_CORPUS_MIRROR:+--mirror "$AEGISQ_CORPUS_MIRROR"}
+    cargo xtask corpus --manifest tests/corpus/AI_MANIFEST.toml fetch ${AEGISQ_CORPUS_MIRROR:+--mirror "$AEGISQ_CORPUS_MIRROR"}
     cargo build --locked --release -q -p aegisq-cli --features experimental-ai
-    python3 scripts/corpus_eval_ai.py --aegisq target/release/aegisq
+    cargo xtask corpus-eval-ai --aegisq target/release/aegisq
 fi
 
 step "all gates passed"

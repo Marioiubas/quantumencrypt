@@ -252,6 +252,10 @@ fn verify_sh_mirrors_the_ci_gates() {
         "cargo xtask openssl-report",
         "cargo xtask fuzz-targets --self-test",
         "cargo xtask synth-repo measure --aegisq",
+        "cargo xtask corpus fetch",
+        "cargo xtask corpus --manifest tests/corpus/AI_MANIFEST.toml fetch",
+        "cargo xtask corpus-eval --aegisq target/release/aegisq",
+        "cargo xtask corpus-eval-ai --aegisq target/release/aegisq",
         "--lines 50000 --max-seconds 60 --max-rss-mib 512",
     ] {
         assert!(verify.contains(needle), "scripts/verify.sh lacks `{needle}`");

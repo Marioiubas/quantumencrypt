@@ -69,8 +69,11 @@ jobs:
           test -z "$(gofmt -l .)"
           go vet .
       # The repository tooling in Rust (xtask/: review gates, feature matrix,
-      # policy packs, synthetic repository, CBOM and report validators). Its
-      # tests gate.
+      # policy packs, synthetic repository, CBOM and report validators, ACVP
+      # vectors, fuzz ledger, and the labelled corpus fetch and gates, whose
+      # tests cover hash pinning, hostile archives, matching, the gate against
+      # a stub scanner, and the committed manifests, labels and baselines).
+      # Its tests gate.
       - name: Repository tooling tests (cargo xtask)
         run: cargo test --locked -p xtask
       # The libcrux KAT provider (outside the workspace): its protocol tests.
@@ -85,14 +88,6 @@ jobs:
       # owner's repository rules are the enforcement.
       - name: Review gates (advisory)
         run: cargo xtask review-gates
-      # The labelled corpus tooling (scripts/corpus.py, corpus_eval.py and the
-      # AI corpus gate corpus_eval_ai.py), offline: hash pinning, hostile
-      # archives, matching, the gate against a stub scanner, and the committed
-      # manifests, labels and baselines.
-      - name: Corpus tooling tests
-        run: |
-          python3 scripts/tests/test_corpus.py
-          python3 scripts/tests/test_corpus_ai.py
       # The fuzz workflow's target selection (its own cases; the run-hours
       # ledger behind fuzz/STATUS.md is tested with the xtask tests above).
       - name: Fuzz target selection self-test
@@ -515,11 +510,11 @@ jobs:
           key: corpus-${{ runner.os }}-${{ hashFiles('tests/corpus/MANIFEST.toml', 'tests/corpus/AI_MANIFEST.toml') }}
       - name: Fetch (or reuse) the pinned corpus
         run: |
-          python3 scripts/corpus.py fetch
-          python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml fetch
+          cargo xtask corpus fetch
+          cargo xtask corpus --manifest tests/corpus/AI_MANIFEST.toml fetch
       - run: cargo build --locked --release -p aegisq-cli
       - name: Precision and recall against the baseline
-        run: python3 scripts/corpus_eval.py --aegisq target/release/aegisq
+        run: cargo xtask corpus-eval --aegisq target/release/aegisq
       - run: cargo build --locked --release -p aegisq-cli --features experimental-ai
       - name: AI corpus precision and recall against its baseline (experimental)
-        run: python3 scripts/corpus_eval_ai.py --aegisq target/release/aegisq
+        run: cargo xtask corpus-eval-ai --aegisq target/release/aegisq

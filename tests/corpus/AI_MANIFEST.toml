@@ -4,8 +4,8 @@
 # upstream commit). It measures `aegisq scan --ai`; the cryptography corpus in
 # MANIFEST.toml is separate and unchanged.
 #
-#   python3 scripts/corpus.py --manifest tests/corpus/AI_MANIFEST.toml fetch
-#   python3 scripts/corpus_eval_ai.py
+#   cargo xtask corpus --manifest tests/corpus/AI_MANIFEST.toml fetch
+#   cargo xtask corpus-eval-ai
 #
 # Labels are in tests/corpus/labels/ai/<id>.toml, or holdout/ai/<id>.toml for
 # split = "holdout". See tests/corpus/README.md, section "AI corpus".
@@ -21,7 +21,7 @@
 #
 # Ids start with "ai-" so that they never collide with the cryptography
 # corpus in the shared cache. About half of the entries are held out
-# (holdout_fraction below; corpus.py checks it).
+# (holdout_fraction below; `cargo xtask corpus check` checks it).
 
 schema_version = 1
 # The seven application-style packages of W1-08d are all held out, so this

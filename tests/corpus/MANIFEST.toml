@@ -1,9 +1,10 @@
 # The labelled corpus: real, permissively licensed code that uses cryptography,
 # pinned by source archive URL and SHA-256 (and, where the registry records it,
-# the upstream commit). scripts/corpus.py fetches each archive, refuses it when
-# its SHA-256 differs, and extracts `root`; scripts/corpus_eval.py scans it and
-# compares the findings with tests/corpus/labels/<id>.toml (or holdout/<id>.toml
-# for split = "holdout"). See tests/corpus/README.md.
+# the upstream commit). `cargo xtask corpus fetch` fetches each archive,
+# refuses it when its SHA-256 differs, and extracts `root`; `cargo xtask
+# corpus-eval` scans it and compares the findings with
+# tests/corpus/labels/<id>.toml (or holdout/<id>.toml for split = "holdout").
+# See tests/corpus/README.md.
 #
 # Archives are registry source packages, each checked against the checksum its
 # registry publishes before it was pinned: crates.io `.crate` files (whose
@@ -19,7 +20,8 @@
 # Adding an entry: download the archive, check it against the registry's own
 # checksum, record its SHA-256 here, label it in a session that has not
 # written detection rules, and regenerate BASELINE.json in the same commit.
-# About 20% of the entries must be held out (corpus.py checks the fraction).
+# About 20% of the entries must be held out (`cargo xtask corpus check`
+# checks the fraction).
 
 schema_version = 1
 
