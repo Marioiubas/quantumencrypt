@@ -2,7 +2,7 @@
 //! and T32).
 //!
 //! The fixture `examples/artefacts/jar/bank-payments.jar` is built from tiny
-//! Java sources by `examples/artefacts/jar/build.py` and committed. Its "keys"
+//! Java sources by `cargo xtask artefacts jar` and committed. Its "keys"
 //! are fake: each body is the base64, or the bytes, of an
 //! `AEGISQ-FAKE-...-NOT-A-KEY` marker, so these tests can check that no body
 //! reaches any output format.

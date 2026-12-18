@@ -1,5 +1,5 @@
 //! End-to-end: ELF and PE executables (workstream 07-02) on the fixtures in
-//! examples/artefacts/bin/ (made by its build.sh and make_pe.py).
+//! examples/artefacts/bin/ (made by `cargo xtask artefacts bin`).
 //!
 //! - The ELF fixture links libcrypto.so.3 and imports EVP_PKEY_* and RSA_*
 //!   functions; the PE fixture imports CNG (bcrypt.dll, ncrypt.dll),

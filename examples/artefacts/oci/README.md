@@ -1,6 +1,6 @@
 # Container image fixtures
 
-A small two-layer image for `aegisq scan --image` and the tar walker (`crates/aegisq-discovery/src/binary/oci.rs`), in the two layouts AegisQ reads. Both files are committed so tests need no container tooling; `build.py` rebuilds them byte for byte with Python's `tarfile`, `gzip` and `json` only (no docker, no registry, no network). Nothing here is ever run or extracted.
+A small two-layer image for `aegisq scan --image` and the tar walker (`crates/aegisq-discovery/src/binary/oci.rs`), in the two layouts AegisQ reads. Both files are committed so tests need no container tooling; `cargo xtask artefacts oci` rebuilds them byte for byte from the ELF and JAR fixtures (no docker, no registry, no network), and xtask's tests fail while the committed files differ from what it writes. Nothing here is ever run or extracted.
 
 | File | Layout |
 |---|---|
@@ -29,4 +29,4 @@ Layer 1 also holds links that are recorded and never followed: `etc/ssl/certs/ba
 
 The private-key "bodies" are TEST ONLY: the base64 of an `AEGISQ-FAKE-...-NOT-A-KEY` marker, not keys. AegisQ reports the header line only; `crates/aegisq-cli/tests/artefacts_oci.rs` checks that neither a body nor its base64 reaches any output format.
 
-`build.py` computes layer digests with `hashlib.sha256`, so a scan of this whole directory also reports those three calls as Python source findings, next to the 31 findings of each image.
+A scan of this whole directory reports the 31 findings of each image.

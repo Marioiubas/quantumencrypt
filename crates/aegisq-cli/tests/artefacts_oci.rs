@@ -1,8 +1,8 @@
 //! End-to-end: container images (workstream 07-03, THREAT_MODEL T31 and
 //! T32).
 //!
-//! The fixtures in `examples/artefacts/oci/` are built by its `build.py`
-//! (Python tarfile, no docker) and committed: the same two layers as an OCI
+//! The fixtures in `examples/artefacts/oci/` are built by `cargo xtask
+//! artefacts oci` (no docker) and committed: the same two layers as an OCI
 //! image layout tarball and as a legacy `docker save` tarball. Their private
 //! keys are fake: each body is the base64 of an `AEGISQ-FAKE-...-NOT-A-KEY`
 //! marker, so these tests can check that no body reaches any output format.
@@ -17,12 +17,12 @@ fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/artefacts/oci")
 }
 
-/// The layer digests of `bank-image.oci.tar` (they change when build.py does).
-const L1: &str = "sha256:98f5b10b5db04104cb5dd4474c0251e44ccbfd66128cc6cce75604eda28fda2d";
-const L2: &str = "sha256:99f693bafca17fb2917de32ca2a7fdcf9f343f7f88fbf55744ab8462c9cd244e";
+/// The layer digests of `bank-image.oci.tar` (they change when `cargo xtask artefacts oci` does).
+const L1: &str = "sha256:e9246184ca57bd9d114feb6dc60747a4e2f5de3a616f024ae10f3466f8f0fbfb";
+const L2: &str = "sha256:c12d8286aa96ddf8f6683aaf9c2c6a577a3c73e8abd3f560bb3dfa5a294dbca5";
 /// The same layers' paths in `bank-image.docker.tar`.
 const D1: &str = "3ec0e3decc8160a1365025f33e1aaef40809a86494bb7a47d7b0058c37e4332e/layer.tar";
-const D2: &str = "972a4460d021b8b3fc45c0fd295de3653c4323830ba73403bdeeb3c4b39c1b9f/layer.tar";
+const D2: &str = "b5a93af9dd980faef24b9fa167b81983611e04099224a01812d0f76cf873ad3e/layer.tar";
 
 fn run(args: &[&str]) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_aegisq")).args(args).output().expect("run aegisq");

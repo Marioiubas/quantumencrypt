@@ -378,7 +378,8 @@ xtask/                     repository tooling in Rust (`cargo xtask`): CBOM and 
                            target selection, run-hours ledger and seeds, the OpenSSL report check, the ACVP
                            vectors (fetch at the pinned commit and verify; trim for embedding), the labelled
                            corpus and its gates, and the release artefacts (`cargo xtask release`: build,
-                           package and check them, for release.yml and the local dry run)
+                           package and check them, for release.yml and the local dry run), and the binary
+                           fixtures of examples/artefacts (`cargo xtask artefacts`)
 scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 schemas/aegisq-*.v1.schema.json  JSON Schemas of the native report, diff and bench formats (generated, drift-tested)

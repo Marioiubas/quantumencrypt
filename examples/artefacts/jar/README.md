@@ -1,9 +1,9 @@
 # JAR fixture
 
-`bank-payments.jar` is a small application JAR for the archive scanner (workstream 07-01). It is committed, and `build.py` rebuilds it from the sources here with `javac` (JDK 9 or later) and Python's `zipfile`, with sorted entries and a fixed timestamp:
+`bank-payments.jar` is a small application JAR for the archive scanner (workstream 07-01). It is committed, and `cargo xtask artefacts jar` rebuilds it from the sources here with `javac` (JDK 9 or later), with sorted entries, a fixed timestamp and fixed permissions, so a rebuild with the same JDK gives the same bytes:
 
 ```sh
-python3 -I examples/artefacts/jar/build.py
+cargo xtask artefacts jar
 aegisq scan examples/artefacts/jar/bank-payments.jar
 ```
 
