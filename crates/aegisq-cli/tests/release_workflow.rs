@@ -332,7 +332,7 @@ fn canonical_checkout() -> Vec<String> {
 #[test]
 fn ci_and_verify_run_the_release_command_tests() {
     // The release command's tests are xtask tests, which both gate on.
-    for rel in [".github/workflows/ci.yml", "scripts/verify.sh"] {
+    for rel in [".github/workflows/ci.yml", "xtask/src/verify.rs"] {
         assert!(read(rel).contains("cargo test --locked -p xtask"), "{rel} does not run the xtask tests");
     }
     for gone in ["scripts/release.py", "scripts/tests/test_release.py"] {

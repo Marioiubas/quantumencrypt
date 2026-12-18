@@ -365,14 +365,15 @@ crates/
   aegisq-report/      CycloneDX 1.6 CBOM (written and read), SARIF, Markdown, text; scan-to-scan diff; in-toto statements and SSHSIG verification (experimental-signing)
   aegisq-cli/         the `aegisq` binary (scan, probe, bench, diff, policy, classify, mosca; attest and verify with experimental-signing) and end-to-end tests
 examples/simulated-bank/   flagship demo: a bank with legacy, vulnerable and hybrid cryptography
-examples/artefacts/jar/    a small JAR fixture (fake keys) and the script that builds it from Java sources
-examples/artefacts/bin/    tiny ELF and PE fixtures (and the script that builds them) for executable scanning
-examples/artefacts/oci/    a two-layer image as an OCI tarball and a docker save tarball (fake keys), and the script that builds them
+examples/artefacts/jar/    a small JAR fixture (fake keys), built from its Java sources by `cargo xtask artefacts jar`
+examples/artefacts/bin/    tiny ELF and PE fixtures for executable scanning (`cargo xtask artefacts bin` and `pe`)
+examples/artefacts/oci/    a two-layer image as an OCI tarball and a docker save tarball (fake keys); `cargo xtask artefacts oci` rebuilds them
 examples/kms/terraform/    Terraform KMS keys for AWS, Google Cloud and Azure, and a state file (fake secrets)
 examples/kms/cli/          AWS, Google Cloud and Azure CLI KMS exports (fake key material)
 examples/probe/            allow-list template for `aegisq probe`
 examples/cbom/             a CBOM as another tool might write it, for `diff` and `policy check` input
-scripts/verify.sh          run every CI gate locally (the gate of record while GitHub Actions is blocked)
+scripts/verify.sh          run every CI gate locally (the gate of record while GitHub Actions is blocked);
+                           a shim for `cargo xtask verify` (xtask/src/verify.rs)
 xtask/                     repository tooling in Rust (`cargo xtask`): CBOM and report validators, review gates,
                            policy packs, the feature matrix, the synthetic performance repository, the fuzz
                            target selection, run-hours ledger and seeds, the OpenSSL report check, the ACVP
@@ -397,7 +398,7 @@ docs/                      architecture, threat model, security assumptions, roa
 scripts/verify.sh
 ```
 
-runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. It also builds and tests the workspace with every `experimental-*` feature of the CLI at once, with and without default features, checks that build for C dependencies without default features, and runs `cargo +1.90 check` on it; `cargo xtask feature-matrix` reads the features from `Cargo.toml`, so a new one joins the matrix on its own, and fails when default features enable one. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), and `cargo-deny`; `--full` also needs curl and a C toolchain (gcc, make and perl for OpenSSL).
+(the same as `cargo xtask verify`; the gates are Rust, in `xtask/src/verify.rs`, and run each command directly, without a shell) runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. It also builds and tests the workspace with every `experimental-*` feature of the CLI at once, with and without default features, checks that build for C dependencies without default features, and runs `cargo +1.90 check` on it; `cargo xtask feature-matrix` reads the features from `Cargo.toml`, so a new one joins the matrix on its own, and fails when default features enable one. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), and `cargo-deny`; `--full` also needs curl and a C toolchain (gcc, make and perl for OpenSSL).
 
 GitHub Actions has refused to start jobs for account billing since 2026-12-08, so `scripts/verify.sh` is the gate of record until Actions runs again or the owner records otherwise ([docs/PLAN_2.0.md](docs/PLAN_2.0.md), W1-07-ci). Its experimental-feature steps have no CI job yet. A test that fails only sometimes blocks integration like any other failure: it is fixed or its cause found, never retried until it passes, skipped or loosened.
 

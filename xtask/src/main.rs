@@ -1,7 +1,8 @@
 //! AegisQ repository tooling, run as `cargo xtask <command>`.
 //!
-//! These are the helpers `scripts/verify.sh` and CI call, ported from the
-//! Python scripts they replace one command at a time, so the repository's
+//! These are the helpers CI and `cargo xtask verify` (the local gate run,
+//! with `scripts/verify.sh` as its shim) call, ported from the Python and
+//! shell scripts they replace one command at a time, so the repository's
 //! own tooling is Rust like the product. Each command keeps the interface,
 //! output and exit codes of the script it replaces; where a message comes
 //! from a library (a JSON Schema error, say) its wording may differ.
@@ -32,6 +33,7 @@ mod review_gates;
 mod synth_repo;
 mod validate_cbom;
 mod validate_report;
+mod verify;
 
 use std::process::ExitCode;
 
@@ -55,7 +57,8 @@ commands (each takes --help):
   review-gates     compare the gated paths with the human review ledger (advisory)
   synth-repo       generate the synthetic repository and measure a scan of it
   validate-cbom    validate a CBOM or AIBOM against the vendored CycloneDX 1.6 schema
-  validate-report  validate AegisQ native JSON against its published schemas";
+  validate-report  validate AegisQ native JSON against its published schemas
+  verify           run the CI gates locally (scripts/verify.sh); --full adds the slow jobs";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -78,6 +81,7 @@ fn main() -> ExitCode {
         Some("synth-repo") => synth_repo::main(args.collect()),
         Some("validate-cbom") => validate_cbom::main(args.collect()),
         Some("validate-report") => validate_report::main(args.collect()),
+        Some("verify") => verify::main(args.collect()),
         Some("-h" | "--help") => {
             println!("{USAGE}");
             0

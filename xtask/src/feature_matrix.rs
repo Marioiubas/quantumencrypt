@@ -9,7 +9,7 @@
 //! `experimental-*` feature of --package (default aegisq-cli), sorted and
 //! comma-separated on one line; with --qualified each is written
 //! `<package>/<feature>`, as `cargo --workspace --features` needs.
-//! scripts/verify.sh builds and tests the workspace with all of them
+//! `cargo xtask verify` (scripts/verify.sh) builds and tests the workspace with all of them
 //! together, with and without default features, so a feature added later
 //! joins the matrix without editing the script.
 //!

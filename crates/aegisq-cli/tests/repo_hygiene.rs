@@ -174,7 +174,7 @@ fn cargo_calls(text: &str) -> Vec<String> {
     }
     joined
         .into_iter()
-        .filter(|l| !l.starts_with('#'))
+        .filter(|l| !l.starts_with('#') && !l.starts_with("//"))
         .filter_map(|l| {
             let i = l.find("cargo ")?;
             // `cargo` as a word, not part of another word or a path.
@@ -207,12 +207,16 @@ fn locked_detector() {
 #[test]
 fn every_cargo_call_in_ci_and_verify_is_locked() {
     let mut unlocked = Vec::new();
-    for rel in [".github/workflows/ci.yml", "scripts/verify.sh"] {
+    // The local gates are `cargo xtask verify` (xtask/src/verify.rs), each
+    // gate a command line in a string literal; scripts/verify.sh is its shim.
+    for rel in [".github/workflows/ci.yml", "xtask/src/verify.rs", "scripts/verify.sh"] {
         let text = read(rel);
-        let calls = cargo_calls(&text);
+        // The gates, not the parser's unit tests.
+        let text = text.split("#[cfg(test)]").next().unwrap();
+        let calls = cargo_calls(text);
         assert!(!calls.is_empty(), "{rel}: no cargo calls found");
         for call in calls {
-            if needs_locked(&call) && !call.split_whitespace().any(|w| w.trim_end_matches([')', ';', '"', '\'']) == "--locked") {
+            if needs_locked(&call) && !call.split_whitespace().any(|w| w.trim_end_matches([')', ';', '"', '\'', '?', ',']) == "--locked") {
                 unlocked.push(format!("{rel}: {call}"));
             }
         }
@@ -221,8 +225,19 @@ fn every_cargo_call_in_ci_and_verify_is_locked() {
 }
 
 #[test]
-fn verify_sh_mirrors_the_ci_gates() {
-    let verify = read("scripts/verify.sh");
+fn verify_sh_is_a_shim_for_cargo_xtask_verify() {
+    let shim = read("scripts/verify.sh");
+    let code: Vec<&str> = shim.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).collect();
+    assert_eq!(
+        code,
+        ["set -euo pipefail", "cd \"$(dirname \"$0\")/..\"", "exec cargo run --locked -q -p xtask -- verify \"$@\""],
+        "scripts/verify.sh must only hand over to `cargo xtask verify`"
+    );
+}
+
+#[test]
+fn verify_mirrors_the_ci_gates() {
+    let verify = read("xtask/src/verify.rs");
     let ci = read(".github/workflows/ci.yml");
     for needle in [
         "cargo fmt --all --check",
@@ -257,7 +272,7 @@ fn verify_sh_mirrors_the_ci_gates() {
         "cargo xtask corpus-eval-ai --aegisq target/release/aegisq",
         "--lines 50000 --max-seconds 60 --max-rss-mib 512",
     ] {
-        assert!(verify.contains(needle), "scripts/verify.sh lacks `{needle}`");
+        assert!(verify.contains(needle), "xtask/src/verify.rs lacks `{needle}`");
         assert!(ci.contains(needle), "ci.yml lacks `{needle}`");
     }
     for job in ["lint:", "test:", "pure-rust:", "msrv:", "deny:", "cbom:", "acvp-full:", "interop-openssl35:"] {
