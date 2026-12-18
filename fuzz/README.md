@@ -7,8 +7,8 @@ Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrust
 - Each crate that owns a parser has a `#[doc(hidden)] pub mod fuzz` with one `pub fn fuzz_*(data: &[u8])` per parser. The function runs the parser and checks the invariants that must hold for every input; a violation panics, which libFuzzer reports as a crash. These are not part of the library API.
 - `fuzz_targets/<target>.rs` is a one-line libFuzzer wrapper around that function, with `#![forbid(unsafe_code)]` (the `fuzz_target!` macro supplies the entry point libFuzzer calls).
 - `corpus/<target>/` holds committed inputs: `seed-*` files written from the repository's examples by `seed_corpus.py`, and `regression-*` files for every crash found. `crates/aegisq-cli/tests/fuzz_corpus.rs` replays them through the same functions on stable Rust in every `cargo test` run, and checks that every target has a corpus, a `fuzz_targets/` file that calls its entry point and a `[[bin]]` in `Cargo.toml`.
-- `.github/workflows/fuzz.yml` runs every target for 30 minutes each night (and on demand), keeping each target's grown corpus in the Actions cache, and a 30-second smoke run of the targets whose crates a push changed (`select_targets.py`). On Sundays it also minimises each grown corpus (`cargo fuzz cmin`), saves it back to the cache and uploads it (`fuzz-corpus-<target>`). Every run uploads crash inputs and a run-hours ledger (`fuzz-run-hours`, written by `ledger.py sum`) as artefacts.
-- `ledger.py` keeps the account of fuzzing time: `run` fuzzes every target locally and writes a ledger, `sum` turns a run's records into one, and `status` regenerates [STATUS.md](STATUS.md) from the ledgers kept in `ledgers/` (local runs, and the workflow's artefacts once downloaded). 1.0 needs 24 CPU-hours per target with no open crash.
+- `.github/workflows/fuzz.yml` runs every target for 30 minutes each night (and on demand), keeping each target's grown corpus in the Actions cache, and a 30-second smoke run of the targets whose crates a push changed (`cargo xtask fuzz-targets`). On Sundays it also minimises each grown corpus (`cargo fuzz cmin`), saves it back to the cache and uploads it (`fuzz-corpus-<target>`). Every run uploads crash inputs and a run-hours ledger (`fuzz-run-hours`, written by `cargo xtask fuzz-ledger sum`) as artefacts.
+- `cargo xtask fuzz-ledger` keeps the account of fuzzing time: `run` fuzzes every target locally and writes a ledger, `sum` turns a run's records into one, and `status` regenerates [STATUS.md](STATUS.md) from the ledgers kept in `ledgers/` (local runs, and the workflow's artefacts once downloaded). 1.0 needs 24 CPU-hours per target with no open crash.
 
 ## Targets
 
@@ -71,12 +71,12 @@ A local campaign over every target, with its run hours recorded:
 
 ```sh
 cargo +nightly fuzz build
-python3 -I fuzz/ledger.py run --seconds 300 --jobs 3 --out /tmp/aegisq-fuzz-run   # --jobs at most the free cores
+cargo xtask fuzz-ledger run --seconds 300 --jobs 3 --out /tmp/aegisq-fuzz-run   # --jobs at most the free cores
 cp /tmp/aegisq-fuzz-run/fuzz-run-hours.json fuzz/ledgers/<run_id>.json           # run_id is in the ledger
-python3 -I fuzz/ledger.py status --write fuzz/STATUS.md fuzz/ledgers/*.json
+cargo xtask fuzz-ledger status --write fuzz/STATUS.md fuzz/ledgers/*.json
 ```
 
-`run` exits 1 if any target crashed, with the inputs in `<out>/artifacts/<target>/`. To count the workflow's runs, download each run's `fuzz-run-hours` artefact into `ledgers/` (named `<event>-<run_id>.json`) and regenerate STATUS.md the same way; `scripts/tests/test_fuzz_ledger.py` fails while STATUS.md does not match the ledgers.
+`run` exits 1 if any target crashed, with the inputs in `<out>/artifacts/<target>/`. To count the workflow's runs, download each run's `fuzz-run-hours` artefact into `ledgers/` (named `<event>-<run_id>.json`) and regenerate STATUS.md the same way; the xtask tests (`cargo test -p xtask`) fail while STATUS.md does not match the ledgers.
 
 ## When a target crashes
 

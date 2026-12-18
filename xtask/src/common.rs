@@ -73,24 +73,27 @@ pub fn split_flag(arg: &str) -> (String, Option<String>) {
     }
 }
 
-/// A fresh, empty temporary directory, removed on drop (tests only).
-#[cfg(test)]
+/// A fresh, empty temporary directory, removed on drop.
 pub struct TempDir(pub PathBuf);
 
-#[cfg(test)]
 impl TempDir {
+    /// Panics if the directory cannot be made (tests).
+    #[cfg(test)]
     pub fn new(prefix: &str) -> Self {
+        Self::try_new(prefix).expect("temporary directory")
+    }
+
+    pub fn try_new(prefix: &str) -> std::io::Result<Self> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("xtask-{prefix}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temporary directory");
-        TempDir(dir)
+        std::fs::create_dir_all(&dir)?;
+        Ok(TempDir(dir))
     }
 }
 
-#[cfg(test)]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);

@@ -12,6 +12,9 @@
 
 mod common;
 mod feature_matrix;
+mod fuzz_ledger;
+mod fuzz_targets;
+mod openssl_report;
 mod policy_packs;
 mod review_gates;
 mod synth_repo;
@@ -24,6 +27,9 @@ const USAGE: &str = "usage: cargo xtask <command> [options]
 
 commands (each takes --help):
   feature-matrix   print the experimental features of a workspace package
+  fuzz-ledger      run a local fuzz campaign, sum a run, write fuzz/STATUS.md
+  fuzz-targets     pick the fuzz targets a change touches (JSON list)
+  openssl-report   check a bench kat report for the OpenSSL 3.5 harness
   policy-packs     check the example regulatory timeline packs
   review-gates     compare the gated paths with the human review ledger (advisory)
   synth-repo       generate the synthetic repository and measure a scan of it
@@ -34,6 +40,9 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let code = match args.next().as_deref() {
         Some("feature-matrix") => feature_matrix::main(args.collect()),
+        Some("fuzz-ledger") => fuzz_ledger::main(args.collect()),
+        Some("fuzz-targets") => fuzz_targets::main(args.collect()),
+        Some("openssl-report") => openssl_report::main(args.collect()),
         Some("policy-packs") => policy_packs::main(args.collect()),
         Some("review-gates") => review_gates::main(args.collect()),
         Some("synth-repo") => synth_repo::main(args.collect()),

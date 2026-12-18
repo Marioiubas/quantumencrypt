@@ -10,11 +10,12 @@ name: Fuzz
 #   cache and uploaded (fuzz-corpus-<target>) for the lead to review. Only
 #   seeds and crash regressions are committed to fuzz/corpus/ (fuzz/README.md).
 # - On push: a 30 s smoke run of the targets whose crates the push changed
-#   (fuzz/select_targets.py), or of every target when that cannot be told.
+#   (cargo xtask fuzz-targets), or of every target when that cannot be told.
 #
 # Every run uploads each target's crash inputs (if any) and a run-hours ledger
-# (fuzz-run-hours, written by fuzz/ledger.py sum) as artefacts; the lead
-# regenerates fuzz/STATUS.md from the ledgers with fuzz/ledger.py status. The
+# (fuzz-run-hours, written by cargo xtask fuzz-ledger sum) as artefacts; the
+# lead regenerates fuzz/STATUS.md from the ledgers with
+# cargo xtask fuzz-ledger status. The
 # committed corpora are also replayed on stable Rust by
 # crates/aegisq-cli/tests/fuzz_corpus.rs in ci.yml's test jobs.
 # Every job runs where ci.yml's do: the runner named by the repository
@@ -88,7 +89,7 @@ jobs:
           MINIMISE_INPUT: ${{ inputs.minimise }}
           SCHEDULE: ${{ github.event.schedule }}
         run: |
-          python3 -I fuzz/select_targets.py --self-test
+          cargo xtask fuzz-targets --self-test
           cargo metadata --format-version 1 --no-deps --locked > "$RUNNER_TEMP/metadata.json"
           if [ "$EVENT" = push ]; then
             seconds=30
@@ -102,15 +103,15 @@ jobs:
             fi
             if [ -n "$changed" ]; then
               printf '%s\n' "$changed"
-              targets=$(printf '%s\n' "$changed" | python3 -I fuzz/select_targets.py "$RUNNER_TEMP/metadata.json")
+              targets=$(printf '%s\n' "$changed" | cargo xtask fuzz-targets "$RUNNER_TEMP/metadata.json")
             else
               echo "changed files unknown: every target"
-              targets=$(python3 -I fuzz/select_targets.py --all "$RUNNER_TEMP/metadata.json")
+              targets=$(cargo xtask fuzz-targets --all "$RUNNER_TEMP/metadata.json")
             fi
           else
             # Scheduled runs: 600 s a target; a dispatch may ask for more.
             seconds="${SECONDS_INPUT:-600}"
-            targets=$(python3 -I fuzz/select_targets.py --all "$RUNNER_TEMP/metadata.json")
+            targets=$(cargo xtask fuzz-targets --all "$RUNNER_TEMP/metadata.json")
           fi
           if ! [[ "$seconds" =~ ^[0-9]{1,4}$ ]] || [ "$seconds" -gt 3600 ]; then
             echo "error: seconds must be a whole number of seconds up to 3600, got '$seconds'" >&2
@@ -254,9 +255,12 @@ jobs:
           pattern: fuzz-run-time-*
           merge-multiple: true
           path: run-time
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
       - name: Sum the run time per target
         run: |
-          python3 -I fuzz/ledger.py sum run-time --run-id "$GITHUB_RUN_ID" --event "$GITHUB_EVENT_NAME" --commit "$GITHUB_SHA"
+          cargo xtask fuzz-ledger sum run-time --run-id "$GITHUB_RUN_ID" --event "$GITHUB_EVENT_NAME" --commit "$GITHUB_SHA"
           cp run-time/fuzz-run-hours.json fuzz-run-hours.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

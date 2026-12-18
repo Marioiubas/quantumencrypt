@@ -95,10 +95,10 @@ jobs:
         run: |
           python3 scripts/tests/test_corpus.py
           python3 scripts/tests/test_corpus_ai.py
-      # The fuzz run-hours ledger (fuzz/STATUS.md). The synthetic repository
-      # behind the scan performance bound is tested with the xtask tests above.
-      - name: Fuzz ledger tooling tests
-        run: python3 scripts/tests/test_fuzz_ledger.py
+      # The fuzz workflow's target selection (its own cases; the run-hours
+      # ledger behind fuzz/STATUS.md is tested with the xtask tests above).
+      - name: Fuzz target selection self-test
+        run: cargo xtask fuzz-targets --self-test
       # scripts/release.py, which makes every release artefact (release.yml,
       # docs/RELEASING.md), tested offline without cargo.
       - name: Release script tests
@@ -108,9 +108,6 @@ jobs:
       # interop-openssl35).
       - name: OpenSSL build script tests
         run: python3 tools/interop/openssl/test_build_openssl.py
-      # The checker interop-openssl35 runs on the harness's full-set report.
-      - name: OpenSSL KAT harness report checker tests
-        run: python3 tools/providers/openssl35/test_check_report.py
       - run: cargo clippy --locked --all-targets -- -D warnings
 
   test:
@@ -465,9 +462,9 @@ jobs:
           tools/providers/openssl35/build.sh --sanitize "$prefix"
       - run: cargo test --locked -p aegisq-bench --test openssl35_kat -- --nocapture
       # The full sets go through the harness alone (with aws-lc-rs, which is
-      # quick); RustCrypto runs them in acvp-full. check_report.py fails the
-      # step unless the harness passed at least 1500 cases and skipped only
-      # pre-hash ones.
+      # quick); RustCrypto runs them in acvp-full. `cargo xtask openssl-report`
+      # fails the step unless the harness passed at least 1500 cases and
+      # skipped only pre-hash ones.
       - name: Fetch the pinned ACVP vector sets
         run: python3 scripts/acvp_vectors.py fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
       # OPENSSL_CONF is pinned to the build's own configuration so the
@@ -478,7 +475,7 @@ jobs:
           OPENSSL_CONF="$prefix/ssl/openssl.cnf" cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$RUNNER_TEMP/acvp" \
             --provider aws-lc-rs --provider-cmd tools/providers/openssl35/openssl35-kat --provider-timeout 120 \
             --format json --output "$RUNNER_TEMP/openssl35-kat.json"
-          python3 -I tools/providers/openssl35/check_report.py "$RUNNER_TEMP/openssl35-kat.json" --min-pass 1500
+          cargo xtask openssl-report "$RUNNER_TEMP/openssl35-kat.json" --min-pass 1500
 
   # Precision and recall of `aegisq scan` on the labelled corpus
   # (tests/corpus/README.md, docs/PLAN_1.0.md 06-05). The pinned registry

@@ -247,11 +247,10 @@ fn verify_sh_mirrors_the_ci_gates() {
         "test_build_openssl.py",
         "build_openssl.sh",
         "interop_openssl",
-        "test_check_report.py",
         "tools/providers/openssl35/build.sh --sanitize",
         "openssl35_kat",
-        "check_report.py",
-        "test_fuzz_ledger.py",
+        "cargo xtask openssl-report",
+        "cargo xtask fuzz-targets --self-test",
         "cargo xtask synth-repo measure --aegisq",
         "--lines 50000 --max-seconds 60 --max-rss-mib 512",
     ] {

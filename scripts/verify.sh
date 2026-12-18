@@ -73,8 +73,8 @@ step "lint: labelled corpus tooling tests (offline)"
 python3 scripts/tests/test_corpus.py
 python3 scripts/tests/test_corpus_ai.py
 
-step "lint: fuzz ledger tooling tests"
-python3 scripts/tests/test_fuzz_ledger.py
+step "lint: fuzz target selection self-test"
+cargo xtask fuzz-targets --self-test
 
 step "lint: release script tests (offline)"
 python3 scripts/tests/test_release.py
@@ -84,7 +84,6 @@ python3 scripts/tests/test_acvp_vectors.py
 
 step "lint: OpenSSL build script tests (offline)"
 python3 tools/interop/openssl/test_build_openssl.py
-python3 tools/providers/openssl35/test_check_report.py
 
 step "lint: clippy (default features)"
 cargo clippy --locked --all-targets -- -D warnings
@@ -203,7 +202,7 @@ if [ "$full" = 1 ]; then
     OPENSSL_CONF="$prefix/ssl/openssl.cnf" cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$out/acvp" \
         --provider aws-lc-rs --provider-cmd "$harness" --provider-timeout 120 \
         --format json --output "$out/openssl35-kat.json"
-    python3 -I tools/providers/openssl35/check_report.py "$out/openssl35-kat.json" --min-pass 1500
+    cargo xtask openssl-report "$out/openssl35-kat.json" --min-pass 1500
 
     step "corpus: precision and recall on the labelled corpus, no regression from the baseline"
     # Fetches into ~/.cache/aegisq/corpus (or AEGISQ_CORPUS_CACHE), verified by
