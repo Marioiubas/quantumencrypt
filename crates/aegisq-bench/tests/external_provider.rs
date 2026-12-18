@@ -6,6 +6,9 @@
 //!   every case that passed must fail (negative control).
 //! - The Go `crypto/mlkem` helper (tools/providers/go-mlkem) passes what its
 //!   API can run, skips the rest with a reason, and fails every altered case.
+//! - So does the libcrux helper (tools/providers/libcrux-pq), which runs
+//!   every ML-KEM operation and most ML-DSA ones; it needs only cargo, so it
+//!   always runs.
 //! - Helpers that crash, hang, or answer with oversized or malformed lines
 //!   produce failures, never a pass or a skip.
 //!
@@ -481,6 +484,82 @@ fn negative_control_through_the_go_helper_fails_every_altered_case() {
     let Some(exe) = build_go_helper(dir.path()) else { return };
     let ext = External::spawn(&exe, &[], Duration::from_secs(30)).unwrap();
     negative_control(&ext, 12);
+}
+
+// ---------------------------------------------------------------------------
+// The libcrux helper (tools/providers/libcrux-pq): a third implementation,
+// independent of the built-in RustCrypto and aws-lc-rs providers.
+// ---------------------------------------------------------------------------
+
+/// Build tools/providers/libcrux-pq with cargo (--locked, release), into the
+/// workspace's target directory, so a rebuild is incremental. It always runs:
+/// it needs nothing but cargo.
+fn build_libcrux_helper() -> PathBuf {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/providers/libcrux-pq");
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/libcrux-pq");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = Command::new(cargo)
+        .args(["build", "--locked", "--release", "-q", "--manifest-path"])
+        .arg(src.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "cargo build libcrux-pq: {}", String::from_utf8_lossy(&out.stderr));
+    target.join("release").join(format!("libcrux-pq{}", std::env::consts::EXE_SUFFIX))
+}
+
+#[test]
+fn libcrux_pq_passes_what_its_api_can_run_and_skips_the_rest() {
+    let exe = build_libcrux_helper();
+    let ext = External::spawn(&exe, &[], Duration::from_secs(30)).expect("start the libcrux helper");
+    assert_eq!(ext.name(), "external:libcrux-pq");
+    assert!(ext.about().contains("libcrux-ml-kem 0.0.13"), "{}", ext.about());
+    let r = run(&aegisq_bench::embedded(), &[&ext]);
+    assert_eq!(ext.stopped(), None);
+    assert_eq!(r.totals().fail, 0, "{:#?}", r.failures().collect::<Vec<_>>());
+
+    // Every ML-KEM operation runs, for all three parameter sets: keyGen with
+    // the expanded dk, deterministic encapsulation, decapsulation from the
+    // expanded dk, and both key checks.
+    for set in ["ML-KEM keyGen", "ML-KEM encapDecap"] {
+        let v: Vec<_> = r.results.iter().filter(|c| c.vector_set == set).collect();
+        assert!(!v.is_empty(), "no {set} rows");
+        assert!(v.iter().all(|c| c.verdict == Verdict::Pass), "{set}: {v:?}");
+        for param in ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"] {
+            assert!(v.iter().any(|c| c.parameter_set == param), "{set}: no {param} rows");
+        }
+    }
+    assert!(rows(&r, "ML-KEM keyGen", "keyGen (ek only)").next().is_none(), "keyGen gives dk, so the ek-only fallback is never used");
+    for op in ["encapsulation", "decapsulation", "encapsulationKeyCheck", "decapsulationKeyCheck"] {
+        assert!(rows(&r, "ML-KEM encapDecap", op).next().is_some(), "no {op} rows");
+    }
+
+    // ML-DSA: keyGen always runs; signing and verification run for the pure
+    // and internal interfaces and for HashML-DSA with SHAKE-128, and skip,
+    // with the reason, for mu and for every other pre-hash.
+    let keygen: Vec<_> = r.results.iter().filter(|c| c.vector_set == "ML-DSA keyGen").collect();
+    assert!(!keygen.is_empty() && keygen.iter().all(|c| c.verdict == Verdict::Pass), "{keygen:?}");
+    for set in ["ML-DSA sigGen", "ML-DSA sigVer"] {
+        let v: Vec<_> = r.results.iter().filter(|c| c.vector_set == set).collect();
+        assert!(v.iter().any(|c| c.verdict == Verdict::Pass), "{set}: nothing ran");
+        for c in &v {
+            if let Verdict::Skip(why) = &c.verdict {
+                assert!(why.contains("SHAKE-128 only") || why.contains("not mu"), "{set} tc {}: {why}", c.tc_id);
+            }
+        }
+    }
+    // SLH-DSA is not in libcrux.
+    let slh: Vec<_> = r.results.iter().filter(|c| c.vector_set.starts_with("SLH-DSA")).collect();
+    assert!(!slh.is_empty());
+    assert!(slh.iter().all(|c| matches!(&c.verdict, Verdict::Skip(w) if w.contains("no SLH-DSA"))), "{slh:?}");
+}
+
+#[test]
+fn negative_control_through_the_libcrux_helper_fails_every_altered_case() {
+    let exe = build_libcrux_helper();
+    let ext = External::spawn(&exe, &[], Duration::from_secs(30)).unwrap();
+    negative_control(&ext, 70);
 }
 
 /// Start a helper script written by this test process. Another test thread

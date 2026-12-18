@@ -1,0 +1,82 @@
+# cargo-deny for tools/providers/libcrux-pq, a test helper outside the AegisQ
+# workspace (AegisQ never links it). The repository's deny.toml, plus the one
+# advisory below. scripts/verify.sh runs:
+#   cargo deny --manifest-path tools/providers/libcrux-pq/Cargo.toml \
+#       --config tools/providers/libcrux-pq/deny.toml --locked check
+
+# cargo-deny configuration: licences, advisories, bans and sources.
+# Run with `cargo deny --all-features --locked check` (scripts/verify.sh and the
+# `deny` CI job do).
+
+[graph]
+# Check every optional feature, so `ast`, `probe` and `bench` dependencies are
+# all in the graph.
+all-features = true
+
+[advisories]
+version = 2
+# Vulnerability and unsoundness advisories are always errors in version 2;
+# unmaintained crates are errors too (the version 2 default, stated here).
+unmaintained = "all"
+yanked = "deny"
+# Every ignored advisory needs an id and a written reason.
+ignore = [
+    # proc-macro-error2 is unmaintained (no vulnerability). It is a build-time
+    # proc-macro of hax-lib-macros, through libcrux-intrinsics: it runs in
+    # the compiler to expand libcrux's verification annotations and is not
+    # in the helper's binary. No maintained release of libcrux avoids it yet.
+    { id = "RUSTSEC-2026-0173", reason = "build-time proc-macro of libcrux's hax annotations; unmaintained, not vulnerable" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+# The list states policy; a licence nothing uses today is not a problem.
+unused-allowed-license = "allow"
+# Permissive licences only. Anything else needs a written reason here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "OpenSSL",
+    # foldhash (a hashbrown dependency) is Zlib only. Zlib is a short
+    # permissive licence with no copyleft or patent terms.
+    "Zlib",
+]
+# winx (Windows only, through cap-std, which AQ-08's handle-based directory
+# walk uses) is Apache-2.0 WITH LLVM-exception alone. The LLVM exception only
+# adds permissions to Apache-2.0, so it is allowed for this crate, not in
+# general.
+exceptions = [
+    { crate = "winx", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # borrow-or-share (through jsonschema, used by the xtask repository tooling
+    # only, never by a shipped crate) is MIT-0: MIT without the attribution
+    # clause, so no more restrictive than MIT. Allowed for this crate only.
+    { crate = "borrow-or-share", allow = ["MIT-0"] },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between the workspace crates (all publish = false) carry
+# no version; that is fine.
+allow-wildcard-paths = true
+deny = [
+    # RustCrypto's pre-1.0 post-quantum crates have had no independent
+    # review. They are allowed only as known-answer-test providers in
+    # aegisq-bench, never in the scanner, the reports or the probe
+    # (docs/PLAN_1.0.md, "Never").
+    { crate = "ml-kem", wrappers = ["aegisq-bench"], reason = "pre-1.0 RustCrypto ML-KEM without an independent review: aegisq-bench only" },
+    { crate = "ml-dsa", wrappers = ["aegisq-bench"], reason = "pre-1.0 RustCrypto ML-DSA without an independent review: aegisq-bench only" },
+    { crate = "slh-dsa", wrappers = ["aegisq-bench"], reason = "pre-1.0 RustCrypto SLH-DSA without an independent review: aegisq-bench only" },
+]
+
+[sources]
+# crates.io only: no other registries and no git dependencies.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

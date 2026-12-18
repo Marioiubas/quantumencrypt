@@ -125,6 +125,7 @@ Exit status: 0 when every test that ran passed, 1 when any failed, 2 on an error
 |---|---|---|
 | aws-lc-rs 1.19 | ML-KEM decapsulation and both key checks; ML-DSA key generation; ML-DSA verification with an empty context | ML-KEM key generation and encapsulation (no seeded or deterministic interface); all ML-DSA signing (always hedged, so outputs cannot match a vector); verification with a context string, pre-hash, internal or external-μ; all SLH-DSA (not exposed by aws-lc-rs 1.19) |
 | RustCrypto ml-kem 0.3.4, ml-dsa 0.1.2, slh-dsa 0.2.0 | All ML-KEM tests; ML-DSA key generation, deterministic and hedged signing, verification (external, internal, external-μ); SLH-DSA key generation, deterministic and hedged signing, and verification (external and internal) for all 12 parameter sets | HashML-DSA and HashSLH-DSA (pre-hash, not implemented); hedged external-μ signing (no interface) |
+| libcrux-ml-kem and libcrux-ml-dsa 0.0.13, out of process ([tools/providers/libcrux-pq](tools/providers/libcrux-pq/README.md)) | All ML-KEM tests for the three parameter sets; ML-DSA key generation, deterministic and hedged signing and verification (external and internal), and HashML-DSA with SHAKE-128. On the full sets: 597 passed, 0 failed | ML-DSA external-μ (libcrux takes the message, not μ) and HashML-DSA with any pre-hash but SHAKE-128, 258 cases; SLH-DSA (not in libcrux) |
 | OpenSSL 3.5.10, out of process ([tools/providers/openssl35](tools/providers/openssl35/README.md)) | All ML-KEM tests; ML-DSA key generation, deterministic and hedged signing and verification (external, internal, external-μ); SLH-DSA key generation, deterministic and hedged signing, and verification (external and internal) for all 12 parameter sets. On the full sets: 1512 passed, 0 failed | HashML-DSA and HashSLH-DSA (pre-hash: OpenSSL 3.5 has no pre-hash parameter), 591 cases |
 
 A test that alters every expected value and requires each previously passing case to fail guards against a harness that compares nothing. Passing known-answer tests shows correct outputs for these inputs; it is not FIPS 140-3 validation, and says nothing about side channels or randomness.
@@ -383,7 +384,7 @@ tests/compat/              output of earlier releases that `aegisq diff` must ke
 fuzz/                      cargo-fuzz targets over the parsers of untrusted input, and their corpora (nightly toolchain)
 tools/interop/go-tls/      Go crypto/tls test peer for the hybrid TLS interoperability tests
 tools/interop/openssl/     notes and build-script tests for the OpenSSL 3.5 test peer
-tools/providers/           out-of-process KAT providers: Go crypto/mlkem (go-mlkem), OpenSSL 3.5 C harness (openssl35)
+tools/providers/           out-of-process KAT providers: Go crypto/mlkem (go-mlkem), libcrux ML-KEM and ML-DSA (libcrux-pq), OpenSSL 3.5 C harness (openssl35)
 docs/                      architecture, threat model, security assumptions, roadmap, research notes
 ```
 

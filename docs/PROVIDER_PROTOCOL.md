@@ -105,6 +105,18 @@ The same as for the built-in providers: the provider produced the expected outpu
 | ML-KEM-512 | skipped | Not implemented by `crypto/mlkem` |
 | ML-DSA, SLH-DSA | skipped | Not in Go's standard library |
 
+## The libcrux helper
+
+[tools/providers/libcrux-pq](../tools/providers/libcrux-pq/README.md) answers with [libcrux](https://github.com/cryspen/libcrux) 0.0.13, Cryspen's Rust ML-KEM and ML-DSA, a separate implementation from AegisQ's built-in RustCrypto and aws-lc-rs providers. It is outside the AegisQ workspace and AegisQ never links it.
+
+| Operation | Result | Why |
+|---|---|---|
+| ML-KEM keyGen, encapsulation, decapsulation, both key checks | runs, all three parameter sets | Seeded key generation with the expanded `dk`, deterministic encapsulation from `m`, and the FIPS 203 §7.2 and §7.3 checks are all in libcrux's public API |
+| ML-DSA keyGen; sigGen and sigVer, external (pure) and internal interfaces | runs, all three parameter sets | `generate_key_pair`, `sign`/`verify` with the context string, and `sign_internal`/`verify_internal` (libcrux's `acvp` feature) |
+| HashML-DSA with SHAKE-128 | runs | `sign_pre_hashed_shake128` |
+| HashML-DSA with any other pre-hash, and `external_mu` | skipped | libcrux offers SHAKE-128 only, and takes the message rather than μ |
+| SLH-DSA | skipped | Not in libcrux |
+
 ## The OpenSSL 3.5 harness
 
 [tools/providers/openssl35](../tools/providers/openssl35/README.md) is a C program that answers with OpenSSL 3.5's EVP API, built against the pinned OpenSSL 3.5 by `tools/providers/openssl35/build.sh`. It runs every operation above for every parameter set, using the parameters OpenSSL provides for deterministic testing (key generation from seeds, `ikme` for ML-KEM encapsulation, `deterministic` and `test-entropy` for signing), except the pre-hash variants: HashML-DSA and HashSLH-DSA are answered *unsupported*, because OpenSSL 3.5 does not implement them. Its README records which OpenSSL parameter each operation uses.

@@ -1,0 +1,28 @@
+[package]
+name = "libcrux-pq"
+description = "An AegisQ out-of-process KAT provider backed by libcrux ML-KEM and ML-DSA (test helper, not shipped)"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Not a member of the AegisQ workspace: AegisQ never links libcrux. It runs
+# this program as an external provider (docs/PROVIDER_PROTOCOL.md).
+[workspace]
+
+[dependencies]
+# Pinned exactly, so the provider's `about` names the version that answered.
+# Default features off: every operation is deterministic from the vector's
+# inputs, so the random-number generator features are left out. The
+# portable backend only (no simd128/simd256 features).
+libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem512", "mlkem768", "mlkem1024", "std"] }
+# `acvp` exposes sign_internal and verify_internal (FIPS 204 Algorithms 7 and 8).
+libcrux-ml-dsa = { version = "=0.0.13", default-features = false, features = ["mldsa44", "mldsa65", "mldsa87", "std", "acvp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+# Fail fast on an arithmetic or indexing bug instead of answering wrongly.
+overflow-checks = true
+panic = "abort"

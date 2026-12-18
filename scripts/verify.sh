@@ -60,8 +60,11 @@ for dir in tools/interop/go-tls tools/providers/go-mlkem; do
     )
 done
 
-step "lint: repository tooling tests (cargo xtask)"
+step "lint: repository tooling tests (cargo xtask), and format, clippy and protocol tests of the libcrux provider"
 cargo test --locked -p xtask
+cargo fmt --manifest-path tools/providers/libcrux-pq/Cargo.toml --check
+cargo clippy --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --target-dir target/libcrux-pq --all-targets -- -D warnings
+cargo test --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --target-dir target/libcrux-pq
 
 step "lint: review gates (the check is advisory)"
 cargo xtask review-gates
@@ -138,6 +141,7 @@ cargo +1.90 check --locked --workspace --all-targets --no-default-features --fea
 
 step "deny: advisories, licences, bans, sources"
 cargo deny --all-features --locked check
+cargo deny --manifest-path tools/providers/libcrux-pq/Cargo.toml --config tools/providers/libcrux-pq/deny.toml --locked check
 
 step "cbom: the simulated bank's CBOM, and native JSON against the published schemas"
 out=$(mktemp -d)

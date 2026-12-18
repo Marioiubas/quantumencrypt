@@ -132,7 +132,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 | `scripts/*.sh` (`verify.sh`, `build_openssl.sh`) | about 370 | `verify.sh` into the `xtask`; keep a short shell entry point so the gate command stays the same |
 | `fuzz/*.py` (ledger, target selection, seeding) | about 1,200 | Into the `xtask` |
 | `examples/artefacts/*/build.py`, `make_pe.py` | about 550 | Into the `xtask`; they only generate committed fixtures |
-| `tools/providers/openssl35/harness.c`, `tools/providers/go-mlkem`, `tools/interop/go-tls` | about 1,600 | Keep. They exist to be independent implementations for differential and interoperability tests; rewriting them in Rust would remove the independence they provide |
+| `tools/providers/openssl35/harness.c`, `tools/providers/go-mlkem`, `tools/interop/go-tls` | about 1,600 | Keep (decided 2026-12-18 after trying the Rust options). They exist to be independent implementations for differential and interoperability tests. A rustls TLS peer would test rustls against itself, since AegisQ's TLS is rustls. A Rust OpenSSL harness would still run OpenSSL's C, and rust-openssl 0.10.82 has no public OSSL_PARAM, KEM or message-signing API, so it would need `unsafe` FFI. The Rust addition that does keep the independence is `tools/providers/libcrux-pq` (libcrux ML-KEM and ML-DSA), which runs more of the vectors than the Go helper |
 | Example and corpus sources in Python, Go, TypeScript, Java and C# | — | Keep. They are test inputs for those languages |
 | `.github/workflows/*.yml` | — | Keep (GitHub requires YAML); move logic out of them into the `xtask` |
 

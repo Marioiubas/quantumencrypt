@@ -235,6 +235,8 @@ fn verify_sh_mirrors_the_ci_gates() {
         "cargo tree -p aegisq-cli --no-default-features --features experimental-signing",
         "+1.90",
         "cargo deny",
+        "cargo test --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml",
+        "--config tools/providers/libcrux-pq/deny.toml",
         "cargo test --locked -p xtask",
         "cargo xtask validate-cbom",
         "cargo xtask validate-report",
