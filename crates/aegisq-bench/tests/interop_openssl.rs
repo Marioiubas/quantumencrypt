@@ -1,6 +1,6 @@
 //! Hybrid TLS 1.3 interoperability: rustls (aws-lc-rs) against OpenSSL 3.5.
 //!
-//! Runs the pinned OpenSSL 3.5 build (scripts/build_openssl.sh, pinned in
+//! Runs the pinned OpenSSL 3.5 build (cargo xtask openssl-build, pinned in
 //! tools/interop/PINS.toml) as `s_server` and `s_client` on loopback with a
 //! fresh certificate, against rustls in the other role. Clients validate the
 //! certificate and exchange one line of application data (`s_server -rev`
@@ -64,7 +64,7 @@ fn gate(var: Option<OsString>, required: bool) -> Result<Option<PathBuf>, String
     match var.filter(|v| !v.is_empty()) {
         Some(v) => Ok(Some(PathBuf::from(v))),
         None if required => {
-            Err("AEGISQ_REQUIRE_OPENSSL35=1 but AEGISQ_OPENSSL35 is not set (build it with scripts/build_openssl.sh)".into())
+            Err("AEGISQ_REQUIRE_OPENSSL35=1 but AEGISQ_OPENSSL35 is not set (build it with cargo xtask openssl-build)".into())
         }
         None => Ok(None),
     }
@@ -148,7 +148,7 @@ fn openssl() -> Option<OpenSsl> {
     let bin = match gate(std::env::var_os("AEGISQ_OPENSSL35"), required) {
         Ok(Some(bin)) => bin,
         Ok(None) => {
-            eprintln!("skipping OpenSSL 3.5 interop: AEGISQ_OPENSSL35 is not set (scripts/build_openssl.sh builds it)");
+            eprintln!("skipping OpenSSL 3.5 interop: AEGISQ_OPENSSL35 is not set (cargo xtask openssl-build builds it)");
             return None;
         }
         Err(e) => panic!("{e}"),

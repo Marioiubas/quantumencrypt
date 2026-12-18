@@ -2,7 +2,7 @@
 //!
 //! tools/providers/openssl35/harness.c answers the provider protocol
 //! (docs/PROVIDER_PROTOCOL.md) with OpenSSL's EVP API only. These tests build
-//! it against the pinned OpenSSL 3.5 (scripts/build_openssl.sh) with
+//! it against the pinned OpenSSL 3.5 (cargo xtask openssl-build) with
 //! tools/providers/openssl35/build.sh, once normally and once with
 //! AddressSanitizer and UndefinedBehaviorSanitizer, and check that:
 //!
@@ -67,7 +67,7 @@ fn gate(var: Option<OsString>, required: bool) -> Result<Option<PathBuf>, String
             }
         }
         None if required => {
-            Err("AEGISQ_REQUIRE_OPENSSL35=1 but AEGISQ_OPENSSL35 is not set (build it with scripts/build_openssl.sh)".into())
+            Err("AEGISQ_REQUIRE_OPENSSL35=1 but AEGISQ_OPENSSL35 is not set (build it with cargo xtask openssl-build)".into())
         }
         None => Ok(None),
     }

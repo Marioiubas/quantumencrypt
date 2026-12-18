@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Build the OpenSSL 3.5 KAT harness (harness.c) against the pinned OpenSSL
-# 3.5 build from scripts/build_openssl.sh. The harness is an out-of-process
+# 3.5 build from `cargo xtask openssl-build`. The harness is an out-of-process
 # provider for `aegisq bench kat --provider-cmd`; AegisQ never links to it.
 #
 #   tools/providers/openssl35/build.sh [--sanitize] [--out FILE] [PREFIX]
 #
 #   PREFIX       the OpenSSL 3.5 install prefix (default: $AEGISQ_OPENSSL35_PREFIX,
-#                else ~/.cache/aegisq/openssl-3.5, as for scripts/build_openssl.sh)
+#                else ~/.cache/aegisq/openssl-3.5, as for cargo xtask openssl-build)
 #   --out FILE   where to write the program (default: openssl35-kat, or
 #                openssl35-kat-asan with --sanitize, next to this script)
 #   --sanitize   build with AddressSanitizer and UndefinedBehaviorSanitizer
@@ -49,7 +49,7 @@ done
 
 prefix=${prefix:-${AEGISQ_OPENSSL35_PREFIX:-$HOME/.cache/aegisq/openssl-3.5}}
 [ -f "$prefix/include/openssl/opensslv.h" ] ||
-    fail "no OpenSSL headers in $prefix/include (build OpenSSL 3.5 with scripts/build_openssl.sh)"
+    fail "no OpenSSL headers in $prefix/include (build OpenSSL 3.5 with cargo xtask openssl-build)"
 # macOS names the shared library .dylib and its linker has no
 # --disable-new-dtags (Mach-O records the rpath as LC_RPATH).
 if [ "$(uname -s)" = Darwin ]; then

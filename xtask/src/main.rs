@@ -21,6 +21,7 @@ mod fetch;
 mod fuzz_ledger;
 mod fuzz_seeds;
 mod fuzz_targets;
+mod openssl_build;
 mod openssl_report;
 mod policy_packs;
 mod pyjson;
@@ -45,6 +46,7 @@ commands (each takes --help):
   fuzz-ledger      run a local fuzz campaign, sum a run, write fuzz/STATUS.md
   fuzz-seeds       write the seed inputs of fuzz/corpus from the repository's examples
   fuzz-targets     pick the fuzz targets a change touches (JSON list)
+  openssl-build    build (or reuse) the pinned OpenSSL 3.5 test peer and print its prefix
   openssl-report   check a bench kat report for the OpenSSL 3.5 harness
   policy-packs     check the example regulatory timeline packs
   release          build, package and check the release artefacts (release.yml, local dry run)
@@ -65,6 +67,7 @@ fn main() -> ExitCode {
         Some("fuzz-ledger") => fuzz_ledger::main(args.collect()),
         Some("fuzz-seeds") => fuzz_seeds::main(args.collect()),
         Some("fuzz-targets") => fuzz_targets::main(args.collect()),
+        Some("openssl-build") => openssl_build::main(args.collect()),
         Some("openssl-report") => openssl_report::main(args.collect()),
         Some("policy-packs") => policy_packs::main(args.collect()),
         Some("release") => release::main(args.collect()),

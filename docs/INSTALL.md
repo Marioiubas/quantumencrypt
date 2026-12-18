@@ -115,8 +115,7 @@ The generated files are written owner-only (mode 0600) and never through a symbo
 None of these are needed to scan. They are used by parts of AegisQ that test other implementations:
 
 - **Go 1.24 or later**: the Go `crypto/mlkem` known-answer-test provider (`tools/providers/go-mlkem`) and the Go hybrid-TLS interop tests.
-- **OpenSSL 3.5**, built from the pinned tarball by `scripts/build_openssl.sh`: the OpenSSL known-answer-test provider (`tools/providers/openssl35`) and the OpenSSL interop tests. AegisQ itself never links to OpenSSL.
-- **Python 3.11 or later**: the remaining repository script (the OpenSSL build script tests). The offline CBOM and report validators are Rust: `cargo xtask validate-cbom` and `cargo xtask validate-report`.
+- **OpenSSL 3.5**, built from the pinned tarball by `cargo xtask openssl-build`: the OpenSSL known-answer-test provider (`tools/providers/openssl35`) and the OpenSSL interop tests. AegisQ itself never links to OpenSSL.
 
 ## Check the installation
 

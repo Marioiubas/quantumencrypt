@@ -15,7 +15,7 @@ only, keeps no state between requests, and reads and writes no files.
 ## Build and run
 
 ```sh
-prefix=$(scripts/build_openssl.sh)               # the pinned OpenSSL 3.5 (tools/interop/PINS.toml)
+prefix=$(cargo xtask openssl-build)              # the pinned OpenSSL 3.5 (tools/interop/PINS.toml)
 tools/providers/openssl35/build.sh "$prefix"     # -> tools/providers/openssl35/openssl35-kat
 aegisq bench kat --provider-cmd tools/providers/openssl35/openssl35-kat
 

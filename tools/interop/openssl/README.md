@@ -8,12 +8,12 @@ separate process.
 ## Build
 
 ```sh
-prefix=$(scripts/build_openssl.sh)          # default ~/.cache/aegisq/openssl-3.5
+prefix=$(cargo xtask openssl-build)         # default ~/.cache/aegisq/openssl-3.5
 export AEGISQ_OPENSSL35="$prefix/bin/openssl"
 AEGISQ_REQUIRE_OPENSSL35=1 cargo test --locked -p aegisq-bench --test interop_openssl -- --nocapture
 ```
 
-`scripts/build_openssl.sh`:
+`cargo xtask openssl-build` (`xtask/src/openssl_build.rs`):
 
 - reads the version and tarball SHA-256 from `tools/interop/PINS.toml`;
 - downloads `openssl-<version>.tar.gz` from the OpenSSL GitHub release and
@@ -34,13 +34,10 @@ the version and OPENSSLDIR checks, so a system OpenSSL (Ubuntu 24.04 ships
 `AEGISQ_OPENSSL35` is unset; `AEGISQ_REQUIRE_OPENSSL35=1` turns the skip into
 a failure, and CI's `interop-openssl35` job sets it.
 
-`test_build_openssl.py` checks the build script without network or compiler:
-a tampered pin fails before extraction, versions outside 3.5.x and malformed
-hashes are refused, and a prefix the script does not own is left alone.
-
-```sh
-python3 tools/interop/openssl/test_build_openssl.py
-```
+Its tests (`cargo test --locked -p xtask openssl_build`) check it without
+network or compiler: a tampered pin fails before extraction, versions outside
+3.5.x and malformed hashes are refused, and a prefix the command does not own
+is left alone.
 
 ## What the matrix covers
 
@@ -63,9 +60,9 @@ aws-lc-rs does not ship it, and AegisQ does not build key exchanges itself.
 ## CI and the fallback
 
 CI's `interop-openssl35` job caches the prefix with the key
-`hashFiles('tools/interop/PINS.toml', 'scripts/build_openssl.sh')`, so a
-changed pin or build script rebuilds and anything else reuses the cached
-build (the script prints "reusing OpenSSL ..." on a cache hit).
+`hashFiles('tools/interop/PINS.toml', 'xtask/src/openssl_build.rs')`, so a
+changed pin or build command rebuilds and anything else reuses the cached
+build (the command prints "reusing OpenSSL ..." on a cache hit).
 
 The documented fallback, if the source build proves slow or flaky, is a
 `debian:trixie` container job that uses the distribution's packaged OpenSSL

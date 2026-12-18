@@ -142,7 +142,7 @@ Go's public API holds decapsulation keys in seed form and has no deterministic e
 [tools/providers/openssl35](tools/providers/openssl35/README.md) is a small C program that answers the same protocol with OpenSSL 3.5's EVP API, using the seed, `ikme`, `deterministic` and `test-entropy` parameters OpenSSL provides for deterministic testing. It is built against the pinned OpenSSL 3.5 (below) with `-Wall -Wextra -Werror`, and CI also builds and runs it with AddressSanitizer and UndefinedBehaviorSanitizer:
 
 ```bash
-tools/providers/openssl35/build.sh "$(scripts/build_openssl.sh)"
+tools/providers/openssl35/build.sh "$(cargo xtask openssl-build)"
 aegisq bench kat --provider-cmd tools/providers/openssl35/openssl35-kat
 ```
 
@@ -173,7 +173,7 @@ These are capacity-planning data (MTU and first-flight budgets, certificate and 
 | Go: X25519 | rustls: X25519MLKEM768 | no handshake |
 | `aegisq probe` | Go defaults / `tlsmlkem=0` | X25519MLKEM768 / X25519 |
 
-`crates/aegisq-bench/tests/interop_openssl.rs` runs rustls against OpenSSL 3.5 `s_server` and `s_client` in both directions, built from a release tarball pinned by version and SHA-256 in `tools/interop/PINS.toml` (`scripts/build_openssl.sh`; see [tools/interop/openssl](tools/interop/openssl/README.md)). It runs when `AEGISQ_OPENSSL35` names the built `openssl`, and checks that it reports exactly the pinned version, so the system OpenSSL cannot stand in; the CI `interop-openssl35` job sets `AEGISQ_REQUIRE_OPENSSL35=1`.
+`crates/aegisq-bench/tests/interop_openssl.rs` runs rustls against OpenSSL 3.5 `s_server` and `s_client` in both directions, built from a release tarball pinned by version and SHA-256 in `tools/interop/PINS.toml` (`cargo xtask openssl-build`; see [tools/interop/openssl](tools/interop/openssl/README.md)). It runs when `AEGISQ_OPENSSL35` names the built `openssl`, and checks that it reports exactly the pinned version, so the system OpenSSL cannot stand in; the CI `interop-openssl35` job sets `AEGISQ_REQUIRE_OPENSSL35=1`.
 
 | Client offers | Server accepts | Negotiated |
 |---|---|---|
@@ -379,8 +379,8 @@ xtask/                     repository tooling in Rust (`cargo xtask`): CBOM and 
                            vectors (fetch at the pinned commit and verify; trim for embedding), the labelled
                            corpus and its gates, and the release artefacts (`cargo xtask release`: build,
                            package and check them, for release.yml and the local dry run), and the binary
-                           fixtures of examples/artefacts (`cargo xtask artefacts`)
-scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
+                           fixtures of examples/artefacts (`cargo xtask artefacts`), and the pinned
+                           OpenSSL 3.5 test peer (`cargo xtask openssl-build`, tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 schemas/aegisq-*.v1.schema.json  JSON Schemas of the native report, diff and bench formats (generated, drift-tested)
 tests/compat/              output of earlier releases that `aegisq diff` must keep reading
@@ -397,7 +397,7 @@ docs/                      architecture, threat model, security assumptions, roa
 scripts/verify.sh
 ```
 
-runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. It also builds and tests the workspace with every `experimental-*` feature of the CLI at once, with and without default features, checks that build for C dependencies without default features, and runs `cargo +1.90 check` on it; `cargo xtask feature-matrix` reads the features from `Cargo.toml`, so a new one joins the matrix on its own, and fails when default features enable one. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
+runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. It also builds and tests the workspace with every `experimental-*` feature of the CLI at once, with and without default features, checks that build for C dependencies without default features, and runs `cargo +1.90 check` on it; `cargo xtask feature-matrix` reads the features from `Cargo.toml`, so a new one joins the matrix on its own, and fails when default features enable one. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), and `cargo-deny`; `--full` also needs curl and a C toolchain (gcc, make and perl for OpenSSL).
 
 GitHub Actions has refused to start jobs for account billing since 2026-12-08, so `scripts/verify.sh` is the gate of record until Actions runs again or the owner records otherwise ([docs/PLAN_2.0.md](docs/PLAN_2.0.md), W1-07-ci). Its experimental-feature steps have no CI job yet. A test that fails only sometimes blocks integration like any other failure: it is fixed or its cause found, never retried until it passes, skipped or loosened.
 

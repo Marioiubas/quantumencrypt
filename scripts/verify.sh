@@ -14,12 +14,13 @@
 #
 # Needs: a Rust stable toolchain with rustfmt and clippy, the 1.90 toolchain
 # (rustup toolchain install 1.90), Go 1.24 or later, cargo-deny 0.22.3
-# (cargo install --locked cargo-deny@0.22.3), python3 (3.11+) with venv and
-# GNU time at /usr/bin/time (apt-get install time) for the performance smoke;
+# (cargo install --locked cargo-deny@0.22.3) and GNU time at /usr/bin/time
+# (apt-get install time) for the performance smoke;
 # --full also needs curl (the ACVP and corpus downloads) and a C toolchain
 # (gcc, make, perl) for OpenSSL. The schema validators, the review-gate and
 # policy-pack checks, the feature matrix, the synthetic repository, the ACVP
-# and corpus tooling and the fuzz ledger are Rust (`cargo xtask`, xtask/).
+# and corpus tooling, the fuzz ledger and the OpenSSL build are Rust (`cargo
+# xtask`, xtask/).
 #
 # Exit status: 0 when every gate passes, non-zero at the first failure.
 
@@ -43,7 +44,6 @@ fail() { echo "error: $*" >&2; exit 1; }
 
 # Missing tools are errors, never skips: a gate that did not run did not pass.
 command -v go >/dev/null || fail "go not found (gofmt, go vet, and the interop and external provider tests need Go 1.24+)"
-command -v python3 >/dev/null || fail "python3 not found (the OpenSSL build script tests need it)"
 cargo +1.90 --version >/dev/null 2>&1 || fail "Rust 1.90 not installed (rustup toolchain install 1.90)"
 cargo deny --version >/dev/null 2>&1 || fail "cargo-deny not installed (cargo install --locked cargo-deny@0.22.3)"
 [ -x /usr/bin/time ] || fail "GNU time not found at /usr/bin/time (apt-get install time); the performance smoke needs it"
@@ -72,9 +72,6 @@ cargo xtask review-gates
 
 step "lint: fuzz target selection self-test"
 cargo xtask fuzz-targets --self-test
-
-step "lint: OpenSSL build script tests (offline)"
-python3 tools/interop/openssl/test_build_openssl.py
 
 step "lint: clippy (default features)"
 cargo clippy --locked --all-targets -- -D warnings
@@ -181,7 +178,7 @@ if [ "$full" = 1 ]; then
     step "interop-openssl35: pinned OpenSSL 3.5 build and rustls <-> OpenSSL interop"
     # Builds into ~/.cache/aegisq/openssl-3.5 (or AEGISQ_OPENSSL35_PREFIX) on
     # first use and reuses it afterwards.
-    prefix=$(scripts/build_openssl.sh)
+    prefix=$(cargo xtask openssl-build)
     AEGISQ_REQUIRE_OPENSSL35=1 AEGISQ_OPENSSL35="$prefix/bin/openssl" \
         cargo test --locked -p aegisq-bench --test interop_openssl -- --nocapture
 

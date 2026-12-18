@@ -84,12 +84,19 @@ impl TempDir {
     }
 
     pub fn try_new(prefix: &str) -> std::io::Result<Self> {
+        Self::try_new_in(&std::env::temp_dir(), prefix)
+    }
+
+    /// A fresh directory under `parent`.
+    pub fn try_new_in(parent: &Path, prefix: &str) -> std::io::Result<Self> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("xtask-{prefix}-{}-{n}", std::process::id()));
+        let dir = parent.join(format!("xtask-{prefix}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(parent)?;
+        // Not create_dir_all: the directory itself must be new.
+        std::fs::create_dir(&dir)?;
         Ok(TempDir(dir))
     }
 }
