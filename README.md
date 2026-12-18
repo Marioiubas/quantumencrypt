@@ -375,7 +375,7 @@ examples/cbom/             a CBOM as another tool might write it, for `diff` and
 scripts/verify.sh          run every CI gate locally (the gate of record while GitHub Actions is blocked)
 xtask/                     repository tooling in Rust (`cargo xtask`): CBOM and report validators, review gates,
                            policy packs, the feature matrix, the synthetic performance repository, the fuzz
-                           target selection and run-hours ledger, the OpenSSL report check, the ACVP
+                           target selection, run-hours ledger and seeds, the OpenSSL report check, the ACVP
                            vectors (fetch at the pinned commit and verify; trim for embedding), the labelled
                            corpus and its gates, and the release artefacts (`cargo xtask release`: build,
                            package and check them, for release.yml and the local dry run)

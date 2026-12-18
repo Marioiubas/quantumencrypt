@@ -17,6 +17,7 @@ mod corpus_eval;
 mod feature_matrix;
 mod fetch;
 mod fuzz_ledger;
+mod fuzz_seeds;
 mod fuzz_targets;
 mod openssl_report;
 mod policy_packs;
@@ -38,6 +39,7 @@ commands (each takes --help):
   corpus-eval-ai   the same for aegisq scan --ai on the AI corpus (experimental)
   feature-matrix   print the experimental features of a workspace package
   fuzz-ledger      run a local fuzz campaign, sum a run, write fuzz/STATUS.md
+  fuzz-seeds       write the seed inputs of fuzz/corpus from the repository's examples
   fuzz-targets     pick the fuzz targets a change touches (JSON list)
   openssl-report   check a bench kat report for the OpenSSL 3.5 harness
   policy-packs     check the example regulatory timeline packs
@@ -56,6 +58,7 @@ fn main() -> ExitCode {
         Some("corpus-eval-ai") => corpus_eval::main_ai(args.collect()),
         Some("feature-matrix") => feature_matrix::main(args.collect()),
         Some("fuzz-ledger") => fuzz_ledger::main(args.collect()),
+        Some("fuzz-seeds") => fuzz_seeds::main(args.collect()),
         Some("fuzz-targets") => fuzz_targets::main(args.collect()),
         Some("openssl-report") => openssl_report::main(args.collect()),
         Some("policy-packs") => policy_packs::main(args.collect()),

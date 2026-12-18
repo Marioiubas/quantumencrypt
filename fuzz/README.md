@@ -6,7 +6,7 @@ Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrust
 
 - Each crate that owns a parser has a `#[doc(hidden)] pub mod fuzz` with one `pub fn fuzz_*(data: &[u8])` per parser. The function runs the parser and checks the invariants that must hold for every input; a violation panics, which libFuzzer reports as a crash. These are not part of the library API.
 - `fuzz_targets/<target>.rs` is a one-line libFuzzer wrapper around that function, with `#![forbid(unsafe_code)]` (the `fuzz_target!` macro supplies the entry point libFuzzer calls).
-- `corpus/<target>/` holds committed inputs: `seed-*` files written from the repository's examples by `seed_corpus.py`, and `regression-*` files for every crash found. `crates/aegisq-cli/tests/fuzz_corpus.rs` replays them through the same functions on stable Rust in every `cargo test` run, and checks that every target has a corpus, a `fuzz_targets/` file that calls its entry point and a `[[bin]]` in `Cargo.toml`.
+- `corpus/<target>/` holds committed inputs: `seed-*` files written from the repository's examples by `cargo xtask fuzz-seeds` (two, `allow_list/seed-allow-list-v2.toml` and `policy_rules/seed-ai-gate.toml`, were written by hand), and `regression-*` files for every crash found. `crates/aegisq-cli/tests/fuzz_corpus.rs` replays them through the same functions on stable Rust in every `cargo test` run, and checks that every target has a corpus, a `fuzz_targets/` file that calls its entry point and a `[[bin]]` in `Cargo.toml`.
 - `.github/workflows/fuzz.yml` runs every target for 30 minutes each night (and on demand), keeping each target's grown corpus in the Actions cache, and a 30-second smoke run of the targets whose crates a push changed (`cargo xtask fuzz-targets`). On Sundays it also minimises each grown corpus (`cargo fuzz cmin`), saves it back to the cache and uploads it (`fuzz-corpus-<target>`). Every run uploads crash inputs and a run-hours ledger (`fuzz-run-hours`, written by `cargo xtask fuzz-ledger sum`) as artefacts.
 - `cargo xtask fuzz-ledger` keeps the account of fuzzing time: `run` fuzzes every target locally and writes a ledger, `sum` turns a run's records into one, and `status` regenerates [STATUS.md](STATUS.md) from the ledgers kept in `ledgers/` (local runs, and the workflow's artefacts once downloaded). 1.0 needs 24 CPU-hours per target with no open crash.
 
@@ -86,7 +86,7 @@ cargo xtask fuzz-ledger status --write fuzz/STATUS.md fuzz/ledgers/*.json
 
 ## Adding a target
 
-Add the entry point to the crate's `fuzz` module (with a unit test), `fuzz_targets/<target>.rs`, a `[[bin]]` in `Cargo.toml`, seeds in `corpus/<target>/` (through `seed_corpus.py` where they come from examples), and a row in `targets()` of `crates/aegisq-cli/tests/fuzz_corpus.rs`; that test fails until all of them exist.
+Add the entry point to the crate's `fuzz` module (with a unit test), `fuzz_targets/<target>.rs`, a `[[bin]]` in `Cargo.toml`, seeds in `corpus/<target>/` (through `cargo xtask fuzz-seeds` where they come from examples; xtask's tests fail while a committed seed differs from what it writes), and a row in `targets()` of `crates/aegisq-cli/tests/fuzz_corpus.rs`; that test fails until all of them exist.
 
 ## Maintenance
 

@@ -197,7 +197,7 @@ fn self_test() -> Result<(), String> {
         (&["fuzz/fuzz_targets/pem.rs"], &["pem"]),
         (&["fuzz/README.md"], &[]),
         (&["fuzz/STATUS.md", "fuzz/ledger.py", "fuzz/ledgers/local-20261208T000000Z.json"], &[]),
-        (&["fuzz/seed_corpus.py"], &all),
+        (&["fuzz/other-file.txt"], &all),
         (&["fuzz/Cargo.lock"], &all),
         (&["Cargo.lock"], &all),
         (&["rust-toolchain.toml"], &all),
