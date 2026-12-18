@@ -29,7 +29,7 @@ env:
 jobs:
   scan:
     name: Scan 1M lines within the bound
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -53,7 +53,15 @@ jobs:
         with:
           toolchain: stable
       - name: GNU time
-        run: test -x /usr/bin/time || { sudo apt-get update -q && sudo apt-get install -y -q time; }
+        run: |
+          # macOS ships BSD time; GNU time comes from Homebrew as gtime.
+          if [ "$RUNNER_OS" = macOS ]; then
+            time_bin=$(command -v gtime) || { echo "::error::GNU time not found; on the runner run: brew install gnu-time"; exit 1; }
+          else
+            test -x /usr/bin/time || { sudo apt-get update -q && sudo apt-get install -y -q time; }
+            time_bin=/usr/bin/time
+          fi
+          echo "TIME_BIN=$time_bin" >> "$GITHUB_ENV"
       - run: cargo build --locked --release -p aegisq-cli
       - name: Synthetic repository tests
         run: python3 scripts/tests/test_synth_repo.py
@@ -71,7 +79,7 @@ jobs:
           if [ "$LINES" = 1000000 ]; then
             bound=(--max-seconds 180 --max-rss-mib 1024)
           fi
-          python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --lines "$LINES" \
+          python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --time "$TIME_BIN" --lines "$LINES" \
             --work "$RUNNER_TEMP/perf" --record perf-scan.json "${bound[@]}"
       - name: Upload the record
         if: always()

@@ -2,8 +2,9 @@ name: Fuzz
 
 # Coverage-guided fuzzing of the parsers of untrusted input (fuzz/README.md).
 #
-# - Nightly (schedule) and on demand: every target for 30 minutes (1800 s),
-#   with the corpus each target grows kept in the Actions cache between runs.
+# - Weekly (schedule): every target for 10 minutes (600 s); on demand: as
+#   long as asked (default 1800 s). The corpus each target grows is kept in
+#   the Actions cache between runs.
 # - Weekly (the Sunday schedule, or on demand with minimise): the same run,
 #   then `cargo fuzz cmin` on each grown corpus, which is saved back to the
 #   cache and uploaded (fuzz-corpus-<target>) for the lead to review. Only
@@ -16,6 +17,8 @@ name: Fuzz
 # regenerates fuzz/STATUS.md from the ledgers with fuzz/ledger.py status. The
 # committed corpora are also replayed on stable Rust by
 # crates/aegisq-cli/tests/fuzz_corpus.rs in ci.yml's test jobs.
+# Every job runs where ci.yml's do: the runner named by the repository
+# variable AEGISQ_RUNNER (the self-hosted runner), else GitHub's Ubuntu.
 # cargo-fuzz needs a nightly toolchain, so fuzz/ is outside the workspace and
 # has its own Cargo.lock; every third-party action is pinned by commit SHA.
 
@@ -48,7 +51,7 @@ env:
 jobs:
   select:
     name: Select targets
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       targets: ${{ steps.pick.outputs.targets }}
@@ -126,7 +129,7 @@ jobs:
     name: Fuzz ${{ matrix.target }}
     needs: select
     if: needs.select.outputs.targets != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     # Up to 60 minutes of fuzzing, plus the build and a minimisation.
     timeout-minutes: 90
     strategy:
@@ -226,7 +229,7 @@ jobs:
     name: Run-hours ledger
     needs: [select, fuzz]
     if: always() && needs.select.outputs.targets != '[]'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
