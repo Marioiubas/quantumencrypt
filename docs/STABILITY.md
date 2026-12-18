@@ -66,7 +66,7 @@ per gate and error class) and by the pinned top-level help.
 - **CycloneDX 1.6 CBOM**: valid against the vendored, SHA-256-pinned schemas
   in `schemas/cyclonedx/`, with the `aegisq:*` property names, including the
   per-occurrence `aegisq:fingerprint` and `aegisq:occurrenceIdentity`.
-  Enforced by `scripts/validate_cbom.py` in CI and `scripts/verify.sh`, and
+  Enforced by `cargo xtask validate-cbom` in CI and `scripts/verify.sh`, and
   by `cli_contract.rs`, which checks that each compat CBOM's components and
   property names are still written.
 - **SARIF 2.1.0**: the rule IDs (`AQ000` to `AQ004` for `scan` and `probe`,

@@ -131,7 +131,7 @@ mod with_ai {
             }
             assert_eq!(r["schema_version"], "1");
         }
-        // Full validation against the schema is scripts/validate_report.py's job (scripts/verify.sh).
+        // Full validation against the schema is `cargo xtask validate-report`'s job (scripts/verify.sh).
     }
 
     #[test]

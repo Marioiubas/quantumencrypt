@@ -40,6 +40,10 @@ allow = [
 # general.
 exceptions = [
     { crate = "winx", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # borrow-or-share (through jsonschema, used by the xtask repository tooling
+    # only, never by a shipped crate) is MIT-0: MIT without the attribution
+    # clause, so no more restrictive than MIT. Allowed for this crate only.
+    { crate = "borrow-or-share", allow = ["MIT-0"] },
 ]
 
 [bans]

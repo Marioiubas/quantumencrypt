@@ -74,7 +74,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-CRYPTO` | `crates/aegisq-report/src/attest.rs` | In-toto statements over reports, SSHSIG signature verification through `ssh-key`, and the allowed-signers parser (`experimental-signing`, T28) |
 | `G-CRYPTO` | `crates/aegisq-cli/src/cmd/attest.rs` | `aegisq attest`, `aegisq verify` and the check behind `diff --require-signed`: which bytes are verified and which failures exit 1 or 2 (`experimental-signing`, T28) |
 
-The G-CRYPTO entry is the classification *snapshot*, not `algorithm.rs`: refactoring `algorithm.rs` without changing any classification leaves the snapshot, and so the review, intact. Later workstreams add their paths here and to `GATED` in `scripts/check_review_gates.py` in the same commit as the feature (for example `ast/typescript.rs`, `ast/csharp.rs` and `ast/rust.rs` when their grammars are enabled in v0.6, the archive walkers of v0.7, the STARTTLS and SOCKS5 code of v0.8). A test keeps this table and the script in step.
+The G-CRYPTO entry is the classification *snapshot*, not `algorithm.rs`: refactoring `algorithm.rs` without changing any classification leaves the snapshot, and so the review, intact. Later workstreams add their paths here and to `GATED` in `xtask/src/review_gates.rs` in the same commit as the feature (for example `ast/typescript.rs`, `ast/csharp.rs` and `ast/rust.rs` when their grammars are enabled in v0.6, the archive walkers of v0.7, the STARTTLS and SOCKS5 code of v0.8). A test keeps this table and the script in step.
 
 ## The classification snapshot
 
@@ -94,12 +94,12 @@ Lowering a status, or any other change, still needs the snapshot updated deliber
 
 ## The advisory check
 
-`scripts/check_review_gates.py` hashes every gated path and compares the result with the ledger:
+`cargo xtask review-gates` (`xtask/src/review_gates.rs`) hashes every gated path and compares the result with the ledger:
 
 ```sh
-python3 scripts/check_review_gates.py            # warnings, exit 0 (CI)
-python3 scripts/check_review_gates.py --release  # every problem is an error, exit 1
-python3 scripts/check_review_gates.py --list     # gate, SHA-256 and path, for a ledger entry
+cargo xtask review-gates            # warnings, exit 0 (CI)
+cargo xtask review-gates --release  # every problem is an error, exit 1
+cargo xtask review-gates --list     # gate, SHA-256 and path, for a ledger entry
 ```
 
 CI runs it in normal mode, so it warns but never fails the build. It is a signal for the lead and the owner. The enforcement is the owner's: repository rules that restrict who creates `v*` tags, and a `release` environment that needs the owner's approval. A release candidate is ready for the owner only when `--release` passes, which today it cannot: nothing has had human review.

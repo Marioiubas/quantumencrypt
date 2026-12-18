@@ -235,15 +235,12 @@ fn verify_sh_mirrors_the_ci_gates() {
         "cargo tree -p aegisq-cli --no-default-features --features experimental-signing",
         "+1.90",
         "cargo deny",
-        "validate_cbom.py",
-        "test_validate_cbom.py",
-        "validate_report.py",
-        "test_validate_report.py",
-        "scripts/check_policy_packs.py",
-        "test_check_policy_packs.py",
+        "cargo test --locked -p xtask",
+        "cargo xtask validate-cbom",
+        "cargo xtask validate-report",
+        "cargo xtask policy-packs",
         "policy check --policy crates/aegisq-cli/tests/policy/archive-key-transport.toml",
-        "test_check_review_gates.py",
-        "check_review_gates.py",
+        "cargo xtask review-gates",
         "test_acvp_vectors.py",
         "test_build_openssl.py",
         "build_openssl.sh",
@@ -252,9 +249,8 @@ fn verify_sh_mirrors_the_ci_gates() {
         "tools/providers/openssl35/build.sh --sanitize",
         "openssl35_kat",
         "check_report.py",
-        "test_synth_repo.py",
         "test_fuzz_ledger.py",
-        "scripts/synth_repo.py measure --aegisq",
+        "cargo xtask synth-repo measure --aegisq",
         "--lines 50000 --max-seconds 60 --max-rss-mib 512",
     ] {
         assert!(verify.contains(needle), "scripts/verify.sh lacks `{needle}`");
@@ -292,12 +288,25 @@ fn vendored_cyclonedx_schemas_are_listed_in_sha256sums() {
 
 #[test]
 fn validators_never_fetch() {
-    for rel in ["scripts/validate_cbom.py", "scripts/validate_report.py", "scripts/check_policy_packs.py"] {
-        let script = read(rel);
-        for banned in ["urllib", "urlopen", "requests", "http.client", "socket", "/master/"] {
-            assert!(!script.contains(banned), "{rel} mentions `{banned}`");
+    // The schema validators and the policy-pack check are xtask commands
+    // (xtask/src/). No network API in their source, and jsonschema without
+    // its default features, which are the HTTP and file reference resolvers.
+    for rel in ["xtask/src/validate_cbom.rs", "xtask/src/validate_report.rs", "xtask/src/policy_packs.rs", "xtask/src/common.rs"] {
+        let full = read(rel);
+        // The code itself, not its unit tests (which name the banned APIs).
+        let source = full.split("#[cfg(test)]").next().unwrap_or(&full);
+        for banned in ["std::net", "TcpStream", "UdpSocket", "reqwest", "ureq", "hyper", "/master/"] {
+            assert!(!source.contains(banned), "{rel} mentions `{banned}`");
+        }
+        if rel != "xtask/src/common.rs" {
+            assert!(source.contains(".offline()"), "{rel} builds a validator without .offline()");
         }
     }
+    let manifest = read("Cargo.toml");
+    let line = manifest.lines().find(|l| l.starts_with("jsonschema =")).expect("jsonschema in [workspace.dependencies]");
+    assert!(line.contains("default-features = false"), "jsonschema must not enable its resolvers: {line}");
+    let xtask = read("xtask/Cargo.toml");
+    assert!(!xtask.contains("features"), "xtask must not turn jsonschema features back on:\n{xtask}");
 }
 
 #[test]

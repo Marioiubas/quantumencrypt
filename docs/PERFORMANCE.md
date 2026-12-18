@@ -4,14 +4,14 @@ How long `aegisq scan` takes and how much memory it needs on a large repository,
 
 ## The workload
 
-`scripts/synth_repo.py generate --lines N OUT` writes a deterministic repository of exactly N lines: Python, Java, Go, TypeScript, TSX, JavaScript, C# and Rust files of 150 to 1,000 lines (so every syntax grammar runs), and per service of 24 files an `nginx.conf`, an `sshd_config` and four dependency manifests. About one line in twenty calls a cryptographic API or configures one, and a few comments and strings only name an algorithm. The content depends only on N and `--seed` (the generator has its own splitmix64 sequence), so every machine scans the same bytes; the summary prints the tree's SHA-256, and `scripts/tests/test_synth_repo.py` pins the SHA-256 of the 50,000-line tree, so a change to the generator is a deliberate one, re-measured in the same commit. The repository holds no key material and no PEM block.
+`cargo xtask synth-repo generate --lines N OUT` writes a deterministic repository of exactly N lines: Python, Java, Go, TypeScript, TSX, JavaScript, C# and Rust files of 150 to 1,000 lines (so every syntax grammar runs), and per service of 24 files an `nginx.conf`, an `sshd_config` and four dependency manifests. About one line in twenty calls a cryptographic API or configures one, and a few comments and strings only name an algorithm. The content depends only on N and `--seed` (the generator has its own splitmix64 sequence), so every machine scans the same bytes; the summary prints the tree's SHA-256, and the xtask tests (`xtask/src/synth_repo.rs`) pin the SHA-256 of the 50,000-line tree, so a change to the generator is a deliberate one, re-measured in the same commit. The repository holds no key material and no PEM block.
 
 | Lines | Files | Bytes | SHA-256 of the tree (seed 1) |
 |---:|---:|---:|---|
 | 50,000 | 112 | 1,593,624 | `5c52ab87254628d82e8263e8e0464f17856d844a53c4e99510aedbb5a53198f6` |
 | 1,000,000 | 2,168 | 31,890,313 | `d82ef2ba32329c51dde6cfff628a08aa9459b944305bd737ef03abae19b350aa` |
 
-`scripts/synth_repo.py measure --aegisq BIN --lines N [--max-seconds S] [--max-rss-mib M] [--record FILE]` generates the tree, runs `/usr/bin/time -v BIN scan TREE --reproducible --format json --output REPORT` and writes a JSON record: the workload, wall, user and system time, peak resident set size (GNU time's "Maximum resident set size"), the number of findings, files scanned, files analysed with syntax rules and fallbacks to line rules, and the machine. It fails (exit 1) if the scan fails, misses a file, reports nothing, or exceeds a bound.
+`cargo xtask synth-repo measure --aegisq BIN --lines N [--max-seconds S] [--max-rss-mib M] [--record FILE]` generates the tree, runs `/usr/bin/time -v BIN scan TREE --reproducible --format json --output REPORT` and writes a JSON record: the workload, wall, user and system time, peak resident set size (GNU time's "Maximum resident set size"), the number of findings, files scanned, files analysed with syntax rules and fallbacks to line rules, and the machine. It fails (exit 1) if the scan fails, misses a file, reports nothing, or exceeds a bound.
 
 ## The bound
 

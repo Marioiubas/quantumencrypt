@@ -1,0 +1,4 @@
+# `cargo xtask <command>`: the repository checks that scripts/verify.sh and CI
+# run, written in Rust (xtask/). `cargo xtask` lists the commands.
+[alias]
+xtask = "run --locked -q -p xtask --"

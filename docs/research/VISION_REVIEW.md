@@ -96,7 +96,7 @@ NIST IR 8547 in its final form is dated October 2026 (CSRC lists it as published
 
 ## Timeline packs: unverified items
 
-The example timeline packs in `examples/policies/` (workstream 05-04) were written by an agent from the primary sources, read on 2026-12-07. **No entry has been verified by a person**: every `verified_by` is empty, every output names the pack UNREVIEWED, and `scripts/check_policy_packs.py --release` fails until a person has checked each entry. Every entry quotes the sentence it rests on; a check of the quotes against the agent's own text extraction of each source found them verbatim, but that is not verification.
+The example timeline packs in `examples/policies/` (workstream 05-04) were written by an agent from the primary sources, read on 2026-12-07. **No entry has been verified by a person**: every `verified_by` is empty, every output names the pack UNREVIEWED, and `cargo xtask policy-packs --release` fails until a person has checked each entry. Every entry quotes the sentence it rests on; a check of the quotes against the agent's own text extraction of each source found them verbatim, but that is not verification.
 
 Unverified, entry by entry (15 entries):
 

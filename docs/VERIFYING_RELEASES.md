@@ -80,7 +80,7 @@ cargo audit bin aegisq
 Each target also has a CycloneDX SBOM (`aegisq-<version>-<target>.sbom.cdx.json`), and AegisQ's own CBOM (`aegisq-<version>.cbom.cdx.json`) lists the cryptographic algorithms its code and dependencies name. Both are covered by `SHA256SUMS` and the attestations. A checkout of the repository can validate them offline against the vendored CycloneDX schemas:
 
 ```bash
-python3 scripts/validate_cbom.py aegisq-<version>.cbom.cdx.json
+cargo xtask validate-cbom aegisq-<version>.cbom.cdx.json
 ```
 
 ## 5. Rebuilding (optional)

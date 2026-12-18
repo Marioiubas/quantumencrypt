@@ -1,0 +1,56 @@
+//! AegisQ repository tooling, run as `cargo xtask <command>`.
+//!
+//! These are the helpers `scripts/verify.sh` and CI call, ported from the
+//! Python scripts they replace one command at a time, so the repository's
+//! own tooling is Rust like the product. Each command keeps the interface,
+//! output and exit codes of the script it replaces; where a message comes
+//! from a library (a JSON Schema error, say) its wording may differ.
+//!
+//! Exit status: per command; 2 on a usage error.
+
+#![forbid(unsafe_code)]
+
+mod common;
+mod feature_matrix;
+mod policy_packs;
+mod review_gates;
+mod synth_repo;
+mod validate_cbom;
+mod validate_report;
+
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: cargo xtask <command> [options]
+
+commands (each takes --help):
+  feature-matrix   print the experimental features of a workspace package
+  policy-packs     check the example regulatory timeline packs
+  review-gates     compare the gated paths with the human review ledger (advisory)
+  synth-repo       generate the synthetic repository and measure a scan of it
+  validate-cbom    validate a CBOM or AIBOM against the vendored CycloneDX 1.6 schema
+  validate-report  validate AegisQ native JSON against its published schemas";
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let code = match args.next().as_deref() {
+        Some("feature-matrix") => feature_matrix::main(args.collect()),
+        Some("policy-packs") => policy_packs::main(args.collect()),
+        Some("review-gates") => review_gates::main(args.collect()),
+        Some("synth-repo") => synth_repo::main(args.collect()),
+        Some("validate-cbom") => validate_cbom::main(args.collect()),
+        Some("validate-report") => validate_report::main(args.collect()),
+        Some("-h" | "--help") => {
+            println!("{USAGE}");
+            0
+        }
+        Some(other) => {
+            eprintln!("error: unknown command: {other}\n{USAGE}");
+            2
+        }
+        None => {
+            eprintln!("{USAGE}");
+            2
+        }
+    };
+    ExitCode::from(code)
+}

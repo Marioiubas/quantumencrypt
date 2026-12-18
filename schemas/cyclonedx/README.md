@@ -1,7 +1,7 @@
 # Vendored CycloneDX schemas
 
-`scripts/validate_cbom.py` validates AegisQ CBOMs against these files and
-never downloads anything. Each file must match its SHA-256 in `SHA256SUMS`, or
+`cargo xtask validate-cbom` (`xtask/src/validate_cbom.rs`) validates AegisQ
+CBOMs against these files and never downloads anything. Each file must match its SHA-256 in `SHA256SUMS`, or
 the validator refuses to run (exit status 2).
 
 | File | Source |

@@ -195,11 +195,11 @@ verified_by = "<owner, confirming the reviewer and the hash>"
 
 Notes for the owner:
 
-- `gate` takes the values `scripts/check_review_gates.py` accepts, `G-SEC` or
+- `gate` takes the values `cargo xtask review-gates` accepts, `G-SEC` or
   `G-CRYPTO`. P0a approval of a design is recorded with the gate of the
   reviewer's role, as PLAN_2.0.md "P0a and P0b" states (a named human, the
   exact SHA-256, an owner entry).
-- `scripts/check_review_gates.py` currently lists code and snapshot paths
+- `cargo xtask review-gates` currently lists code and snapshot paths
   only, so it reports a design entry as "not a gated path; ignored". The
   entry is still the record PLAN_2.0.md requires; adding the design documents
   to the script's gated list is a separate change for the owner to decide.

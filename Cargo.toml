@@ -8,6 +8,7 @@ members = [
     "crates/aegisq-probe",
     "crates/aegisq-bench",
     "crates/aegisq-cli",
+    "xtask",
 ]
 
 [workspace.package]
@@ -56,6 +57,10 @@ tar = { version = "0.4", default-features = false }
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "macros"] }
 toml = "0.8"
+# Repository tooling only (xtask): JSON Schema validation of the CBOM, AIBOM,
+# native reports and policy packs. No HTTP or file resolvers: every schema is
+# loaded from the repository.
+jsonschema = { version = "0.66", default-features = false }
 uuid = { version = "1", features = ["v4", "v8"] }
 cap-std = "4"
 cap-fs-ext = "4"

@@ -7,7 +7,7 @@
 # checked it yet. Each entry quotes the sentence it rests on, with a link and
 # the date the source was read. A person who has checked an entry against
 # the source writes their name and the date into its `verified_by`; tools and
-# agents never do. scripts/check_policy_packs.py --release fails while any
+# agents never do. cargo xtask policy-packs --release fails while any
 # `verified_by` is empty.
 #
 # This file is an example for `aegisq policy check --policy` (docs/POLICY.md).

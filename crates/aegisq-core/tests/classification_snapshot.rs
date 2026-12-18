@@ -15,7 +15,7 @@
 //!   and commit it with the code change. The test never creates or rewrites
 //!   the file on its own.
 //!
-//! `scripts/check_review_gates.py` hashes the snapshot file (not
+//! `cargo xtask review-gates` hashes the snapshot file (not
 //! algorithm.rs), so refactoring algorithm.rs without changing any
 //! classification does not invalidate a human review.
 

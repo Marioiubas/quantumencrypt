@@ -68,14 +68,16 @@ jobs:
         run: |
           test -z "$(gofmt -l .)"
           go vet .
-      # The review-gate script's tests gate; the check itself only warns when
-      # a gated path has no matching human review in docs/reviews/LEDGER.toml
-      # (docs/REVIEW_GATES.md). The owner's repository rules are the
-      # enforcement.
+      # The repository tooling in Rust (xtask/: review gates, feature matrix,
+      # policy packs, synthetic repository, CBOM and report validators). Its
+      # tests gate.
+      - name: Repository tooling tests (cargo xtask)
+        run: cargo test --locked -p xtask
+      # The review-gate check only warns when a gated path has no matching
+      # human review in docs/reviews/LEDGER.toml (docs/REVIEW_GATES.md). The
+      # owner's repository rules are the enforcement.
       - name: Review gates (advisory)
-        run: |
-          python3 scripts/tests/test_check_review_gates.py
-          python3 scripts/check_review_gates.py
+        run: cargo xtask review-gates
       - name: ACVP vector trimming tests
         run: python3 scripts/tests/test_acvp_vectors.py
       # The labelled corpus tooling (scripts/corpus.py, corpus_eval.py and the
@@ -86,21 +88,14 @@ jobs:
         run: |
           python3 scripts/tests/test_corpus.py
           python3 scripts/tests/test_corpus_ai.py
-      # The synthetic repository behind the scan performance bound (pinned
-      # workload, exact line count, the bound check) and the fuzz run-hours
-      # ledger (docs/PERFORMANCE.md, fuzz/STATUS.md).
-      - name: Performance and fuzz ledger tooling tests
-        run: |
-          python3 scripts/tests/test_synth_repo.py
-          python3 scripts/tests/test_fuzz_ledger.py
+      # The fuzz run-hours ledger (fuzz/STATUS.md). The synthetic repository
+      # behind the scan performance bound is tested with the xtask tests above.
+      - name: Fuzz ledger tooling tests
+        run: python3 scripts/tests/test_fuzz_ledger.py
       # scripts/release.py, which makes every release artefact (release.yml,
       # docs/RELEASING.md), tested offline without cargo.
       - name: Release script tests
         run: python3 scripts/tests/test_release.py
-      # scripts/feature_matrix.py, which lists the experimental features the
-      # experimental job builds (offline, standard library only).
-      - name: Feature matrix script tests
-        run: python3 scripts/tests/test_feature_matrix.py
       # scripts/build_openssl.sh refuses a tampered pin before extracting
       # (no network or compiler needed; the build itself runs in
       # interop-openssl35).
@@ -220,14 +215,14 @@ jobs:
       # Every experimental-* feature of the CLI at once, as in the experimental job.
       - name: Check with every experimental feature
         run: |
-          experimental=$(cargo metadata --locked --format-version 1 --no-deps | python3 scripts/feature_matrix.py --qualified)
+          experimental=$(cargo metadata --locked --format-version 1 --no-deps | cargo xtask feature-matrix --qualified)
           cargo +1.90 check --locked --workspace --all-targets --features "$experimental"
           cargo +1.90 check --locked --workspace --all-targets --no-default-features --features "$experimental"
 
   # Every experimental-* feature of the CLI at once (docs/PLAN_2.0.md,
   # W1-07-ci), as scripts/verify.sh runs it: clippy and the workspace tests
   # with default features (Go interop required) and without them, and no C
-  # dependencies without default features. scripts/feature_matrix.py reads the
+  # dependencies without default features. `cargo xtask feature-matrix` reads the
   # features from Cargo.toml, so a new one joins the job without a change
   # here, and fails when there is none or when default features enable one.
   experimental:
@@ -263,8 +258,8 @@ jobs:
       - name: List the experimental features
         run: |
           metadata=$(cargo metadata --locked --format-version 1 --no-deps)
-          experimental=$(python3 scripts/feature_matrix.py --qualified <<<"$metadata")
-          experimental_cli=$(python3 scripts/feature_matrix.py <<<"$metadata")
+          experimental=$(cargo xtask feature-matrix --qualified <<<"$metadata")
+          experimental_cli=$(cargo xtask feature-matrix <<<"$metadata")
           echo "features: $experimental_cli"
           echo "EXPERIMENTAL=$experimental" >> "$GITHUB_ENV"
           echo "EXPERIMENTAL_CLI=$experimental_cli" >> "$GITHUB_ENV"
@@ -339,27 +334,21 @@ jobs:
       - run: cargo run --locked --release -q -p aegisq-cli -- bench sizes --format json --output bench-sizes.json
       # Exit 1 is expected: the bank's private-key fixture is always a policy violation.
       - run: cargo run --locked --release -q -p aegisq-cli -- policy check --policy crates/aegisq-cli/tests/policy/archive-key-transport.toml bank.json --as-of 2027-07-01 --format json --output bank.policy.json || test $? -eq 1
-      - name: Validator dependencies (pinned)
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q -r scripts/requirements.txt
-      # The validator reads only schemas/cyclonedx/ and refuses schemas whose
-      # SHA-256 differs from SHA256SUMS; its tests run it with network access
-      # blocked.
-      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/tests/test_validate_cbom.py'
-      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/validate_cbom.py bank.cbom.json'
+      # The validator (xtask/src/validate_cbom.rs) reads only
+      # schemas/cyclonedx/, refuses schemas whose SHA-256 differs from
+      # SHA256SUMS, and resolves no reference over the network or the file
+      # system. Its tests run in the lint job (cargo test -p xtask).
+      - run: cargo xtask validate-cbom bank.cbom.json
       # The native JSON formats against schemas/aegisq-*.v1.schema.json, which
       # are generated from the Rust types (the schema_drift tests keep them
       # current): the bank's report, a diff from the v0.4.0 compat report,
       # both bench reports, a policy check, and the v0.4.0 and v0.8.0 reports
       # themselves.
-      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/tests/test_validate_report.py'
-      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/validate_report.py bank.json bank.diff.json bench-kat.json bench-sizes.json bank.policy.json tests/compat/v0.4.0/simulated-bank.json tests/compat/v0.8.0/simulated-bank.json'
+      - run: cargo xtask validate-report bank.json bank.diff.json bench-kat.json bench-sizes.json bank.policy.json tests/compat/v0.4.0/simulated-bank.json tests/compat/v0.8.0/simulated-bank.json
       # The example timeline packs (examples/policies/) against the rule file
       # schema, with a source, a retrieved date and a quote on every entry.
       # Normal mode: verified_by may still be empty (--release fails then).
-      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/tests/test_check_policy_packs.py'
-      - run: '"$RUNNER_TEMP/venv/bin/python" scripts/check_policy_packs.py'
+      - run: cargo xtask policy-packs
       # Scan performance smoke (docs/PERFORMANCE.md): the pinned 50,000-line
       # synthetic repository under /usr/bin/time -v, with a generous bound;
       # .github/workflows/perf.yml holds the 1M-line bound.
@@ -374,7 +363,7 @@ jobs:
             time_bin=/usr/bin/time
           fi
           cargo build --locked --release -p aegisq-cli
-          python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --time "$time_bin" --lines 50000 --max-seconds 60 --max-rss-mib 512 --record perf-50k.json
+          cargo xtask synth-repo measure --aegisq target/release/aegisq --time "$time_bin" --lines 50000 --max-seconds 60 --max-rss-mib 512 --record perf-50k.json
 
   acvp-full:
     name: Known-answer tests on the full ACVP vector sets

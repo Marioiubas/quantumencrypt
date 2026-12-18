@@ -288,13 +288,13 @@ Findings: PR-ai-discovery (all confirmed: docker/podman and npx flags whose valu
 
 Owns: `crates/aegisq-discovery/src/ai/`, `ast/python.rs`, `suppress.rs`, `crates/aegisq-report/src/aibom.rs`, `feed.rs` and the feed schema  
 Depends on: W1-08b  
-Gate: G-SEC (also edits `scripts/check_review_gates.py` and `docs/REVIEW_GATES.md` for the gate list only)
+Gate: G-SEC (also edits `xtask/src/review_gates.rs` and `docs/REVIEW_GATES.md` for the gate list only)
 
 Acceptance:
 - Canaries for `podman run --creds`, `docker run --env-file`/unknown value flags, `npx --registry`/config flags and an MCP `command` with embedded arguments: no value reaches any output format.
 - A 1 MiB single-line source file scans in linear time (test with a time bound well above the measured time).
 - Each AIBOM and feed finding has a regression test; the feed schema change is additive or versioned.
-- `ai/mcp.rs`, `ai/user_configs.rs` and `ai/callsite.rs` are added to GATED in `scripts/check_review_gates.py` and `docs/REVIEW_GATES.md` (follow-up from W1-09/W1-08), each listed as "no human review recorded".
+- `ai/mcp.rs`, `ai/user_configs.rs` and `ai/callsite.rs` are added to GATED in `xtask/src/review_gates.rs` and `docs/REVIEW_GATES.md` (follow-up from W1-09/W1-08), each listed as "no human review recorded".
 
 #### W1-18b-review-policy-parse: Data-policy parser fixes
 
@@ -720,7 +720,7 @@ Answered on 2026-12-09 (second round):
 - **Call-site follow-ups:** finish both (W1-08c gateway route, W1-08d held-out labels).
 - **Category coverage gaps:** close them, failing closed (W1-19a). Lead's recommendation, adopted: an implicit `uncategorised` category that a flow must name to cover, and `match.sources` / `match.detected` checked all-of for coverage, so anything a flow does not cover falls to the default deny.
 - **1.x leftovers:** fix them (W1-19b), even though 1.x error and reason text changes.
-- **Human review:** the owner states they reviewed the P0a designs and the gated paths and that they pass. Per `docs/reviews/LEDGER.toml` only the owner records an entry, so the review counts once the owner commits entries with their full name and the exact SHA-256 values (`python3 scripts/check_review_gates.py --list`). Gateway code (W1-10 onward) starts when entries for the designs it depends on are in the ledger. The lead recommends a named cryptographer for the G-CRYPTO items (W1-14, W1-20, W1-21, W2-01) before their code; the owner decides.
+- **Human review:** the owner states they reviewed the P0a designs and the gated paths and that they pass. Per `docs/reviews/LEDGER.toml` only the owner records an entry, so the review counts once the owner commits entries with their full name and the exact SHA-256 values (`cargo xtask review-gates --list`). Gateway code (W1-10 onward) starts when entries for the designs it depends on are in the ledger. The lead recommends a named cryptographer for the G-CRYPTO items (W1-14, W1-20, W1-21, W2-01) before their code; the owner decides.
 - **GitHub Actions:** minutes cannot be topped up. Fuzzing and the perf scan are weekly, ci.yml runs once per change, and `AEGISQ_RUNNER` allows a self-hosted runner; `scripts/verify.sh` stays the gate of record.
 - **Release tags:** the owner asked for v0.4.0 to v0.8.0 and v1.0.0-rc.1 on their release commits; this environment cannot push tags, so the owner pushes them.
 - **Gateway repository:** `Marioiubas/aegisq-gateway` (private), created empty.

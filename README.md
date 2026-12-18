@@ -372,11 +372,9 @@ examples/kms/cli/          AWS, Google Cloud and Azure CLI KMS exports (fake key
 examples/probe/            allow-list template for `aegisq probe`
 examples/cbom/             a CBOM as another tool might write it, for `diff` and `policy check` input
 scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and verify them; trim them for embedding
-scripts/validate_cbom.py   validate a CBOM against the vendored CycloneDX schemas (offline)
-scripts/validate_report.py validate AegisQ JSON (report, diff, bench) against schemas/aegisq-*.v1.schema.json (offline)
-scripts/check_review_gates.py  compare gated paths with the human review ledger (advisory)
 scripts/verify.sh          run every CI gate locally (the gate of record while GitHub Actions is blocked)
-scripts/feature_matrix.py  list the CLI's experimental-* features for verify.sh's feature matrix
+xtask/                     repository tooling in Rust (`cargo xtask`): CBOM and report validators, review gates,
+                           policy packs, the feature matrix and the synthetic performance repository
 scripts/release.py         build, package and check the release artefacts (release.yml and the local dry run)
 scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
@@ -395,17 +393,17 @@ docs/                      architecture, threat model, security assumptions, roa
 scripts/verify.sh
 ```
 
-runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. It also builds and tests the workspace with every `experimental-*` feature of the CLI at once, with and without default features, checks that build for C dependencies without default features, and runs `cargo +1.90 check` on it; `scripts/feature_matrix.py` reads the features from `Cargo.toml`, so a new one joins the matrix on its own, and fails when default features enable one. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
+runs the same gates as CI: rustfmt, gofmt and go vet, clippy with `-D warnings` (with and without default features), the workspace tests with the Go interoperability test required, the pure-Rust dependency check, `cargo +1.90 check` (the minimum supported Rust version), `cargo deny` (advisories, licences, bans and sources, configured in `deny.toml`), and CBOM and JSON Schema validation. It also builds and tests the workspace with every `experimental-*` feature of the CLI at once, with and without default features, checks that build for C dependencies without default features, and runs `cargo +1.90 check` on it; `cargo xtask feature-matrix` reads the features from `Cargo.toml`, so a new one joins the matrix on its own, and fails when default features enable one. Every cargo call uses `--locked`. `scripts/verify.sh --full` also runs the known-answer tests on the full ACVP vector sets, and builds the pinned OpenSSL 3.5 (once, into `~/.cache/aegisq/openssl-3.5`) to run the OpenSSL interoperability test. It needs Rust stable and 1.90, Go 1.24 or later (for the interoperability and external-provider tests), `cargo-deny` and python3; `--full` also needs curl and a C toolchain.
 
 GitHub Actions has refused to start jobs for account billing since 2026-12-08, so `scripts/verify.sh` is the gate of record until Actions runs again or the owner records otherwise ([docs/PLAN_2.0.md](docs/PLAN_2.0.md), W1-07-ci). Its experimental-feature steps have no CI job yet. A test that fails only sometimes blocks integration like any other failure: it is fixed or its cause found, never retried until it passes, skipped or loosened.
 
 For a quicker loop, `cargo test --workspace` runs the tests; the Go interoperability test is skipped when `go` is not installed, and the OpenSSL one when `AEGISQ_OPENSSL35` is unset.
 
 ```bash
-python3 scripts/validate_cbom.py bank.cbom.json
+cargo xtask validate-cbom bank.cbom.json
 ```
 
-validates a CBOM against the CycloneDX schemas in `schemas/cyclonedx/` (it needs `pip install -r scripts/requirements.txt`). It never downloads a schema, and refuses to run if a schema's SHA-256 differs from `schemas/cyclonedx/SHA256SUMS`. `python3 scripts/validate_report.py bank.json` does the same for AegisQ's native JSON (scan, diff and bench reports) against `schemas/aegisq-*.v1.schema.json`.
+validates a CBOM against the CycloneDX schemas in `schemas/cyclonedx/`. It never downloads a schema or resolves a reference outside those files, and refuses to run if a schema's SHA-256 differs from `schemas/cyclonedx/SHA256SUMS`. `cargo xtask validate-report bank.json` does the same for AegisQ's native JSON (scan, diff and bench reports) against `schemas/aegisq-*.v1.schema.json`.
 
 The JSON Schemas are generated from the Rust types; after an intended format change, regenerate them with `AEGISQ_UPDATE_SCHEMAS=1 cargo test -p aegisq-report -p aegisq-bench --test schema_drift` and review the diff. `crates/aegisq-cli/tests/cli_contract.rs` pins each subcommand's flags and the exit codes; a new flag is added to its lists in the same commit. `crates/aegisq-cli/tests/golden_help/` pins the full `--help` text, the published schemas, the SARIF rule IDs and the fp1 fingerprints, and `config_compat.rs` loads the configuration files of earlier releases; after an intended change, regenerate the golden files with `AEGISQ_UPDATE_GOLDEN=1 cargo test -p aegisq-cli --test golden_help` ([docs/STABILITY.md](docs/STABILITY.md)). [docs/CLI.md](docs/CLI.md) is generated from the pinned help by `crates/aegisq-cli/tests/user_docs.rs` (regenerate it the same way with `--test user_docs`), and `crates/aegisq-cli/tests/wording.rs` fails when this README, the documents or report output claim what AegisQ never claims ([CONTRIBUTING.md](CONTRIBUTING.md#wording)).
 
@@ -413,7 +411,7 @@ Shell completions and man pages are generated from the binary: `aegisq generate 
 
 `fuzz/` holds cargo-fuzz targets for the parsers of untrusted input (`cargo +nightly fuzz run <target>`; see [fuzz/README.md](fuzz/README.md)). Their committed corpora are replayed on stable by `cargo test`, through `crates/aegisq-cli/tests/fuzz_corpus.rs`, and the hours each target has been fuzzed are in [fuzz/STATUS.md](fuzz/STATUS.md).
 
-`python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --lines 1000000` scans a deterministic synthetic repository under `/usr/bin/time -v` and records wall time and peak memory; [docs/PERFORMANCE.md](docs/PERFORMANCE.md) gives the bound and the measurements.
+`cargo xtask synth-repo measure --aegisq target/release/aegisq --lines 1000000` scans a deterministic synthetic repository under `/usr/bin/time -v` and records wall time and peak memory; [docs/PERFORMANCE.md](docs/PERFORMANCE.md) gives the bound and the measurements.
 
 Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actions are pinned by commit SHA.
 

@@ -1,0 +1,16 @@
+[package]
+name = "xtask"
+description = "AegisQ repository tooling (cargo xtask): the checks scripts/verify.sh runs, in Rust"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+jsonschema.workspace = true
+time.workspace = true

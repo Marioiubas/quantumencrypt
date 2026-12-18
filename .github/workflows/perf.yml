@@ -1,7 +1,7 @@
 name: Perf
 
 # The scan performance bound (docs/PERFORMANCE.md): `aegisq scan` of the
-# deterministic 1,000,000-line synthetic repository from scripts/synth_repo.py,
+# deterministic 1,000,000-line synthetic repository from `cargo xtask synth-repo`,
 # under /usr/bin/time -v, must finish within the documented wall time and
 # peak memory on ubuntu-latest. Nightly and on demand; the push-time CI runs
 # the 50,000-line version (ci.yml, cbom job). Each run uploads its record
@@ -64,7 +64,7 @@ jobs:
           echo "TIME_BIN=$time_bin" >> "$GITHUB_ENV"
       - run: cargo build --locked --release -p aegisq-cli
       - name: Synthetic repository tests
-        run: python3 scripts/tests/test_synth_repo.py
+        run: cargo test --locked -p xtask synth_repo
       - name: Scan within the bound
         env:
           LINES: ${{ inputs.lines || '1000000' }}
@@ -79,7 +79,7 @@ jobs:
           if [ "$LINES" = 1000000 ]; then
             bound=(--max-seconds 180 --max-rss-mib 1024)
           fi
-          python3 scripts/synth_repo.py measure --aegisq target/release/aegisq --time "$TIME_BIN" --lines "$LINES" \
+          cargo xtask synth-repo measure --aegisq target/release/aegisq --time "$TIME_BIN" --lines "$LINES" \
             --work "$RUNNER_TEMP/perf" --record perf-scan.json "${bound[@]}"
       - name: Upload the record
         if: always()

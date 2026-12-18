@@ -25,7 +25,7 @@ through this script, so a local run exercises the same code as the workflow:
                               the extras and SHA256SUMS, then verify them
 
 Needs: Python 3.11+, cargo with cargo-auditable (build) and cargo-cyclonedx
-(extras), and scripts/requirements.txt (extras validates the CBOM and SBOMs).
+(extras); extras validates the CBOM and SBOMs with `cargo xtask validate-cbom`.
 Missing tools are errors, never skips. Nothing here fetches anything; cargo
 builds with --locked.
 
@@ -37,7 +37,6 @@ import argparse
 import collections
 import gzip
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -476,23 +475,12 @@ def strip_build_paths(text, roots):
     return cleaned
 
 
-def _validator():
-    path = os.path.join(ROOT, "scripts", "validate_cbom.py")
-    spec = importlib.util.spec_from_file_location("validate_cbom", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.dont_write_bytecode = True
-    spec.loader.exec_module(module)
-    try:
-        import jsonschema  # noqa: F401  (validate_cbom imports it in main)
-        import referencing  # noqa: F401
-    except ImportError as err:
-        raise ReleaseError("pip install -r scripts/requirements.txt (jsonschema, referencing) to validate the CBOM and SBOMs") from err
-    return module
-
-
 def validate_cyclonedx(path):
-    if _validator().main([path]) != 0:
-        raise ReleaseError(f"{path} is not valid CycloneDX 1.6 (above)")
+    """Validate with `cargo xtask validate-cbom` (xtask/src/validate_cbom.rs)."""
+    try:
+        run(["cargo", "xtask", "validate-cbom", path], cwd=ROOT)
+    except ReleaseError as err:
+        raise ReleaseError(f"{path} is not valid CycloneDX 1.6 (above): {err}") from err
 
 
 def sbom(target, out, root=ROOT, epoch=None):
@@ -502,6 +490,7 @@ def sbom(target, out, root=ROOT, epoch=None):
     before = file_sha256(lock)
     crates = os.path.join(root, "crates")
     written = [os.path.join(crates, c, SBOM_STEM + ".json") for c in sorted(os.listdir(crates))]
+    written.append(os.path.join(root, "xtask", SBOM_STEM + ".json"))
     try:
         run(sbom_command(root, target), cwd=root, env=dict(os.environ, SOURCE_DATE_EPOCH=str(epoch)))
         check_unchanged(lock, before)

@@ -129,7 +129,7 @@ Rules cannot use `aegisq.*` ids, so none can pose as the built-in rule.
 
 Findings are named by path, line, asset name, algorithm and fingerprint. The report's evidence excerpts and notes are never copied into policy output. Text and Markdown replace control characters, and Markdown escapes table cells.
 
-The JSON output (`--format json`) carries `tool`, `schema_version` "1" and `format` "aegisq-policy-check", the rule file's path, SHA-256 and rules, the report's subject and date, `as_of`, `fail_on`, `passed`, counts, and every entry. Its schema is `schemas/aegisq-policy-check.v1.schema.json`; `scripts/validate_report.py` validates it offline.
+The JSON output (`--format json`) carries `tool`, `schema_version` "1" and `format` "aegisq-policy-check", the rule file's path, SHA-256 and rules, the report's subject and date, `as_of`, `fail_on`, `passed`, counts, and every entry. Its schema is `schemas/aegisq-policy-check.v1.schema.json`; `cargo xtask validate-report` validates it offline.
 
 ## Example timeline packs
 
@@ -151,7 +151,7 @@ They are a starting point, not a ruling:
 - They are **UNREVIEWED**: an agent wrote them, and their `name` says so in every output. A person who has checked an entry against its source writes their name and the date into its `verified_by`; tools and agents never do.
 - AegisQ **never loads them by default**. Copy a pack, check it, edit its scopes, deadlines and severities to your estate, and pin your copy with `--policy-sha256`.
 
-`scripts/check_policy_packs.py` validates every pack against `schemas/aegisq-policy-rules.v1.schema.json` and checks that each entry is dated and has an https source, a retrieved date, a quote and a `verified_by` key, and that the header carries the disclaimer. CI runs it in normal mode; with `--release` it fails while any `verified_by` is empty. Nothing is fetched.
+`cargo xtask policy-packs` validates every pack against `schemas/aegisq-policy-rules.v1.schema.json` and checks that each entry is dated and has an https source, a retrieved date, a quote and a `verified_by` key, and that the header carries the disclaimer. CI runs it in normal mode; with `--release` it fails while any `verified_by` is empty. Nothing is fetched.
 
 ## Limits and threats
 

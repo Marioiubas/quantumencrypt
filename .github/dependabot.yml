@@ -24,9 +24,3 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
-
-  # Pinned versions of the CBOM validator's Python dependencies.
-  - package-ecosystem: "pip"
-    directory: "/scripts"
-    schedule:
-      interval: "monthly"
