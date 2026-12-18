@@ -1,7 +1,7 @@
 //! JSON as Python's `json` module reads and writes it: objects keep their key
 //! order (a repeated key keeps its first place and takes its last value), and
 //! output matches `json.dumps` byte for byte for the separators, indentation,
-//! `sort_keys` and `ensure_ascii=True` the ported scripts used.
+//! `sort_keys` and `ensure_ascii` the ported scripts used.
 //!
 //! Integers are kept exactly (as 64-bit values). Other numbers are 64-bit
 //! floats, written as Python's `repr` writes them (the shortest digits that
@@ -174,8 +174,8 @@ pub fn float_repr(f: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// A string as Python writes it with `ensure_ascii=True`.
-fn quote(s: &str, out: &mut String) {
+/// A string as Python writes it with `ensure_ascii=True` (or False).
+fn quote(s: &str, ascii: bool, out: &mut String) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -186,7 +186,7 @@ fn quote(s: &str, out: &mut String) {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
+            c if (c as u32) < 0x20 || (ascii && (c as u32) > 0x7e) => {
                 let mut buf = [0u16; 2];
                 for unit in c.encode_utf16(&mut buf) {
                     out.push_str(&format!("\\u{unit:04x}"));
@@ -209,12 +209,14 @@ pub struct Style {
     /// The key separator, `": "` or `":"`.
     pub key: &'static str,
     pub sort_keys: bool,
+    /// `ensure_ascii=` (False: only `"`, `\\` and control characters are escaped).
+    pub ascii: bool,
 }
 
 /// `json.dumps(v)`.
-pub const DEFAULT: Style = Style { indent: None, item: ", ", key: ": ", sort_keys: false };
+pub const DEFAULT: Style = Style { indent: None, item: ", ", key: ": ", sort_keys: false, ascii: true };
 /// `json.dumps(v, separators=(",", ":"))`.
-pub const COMPACT: Style = Style { indent: None, item: ",", key: ":", sort_keys: false };
+pub const COMPACT: Style = Style { indent: None, item: ",", key: ":", sort_keys: false, ascii: true };
 
 pub fn dumps(v: &J, style: Style) -> String {
     let mut out = String::new();
@@ -236,7 +238,7 @@ fn write(v: &J, st: Style, depth: usize, out: &mut String) {
         J::Int(i) => out.push_str(&i.to_string()),
         J::UInt(u) => out.push_str(&u.to_string()),
         J::Float(f) => out.push_str(&float_repr(*f)),
-        J::Str(s) => quote(s, out),
+        J::Str(s) => quote(s, st.ascii, out),
         J::Arr(a) if a.is_empty() => out.push_str("[]"),
         J::Obj(o) if o.is_empty() => out.push_str("{}"),
         J::Arr(a) => {
@@ -262,7 +264,7 @@ fn write(v: &J, st: Style, depth: usize, out: &mut String) {
                     out.push_str(item);
                 }
                 newline(out, depth + 1);
-                quote(k, out);
+                quote(k, st.ascii, out);
                 out.push_str(st.key);
                 write(x, st, depth + 1, out);
             }
@@ -282,6 +284,12 @@ mod tests {
         assert_eq!(dumps(&v, COMPACT), r#"{"b":2,"a":[true,null,"x"]}"#);
         assert_eq!(dumps(&v, DEFAULT), r#"{"b": 2, "a": [true, null, "x"]}"#);
         assert_eq!(dumps(&v, Style { sort_keys: true, ..DEFAULT }), r#"{"a": [true, null, "x"], "b": 2}"#);
+    }
+
+    #[test]
+    fn ensure_ascii_false_escapes_only_quotes_backslashes_and_controls() {
+        let v = J::Str("a\"\\\n\u{1}\u{7f}é€😀".into());
+        assert_eq!(dumps(&v, Style { ascii: false, ..DEFAULT }), "\"a\\\"\\\\\\n\\u0001\u{7f}é€😀\"");
     }
 
     #[test]

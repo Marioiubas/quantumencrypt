@@ -85,7 +85,7 @@ cargo xtask validate-cbom aegisq-<version>.cbom.cdx.json
 
 ## 5. Rebuilding (optional)
 
-Release builds use `--locked`, a pinned Rust toolchain, `SOURCE_DATE_EPOCH` set to the commit time and remapped build paths, and archives are deterministic, so a rebuild of the x86_64 Linux archive from the tagged commit is designed to be byte-identical. The release workflow compares two such builds and reports the result in its summary without gating on it; this has been confirmed on x86_64 Linux by local builds only. [RELEASING.md](RELEASING.md#locally) shows how to rebuild and compare with `scripts/release.py`.
+Release builds use `--locked`, a pinned Rust toolchain, `SOURCE_DATE_EPOCH` set to the commit time and remapped build paths, and archives are deterministic, so a rebuild of the x86_64 Linux archive from the tagged commit is designed to be byte-identical. The release workflow compares two such builds and reports the result in its summary without gating on it; this has been confirmed on x86_64 Linux by local builds only. [RELEASING.md](RELEASING.md#locally) shows how to rebuild and compare with `cargo xtask release`.
 
 ## What these checks show
 

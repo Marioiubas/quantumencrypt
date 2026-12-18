@@ -375,9 +375,10 @@ examples/cbom/             a CBOM as another tool might write it, for `diff` and
 scripts/verify.sh          run every CI gate locally (the gate of record while GitHub Actions is blocked)
 xtask/                     repository tooling in Rust (`cargo xtask`): CBOM and report validators, review gates,
                            policy packs, the feature matrix, the synthetic performance repository, the fuzz
-                           target selection and run-hours ledger, the OpenSSL report check, and the ACVP
-                           vectors (fetch at the pinned commit and verify; trim for embedding)
-scripts/release.py         build, package and check the release artefacts (release.yml and the local dry run)
+                           target selection and run-hours ledger, the OpenSSL report check, the ACVP
+                           vectors (fetch at the pinned commit and verify; trim for embedding), the labelled
+                           corpus and its gates, and the release artefacts (`cargo xtask release`: build,
+                           package and check them, for release.yml and the local dry run)
 scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256
 schemas/aegisq-*.v1.schema.json  JSON Schemas of the native report, diff and bench formats (generated, drift-tested)

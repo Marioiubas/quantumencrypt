@@ -21,6 +21,7 @@ mod fuzz_targets;
 mod openssl_report;
 mod policy_packs;
 mod pyjson;
+mod release;
 mod review_gates;
 mod synth_repo;
 mod validate_cbom;
@@ -40,6 +41,7 @@ commands (each takes --help):
   fuzz-targets     pick the fuzz targets a change touches (JSON list)
   openssl-report   check a bench kat report for the OpenSSL 3.5 harness
   policy-packs     check the example regulatory timeline packs
+  release          build, package and check the release artefacts (release.yml, local dry run)
   review-gates     compare the gated paths with the human review ledger (advisory)
   synth-repo       generate the synthetic repository and measure a scan of it
   validate-cbom    validate a CBOM or AIBOM against the vendored CycloneDX 1.6 schema
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
         Some("fuzz-targets") => fuzz_targets::main(args.collect()),
         Some("openssl-report") => openssl_report::main(args.collect()),
         Some("policy-packs") => policy_packs::main(args.collect()),
+        Some("release") => release::main(args.collect()),
         Some("review-gates") => review_gates::main(args.collect()),
         Some("synth-repo") => synth_repo::main(args.collect()),
         Some("validate-cbom") => validate_cbom::main(args.collect()),

@@ -1,6 +1,6 @@
 # Releasing AegisQ
 
-This is the per-release checklist and a description of the release pipeline: `.github/workflows/release.yml` and `scripts/release.py`, the script the workflow calls for every artefact. Agents prepare a release up to a passing dry run. Only the owner creates `v*` tags, approves the `release` environment and publishes a release. The workflow itself only creates a **draft**.
+This is the per-release checklist and a description of the release pipeline: `.github/workflows/release.yml` and `cargo xtask release` (`xtask/src/release.rs`, formerly `scripts/release.py`), the command the workflow calls for every artefact. Agents prepare a release up to a passing dry run. Only the owner creates `v*` tags, approves the `release` environment and publishes a release. The workflow itself only creates a **draft**.
 
 ## What a release contains
 
@@ -31,8 +31,8 @@ Every binary is built with `cargo auditable`, so its dependency list is embedded
 |---|---|---|---|
 | `gate` | always | `contents: read` | re-runs every job of `ci.yml` on the commit (`ci.yml` is also a reusable workflow, `workflow_call`) |
 | `source` | always | `contents: read` | checks out the commit (the SHA-256 checkout script), checks that a tag is exactly `v<workspace version>` and not a `-dev` version, and archives the commit with `git archive`; every build unpacks this one archive |
-| `build` (5 targets) | after `gate` and `source` | `contents: read` | `scripts/release.py build`; the x86_64 Linux leg also runs `scripts/release.py extras` |
-| `reproducibility` | after `build` | `contents: read` | builds the x86_64 Linux archive again in another directory and compares it byte for byte (`scripts/release.py compare`). Non-gating (`continue-on-error`): the result is in the job summary |
+| `build` (5 targets) | after `gate` and `source` | `contents: read` | `cargo xtask release build`; the x86_64 Linux leg also runs `cargo xtask release extras` |
+| `reproducibility` | after `build` | `contents: read` | builds the x86_64 Linux archive again in another directory and compares it byte for byte (`cargo xtask release compare`). Non-gating (`continue-on-error`): the result is in the job summary |
 | `assemble` | after `build` | `contents: read` | checks the set of artefacts is complete (`check-dist`), writes and checks `SHA256SUMS`, and takes the release notes from the CHANGELOG section of the version (tags only) |
 | `provenance` | tag pushes only, in the `release` environment | `contents: read`, `id-token: write`, `attestations: write` | verifies `SHA256SUMS`, attests build provenance for every file it lists, and signs `SHA256SUMS` with cosign (keyless) |
 | `draft-release` | tag pushes only, after `provenance`, in the `release` environment | `contents: write` | verifies `SHA256SUMS` and creates a **draft** GitHub Release (`gh release create --draft --verify-tag`, marked pre-release for `-rc.N`) |
@@ -46,7 +46,7 @@ Least privilege, as reviewed for 09-03:
 - GitHub values (tag names, refs) reach scripts only through `env:`, never as `${{ }}` inside a `run:` script.
 - Third-party actions are pinned by full commit SHA; `cargo-auditable` and `cargo-cyclonedx` are installed with `cargo install --locked` at pinned versions.
 
-`crates/aegisq-cli/tests/release_workflow.rs` checks these properties of `release.yml` (triggers, permissions per job, environments and conditions, draft-only, the five targets, that artefacts come from `scripts/release.py`, the checkout script), and `scripts/tests/test_release.py` tests the script offline (build and SBOM commands, path remapping, deterministic archives, `SHA256SUMS` with tampered, missing and unlisted files, tag checks, release notes).
+`crates/aegisq-cli/tests/release_workflow.rs` checks these properties of `release.yml` (triggers, permissions per job, environments and conditions, draft-only, the five targets, that artefacts come from `cargo xtask release`, the checkout script), and the xtask tests check the command offline (build and SBOM commands, path remapping, deterministic archives whose uncompressed tar streams match pinned digests of what Python's tarfile wrote, `SHA256SUMS` with tampered, missing and unlisted files, tag checks, release notes).
 
 ## Owner set-up (once)
 
@@ -64,20 +64,23 @@ The local dry run builds the x86_64 Linux artefacts, the SBOMs, the self-CBOM, t
 ```bash
 cargo install --locked cargo-auditable@0.7.8
 cargo install --locked cargo-cyclonedx@0.5.10
-python3 scripts/release.py local --out target/dist
+cargo xtask release local --out target/dist
 (cd target/dist && sha256sum -c SHA256SUMS)
 ```
 
 To check reproducibility, unpack the same source somewhere else and build again with another target directory, then compare:
 
 ```bash
-SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) CARGO_TARGET_DIR=/tmp/aegisq-rebuild \
-    python3 /elsewhere/aegisq-src/scripts/release.py build --target x86_64-unknown-linux-gnu --out /tmp/aegisq-rebuild-dist
-python3 scripts/release.py compare target/dist/aegisq-<version>-x86_64-unknown-linux-gnu.tar.gz \
+epoch=$(git log -1 --format=%ct)
+(cd /elsewhere/aegisq-src && SOURCE_DATE_EPOCH=$epoch CARGO_TARGET_DIR=/tmp/aegisq-rebuild \
+    cargo xtask release build --target x86_64-unknown-linux-gnu --out /tmp/aegisq-rebuild-dist)
+cargo xtask release compare target/dist/aegisq-<version>-x86_64-unknown-linux-gnu.tar.gz \
     /tmp/aegisq-rebuild-dist/aegisq-<version>-x86_64-unknown-linux-gnu.tar.gz
 ```
 
 On 2026-12-08 (version 0.9.0-dev, x86_64 Linux, Rust 1.97.0) the local dry run produced all ten files a local run makes (one archive, five SBOMs, the self-CBOM, schemas, completions, man pages) plus `SHA256SUMS`, every CBOM and SBOM validated, the binary contained no build path, and a second build from another directory and target directory was byte-identical. The pure-Rust `x86_64-unknown-linux-musl` archive was also built locally. The macOS, Windows and aarch64 builds have only run on GitHub's runners, so they are unverified until the dry run on GitHub runs.
+
+On 2026-12-18 (version 1.1.0-dev, x86_64 Linux, Rust 1.100.1) `cargo xtask release local` replaced `python3 scripts/release.py local`. Run on the same tree and target directory, the two wrote byte-identical SBOMs (five) and self-CBOM, and the x86_64 Linux archive, schemas, completions and man pages had byte-identical uncompressed tar streams; only the gzip compression differs (miniz_oxide instead of zlib). A second `cargo xtask release build` from a copy of the tree in another directory, with another target directory, was byte-identical to the first, and its binary held no build path. The workflow steps that now call `cargo xtask release` have not run on GitHub yet.
 
 ### On GitHub
 
@@ -89,7 +92,7 @@ gh run list --workflow release.yml --limit 1         # note the run ID
 gh run watch <run-id>
 gh run download <run-id> --name release --dir dry-run
 (cd dry-run && sha256sum -c SHA256SUMS)
-python3 scripts/release.py check-dist --version <version> dry-run
+cargo xtask release check-dist --version <version> dry-run
 ```
 
 The dry run passes when `gate`, `source`, all five `build` legs and `assemble` are green and the `release` artefact holds the five archives, five SBOMs, the self-CBOM, the schemas, completions and man pages, and `SHA256SUMS`. `provenance` and `draft-release` must show as skipped. Read the `reproducibility` job's summary and record whether the two builds matched.

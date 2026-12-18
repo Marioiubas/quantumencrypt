@@ -43,7 +43,7 @@ fail() { echo "error: $*" >&2; exit 1; }
 
 # Missing tools are errors, never skips: a gate that did not run did not pass.
 command -v go >/dev/null || fail "go not found (gofmt, go vet, and the interop and external provider tests need Go 1.24+)"
-command -v python3 >/dev/null || fail "python3 not found (the release and OpenSSL build script tests need it)"
+command -v python3 >/dev/null || fail "python3 not found (the OpenSSL build script tests need it)"
 cargo +1.90 --version >/dev/null 2>&1 || fail "Rust 1.90 not installed (rustup toolchain install 1.90)"
 cargo deny --version >/dev/null 2>&1 || fail "cargo-deny not installed (cargo install --locked cargo-deny@0.22.3)"
 [ -x /usr/bin/time ] || fail "GNU time not found at /usr/bin/time (apt-get install time); the performance smoke needs it"
@@ -72,9 +72,6 @@ cargo xtask review-gates
 
 step "lint: fuzz target selection self-test"
 cargo xtask fuzz-targets --self-test
-
-step "lint: release script tests (offline)"
-python3 scripts/tests/test_release.py
 
 step "lint: OpenSSL build script tests (offline)"
 python3 tools/interop/openssl/test_build_openssl.py

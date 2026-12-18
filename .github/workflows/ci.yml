@@ -70,10 +70,12 @@ jobs:
           go vet .
       # The repository tooling in Rust (xtask/: review gates, feature matrix,
       # policy packs, synthetic repository, CBOM and report validators, ACVP
-      # vectors, fuzz ledger, and the labelled corpus fetch and gates, whose
+      # vectors, fuzz ledger, the labelled corpus fetch and gates, whose
       # tests cover hash pinning, hostile archives, matching, the gate against
-      # a stub scanner, and the committed manifests, labels and baselines).
-      # Its tests gate.
+      # a stub scanner, and the committed manifests, labels and baselines, and
+      # the release command, whose tests run offline without cargo: build and
+      # SBOM commands, path remapping, deterministic archives, SHA256SUMS,
+      # tags and notes). Its tests gate.
       - name: Repository tooling tests (cargo xtask)
         run: cargo test --locked -p xtask
       # The libcrux KAT provider (outside the workspace): its protocol tests.
@@ -92,10 +94,6 @@ jobs:
       # ledger behind fuzz/STATUS.md is tested with the xtask tests above).
       - name: Fuzz target selection self-test
         run: cargo xtask fuzz-targets --self-test
-      # scripts/release.py, which makes every release artefact (release.yml,
-      # docs/RELEASING.md), tested offline without cargo.
-      - name: Release script tests
-        run: python3 scripts/tests/test_release.py
       # scripts/build_openssl.sh refuses a tampered pin before extracting
       # (no network or compiler needed; the build itself runs in
       # interop-openssl35).

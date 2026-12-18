@@ -4,7 +4,8 @@
 //! draft-release job can write to the repository, that both run only for a
 //! `v*` tag push and only through the owner-approved `release` environment,
 //! that the release is created as a draft, and that every artefact is built
-//! by `scripts/release.py`, the script the local dry run also uses.
+//! by `cargo xtask release` (xtask/src/release.rs), the command the local dry
+//! run also uses.
 //!
 //! The workflow is read as text, line by line, like repo_hygiene.rs does for
 //! ci.yml: the checks rely on the workflow's own two-space indentation. They
@@ -230,13 +231,13 @@ fn every_job_waits_for_the_required_ci_jobs() {
 #[test]
 fn the_matrix_builds_the_five_targets_on_their_runners() {
     let text = workflow();
-    let script = read("scripts/release.py");
+    let script = read("xtask/src/release.rs");
     let all = jobs(&text);
     let build = job(&all, "build").join("\n");
     for (target, runner) in TARGETS {
         let entry = format!("          - target: {target}\n            runner: {runner}\n");
         assert!(build.contains(&entry), "build matrix lacks {target} on {runner}");
-        assert!(script.contains(&format!("\"{target}\": Target(")), "scripts/release.py lacks {target}");
+        assert!(script.contains(&format!("(\"{target}\", Target {{")), "xtask/src/release.rs lacks {target}");
     }
     assert_eq!(build.matches("          - target: ").count(), TARGETS.len());
 }
@@ -246,23 +247,29 @@ fn artefacts_come_from_the_release_script() {
     let text = workflow();
     let runs = run_bodies(&text).join("\n");
     for step in [
-        "scripts/release.py build --target",
-        "scripts/release.py extras --aegisq",
-        "scripts/release.py sums",
-        "scripts/release.py check-sums",
-        "scripts/release.py check-dist",
-        "scripts/release.py check-tag --tag",
-        "scripts/release.py compare",
-        "scripts/release.py notes --version",
+        "cargo xtask release build --target",
+        "cargo xtask release extras --aegisq",
+        "cargo xtask release sums",
+        "cargo xtask release check-sums",
+        "cargo xtask release check-dist",
+        "cargo xtask release check-tag --tag",
+        "cargo xtask release version",
+        "cargo xtask release compare",
+        "cargo xtask release notes --version",
         "sha256sum --strict -c SHA256SUMS",
     ] {
         assert!(runs.contains(step), "release.yml does not run `{step}`");
     }
-    // cargo is only run through the script, or to install the pinned tools.
+    // cargo is only run through the release command, or to install the
+    // pinned tools.
     for line in runs.lines().filter(|l| l.contains("cargo ")) {
         let line = line.trim();
-        assert!(line.starts_with("cargo install --locked"), "release.yml runs cargo directly: {line}");
+        assert!(
+            line.starts_with("cargo install --locked") || line.matches("cargo ").count() == line.matches("cargo xtask release ").count(),
+            "release.yml runs cargo directly: {line}"
+        );
     }
+    assert!(!text.contains("python"), "release.yml needs no Python: every step is cargo xtask release");
     let all = jobs(&text);
     let repro = job(&all, "reproducibility");
     assert_eq!(scalar(repro, "continue-on-error", 4), Some("true"), "the reproducibility check is reported, not gating");
@@ -323,9 +330,13 @@ fn canonical_checkout() -> Vec<String> {
 }
 
 #[test]
-fn ci_and_verify_run_the_release_script_tests() {
+fn ci_and_verify_run_the_release_command_tests() {
+    // The release command's tests are xtask tests, which both gate on.
     for rel in [".github/workflows/ci.yml", "scripts/verify.sh"] {
-        assert!(read(rel).contains("python3 scripts/tests/test_release.py"), "{rel} does not run the release script tests");
+        assert!(read(rel).contains("cargo test --locked -p xtask"), "{rel} does not run the xtask tests");
+    }
+    for gone in ["scripts/release.py", "scripts/tests/test_release.py"] {
+        assert!(!repo_root().join(gone).exists(), "{gone} was replaced by cargo xtask release");
     }
 }
 
@@ -340,7 +351,7 @@ fn releasing_doc_covers_the_checklist() {
         "SHA256SUMS",
         "workflow_dispatch",
         "gh run download",
-        "scripts/release.py local",
+        "cargo xtask release local",
         "release",
         "AEGISQ_PROVENANCE_FALLBACK",
     ] {
