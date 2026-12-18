@@ -183,8 +183,8 @@ if [ "$full" = 1 ]; then
         cargo test --locked -p aegisq-bench --test interop_openssl -- --nocapture
 
     step "interop-openssl35: OpenSSL 3.5 KAT harness (normal and ASan/UBSan builds)"
-    harness=$(tools/providers/openssl35/build.sh --out "$out/openssl35-kat" "$prefix")
-    tools/providers/openssl35/build.sh --sanitize --out "$out/openssl35-kat-asan" "$prefix" >/dev/null
+    harness=$(cargo xtask openssl-harness --out "$out/openssl35-kat" "$prefix")
+    cargo xtask openssl-harness --sanitize --out "$out/openssl35-kat-asan" "$prefix" >/dev/null
     AEGISQ_REQUIRE_OPENSSL35=1 AEGISQ_OPENSSL35="$prefix/bin/openssl" \
         cargo test --locked -p aegisq-bench --test openssl35_kat -- --nocapture
     OPENSSL_CONF="$prefix/ssl/openssl.cnf" cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$out/acvp" \

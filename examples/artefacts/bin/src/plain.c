@@ -1,5 +1,5 @@
 /*
- * Fixture source for examples/artefacts/bin/plain, built by build.sh. It
+ * Fixture source for examples/artefacts/bin/plain, built by `cargo xtask artefacts bin`. It
  * links only the C library. It names crypto libraries and functions in
  * strings, and a key-like phrase that is not a PEM header, but imports none
  * of them: AegisQ must report nothing for it.

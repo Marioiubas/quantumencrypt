@@ -1,4 +1,4 @@
-# Built by build.sh
+# Built by cargo xtask openssl-harness
 /openssl35-kat
 /openssl35-kat-asan
 /*.tmp.*

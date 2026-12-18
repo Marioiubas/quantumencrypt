@@ -142,7 +142,7 @@ Go's public API holds decapsulation keys in seed form and has no deterministic e
 [tools/providers/openssl35](tools/providers/openssl35/README.md) is a small C program that answers the same protocol with OpenSSL 3.5's EVP API, using the seed, `ikme`, `deterministic` and `test-entropy` parameters OpenSSL provides for deterministic testing. It is built against the pinned OpenSSL 3.5 (below) with `-Wall -Wextra -Werror`, and CI also builds and runs it with AddressSanitizer and UndefinedBehaviorSanitizer:
 
 ```bash
-tools/providers/openssl35/build.sh "$(cargo xtask openssl-build)"
+cargo xtask openssl-harness "$(cargo xtask openssl-build)"
 aegisq bench kat --provider-cmd tools/providers/openssl35/openssl35-kat
 ```
 

@@ -418,7 +418,7 @@ fn seed(w: &mut Seeds) -> R<()> {
     w.write("socks_reply", "truncated", &cat(&[&[socks_mode(0, false, 5)], b"\x05\x00\x05\x00\x00\x03\xc8abc"]))?;
     w.write("socks_reply", "http", &cat(&[&[socks_mode(0, false, 32)], b"HTTP/1.1 400 Bad Request\r\n\r\n"]))?;
 
-    // ELF and PE executables (examples/artefacts/bin/, made by its build.sh).
+    // ELF and PE executables (examples/artefacts/bin/, made by `cargo xtask artefacts bin`).
     for name in ["openssl-keygen", "plain", "cng-keygen.exe", "plain.exe"] {
         let data = w.read(&format!("examples/artefacts/bin/{name}"))?;
         w.write("elf_pe", name, &data)?;

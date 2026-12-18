@@ -1,5 +1,5 @@
 /*
- * Fixture source for examples/artefacts/bin/openssl-keygen, built by build.sh
+ * Fixture source for examples/artefacts/bin/openssl-keygen, built by `cargo xtask artefacts bin`
  * against the system libcrypto 3.0. It is compiled, never run.
  *
  * What AegisQ should see in the binary:

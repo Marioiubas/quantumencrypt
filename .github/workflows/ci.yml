@@ -444,8 +444,8 @@ jobs:
       - name: Build the OpenSSL 3.5 KAT harness (normal, and ASan/UBSan)
         run: |
           prefix=$(dirname "$(dirname "$AEGISQ_OPENSSL35")")
-          tools/providers/openssl35/build.sh "$prefix"
-          tools/providers/openssl35/build.sh --sanitize "$prefix"
+          cargo xtask openssl-harness "$prefix"
+          cargo xtask openssl-harness --sanitize "$prefix"
       - run: cargo test --locked -p aegisq-bench --test openssl35_kat -- --nocapture
       # The full sets go through the harness alone (with aws-lc-rs, which is
       # quick); RustCrypto runs them in acvp-full. `cargo xtask openssl-report`

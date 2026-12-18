@@ -3,7 +3,7 @@
 //! tools/providers/openssl35/harness.c answers the provider protocol
 //! (docs/PROVIDER_PROTOCOL.md) with OpenSSL's EVP API only. These tests build
 //! it against the pinned OpenSSL 3.5 (cargo xtask openssl-build) with
-//! tools/providers/openssl35/build.sh, once normally and once with
+//! `cargo xtask openssl-harness`, once normally and once with
 //! AddressSanitizer and UndefinedBehaviorSanitizer, and check that:
 //!
 //! - the embedded ML-KEM, ML-DSA and SLH-DSA subsets pass, or skip with the
@@ -95,8 +95,10 @@ fn prefix() -> Option<PathBuf> {
     }
 }
 
-/// Build the harness with tools/providers/openssl35/build.sh, once per test
-/// binary and variant, under the target directory.
+/// Build the harness with `cargo xtask openssl-harness`, once per test
+/// binary and variant, under the target directory. The xtask is built in a
+/// target directory of its own: the outer cargo may still hold the lock on
+/// this one.
 fn build(prefix: &Path, sanitize: bool) -> PathBuf {
     static PLAIN: OnceLock<PathBuf> = OnceLock::new();
     static SANITIZED: OnceLock<PathBuf> = OnceLock::new();
@@ -105,12 +107,21 @@ fn build(prefix: &Path, sanitize: bool) -> PathBuf {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("openssl35-kat");
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join(if sanitize { "openssl35-kat-asan" } else { "openssl35-kat" });
-        let mut cmd = Command::new(repo_root().join("tools/providers/openssl35/build.sh"));
+        let mut cmd = Command::new(env!("CARGO"));
+        cmd.args(["run", "--locked", "-q", "--manifest-path"])
+            .arg(repo_root().join("Cargo.toml"))
+            .args(["-p", "xtask", "--", "openssl-harness"])
+            .env("CARGO_TARGET_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("xtask-target"));
         if sanitize {
             cmd.arg("--sanitize");
         }
-        let out = cmd.arg("--out").arg(&exe).arg(prefix).output().expect("run build.sh");
-        assert!(out.status.success(), "build.sh failed:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let out = cmd.arg("--out").arg(&exe).arg(prefix).output().expect("run cargo xtask openssl-harness");
+        assert!(
+            out.status.success(),
+            "cargo xtask openssl-harness failed:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
         exe
     })
     .clone()
@@ -498,7 +509,7 @@ fn malformed_requests_leave_no_sanitizer_report() {
 }
 
 /// Negative control for the two sanitizer tests above: with the same compiler
-/// flags as `build.sh --sanitize` and the same sanitizer settings, a leak (not
+/// flags as `cargo xtask openssl-harness --sanitize` and the same sanitizer settings, a leak (not
 /// on macOS, see `LEAKS_DETECTED`), a heap overflow and signed overflow are
 /// each seen (a sanitizer exit status and a report in the log), so "no report" means the run was clean, not that
 /// reports went unnoticed.

@@ -16,14 +16,14 @@ only, keeps no state between requests, and reads and writes no files.
 
 ```sh
 prefix=$(cargo xtask openssl-build)              # the pinned OpenSSL 3.5 (tools/interop/PINS.toml)
-tools/providers/openssl35/build.sh "$prefix"     # -> tools/providers/openssl35/openssl35-kat
+cargo xtask openssl-harness "$prefix"            # -> tools/providers/openssl35/openssl35-kat
 aegisq bench kat --provider-cmd tools/providers/openssl35/openssl35-kat
 
 # the full ACVP sets (cargo xtask acvp-vectors fetch --out acvp --manifest ...)
 aegisq bench kat --vectors acvp --provider aws-lc-rs --provider-cmd tools/providers/openssl35/openssl35-kat
 ```
 
-`build.sh` compiles with `-std=c11 -Wall -Wextra -Werror -Wpedantic` and more,
+`cargo xtask openssl-harness` (`xtask/src/openssl35_harness.rs`) compiles with `-std=c11 -Wall -Wextra -Werror -Wpedantic` and more,
 links with an rpath (DT_RPATH, which `LD_LIBRARY_PATH` does not override) to
 the prefix's `lib/`, and with `--sanitize` builds with
 `-fsanitize=address,undefined -fno-sanitize-recover=all` instead (as

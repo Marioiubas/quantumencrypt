@@ -4,7 +4,7 @@
  * docs/PROVIDER_PROTOCOL.md: one JSON request per line on stdin, one JSON
  * response per line on stdout.
  *
- *   tools/providers/openssl35/build.sh
+ *   cargo xtask openssl-harness
  *   aegisq bench kat --provider-cmd tools/providers/openssl35/openssl35-kat
  *
  * It only calls OpenSSL's public EVP API, with the parameters OpenSSL 3.5

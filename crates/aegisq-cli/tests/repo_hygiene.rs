@@ -246,7 +246,7 @@ fn verify_sh_mirrors_the_ci_gates() {
         "cargo xtask acvp-vectors fetch --out",
         "cargo xtask openssl-build",
         "interop_openssl",
-        "tools/providers/openssl35/build.sh --sanitize",
+        "cargo xtask openssl-harness --sanitize",
         "openssl35_kat",
         "cargo xtask openssl-report",
         "cargo xtask fuzz-targets --self-test",
