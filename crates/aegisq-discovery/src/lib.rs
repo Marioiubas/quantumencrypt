@@ -43,6 +43,7 @@ pub mod material;
 pub mod protocols;
 pub mod source;
 pub mod suppress;
+mod walk;
 
 use aegisq_core::Finding;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -364,52 +365,47 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     // For a single file, report paths relative to its directory.
     let base = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
 
-    let walker = walkdir::WalkDir::new(root).follow_links(false).sort_by_file_name().into_iter().filter_entry(|e| {
-        if e.depth() == 0 || !e.file_type().is_dir() {
-            return true;
-        }
-        let name = e.file_name().to_string_lossy();
+    // The walk goes by directory handle, so a directory swapped for a link
+    // while the scan runs is refused, never followed (AQ-08, [`walk`]).
+    let descend = |name: &std::ffi::OsStr| {
+        let name = name.to_string_lossy();
         opts.include_default_excluded || !DEFAULT_EXCLUDED_DIRS.contains(&name.as_ref())
-    });
-
-    for entry in walker {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(e) => {
+    };
+    walk::walk(root, &descend, &mut |visit| {
+        let entry = match visit {
+            walk::Visit::File(f) => f,
+            walk::Visit::Error(e) => {
                 warnings.push(format!("walk error: {e}"));
-                continue;
+                return;
             }
         };
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let rel = relative(&base, entry.path());
+        let rel = relative(&base, &entry.path);
         // A named KMS export is read through its allow-list only, even
         // when an exclude pattern matches it. A named file that turns out
         // not to be an export gets the ordinary rules below, so naming a
         // file never hides what the scan would otherwise report in it.
         stats.files_seen += 1;
-        if take_kms_export(&mut exports, entry.path()) {
-            let read = read_kms_export(entry.path(), &rel, opts, &mut stats, &mut session);
+        if take_kms_export(&mut exports, &entry.path) {
+            let read = read_kms_export(&entry.path, &rel, opts, &mut stats, &mut session);
             warnings.append(&mut session.warnings);
             if let Some(found) = read {
                 findings.extend(found);
-                continue;
+                return;
             }
         }
         if excludes.is_match(&rel) {
             stats.skipped_excluded += 1;
-            continue;
+            return;
         }
         // Type and size come from the open handle, and the read goes through
         // it, so a file swapped after the walk listed it (for a link, a FIFO
         // or something larger) is not read past the cap (AQ-08). The scan
         // root itself may be a link the user named.
-        let (file, meta) = match fsread::open_regular(entry.path(), entry.depth() == 0) {
+        let (file, meta) = match entry.open() {
             Ok(x) => x,
             Err(e) => {
                 warnings.push(format!("{rel}: {e}"));
-                continue;
+                return;
             }
         };
         let mut bytes = Vec::new();
@@ -419,7 +415,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
             session.budget.limits().max_artefact_bytes
         } else {
             stats.skipped_too_large += 1;
-            continue;
+            return;
         };
         let read = fsread::read_rest(&file, cap, &mut bytes);
         drop(file);
@@ -450,7 +446,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 ai_assets.append(&mut assets);
             }
         }
-    }
+    });
     read_kms_exports(exports.iter().filter(|x| !x.done), opts, &mut stats, &mut session, &mut findings, &mut warnings);
 
     Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings }, ai_assets))

@@ -34,6 +34,13 @@ allow = [
     # permissive licence with no copyleft or patent terms.
     "Zlib",
 ]
+# winx (Windows only, through cap-std, which AQ-08's handle-based directory
+# walk uses) is Apache-2.0 WITH LLVM-exception alone. The LLVM exception only
+# adds permissions to Apache-2.0, so it is allowed for this crate, not in
+# general.
+exceptions = [
+    { crate = "winx", allow = ["Apache-2.0 WITH LLVM-exception"] },
+]
 
 [bans]
 multiple-versions = "warn"

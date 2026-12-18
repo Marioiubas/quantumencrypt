@@ -176,7 +176,9 @@ fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanRe
     let mut stats = ScanStats { files_seen: 1, ..ScanStats::default() };
 
     let findings = if meta.is_dir() {
-        let src = Source::Dir(path.to_path_buf());
+        let dir = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority())
+            .map_err(|e| not_image(format!("cannot open the layout directory ({})", clean(e))))?;
+        let src = Source::Dir(dir);
         src.read("oci-layout", MAX_JSON_BYTES).map_err(|why| not_image(format!("no oci-layout file ({why})")))?;
         let images = image_layers(&src, Format::Oci, &name, &mut session).map_err(not_image)?;
         scan_layers(&name, &src, images, 1, &mut stats, &mut session)
@@ -705,8 +707,12 @@ fn detect(members: &BTreeMap<String, Range<usize>>) -> Option<Format> {
 
 /// Where an image's files are: an in-memory tarball, or a layout directory.
 enum Source<'a> {
-    Tar { bytes: &'a [u8], members: BTreeMap<String, Range<usize>> },
-    Dir(PathBuf),
+    Tar {
+        bytes: &'a [u8],
+        members: BTreeMap<String, Range<usize>>,
+    },
+    /// The layout directory, by handle: every file is opened through it.
+    Dir(cap_std::fs::Dir),
 }
 
 impl<'a> Source<'a> {
@@ -737,33 +743,36 @@ impl<'a> Source<'a> {
 }
 
 /// Read `rel` under a layout directory. Every component must be a plain
-/// name, every directory on the way a directory and the file a regular file:
-/// a symbolic link anywhere is refused, never followed.
-fn read_layout_file(root: &Path, rel: &str, cap: u64) -> Result<Vec<u8>, String> {
+/// name; each directory on the way is opened relative to the one before it
+/// and the file relative to its directory, none of them following a link,
+/// so nothing swapped in while the image is read can lead outside the
+/// layout (AQ-08). A link anywhere is refused, never followed.
+fn read_layout_file(root: &cap_std::fs::Dir, rel: &str, cap: u64) -> Result<Vec<u8>, String> {
+    use cap_fs_ext::DirExt;
     let parts: Vec<&str> = rel.split('/').collect();
-    let mut path = root.to_path_buf();
-    let mut checked = None;
-    for (i, part) in parts.iter().enumerate() {
-        if part.is_empty() || *part == "." || *part == ".." {
-            return Err(format!("{rel}: not a plain relative name"));
-        }
-        path.push(part);
-        let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("{rel}: {}", clean(e)))?;
-        let last = i + 1 == parts.len();
-        let ok = if last { meta.file_type().is_file() } else { meta.file_type().is_dir() };
-        if !ok {
-            return Err(format!("{rel}: not a regular file in the layout (links are never followed)"));
-        }
-        if last && meta.len() > cap {
-            return Err(format!("{rel}: {}", LimitExceeded::Size { limit: cap, size: meta.len() }));
-        }
-        checked = Some(meta);
+    if parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+        return Err(format!("{rel}: not a plain relative name"));
     }
-    // The file opened must be the one checked: not a link or FIFO swapped in
-    // since, and not blocking on one (AQ-08).
-    let (file, opened) = crate::fsread::open_regular(&path, false).map_err(|e| format!("{rel}: {}", clean(e)))?;
-    if !checked.is_some_and(|m| crate::fsread::same_file(&m, &opened)) {
-        return Err(format!("{rel}: changed while it was opened; not read"));
+    let refused = |e: std::io::Error| {
+        #[cfg(unix)]
+        if matches!(e.raw_os_error(), Some(libc::ENOTDIR) | Some(libc::ELOOP)) {
+            return format!("{rel}: not a regular file in the layout (links are never followed)");
+        }
+        if e.kind() == std::io::ErrorKind::InvalidInput {
+            return format!("{rel}: not a regular file in the layout (links are never followed)");
+        }
+        format!("{rel}: {}", clean(e))
+    };
+    let (name, dirs) = parts.split_last().expect("split gives at least one part");
+    let mut owned;
+    let mut dir = root;
+    for part in dirs {
+        owned = dir.open_dir_nofollow(part).map_err(refused)?;
+        dir = &owned;
+    }
+    let (file, meta) = crate::fsread::open_regular_at(dir, std::ffi::OsStr::new(name)).map_err(refused)?;
+    if meta.len() > cap {
+        return Err(format!("{rel}: {}", LimitExceeded::Size { limit: cap, size: meta.len() }));
     }
     let mut out = Vec::new();
     if !crate::fsread::read_rest(&file, cap, &mut out).map_err(|e| format!("{rel}: {}", clean(e)))? {
@@ -1638,7 +1647,13 @@ pub(crate) mod tests {
                 "{:?}",
                 r.warnings
             );
-            assert!(read_layout_file(root, "../etc/passwd", 10).is_err());
+            let dir = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority()).unwrap();
+            assert!(read_layout_file(&dir, "../etc/passwd", 10).is_err());
+            // A directory on the way replaced by a link is refused too.
+            std::fs::rename(root.join("blobs"), root.join("blobs-moved")).unwrap();
+            std::os::unix::fs::symlink(root.join("blobs-moved"), root.join("blobs")).unwrap();
+            let err = read_layout_file(&dir, "blobs/sha256/x", 10).unwrap_err();
+            assert!(err.contains("links are never followed"), "{err}");
         }
 
         let empty = tempfile::tempdir().unwrap();

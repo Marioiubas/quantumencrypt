@@ -9,9 +9,10 @@
 //! device, and the type and size come from the open handle; the read goes
 //! through that same handle and stops one byte past the cap.
 //!
-//! What remains: a directory on the way can still be swapped for a link
-//! (there is no `openat` walk here, as the crate has no unsafe code), and
-//! on other platforms than Unix a link is followed.
+//! [`open_regular_at`] opens a file by name relative to an open directory
+//! handle, for the scan's walk by handle ([`crate::walk`]), so a directory
+//! on the way cannot be swapped for a link either. [`open_regular`], by
+//! path, is for paths the user named.
 
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
@@ -34,13 +35,37 @@ pub(crate) fn open_regular(path: &Path, follow: bool) -> io::Result<(File, Metad
     }
     #[cfg(not(unix))]
     let _ = follow;
-    let file = opts.open(path).map_err(|e| {
-        #[cfg(unix)]
-        if e.raw_os_error() == Some(libc::ELOOP) {
-            return io::Error::new(io::ErrorKind::InvalidInput, "a symbolic link; not followed");
-        }
-        e
-    })?;
+    let file = opts.open(path).map_err(describe)?;
+    regular(file)
+}
+
+/// Open the entry `name` of `dir` for reading, by the directory's handle: a
+/// symbolic link is refused, never followed, a FIFO or device does not
+/// block the open, and anything but a regular file is refused.
+pub(crate) fn open_regular_at(dir: &cap_std::fs::Dir, name: &std::ffi::OsStr) -> io::Result<(File, Metadata)> {
+    use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+    let mut opts = cap_std::fs::OpenOptions::new();
+    opts.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = dir.open_with(name, &opts).map_err(describe)?;
+    regular(file.into_std())
+}
+
+/// The error of an open that does not follow a link, worded for a
+/// warning: a link met is "a symbolic link; not followed".
+pub(crate) fn describe(e: io::Error) -> io::Error {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::ELOOP) {
+        return io::Error::new(io::ErrorKind::InvalidInput, "a symbolic link; not followed");
+    }
+    e
+}
+
+fn regular(file: File) -> io::Result<(File, Metadata)> {
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file; not read"));

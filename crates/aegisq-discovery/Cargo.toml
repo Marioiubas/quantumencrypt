@@ -22,7 +22,11 @@ tar.workspace = true
 thiserror = "2"
 time.workspace = true
 toml.workspace = true
-walkdir.workspace = true
+# The scan walks directories by handle, each opened relative to its parent
+# without following a link, so a directory swapped mid-walk cannot redirect
+# it (AQ-08).
+cap-std.workspace = true
+cap-fs-ext.workspace = true
 # Layer digests of container images are checked against the bytes (AQ-09).
 sha2.workspace = true
 x509-parser.workspace = true

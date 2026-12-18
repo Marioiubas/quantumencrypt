@@ -30,7 +30,7 @@ From [the code review of 2026-12-14](review/aegisq-code-review-2026-12-14.md). E
 | AQ-02 | Part (a) tested | Part (b): a decision does not record which categories each transform covers. Needs the semantics pinned in FORMAL_POLICY_SPEC.md first (owner decision, see "Decisions needed") |
 | AQ-04 | Tested: effects, waivers, categories, mode, class and rules are compared | Per-transform categories follow AQ-02(b) |
 | AQ-07 | Tested: one deadline per handshake and exchange, and four timeouts per target | Review |
-| AQ-08 | Tested for the opened file (no link followed, regular file only, capped, one handle) | A parent directory swapped during the walk is not caught. Closing it needs `openat`-style traversal; with `#![forbid(unsafe_code)]` that means a dependency such as `cap-std` (owner decision) |
+| AQ-08 | Tested: the walk and OCI layout reads go by directory handle (`cap-std`), so neither a file nor a directory swapped for a link is followed | `--ai-user-configs` still opens by path with a same-file check; review |
 | AQ-09 | Tested: layers, manifests and nested indexes are checked against their digests | The top `index.json` and `docker save` `manifest.json` have no digest to check; registry provenance is out of scope |
 | AQ-11 | Not started | G-CRYPTO: `attest.rs` has "changes requested". A review request went to an outside cryptographer on 2026-12-15; no answer recorded |
 | AQ-12 | Wording fixed | Signer role, freshness, subject and input binding are G-CRYPTO, as above |
@@ -69,8 +69,8 @@ Each track lists its objective, the gate it cannot pass without, and its first c
 Objective: every authorized part of AQ-01 to AQ-16 done, CI green, roadmap and docs matching the code.
 
 1. Finish AQ-02(b) once its semantics are in FORMAL_POLICY_SPEC.md: a decision carries `(transform, categories, source flow)` and replay compares them.
-2. AQ-08 directory substitution, if the owner approves a capability-based filesystem dependency.
-3. Move the Fuzz and Perf workflows to the self-hosted runner, as CI was moved, and make a job fail, not skip, when a mandatory tool or dependency is missing.
+2. AQ-08 directory substitution: done with `cap-std` (owner-approved 2026-12-18).
+3. Fuzz and Perf moved to the runner CI uses (2026-12-18). Still to do: make a job fail, not skip, when a mandatory tool or dependency is missing.
 4. Revised G-CRYPTO packet for AQ-11 and AQ-12: the threat (replay, swapped inputs, other signers), the proposed checks, test vectors to be written only after approval. No code before approval.
 5. Reconcile branches: `main`, `release/1.0`, `dev/2.x` and the default branch `claude/serene-gauss-gga9t0`; five open dependabot branches.
 
@@ -139,10 +139,10 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 ## Decisions needed from the owner
 
 1. AQ-02(b): the semantics of a transform's categories (which categories a transform must cover, and how two flows' obligations combine), to be written in FORMAL_POLICY_SPEC.md before code.
-2. AQ-08: approve a capability-based filesystem dependency (for example `cap-std`) to close the directory-substitution race without unsafe code, or accept the residual risk as documented.
-3. CI: move the Fuzz and Perf workflows to the self-hosted runner, and bring the runner online.
-4. Pure Rust: approve the `xtask` rewrite plan above, including what stays non-Rust and why.
-5. Noetform: give this work access to the context document and the ComputeMesh, Chronos and CodeProof repositories, or keep P6 at specification level.
+2. AQ-08: answered 2026-12-18, `cap-std` approved and used.
+3. CI: answered 2026-12-18, Fuzz and Perf moved to the runner CI uses. The runner itself must be online for any of them to run.
+4. Pure Rust: answered 2026-12-18, rewrite all tooling in Rust; for the OpenSSL C and Go harnesses, write Rust versions, test both, and keep or revert each on the evidence.
+5. Noetform: answered 2026-12-18, the owner will attach the repositories.
 
 ## Deliverables and their state
 
