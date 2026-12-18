@@ -182,7 +182,7 @@ Run NIST ACVP known-answer tests (ML-KEM, ML-DSA, SLH-DSA) against the built-in 
 Usage: aegisq bench kat [OPTIONS]
 
 Options:
-      --vectors <DIR>               Directory of full ACVP vector sets (`<set>.json` files holding `internalProjection.json` content, as `scripts/acvp_vectors.py fetch` saves them). Default: the trimmed subset embedded in the binary
+      --vectors <DIR>               Directory of full ACVP vector sets (`<set>.json` files holding `internalProjection.json` content, as `cargo xtask acvp-vectors fetch` saves them). Default: the trimmed subset embedded in the binary
       --provider <NAME>             Test only this built-in provider (repeatable): aws-lc-rs, rustcrypto. Default: all
       --provider-cmd <PATH>         Also test an out-of-process provider: this program, speaking the AegisQ provider protocol (docs/PROVIDER_PROTOCOL.md) on its stdin and stdout. A crash, a timeout or a malformed answer fails the case
       --provider-arg <ARG>          An argument for the --provider-cmd program (repeatable)

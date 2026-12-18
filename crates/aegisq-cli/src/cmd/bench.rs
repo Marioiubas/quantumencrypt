@@ -33,7 +33,7 @@ pub enum BenchFormat {
 #[derive(clap::Args)]
 pub struct KatArgs {
     /// Directory of full ACVP vector sets (`<set>.json` files holding
-    /// `internalProjection.json` content, as `scripts/acvp_vectors.py fetch` saves them).
+    /// `internalProjection.json` content, as `cargo xtask acvp-vectors fetch` saves them).
     /// Default: the trimmed subset embedded in the binary.
     #[arg(long, value_name = "DIR")]
     vectors: Option<PathBuf>,

@@ -85,8 +85,6 @@ jobs:
       # owner's repository rules are the enforcement.
       - name: Review gates (advisory)
         run: cargo xtask review-gates
-      - name: ACVP vector trimming tests
-        run: python3 scripts/tests/test_acvp_vectors.py
       # The labelled corpus tooling (scripts/corpus.py, corpus_eval.py and the
       # AI corpus gate corpus_eval_ai.py), offline: hash pinning, hostile
       # archives, matching, the gate against a stub scanner, and the committed
@@ -400,7 +398,7 @@ jobs:
       # The full NIST ACVP sets the embedded subset was trimmed from, checked
       # against the SHA-256s pinned in MANIFEST.json.
       - name: Fetch the pinned vector sets
-        run: python3 scripts/acvp_vectors.py fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
+        run: cargo xtask acvp-vectors fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
       - run: cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$RUNNER_TEMP/acvp"
 
   # rustls <-> OpenSSL 3.5 hybrid TLS interop (docs/PLAN_1.0.md, 04-06) against
@@ -466,7 +464,7 @@ jobs:
       # fails the step unless the harness passed at least 1500 cases and
       # skipped only pre-hash ones.
       - name: Fetch the pinned ACVP vector sets
-        run: python3 scripts/acvp_vectors.py fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
+        run: cargo xtask acvp-vectors fetch --out "$RUNNER_TEMP/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
       # OPENSSL_CONF is pinned to the build's own configuration so the
       # runner's environment cannot change which OpenSSL providers load.
       - name: Full ACVP sets through the OpenSSL 3.5 KAT harness

@@ -10,12 +10,15 @@
 
 #![forbid(unsafe_code)]
 
+mod acvp_vectors;
 mod common;
 mod feature_matrix;
+mod fetch;
 mod fuzz_ledger;
 mod fuzz_targets;
 mod openssl_report;
 mod policy_packs;
+mod pyjson;
 mod review_gates;
 mod synth_repo;
 mod validate_cbom;
@@ -26,6 +29,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: cargo xtask <command> [options]
 
 commands (each takes --help):
+  acvp-vectors     fetch the pinned NIST ACVP vector sets, or trim them for embedding
   feature-matrix   print the experimental features of a workspace package
   fuzz-ledger      run a local fuzz campaign, sum a run, write fuzz/STATUS.md
   fuzz-targets     pick the fuzz targets a change touches (JSON list)
@@ -39,6 +43,7 @@ commands (each takes --help):
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let code = match args.next().as_deref() {
+        Some("acvp-vectors") => acvp_vectors::main(args.collect()),
         Some("feature-matrix") => feature_matrix::main(args.collect()),
         Some("fuzz-ledger") => fuzz_ledger::main(args.collect()),
         Some("fuzz-targets") => fuzz_targets::main(args.collect()),

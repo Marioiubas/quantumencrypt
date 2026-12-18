@@ -243,7 +243,7 @@ fn verify_sh_mirrors_the_ci_gates() {
         "cargo xtask policy-packs",
         "policy check --policy crates/aegisq-cli/tests/policy/archive-key-transport.toml",
         "cargo xtask review-gates",
-        "test_acvp_vectors.py",
+        "cargo xtask acvp-vectors fetch --out",
         "test_build_openssl.py",
         "build_openssl.sh",
         "interop_openssl",
@@ -308,6 +308,32 @@ fn validators_never_fetch() {
     assert!(line.contains("default-features = false"), "jsonschema must not enable its resolvers: {line}");
     let xtask = read("xtask/Cargo.toml");
     assert!(!xtask.contains("features"), "xtask must not turn jsonschema features back on:\n{xtask}");
+}
+
+/// xtask reaches the network in one module, fetch.rs, and only through
+/// `curl` with https:// URLs; every other command works offline.
+#[test]
+fn xtask_fetches_only_through_fetch_rs() {
+    let dir = repo_root().join("xtask/src");
+    let mut seen = 0;
+    for entry in fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with(".rs") || name == "fetch.rs" {
+            continue;
+        }
+        seen += 1;
+        let full = fs::read_to_string(&path).unwrap();
+        let source = full.split("#[cfg(test)]").next().unwrap_or(&full);
+        for banned in ["std::net", "TcpStream", "UdpSocket", "reqwest", "ureq", "hyper", "\"curl\"", "\"wget\""] {
+            assert!(!source.contains(banned), "xtask/src/{name} mentions `{banned}`; fetch through fetch.rs");
+        }
+    }
+    assert!(seen >= 10, "expected the xtask sources, found {seen}");
+    let fetch = read("xtask/src/fetch.rs");
+    for needle in ["\"=https\"", "--proto-redir", "--max-filesize", "starts_with(\"https://\")"] {
+        assert!(fetch.contains(needle), "xtask/src/fetch.rs lacks `{needle}`");
+    }
 }
 
 #[test]

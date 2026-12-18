@@ -112,7 +112,7 @@ aegisq bench kat
 With no arguments it uses 189 cases embedded in the binary, trimmed from the [ACVP-Server](https://github.com/usnistgov/ACVP-Server) vectors at a pinned commit: per test group, the smallest cases, a valid and an invalid case where the group has both, and an empty-context case where it has one. SLH-DSA's small ('s') parameter sets are slow to sign with, so for SLH-DSA every fast ('f') parameter set is kept that way, plus one 's' case per hash family (SHA2 and SHAKE) per vector set. [MANIFEST.json](crates/aegisq-bench/vectors/MANIFEST.json) lists every case kept and the SHA-256 of each source and trimmed file; NIST's notice is in [NOTICE.md](crates/aegisq-bench/vectors/NOTICE.md). To run the full sets (2,103 cases; about three minutes in a release build, most of it SLH-DSA signing), download them; `--manifest` refuses any file whose SHA-256 differs from the pinned one:
 
 ```bash
-python3 scripts/acvp_vectors.py fetch --out acvp --manifest crates/aegisq-bench/vectors/MANIFEST.json
+cargo xtask acvp-vectors fetch --out acvp --manifest crates/aegisq-bench/vectors/MANIFEST.json
 ```
 
 ```bash
@@ -372,10 +372,11 @@ examples/kms/terraform/    Terraform KMS keys for AWS, Google Cloud and Azure, a
 examples/kms/cli/          AWS, Google Cloud and Azure CLI KMS exports (fake key material)
 examples/probe/            allow-list template for `aegisq probe`
 examples/cbom/             a CBOM as another tool might write it, for `diff` and `policy check` input
-scripts/acvp_vectors.py    fetch NIST ACVP vectors at the pinned commit and verify them; trim them for embedding
 scripts/verify.sh          run every CI gate locally (the gate of record while GitHub Actions is blocked)
 xtask/                     repository tooling in Rust (`cargo xtask`): CBOM and report validators, review gates,
-                           policy packs, the feature matrix and the synthetic performance repository
+                           policy packs, the feature matrix, the synthetic performance repository, the fuzz
+                           target selection and run-hours ledger, the OpenSSL report check, and the ACVP
+                           vectors (fetch at the pinned commit and verify; trim for embedding)
 scripts/release.py         build, package and check the release artefacts (release.yml and the local dry run)
 scripts/build_openssl.sh   build the pinned OpenSSL 3.5 test peer (tools/interop/PINS.toml)
 schemas/cyclonedx/         CycloneDX 1.6 JSON schemas, vendored at a tagged commit and pinned by SHA-256

@@ -1,0 +1,270 @@
+//! JSON as Python's `json` module reads and writes it: objects keep their key
+//! order (a repeated key keeps its first place and takes its last value), and
+//! output matches `json.dumps` byte for byte for the separators, indentation,
+//! `sort_keys` and `ensure_ascii=True` the ported scripts used.
+//!
+//! Integers are kept exactly (as 64-bit values). A fraction or exponent is
+//! refused when read, since Python's float repr is not reproduced here and no
+//! file these commands read has one.
+
+use std::fmt;
+
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum J {
+    #[default]
+    Null,
+    Bool(bool),
+    Int(i64),
+    UInt(u64),
+    Str(String),
+    Arr(Vec<J>),
+    Obj(Vec<(String, J)>),
+}
+
+impl J {
+    pub fn get(&self, key: &str) -> Option<&J> {
+        match self {
+            J::Obj(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut J> {
+        match self {
+            J::Obj(m) => m.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// Set `key`, keeping its place if it is already there (Python `d[k] = v`).
+    pub fn set(&mut self, key: &str, value: J) {
+        if let J::Obj(m) = self {
+            match m.iter_mut().find(|(k, _)| k == key) {
+                Some(slot) => slot.1 = value,
+                None => m.push((key.to_string(), value)),
+            }
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            J::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&Vec<J>> {
+        match self {
+            J::Arr(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub fn as_i128(&self) -> Option<i128> {
+        match self {
+            J::Int(i) => Some(i128::from(*i)),
+            J::UInt(u) => Some(i128::from(*u)),
+            _ => None,
+        }
+    }
+
+    /// Python truthiness.
+    pub fn truthy(&self) -> bool {
+        match self {
+            J::Null | J::Bool(false) => false,
+            J::Bool(true) => true,
+            J::Int(i) => *i != 0,
+            J::UInt(u) => *u != 0,
+            J::Str(s) => !s.is_empty(),
+            J::Arr(a) => !a.is_empty(),
+            J::Obj(o) => !o.is_empty(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for J {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = J;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_unit<E>(self) -> Result<J, E> {
+                Ok(J::Null)
+            }
+            fn visit_bool<E>(self, b: bool) -> Result<J, E> {
+                Ok(J::Bool(b))
+            }
+            fn visit_i64<E>(self, i: i64) -> Result<J, E> {
+                Ok(J::Int(i))
+            }
+            fn visit_u64<E>(self, u: u64) -> Result<J, E> {
+                Ok(i64::try_from(u).map(J::Int).unwrap_or(J::UInt(u)))
+            }
+            fn visit_f64<E: de::Error>(self, f: f64) -> Result<J, E> {
+                Err(E::custom(format!("non-integer number {f} (not supported)")))
+            }
+            fn visit_str<E>(self, s: &str) -> Result<J, E> {
+                Ok(J::Str(s.to_string()))
+            }
+            fn visit_string<E>(self, s: String) -> Result<J, E> {
+                Ok(J::Str(s))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<J, A::Error> {
+                let mut v = Vec::new();
+                while let Some(x) = seq.next_element()? {
+                    v.push(x);
+                }
+                Ok(J::Arr(v))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<J, A::Error> {
+                let mut obj = J::Obj(Vec::new());
+                while let Some((k, v)) = map.next_entry::<String, J>()? {
+                    obj.set(&k, v);
+                }
+                Ok(obj)
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+pub fn parse(bytes: &[u8]) -> Result<J, String> {
+    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+}
+
+/// A string as Python writes it with `ensure_ascii=True`.
+fn quote(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// The `json.dumps` options the ported scripts used.
+#[derive(Clone, Copy)]
+pub struct Style {
+    /// `indent=` (None: everything on one line).
+    pub indent: Option<usize>,
+    /// The item separator, `", "` or `","` (with an indent, Python ends the
+    /// line after it and drops its trailing space).
+    pub item: &'static str,
+    /// The key separator, `": "` or `":"`.
+    pub key: &'static str,
+    pub sort_keys: bool,
+}
+
+/// `json.dumps(v)`.
+pub const DEFAULT: Style = Style { indent: None, item: ", ", key: ": ", sort_keys: false };
+/// `json.dumps(v, separators=(",", ":"))`.
+pub const COMPACT: Style = Style { indent: None, item: ",", key: ":", sort_keys: false };
+
+pub fn dumps(v: &J, style: Style) -> String {
+    let mut out = String::new();
+    write(v, style, 0, &mut out);
+    out
+}
+
+fn write(v: &J, st: Style, depth: usize, out: &mut String) {
+    let newline = |out: &mut String, depth: usize| {
+        if let Some(n) = st.indent {
+            out.push('\n');
+            out.push_str(&" ".repeat(n * depth));
+        }
+    };
+    let item = if st.indent.is_some() { st.item.trim_end() } else { st.item };
+    match v {
+        J::Null => out.push_str("null"),
+        J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        J::Int(i) => out.push_str(&i.to_string()),
+        J::UInt(u) => out.push_str(&u.to_string()),
+        J::Str(s) => quote(s, out),
+        J::Arr(a) if a.is_empty() => out.push_str("[]"),
+        J::Obj(o) if o.is_empty() => out.push_str("{}"),
+        J::Arr(a) => {
+            out.push('[');
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(item);
+                }
+                newline(out, depth + 1);
+                write(x, st, depth + 1, out);
+            }
+            newline(out, depth);
+            out.push(']');
+        }
+        J::Obj(o) => {
+            let mut entries: Vec<&(String, J)> = o.iter().collect();
+            if st.sort_keys {
+                entries.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+            out.push('{');
+            for (i, (k, x)) in entries.into_iter().enumerate() {
+                if i > 0 {
+                    out.push_str(item);
+                }
+                newline(out, depth + 1);
+                quote(k, out);
+                out.push_str(st.key);
+                write(x, st, depth + 1, out);
+            }
+            newline(out, depth);
+            out.push('}');
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_keep_their_order_and_a_repeated_key_its_first_place() {
+        let v = parse(br#"{"b": 1, "a": [true, null, "x"], "b": 2}"#).unwrap();
+        assert_eq!(dumps(&v, COMPACT), r#"{"b":2,"a":[true,null,"x"]}"#);
+        assert_eq!(dumps(&v, DEFAULT), r#"{"b": 2, "a": [true, null, "x"]}"#);
+        assert_eq!(dumps(&v, Style { sort_keys: true, ..DEFAULT }), r#"{"a": [true, null, "x"], "b": 2}"#);
+    }
+
+    #[test]
+    fn indentation_is_pythons() {
+        let v = parse(br#"{"a": {"b": [1, 2], "c": {}, "d": []}, "e": "f"}"#).unwrap();
+        assert_eq!(
+            dumps(&v, Style { indent: Some(1), ..DEFAULT }),
+            "{\n \"a\": {\n  \"b\": [\n   1,\n   2\n  ],\n  \"c\": {},\n  \"d\": []\n },\n \"e\": \"f\"\n}"
+        );
+    }
+
+    #[test]
+    fn strings_are_ascii_escaped_as_python_does() {
+        let v = J::Str("a\"\\\n\r\t\u{8}\u{c}\u{1}\u{7f}é€😀".into());
+        assert_eq!(dumps(&v, DEFAULT), r#""a\"\\\n\r\t\b\f\u0001\u007f\u00e9\u20ac\ud83d\ude00""#);
+    }
+
+    #[test]
+    fn integers_are_exact_and_floats_refused() {
+        let v = parse(b"[-9223372036854775808, 18446744073709551615, 0]").unwrap();
+        assert_eq!(dumps(&v, COMPACT), "[-9223372036854775808,18446744073709551615,0]");
+        assert!(parse(b"[1.5]").is_err());
+        assert!(parse(b"[1e3]").is_err());
+    }
+}

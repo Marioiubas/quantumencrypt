@@ -4,7 +4,7 @@ The JSON files in this directory are subsets of the NIST Automated Cryptographic
 
 - Source: https://github.com/usnistgov/ACVP-Server, commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc`, `gen-val/json-files/<set>/internalProjection.json`.
 - Acknowledgement: these vectors were developed by the **National Institute of Standards and Technology (NIST)**.
-- Changes: AegisQ removed test cases to keep the repository small (on 2026-12-07). The values in the cases that remain are unchanged (the JSON is re-serialised without whitespace). `MANIFEST.json` lists the kept test cases and the SHA-256 of each source file and each trimmed file. `scripts/acvp_vectors.py` reproduces the trimming and fetches the full sets.
+- Changes: AegisQ removed test cases to keep the repository small (on 2026-12-07). The values in the cases that remain are unchanged (the JSON is re-serialised without whitespace). `MANIFEST.json` lists the kept test cases and the SHA-256 of each source file and each trimmed file. `cargo xtask acvp-vectors` reproduces the trimming and fetches the full sets.
 
 ## NIST notice (verbatim)
 

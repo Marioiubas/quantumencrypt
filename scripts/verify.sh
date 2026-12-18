@@ -79,9 +79,6 @@ cargo xtask fuzz-targets --self-test
 step "lint: release script tests (offline)"
 python3 scripts/tests/test_release.py
 
-step "lint: ACVP vector trimming tests"
-python3 scripts/tests/test_acvp_vectors.py
-
 step "lint: OpenSSL build script tests (offline)"
 python3 tools/interop/openssl/test_build_openssl.py
 
@@ -184,7 +181,7 @@ cargo xtask synth-repo measure --aegisq "$target_dir/release/aegisq" --lines 500
 
 if [ "$full" = 1 ]; then
     step "acvp-full: known-answer tests on the full ACVP vector sets"
-    python3 scripts/acvp_vectors.py fetch --out "$out/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
+    cargo xtask acvp-vectors fetch --out "$out/acvp" --manifest crates/aegisq-bench/vectors/MANIFEST.json
     cargo run --locked --release -q -p aegisq-cli -- bench kat --vectors "$out/acvp"
 
     step "interop-openssl35: pinned OpenSSL 3.5 build and rustls <-> OpenSSL interop"

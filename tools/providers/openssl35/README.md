@@ -19,7 +19,7 @@ prefix=$(scripts/build_openssl.sh)               # the pinned OpenSSL 3.5 (tools
 tools/providers/openssl35/build.sh "$prefix"     # -> tools/providers/openssl35/openssl35-kat
 aegisq bench kat --provider-cmd tools/providers/openssl35/openssl35-kat
 
-# the full ACVP sets (scripts/acvp_vectors.py fetch --out acvp --manifest ...)
+# the full ACVP sets (cargo xtask acvp-vectors fetch --out acvp --manifest ...)
 aegisq bench kat --vectors acvp --provider aws-lc-rs --provider-cmd tools/providers/openssl35/openssl35-kat
 ```
 
