@@ -116,7 +116,7 @@ Pseudonymization is not anonymization, and post-quantum transport does not stop 
 
 ### P6: Noetform integration
 
-Sandbox, ComputeMesh, CodeProof, NeuralSurgeon, Chronos and IntelligenceOS, through narrow interfaces. No component may override a deny from another mandatory authority: the effective authorization is the intersection, the effective obligations the union. Specifications only until those repositories are available to this work.
+Sandbox, ComputeMesh, CodeProof, NeuralSurgeon, Chronos and IntelligenceOS, through narrow interfaces. No component may override a deny from another mandatory authority: the effective authorization is the intersection, the effective obligations the union. The repositories were surveyed on 2026-12-19 (with Constellation, which the owner also named), and the proposed specification is [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md): the interfaces, the outcome lattice, invariants N-1 to N-12, and gaps C-1 to C-8 found in the other repositories. Specification only; the gateway, overlay and signing interfaces stay gated.
 
 ### P7: Production assurance
 
@@ -142,7 +142,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 2. AQ-08: answered 2026-12-18, `cap-std` approved and used.
 3. CI: answered 2026-12-18, Fuzz and Perf moved to the runner CI uses. The runner itself must be online for any of them to run.
 4. Pure Rust: answered 2026-12-18, rewrite all tooling in Rust; for the OpenSSL C and Go harnesses, write Rust versions, test both, and keep or revert each on the evidence.
-5. Noetform: answered 2026-12-18, the owner will attach the repositories.
+5. Noetform: answered 2026-12-18; the repositories were named on 2026-12-19. Open: the decisions in section 8 of NOETFORM_INTEGRATION_SPEC.md (filing gaps C-1 to C-7 in their repositories, ownership of the decision schema, the class bound of the Sandbox overlay, and whether Chronos and Constellation belong in Noetform).
 
 ## Deliverables and their state
 
@@ -156,5 +156,5 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 | Fuzzing and interoperability evidence | Blocked on CI runners |
 | Reviewer handoff packets | P0a packet exists; G-CRYPTO packet for AQ-11 and AQ-12 planned |
 | Release acceptance matrix | Planned |
-| Noetform integration specifications | Planned, specification only |
+| Noetform integration specifications | Proposed: [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md), specification only, unreviewed |
 | Privacy infrastructure runbooks | Not started: gated on P0a |
