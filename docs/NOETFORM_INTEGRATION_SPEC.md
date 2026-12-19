@@ -132,18 +132,18 @@ None. Its gates (G1, G2) concern GPU rendering feasibility and are unrelated to 
 
 ## 5. Gaps found in the surveyed repositories
 
-These were found while reading other repositories for this specification. They are not fixed here: those repositories were read-only, and each owner decides. Each is a place where composition as specified in section 2 would not hold today.
+These were found while reading other repositories for this specification. They are not fixed here. Each was filed as an issue in its repository on 2026-12-19, at the owner's request, and each repository's owner decides on the fix. Each is a place where composition as specified in section 2 would not hold today.
 
-| ID | Component | Gap | Where | What section 2 needs |
-|---|---|---|---|---|
-| C-1 | Sandbox | A missing `restrictions.json` means no overlay; only a present but invalid file fails closed. An AegisQ restriction that was never delivered is silently absent. | `code/crates/brokerd/src/restrictions.rs:1-17` | A setting that makes the overlay required, so its absence refuses every session. |
-| C-2 | IntelligenceOS | A failed audit write is printed to stderr, and the request proceeds. | `src/gateway.rs` (audit append) | A failed durable record denies (I-4.3). |
-| C-3 | IntelligenceOS | The data class is declared by the client; untasked requests skip the evaluation check by default. | `docs/THREAT_MODEL.md`; `src/spec.rs` defaults | Class from detection (I-4.2); defaults that fail closed. |
-| C-4 | IntelligenceOS | Evaluation traffic is sent to providers with no data-class check, and streams pass uninspected. | `src/eval.rs`, `src/gateway.rs` | One decision path for every egress (I-4.4). |
-| C-5 | ComputeMesh | Plaintext secrets to workers and at rest; self-reported worker claims; inherited environment passed to tasks. | `docs/security-model.md`, `src/worker.rs` | Never a key holder (I-5). |
-| C-6 | CodeProof | The AegisQ importer verifies no signatures; policy-digest pinning and signed evidence are optional by default. | `src/accept/import/aegisq.rs`, `src/accept/gate.rs` | Required digest and signature checks in the Noetform profile, once AegisQ signing is approved (I-3). |
-| C-7 | NeuralSurgeon | The surgery policy is bypassed by the HTTP route and inbox; the review pause continues on timeout. | `server.py`, `surgery.py`, `recorder.py` | Treated as advisory only (I-6); `on_timeout: "stop"` if it is ever relied on. |
-| C-8 | All | Four decision vocabularies and no obligation field outside AegisQ. | section 3 | The lattice in section 3, with "unmapped means deny". |
+| ID | Component | Gap | Where | What section 2 needs | Issue |
+|---|---|---|---|---|---|
+| C-1 | Sandbox | A missing `restrictions.json` means no overlay; only a present but invalid file fails closed. An AegisQ restriction that was never delivered is silently absent. | `code/crates/brokerd/src/restrictions.rs:1-17` | A setting that makes the overlay required, so its absence refuses every session. | [Marioiubas/sandbox#2](https://github.com/Marioiubas/sandbox/issues/2) |
+| C-2 | IntelligenceOS | A failed audit write is printed to stderr, and the request proceeds. | `src/gateway.rs` (audit append) | A failed durable record denies (I-4.3). | [Marioiubas/intelligenceos#9](https://github.com/Marioiubas/intelligenceos/issues/9) |
+| C-3 | IntelligenceOS | The data class is declared by the client; untasked requests skip the evaluation check by default. | `docs/THREAT_MODEL.md`; `src/spec.rs` defaults | Class from detection (I-4.2); defaults that fail closed. | [Marioiubas/intelligenceos#10](https://github.com/Marioiubas/intelligenceos/issues/10) |
+| C-4 | IntelligenceOS | Evaluation traffic is sent to providers with no data-class check, and streams pass uninspected. | `src/eval.rs`, `src/gateway.rs` | One decision path for every egress (I-4.4). | [Marioiubas/intelligenceos#11](https://github.com/Marioiubas/intelligenceos/issues/11) |
+| C-5 | ComputeMesh | Plaintext secrets to workers and at rest; self-reported worker claims; inherited environment passed to tasks. | `docs/security-model.md`, `src/worker.rs` | Never a key holder (I-5). | [Marioiubas/computemesh#10](https://github.com/Marioiubas/computemesh/issues/10) |
+| C-6 | CodeProof | The AegisQ importer verifies no signatures; policy-digest pinning and signed evidence are optional by default. | `src/accept/import/aegisq.rs`, `src/accept/gate.rs` | Required digest and signature checks in the Noetform profile, once AegisQ signing is approved (I-3). | [Marioiubas/codeproof#46](https://github.com/Marioiubas/codeproof/issues/46) |
+| C-7 | NeuralSurgeon | The surgery policy is bypassed by the HTTP route and inbox; the review pause continues on timeout. | `server.py`, `surgery.py`, `recorder.py` | Treated as advisory only (I-6); `on_timeout: "stop"` if it is ever relied on. | [Marioiubas/NeuralSurgeon#10](https://github.com/Marioiubas/NeuralSurgeon/issues/10) |
+| C-8 | All | Four decision vocabularies and no obligation field outside AegisQ. | section 3 | The lattice in section 3, with "unmapped means deny". | (this document) |
 
 ## 6. Invariants
 
@@ -172,7 +172,7 @@ Numbered for the planned SECURITY_INVARIANTS.md and ADVERSARIAL_TEST_MATRIX.md. 
 
 ## 8. Decisions needed from the owner
 
-1. Whether the gaps C-1 to C-7 should be filed as issues in their repositories. This document only records them. ComputeMesh, CodeProof, NeuralSurgeon, Sandbox and Constellation were read without credentials and cannot be written from this session.
+1. Answered 2026-12-19: gaps C-1 to C-7 are filed as issues in their repositories (section 5).
 2. Which component owns the common lattice and the decision schema of section 3. IntelligenceOS is the composer, but the schema must not be changeable by one authority alone.
 3. The session class bound for I-1 (section 4): per session, per workspace, or the policy-wide maximum.
 4. Whether Chronos and Constellation belong in Noetform at all. Neither is a policy or execution component today.

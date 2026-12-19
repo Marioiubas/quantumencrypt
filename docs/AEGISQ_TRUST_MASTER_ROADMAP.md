@@ -142,7 +142,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 2. AQ-08: answered 2026-12-18, `cap-std` approved and used.
 3. CI: answered 2026-12-18, Fuzz and Perf moved to the runner CI uses. The runner itself must be online for any of them to run.
 4. Pure Rust: answered 2026-12-18, rewrite all tooling in Rust; for the OpenSSL C and Go harnesses, write Rust versions, test both, and keep or revert each on the evidence.
-5. Noetform: answered 2026-12-18; the repositories were named on 2026-12-19. Open: the decisions in section 8 of NOETFORM_INTEGRATION_SPEC.md (filing gaps C-1 to C-7 in their repositories, ownership of the decision schema, the class bound of the Sandbox overlay, and whether Chronos and Constellation belong in Noetform).
+5. Noetform: answered 2026-12-18; the repositories were named on 2026-12-19. Gaps C-1 to C-7 were filed as issues in their repositories on 2026-12-19. Open: the other decisions in section 8 of NOETFORM_INTEGRATION_SPEC.md (ownership of the decision schema, the class bound of the Sandbox overlay, and whether Chronos and Constellation belong in Noetform).
 
 ## Deliverables and their state
 
