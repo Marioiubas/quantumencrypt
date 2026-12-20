@@ -1041,6 +1041,13 @@ impl<'a> Side<'a> {
         }
         f.outcome.restrictiveness()
     }
+
+    /// Whether the flow's own `require` (not its class's) is met at `dest`.
+    fn own_met(&self, f: &Flow, dest: &str, lapsed: bool) -> bool {
+        let Some(d) = self.policy.destination(dest) else { return true };
+        let as_of = if lapsed { d.review_by.0.next_day().unwrap_or(Date::MAX) } else { d.review_by.0 };
+        f.require.iter().all(|req| req.met_by(d, as_of))
+    }
 }
 
 const DENY: u8 = 4;
@@ -1232,7 +1239,9 @@ pub fn reference_decision_parts(
             // Equals (AQ-02): the transforms of both apply, and two reroutes
             // to different targets deny.
             Some(b) if b.outcome == dec.outcome => {
-                if dec.outcome == format::Outcome::AllowWithTransform {
+                if dec.outcome == format::Outcome::AllowWithTransform
+                    || (dec.outcome == format::Outcome::Reroute && b.reroute_to == dec.reroute_to)
+                {
                     dec.transforms = engine::combine_transforms(b.transforms.iter().chain(dec.transforms.iter()).copied());
                 } else if dec.outcome == format::Outcome::Reroute && b.reroute_to != dec.reroute_to {
                     dec =
@@ -1275,7 +1284,9 @@ fn reference(
         Some(t) if t.tee != format::Tee::Required => match decide_waived(&side, &mut checker, fact, views, t, op, as_of, scope) {
             Ok((td, tw)) if td.rank < REROUTE => ReferenceDecision {
                 outcome: format::Outcome::Reroute,
-                transforms: td.transforms,
+                // The target's transforms and those the original
+                // destination requires (I-24).
+                transforms: engine::combine_transforms(td.transforms.iter().chain(dec.transforms.iter()).copied()),
                 reroute_to: Some(t.id.clone()),
                 waivers: tw.into_iter().collect(),
             },
@@ -1700,7 +1711,19 @@ impl Checker {
                 return Ok(Dec::deny());
             }
             let reroute = matched.iter().find(|m| m.2 == REROUTE).map(|m| m.0);
-            return Ok(Dec { rank: best, transforms: Vec::new(), reroute });
+            // The protections of this destination go with the request
+            // (I-24): the transforms of every matching transform flow whose
+            // own requirements hold here, each of which must hold on a view.
+            let carried: Vec<&Flow> = matched
+                .iter()
+                .filter(|(_, fl, _)| fl.outcome == format::Outcome::AllowWithTransform && side.own_met(fl, &dest.id, lapsed))
+                .map(|(_, fl, _)| *fl)
+                .collect();
+            if carried.iter().any(|fl| !views.iter().any(|v| matches(&fl.matcher, v, dest, op))) {
+                return Ok(Dec::deny());
+            }
+            let transforms = engine::combine_transforms(carried.iter().filter_map(|fl| fl.transform.as_ref().map(|t| t.kind.0)));
+            return Ok(Dec { rank: best, transforms, reroute });
         }
         // A transform flow that holds on no view applies to no part: its
         // transform cannot be carried out as written, so the request is

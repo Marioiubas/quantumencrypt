@@ -98,7 +98,7 @@ Fuzzing finds bugs; it does not show their absence.
 
 ### P3: Formal policy correctness
 
-1. FORMAL_POLICY_SPEC.md: the semantics of authorization, classification, transformations, routing, waivers, counters and inheritance as written in the engine, with every point where the code and the design differ. Proposed 2026-12-20: [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), with differences D-1 to D-10 and findings FP-1 to FP-5 (FP-1, FP-2, FP-4 and FP-5 fixed; FP-3 an observation), and the owner's proposed invariants as I-15 to I-24 with their evidence.
+1. FORMAL_POLICY_SPEC.md: the semantics of authorization, classification, transformations, routing, waivers, counters and inheritance as written in the engine, with every point where the code and the design differ. Proposed 2026-12-20: [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), with differences D-1 to D-11 and findings FP-1 to FP-5 (FP-1, FP-2, FP-4 and FP-5 fixed; FP-3 an observation), and the owner's proposed invariants as I-15 to I-24 with their evidence.
 2. Invariants to state and check: a project never widens the org (A_project ⊆ A_org); every mandatory obligation of every applicable decision is kept, and incompatible or unverifiable obligations deny; uncertainty fails closed; a reroute takes the target's full decision.
 3. Bounded checks first: Kani on the resolver and transform combination, proptest against the existing reference models, then an SMT encoding of inheritance and obligation conflicts. TLA+ only for revocation and ledger state machines once they exist.
 
@@ -143,7 +143,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 3. CI: answered 2026-12-18, Fuzz and Perf moved to the runner CI uses. The runner itself must be online for any of them to run.
 4. Pure Rust: answered 2026-12-18, rewrite all tooling in Rust; for the OpenSSL C and Go harnesses, write Rust versions, test both, and keep or revert each on the evidence.
 5. Noetform: answered 2026-12-18; the repositories were named on 2026-12-19. Gaps C-1 to C-7 were filed as issues in their repositories on 2026-12-19. Open: the other decisions in section 8 of NOETFORM_INTEGRATION_SPEC.md (ownership of the decision schema, the class bound of the Sandbox overlay, and whether Chronos and Constellation belong in Noetform).
-6. FORMAL_POLICY_SPEC.md FP-2 and FP-4: answered 2026-12-20 (waivers may not authorise unaddressed sources or views; conflicting reroutes deny in every path) and fixed. Open: I-24, whether protections required at a rerouted request's original destination should follow it to the target (not built; the target's decision applies, as designed).
+6. FORMAL_POLICY_SPEC.md FP-2 and FP-4: answered 2026-12-20 (waivers may not authorise unaddressed sources or views; conflicting reroutes deny in every path) and fixed. I-24 resolved 2026-12-20 in the direction the owner's invariant states: a rerouted request carries the transforms its original destination requires as well as the target's (FORMAL_POLICY_SPEC S-10.2, D-11). It only adds transforms.
 
 ## Deliverables and their state
 

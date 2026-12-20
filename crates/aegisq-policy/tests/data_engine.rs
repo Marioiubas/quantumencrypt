@@ -1352,11 +1352,13 @@ fn pr_policy_design_3_a_reroute_takes_the_targets_full_decision() {
     // Without a transform at the target, a transform failure is irrelevant.
     let d = decide(&org(), &format!("{PAYMENTS}{CARDS}{}transform_fails = true\n", to("openai-eu-gpt")));
     assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::Reroute, "none"));
-    // The kill-switch fallback takes the target's transforms as well.
+    // The kill-switch fallback takes the target's transforms as well, and
+    // keeps the drop-field customer records require at the original
+    // destination (I-24).
     let d = decide(&p, &format!("{PAYMENTS}{CRM}{}kill_switch = [\"openai-eu-gpt\"]", to("openai-eu-gpt")));
     assert_eq!(
         (d.outcome, d.reroute_to.as_deref(), d.rule(), tl(&d).as_str()),
-        (Outcome::Reroute, Some("internal-llm"), engine::KILL_SWITCH, "redact")
+        (Outcome::Reroute, Some("internal-llm"), engine::KILL_SWITCH, "drop-field+redact")
     );
     let d = decide(&p, &format!("{PAYMENTS}{CRM}{}kill_switch = [\"openai-eu-gpt\"]\ntransform_fails = true", to("openai-eu-gpt")));
     assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::KILL_SWITCH));
@@ -2247,4 +2249,37 @@ fn aq_02b_the_baseline_ranks_a_narrowed_obligation_as_a_loosening() {
     v["cases"][0]["decision"].as_object_mut().unwrap().remove("obligations");
     let r = run_with(&narrow, &fx, Some(v.to_string().as_bytes()), Some(FailOnChange::Any)).unwrap();
     assert!(!r.change_gate_failed(), "{}", r.to_json());
+}
+
+/// I-24: rerouting keeps every mandatory protection of the original
+/// destination. Customer records bound for the EU model, under a policy that
+/// also reroutes customer content to the internal model: the internal
+/// model's flow requires nothing, and the request still carries the
+/// drop-field and redaction the EU model's flows require, as obligations on
+/// the part naming those flows.
+#[test]
+fn i_24_a_reroute_carries_the_protections_of_the_original_destination() {
+    use aegisq_policy::data::format::TransformKind;
+    let p = parse_policy(&format!(
+        "{}\n[[flow]]\nid = \"conf-customer-content-stays-internal\"\n\
+         match = {{ class = [\"confidential\"], categories = [\"customer-content\"], destination = [\"openai-eu-gpt\"] }}\n\
+         outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n",
+        ex("org.policy.toml")
+    ));
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.reroute_to.as_deref()), (Outcome::Reroute, Some("internal-llm")), "{:?}", d.rules);
+    assert_eq!(tl(&d), "drop-field+redact");
+    for (kind, flow) in
+        [(TransformKind::DropField, "conf-customer-content-to-eu-llm-dropped"), (TransformKind::Redact, "conf-pii-to-eu-llm-redacted")]
+    {
+        let o = d.obligations.iter().find(|o| o.kind == kind).unwrap_or_else(|| panic!("{kind:?}: {:?}", d.obligations));
+        assert_eq!(o.part, 0, "{o:?}");
+        assert!(o.flows.iter().any(|f| f == flow), "{o:?}");
+    }
+    // Card data carries nothing: no flow of the EU model protects it.
+    let d = decide(&p, &format!("{PAYMENTS}{CARDS}{}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::Reroute, "none"));
+    // A carried transform that fails denies the reroute.
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}transform_fails = true\n", to("openai-eu-gpt")));
+    assert_eq!(d.outcome, Outcome::Deny, "{:?}", d.rules);
 }

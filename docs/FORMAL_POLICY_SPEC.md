@@ -141,7 +141,7 @@ S-9.4 A firing `deny`, `kill` or `reroute` limit removes replaceability and the 
 
 S-10.1 **One hop** (`settle`). A reroute takes the target's stage for the same facts. It fails, as a deny with `aegisq.reroute-failed`, when the target is undeclared, killed, unreachable or TEE-required, or when the target's stage is itself a deny or a reroute.
 
-S-10.2 **Full target decision.** A successful reroute carries the target's transforms and obligations, declassification, rules and waivers (PR-policy-design-3). The original destination's transform flows are not carried: they govern sending there, which does not happen. A reroute that carries transforms, or an `allow-with-transform`, with `transform_fails` set is a deny with `aegisq.transform-failed`.
+S-10.2 **Full target decision.** A successful reroute carries the target's transforms and obligations, declassification, rules and waivers (PR-policy-design-3). It also carries the protections of the original destination (I-24, owner's invariant, built 2026-12-20): the obligations of every matching `allow-with-transform` flow there whose own `require` the original destination meets go with the request and are merged with the target's. When the original destination's flows carry transforms, the request declassifies only to the highest of those flows' and, when the target transforms, the target's `declassifies_to`. A protecting flow whose transform applies to no part fails the reroute (`aegisq.reroute-failed`), as an unplaced transform denies (S-7.2). This only adds transforms. The kill-switch fallback carries them in the same way. A reroute that carries transforms, or an `allow-with-transform`, with `transform_fails` set is a deny with `aegisq.transform-failed`.
 
 S-10.3 **Built-ins** apply after the stage and settle, and clear every effect, replaceability included:
 
@@ -190,6 +190,7 @@ S-11.5 The resolver's outcome check is an exhaustive search over certificates of
 | D-8 | 5.3 example and 6.2: `pseudonymize`, `tokenize`, `rehydrate_to` | Refused by the parser until G-CRYPTO | Stricter, as documented in the design |
 | D-9 | 5.3 step 3: "Rule order does not matter" | Two matching reroutes (or a reroute limit and flow) to different targets deny (S-6.1, S-9.4) | Resolved by the owner's FP-4 decision (2026-12-20); tested by a permutation property (I-19) |
 | D-10 | 4.2 and 5.3 step 5: the request's class is the maximum over its parts, and detector raises are decided from the provenance class up | Decided from the lowest part's provenance class up (S-11.1) | Stricter: it only adds decisions, of which the most restrictive stands (FP-5) |
+| D-11 | 5.3 step 3 and 7.4: a reroute takes the target's decision | The target's decision plus the transforms the original destination's flows require (S-10.2, I-24) | Stricter: it only adds transforms; the design text should record the owner's invariant |
 
 ## 13. AQ-02(b): what a transform obligation is (owner decision: Option B)
 
@@ -252,7 +253,7 @@ The proposal asked the owner (1) A, B or C; (2) whether an obligation with scope
 | I-21 [I-19] | Removing or narrowing an obligation does not pass replay unseen | Tested: `aq_02b_the_baseline_ranks_a_narrowed_obligation_as_a_loosening`. Holds only for cases in the fixtures and against a baseline that records obligations |
 | I-22 [I-20] | Adding a part does not remove the obligations of the other parts, nor loosen the decision | Tested: the property of I-15 adds a part to each request and checks both. It found FP-5, and fails on the engine before the FP-5 fix |
 | I-23 [I-21] | A detection does not reduce the required transforms | Tested: `property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow` now checks that, at an equal `allow-with-transform` or reroute to the same target, every obligation is still held. A detection that changes the outcome is a visible change, covered by I-3 |
-| I-24 [I-22] | Rerouting keeps every applicable mandatory protection | Partly: a reroute carries the target's whole decision, obligations included (I-9, S-10.2), and built-ins and limits apply to it. The original destination's transform flows are not carried, because they govern sending there (S-10.2); if the owner means them to follow the data, that is a design change and is not built |
+| I-24 [I-22] | Rerouting keeps every applicable mandatory protection | Tested (2026-12-20): a reroute, the kill-switch fallback included, carries the target's whole decision and the transform obligations of the original destination's flows (S-10.2, D-11); built-ins and limits apply to it. `i_24_a_reroute_carries_the_protections_of_the_original_destination` and `pr_policy_design_3_a_reroute_takes_the_targets_full_decision`, and the reference model agrees on generated facts; all three fail on the earlier engine. "Applicable" is read as: flows that match the request at the original destination and whose own `require` that destination meets. A flow whose own `require` is unmet is a final deny (S-6.2) and so carries nothing to a reroute |
 
 ## 15. Findings
 

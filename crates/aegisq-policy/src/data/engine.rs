@@ -819,6 +819,13 @@ struct Stage {
     waivers: Vec<String>,
     /// What may stand in for a replaceable deny in `transform` mode (see `stage`).
     alternative: Option<Box<Stage>>,
+    /// The protections the original destination requires (I-24): the
+    /// obligations of its matching transform flows and the class they leave
+    /// the request at, or `Err(())` when one of them holds on no part. A
+    /// reroute carries them to its target beside the target's own
+    /// ([`Ctx::take_target`]); no deny or waiver removes them, since they
+    /// are read only when the request is rerouted.
+    origin: Result<(Vec<Obligation>, Option<Class>), ()>,
 }
 
 impl Stage {
@@ -833,6 +840,7 @@ impl Stage {
             rules,
             waivers: Vec::new(),
             alternative: None,
+            origin: Ok((Vec::new(), None)),
         }
     }
 
@@ -1081,6 +1089,19 @@ impl Ctx<'_> {
             };
         }
 
+        // The protections of this destination, for a reroute (I-24): every
+        // matching transform flow whose requirements hold here.
+        let protecting: Vec<&Flow> =
+            matched.iter().filter(|m| m.flow.outcome == Outcome::AllowWithTransform && m.own_require).map(|m| m.flow).collect();
+        let origin = match obligations_for(&protecting, &self.r.parts) {
+            Some(o) => Ok((o, self.combined_class(protecting.iter().copied()))),
+            None => Err(()),
+        };
+        st.origin = origin.clone();
+        if let Some(a) = st.alternative.as_mut() {
+            a.origin = origin;
+        }
+
         // Flow waivers: the least restrictive grant that applies, and only
         // to a request every view of which some matching flow addresses
         // (FP-2): a waiver loosens what the policy's rules decide, never
@@ -1203,11 +1224,27 @@ impl Ctx<'_> {
     /// Make `st` a reroute to `target` that takes the target's full decision
     /// (PR-policy-design-3): its transforms, its declassification, its
     /// rules and waivers. False when the target does not accept the request.
+    ///
+    /// The original destination's protections go with it (I-24): the
+    /// obligations of its transform flows join the target's, and the
+    /// request is declassified only when both sides' transforms declassify
+    /// it (the higher class left stands). A protection that holds on no
+    /// part cannot be carried out, so the reroute fails.
     fn take_target(&mut self, st: &mut Stage, target: &str) -> bool {
+        let Ok((carried, carried_class)) = st.origin.clone() else { return false };
         let Some(t) = self.reroute_target(target) else { return false };
-        st.transforms = t.transforms;
-        st.obligations = t.obligations;
-        st.declassifies_to = t.declassifies_to;
+        if carried.is_empty() {
+            st.declassifies_to = t.declassifies_to;
+        } else {
+            let target_class = if t.transforms.is_empty() { None } else { t.declassifies_to };
+            st.declassifies_to = match (carried_class, target_class, t.transforms.is_empty()) {
+                (Some(a), _, true) => Some(a),
+                (Some(a), Some(b), false) => Some(a.max(b)),
+                _ => None,
+            };
+        }
+        st.obligations = merge_obligations(t.obligations.into_iter().chain(carried));
+        st.transforms = kinds_of(&st.obligations);
         for r in t.rules {
             if !st.rules.contains(&r) {
                 st.rules.push(r);
@@ -1433,6 +1470,7 @@ fn evaluate_at(policy: &DataPolicy, facts: &Facts, r: Request) -> Decision {
             // does (PR-policy-design-3).
             let mut fb = Stage::new(Outcome::Reroute, st.rules.clone());
             fb.waivers = st.waivers.clone();
+            fb.origin = st.origin.clone();
             if cx.take_target(&mut fb, &fallback) {
                 if cx.transform_fails(&fb) {
                     cx.exercised.insert(TRANSFORM_FAILED.to_string());
