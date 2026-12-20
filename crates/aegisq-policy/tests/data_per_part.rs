@@ -452,6 +452,7 @@ fn property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow() {
     let mut g = Lcg(0x5eed_019e);
     let (mut policies, mut compared, mut tightened, mut raised, mut keyed, mut multi) = (0, 0, 0, 0, 0, 0);
     let mut same_transform = 0;
+    let mut same_reroute = 0;
     while policies < 400 {
         let text = gen_policy(&mut g);
         let p = parse_policy(&text);
@@ -468,6 +469,12 @@ fn property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow() {
             if a.outcome == Outcome::AllowWithTransform && b.outcome == Outcome::AllowWithTransform {
                 assert!(b.transforms.iter().all(|t| a.transforms.contains(t)), "a transform was dropped: {}", ctx());
                 same_transform += 1;
+            }
+            // FORMAL_POLICY_SPEC FP-1: nor at an equal reroute to the same
+            // target, whose transforms are the target's.
+            if a.outcome == Outcome::Reroute && b.outcome == Outcome::Reroute && a.reroute_to == b.reroute_to {
+                assert!(b.transforms.iter().all(|t| a.transforms.contains(t)), "a reroute dropped a transform: {}", ctx());
+                same_reroute += 1;
             }
             compared += 1;
             if a.outcome.restrictiveness() > b.outcome.restrictiveness() {
@@ -490,6 +497,7 @@ fn property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow() {
     assert!(keyed >= 10_000, "requests under detection-keyed permissive flows: {keyed}");
     assert!(multi >= 10_000, "multi-part requests: {multi}");
     assert!(same_transform >= 200, "allow-with-transform before and after: {same_transform}");
+    assert!(same_reroute >= 20, "reroutes to the same target before and after: {same_reroute}");
 }
 
 #[test]

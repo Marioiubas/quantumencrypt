@@ -1770,6 +1770,33 @@ fn aq_02_a_detection_keeps_the_lower_class_transform() {
     assert!(d.rules.iter().any(|r| r == "t-internal-dropfield"), "{:?}", d.rules);
 }
 
+#[test]
+fn fp_1_a_detection_keeps_the_lower_class_transform_of_an_equal_reroute() {
+    // FORMAL_POLICY_SPEC finding FP-1: as AQ-02, for reroutes. Both classes
+    // reroute to internal-llm; at the internal class the target redacts, at
+    // the confidential class it allows. The email detection raises the
+    // class to confidential, and the reroute used to carry the confidential
+    // decision's transforms alone, so the detection dropped the redaction.
+    let extra = "\n[[flow]]\nid = \"t-int-reroute\"\n\
+                 match = { class = [\"internal\"], destination = [\"anthropic-us\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+                 \n[[flow]]\nid = \"t-conf-reroute\"\n\
+                 match = { class = [\"confidential\"], destination = [\"anthropic-us\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+                 \n[[flow]]\nid = \"t-int-target-redact\"\n\
+                 match = { class = [\"internal\"], categories = [\"uncategorised\", \"pii\"], destination = [\"internal-llm\"] }\n\
+                 transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n\n[mode]";
+    let p = org_with("\n[mode]", extra);
+    let plain = "parts = [{ label = \"Corp-Internal\" }]\n";
+    let email = "parts = [{ label = \"Corp-Internal\", detections = [{ detector = \"email\", count = 1 }] }]\n";
+    let d = decide(&p, &format!("{PAYMENTS}{}{plain}", to("anthropic-us")));
+    assert_eq!((d.outcome, d.reroute_to.as_deref(), tl(&d).as_str()), (Outcome::Reroute, Some("internal-llm"), "redact"));
+    let d = decide(&p, &format!("{PAYMENTS}{}{email}", to("anthropic-us")));
+    assert_eq!(d.class, Class::Confidential);
+    assert_eq!((d.outcome, d.reroute_to.as_deref(), tl(&d).as_str()), (Outcome::Reroute, Some("internal-llm"), "redact"), "{:?}", d.rules);
+    // A failing transform now denies the detected request as well.
+    let d = decide(&p, &format!("{PAYMENTS}{}{email}transform_fails = true\n", to("anthropic-us")));
+    assert_eq!(d.outcome, Outcome::Deny, "{:?}", d.rules);
+}
+
 /// Counters that exceed no limit: the differential tests compare flows and
 /// waivers, which the reference model decides without limits.
 fn zero_counters() -> Counters {

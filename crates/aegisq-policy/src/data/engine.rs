@@ -1173,23 +1173,26 @@ pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
 /// Combine two decisions of equal restrictiveness made at two classes, `hi`
 /// at the higher one. Before AQ-02 the higher decision replaced the lower
 /// one whole, so a detector that raised the class could drop a transform the
-/// lower class required. Now the transforms of both apply; two reroutes to
-/// different targets cannot both be honoured and deny
+/// lower class required. Now the transforms of both apply, for an
+/// allow-with-transform and for two reroutes to the same target (whose
+/// transforms are the target's decisions at the two classes; before
+/// FORMAL_POLICY_SPEC finding FP-1 the reroute kept the higher one's only);
+/// two reroutes to different targets cannot both be honoured and deny
 /// (`aegisq.reroute-failed`).
 fn merge_equal(lo: Decision, mut hi: Decision) -> Decision {
     match hi.outcome {
-        Outcome::AllowWithTransform => {
-            hi.transforms = combine_transforms(lo.transforms.iter().chain(hi.transforms.iter()).copied());
-            if lo.effective_class > hi.effective_class {
-                hi.effective_class = lo.effective_class;
-            }
-        }
         Outcome::Reroute if lo.reroute_to != hi.reroute_to => {
             hi.outcome = Outcome::Deny;
             hi.reroute_to = None;
             hi.transforms.clear();
             hi.rules.retain(|x| x != REROUTE_FAILED);
             hi.rules.insert(0, REROUTE_FAILED.to_string());
+        }
+        Outcome::AllowWithTransform | Outcome::Reroute => {
+            hi.transforms = combine_transforms(lo.transforms.iter().chain(hi.transforms.iter()).copied());
+            if lo.effective_class > hi.effective_class {
+                hi.effective_class = lo.effective_class;
+            }
         }
         _ => {}
     }
