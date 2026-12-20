@@ -43,11 +43,39 @@ For one action, let the mandatory authorities that apply be A1..An, each returni
 2. **Outcome.** Each outcome is first mapped into the common lattice in section 3. The effective outcome is the most restrictive. A deny from any Ai is final for that action. Another authority's allow, an advisory pass, or an approval issued for a different purpose cannot lift it.
 3. **Obligations.** The effective obligations are the union of every Di's obligations: required transforms, destination restrictions, credential scope, limits, retention, and the recording of provenance. If two obligations are incompatible, or any obligation cannot be checked as fulfilled, the outcome is deny.
 4. **Executability.** An action runs only when the effective outcome allows it **and** every obligation has been fulfilled and verified. `allow-with-transform` is not executable until the transform has run and its result has been checked (code review AQ-04; AegisQ engine constant `aegisq.transform-failed`).
-5. **Reroute.** A reroute to another destination is a new action. It takes the full decision of every authority for the new destination and does not inherit the original's allow.
+5. **Reroute.** A reroute or fallback to another destination does not inherit the original's allow. Every authority decides afresh for the new destination. It keeps the original destination's protections, and it does not assume the reroute removed them. Its obligations are the union of the new destination's and the original destination's (AegisQ S-10.2, I-24; owner decision 2026-12-20). The same holds for a retry and for a workload relocated to another host.
 6. **Lifting a deny.** The only way is the denying authority's own documented mechanism, scoped to that one action. An example is Sandbox's `needs_approval` forbid with `broker approve` (Sandbox ADR-037, ADR-051). No component may lift another component's deny.
 7. **Relaxed modes.** Shadow, record, learn and audit modes are not enforcement. While a session runs in one of them, its decisions are not evidence that the action was authorized.
 
-### 2.3 What composition does not give
+### 2.3 Ownership (owner decision, 2026-12-20)
+
+| Concern | Owner |
+|---|---|
+| Runtime network egress enforcement, credential brokering | Sandbox |
+| Data classification, data-policy decisions, transformation semantics, cryptographic policy | AegisQ |
+| Cryptographic key custody | AegisQ or an external KMS |
+| Orchestrating the request | IntelligenceOS |
+| The semantic decision and the mapping that exports restrictions from it | AegisQ |
+| `broker.restrictions/v2` and its enforcement semantics | Sandbox |
+| Shared versioned interfaces | `IntelligenceOS/contracts/`, reviewed jointly by both authorities |
+
+AegisQ's proposed gateway integrates with Sandbox rather than duplicating its network and credential broker. That gateway is still gated on P0a.
+
+Workload-persistent restrictions are distinct from request-specific data obligations:
+- **Workload-persistent:** the destinations a workload may reach, and its isolation floor.
+- **Request-specific:** the transforms and evidence one request's data requires, at one destination or at every destination.
+
+Future evidence that an obligation was fulfilled must bind all of these:
+- the exact request;
+- the data-part identities;
+- the input and output digests;
+- the policy digest;
+- the final destination;
+- the obligations that applied.
+
+No such evidence exists. AegisQ's offline experimental decision format is usable for synthetic integration design only. There is no production decision interface, no enforcement of actual payload transformation and no authenticated transformation evidence. So obligated requests stay denied until those requirements can be verified. P0a, P0b, G-SEC and G-CRYPTO are unchanged.
+
+### 2.4 What composition does not give
 
 - A clean result from every authority is not proof that an action is safe. It means that no applicable rule denied it under the facts each authority saw.
 - An authority decides only on the facts it receives. A data class that the client declares (IntelligenceOS today, C-3) or a worker tag that the worker reports about itself (ComputeMesh, C-5) is a claim, not a fact.
@@ -73,14 +101,21 @@ Notes:
 
 Each interface has an ID, an owner on each side, a state and a gate. "AegisQ side" means work in this repository. Nothing marked gated is to be built before its approvals are recorded in docs/reviews/LEDGER.toml by the owner.
 
-### I-1 AegisQ → Sandbox: restriction overlay (`broker.restrictions/v1`)
+### I-1 AegisQ → Sandbox: restriction overlay (`broker.restrictions/v2`)
 
-- **Exists on Sandbox's side.** ADR-052, `code/crates/policy/src/restrictions.rs`. The format is `{version, issuer, id, source_digest, allow: [{host, ports?}]}`, compiled to a forbid on `net.resolve` and `net.connect` unless an entry matches. An empty `allow` denies every destination. The overlay can only take authority away.
-- **AegisQ side:** not built. It would come from `aegisq policy resolve` (the effective policy) as a host list. **Gated** on P0a and G-SEC, which ADR-052 itself records.
+- **Exists on Sandbox's side, proposed.** ADR-058 (Marioiubas/sandbox, branch `phase4-restrictive-composition`, corrected 2026-12-20 at `812a933`) is a versioned successor to ADR-052's `broker.restrictions/v1`, which keeps its meaning. A v2 overlay has three parts:
+  - **`persistent`** holds workload-persistent restrictions: the allowed destinations and an isolation floor. They bind every request, retry, reroute, fallback and relocation.
+  - **`destinations`** holds destination-bound obligations (transforms per category and data part, required evidence). They close their destination (`transform_required`), because the broker applies no transforms and verifies no evidence.
+  - **`request`** may appear only in restrictions that a `broker exec` request carries. It holds request-specific obligations, which close every destination. It also holds `rerouted_from`: if a destination a rerouted or fallen-back request was first bound for carries obligations or evidence in any composed overlay, every destination is closed for that request.
+
+  Restrictions travel with the workload in its `broker exec` request. A host overlay takes effect only after the host user approves its exact digest. Only `stage: static` over `data: synthetic` is accepted.
+- **AegisQ side:** the export mapping from AegisQ's decision is AegisQ's to own, and it is not built. Overlays are hand-written static files over synthetic data. The mapping would come from `aegisq policy resolve` (the effective policy) and per-part `obligations` (AQ-02(b)). **Gated** on P0a and G-SEC.
+- **Shared contract:** proposed under `IntelligenceOS/contracts/restrictive-composition` (Marioiubas/intelligenceos, branch `contracts/restrictive-composition`, `2b8effc`), for joint review by AegisQ and Sandbox. It has negative fixtures for reroute, fallback, relocation, missing evidence, mismatched payload and undeclared reroute, and every one denies. An agent wrote it; it is unreviewed.
 - **Required before use:**
   - **C-1:** an absent overlay must be a deny wherever one is required (see section 5).
+  - **The orchestrator declares reroutes.** The broker cannot link a connection to data meant for another destination. IntelligenceOS must name the original destinations in `request.rerouted_from` on every reroute and fallback, and carry the restrictions on every retry and relocation. An undeclared reroute breaks the contract, and the broker does not detect it.
   - **Mapping is lossy.** The broker has no data-class facts, so a per-host list cannot express "this host for `internal` only". The export must list only destinations that the policy allows for the **highest class the session can carry**. Without a declared bound, that is the highest class in the policy, and the export is the empty list if no destination allows it.
-  - The overlay is unsigned today (ADR-052 "Not done"). Signing it is G-CRYPTO work on AegisQ's side.
+  - The overlay is unsigned (ADR-058 open question 3). Signing it is G-CRYPTO work. Until then, the integrity check is the host user's digest approval.
 
 ### I-2 AegisQ → IntelligenceOS: evidence envelopes
 
@@ -157,7 +192,7 @@ Numbered for the planned SECURITY_INVARIANTS.md and ADVERSARIAL_TEST_MATRIX.md. 
 - **N-2** A missing, late, malformed or unknown-version answer from a mandatory authority is a deny.
 - **N-3** Effective obligations are the union. An incompatible or unverifiable obligation is a deny.
 - **N-4** No obligated outcome (`allow-with-transform`, `reroute`) executes through a component that cannot carry and enforce its obligations.
-- **N-5** A reroute is decided afresh by every authority for its new destination.
+- **N-5** A reroute or fallback is decided afresh by every authority for its new destination. It keeps every protection of its original destination: obligations accumulate by union. Sandbox side: ADR-058 `request.rerouted_from`. AegisQ side: S-10.2, I-24.
 - **N-6** Relaxed modes (record, shadow, learn, audit) never produce authorization evidence.
 - **N-7** No application data leaves before authentication, every mandatory decision, every transform and a durable intent record have succeeded.
 - **N-8** No production cryptographic key, or credential that reaches one, is given to the general ComputeMesh worker pool.
@@ -171,14 +206,14 @@ Numbered for the planned SECURITY_INVARIANTS.md and ADVERSARIAL_TEST_MATRIX.md. 
 
 1. **Not gated, AegisQ side:** I-2 envelopes from existing 1.x reports, and keeping I-3 stable. These change no security decision.
 2. **Gated on AQ-04 and the data-policy review:** the complete `Decision` (credential scope, limits, provenance digest), then I-4's request and response schema as a specification.
-3. **Gated on P0a and G-SEC:** the I-1 overlay export, and any I-4 code.
+3. **Gated on P0a and G-SEC:** the I-1 overlay export, and any I-4 code. Until then, I-1 is static synthetic overlays plus the shared contract's negative fixtures.
 4. **Gated on G-CRYPTO:** signing of the overlay, the reports and the ledger.
 5. **Other repositories, by their owner:** C-1 to C-7, and C-9.
 
 ## 8. Decisions needed from the owner
 
 1. Answered 2026-12-19: gaps C-1 to C-7 are filed as issues in their repositories (section 5).
-2. Which component owns the common lattice and the decision schema of section 3. IntelligenceOS is the composer, but the schema must not be changeable by one authority alone.
+2. Answered 2026-12-20 in part (section 2.3). AegisQ owns the semantic decision and the export mapping, and Sandbox owns `broker.restrictions/v2`. Shared versioned interfaces live under `IntelligenceOS/contracts/` with joint review, so no single authority can change them. Who owns the common lattice of section 3 is not yet named.
 3. The session class bound for I-1 (section 4): per session, per workspace, or the policy-wide maximum.
 4. Whether Chronos and Constellation belong in Noetform at all. Neither is a policy or execution component today.
 5. Answered 2026-12-20: C-9 is filed in Marioiubas/codeproof and Marioiubas/intelligenceos (section 5).

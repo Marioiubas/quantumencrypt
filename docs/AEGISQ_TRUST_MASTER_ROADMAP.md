@@ -116,7 +116,17 @@ Pseudonymization is not anonymization, and post-quantum transport does not stop 
 
 ### P6: Noetform integration
 
-Sandbox, ComputeMesh, CodeProof, NeuralSurgeon, Chronos and IntelligenceOS, through narrow interfaces. No component may override a deny from another mandatory authority: the effective authorization is the intersection, the effective obligations the union. The repositories were surveyed on 2026-12-19 (with Constellation, which the owner also named), and the proposed specification is [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md): the interfaces, the outcome lattice, invariants N-1 to N-12, and gaps C-1 to C-8 found in the other repositories. Specification only; the gateway, overlay and signing interfaces stay gated.
+Sandbox, ComputeMesh, CodeProof, NeuralSurgeon, Chronos and IntelligenceOS, through narrow interfaces. No component may override a deny from another mandatory authority: the effective authorization is the intersection, the effective obligations the union. The repositories were surveyed on 2026-12-19 (with Constellation, which the owner also named), and the proposed specification is [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md): the interfaces, the outcome lattice, invariants N-1 to N-12, and gaps C-1 to C-8 found in the other repositories. Specification only; the gateway, overlay and signing interfaces stay gated. Owner decision of 2026-12-20, recorded in the specification's section 2.3:
+- Sandbox owns egress and credential brokering.
+- AegisQ owns classification, data-policy decisions, transformation semantics and cryptographic policy.
+- Key custody is with AegisQ or an external KMS.
+- IntelligenceOS orchestrates.
+- AegisQ's gateway integrates with Sandbox rather than duplicating it.
+
+Following that decision:
+- Sandbox's ADR-058 (`broker.restrictions/v2`) was corrected so that a reroute keeps its original destination's protections.
+- A shared contract with negative fixtures is proposed under IntelligenceOS/contracts/, for joint review.
+- Both use static synthetic overlays only, and obligated requests stay denied.
 
 ### P7: Production assurance
 
@@ -142,7 +152,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 2. AQ-08: answered 2026-12-18, `cap-std` approved and used.
 3. CI: answered 2026-12-18, Fuzz and Perf moved to the runner CI uses. The runner itself must be online for any of them to run.
 4. Pure Rust: answered 2026-12-18, rewrite all tooling in Rust; for the OpenSSL C and Go harnesses, write Rust versions, test both, and keep or revert each on the evidence.
-5. Noetform: answered 2026-12-18; the repositories were named on 2026-12-19. Gaps C-1 to C-7 were filed as issues in their repositories on 2026-12-19. Open: the other decisions in section 8 of NOETFORM_INTEGRATION_SPEC.md (ownership of the decision schema, the class bound of the Sandbox overlay, and whether Chronos and Constellation belong in Noetform).
+5. Noetform: answered 2026-12-18; the repositories were named on 2026-12-19. Gaps C-1 to C-7 were filed as issues in their repositories on 2026-12-19. Ownership, composition and the shared-contract location were answered on 2026-12-20 (section 2.3 there). Still open in its section 8: the owner of the common lattice, the class bound of the Sandbox overlay, and whether Chronos and Constellation belong in Noetform.
 6. FORMAL_POLICY_SPEC.md FP-2 and FP-4: answered 2026-12-20 (waivers may not authorise unaddressed sources or views; conflicting reroutes deny in every path) and fixed. I-24 resolved 2026-12-20 in the direction the owner's invariant states: a rerouted request carries the transforms its original destination requires as well as the target's (FORMAL_POLICY_SPEC S-10.2, D-11). It only adds transforms.
 
 ## Deliverables and their state
