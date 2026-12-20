@@ -1,0 +1,149 @@
+# Discovery accuracy report
+
+Status: **proposed, agent-written, unreviewed.** It records what was measured on 2026-12-20 and what was found while measuring. It is not a security claim. A finding that the scanner reports is evidence that the named algorithm appears at that place; the absence of findings is not evidence that a system uses no vulnerable cryptography (see section 4).
+
+This is step P1.1 (rerun both corpora at the current revision) and the first pass of P1.2 (why recall is low outside Rust) of [AEGISQ_TRUST_MASTER_ROADMAP.md](AEGISQ_TRUST_MASTER_ROADMAP.md).
+
+## 1. Summary
+
+- Both corpora were rerun at `d60854e` (1.1.0-dev). The cryptography corpus gives **exactly the figures recorded at 0.6.0-dev**: the Go, Python, Java, TypeScript, C# and Rust syntax analysis that landed since then changed no count on it. The roadmap called those figures stale; they are current, and they are low.
+- Precision is high wherever there are enough findings to say so. Recall is not: 0.79 for Rust, 0.06 to 0.14 for the other training languages, and 0.11 (95% interval 0.05 to 0.24) on the 44-label holdout.
+- Of the 264 training-split misses, 212 (80%) are algorithm names that appear outside any cryptographic API call: JOSE algorithm tables (`"RS256"`, `A128KW`), TLS cipher-suite constants, `ring` algorithm constants, enum and class constants. The rules match API call sites only. These are real uses of the algorithms, so they are misses for an inventory, not label errors.
+- 37 misses are API calls the rules do not cover, most of them **verification** calls (`ecdsa.Verify`, `rsa.VerifyPSS`, `key.verify`) and HMAC and hash constructors. The rules cover the signing side of several APIs and not the verifying side.
+- **Two coverage defects** (section 4): a file in a language AegisQ has no rules for is counted as seen and then dropped without a counter, a warning or a mark in any report format; and vendored directories are pruned before they are counted. A directory of Swift and Elixir code that generates RSA-1024 keys scans as "0 findings" and passes `--fail-on low`.
+- The AI corpus (experimental, UNREVIEWED) also matches its baseline: holdout precision 1.00, recall 0.86 (0.79 to 0.91); training recall 0.75.
+- No proposed P1 target can be assessed. The holdout sets are small, and all labels were written by agent sessions of the same orchestrating session that wrote the rules, so they do not meet the gate's "labelled independently" condition (section 6).
+
+## 2. Method
+
+| Item | Value |
+|---|---|
+| Revision | `d60854e` on `dev/2.x` |
+| Scanner | `aegisq` 1.1.0-dev, release profile, default features (`ast` on); for the AI corpus, also `experimental-ai` |
+| Corpus | `tests/corpus/MANIFEST.toml` and `AI_MANIFEST.toml`, fetched with `cargo xtask corpus fetch`. Each archive was checked against its pinned SHA-256 and each extracted tree against its stamp |
+| Commands | `cargo xtask corpus-eval --aegisq <bin> [--details]`, `cargo xtask corpus-eval-ai --aegisq <bin> [--details]` |
+| Gate result | Both: "no regression from the baseline", exit 0 |
+| Intervals | 95% Wilson score intervals, computed from the tp, fp and fn counts the eval prints |
+
+Misses were classified from `--details`, which lists training-split misses only. **Holdout misses were not opened**, so that the holdout stays unused for tuning. The classification was made by an agent: regular expressions over the source line of each miss, then a reading of every line the expressions left unclassified (19) and of every line they put under "API call or type with no rule" for Python, Go, Java and Rust (32), which moved 7 lines to other causes. It is a triage, not a labelled result.
+
+## 3. Results
+
+### 3.1 Cryptography corpus
+
+| Split | Language | Labels | TP | FP | FN | Precision (95% CI) | Recall (95% CI) |
+|---|---|---:|---:|---:|---:|---|---|
+| train | Rust | 217 | 172 | 0 | 45 | 1.000 (0.98–1.00) | 0.793 (0.73–0.84) |
+| train | JavaScript | 107 | 11 | 0 | 96 | 1.000 (0.74–1.00) | 0.103 (0.06–0.17) |
+| train | Python | 68 | 4 | 0 | 64 | 1.000 (0.51–1.00) | 0.059 (0.02–0.14) |
+| train | Java | 34 | 4 | 0 | 30 | 1.000 (0.51–1.00) | 0.118 (0.05–0.27) |
+| train | Go | 22 | 3 | 0 | 19 | 1.000 (0.44–1.00) | 0.136 (0.05–0.33) |
+| train | TypeScript | 11 | 1 | 2 | 10 | 0.333 (0.06–0.79) | 0.091 (0.02–0.38) |
+| train | all | 459 | 195 | 2 | 264 | 0.990 (0.96–1.00) | 0.425 (0.38–0.47) |
+| holdout | Rust | 41 | 5 | 0 | 36 | 1.000 (0.57–1.00) | 0.122 (0.05–0.26) |
+| holdout | JavaScript | 3 | 0 | 0 | 3 | – | 0.000 (0.00–0.56) |
+| holdout | all | 44 | 5 | 0 | 39 | 1.000 (0.57–1.00) | 0.114 (0.05–0.24) |
+
+There is no C#, C or C++ package, so there is no figure for those languages at all.
+
+The two TypeScript false positives are the measurement effect the corpus README records: each finding is one or two lines above its label (`providers/bankid-no.ts` 143 against 145, `providers/line.ts` 92 against 93), so each pair counts as one false positive and one miss. The labels were left as written. Precision on TypeScript is therefore a statement about line attribution, from three findings, and says little.
+
+### 3.2 AI corpus (experimental, UNREVIEWED)
+
+| Split | By | Name | Labels | TP | FP | FN | Precision (95% CI) | Recall (95% CI) |
+|---|---|---|---:|---:|---:|---:|---|---|
+| holdout | kind | ai-sdk | 40 | 39 | 0 | 1 | 1.000 (0.91–1.00) | 0.975 (0.87–1.00) |
+| holdout | kind | ai-model | 53 | 43 | 0 | 10 | 1.000 (0.92–1.00) | 0.811 (0.69–0.89) |
+| holdout | kind | ai-endpoint | 21 | 16 | 0 | 5 | 1.000 (0.81–1.00) | 0.762 (0.55–0.89) |
+| holdout | kind | agent-framework | 2 | 2 | 0 | 0 | 1.000 (0.34–1.00) | 1.000 (0.34–1.00) |
+| holdout | kind | vector-db | 2 | 2 | 0 | 0 | 1.000 (0.34–1.00) | 1.000 (0.34–1.00) |
+| holdout | all | all | 118 | 102 | 0 | 16 | 1.000 (0.96–1.00) | 0.864 (0.79–0.91) |
+| train | kind | ai-sdk | 36 | 36 | 0 | 0 | 1.000 (0.90–1.00) | 1.000 (0.90–1.00) |
+| train | kind | ai-endpoint | 26 | 18 | 0 | 8 | 1.000 (0.82–1.00) | 0.692 (0.50–0.83) |
+| train | kind | ai-model | 18 | 6 | 1 | 12 | 0.857 (0.49–0.97) | 0.333 (0.16–0.56) |
+| train | kind | agent-framework | 8 | 5 | 0 | 3 | 1.000 (0.57–1.00) | 0.625 (0.31–0.86) |
+| train | kind | mcp-server | 2 | 1 | 0 | 1 | 1.000 (0.21–1.00) | 0.500 (0.09–0.91) |
+| train | kind | vector-db | 5 | 5 | 0 | 0 | 1.000 (0.57–1.00) | 1.000 (0.57–1.00) |
+| train | kind | ai-credential | 0 | 0 | 1 | 0 | 0.000 (0.00–0.79) | – |
+| train | all | all | 95 | 71 | 2 | 24 | 0.973 (0.91–0.99) | 0.747 (0.65–0.82) |
+
+By language, holdout recall runs from 0.69 (Go, 13 labels) to 1.00 (TypeScript, 7 labels); every per-language holdout row has 31 labels or fewer. The training `ai-credential` false positive is a placeholder in a docstring (`export OPENAI_API_KEY="your-api-key"` in a usage example). The training `ai-model` misses are mostly model-name constants in Go and Rust provider tables, the same shape as the cryptography corpus's identifier misses.
+
+### 3.3 Why the cryptography corpus misses (training split, 264 misses)
+
+| Cause | Rust | JavaScript | Python | Java | Go | TypeScript | All |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Algorithm identifier outside an API call | 37 | 81 | 46 | 27 | 13 | 8 | **212** |
+| API call or type with no rule | 2 | 10 | 16 | 1 | 6 | 2 | **37** |
+| Analysis limit (wrapper, import alias, default value) | 3 | 5 | 2 | 2 | 0 | 0 | **12** |
+| Label question (a bench function name) | 3 | 0 | 0 | 0 | 0 | 0 | **3** |
+| Total | 45 | 96 | 64 | 30 | 19 | 10 | 264 |
+
+**Identifiers outside a call (212).** Examples: `HS256: hmac(256)` and `"ECDH-ES+A128KW": ecdh(...)` in jose's algorithm tables; `SigningMethodES256 = &SigningMethodECDSA{"ES256", ...}` in golang-jwt; `alg.equals(JWSAlgorithm.ES256)` in nimbus-jose-jwt; `"ES384": ECAlgorithm(...)` and `"kty": "RSA"` in PyJWT; `&PKCS_ECDSA_P256_SHA256` in rcgen; `tls12::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` in rustls. The rules are written for API call sites (`source.rs`: "regular-expression rules over cryptographic API call sites"), so none of these can match, and no syntax analysis changes that. They are nonetheless where these libraries decide which algorithm runs, and a migration inventory needs them. Matching them needs a vocabulary of algorithm identifiers per ecosystem (JOSE, TLS suites, SSH, X.509 OIDs, library constants) with precision controls, because the same strings occur in messages and documentation.
+
+**API calls with no rule (37).**
+- Verification is not covered where signing is: Go `ecdsa.Verify`, `ed25519.Verify`, `rsa.VerifyPKCS1v15`, `rsa.VerifyPSS`; Python `key.verify(..., padding.PKCS1v15(), ...)`. An inventory that sees a signer and not its verifiers understates what a signature migration breaks.
+- HMAC and hash constructors: Go `hmac.New`, Python `hmac.new`, `hashlib.sha256` used as a value, `hashes.SHA256` referenced without a call.
+- Python `padding.PSS(`, `Ed448PublicKey` and `Ed448PrivateKey`.
+- `ring` key-pair types (`EcdsaKeyPair::generate_pkcs8`, `RsaKeyPair::generate`).
+- node-forge (`forge.hmac.create`, `forge.aes.createEncryptionCipher`, `forge.pki.encryptRsaPrivateKey`, `forge.kem.rsa.create`), WebCrypto algorithm names in option bags (`{ name: "PBKDF2" }`) and `hkdf(...)` with its digest argument.
+
+**Analysis limits (12).** Calls to same-file helpers that are not single-parameter pass-through wrappers (node-forge `_sha1`, nimbus `AlgorithmParametersHelper.getInstance("OAEP", ...)`, rcgen `ecdsa_from_pkcs8`), a value chosen by a conditional (`let rsa_key_pair_from = if is_pkcs8 { ... }`), an imported name used without its module prefix (`ECDSA(self.hash_alg())` after `from ... import ECDSA`, where the rule expects `ec.ECDSA(`), and a key size given as a default (`options?.modulusLength ?? 2048`).
+
+**Label questions (3).** rustls labels three benchmark function names (`fn bench_x25519`, `fn bench_ecdh_p256`, `fn bench_ecdh_p384`). The labelling rules exclude test names and helper-function names. Whether these labels stand is for an independent labeller to decide; they were not changed.
+
+**What this says about the syntax analysis.** It does what it was built for, on what the rules match: multi-line calls, same-file constants, and no matches in strings or comments (no false positive among the 194 training findings outside TypeScript, whose two are line offsets). The corpus shows that the limit on recall is what the rules try to match, not how they match it.
+
+## 4. Coverage: incomplete scans that read as clean
+
+Measured at `d60854e` with the release binary.
+
+**DA-1. Files in unsupported languages are dropped silently.** A directory holding `x.swift` (CryptoKit P-256) and `m.ex` (`:crypto.generate_key(:rsa, {1024, 65537})`) gives:
+
+- text: "0 findings ... No findings at or above 'low'.";
+- `--fail-on low`: exit 0;
+- JSON `stats`: `files_seen: 2, files_scanned: 0`, with every `skipped_*` counter 0 and `warnings: []`;
+- SARIF: no results, and no `invocations` or notes in the run;
+- Markdown: no mention of the two files.
+
+The only trace is the difference between `files_seen` and `files_scanned` in JSON, which no output names or explains. A reader, or a CI gate built on `--fail-on`, cannot tell this result from a scan that analysed both files and found nothing. This is exactly what P1 says must not happen ("Do not treat incomplete scans or unknown assets as safe").
+
+**DA-2. Vendored and dependency directories are pruned uncounted.** With `node_modules/`, `vendor/`, `.hidden/` and `src/` each holding the same RSA-1024 Python file, the scan reports `src/` and `.hidden/`. The other two are absent from every count (`files_seen: 2`, `skipped_excluded: 0`) and from every message. Skipping vendored code by default is documented in `--help` (`--include-vendored`). Not saying in the report that it happened, or how much was skipped, is the defect: a vendored copy of a cryptographic library is as much an inventory item as the code that calls it.
+
+**DA-3. The Markdown limitations text is out of date.** It says "Python, Java and Go are also parsed ...; other languages use line rules only". TypeScript and JavaScript, C# and Rust are parsed as well. It also gives no list of what this scan could not analyse.
+
+**Not checked here, and needed before P1 step 5 is closed:** archives and container layers that are skipped or partly read; files over the size cap and binaries (these are counted in `skipped_too_large` and `skipped_binary`, but no text output mentions them); syntax-analysis fallbacks (`syntax_fallbacks`); unreadable files and permission errors; and files excluded by `--exclude`.
+
+**Proposed change (P1 step 5, not built).** Make incompleteness part of every result:
+
+1. Count each skip by reason, unsupported language and pruned directories included, and list the languages that were skipped with their file counts.
+2. Put a `complete: false` flag with the reasons in JSON and CBOM, a run-level note in SARIF, and a banner above the findings in text and Markdown ("N files were not analysed: ...").
+3. Add a flag so that an incomplete scan fails a CI gate (for example `--fail-on-incomplete`), and decide whether it should be the default when `--fail-on` is given. That decision changes the CLI's behaviour under the stability contract, so it belongs to the owner.
+
+## 5. What the numbers do not show
+
+- **No absolute recall for real systems.** The corpus is 12 packages, chosen for dense cryptographic vocabulary, and only scoped files count. Findings outside them are neither credited nor penalised.
+- **Precision of 1.00 is not a precision guarantee.** It means none of the 194 training findings outside TypeScript fell on an unlabelled line of a scoped file. Negative controls are few: one scoped file with no labels.
+- **Config, certificates, keys, dependency manifests, binaries, KMS exports and container images** are not in either corpus, so they have no accuracy figure.
+- **Critical-risk patterns** (classically broken algorithms and short keys) are not a separate split, so the roadmap's 95% recall target for them cannot be measured from this corpus.
+
+## 6. Against the proposed P1 targets
+
+| Proposed target | Can it be assessed now? |
+|---|---|
+| Precision at least 98% on supported patterns | No. Holdout precision rests on 5 findings (lower bound 0.57). |
+| Recall at least 90% on supported cryptographic patterns | No, and the observed holdout recall (0.11) is far below it. It also depends on what "supported" means: by the rules' own scope (API call sites) most misses are unsupported patterns, by an inventory's scope they are misses. This report counts them as misses. |
+| Recall at least 95% on critical-risk patterns and the AI inventory | No. There is no critical-risk split; AI holdout recall is 0.86 (0.79 to 0.91). |
+| Gate: targets count only on a held-out set labelled independently | Not met. All labels, holdout included, were written by agent sessions run by the orchestrating session that also ran the rule-writing agents (corpus README, "Labelling method"). Separate agent contexts are not independent human labelling. |
+
+## 7. Next steps (P1)
+
+In the order they would raise accuracy most per unit of work, and each subject to the corpus gate (no language may lose precision or recall):
+
+1. **DA-1 and DA-2** (section 4): make every skip counted and visible, and incompleteness able to fail CI. This changes no recall figure, but it is the difference between "nothing found" and "nothing looked at".
+2. **Verification-side and constructor rules** (section 3.3): Go `Verify*` and `hmac.New`, Python `verify`, `hmac.new`, `hashlib.*`, `padding.PSS`, Ed448, `ring` key-pair types, node-forge. These are ordinary API patterns of the kind the rules already handle.
+3. **Algorithm-identifier vocabulary**, starting with JOSE (`RS256` to `EdDSA`, `A128KW`, `ECDH-ES`, `PBES2`) and TLS cipher-suite names: 212 of 264 training misses. This needs its own precision design (an identifier in a string is not always a use), and its own negative controls.
+4. **Independent labels.** New packages, a C# and a C or C++ package first, labelled by a person who has not written rules, in the three splits the roadmap lists. Until then no target in section 6 can be claimed.
+5. **Cross-file analysis** (imports, helpers in other files), after the above, as the roadmap's step 4 orders it.
+
+This report changes no code, label or baseline. The two corpus baselines remain as committed.
