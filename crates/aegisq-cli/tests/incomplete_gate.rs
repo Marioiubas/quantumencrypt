@@ -269,3 +269,30 @@ fn content_not_analysed_inside_an_archive_fails_the_gate() {
     assert!(r["findings"].as_array().unwrap().is_empty());
     expect(&["scan", s(&t), "--fail-on", "low", "--allow-incomplete"], 0);
 }
+
+/// DA-7: a scan that analysed nothing, and an archive in a format AegisQ
+/// does not read, are coverage failures that reach the gate and every
+/// output format. Before, both scans read as complete with no findings.
+#[test]
+fn nothing_analysed_and_unread_archives_are_failures_in_every_format() {
+    let empty = tempfile::tempdir().unwrap();
+    let xz = tempfile::tempdir().unwrap();
+    std::fs::write(xz.path().join("src.tar.xz"), b"\xfd7zXZ\x00\x00\x04").unwrap();
+    for (t, why) in
+        [(&empty, "no file was analysed (0 seen)"), (&xz, "1 archive or compressed file in a format AegisQ does not read (xz 1)")]
+    {
+        let (text, _) = expect(&["scan", s(t), "--fail-on", "critical"], 1);
+        assert!(text.contains("INCOMPLETE SCAN (evidence: inconclusive)") && text.contains(why), "{text}");
+        let dir = tempfile::tempdir().unwrap();
+        let out = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+        let (cbom, sarif, md, js) = (out("r.cdx.json"), out("r.sarif"), out("r.md"), out("r.json"));
+        expect(&["scan", s(t), "--cbom", &cbom, "--sarif", &sarif, "--markdown", &md, "--json", &js], 0);
+        for path in [&cbom, &sarif, &md, &js] {
+            let body = std::fs::read_to_string(path).unwrap();
+            assert!(body.contains(why), "{path} lacks {why:?}");
+        }
+        let js: Value = serde_json::from_str(&std::fs::read_to_string(&js).unwrap()).unwrap();
+        assert_eq!(js["coverage"]["complete"], false);
+        assert_eq!(js["coverage"]["evidence_status"], "inconclusive");
+    }
+}

@@ -40,6 +40,7 @@ mod fsread;
 pub mod fuzz;
 pub mod kms;
 pub mod material;
+pub mod notebook;
 pub mod protocols;
 pub mod source;
 pub mod suppress;
@@ -254,6 +255,12 @@ pub struct ScanStats {
     /// the JSON stats when zero.
     #[serde(skip_serializing_if = "is_zero")]
     pub artefact_parts_not_analysed: usize,
+    /// Archives and compressed files in a format AegisQ does not read (xz,
+    /// bzip2, zstd, 7z, rar, ar, a gzip stream that holds no tar...), by
+    /// format: their content is not analysed (DA-7). Left out of the JSON
+    /// stats when empty.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub unread_archives: BTreeMap<String, usize>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -279,7 +286,8 @@ pub struct CoverageGap {
     pub class: GapClass,
     /// Stable, kebab-case: `unsupported-language`, `dependency-directory`,
     /// `too-large`, `unreadable`, `unlistable-directory`,
-    /// `syntax-fallback`, `artefact-content`; `excluded-path`, `excluded-directory`,
+    /// `syntax-fallback`, `artefact-content`, `unread-archive`,
+    /// `nothing-analysed`; `excluded-path`, `excluded-directory`,
     /// `terraform-state`, `metadata-directory`, `binary`,
     /// `not-recognised`, `link-or-special`.
     pub kind: &'static str,
@@ -308,6 +316,10 @@ impl ScanStats {
             *self.unsupported_languages.entry(lang.clone()).or_default() += n;
         }
         self.syntax_fallbacks += member.syntax_fallbacks;
+        self.skipped_unreadable += member.skipped_unreadable;
+        for (format, n) in &member.unread_archives {
+            *self.unread_archives.entry(format.clone()).or_default() += n;
+        }
     }
 
     /// Everything this scan did not analyse, failures first, one entry per
@@ -334,6 +346,26 @@ impl ScanStats {
                      scans them, --exclude declares them out of scope)",
                     plural(n, "directory was", "directories were")
                 ),
+            ));
+        }
+        let n: usize = self.unread_archives.values().sum();
+        if n > 0 {
+            let by: Vec<String> = self.unread_archives.iter().map(|(f, c)| format!("{f} {c}")).collect();
+            out.push(fail(
+                "unread-archive",
+                n,
+                format!(
+                    "{n} {} in a format AegisQ does not read ({}): content not analysed",
+                    plural(n, "archive or compressed file", "archives or compressed files"),
+                    by.join(", ")
+                ),
+            ));
+        }
+        if self.files_scanned == 0 {
+            out.push(fail(
+                "nothing-analysed",
+                0,
+                format!("no file was analysed ({} seen): a scan that read nothing is not evidence about anything", self.files_seen),
             ));
         }
         if self.artefact_parts_not_analysed > 0 {
@@ -364,8 +396,11 @@ impl ScanStats {
                 out.push(fail(kind, n, format!("{n} {} {why}", plural(n, one, many))));
             }
         }
-        let metadata = self.skipped_directories_total - self.skipped_code_directories - self.skipped_excluded_directories;
-        let by_user = self.skipped_excluded - self.skipped_tfstate;
+        // Saturating: `ScanStats` is public, and stats built by hand need not
+        // keep total >= parts; a wrapped count would read as millions.
+        let metadata =
+            self.skipped_directories_total.saturating_sub(self.skipped_code_directories).saturating_sub(self.skipped_excluded_directories);
+        let by_user = self.skipped_excluded.saturating_sub(self.skipped_tfstate);
         for (kind, n, one, many, what, declared_by) in [
             ("excluded-path", by_user, "file", "files", "matched --exclude", "--exclude"),
             (
@@ -470,6 +505,86 @@ fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|b| *b == 0)
 }
 
+/// A file's text: UTF-16 with a byte-order mark decoded (DA-7: such files,
+/// common for C# and PowerShell on Windows, hold NUL bytes and were skipped
+/// as binary), anything else read as UTF-8 with invalid bytes replaced.
+/// Line breaks are kept, so line numbers are the file's.
+pub(crate) fn decoded_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    utf16_text(bytes).map_or_else(|| String::from_utf8_lossy(bytes), std::borrow::Cow::Owned)
+}
+
+fn utf16_text(bytes: &[u8]) -> Option<String> {
+    let little = match bytes.get(..2)? {
+        [0xFF, 0xFE] => true,
+        [0xFE, 0xFF] => false,
+        _ => return None,
+    };
+    let units = bytes[2..].as_chunks::<2>().0.iter().map(|&c| if little { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) });
+    Some(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
+}
+
+/// The archive or compression format of `bytes` when it is one AegisQ does
+/// not read (DA-7): its content is not analysed, which before read as a
+/// binary file, a declared scope exclusion. Gzip reaches here only when it
+/// does not hold a readable tar.
+fn unread_archive_format(bytes: &[u8]) -> Option<&'static str> {
+    const MAGIC: &[(&[u8], &str)] = &[
+        (b"\x1f\x8b", "gzip"),
+        (b"\xfd7zXZ\x00", "xz"),
+        (b"\x28\xb5\x2f\xfd", "zstd"),
+        (b"7z\xbc\xaf\x27\x1c", "7z"),
+        (b"Rar!\x1a\x07", "rar"),
+        (b"\x04\x22\x4d\x18", "lz4"),
+        (b"LZIP", "lzip"),
+        (b"\x1f\x9d", "compress"),
+        (b"MSCF\x00\x00\x00\x00", "cab"),
+        (b"xar!", "xar"),
+        (b"!<arch>\n", "ar"),
+    ];
+    if bytes.len() >= 4 && bytes.starts_with(b"BZh") && bytes[3].is_ascii_digit() {
+        return Some("bzip2");
+    }
+    MAGIC.iter().find(|(m, _)| bytes.starts_with(m)).map(|(_, f)| *f)
+}
+
+/// The extension whose rules an extensionless script gets from its `#!`
+/// line (DA-7): `#!/usr/bin/env python3` is Python. Interpreters of
+/// languages without rules map to their extension, so the file is counted
+/// as that language; an interpreter on no list gives `None`.
+fn shebang_ext(bytes: &[u8]) -> Option<&'static str> {
+    let first = bytes.strip_prefix(b"#!")?;
+    let line = &first[..first.iter().position(|&b| b == b'\n').unwrap_or(first.len()).min(256)];
+    let line = std::str::from_utf8(line).ok()?;
+    let mut words = line.split_whitespace();
+    let mut prog = words.next()?.rsplit('/').next()?;
+    if prog == "env" {
+        prog = words.find(|w| !w.starts_with('-') && !w.contains('='))?;
+        prog = prog.rsplit('/').next()?;
+    }
+    let name = prog.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    Some(match name {
+        "python" | "pypy" | "ipython" => "py",
+        "node" | "nodejs" | "deno" | "bun" => "js",
+        "ts-node" | "tsx" => "ts",
+        "ruby" | "jruby" => "rb",
+        "php" => "php",
+        "groovy" => "groovy",
+        "kotlin" => "kts",
+        "scala" => "scala",
+        "perl" => "pl",
+        "sh" | "bash" | "dash" | "ash" | "zsh" | "ksh" | "mksh" | "busybox" => "sh",
+        "pwsh" | "powershell" => "ps1",
+        "lua" | "luajit" => "lua",
+        "Rscript" => "r",
+        "tclsh" | "wish" => "tcl",
+        "elixir" => "exs",
+        "escript" => "erl",
+        "julia" => "jl",
+        "runghc" | "runhaskell" => "hs",
+        _ => return None,
+    })
+}
+
 /// Scan a single file's bytes with line rules only. `rel_path` is used for
 /// reporting only.
 pub fn scan_bytes(rel_path: &str, bytes: &[u8], now: OffsetDateTime, stats: &mut ScanStats) -> Vec<Finding> {
@@ -508,6 +623,8 @@ fn scan_bytes_xref(
     }
     .unwrap_or(rel_path);
     let ext = Path::new(file_name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    // An extensionless script names its language in its `#!` line (DA-7).
+    let ext = ext.or_else(|| shebang_ext(bytes).map(str::to_string));
     let mut kinds: Vec<&'static str> = Vec::new();
     let mut out = Vec::new();
 
@@ -542,16 +659,27 @@ fn scan_bytes_xref(
         return f;
     }
     // Archives, executables and image layers, before the binary-file skip.
+    let counted = session.not_analysed;
     if let Some(found) = binary::dispatch(rel_path, bytes, stats, session) {
         stats.files_scanned += 1;
         *stats.by_kind.entry(found.kind.into()).or_default() += 1;
         return found.findings;
     }
-    if is_binary(bytes) {
+    // An archive its reader could not read is already counted (DA-6).
+    if let Some(format) = unread_archive_format(bytes).filter(|_| session.not_analysed == counted) {
+        *stats.unread_archives.entry(format.into()).or_default() += 1;
+        session.warn(
+            rel_path,
+            format_args!("a {format} archive or compressed file, a format AegisQ does not read: its content was not analysed"),
+        );
+        return out;
+    }
+    let utf16 = utf16_text(bytes);
+    if utf16.is_none() && is_binary(bytes) {
         stats.skipped_binary += 1;
         return out;
     }
-    let text = String::from_utf8_lossy(bytes);
+    let text = utf16.map_or_else(|| String::from_utf8_lossy(bytes), std::borrow::Cow::Owned);
 
     if let Some(f) = deps::scan_manifest(file_name, rel_path, &text) {
         kinds.push("manifest");
@@ -561,17 +689,37 @@ fn scan_bytes_xref(
         kinds.push(found.kind);
         out.extend(found.findings);
     }
-    let lang = ext.as_deref().and_then(source::Lang::from_extension);
-    if let Some(l) = ext.as_deref().and_then(unsupported_language) {
+    // A notebook's code cells get the rules of the kernel's language, with
+    // findings at the notebook's own lines (DA-7).
+    let nb = if ext.as_deref() == Some("ipynb") {
+        let nb = notebook::code(&text);
+        if nb.is_none() {
+            stats.skipped_unreadable += 1;
+            session.warn(rel_path, "not a readable Jupyter notebook: its code was not analysed");
+        }
+        nb
+    } else {
+        None
+    };
+    let code_ext: Option<String> = match &nb {
+        Some(n) => n.ext.map(str::to_string),
+        None => ext.clone(),
+    };
+    let code: &str = nb.as_ref().map_or(&*text, |n| n.text.as_str());
+    let lang = code_ext.as_deref().and_then(source::Lang::from_extension);
+    if let Some(l) = code_ext.as_deref().and_then(unsupported_language) {
         *stats.unsupported_languages.entry(l.into()).or_default() += 1;
+    }
+    if let Some(n) = nb.as_ref().filter(|n| n.ext.is_none()) {
+        *stats.unsupported_languages.entry(format!("notebook kernel {}", n.kernel)).or_default() += 1;
     }
     let mut analysis = None;
     if let Some(lang) = lang {
         kinds.push(lang.label());
-        let grammar = ext.as_deref().and_then(ast::Grammar::for_extension).filter(|g| g.is_enabled());
+        let grammar = code_ext.as_deref().and_then(ast::Grammar::for_extension).filter(|g| g.is_enabled());
         analysis = match grammar.filter(|_| syntax && cfg!(feature = "ast")) {
             Some(g) => {
-                let a = analyze_guarded(|| ast::analyze(g, &text));
+                let a = analyze_guarded(|| ast::analyze(g, code));
                 match a {
                     Some(_) => {
                         stats.syntax_analysed += 1;
@@ -583,15 +731,35 @@ fn scan_bytes_xref(
             }
             None => None,
         };
-        let mut scanned = source::scan_source_full(lang, rel_path, &text, analysis.as_ref());
-        if let Some(x) = xref.filter(|_| session.depth == 0 && cfg!(feature = "experimental-helpers")) {
-            x.add(lang, rel_path, &mut scanned, |line| suppress::reason_at(&text, line));
+        let mut scanned = source::scan_source_full(lang, rel_path, code, analysis.as_ref());
+        match &nb {
+            Some(n) => {
+                kinds.push("notebook");
+                for f in &mut scanned.findings {
+                    if let Some(l) = f.location.line {
+                        f.location.line = n.lines.get(l - 1).copied().or(Some(l));
+                    }
+                    f.notes.push(
+                        "in a Jupyter notebook: line numbers in the other notes count the code cells joined, \
+                         not the notebook's lines"
+                            .into(),
+                    );
+                }
+            }
+            None => {
+                if let Some(x) = xref.filter(|_| session.depth == 0 && cfg!(feature = "experimental-helpers")) {
+                    x.add(lang, rel_path, &mut scanned, |line| suppress::reason_at(&text, line));
+                }
+            }
         }
         out.extend(scanned.findings);
     }
     if session.ai {
         let mut w = Vec::new();
-        let found = ai::scan_text(file_name, rel_path, &text, lang, analysis.as_ref(), &mut w);
+        // A notebook's AI assets are read from the file as written, so that
+        // their lines are the file's.
+        let (ai_lang, ai_analysis) = if nb.is_some() { (None, None) } else { (lang, analysis.as_ref()) };
+        let found = ai::scan_text(file_name, rel_path, &text, ai_lang, ai_analysis, &mut w);
         session.ai_assets.extend(found);
         session.warnings.append(&mut w);
     }
@@ -621,7 +789,7 @@ fn scan_bytes_xref(
         for k in kinds {
             *stats.by_kind.entry(k.into()).or_default() += 1;
         }
-    } else if !ext.as_deref().is_some_and(|e| unsupported_language(e).is_some()) {
+    } else if !code_ext.as_deref().is_some_and(|e| unsupported_language(e).is_some()) && nb.is_none() && ext.as_deref() != Some("ipynb") {
         stats.not_recognised += 1;
     }
     out
@@ -774,12 +942,12 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 // An artefact's own bytes carry no `aegisq:ignore` comments:
                 // its module applies them to each text member it scans.
                 if opts.honor_suppressions && !found.is_empty() && session.handled == handled {
-                    stats.suppressed += suppress::apply(&String::from_utf8_lossy(&bytes), &mut found);
+                    stats.suppressed += suppress::apply(&decoded_text(&bytes), &mut found);
                 }
                 findings.extend(found);
                 let mut assets = std::mem::take(&mut session.ai_assets);
                 if opts.honor_suppressions && !assets.is_empty() && session.handled == handled {
-                    suppress::apply_ai(&String::from_utf8_lossy(&bytes), &mut assets);
+                    suppress::apply_ai(&decoded_text(&bytes), &mut assets);
                 }
                 ai_assets.append(&mut assets);
             }
@@ -947,7 +1115,14 @@ mod tests {
         assert_eq!((s.files_seen, s.files_scanned, s.not_recognised), (3, 0, 0));
         let langs: Vec<(&str, usize)> = s.unsupported_languages.iter().map(|(l, n)| (l.as_str(), *n)).collect();
         assert_eq!(langs, [("elixir", 1), ("shell", 1), ("swift", 1)]);
-        assert_eq!(s.incomplete_because(), ["3 files in languages AegisQ has no rules for (elixir 1, shell 1, swift 1)"]);
+        assert_eq!(
+            s.incomplete_because(),
+            [
+                "3 files in languages AegisQ has no rules for (elixir 1, shell 1, swift 1)",
+                // DA-7: and nothing at all was analysed.
+                "no file was analysed (3 seen): a scan that read nothing is not evidence about anything",
+            ]
+        );
     }
 
     /// DA-2: dependency and build directories that are not entered are
@@ -1384,5 +1559,121 @@ mod tests {
         let r = scan_one("app.tar", &tar_of(&[("a.py", E::File(RSA_1024_PY.as_bytes()))]));
         assert_eq!(r.findings.len(), 1);
         assert!(r.stats.incomplete_because().is_empty(), "{:?}", r.stats.incomplete_because());
+    }
+
+    /// DA-7: each of these scanned as complete with no finding before, while
+    /// the RSA-1024 (or MD5) in them went unread.
+    #[test]
+    fn da_7_files_that_read_as_clean_without_being_analysed() {
+        let scan_tree = |files: &[(&str, &[u8])]| {
+            let d = tempfile::tempdir().unwrap();
+            for (name, bytes) in files {
+                let p = d.path().join(name);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, bytes).unwrap();
+            }
+            scan(d.path(), &ScanOptions::default()).unwrap()
+        };
+        let names = |r: &ScanResult| -> Vec<(String, Option<usize>, String)> {
+            let mut v: Vec<_> =
+                r.findings.iter().map(|f| (f.location.path.clone(), f.location.line, f.algorithm.as_ref().unwrap().name.clone())).collect();
+            v.sort();
+            v
+        };
+        let row = |p: &str, l: usize, n: &str| (p.to_string(), Some(l), n.to_string());
+
+        // Extensionless scripts get their interpreter's rules; a shell
+        // script counts as shell; an interpreter on no list is text.
+        let py = format!("#!/usr/bin/env python3.11\n{RSA_1024_PY}");
+        let r = scan_tree(&[
+            ("bin/tool", py.as_bytes()),
+            ("bin/gen", b"#!/bin/bash\nopenssl genrsa 1024\n"),
+            ("bin/odd", b"#!/usr/bin/awk -f\n{ print }\n"),
+            ("bin/data", b"no shebang\n"),
+        ]);
+        assert_eq!(names(&r), [row("bin/tool", 3, "RSA-1024")]);
+        assert_eq!(r.stats.unsupported_languages.get("shell"), Some(&1));
+        assert_eq!(r.stats.not_recognised, 2);
+
+        // UTF-16 with a byte-order mark, both byte orders, and an
+        // `aegisq:ignore` comment in UTF-16 is honoured.
+        let cs = "using System.Security.Cryptography;\nclass A {\n  void F() { var m = MD5.Create(); }\n  void G() { var m = MD5.Create(); } // aegisq:ignore legacy checksum\n}\n";
+        let le: Vec<u8> = [0xFF, 0xFE].into_iter().chain(cs.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let be: Vec<u8> = [0xFE, 0xFF].into_iter().chain(cs.encode_utf16().flat_map(u16::to_be_bytes)).collect();
+        let r = scan_tree(&[("A.cs", &le), ("B.cs", &be)]);
+        assert_eq!(names(&r), [row("A.cs", 3, "MD5"), row("A.cs", 4, "MD5"), row("B.cs", 3, "MD5"), row("B.cs", 4, "MD5")]);
+        assert_eq!(r.findings.iter().filter(|f| f.suppressed.is_some()).count(), 2);
+        assert_eq!(r.stats.skipped_binary, 0);
+
+        // Archives in formats AegisQ does not read are coverage failures,
+        // not binary files; a gzip of one source file is one of them.
+        let gz = binary::oci::tests::gz(RSA_1024_PY.as_bytes());
+        let r = scan_tree(&[
+            ("a.py.gz", &gz),
+            ("s.tar.xz", b"\xfd7zXZ\x00\x00\x04"),
+            ("s.tar.bz2", b"BZh91AY&SY"),
+            ("s.tar.zst", b"\x28\xb5\x2f\xfd\x00"),
+            ("s.7z", b"7z\xbc\xaf\x27\x1c\x00\x04"),
+            ("libx.a", b"!<arch>\nx.o/"),
+            ("ok.py", b"x = 1\n"),
+        ]);
+        let formats: Vec<(&str, usize)> = r.stats.unread_archives.iter().map(|(f, n)| (f.as_str(), *n)).collect();
+        assert_eq!(formats, [("7z", 1), ("ar", 1), ("bzip2", 1), ("gzip", 1), ("xz", 1), ("zstd", 1)]);
+        assert_eq!(r.stats.skipped_binary, 0);
+        assert_eq!(
+            r.stats.incomplete_because(),
+            ["6 archives or compressed files in a format AegisQ does not read (7z 1, ar 1, bzip2 1, gzip 1, xz 1, zstd 1): content not analysed"]
+        );
+
+        // Notebooks: code cells at the notebook's lines; a kernel without
+        // rules is counted as such; an unreadable notebook is unreadable.
+        let nb = "{\n \"cells\": [\n  {\"cell_type\": \"code\", \"source\": [\n   \"from cryptography.hazmat.primitives.asymmetric import rsa\\n\",\n   \"k = rsa.generate_private_key(public_exponent=65537, key_size=1024)\\n\"\n  ]}\n ],\n \"metadata\": {}\n}\n";
+        let r_nb = r#"{"cells": [{"cell_type": "code", "source": ["library(openssl)"]}], "metadata": {"kernelspec": {"language": "R"}}}"#;
+        let r = scan_tree(&[("n.ipynb", nb.as_bytes()), ("r.ipynb", r_nb.as_bytes()), ("bad.ipynb", b"{not json")]);
+        assert_eq!(names(&r), [row("n.ipynb", 5, "RSA-1024")]);
+        assert_eq!(r.stats.unsupported_languages.get("r"), Some(&1));
+        assert_eq!(r.stats.skipped_unreadable, 1);
+        assert_eq!(r.stats.not_recognised, 0);
+        assert_eq!(r.stats.by_kind.get("notebook"), Some(&1));
+
+        // Nothing analysed is never complete: an empty tree, docs only.
+        for files in [&[][..], &[("README.md", &b"# x\n"[..])][..]] {
+            let r = scan_tree(files);
+            assert_eq!(r.stats.files_scanned, 0);
+            assert!(r.stats.incomplete_because().iter().any(|w| w.starts_with("no file was analysed")), "{:?}", r.stats);
+        }
+    }
+
+    /// Every counter that means something in scope was not analysed is a
+    /// coverage failure of its own kind (docs/COMPLETENESS_MATRIX.md C1 to
+    /// C8 and C14), alone and with one file analysed.
+    #[test]
+    fn every_failure_counter_makes_the_scan_incomplete() {
+        let base = || ScanStats { files_seen: 2, files_scanned: 1, ..Default::default() };
+        type Set = Box<dyn Fn(&mut ScanStats)>;
+        let cases: Vec<(&str, Set)> = vec![
+            ("unsupported-language", Box::new(|s| _ = s.unsupported_languages.insert("swift".into(), 1))),
+            (
+                "dependency-directory",
+                Box::new(|s| {
+                    s.skipped_code_directories = 1;
+                    s.skipped_directories_total = 1;
+                }),
+            ),
+            ("too-large", Box::new(|s| s.skipped_too_large = 1)),
+            ("unreadable", Box::new(|s| s.skipped_unreadable = 1)),
+            ("unlistable-directory", Box::new(|s| s.skipped_unlistable_dirs = 1)),
+            ("syntax-fallback", Box::new(|s| s.syntax_fallbacks = 1)),
+            ("artefact-content", Box::new(|s| s.artefact_parts_not_analysed = 1)),
+            ("unread-archive", Box::new(|s| _ = s.unread_archives.insert("xz".into(), 1))),
+            ("nothing-analysed", Box::new(|s| s.files_scanned = 0)),
+        ];
+        assert!(base().incomplete_because().is_empty());
+        for (kind, set) in cases {
+            let mut s = base();
+            set(&mut s);
+            let failures: Vec<&str> = s.coverage_gaps().into_iter().filter(|g| g.class == GapClass::Failure).map(|g| g.kind).collect();
+            assert_eq!(failures, [kind]);
+        }
     }
 }
