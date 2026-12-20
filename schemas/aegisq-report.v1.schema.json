@@ -548,12 +548,26 @@
             }
           ]
         },
+        "runtime_selections": {
+          "description": "Each call behind `uncertainties`, in path and line order. Left out\nwhen empty.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuntimeSelection"
+          }
+        },
         "scope": {
           "description": "The scope against which completeness is measured.",
           "$ref": "#/$defs/Scope"
         },
         "scope_exclusions": {
           "description": "Intentional exclusions, each with the flag or documented default\nthat declared it. Not analysed, but not failures.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageItem"
+          }
+        },
+        "uncertainties": {
+          "description": "Uncertainty records (COMPLETENESS_MATRIX C16), one per kind: what\nwas analysed but could not be resolved, such as an algorithm chosen\nat run time. Not findings and not coverage failures: they change\nneither `complete` nor the exit status. An uncertain use is unknown,\nnever safe. Left out when empty.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/CoverageItem"
@@ -925,6 +939,40 @@
           "type": "string",
           "const": "unknown"
         }
+      ]
+    },
+    "RuntimeSelection": {
+      "description": "One call that selects a cryptographic algorithm at run time from a\nvalue the scan did not resolve (`hashlib.new(name)`).",
+      "type": "object",
+      "properties": {
+        "api": {
+          "description": "The selection API (`hashlib.new`, `JCA getInstance`...).",
+          "type": "string"
+        },
+        "evidence": {
+          "description": "The line, trimmed and cut at 200 characters.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "`runtime-selected-algorithm`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "line",
+        "api",
+        "evidence"
       ]
     },
     "Scope": {

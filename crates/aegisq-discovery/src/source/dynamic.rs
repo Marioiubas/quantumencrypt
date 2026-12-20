@@ -1,0 +1,321 @@
+//! Runtime-selected algorithms (COMPLETENESS_MATRIX C16): calls that take
+//! the algorithm as a value the scan cannot resolve, such as
+//! `hashlib.new(name)`, `Cipher.getInstance(alg)`, `crypto.createHash(a)`
+//! or `EVP_get_digestbyname(s)`.
+//!
+//! Such a call uses *some* algorithm, chosen at run time: the scan can say
+//! neither which one nor that it is safe. It is reported as an uncertainty
+//! record, never as a finding, so the classification table (G-CRYPTO) is
+//! unchanged, and never dropped, so a scan with no findings does not read
+//! as a scan with nothing unresolved. A call whose argument the line rules
+//! or syntax analysis resolved has a finding on its line and no record.
+//!
+//! The patterns are a fixed list of selection APIs; a selection API not on
+//! the list is not reported (see the matrix, C16).
+
+use super::Lang;
+use regex::Regex;
+use serde::Serialize;
+use std::sync::LazyLock;
+
+/// One call that selects an algorithm at run time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuntimeSelection {
+    /// Stable: `runtime-selected-algorithm`.
+    pub kind: &'static str,
+    pub path: String,
+    /// 1-based.
+    pub line: usize,
+    /// The selection API, as written in the pattern list (`hashlib.new`).
+    pub api: &'static str,
+    /// The line, trimmed and cut at 200 characters.
+    pub evidence: String,
+}
+
+/// The record kind.
+pub const KIND: &str = "runtime-selected-algorithm";
+
+struct Pattern {
+    lang: Lang,
+    api: &'static str,
+    /// Matches the callee up to and including its opening parenthesis.
+    re: &'static str,
+    /// The 0-based argument that selects the algorithm.
+    arg: usize,
+}
+
+const fn p(lang: Lang, api: &'static str, re: &'static str, arg: usize) -> Pattern {
+    Pattern { lang, api, re, arg }
+}
+
+const PATTERNS: &[Pattern] = &[
+    p(Lang::Python, "hashlib.new", r"\bhashlib\.new\(", 0),
+    p(
+        Lang::Jvm,
+        "JCA getInstance",
+        r"\b(?:Cipher|Signature|KeyAgreement|KEM|KeyPairGenerator|KeyGenerator|MessageDigest|Mac|SecretKeyFactory|KeyFactory)\.getInstance\(",
+        0,
+    ),
+    // Qualified by the module: a bare `createHash(` is matched only when
+    // the file imports it from `crypto` (module `imports`), so a helper of
+    // the same name (Auth.js's `createHash(message)`) is not.
+    p(
+        Lang::Js,
+        "node:crypto",
+        r"\bcrypto\.(?:createHash|createHmac|createCipheriv|createDecipheriv|createSign|createVerify|generateKeyPairSync|generateKeyPair|generateKeySync|generateKey|hkdfSync|hkdf)\(",
+        0,
+    ),
+    p(Lang::Js, "WebCrypto", r"\bsubtle\.(?:digest|generateKey|deriveKey|deriveBits|sign|verify|encrypt|decrypt)\(", 0),
+    p(Lang::Js, "WebCrypto", r"\bsubtle\.importKey\(", 2),
+    p(Lang::Js, "WebCrypto", r"\bsubtle\.(?:wrapKey|unwrapKey)\(", 3),
+    p(Lang::C, "OpenSSL by name", r"\b(?:EVP_get_digestbyname|EVP_get_cipherbyname|OBJ_txt2nid|OBJ_sn2nid|OBJ_ln2nid)\(", 0),
+    p(
+        Lang::C,
+        "OpenSSL fetch",
+        r"\b(?:EVP_MD_fetch|EVP_CIPHER_fetch|EVP_MAC_fetch|EVP_KDF_fetch|EVP_SIGNATURE_fetch|EVP_KEM_fetch|EVP_KEYEXCH_fetch|EVP_PKEY_CTX_new_from_name)\(",
+        1,
+    ),
+    p(
+        Lang::CSharp,
+        ".NET Create by name",
+        r"\b(?:HashAlgorithm|KeyedHashAlgorithm|HMAC|SymmetricAlgorithm|AsymmetricAlgorithm)\.Create\(",
+        0,
+    ),
+    p(Lang::CSharp, ".NET Create by name", r"\bCryptoConfig\.CreateFromName\(", 0),
+    p(Lang::Ruby, "OpenSSL::Digest/Cipher.new", r"\bOpenSSL::(?:Digest|Cipher)\.new\(|\bOpenSSL::PKey\.generate_key\(", 0),
+    p(Lang::Ruby, "OpenSSL::HMAC", r"\bOpenSSL::HMAC\.new\(", 1),
+    p(Lang::Ruby, "OpenSSL::HMAC", r"\bOpenSSL::HMAC\.(?:digest|hexdigest|base64digest)\(", 0),
+    p(Lang::Php, "hash()", r"(?:^|[^\w>:$.])(?:hash|hash_hmac|hash_init|hash_file|hash_pbkdf2)\(", 0),
+    p(Lang::Php, "openssl_encrypt()", r"(?:^|[^\w>:$.])(?:openssl_encrypt|openssl_decrypt|openssl_digest)\(", 1),
+];
+
+static COMPILED: LazyLock<Vec<(&'static Pattern, Regex)>> =
+    LazyLock::new(|| PATTERNS.iter().map(|p| (p, Regex::new(p.re).expect("runtime-selection pattern compiles"))).collect());
+
+static WEB_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bname\s*:\s*['"`]"#).expect("compiles"));
+
+/// Argument `n` of the call whose list starts after `open` in `text`,
+/// trimmed: `Some("")` if the list ends first (a default, not a
+/// selection), `None` if the line ends first.
+fn argument(text: &str, open: usize, n: usize) -> Option<&str> {
+    let b = text.as_bytes();
+    let (mut depth, mut k, mut start, mut quote, mut escaped) = (0usize, 0usize, open, None::<u8>, false);
+    for (i, &c) in b.iter().enumerate().skip(open) {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            b'"' | b'\'' | b'`' => quote = Some(c),
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth > 0 => depth -= 1,
+            b')' | b']' | b'}' => return (k == n).then(|| text[start..i].trim()).or(Some("")),
+            b',' if depth == 0 => {
+                if k == n {
+                    return Some(text[start..i].trim());
+                }
+                k += 1;
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether `arg`, a call's selecting argument, is a literal the line rules
+/// read or no argument at all, rather than a value chosen at run time. An
+/// interpolated string (`f"..."`, `` `${x}` ``, `"$x"` in PHP) is chosen at
+/// run time.
+fn is_literal(lang: Lang, arg: &str) -> bool {
+    let mut chars = arg.chars();
+    let Some(c) = chars.next() else { return true };
+    match c {
+        '\'' => true,
+        '"' => !(lang == Lang::Php && arg.contains('$')),
+        '`' => !arg.contains("${"),
+        // Python byte, raw and unicode prefixes; `f` is interpolation.
+        'b' | 'r' | 'u' | 'B' | 'R' | 'U' if lang == Lang::Python => matches!(chars.next(), Some('\'' | '"')),
+        '@' if lang == Lang::CSharp => matches!(chars.next(), Some('"')),
+        // WebCrypto's algorithm object: fixed when its `name` is a literal.
+        '{' if lang == Lang::Js => WEB_NAME.is_match(arg),
+        // A literal type in the JCA's `getInstance("AES" + mode)` is still
+        // built at run time; only an argument that is wholly literal counts.
+        _ => false,
+    }
+}
+
+/// Whether the match at `start` is a definition of a function of that
+/// name rather than a call (`function createHash(alg)`, `def new(`).
+fn is_definition(line: &str, start: usize) -> bool {
+    let before = line[..start].trim_end();
+    ["function", "function*", "def", "fn", "func", "sub"].iter().any(|k| before.ends_with(k))
+}
+
+/// Without syntax analysis: whether the end of `before` is inside a quoted
+/// string that opened on this line (a guess: it does not see strings that
+/// span lines).
+fn in_quotes(before: &str) -> bool {
+    let mut open: Option<char> = None;
+    let mut escaped = false;
+    for c in before.chars() {
+        match open {
+            Some(_) if escaped => escaped = false,
+            Some(_) if c == '\\' => escaped = true,
+            Some(q) if c == q => open = None,
+            Some(_) => {}
+            None if matches!(c, '"' | '\'' | '`') => open = Some(c),
+            None => {}
+        }
+    }
+    open.is_some()
+}
+
+/// What the patterns decide for one segment of text: the API of a call
+/// whose selecting argument is not a literal, `Some(None)` if every call
+/// found was decided as literal, `None` if none was found or decided.
+/// `accept(s)` says whether a match starting at byte `s` counts.
+fn decide(lang: Lang, text: &str, accept: &dyn Fn(usize) -> bool) -> Option<Option<&'static str>> {
+    let mut decided = None;
+    for (p, re) in COMPILED.iter().filter(|(p, _)| p.lang == lang) {
+        for m in re.find_iter(text) {
+            let call = m.start() + m.as_str().len() - m.as_str().trim_start_matches(|c: char| !c.is_alphanumeric()).len();
+            if !accept(call) || is_definition(text, call) {
+                continue;
+            }
+            match argument(text, m.end(), p.arg) {
+                Some(a) if !is_literal(lang, a) => return Some(Some(p.api)),
+                Some(_) => decided = Some(None),
+                None => {}
+            }
+        }
+    }
+    decided
+}
+
+/// The runtime selections in `text`, a file in `lang`. `lines_with_findings`
+/// (1-based) are lines where a finding was reported: their selection was
+/// resolved and is not recorded. With a syntax analysis, calls rendered on
+/// one logical line are read whole, and matches in comments and string
+/// literals are discarded.
+pub fn scan(
+    lang: Lang,
+    rel_path: &str,
+    text: &str,
+    syntax: Option<&crate::ast::Analysis>,
+    lines_with_findings: &std::collections::BTreeSet<usize>,
+) -> Vec<RuntimeSelection> {
+    let mut out = Vec::new();
+    let mut offset = 0;
+    let imports = super::imports::Imports::read(lang, text);
+    for (idx, raw) in text.split_inclusive('\n').enumerate() {
+        let line_start = offset;
+        offset += raw.len();
+        let line = raw.trim_end_matches(['\n', '\r']);
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || lang.is_comment(trimmed) || line.len() > 2000 || lines_with_findings.contains(&(idx + 1)) {
+            continue;
+        }
+        let live = |s: usize| match syntax {
+            Some(a) => !a.is_inert(line_start + s),
+            None => !in_quotes(&line[..s]),
+        };
+        let mut found = None;
+        // Logical lines first: they hold every argument of a call that
+        // spans lines, with constants resolved.
+        for call in syntax.and_then(|a| a.calls.get(&idx)).into_iter().flatten() {
+            if let Some(d) = decide(lang, &call.text, &|s| call.accepts(s)) {
+                found = found.or(d);
+            }
+        }
+        if found.is_none() {
+            found = decide(lang, line, &live).flatten();
+        }
+        if found.is_none() {
+            if let Some(q) = imports.qualify(line, idx) {
+                found = decide(lang, &q.text, &|s| q.origin(s).is_some_and(&live)).flatten();
+            }
+        }
+        if let Some(api) = found {
+            let mut evidence: String = trimmed.chars().take(200).collect();
+            if trimmed.chars().count() > 200 {
+                evidence.push('…');
+            }
+            out.push(RuntimeSelection { kind: KIND, path: rel_path.to_string(), line: idx + 1, api, evidence });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn apis(lang: Lang, src: &str) -> Vec<(usize, &'static str)> {
+        scan(lang, "x", src, None, &BTreeSet::new()).into_iter().map(|r| (r.line, r.api)).collect()
+    }
+
+    #[test]
+    fn values_chosen_at_run_time_are_recorded_and_literals_are_not() {
+        let py = "import hashlib\nh = hashlib.new(name)\nh = hashlib.new('md5')\nh = hashlib.new(f\"sha{n}\")\nh = hashlib.new(b'md5')\n# hashlib.new(name)\n";
+        assert_eq!(apis(Lang::Python, py), [(2, "hashlib.new"), (4, "hashlib.new")]);
+        let java = "Cipher c = Cipher.getInstance(alg);\nCipher d = Cipher.getInstance(\"AES/GCM/NoPadding\");\nMessageDigest m = MessageDigest.getInstance(cfg.digest(), p);\n";
+        assert_eq!(apis(Lang::Jvm, java), [(1, "JCA getInstance"), (3, "JCA getInstance")]);
+        let js = "crypto.createHash(a)\ncrypto.createHash('md5')\ncrypto.createHash(`sha${n}`)\ncrypto.createHash(`md5`)\nfunction createHash(alg) {}\nawait crypto.subtle.digest(alg, data)\ncreateHash(`${t}${secret}`)\nk.generateKey(pw, salt)\nsubtle.importKey(fmt, raw, { name: 'AES-GCM' }, false, u)\nsubtle.importKey('raw', raw, alg, false, u)\nsubtle.sign({ name: algName }, k, d)\n";
+        assert_eq!(apis(Lang::Js, js), [(1, "node:crypto"), (3, "node:crypto"), (6, "WebCrypto"), (10, "WebCrypto"), (11, "WebCrypto")]);
+        // A name imported from `crypto` is the module's.
+        let imported = "const { createHash } = require('node:crypto');\ncreateHash(alg);\ncreateHash('md5');\n";
+        assert_eq!(apis(Lang::Js, imported), [(2, "node:crypto")]);
+        let c = "const EVP_MD *md = EVP_get_digestbyname(name);\nmd = EVP_MD_fetch(NULL, alg, NULL);\nmd = EVP_MD_fetch(NULL, \"SHA256\", NULL);\n";
+        assert_eq!(apis(Lang::C, c), [(1, "OpenSSL by name"), (2, "OpenSSL fetch")]);
+        let cs = "var h = HashAlgorithm.Create(name);\nvar d = HashAlgorithm.Create(\"SHA256\");\nvar o = CryptoConfig.CreateFromName(n);\nvar e = HashAlgorithm.Create();\n";
+        assert_eq!(apis(Lang::CSharp, cs), [(1, ".NET Create by name"), (3, ".NET Create by name")]);
+        let rb = "d = OpenSSL::Digest.new(alg)\nd = OpenSSL::Digest.new('SHA256')\nh = OpenSSL::HMAC.digest(d, key, data)\nh = OpenSSL::HMAC.digest('SHA256', key, data)\n";
+        assert_eq!(apis(Lang::Ruby, rb), [(1, "OpenSSL::Digest/Cipher.new"), (3, "OpenSSL::HMAC")]);
+        let php = "$h = hash($algo, $d);\n$h = hash('md5', $d);\n$h = hash(\"sha$n\", $d);\n$o->hash($a);\n$c = openssl_encrypt($d, $method, $k);\n";
+        assert_eq!(apis(Lang::Php, php), [(1, "hash()"), (3, "hash()"), (5, "openssl_encrypt()")]);
+        // Go and Rust have no pattern yet (matrix row C16).
+        assert!(apis(Lang::Go, "h := crypto.Hash(id).New()\n").is_empty());
+    }
+
+    #[test]
+    fn without_syntax_analysis_quoted_text_is_not_a_call() {
+        assert!(apis(Lang::Js, "const s = \"crypto.createHash(x)\";\nlog('a \\' crypto.createHash(y)');\n").is_empty());
+        assert_eq!(apis(Lang::Js, "log(\"a\\\"\", crypto.createHash(y));\n"), [(1, "node:crypto")]);
+    }
+
+    #[test]
+    fn a_resolved_line_is_not_recorded_again() {
+        let src = "d = 'md5'\nh = hashlib.new(d)\n";
+        let resolved: BTreeSet<usize> = [2].into();
+        assert!(scan(Lang::Python, "x", src, None, &resolved).is_empty());
+        let r = scan(Lang::Python, "a.py", src, None, &BTreeSet::new());
+        assert_eq!(
+            r,
+            [RuntimeSelection { kind: KIND, path: "a.py".into(), line: 2, api: "hashlib.new", evidence: "h = hashlib.new(d)".into() }]
+        );
+    }
+
+    #[test]
+    fn every_pattern_compiles_and_ends_at_its_parenthesis() {
+        for (p, re) in COMPILED.iter() {
+            assert!(p.re.ends_with(r"\(") && re.captures_len() == 1, "{}", p.api);
+        }
+    }
+
+    #[test]
+    fn arguments_are_split_at_top_level_commas() {
+        let t = "f(a(b, c), [1, 2], 'x,y', {k: 1})";
+        assert_eq!([0, 1, 2, 3].map(|n| argument(t, 2, n)), [Some("a(b, c)"), Some("[1, 2]"), Some("'x,y'"), Some("{k: 1}")]);
+        assert_eq!(argument(t, 2, 4), Some(""), "past the last argument: none");
+        assert_eq!(argument("f()", 2, 0), Some(""));
+        assert_eq!(argument("f(a,", 2, 1), None, "the line ends first");
+    }
+}

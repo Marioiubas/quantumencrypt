@@ -26,6 +26,8 @@ Archive and image members count as files do: a member in a language without rule
 
 For an advisory job that must not fail on incompleteness, add `--allow-incomplete`. It changes the exit status only: findings at or above X still exit 1, the report still says `complete: false` and `evidence_status: "inconclusive"`, the gate outcome is `inconclusive`, and standard error says the run is not a security pass. Without `--fail-on` or `--fail-on-incomplete`, a scan is exploratory and exits 0 as before, with the verdict in every output. `--allow-incomplete` without `--fail-on`, or together with `--fail-on-incomplete`, is a usage error (exit 2).
 
+Since 1.1.0-dev, `coverage` may also carry `uncertainties` and `runtime_selections` (both left out when empty): calls that select their algorithm at run time from a value the scan did not resolve, such as `hashlib.new(name)` or `Cipher.getInstance(alg)`. They are neither findings nor coverage failures and change neither `complete` nor the exit status; what such a call uses is unknown, not safe. To review them, read `runtime_selections` (path, line, API and the line as evidence). Readers of the report schema need no change: the fields are additive.
+
 Tools that read AegisQ reports should treat a report whose `coverage.evidence_status` is `inconclusive` as inconclusive at best, never as a pass, unless their own acceptance requirements, set independently of the scan, explicitly accept the declared scope (docs/NOETFORM_INTEGRATION_SPEC.md, I-2 and I-3).
 
 ## In short

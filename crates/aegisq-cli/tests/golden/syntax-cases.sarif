@@ -19,6 +19,22 @@
             "outcome": "not-gated",
             "tripped_by": []
           },
+          "runtime_selections": [
+            {
+              "api": "node:crypto",
+              "evidence": "export const cipherFor = (key: Buffer, iv: Buffer) => createCipheriv(mode, key, iv);",
+              "kind": "runtime-selected-algorithm",
+              "line": 47,
+              "path": "ts/node-crypto.ts"
+            },
+            {
+              "api": "node:crypto",
+              "evidence": "return createHash(DIGEST).update(data).digest(\"hex\");",
+              "kind": "runtime-selected-algorithm",
+              "line": 49,
+              "path": "ts/node-crypto.ts"
+            }
+          ],
           "scope": {
             "exclude": [],
             "include_tfstate": false,
@@ -44,6 +60,13 @@
               "declared_by": "default: text formats without rules",
               "detail": "1 file: text that no detector recognised",
               "kind": "not-recognised"
+            }
+          ],
+          "uncertainties": [
+            {
+              "count": 2,
+              "detail": "2 calls select their algorithm at run time from a value the scan did not resolve (node:crypto 2): what they use is unknown, not safe",
+              "kind": "runtime-selected-algorithm"
             }
           ]
         }

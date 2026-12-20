@@ -4425,6 +4425,29 @@
         "declared_by": "default: text formats without rules"
       }
     ],
+    "uncertainties": [
+      {
+        "kind": "runtime-selected-algorithm",
+        "count": 2,
+        "detail": "2 calls select their algorithm at run time from a value the scan did not resolve (node:crypto 2): what they use is unknown, not safe"
+      }
+    ],
+    "runtime_selections": [
+      {
+        "kind": "runtime-selected-algorithm",
+        "path": "ts/node-crypto.ts",
+        "line": 47,
+        "api": "node:crypto",
+        "evidence": "export const cipherFor = (key: Buffer, iv: Buffer) => createCipheriv(mode, key, iv);"
+      },
+      {
+        "kind": "runtime-selected-algorithm",
+        "path": "ts/node-crypto.ts",
+        "line": 49,
+        "api": "node:crypto",
+        "evidence": "return createHash(DIGEST).update(data).digest(\"hex\");"
+      }
+    ],
     "gate": {
       "fail_on_incomplete": false,
       "allow_incomplete": false,

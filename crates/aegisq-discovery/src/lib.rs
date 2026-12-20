@@ -261,6 +261,12 @@ pub struct ScanStats {
     /// stats when empty.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub unread_archives: BTreeMap<String, usize>,
+    /// Calls that select an algorithm at run time from a value the scan
+    /// could not resolve (COMPLETENESS_MATRIX C16): uncertainty records,
+    /// not findings and not coverage failures. In the report's coverage,
+    /// not in the JSON stats.
+    #[serde(skip)]
+    pub runtime_selections: Vec<source::dynamic::RuntimeSelection>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -278,6 +284,10 @@ pub enum GapClass {
     /// Left out by the declared scope: by a flag the user gave, or by a
     /// documented default. Not analysed, but not a coverage failure.
     ScopeExclusion,
+    /// Analysed, but what it uses could not be resolved: an algorithm
+    /// selected at run time. Neither a finding nor a coverage failure, and
+    /// never evidence that nothing is there.
+    Uncertain,
 }
 
 /// One kind of thing a scan did not analyse, with how many and why.
@@ -320,6 +330,7 @@ impl ScanStats {
         for (format, n) in &member.unread_archives {
             *self.unread_archives.entry(format.clone()).or_default() += n;
         }
+        self.runtime_selections.extend(member.runtime_selections.iter().cloned());
     }
 
     /// Everything this scan did not analyse, failures first, one entry per
@@ -454,6 +465,26 @@ impl ScanStats {
                     declared_by: Some(declared_by),
                 });
             }
+        }
+        let n = self.runtime_selections.len();
+        if n > 0 {
+            let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+            for r in &self.runtime_selections {
+                *by.entry(r.api).or_default() += 1;
+            }
+            let by: Vec<String> = by.iter().map(|(a, c)| format!("{a} {c}")).collect();
+            out.push(CoverageGap {
+                class: GapClass::Uncertain,
+                kind: source::dynamic::KIND,
+                count: n,
+                detail: format!(
+                    "{n} {} at run time from a value the scan did not resolve ({}): what {} is unknown, not safe",
+                    plural(n, "call selects its algorithm", "calls select their algorithm"),
+                    by.join(", "),
+                    plural(n, "it uses", "they use")
+                ),
+                declared_by: None,
+            });
         }
         out
     }
@@ -732,6 +763,14 @@ fn scan_bytes_xref(
             None => None,
         };
         let mut scanned = source::scan_source_full(lang, rel_path, code, analysis.as_ref());
+        let resolved: std::collections::BTreeSet<usize> = scanned.findings.iter().filter_map(|f| f.location.line).collect();
+        let mut selections = source::dynamic::scan(lang, rel_path, code, analysis.as_ref(), &resolved);
+        if let Some(n) = &nb {
+            for r in &mut selections {
+                r.line = n.lines.get(r.line - 1).copied().unwrap_or(r.line);
+            }
+        }
+        stats.runtime_selections.append(&mut selections);
         match &nb {
             Some(n) => {
                 kinds.push("notebook");
@@ -1647,6 +1686,55 @@ mod tests {
     /// Every counter that means something in scope was not analysed is a
     /// coverage failure of its own kind (docs/COMPLETENESS_MATRIX.md C1 to
     /// C8 and C14), alone and with one file analysed.
+    /// C16: a call that selects its algorithm at run time from a value the
+    /// scan cannot resolve is an uncertainty record, not a finding and not
+    /// a coverage failure, on disk, in a notebook and inside an archive.
+    /// Before, it left nothing: no finding, and a complete scan.
+    #[test]
+    fn c16_runtime_selected_algorithms_are_uncertainty_records() {
+        use binary::oci::tests::{tar_of, E};
+        let d = tempfile::tempdir().unwrap();
+        let nb = "{\n \"cells\": [\n  {\n   \"cell_type\": \"code\",\n   \"source\": [\n    \"import hashlib\\n\",\n    \"h = hashlib.new(n)\\n\"\n   ]\n  }\n ],\n \"metadata\": {},\n \"nbformat\": 4\n}\n";
+        let member = tar_of(&[("c.py", E::File(b"import hashlib\nh = hashlib.new(alg)\n"))]);
+        let files: &[(&str, &[u8])] = &[
+            ("a.py", b"import hashlib\n# hashlib.new(name) in a comment\nh = hashlib.new(name)\nm = hashlib.new('md5')\n"),
+            ("b.ts", b"import { createHash } from 'crypto';\nconst d = 'md5';\ncreateHash(d);\nconst s = \"createHash(x)\";\n"),
+            ("n.ipynb", nb.as_bytes()),
+            ("app.tar", &member),
+        ];
+        for (name, bytes) in files {
+            std::fs::write(d.path().join(name), bytes).unwrap();
+        }
+        let r = scan(d.path(), &ScanOptions::default()).unwrap();
+        let mut got: Vec<(String, usize, &str)> = r.stats.runtime_selections.iter().map(|x| (x.path.clone(), x.line, x.api)).collect();
+        got.sort();
+        let nb_line = nb.lines().position(|l| l.contains("hashlib.new")).unwrap() + 1;
+        let mut want = vec![("a.py".to_string(), 3, "hashlib.new"), ("n.ipynb".to_string(), nb_line, "hashlib.new")];
+        // With syntax analysis the constant is resolved (a finding, so no
+        // record) and the string literal is inert; without it, the line is
+        // a runtime selection.
+        if !cfg!(feature = "ast") {
+            want.push(("b.ts".to_string(), 3, "node:crypto"));
+        }
+        let tar_member = got.iter().find(|(p, ..)| p.contains("c.py")).cloned();
+        got.retain(|(p, ..)| !p.contains("c.py"));
+        want.sort();
+        assert_eq!(got, want);
+        let (path, line, _) = tar_member.expect("a member's runtime selection is recorded");
+        assert!(path.starts_with("app.tar") && line == 2, "{path}:{line}");
+        if cfg!(feature = "ast") {
+            assert!(r.findings.iter().any(|f| f.location.path == "b.ts" && f.location.line == Some(3)), "resolved: a finding");
+        }
+        assert!(r.findings.iter().any(|f| f.location.path == "a.py" && f.location.line == Some(4)), "a literal is a finding");
+        // Neither findings nor failures: the scan stays complete, and the
+        // records are listed as uncertain.
+        assert!(r.stats.incomplete_because().is_empty(), "{:?}", r.stats.incomplete_because());
+        let uncertain: Vec<_> = r.stats.coverage_gaps().into_iter().filter(|g| g.class == GapClass::Uncertain).collect();
+        assert_eq!(uncertain.len(), 1);
+        assert_eq!((uncertain[0].kind, uncertain[0].count), ("runtime-selected-algorithm", r.stats.runtime_selections.len()));
+        assert!(uncertain[0].detail.ends_with("what they use is unknown, not safe"), "{}", uncertain[0].detail);
+    }
+
     #[test]
     fn every_failure_counter_makes_the_scan_incomplete() {
         let base = || ScanStats { files_seen: 2, files_scanned: 1, ..Default::default() };

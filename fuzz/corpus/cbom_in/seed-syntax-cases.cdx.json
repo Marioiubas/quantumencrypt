@@ -3004,6 +3004,10 @@
         "value": "1 file: text that no detector recognised"
       },
       {
+        "name": "aegisq:coverage.uncertainty",
+        "value": "2 calls select their algorithm at run time from a value the scan did not resolve (node:crypto 2): what they use is unknown, not safe"
+      },
+      {
         "name": "aegisq:coverage.gate",
         "value": "not gated"
       }

@@ -444,6 +444,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         meta_props.push(prop("coverage.scope", &c.scope.statement));
         meta_props.extend(c.incomplete_because().map(|r| prop("coverage.failure", r)));
         meta_props.extend(c.scope_exclusions.iter().map(|x| prop("coverage.scopeExclusion", &x.detail)));
+        meta_props.extend(c.uncertainties.iter().map(|x| prop("coverage.uncertainty", &x.detail)));
         if let Some(g) = &c.gate {
             meta_props.push(prop("coverage.gate", g.outcome.label()));
         }

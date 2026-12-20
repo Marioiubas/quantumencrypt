@@ -4,6 +4,9 @@ use crate::{pct, Report, AI_LIMITS};
 use aegisq_policy::{AssessedFinding, Priority};
 use std::fmt::Write;
 
+/// Runtime selections listed in Markdown; JSON has them all.
+const SHOWN_SELECTIONS: usize = 20;
+
 fn esc(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
 }
@@ -108,8 +111,21 @@ pub fn to_markdown(report: &Report) -> String {
             }
             let _ = writeln!(o);
         }
+        if !c.uncertainties.is_empty() {
+            let _ = writeln!(o, "Unresolved, analysed but not findings (unknown, not safe):\n");
+            for u in &c.uncertainties {
+                let _ = writeln!(o, "- {}", esc(&u.detail));
+            }
+            for r in c.runtime_selections.iter().take(SHOWN_SELECTIONS) {
+                let _ = writeln!(o, "  - `{}:{}` {}", esc(&r.path), r.line, esc(&r.api));
+            }
+            if c.runtime_selections.len() > SHOWN_SELECTIONS {
+                let _ = writeln!(o, "  - ... and {} more (all in `--format json`)", c.runtime_selections.len() - SHOWN_SELECTIONS);
+            }
+            let _ = writeln!(o);
+        }
         if let Some(g) = &c.gate {
-            let _ = writeln!(o, "**Gate:** {}.\n", esc(g.outcome.label()));
+            let _ = writeln!(o, "**Gate:** {}{}.\n", esc(g.outcome.label()), esc(&crate::text::unresolved_note(c)));
         }
     }
 

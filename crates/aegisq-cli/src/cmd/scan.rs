@@ -6,7 +6,7 @@ use aegisq_discovery::binary::oci;
 use aegisq_discovery::{scan, scan_kms_exports, ScanOptions, ScanResult};
 use aegisq_discovery::{GapClass, LANGUAGES_WITH_RULES};
 use aegisq_policy::assess_all;
-use aegisq_report::{Coverage, CoverageItem, Gate, GateOutcome, Report, Scope};
+use aegisq_report::{Coverage, CoverageItem, Gate, GateOutcome, Report, RuntimeSelection, Scope};
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -406,15 +406,27 @@ fn coverage(a: &ScanArgs, stats: &aegisq_discovery::ScanStats) -> Coverage {
         syntax_analysis: !a.no_syntax,
         languages_with_rules: LANGUAGES_WITH_RULES.iter().map(|l| l.to_string()).collect(),
     };
-    let (mut failures, mut exclusions) = (Vec::new(), Vec::new());
+    let (mut failures, mut exclusions, mut uncertain) = (Vec::new(), Vec::new(), Vec::new());
     for g in stats.coverage_gaps() {
         let item = CoverageItem { kind: g.kind.into(), count: g.count, detail: g.detail, declared_by: g.declared_by.map(Into::into) };
         match g.class {
             GapClass::Failure => failures.push(item),
             GapClass::ScopeExclusion => exclusions.push(item),
+            GapClass::Uncertain => uncertain.push(item),
         }
     }
-    Coverage::new(scope, failures, exclusions)
+    let sites = stats
+        .runtime_selections
+        .iter()
+        .map(|r| RuntimeSelection {
+            kind: r.kind.into(),
+            path: r.path.clone(),
+            line: r.line,
+            api: r.api.into(),
+            evidence: r.evidence.clone(),
+        })
+        .collect();
+    Coverage::new(scope, failures, exclusions).with_uncertainties(uncertain, sites)
 }
 
 /// The exit-status gate: `--fail-on` fails on findings at or above the

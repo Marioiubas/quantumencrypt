@@ -296,3 +296,45 @@ fn nothing_analysed_and_unread_archives_are_failures_in_every_format() {
         assert_eq!(js["coverage"]["evidence_status"], "inconclusive");
     }
 }
+
+/// C16: an algorithm selected at run time is an uncertainty record in every
+/// format: not a finding, not a coverage failure, and never hidden by a
+/// passing gate.
+#[test]
+fn runtime_selected_algorithms_are_uncertain_in_every_format() {
+    let t = tempfile::tempdir().unwrap();
+    std::fs::write(t.path().join("a.py"), "import hashlib\ndef h(name, d):\n    return hashlib.new(name, d)\n").unwrap();
+    let why =
+        "1 call selects its algorithm at run time from a value the scan did not resolve (hashlib.new 1): what it uses is unknown, not safe";
+    let (text, _) = expect(&["scan", s(&t), "--fail-on", "high"], 0);
+    assert!(text.contains("Coverage: complete for the declared scope"), "{text}");
+    assert!(
+        text.contains("Unresolved (not findings; unknown, not safe):") && text.contains(why) && text.contains("a.py:3  hashlib.new"),
+        "{text}"
+    );
+    assert!(text.contains("Gate: passed for the declared scope; 1 runtime-selected algorithm was not evaluated"), "{text}");
+    let dir = tempfile::tempdir().unwrap();
+    let out = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+    let (cbom, sarif, md, js) = (out("r.cdx.json"), out("r.sarif"), out("r.md"), out("r.json"));
+    expect(&["scan", s(&t), "--cbom", &cbom, "--sarif", &sarif, "--markdown", &md, "--json", &js], 0);
+    for path in [&cbom, &sarif, &md, &js] {
+        let body = std::fs::read_to_string(path).unwrap();
+        assert!(body.contains(why), "{path} lacks {why:?}");
+    }
+    let js: Value = serde_json::from_str(&std::fs::read_to_string(&js).unwrap()).unwrap();
+    let c = &js["coverage"];
+    assert_eq!((c["complete"].as_bool(), c["evidence_status"].as_str()), (Some(true), Some("complete-for-declared-scope")));
+    assert_eq!(c["coverage_failures"], serde_json::json!([]));
+    assert_eq!(c["uncertainties"][0]["kind"], "runtime-selected-algorithm");
+    assert_eq!(
+        c["runtime_selections"],
+        serde_json::json!([{"kind": "runtime-selected-algorithm", "path": "a.py", "line": 3, "api": "hashlib.new", "evidence": "return hashlib.new(name, d)"}])
+    );
+    assert_eq!(js["findings"], serde_json::json!([]), "not a finding");
+    // Nothing to record: the fields are left out.
+    let none = tempfile::tempdir().unwrap();
+    std::fs::write(none.path().join("a.py"), "x = 1\n").unwrap();
+    let (body, _) = expect(&["scan", s(&none), "--format", "json"], 0);
+    let c: Value = serde_json::from_str::<Value>(&body).unwrap()["coverage"].clone();
+    assert!(c.get("uncertainties").is_none() && c.get("runtime_selections").is_none(), "{c}");
+}

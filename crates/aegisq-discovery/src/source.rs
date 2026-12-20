@@ -447,6 +447,7 @@ struct Compiled {
     re: Regex,
 }
 
+pub mod dynamic;
 mod helpers;
 mod imports;
 pub use helpers::{module_name, CallSite, CrossFile, Helper, SourceScan, MAX_ALGORITHMS};

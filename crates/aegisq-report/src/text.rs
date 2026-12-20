@@ -4,6 +4,19 @@ use crate::{pct, Report, AI_LIMITS};
 use aegisq_policy::Priority;
 use std::fmt::Write;
 
+/// Runtime selections listed in text and Markdown; JSON has them all.
+const SHOWN_SELECTIONS: usize = 20;
+
+/// After the gate's outcome: the unresolved uses it did not evaluate, so
+/// that a pass is never read as covering them.
+pub(crate) fn unresolved_note(c: &crate::Coverage) -> String {
+    match c.runtime_selections.len() {
+        0 => String::new(),
+        1 => "; 1 runtime-selected algorithm was not evaluated".into(),
+        n => format!("; {n} runtime-selected algorithms were not evaluated"),
+    }
+}
+
 fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
@@ -70,8 +83,20 @@ pub fn to_text(report: &Report, min: Priority) -> String {
                 let _ = writeln!(o, "    - {} ({})", x.detail, x.declared_by.as_deref().unwrap_or("declared"));
             }
         }
+        if !c.uncertainties.is_empty() {
+            let _ = writeln!(o, "  Unresolved (not findings; unknown, not safe):");
+            for u in &c.uncertainties {
+                let _ = writeln!(o, "    - {}", u.detail);
+            }
+            for r in c.runtime_selections.iter().take(SHOWN_SELECTIONS) {
+                let _ = writeln!(o, "      {}:{}  {}", r.path, r.line, r.api);
+            }
+            if c.runtime_selections.len() > SHOWN_SELECTIONS {
+                let _ = writeln!(o, "      ... and {} more (all in --format json)", c.runtime_selections.len() - SHOWN_SELECTIONS);
+            }
+        }
         if let Some(g) = &c.gate {
-            let _ = writeln!(o, "  Gate: {}", g.outcome.label());
+            let _ = writeln!(o, "  Gate: {}{}", g.outcome.label(), unresolved_note(c));
         }
         let _ = writeln!(o);
     }

@@ -264,6 +264,17 @@ pub struct Coverage {
     /// Intentional exclusions, each with the flag or documented default
     /// that declared it. Not analysed, but not failures.
     pub scope_exclusions: Vec<CoverageItem>,
+    /// Uncertainty records (COMPLETENESS_MATRIX C16), one per kind: what
+    /// was analysed but could not be resolved, such as an algorithm chosen
+    /// at run time. Not findings and not coverage failures: they change
+    /// neither `complete` nor the exit status. An uncertain use is unknown,
+    /// never safe. Left out when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uncertainties: Vec<CoverageItem>,
+    /// Each call behind `uncertainties`, in path and line order. Left out
+    /// when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runtime_selections: Vec<RuntimeSelection>,
     /// The exit-status gate this run applied, when it is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gate: Option<Gate>,
@@ -310,6 +321,21 @@ pub struct CoverageItem {
     /// For a scope exclusion: the flag or documented default behind it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub declared_by: Option<String>,
+}
+
+/// One call that selects a cryptographic algorithm at run time from a
+/// value the scan did not resolve (`hashlib.new(name)`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct RuntimeSelection {
+    /// `runtime-selected-algorithm`.
+    pub kind: String,
+    pub path: String,
+    /// 1-based.
+    pub line: usize,
+    /// The selection API (`hashlib.new`, `JCA getInstance`...).
+    pub api: String,
+    /// The line, trimmed and cut at 200 characters.
+    pub evidence: String,
 }
 
 /// The exit-status gate a scan applied (`--fail-on`, `--fail-on-incomplete`,
@@ -367,8 +393,19 @@ impl Coverage {
             scope,
             coverage_failures,
             scope_exclusions,
+            uncertainties: Vec::new(),
+            runtime_selections: Vec::new(),
             gate: None,
         }
+    }
+
+    /// With uncertainty records: neither `complete` nor `evidence_status`
+    /// changes.
+    pub fn with_uncertainties(mut self, uncertainties: Vec<CoverageItem>, mut sites: Vec<RuntimeSelection>) -> Self {
+        sites.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+        self.uncertainties = uncertainties;
+        self.runtime_selections = sites;
+        self
     }
 
     /// The failure lines: why the scan is incomplete.
