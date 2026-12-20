@@ -135,7 +135,7 @@ None. Its gates (G1, G2) concern GPU rendering feasibility and are unrelated to 
 
 ## 5. Gaps found in the surveyed repositories
 
-These were found while reading other repositories for this specification. They are not fixed here. Each was filed as an issue in its repository on 2026-12-19, at the owner's request, and each repository's owner decides on the fix. Each is a place where composition as specified in section 2 would not hold today.
+These were found while reading other repositories for this specification. They are not fixed here. Each was filed as an issue in its repository at the owner's request (C-1 to C-7 on 2026-12-19, C-9 on 2026-12-20), and each repository's owner decides on the fix. Each is a place where composition as specified in section 2 would not hold today.
 
 | ID | Component | Gap | Where | What section 2 needs | Issue |
 |---|---|---|---|---|---|
@@ -147,7 +147,7 @@ These were found while reading other repositories for this specification. They a
 | C-6 | CodeProof | The AegisQ importer verifies no signatures; policy-digest pinning and signed evidence are optional by default. | `src/accept/import/aegisq.rs`, `src/accept/gate.rs` | Required digest and signature checks in the Noetform profile, once AegisQ signing is approved (I-3). | [Marioiubas/codeproof#46](https://github.com/Marioiubas/codeproof/issues/46) |
 | C-7 | NeuralSurgeon | The surgery policy is bypassed by the HTTP route and inbox; the review pause continues on timeout. | `server.py`, `surgery.py`, `recorder.py` | Treated as advisory only (I-6); `on_timeout: "stop"` if it is ever relied on. | [Marioiubas/NeuralSurgeon#10](https://github.com/Marioiubas/NeuralSurgeon/issues/10) |
 | C-8 | All | Four decision vocabularies and no obligation field outside AegisQ. | section 3 | The lattice in section 3, with "unmapped means deny". | (this document) |
-| C-9 | CodeProof, IntelligenceOS | Neither reads AegisQ's `coverage` (new in 1.1.0-dev): an incomplete scan with no findings can be read as a pass. | `src/accept/import/aegisq.rs` (CodeProof); the AegisQ envelope mapping (IntelligenceOS, not built) | `coverage.complete: false` maps to `inconclusive` at best, unless an independently established acceptance requirement permits the declared scope (I-2, I-3, N-13). | Not filed (owner decision 5, section 8) |
+| C-9 | CodeProof, IntelligenceOS | Neither reads AegisQ's `coverage` (new in 1.1.0-dev): an incomplete scan with no findings can be read as a pass. | `src/accept/import/aegisq.rs` (CodeProof); the AegisQ envelope mapping (IntelligenceOS, not built) | `coverage.complete: false` maps to `inconclusive` at best, unless an independently established acceptance requirement permits the declared scope (I-2, I-3, N-13). | [Marioiubas/codeproof#48](https://github.com/Marioiubas/codeproof/issues/48), [Marioiubas/intelligenceos#14](https://github.com/Marioiubas/intelligenceos/issues/14) |
 
 ## 6. Invariants
 
@@ -181,4 +181,4 @@ Numbered for the planned SECURITY_INVARIANTS.md and ADVERSARIAL_TEST_MATRIX.md. 
 2. Which component owns the common lattice and the decision schema of section 3. IntelligenceOS is the composer, but the schema must not be changeable by one authority alone.
 3. The session class bound for I-1 (section 4): per session, per workspace, or the policy-wide maximum.
 4. Whether Chronos and Constellation belong in Noetform at all. Neither is a policy or execution component today.
-5. Whether to file C-9 in Marioiubas/codeproof and Marioiubas/intelligenceos, as C-1 to C-7 were.
+5. Answered 2026-12-20: C-9 is filed in Marioiubas/codeproof and Marioiubas/intelligenceos (section 5).
