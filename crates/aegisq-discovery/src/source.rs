@@ -157,10 +157,16 @@ static RULES: &[Rule] = &[
     rule!("py.crypto.rsa.keygen.bits", PY, r"rsa\.generate_private_key\([^)]*key_size\s*=\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
     rule!("py.crypto.rsa.keygen", PY, r"rsa\.generate_private_key\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("py.crypto.rsa.oaep", PY, r"padding\.OAEP\(", Algo::Fixed(rsa_unknown), KEX, M),
+    // PSS is a signature padding only; PKCS1v15 pads RSA signatures and RSA
+    // encryption alike, so its use is left to the algorithm.
+    rule!("py.crypto.rsa.pss", PY, r"padding\.PSS\(", Algo::Fixed(rsa_unknown), AUTH, H),
+    rule!("py.crypto.rsa.pkcs1v15", PY, r"padding\.PKCS1v15\(", Algo::Fixed(rsa_unknown), UNK, M),
     rule!("py.crypto.ec.keygen", PY, r"ec\.generate_private_key\(\s*ec\.(?P<alg>\w+)", Algo::EcCurve, UNK, H),
     rule!("py.crypto.ecdsa", PY, r"ec\.ECDSA\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
     rule!("py.crypto.ecdh", PY, r"ec\.ECDH\(\)", Algo::Fixed(ecdh_unknown), KEX, H),
     rule!("py.crypto.ed25519", PY, r"Ed25519PrivateKey|Ed25519PublicKey", Algo::Fixed(alg::ed25519), AUTH, H),
+    rule!("py.crypto.ed448", PY, r"Ed448PrivateKey|Ed448PublicKey", Algo::Fixed(alg::ed448), AUTH, H),
+    rule!("py.crypto.x448", PY, r"X448PrivateKey|X448PublicKey", Algo::Fixed(alg::x448), KEX, H),
     rule!("py.crypto.x25519", PY, r"X25519PrivateKey|X25519PublicKey", Algo::Fixed(alg::x25519), KEX, H),
     rule!("py.crypto.dh", PY, r"dh\.generate_parameters\(", Algo::Fixed(dh_unknown), KEX, H),
     rule!("py.crypto.cipher.ecb", PY, r"modes\.ECB\(", Algo::Fixed(aes_ecb), ENC, M),
@@ -183,6 +189,17 @@ static RULES: &[Rule] = &[
     rule!("py.crypto.aead", PY, r"\b(?P<alg>AESGCM|ChaCha20Poly1305|AESCCM)\(", Algo::Capture, ENC, H),
     rule!("py.hashlib.new", PY, r#"hashlib\.new\(\s*['"](?P<alg>[\w-]+)['"]"#, Algo::Capture, INT, H),
     rule!(
+        "py.hmac.hash",
+        PY,
+        // Not sha384: the name classifier reads `hmac-sha384` as SHA-3; such
+        // a call is reported by `py.hmac` as HMAC.
+        r#"\bhmac\.(?:new|digest)\([^)]*?(?:hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha512|sha3_256|sha3_512)\b|['"](?P<alg2>md5|sha1|sha224|sha256|sha512)['"])"#,
+        Algo::Template("hmac-{alg}"),
+        INT,
+        H
+    ),
+    rule!("py.hmac", PY, r"\bhmac\.(?:new|digest)\(", Algo::Template("hmac"), INT, M),
+    rule!(
         "py.hashlib",
         PY,
         r"hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512|blake2b|blake2s)\(",
@@ -191,6 +208,21 @@ static RULES: &[Rule] = &[
         H
     ),
     rule!("py.crypto.hashes", PY, r"hashes\.(?P<alg>MD5|SHA1|SHA224|SHA256|SHA384|SHA512|SHA3_256|SHA3_512)\(", Algo::Capture, INT, M),
+    // A hash passed or stored as a value (`hashlib.sha256`, `hashes.SHA256`)
+    // still decides the algorithm; after the call rules, so a call keeps
+    // their confidence. SHA-2 is named `sha-<bits>`: `sha384` would read as
+    // SHA-3 to the name classifier.
+    rule!("py.hashlib.ref.sha2", PY, r"\bhashlib\.sha(?P<alg>224|256|384|512)\b", Algo::Template("sha-{alg}"), INT, M),
+    rule!(
+        "py.hashlib.ref",
+        PY,
+        r"\bhashlib\.(?P<alg>md5|sha1|sha3_224|sha3_256|sha3_384|sha3_512|blake2b|blake2s)\b",
+        Algo::Capture,
+        INT,
+        M
+    ),
+    rule!("py.crypto.hashes.ref.sha2", PY, r"\bhashes\.SHA(?P<alg>224|256|384|512)\b", Algo::Template("sha-{alg}"), INT, M),
+    rule!("py.crypto.hashes.ref", PY, r"\bhashes\.(?P<alg>MD5|SHA1|SHA3_224|SHA3_256|SHA3_384|SHA3_512)\b", Algo::Capture, INT, M),
     rule!("py.pycryptodome.rsa", PY, r"RSA\.generate\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
     rule!("py.pycryptodome.pkcs1", PY, r"PKCS1_(?:OAEP|v1_5)\.new\(", Algo::Fixed(rsa_unknown), KEX, H),
     rule!("py.pycryptodome.ecc", PY, r#"ECC\.generate\(\s*curve\s*=\s*['"](?P<alg>[\w-]+)['"]"#, Algo::EcCurve, UNK, H),
@@ -220,6 +252,14 @@ static RULES: &[Rule] = &[
     rule!("jvm.keygen", JVM, r#"KeyGenerator\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, ENC, M),
     rule!("jvm.digest", JVM, r#"MessageDigest\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, INT, H),
     rule!("jvm.mac", JVM, r#"Mac\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, INT, H),
+    rule!(
+        "jvm.cipher.unwrap",
+        JVM,
+        r#"\.unwrap\([^)]*?"(?P<alg>[^"]+)"\s*,\s*Cipher\.(?:SECRET|PRIVATE|PUBLIC)_KEY\b"#,
+        Algo::Capture,
+        UNK,
+        M
+    ),
     rule!("jvm.ecspec", JVM, r#"ECGenParameterSpec\(\s*"(?P<alg>[^"]+)""#, Algo::EcCurve, UNK, H),
     rule!("jvm.rsa.init", JVM, r"RSAKeyGenParameterSpec\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, M),
     rule!("jvm.jjwt", JVM, r"SignatureAlgorithm\.(?P<alg>RS\d{3}|PS\d{3}|ES\d{3}|HS\d{3})", Algo::Capture, AUTH, H),
@@ -227,11 +267,14 @@ static RULES: &[Rule] = &[
     // ---------------- Go -------------------------------------------------------
     rule!("go.rsa.keygen", GO, r"rsa\.GenerateKey\([^,]+,\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
     rule!("go.rsa.sign", GO, r"rsa\.(?:SignPKCS1v15|SignPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
+    rule!("go.rsa.verify", GO, r"rsa\.(?:VerifyPKCS1v15|VerifyPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
     rule!("go.rsa.encrypt", GO, r"rsa\.(?:EncryptOAEP|EncryptPKCS1v15|DecryptOAEP|DecryptPKCS1v15)\(", Algo::Fixed(rsa_unknown), KEX, H),
     rule!("go.ecdsa.keygen", GO, r"ecdsa\.GenerateKey\(\s*elliptic\.(?P<alg>P\d+)\(", Algo::Template("ecdsa-{alg}"), AUTH, H),
     rule!("go.ecdsa.sign", GO, r"ecdsa\.(?:Sign|SignASN1)\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
+    rule!("go.ecdsa.verify", GO, r"ecdsa\.(?:Verify|VerifyASN1)\(", Algo::Fixed(ecdsa_unknown), AUTH, H),
     rule!("go.ecdh", GO, r"ecdh\.(?P<alg>X25519|P256|P384|P521)\(\)", Algo::Template("ecdh-{alg}"), KEX, H),
     rule!("go.ed25519", GO, r"ed25519\.(?:GenerateKey|Sign|NewKeyFromSeed)\(", Algo::Fixed(alg::ed25519), AUTH, H),
+    rule!("go.ed25519.verify", GO, r"ed25519\.(?:Verify|VerifyWithOptions)\(", Algo::Fixed(alg::ed25519), AUTH, H),
     rule!("go.x25519", GO, r"curve25519\.(?:X25519|ScalarMult|ScalarBaseMult)\(", Algo::Fixed(alg::x25519), KEX, H),
     rule!(
         "go.mlkem",
@@ -243,6 +286,15 @@ static RULES: &[Rule] = &[
     ),
     rule!("go.tls.curve", GO, r"tls\.(?P<alg>X25519MLKEM768|X25519|CurveP256|CurveP384|CurveP521)\b", Algo::Capture, KEX, H),
     rule!("go.hash", GO, r"\b(?P<alg>md5|sha1|sha256|sha512)\.(?:New|Sum\d*)\(", Algo::Capture, INT, H),
+    rule!(
+        "go.hmac.hash",
+        GO,
+        r"hmac\.New\(\s*(?P<alg>md5|sha1|sha256|sha512)\.New(?:384|512_224|512_256)?\b",
+        Algo::Template("hmac-{alg}"),
+        INT,
+        H
+    ),
+    rule!("go.hmac", GO, r"hmac\.New\(", Algo::Template("hmac"), INT, M),
     rule!("go.3des", GO, r"des\.NewTripleDESCipher\(", Algo::Fixed(alg::triple_des), ENC, H),
     rule!("go.des", GO, r"des\.NewCipher\(", Algo::Fixed(alg::des), ENC, H),
     rule!("go.rc4", GO, r"rc4\.NewCipher\(", Algo::Fixed(alg::rc4), ENC, H),
@@ -272,6 +324,8 @@ static RULES: &[Rule] = &[
     rule!("js.sign", JS, r#"create(?:Sign|Verify)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::KeyDependentSignature, AUTH, H),
     rule!("js.hash", JS, r#"createHash\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, INT, H),
     rule!("js.hmac", JS, r#"createHmac\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hmac-{alg}"), INT, H),
+    rule!("js.pbkdf2", JS, r"\bpbkdf2(?:Sync)?\(", Algo::Template("pbkdf2"), UNK, M),
+    rule!("js.forge.hmac", JS, r"\bhmac\.create\(\)", Algo::Template("hmac"), INT, M),
     rule!("js.cipher", JS, r#"create(?:Cipheriv|Decipheriv|Cipher)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
     rule!("js.ecdh", JS, r#"createECDH\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("ecdh-{alg}"), KEX, H),
     rule!("js.dh", JS, r"createDiffieHellman(?:Group)?\(", Algo::Fixed(dh_unknown), KEX, H),
@@ -304,6 +358,9 @@ static RULES: &[Rule] = &[
     rule!("rs.x25519", RS, r"x25519_dalek::", Algo::Fixed(alg::x25519), KEX, H),
     rule!("rs.ring.sig", RS, r"signature::(?P<alg>ECDSA_P256\w*|ECDSA_P384\w*|RSA_PKCS1\w*|RSA_PSS\w*|ED25519)\b", Algo::Capture, AUTH, H),
     rule!("rs.ring.agree", RS, r"agreement::(?P<alg>X25519|ECDH_P256|ECDH_P384)\b", Algo::Capture, KEX, H),
+    rule!("rs.ring.keypair.ecdsa", RS, r"\bEcdsaKeyPair::", Algo::Fixed(ecdsa_unknown), AUTH, H),
+    rule!("rs.ring.keypair.rsa", RS, r"\bRsaKeyPair::", Algo::Fixed(rsa_unknown), AUTH, H),
+    rule!("rs.ring.keypair.ed25519", RS, r"\bEd25519KeyPair::", Algo::Fixed(alg::ed25519), AUTH, H),
     rule!("rs.rustls.kx", RS, r"kx_group::(?P<alg>X25519MLKEM768|MLKEM768|X25519|SECP256R1|SECP384R1)\b", Algo::Capture, KEX, H),
     rule!("rs.mlkem", RS, r"\b(?P<alg>MlKem512|MlKem768|MlKem1024)\b", Algo::Capture, KEX, H),
     rule!("rs.mldsa", RS, r"\b(?P<alg>MlDsa44|MlDsa65|MlDsa87)\b", Algo::Capture, AUTH, H),
@@ -645,5 +702,60 @@ mod tests {
         assert_eq!(scan(Lang::Solidity, "address s = ecrecover(h, v, r, s);")[0].1, Usage::TransactionSigning);
         assert_eq!(names(Lang::CSharp, "using var rsa = RSA.Create(2048);"), ["RSA-2048"]);
         assert_eq!(names(Lang::CSharp, "var h = MD5.Create();"), ["MD5"]);
+    }
+
+    /// DISCOVERY_ACCURACY_REPORT section 3.3: verification calls, HMAC and
+    /// hash constructors, and key types the rules missed.
+    #[test]
+    fn verify_side_and_constructor_rules() {
+        let go = |src| names(Lang::Go, src);
+        assert_eq!(go("ok := ecdsa.Verify(k, h, r, s)"), ["ECDSA"]);
+        assert_eq!(go("ok := ecdsa.VerifyASN1(k, h, sig)"), ["ECDSA"]);
+        assert_eq!(go("if !ed25519.Verify(pub, msg, sig) {"), ["Ed25519"]);
+        assert_eq!(go("return rsa.VerifyPKCS1v15(k, m.Hash, h, sig)"), ["RSA"]);
+        assert_eq!(go("return rsa.VerifyPSS(k, m.Hash, h, sig, opts)"), ["RSA"]);
+        assert_eq!(go("m := hmac.New(sha256.New, key)"), ["HMAC-SHA-256"]);
+        assert_eq!(go("m := hmac.New(sha1.New, key)"), ["HMAC-SHA-1"]);
+        assert_eq!(go("hasher := hmac.New(m.Hash.New, keyBytes)"), ["HMAC"]);
+        for (src, usage) in [("ecdsa.Verify(k, h, r, s)", Usage::Authentication), ("hmac.New(sha256.New, k)", Usage::Integrity)] {
+            assert_eq!(scan(Lang::Go, src)[0].1, usage, "{src}");
+        }
+
+        let py = |src| names(Lang::Python, src);
+        assert_eq!(py("key.verify(sig, msg, padding.PKCS1v15(), self.hash_alg())"), ["RSA"]);
+        assert_eq!(py("sig = key.sign(msg, padding.PSS(mgf=m, salt_length=32), h)"), ["RSA"]);
+        assert_eq!(scan(Lang::Python, "padding.PSS(")[0].1, Usage::Authentication);
+        assert_eq!(py("return Ed448PublicKey.from_public_bytes(x)"), ["Ed448"]);
+        assert_eq!(py("k = X448PrivateKey.generate()"), ["X448"]);
+        assert_eq!(py("SHA256: ClassVar[HashlibHash] = hashlib.sha256"), ["SHA-256"]);
+        assert_eq!(py("SHA512: ClassVar[type[hashes.HashAlgorithm]] = hashes.SHA512"), ["SHA-512"]);
+        assert_eq!(py("SHA384: ClassVar[HashlibHash] = hashlib.sha384"), ["SHA-384"]);
+        assert_eq!(py("SHA384: ClassVar[type[hashes.HashAlgorithm]] = hashes.SHA384"), ["SHA-384"]);
+        assert_eq!(py("h = hashes.SHA3_384"), ["SHA3-384"]);
+        assert_eq!(py("hmac.new(key, msg, digestmod='sha384')"), ["HMAC"]);
+        assert_eq!(py("return hmac.new(key, msg, self.hash_alg).digest()"), ["HMAC"]);
+        assert_eq!(py("hmac.new(key, msg, digestmod='sha1')"), ["HMAC-SHA-1"]);
+        assert_eq!(py("hmac.digest(key, msg, 'sha256')"), ["HMAC-SHA-256"]);
+        // The hash an HMAC is built on is reported as well: it is in use.
+        assert_eq!(py("hmac.new(key, msg, hashlib.sha256).digest()"), ["HMAC-SHA-256", "SHA-256"]);
+        // A call keeps the call rule and its confidence.
+        assert_eq!(scan(Lang::Python, "h = hashlib.sha256(b'x')")[0].2, "py.hashlib");
+        assert_eq!(scan(Lang::Python, "h = hashes.SHA256()")[0].2, "py.crypto.hashes");
+        // Lookalikes are not hashes.
+        assert!(py("x = myhashlib.sha256").is_empty());
+        assert!(py("import hmac\nhmac.compare_digest(a, b)").is_empty());
+
+        let js = |src| names(Lang::Js, src);
+        assert_eq!(js("var prf = forge.hmac.create();"), ["HMAC"]);
+        assert_eq!(js("return crypto.pbkdf2Sync(p, s, c, dkLen).toString('binary');"), ["PBKDF2"]);
+        assert_eq!(js("return crypto.pbkdf2(p, s, c, dkLen, md, function(err, key) {"), ["PBKDF2"]);
+
+        let rs = |src| names(Lang::Rust, src);
+        assert_eq!(rs("let doc = EcdsaKeyPair::generate_pkcs8(alg, rng)?;"), ["ECDSA"]);
+        assert_eq!(rs("let k = RsaKeyPair::generate(key_size)?;"), ["RSA"]);
+        assert_eq!(rs("let k = Ed25519KeyPair::from_pkcs8(doc.as_ref())?;"), ["Ed25519"]);
+
+        assert_eq!(names(Lang::Jvm, r#"return (SecretKey) cipher.unwrap(encryptedCEK, "AES", Cipher.SECRET_KEY);"#), ["AES"]);
+        assert!(names(Lang::Jvm, r#"Optional.of("AES").unwrap()"#).is_empty());
     }
 }

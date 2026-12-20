@@ -48,63 +48,63 @@
    "languages": {
     "go": {
      "labels": 22,
-     "tp": 3,
+     "tp": 9,
      "fp": 0,
-     "fn": 19,
-     "exact": 3,
-     "usage_agree": 3,
+     "fn": 13,
+     "exact": 9,
+     "usage_agree": 7,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.136364
+     "recall": 0.409091
     },
     "java": {
      "labels": 34,
-     "tp": 4,
+     "tp": 5,
      "fp": 0,
-     "fn": 30,
-     "exact": 4,
-     "usage_agree": 4,
+     "fn": 29,
+     "exact": 5,
+     "usage_agree": 5,
      "duplicates": 0,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.117647
+     "recall": 0.147059
     },
     "javascript": {
      "labels": 107,
-     "tp": 11,
+     "tp": 17,
      "fp": 0,
-     "fn": 96,
-     "exact": 11,
-     "usage_agree": 9,
+     "fn": 90,
+     "exact": 16,
+     "usage_agree": 13,
      "duplicates": 1,
      "optional_hit": 0,
      "precision": 1.0,
-     "recall": 0.102804
+     "recall": 0.158879
     },
     "python": {
      "labels": 68,
-     "tp": 4,
+     "tp": 20,
      "fp": 0,
-     "fn": 64,
-     "exact": 4,
-     "usage_agree": 4,
+     "fn": 48,
+     "exact": 20,
+     "usage_agree": 8,
      "duplicates": 0,
-     "optional_hit": 12,
+     "optional_hit": 16,
      "precision": 1.0,
-     "recall": 0.058824
+     "recall": 0.294118
     },
     "rust": {
      "labels": 217,
-     "tp": 172,
+     "tp": 176,
      "fp": 0,
-     "fn": 45,
-     "exact": 172,
-     "usage_agree": 166,
-     "duplicates": 63,
+     "fn": 41,
+     "exact": 176,
+     "usage_agree": 170,
+     "duplicates": 70,
      "optional_hit": 31,
      "precision": 1.0,
-     "recall": 0.792627
+     "recall": 0.81106
     },
     "typescript": {
      "labels": 11,
@@ -121,15 +121,15 @@
    },
    "total": {
     "labels": 459,
-    "tp": 195,
+    "tp": 228,
     "fp": 2,
-    "fn": 264,
-    "exact": 195,
-    "usage_agree": 187,
-    "duplicates": 64,
-    "optional_hit": 43,
-    "precision": 0.989848,
-    "recall": 0.424837
+    "fn": 231,
+    "exact": 227,
+    "usage_agree": 204,
+    "duplicates": 71,
+    "optional_hit": 47,
+    "precision": 0.991304,
+    "recall": 0.496732
    }
   }
  },
@@ -149,16 +149,16 @@
   },
   "golang-jwt": {
    "labels": 22,
-   "tp": 3,
+   "tp": 9,
    "fp": 0,
-   "fn": 19,
-   "exact": 3,
-   "usage_agree": 3,
+   "fn": 13,
+   "exact": 9,
+   "usage_agree": 7,
    "duplicates": 0,
    "optional_hit": 0,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.136364
+   "recall": 0.409091
   },
   "jose": {
    "labels": 85,
@@ -188,55 +188,55 @@
   },
   "nimbus-jose-jwt": {
    "labels": 34,
-   "tp": 4,
+   "tp": 5,
    "fp": 0,
-   "fn": 30,
-   "exact": 4,
-   "usage_agree": 4,
+   "fn": 29,
+   "exact": 5,
+   "usage_agree": 5,
    "duplicates": 0,
    "optional_hit": 0,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.117647
+   "recall": 0.147059
   },
   "node-forge": {
    "labels": 22,
-   "tp": 2,
+   "tp": 8,
    "fp": 0,
-   "fn": 20,
-   "exact": 2,
-   "usage_agree": 2,
+   "fn": 14,
+   "exact": 7,
+   "usage_agree": 6,
    "duplicates": 0,
    "optional_hit": 0,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.090909
+   "recall": 0.363636
   },
   "pyjwt": {
    "labels": 68,
-   "tp": 4,
+   "tp": 20,
    "fp": 0,
-   "fn": 64,
-   "exact": 4,
-   "usage_agree": 4,
+   "fn": 48,
+   "exact": 20,
+   "usage_agree": 8,
    "duplicates": 0,
-   "optional_hit": 12,
+   "optional_hit": 16,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.058824
+   "recall": 0.294118
   },
   "rcgen": {
    "labels": 62,
-   "tp": 44,
+   "tp": 48,
    "fp": 0,
-   "fn": 18,
-   "exact": 44,
-   "usage_agree": 38,
-   "duplicates": 0,
+   "fn": 14,
+   "exact": 48,
+   "usage_agree": 42,
+   "duplicates": 7,
    "optional_hit": 4,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.709677
+   "recall": 0.774194
   },
   "rustls": {
    "labels": 67,
