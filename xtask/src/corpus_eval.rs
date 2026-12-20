@@ -53,9 +53,10 @@
 //! kind), or when the manifest, labels or synthetic files changed since the
 //! baseline was written. Neither gates on an absolute threshold. Exit 2 means
 //! a usage, cache or scanner error; an unfetched repository is an error, never
-//! a skip. Held-out labels are not printed (only their aggregates are) unless
-//! --show-holdout is given: sessions that write detection rules must not see
-//! them. The baselines are the files the Python scripts wrote, byte for byte.
+//! a skip. Held-out and calibration labels are not printed (only their
+//! aggregates are) unless --show-holdout is given: sessions that write
+//! detection rules must not see them. Calibration labels live in
+//! `calibration/<id>.toml` beside the manifest. The baselines are the files the Python scripts wrote, byte for byte.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -164,6 +165,7 @@ pub fn language_of(path: &str, other: &'static str) -> &'static str {
         ".java" => "java",
         ".go" => "go",
         ".cs" => "csharp",
+        ".c" | ".h" => "c",
         _ => other,
     }
 }
@@ -200,7 +202,11 @@ pub fn load_names(path: &Path) -> CResult<BTreeMap<String, String>> {
 }
 
 fn labels_path(corpus_dir: &Path, id: &str, split: &str, ai: bool) -> PathBuf {
-    let mut p = corpus_dir.join(if split == "holdout" { "holdout" } else { "labels" });
+    let mut p = corpus_dir.join(match split {
+        "holdout" => "holdout",
+        "calibration" => "calibration",
+        _ => "labels",
+    });
     if ai {
         p.push("ai");
     }
@@ -857,8 +863,8 @@ fn build_report(mode: &Mode, per_repo: &PerRepo, digest: &str, version: &J) -> J
     }
     let mut repos_j = Vec::new();
     for (rid, (split, res)) in per_repo {
-        if split == "holdout" {
-            continue; // held-out repositories appear only inside the split aggregates
+        if split != "train" {
+            continue; // held-out and calibration repositories appear only inside the split aggregates
         }
         let mut tot = Counts::default();
         for c in res.groups[0].values() {
@@ -1151,7 +1157,7 @@ fn run(mode: &Mode, args: Vec<String>, out: &mut dyn Write, err: &mut dyn Write)
     print_table(mode, &report, out);
     if a.details {
         for (rid, (split, res)) in &per_repo {
-            if split == "holdout" && !a.show_holdout {
+            if split != "train" && !a.show_holdout {
                 continue;
             }
             for o in &res.outcomes {
@@ -1320,6 +1326,8 @@ mod tests {
         let e = evaluate(&set(&["a.js", "b.mjs", "c.rs"], labels), &[f("a.js", 1, "MD5"), f("c.rs", 1, "MD5")], &names());
         assert_eq!(counts(&e, 0, "javascript")[TP..=FN], [1, 0, 1]);
         assert_eq!(counts(&e, 0, "rust")[TP], 1);
+        assert_eq!(language_of("src/jws.c", "other"), "c");
+        assert_eq!(language_of("include/cjose.h", "other"), "c");
         assert_eq!(language_of("x/.hidden", "other"), "other");
         assert_eq!(language_of("x/A.TSX", "other"), "typescript");
         assert_eq!(language_of("x.rs/Makefile", "config"), "config");
@@ -1559,6 +1567,14 @@ mod tests {
         for r in &ai.repos {
             assert!(r.id.starts_with("ai-") && m.by_id(&r.id).is_none(), "{}", r.id);
             load_labels(&labels_path(&d, &r.id, &r.split, true), &r.id, None, None, &AI).unwrap();
+        }
+        // The independent corpus is pinned before it is labelled; its labels
+        // and baseline come later (tests/corpus/independent/LABELLING.md).
+        let ind = corpus::load_manifest(&d.join("independent/MANIFEST.toml")).unwrap();
+        for r in &ind.repos {
+            assert!(m.by_id(&r.id).is_none(), "{} is in both corpora", r.id);
+            let path = labels_path(&d.join("independent"), &r.id, &r.split, false);
+            assert!(path.starts_with(d.join("independent")), "{}", path.display());
         }
         let synthetic = d.join("ai-synthetic");
         load_labels(&labels_path(&d, SYNTHETIC_ID, "train", true), SYNTHETIC_ID, None, Some(&synthetic), &AI).unwrap();

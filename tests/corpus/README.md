@@ -71,6 +71,12 @@ Every archive's SHA-256 was checked against the checksum its registry publishes 
 
 **Coverage gap.** The plan asks for Java/Spring, .NET, TS/Node, Go, Python and Rust. The corpus now covers Rust, JavaScript, TypeScript, Python, Go and Java, but has no C# package. NuGet packages ship compiled assemblies rather than source, and the sessions that built the corpus could not reach GitHub source archives. To add C#, a session that can reach a pinned source archive follows the steps in the header of `MANIFEST.toml` and labels it in a session that writes no rules; until then, `corpus_eval.py` has no C# row. The Java package is a JOSE library that Spring Security uses, not a Spring application.
 
+## Independent corpus (pinned, not yet labelled)
+
+`independent/` holds the start of the independently labelled corpus that the P1 targets require (roadmap P1 step 3). Its manifest pins two C packages taken from Debian source packages: minisign 0.12 (held out) and libssh2 1.11.1 (calibration). Each split was fixed before any label existed, by a rule stated in the manifest. The corpus has **no labels yet**. They must be written by a person who has not written or reviewed the detection rules, following [independent/LABELLING.md](independent/LABELLING.md), and the owner records that labeller's independence. Until then `corpus-eval` on this manifest exits 2, and it is not part of the gate.
+
+For this corpus the tooling gained the `c` language (`.c`, `.h`) and a third split, `calibration`, whose labels live in `calibration/<id>.toml`. As with the holdout split, only its aggregate figures are printed unless `--show-holdout` is given.
+
 ## Labelling method
 
 **The labeller sessions.** All labels were written by agent sessions that wrote none of AegisQ's detection rules. Both ran as build agents inside the same orchestrating session, `session_017bdPs5UiA5hJcEd9jRQ6R4`, which also ran the separate build agents of workstreams 06-01 to 06-03 that wrote the TS/JS, C# and Rust rules. A labeller agent had its own context: it did not write, edit or review rules.

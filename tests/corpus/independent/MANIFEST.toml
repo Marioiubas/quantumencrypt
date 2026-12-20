@@ -1,0 +1,54 @@
+# The independently labelled corpus (roadmap P1 step 3, DISCOVERY_ACCURACY_REPORT
+# section 7 step 4). Pinned like tests/corpus/MANIFEST.toml, but its labels
+# must be written by a person who has not written or reviewed AegisQ detection
+# rules, following tests/corpus/independent/LABELLING.md. No label exists yet:
+# `cargo xtask corpus-eval --manifest tests/corpus/independent/MANIFEST.toml`
+# fails (exit 2) until every package is labelled, and this corpus is not part
+# of the CI gate until it is.
+#
+# Splits: `train` (development), `calibration` and `holdout`. Each split was
+# fixed before any label was written, by this rule: sort the packages by the
+# SHA-256 of their archive; the first is held out, the second is calibration,
+# the rest are development. A package added later takes its split from the
+# labeller or the owner before it is labelled, never after a scan.
+#
+# The archives are Debian source packages' upstream tarballs. Each SHA-256 is
+# the one in the package's .dsc (Checksums-Sha256), which the Debian archive
+# signs through its Release files. libssh2's tarball was also downloaded from
+# libssh2.org and has the same SHA-256. Licences are from debian/copyright.
+#
+# The session that pinned these packages writes detection rules. It
+# downloaded the archives and listed their member names, and opened no source
+# file in them. cjose 0.8.1 (Debian) was considered first and dropped: its
+# tarball holds a symbolic link, which `cargo xtask corpus fetch` refuses by
+# design.
+
+schema_version = 1
+# Two packages, one held out.
+holdout_fraction = 0.5
+
+[[repo]]
+id = "minisign"
+language = "c"
+split = "holdout"
+url = "https://deb.debian.org/debian/pool/main/m/minisign/minisign_0.12.orig.tar.gz"
+sha256 = "796dce1376f9bcb1a19ece729c075c47054364355fe0c0c1ebe5104d508c7db0"
+format = "tar.gz"
+root = "minisign-0.12"
+upstream = "https://github.com/jedisct1/minisign"
+version = "0.12"
+license = "ISC"
+note = "Debian minisign 0.12-1"
+
+[[repo]]
+id = "libssh2"
+language = "c"
+split = "calibration"
+url = "https://deb.debian.org/debian/pool/main/libs/libssh2/libssh2_1.11.1.orig.tar.gz"
+sha256 = "d9ec76cbe34db98eec3539fe2c899d26b0c837cb3eb466a56b0f109cabf658f7"
+format = "tar.gz"
+root = "libssh2-1.11.1"
+upstream = "https://libssh2.org/"
+version = "1.11.1"
+license = "BSD-3-Clause AND ISC"
+note = "Debian libssh2 1.11.1-6; same SHA-256 as https://libssh2.org/download/libssh2-1.11.1.tar.gz"

@@ -54,8 +54,10 @@ pub const LIMITS: Limits =
     Limits { archive_bytes: 64 * 1024 * 1024, total_bytes: 256 * 1024 * 1024, file_bytes: 32 * 1024 * 1024, members: 20000 };
 const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
 
-const LANGUAGES: [&str; 7] = ["csharp", "go", "java", "javascript", "python", "rust", "typescript"];
-const SPLITS: [&str; 2] = ["holdout", "train"];
+const LANGUAGES: [&str; 8] = ["c", "csharp", "go", "java", "javascript", "python", "rust", "typescript"];
+/// `train` is the development split. `calibration` is for choosing
+/// thresholds; like `holdout`, its misses are not listed to rule writers.
+const SPLITS: [&str; 3] = ["calibration", "holdout", "train"];
 const FORMATS: [&str; 2] = ["tar.gz", "zip"];
 const REQUIRED: [&str; 10] = ["id", "language", "split", "url", "sha256", "format", "root", "upstream", "version", "license"];
 const OPTIONAL: [&str; 3] = ["commit", "path_in_vcs", "note"];
