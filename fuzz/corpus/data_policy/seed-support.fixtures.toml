@@ -206,6 +206,10 @@ expect = { outcome = "deny", rule = "support-no-source-code-out" }
 # needs a grant that names it (docs/design/data-policy.md 6.3; the owner's
 # choice, docs/PLAN_2.0.md W1-19d). Without
 # `support-eval-anthropic-uncategorised-2027q1` the first case is denied.
+# The waivers lift the org's explicit `conf-to-anthropic-us-denied`: a
+# waiver loosens what a rule decides, never data no rule names
+# (FORMAL_POLICY_SPEC FP-2), so a request it does not reach is denied by
+# that rule.
 
 [[case]]
 id = "evaluation-waiver-warns"
@@ -234,7 +238,7 @@ scope = { project = "support" }
 operation = "llm.chat"
 destination = "anthropic-us"
 parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }, { role = "user" }]
-expect = { outcome = "deny", rule = "aegisq.default-deny" }
+expect = { outcome = "deny", rule = "conf-to-anthropic-us-denied" }
 
 [[case]]
 id = "evaluation-waiver-has-expired"
@@ -243,4 +247,4 @@ scope = { project = "support" }
 operation = "llm.chat"
 destination = "anthropic-us"
 parts = [{ role = "user" }]
-expect = { outcome = "deny", rule = "aegisq.default-deny" }
+expect = { outcome = "deny", rule = "conf-to-anthropic-us-denied" }
