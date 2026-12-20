@@ -533,6 +533,52 @@ struct Segment<'a> {
     /// The evidence to record, if not `text` (a physical line rendered with
     /// its imported names qualified records the line as written).
     evidence: Option<&'a str>,
+    /// A window of a long line (DA-8): record as evidence the text from
+    /// just before each match, not the window's start.
+    excerpt: bool,
+}
+
+/// Lines longer than this are matched in overlapping windows of this size
+/// (DA-8): a minified bundle is one long line, and skipping it left a scan
+/// reading as clean. Matches are found within one window, so a single
+/// match longer than [`WINDOW_OVERLAP`] that straddles two windows is the
+/// residual limit.
+pub(crate) const MAX_LINE: usize = 2000;
+/// How far consecutive windows of a long line overlap.
+pub(crate) const WINDOW_OVERLAP: usize = 400;
+
+/// The windows of `line`, each `(offset in line, text)`: the line itself if
+/// it is at most [`MAX_LINE`] bytes, else windows of at most that size,
+/// cut at character boundaries, each starting [`WINDOW_OVERLAP`] bytes
+/// (or a little more) before the previous one ends.
+pub(crate) fn windows(line: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut start = Some(0usize);
+    std::iter::from_fn(move || {
+        let s = start?;
+        let mut end = (s + MAX_LINE).min(line.len());
+        while !line.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end >= line.len() {
+            start = None;
+        } else {
+            let mut next = end.saturating_sub(WINDOW_OVERLAP).max(s + 1);
+            while !line.is_char_boundary(next) {
+                next += 1;
+            }
+            start = Some(next);
+        }
+        Some((s, &line[s..end]))
+    })
+}
+
+/// About 40 bytes of `text` before `at`, cut at a character boundary.
+fn excerpt(text: &str, at: usize) -> &str {
+    let mut s = at.saturating_sub(40);
+    while !text.is_char_boundary(s) {
+        s += 1;
+    }
+    &text[s..]
 }
 
 /// Run the language's rules over one segment (a physical line, or a call
@@ -547,16 +593,16 @@ fn scan_segment(
     out: &mut Vec<Finding>,
 ) {
     for c in COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)) {
-        let algos: Vec<(Algorithm, bool)> =
+        let algos: Vec<(Algorithm, bool, usize)> =
             c.re.captures_iter(seg.text)
-                .filter(|caps| caps.get(0).is_some_and(|m| accept(m.start(), c.rule.literal)))
-                .flat_map(|caps| algorithms_for(c, &caps))
+                .filter_map(|caps| caps.get(0).filter(|m| accept(m.start(), c.rule.literal)).map(|m| (m.start(), caps)))
+                .flat_map(|(at, caps)| algorithms_for(c, &caps).into_iter().map(move |(a, f)| (a, f, at)))
                 .collect();
         if algos.is_empty() {
             continue;
         }
         let mut rule_families = HashSet::new();
-        for (a, fallback) in algos {
+        for (a, fallback, at) in algos {
             if st.families.contains(&a.family) && a.family != Family::Other && a.family != Family::HybridKem {
                 continue;
             }
@@ -572,7 +618,7 @@ fn scan_segment(
                 Location { path: rel_path.to_string(), line: Some(seg.line + 1) },
                 c.rule.id,
             )
-            .with_evidence(seg.evidence.unwrap_or(seg.text))
+            .with_evidence(if seg.excerpt { excerpt(seg.text, at) } else { seg.evidence.unwrap_or(seg.text) })
             .with_confidence(c.rule.confidence);
             f.fallback = fallback;
             if let Some(n) = c.rule.note {
@@ -627,7 +673,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                     let parts: Vec<String> = call.resolved.iter().map(|r| format!("{} = {} (line {})", r.name, r.value, r.line)).collect();
                     format!("syntax analysis resolved {}", parts.join(", "))
                 });
-                let seg = Segment { text: &call.text, line: idx, note, evidence: None };
+                let seg = Segment { text: &call.text, line: idx, note, evidence: None, excerpt: false };
                 let before = out.len();
                 scan_segment(lang, rel_path, &seg, &|s, _| call.accepts(s), &mut st, &mut out);
                 let families: HashSet<Family> = out[before..].iter().filter_map(|f| f.algorithm.as_ref().map(|a| a.family)).collect();
@@ -641,10 +687,27 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         }
 
         let trimmed = line.trim_start();
-        if trimmed.is_empty() || lang.is_comment(trimmed) || line.len() > 2000 {
+        if trimmed.is_empty() || lang.is_comment(trimmed) {
             continue;
         }
-        let seg = Segment { text: line, line: idx, note: None, evidence: None };
+        if line.len() > MAX_LINE {
+            // DA-8: a long line is matched window by window, as the line
+            // (one finding per algorithm, comments and strings inert);
+            // imported names are not qualified in it.
+            for (ws, w) in windows(line) {
+                let seg = Segment { text: w, line: idx, note: None, evidence: None, excerpt: true };
+                let accept = |s: usize, literal: bool| match syntax {
+                    None => true,
+                    Some(a) => {
+                        let o = line_start + ws + s;
+                        !a.is_inert(o) || (literal && opens_literal(a, text.as_bytes(), o))
+                    }
+                };
+                scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
+            }
+            continue;
+        }
+        let seg = Segment { text: line, line: idx, note: None, evidence: None, excerpt: false };
         // A line whose first token is an option-bag key that a rendered
         // logical line was matched at instead belongs to that bag: what the
         // bag already reported is not reported again from its lines.
@@ -672,7 +735,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         // `imports`): a match counts only if it starts in an inserted
         // qualifier, and is accepted or not as the name it qualifies.
         if let Some(q) = imports.qualify(line, idx) {
-            let seg = Segment { text: &q.text, line: idx, note: Some(q.note.clone()), evidence: Some(line) };
+            let seg = Segment { text: &q.text, line: idx, note: Some(q.note.clone()), evidence: Some(line), excerpt: false };
             let accept = |s: usize, literal: bool| q.origin(s).is_some_and(|o| accept(o, literal));
             scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
         }
@@ -720,6 +783,46 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), n, "rule ids are unique across all tables");
+    }
+
+    /// DA-8: a line over MAX_LINE bytes (a minified bundle) was skipped by
+    /// every rule, and the scan read as complete. It is matched in
+    /// overlapping windows, once per algorithm, with the match as evidence.
+    #[test]
+    fn da_8_long_lines_are_matched_in_windows() {
+        let pad = "var a=1;".repeat(400);
+        let src = format!("const c=require('crypto');{pad}c.createHash('md5');{pad}crypto.createHash('sha1');crypto.createHash('md5');\n");
+        let f = scan_source(Lang::Js, "m.js", &src);
+        let got: Vec<(&str, Option<usize>)> = f.iter().map(|f| (f.algorithm.as_ref().unwrap().name.as_str(), f.location.line)).collect();
+        assert_eq!(got, [("MD5", Some(1)), ("SHA-1", Some(1))], "one finding per algorithm on the line");
+        assert!(f.iter().all(|f| f.evidence.contains("createHash(") && f.evidence.len() <= 200), "{:?}", f[0].evidence);
+        // A call across each window boundary is found: every offset of
+        // a long line, with the call starting there.
+        let call = "crypto.createHash('md5')";
+        for at in [MAX_LINE - 10, MAX_LINE - WINDOW_OVERLAP + 1, 2 * (MAX_LINE - WINDOW_OVERLAP) - 5, 3000] {
+            let line = format!("{}{call}{}", "x".repeat(at), "y".repeat(3000));
+            assert_eq!(names(Lang::Js, &line), ["MD5"], "call at {at}");
+        }
+        // Multi-byte characters at window edges are not split.
+        let line = format!("{}{call}", "é".repeat(1500));
+        assert_eq!(names(Lang::Js, &line), ["MD5"]);
+        // A comment line stays inert however long it is.
+        assert!(names(Lang::Js, &format!("// {pad}{call}")).is_empty());
+    }
+
+    #[test]
+    fn windows_cover_the_line_with_overlap() {
+        for len in [0, 1, MAX_LINE, MAX_LINE + 1, 5 * MAX_LINE + 17] {
+            let line = "a".repeat(len);
+            let w: Vec<(usize, &str)> = windows(&line).collect();
+            assert_eq!(w[0].0, 0);
+            assert_eq!(w.last().map(|(s, t)| s + t.len()), Some(len), "the last window ends the line");
+            for pair in w.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                assert!(b.0 > a.0 && a.0 + a.1.len() >= b.0 + WINDOW_OVERLAP, "{len}: {:?} {:?}", (a.0, a.1.len()), (b.0, b.1.len()));
+            }
+            assert!(w.iter().all(|(_, t)| t.len() <= MAX_LINE));
+        }
     }
 
     #[test]

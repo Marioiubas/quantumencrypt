@@ -177,11 +177,11 @@ fn in_quotes(before: &str) -> bool {
     open.is_some()
 }
 
-/// What the patterns decide for one segment of text: the API of a call
-/// whose selecting argument is not a literal, `Some(None)` if every call
+/// What the patterns decide for one segment of text: the API and offset
+/// of a call whose selecting argument is not a literal, `Some(None)` if every call
 /// found was decided as literal, `None` if none was found or decided.
 /// `accept(s)` says whether a match starting at byte `s` counts.
-fn decide(lang: Lang, text: &str, accept: &dyn Fn(usize) -> bool) -> Option<Option<&'static str>> {
+fn decide(lang: Lang, text: &str, accept: &dyn Fn(usize) -> bool) -> Option<Option<(&'static str, usize)>> {
     let mut decided = None;
     for (p, re) in COMPILED.iter().filter(|(p, _)| p.lang == lang) {
         for m in re.find_iter(text) {
@@ -190,7 +190,7 @@ fn decide(lang: Lang, text: &str, accept: &dyn Fn(usize) -> bool) -> Option<Opti
                 continue;
             }
             match argument(text, m.end(), p.arg) {
-                Some(a) if !is_literal(lang, a) => return Some(Some(p.api)),
+                Some(a) if !is_literal(lang, a) => return Some(Some((p.api, call))),
                 Some(_) => decided = Some(None),
                 None => {}
             }
@@ -219,7 +219,7 @@ pub fn scan(
         offset += raw.len();
         let line = raw.trim_end_matches(['\n', '\r']);
         let trimmed = line.trim_start();
-        if trimmed.is_empty() || lang.is_comment(trimmed) || line.len() > 2000 || lines_with_findings.contains(&(idx + 1)) {
+        if trimmed.is_empty() || lang.is_comment(trimmed) || lines_with_findings.contains(&(idx + 1)) {
             continue;
         }
         let live = |s: usize| match syntax {
@@ -234,17 +234,30 @@ pub fn scan(
                 found = found.or(d);
             }
         }
+        // A long line is read in windows (DA-8), with the evidence cut
+        // around the call.
+        let mut at = None;
         if found.is_none() {
-            found = decide(lang, line, &live).flatten();
+            for (ws, w) in super::windows(line) {
+                if let Some((api, o)) = decide(lang, w, &|s| live(ws + s)).flatten() {
+                    found = Some((api, ws + o));
+                    at = (line.len() > super::MAX_LINE).then_some(ws + o);
+                    break;
+                }
+            }
         }
         if found.is_none() {
             if let Some(q) = imports.qualify(line, idx) {
                 found = decide(lang, &q.text, &|s| q.origin(s).is_some_and(&live)).flatten();
             }
         }
-        if let Some(api) = found {
-            let mut evidence: String = trimmed.chars().take(200).collect();
-            if trimmed.chars().count() > 200 {
+        if let Some((api, _)) = found {
+            let shown = match at {
+                Some(o) => super::excerpt(line, o),
+                None => trimmed,
+            };
+            let mut evidence: String = shown.chars().take(200).collect();
+            if shown.chars().count() > 200 {
                 evidence.push('…');
             }
             out.push(RuntimeSelection { kind: KIND, path: rel_path.to_string(), line: idx + 1, api, evidence });
@@ -289,6 +302,14 @@ mod tests {
     fn without_syntax_analysis_quoted_text_is_not_a_call() {
         assert!(apis(Lang::Js, "const s = \"crypto.createHash(x)\";\nlog('a \\' crypto.createHash(y)');\n").is_empty());
         assert_eq!(apis(Lang::Js, "log(\"a\\\"\", crypto.createHash(y));\n"), [(1, "node:crypto")]);
+    }
+
+    #[test]
+    fn long_lines_are_read_in_windows() {
+        let line = format!("{}crypto.createHash(alg);{}\n", "var a=1;".repeat(400), "b();".repeat(400));
+        let r = scan(Lang::Js, "m.js", &line, None, &BTreeSet::new());
+        assert_eq!(r.len(), 1);
+        assert!(r[0].evidence.contains("crypto.createHash(alg)") && r[0].evidence.chars().count() <= 201, "{}", r[0].evidence);
     }
 
     #[test]

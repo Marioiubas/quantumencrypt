@@ -44,6 +44,7 @@ Ten probes were run on 2026-12-20, before the DA-7 fix. Nine read as clean: an e
 | C24 | The verdict in the inventory feed (`--inventory-feed`, experimental) | Carried | Not carried | none | **open** (roadmap P1.5) |
 | C25 | The verdict through CodeProof and IntelligenceOS ingestion | Carried unchanged | Outside this repository; the Noetform specification (I-2, I-3) requires consumers to read `coverage` | none here | **open** (cross-repository) |
 | C26 | AI asset discovery (`scan --ai`, experimental) | Its own completeness | Uses the same file coverage; no AI-specific completeness accounting | none | **open** |
+| C27 | Source line longer than 2000 bytes (a minified bundle is one such line) | Analysed, or counted as not analysed | Matched in overlapping windows of 2000 bytes (400 bytes of overlap), comments and strings inert as on short lines; one finding per algorithm per line, with an excerpt at the match as evidence. Not done on long lines: imported-name qualification. A match longer than the overlap that straddles two windows is missed | `da_8_long_lines_are_matched_in_windows`, `windows_cover_the_line_with_overlap` (source.rs), `long_lines_are_read_in_windows` (source/dynamic.rs) | handled (DA-8, 2026-12-20; before, every rule skipped the line and nothing was counted) |
 
 ## Decision (C16)
 
