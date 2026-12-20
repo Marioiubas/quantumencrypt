@@ -103,6 +103,21 @@ fn wrapper_calls_resolve_the_key_size_at_the_call() {
         (RS, 15, "RSA-1024", "rs.openssl.rsa.bits"),
         (RS, 16, "RSA-3072", "rs.openssl.rsa.bits"),
     ]);
+    // With `experimental-helpers`, a call to a function whose body uses an
+    // algorithm is itself a use (tests/corpus/README.md, "Direct and
+    // transitive uses"): the two-level wrappers' calls to the one-level
+    // wrapper, and the call whose parameter is reassigned, which the size
+    // rules leave out, report the wrapper's algorithm, unsized.
+    // The same rows are in tests/golden/experimental-helpers/syntax-cases.json.
+    #[cfg(feature = "experimental-helpers")]
+    want.extend_from_slice(&[
+        (CS, 12, "RSA", "cs.rsa"),
+        (JAVA, 17, "RSA", "jvm.keypairgen"),
+        (PY, 13, "RSA", "py.crypto.rsa.keygen"),
+        (PY, 25, "RSA", "py.crypto.rsa.keygen"),
+        (RS, 11, "RSA", "rs.openssl.rsa"),
+        (TS, 18, "RSA", "js.keypair"),
+    ]);
     assert_eq!(findings(&[]), rows(&want));
 }
 

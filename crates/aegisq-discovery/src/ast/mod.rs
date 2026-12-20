@@ -337,6 +337,21 @@ pub struct Analysis {
     /// bound twice to different values, assigned a non-literal, reassigned
     /// or used as a parameter or loop variable is not here.
     constants: BTreeMap<String, (String, usize)>,
+    /// The file's function definitions (the same set that wrapper
+    /// following reads), in source order: helper following in
+    /// [`crate::source`] reads which findings each body holds.
+    pub functions: Vec<Function>,
+}
+
+/// One function definition of a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Function {
+    /// The name the definition binds.
+    pub name: String,
+    /// 0-based line of the definition's start.
+    pub line: usize,
+    /// 0-based first and last line of the body.
+    pub body: std::ops::RangeInclusive<usize>,
 }
 
 impl Analysis {
@@ -798,7 +813,19 @@ mod engine {
         rendered.extend(super::wrappers::resolve(&ctx, g, &defs, &calls, &bindings, started)?);
 
         let constants = bindings.values();
-        let mut out = Analysis { inert, literals, comments, consumed, calls: BTreeMap::new(), constants };
+        let mut functions: Vec<Function> = defs
+            .iter()
+            .filter_map(|n| {
+                let (name, body) = super::wrappers::name_and_body(g, *n)?;
+                Some(Function {
+                    name: ctx.text(name).to_string(),
+                    line: n.start_position().row,
+                    body: body.start_position().row..=body.end_position().row,
+                })
+            })
+            .collect();
+        functions.sort_by_key(|f| (f.line, *f.body.start()));
+        let mut out = Analysis { inert, literals, comments, consumed, calls: BTreeMap::new(), constants, functions };
         rendered.sort_by_key(|(start, _, _)| *start);
         for (_, row, text) in rendered {
             out.calls.entry(row).or_default().push(text);

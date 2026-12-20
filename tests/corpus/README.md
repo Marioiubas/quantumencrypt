@@ -113,6 +113,21 @@ The rules for writing a label are:
 - test names;
 - the names of helper functions.
 
+**Direct and transitive uses** (definition of 2026-12-20, owner decision; applies from corpus version 2, see "Corpus versions"). The labelling rules above describe **direct uses**: a site where the code itself names or invokes an algorithm. A **transitive use** is a call, in the package's own code, of a function the package defines whose body performs one algorithm whatever the caller passes, so that every call performs that algorithm:
+
+```text
+function _sha1() { var sha = forge.md.sha1.create(); ... }   // direct use: SHA-1
+var padding = _sha1(privbuffer.bytes());                      // transitive use: SHA-1
+```
+
+- A transitive use is a **required** label at the call, one per algorithm, with the most specific name and the usage the function's body determines.
+- It counts at any depth: a call of a function that only calls such a function is a transitive use too. (AegisQ follows one level; deeper calls are measured as misses, which is the point of labelling them.)
+- A call that also names an algorithm directly gets both labels.
+- **Not** a transitive use: an algorithm the function chooses from its arguments or among several branches (a dispatcher: label the direct uses in its body only, and a size the caller passes to a wrapper by the direct-use rules); a function that only returns or lists algorithm names or descriptors without performing anything (a name table); a call of a library function (that is a direct use); a call inside the function itself (recursion) or between its overloads.
+- The function's definition and name are not labelled, as before.
+
+Under corpus version 1 this was not written down, and the labels disagree: node-forge labels its `_sha1(...)` calls and rcgen its `ecdsa_from_pkcs8(...)` calls as uses, authjs-core does not label its `createHash(...)` calls. Version 2 applies the definition to every package by a labeller independent of the rule writers (below). The agent sessions that write detection rules do not edit labels.
+
 **Required and optional labels.** Required labels are what recall is measured on. Some references are reasonable to report but not required. These get labels marked `optional = true`. They absorb a matching finding without crediting or penalising it:
 
 - imports, re-exports and module requires;
@@ -203,6 +218,21 @@ The W1-08e build agent wrote the rules from the W1-08d description above and its
 
 - The TypeScript rules report a jose-style option object at the line where the object literal starts. A label on the property line one or two lines below (`providers/bankid-no.ts:145`, `providers/line.ts:93`) is then counted as a miss and the finding as a false positive. Matching does not widen a label to the enclosing object.
 - Findings outside the scoped files are not counted. pyjwt's own tests, for example, are not in scope.
+
+## Corpus versions
+
+| version | labels | results | status |
+|---|---|---|---|
+| 1 | `tests/corpus/labels/` and `holdout/` as of commit `021c7856dcd8` (`labels_sha256` `cf9504117dd9…` in the baseline) | [versions/v1/BASELINE.json](versions/v1/BASELINE.json) and [versions/v1/AI_BASELINE.json](versions/v1/AI_BASELINE.json), copies of the baselines at that commit; training split 414 of 459, precision 0.995; holdout 5 of 44 | current; its results are kept unchanged when version 2 replaces it |
+| 2 | version 1 with the definition of direct and transitive uses applied to every package of this corpus, in every split | — | owner decision 2026-12-20; waiting for the independent labeller |
+
+**Making version 2.** The owner arranges a labeller who has not written or reviewed detection rules (as for the independent corpus, [independent/LABELLING.md](independent/LABELLING.md)) and records their independence. The labeller reads the definition above and, in every scoped file of every package (training and holdout), adds the transitive uses and adjudicates the labels that already treat calls as uses. To find candidate calls, the labeller may run a build with the `experimental-helpers` feature and `cargo xtask corpus-eval --details --show-holdout`: findings noted "followed helper" are candidates, not answers, and calls deeper than one level have to be found by reading. Items to adjudicate first:
+
+- authjs-core `lib/actions/callback/oauth/csrf-token.ts:35` and `:51`: `createHash(...)`, defined in `lib/utils/web.ts:100`, whose body is `crypto.subtle.digest("SHA-256", data)`; unlabelled in version 1.
+- node-forge `lib/ssh.js:69`, `:75`, `:76`, `:99` (`_sha1(...)`) and rcgen `src/key_pair.rs:96`, `:232`, `:238`, `:258` (`ecdsa_from_pkcs8(...)`): labelled as uses in version 1.
+- jose `dist/webapi/lib/jws_algorithms.js:63` (`Ed25519: eddsa()`) and `jwe_algorithms.js:66` to `:69` (`ecdh(...)`): the functions return WebCrypto descriptors; whether they are name tables or uses is the labeller's call, and `ecdh` chooses X25519 on a branch.
+
+The labeller's commit is version 2: it changes only label files, regenerates `BASELINE.json` and `AI_BASELINE.json` with the default build, adds a row here, and leaves `versions/v1/` as it is. Helper following (`experimental-helpers`) is enabled by default only after the version 2 corpus passes every gate with it, in a separate change.
 
 ## Human spot-check (pending)
 

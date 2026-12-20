@@ -452,6 +452,19 @@ pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax
 /// [`binary::Session`] (its time, syntax setting, limits, depth and
 /// warnings). `rel_path` is used for reporting only.
 pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut binary::Session) -> Vec<Finding> {
+    scan_bytes_xref(rel_path, bytes, stats, session, None)
+}
+
+/// [`scan_bytes_in`], recording in `xref` what helper following across
+/// files needs from a source file (files on disk only, not archive
+/// members).
+fn scan_bytes_xref(
+    rel_path: &str,
+    bytes: &[u8],
+    stats: &mut ScanStats,
+    session: &mut binary::Session,
+    xref: Option<&mut source::CrossFile>,
+) -> Vec<Finding> {
     let (now, syntax) = (session.now, session.syntax);
     // A member's label is `archive!path/in/archive`: a member at the
     // archive's root is named by what follows the last `!`.
@@ -536,7 +549,11 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
             }
             None => None,
         };
-        out.extend(source::scan_source_with(lang, rel_path, &text, analysis.as_ref()));
+        let mut scanned = source::scan_source_full(lang, rel_path, &text, analysis.as_ref());
+        if let Some(x) = xref.filter(|_| session.depth == 0 && cfg!(feature = "experimental-helpers")) {
+            x.add(lang, rel_path, &mut scanned, |line| suppress::reason_at(&text, line));
+        }
+        out.extend(scanned.findings);
     }
     if session.ai {
         let mut w = Vec::new();
@@ -621,6 +638,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     session.include_tfstate = opts.include_tfstate;
     session.ai = ai;
     let mut ai_assets = Vec::new();
+    let mut xref = source::CrossFile::default();
     // For a single file, report paths relative to its directory.
     let base = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
 
@@ -714,7 +732,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
             Ok(true) => {
                 let fallbacks = stats.syntax_fallbacks;
                 let handled = session.handled;
-                let mut found = scan_bytes_in(&rel, &bytes, &mut stats, &mut session);
+                let mut found = scan_bytes_xref(&rel, &bytes, &mut stats, &mut session, Some(&mut xref));
                 if stats.syntax_fallbacks > fallbacks {
                     warnings.push(format!("{rel}: syntax analysis failed or exceeded its time budget; line rules only"));
                 }
@@ -734,6 +752,11 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
         }
     });
     read_kms_exports(exports.iter().filter(|x| !x.done), opts, &mut stats, &mut session, &mut findings, &mut warnings);
+    // Helpers called from other files (DA step 5b, `source::helpers`,
+    // `experimental-helpers` only), once every file has been read.
+    let across = xref.follow(&findings, opts.honor_suppressions);
+    stats.suppressed += across.iter().filter(|f| f.suppressed.is_some()).count();
+    findings.extend(across);
 
     Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings }, ai_assets))
 }
@@ -1021,6 +1044,26 @@ mod tests {
 
         let opts = ScanOptions { exclude: vec!["src/**".into()], ..Default::default() };
         assert!(scan(root, &opts).unwrap().findings.is_empty());
+    }
+
+    /// DA step 5b: a helper defined in one file and imported by another is
+    /// reported at the call, only with `experimental-helpers`, and an
+    /// `aegisq:ignore` on the call suppresses the call's finding.
+    #[test]
+    fn helpers_are_followed_across_files_only_with_the_feature() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "pkg/util.py", "import hashlib\ndef digest(x):\n    return hashlib.md5(x)\n");
+        write(d.path(), "app.py", "from pkg.util import digest\na = digest(b'1')\nb = digest(b'2')  # aegisq:ignore cache key\n");
+        let r = scan(d.path(), &ScanOptions::default()).unwrap();
+        let mut at: Vec<(&str, Option<usize>, bool)> =
+            r.findings.iter().map(|f| (f.location.path.as_str(), f.location.line, f.suppressed.is_some())).collect();
+        at.sort();
+        if cfg!(all(feature = "ast", feature = "experimental-helpers")) {
+            assert_eq!(at, [("app.py", Some(2), false), ("app.py", Some(3), true), ("pkg/util.py", Some(3), false)]);
+            assert_eq!(r.stats.suppressed, 1);
+        } else {
+            assert_eq!(at, [("pkg/util.py", Some(3), false)]);
+        }
     }
 
     #[test]

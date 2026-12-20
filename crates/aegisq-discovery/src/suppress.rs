@@ -121,6 +121,17 @@ pub fn apply(text: &str, findings: &mut [Finding]) -> usize {
     n
 }
 
+/// The reason an `aegisq:ignore` gives for 1-based `line` of `text`, as
+/// [`apply`] would record it, if one covers the line. For findings added
+/// after the file's own text is gone (helper calls across files).
+pub fn reason_at(text: &str, line: usize) -> Option<String> {
+    if !text.contains(TOKEN) {
+        return None;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    reason_for(&lines, Some(line), reason_on)
+}
+
 /// Mark the AI assets of one file that are covered by an `aegisq:ignore`,
 /// as [`apply`] does for findings. AI credential assets are never
 /// suppressed inline (docs/design/aibom.md 3.4): a pull request must not be

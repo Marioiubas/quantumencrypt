@@ -160,6 +160,12 @@ fn parts<'t>(g: Grammar, n: Node<'t>) -> Option<(Node<'t>, Node<'t>, Node<'t>)> 
     }
 }
 
+/// The name and body of a definition, if `n` is one (for
+/// [`super::Function`]).
+pub(super) fn name_and_body<'t>(g: Grammar, n: Node<'t>) -> Option<(Node<'t>, Node<'t>)> {
+    parts(g, n).map(|(name, _, body)| (name, body))
+}
+
 /// Whether `n` defines a function that may be a wrapper. Called on every
 /// node of the first pass, so it only looks at `n` and its fields.
 pub(super) fn is_definition(g: Grammar, n: Node<'_>) -> bool {
@@ -375,6 +381,7 @@ fn reported(g: Grammar, call: &CallText) -> BTreeSet<String> {
         consumed: vec![],
         calls: BTreeMap::from([(0, vec![call.clone()])]),
         constants: BTreeMap::new(),
+        functions: vec![],
     };
     crate::source::scan_source_with(g.lang(), "", &call.text, Some(&a)).into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect()
 }
@@ -659,6 +666,19 @@ mod tests {
         v.iter().map(|(l, n)| (*l, n.to_string())).collect()
     }
 
+    /// `rows(v)`, plus `helpers` when the `experimental-helpers` feature is
+    /// on: a call to a function whose body uses an algorithm is then itself
+    /// a use, unsized (source/helpers.rs; tests/corpus/README.md, "Direct
+    /// and transitive uses").
+    fn rows_with_helpers(v: &[(usize, &str)], helpers: &[(usize, &str)]) -> Vec<(usize, String)> {
+        let mut r = rows(v);
+        if cfg!(feature = "experimental-helpers") {
+            r.extend(rows(helpers));
+            r.sort();
+        }
+        r
+    }
+
     #[test]
     fn python_wrapper_resolves_a_literal_a_constant_and_a_keyword() {
         let src = "BITS = 1024\ndef make_key(bits):\n    return rsa.generate_private_key(public_exponent=65537, key_size=bits)\nk = make_key(512)\nk = make_key(BITS)\nk = make_key(bits=3072)\n";
@@ -692,7 +712,8 @@ mod tests {
     fn two_level_wrappers_are_not_resolved() {
         let src = "def make_key(bits):\n    return rsa.generate_private_key(key_size=bits)\ndef outer(b):\n    return make_key(b)\nk = outer(512)\n";
         assert!(calls(Grammar::Python, src).is_empty());
-        assert_eq!(names("a.py", src), rows(&[(2, "RSA")]));
+        // With helpers, line 4 calls make_key: a use, with the size unknown.
+        assert_eq!(names("a.py", src), rows_with_helpers(&[(2, "RSA")], &[(4, "RSA")]));
     }
 
     #[test]
@@ -700,7 +721,8 @@ mod tests {
         // The parameter does not change what the rules report: no finding at the call.
         let src = "def digest(data):\n    return hashlib.md5(data)\nd = digest(b'x')\nd = digest('abc')\n";
         assert!(calls(Grammar::Python, src).is_empty());
-        assert_eq!(names("a.py", src), rows(&[(2, "MD5")]));
+        // With helpers, each call to digest is a use of MD5.
+        assert_eq!(names("a.py", src), rows_with_helpers(&[(2, "MD5")], &[(3, "MD5"), (4, "MD5")]));
     }
 
     #[test]
@@ -728,7 +750,9 @@ mod tests {
     #[test]
     fn python_methods_through_self_and_keyword_only_parameters() {
         let src = "class A:\n    def k(self, bits):\n        return rsa.generate_private_key(key_size=bits)\n    def f(self):\n        return self.k(1024)\ndef g(*, bits):\n    return rsa.generate_private_key(key_size=bits)\ng(2048)\ng(bits=512)\n";
-        assert_eq!(names("a.py", src), rows(&[(3, "RSA"), (5, "RSA-1024"), (7, "RSA"), (9, "RSA-512")]));
+        // `g(2048)` passes a keyword-only parameter by position, so the size
+        // is not resolved; with helpers it is still a use of g's RSA.
+        assert_eq!(names("a.py", src), rows_with_helpers(&[(3, "RSA"), (5, "RSA-1024"), (7, "RSA"), (9, "RSA-512")], &[(8, "RSA")]));
     }
 
     #[test]

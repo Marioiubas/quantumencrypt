@@ -167,6 +167,11 @@ impl Imports {
         self.names.is_empty() && self.aliases.is_empty()
     }
 
+    /// The qualifier and exported name of imported local name `local`.
+    pub(super) fn imported(&self, local: &str) -> Option<(&str, &str)> {
+        self.names.get(local).map(|i| (i.qualifier.as_str(), i.name.as_str()))
+    }
+
     fn full(&self) -> bool {
         self.names.len() + self.aliases.len() >= MAX_NAMES
     }

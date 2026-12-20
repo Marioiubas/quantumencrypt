@@ -39,6 +39,7 @@ Finding fingerprints (`aegisq_core::fingerprint`) use FNV-1a, which is not crypt
 
 - Every parser of untrusted input on a gated path has a fuzz target ([fuzz/README.md](../fuzz/README.md)); what is missing is the human review itself, recorded in `docs/reviews/LEDGER.toml`.
 - The threat model rows exist for every gated path (T1, T5, T5b, T8, T12 to T16, T19, T26 to T34).
+- Changes to gated paths since their last recorded state, each adding review debt (the review-gates step warns): DA step 5b (2026-12-20) changed `crates/aegisq-discovery/src/ast/mod.rs`, which now lists each file's function definitions (`Analysis::functions`: name, definition line, body lines) for helper following, and `crates/aegisq-discovery/src/ast/wrappers.rs`, which gains `name_and_body`, a read-only accessor over the definition parts it already parsed. Neither changes what is parsed, the size cap, the parse budget or wrapper following. The new consumer, `source/helpers.rs`, is not a gated path and is behind the non-default `experimental-helpers` feature.
 
 ## Pending classification changes
 

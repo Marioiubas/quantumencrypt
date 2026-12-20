@@ -46,6 +46,12 @@ libc.workspace = true
 
 [features]
 default = ["ast"]
+# Helper following in source scans, in the same file and across files
+# (source/helpers.rs, docs/DISCOVERY_ACCURACY_REPORT.md section 7 step 5b).
+# Off until the corpus is relabelled under the definition of transitive uses
+# in tests/corpus/README.md and passes every gate (owner decision
+# 2026-12-20). Needs `ast` to do anything.
+experimental-helpers = []
 # Syntax-aware source analysis (tree-sitter: C runtime and grammars).
 ast = [
     "dep:tree-sitter",

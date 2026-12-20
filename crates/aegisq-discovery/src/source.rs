@@ -447,7 +447,9 @@ struct Compiled {
     re: Regex,
 }
 
+mod helpers;
 mod imports;
+pub use helpers::{module_name, CallSite, CrossFile, Helper, SourceScan, MAX_ALGORITHMS};
 mod vocab;
 
 /// The grammar modules' rule tables, then [`RULES`], then the identifier
@@ -597,6 +599,15 @@ pub fn scan_source(lang: Lang, rel_path: &str, text: &str) -> Vec<Finding> {
 ///
 /// [`Analysis`]: crate::ast::Analysis
 pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::Analysis>) -> Vec<Finding> {
+    scan_source_full(lang, rel_path, text, syntax).findings
+}
+
+/// [`scan_source_with`], and with a syntax analysis and the
+/// `experimental-helpers` feature also helper following (module
+/// `helpers`): calls in the file to its own helpers are reported,
+/// and the file's helpers and its bare calls of imported names are
+/// returned for following across files.
+pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::Analysis>) -> SourceScan {
     let mut out = Vec::new();
     let mut offset = 0;
     // Rendered calls and option bags that reported findings, with the
@@ -665,7 +676,11 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
         }
     }
-    out
+    let mut scan = SourceScan { findings: out, ..SourceScan::default() };
+    if let Some(a) = syntax.filter(|a| cfg!(feature = "experimental-helpers") && (!a.functions.is_empty() || !imports.is_empty())) {
+        helpers::follow(lang, rel_path, text, a, &imports, &mut scan);
+    }
+    scan
 }
 
 /// Whether byte `o` of `src` is the opening quote of a string literal: the

@@ -240,11 +240,25 @@ mod golden {
         out
     }
 
+    /// The examples whose reports differ with helper following
+    /// (`experimental-helpers`, docs/DISCOVERY_ACCURACY_REPORT.md section 7
+    /// step 5b): a build with the feature is checked against their own
+    /// pinned goldens, so both behaviours stay pinned.
+    const HELPER_EXAMPLES: &[&str] = &["syntax-cases"];
+
+    fn experimental_golden_dir(example: &str) -> PathBuf {
+        if cfg!(feature = "experimental-helpers") && HELPER_EXAMPLES.contains(&example) {
+            golden_dir().join("experimental-helpers")
+        } else {
+            golden_dir()
+        }
+    }
+
     fn check_golden(example: &str) {
         let update = std::env::var_os("AEGISQ_UPDATE_GOLDEN").is_some();
         for (format, ext) in [("json", "json"), ("sarif", "sarif"), ("cbom", "cdx.json")] {
             let got = normalise(format, &scan(example, format, &["--reproducible"], Some(GOLDEN_EPOCH)));
-            let path = golden_dir().join(format!("{example}.{ext}"));
+            let path = experimental_golden_dir(example).join(format!("{example}.{ext}"));
             if update {
                 std::fs::write(&path, &got).unwrap();
                 continue;

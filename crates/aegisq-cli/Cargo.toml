@@ -53,6 +53,11 @@ experimental-ai = ["aegisq-policy/ai", "dep:serde"]
 # `policy test` (docs/design/data-policy.md). Off by default, outside the
 # stability contract, and UNREVIEWED until a human review is recorded.
 experimental-data-policy = []
+# Helper following in `scan` (aegisq-discovery `experimental-helpers`): a call
+# to a project function whose body uses a fixed algorithm is reported at the
+# call site, one level deep, in the same file and across files. Off by
+# default and outside the stability contract until the corpus is relabelled.
+experimental-helpers = ["aegisq-discovery/experimental-helpers"]
 
 [dev-dependencies]
 base64.workspace = true
