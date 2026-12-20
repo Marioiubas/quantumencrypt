@@ -51,25 +51,25 @@
     "scopes": []
   },
   "summary": {
-    "total": 107,
+    "total": 108,
     "by_priority": {
       "critical": 35,
       "high": 31,
       "info": 20,
-      "low": 20,
+      "low": 21,
       "medium": 1
     },
     "by_status": {
       "classically-broken": 35,
       "hybrid-pq": 2,
       "quantum-resistant": 18,
-      "quantum-vulnerable": 50,
+      "quantum-vulnerable": 51,
       "reduced-margin": 2
     },
     "by_asset": {
-      "algorithm": 107
+      "algorithm": 108
     },
-    "action_required": 85,
+    "action_required": 86,
     "pq_safe": 20,
     "suppressed": 0
   },
@@ -3455,6 +3455,47 @@
         "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
       },
       "fingerprint": "ad2a3757c01c0b7e"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "js/jose.mjs",
+        "line": 4
+      },
+      "evidence": "const ALG = \"RS256\";",
+      "detector": "vocab.jws.quoted",
+      "confidence": "medium",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "authentication",
+          "horizon_years": 5.0,
+          "probability": 0.05
+        },
+        "scope": null,
+        "rationale": "Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "9c611a3f34f8da9e"
     },
     {
       "asset": {

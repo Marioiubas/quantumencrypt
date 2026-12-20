@@ -2323,6 +2323,33 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
+                  "uri": "js/jose.mjs"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA (quantum-vulnerable, authentication): Shor-breakable; forgery exposure while the key is trusted F_Z(min(Y, L)) = 5% over a 5.0-year horizon. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "9c611a3f34f8da9e"
+          },
+          "properties": {
+            "detector": "vocab.jws.quoted",
+            "priority": "low",
+            "score": 10
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
                   "uri": "rust/pq.rs"
                 },
                 "region": {

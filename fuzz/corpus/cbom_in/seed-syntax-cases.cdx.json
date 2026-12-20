@@ -1493,6 +1493,11 @@
             "additionalContext": "[js.sign] createSign( \"RSA-SHA1\", )",
             "line": 21,
             "location": "ts/node-crypto.ts"
+          },
+          {
+            "additionalContext": "[vocab.jws.quoted] const ALG = \"RS256\";",
+            "line": 4,
+            "location": "js/jose.mjs"
           }
         ]
       },
@@ -1520,7 +1525,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "20"
+          "value": "21"
         },
         {
           "name": "aegisq:breachProbability",
@@ -1693,6 +1698,14 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"6cfdef1269ff2b51\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "9c611a3f34f8da9e"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"9c611a3f34f8da9e\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":10,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2944,7 +2957,7 @@
       },
       {
         "name": "aegisq:summary.findings",
-        "value": "107"
+        "value": "108"
       },
       {
         "name": "aegisq:summary.critical",
@@ -2960,11 +2973,11 @@
       },
       {
         "name": "aegisq:summary.low",
-        "value": "20"
+        "value": "21"
       },
       {
         "name": "aegisq:summary.actionRequired",
-        "value": "85"
+        "value": "86"
       },
       {
         "name": "aegisq:summary.pqSafe",

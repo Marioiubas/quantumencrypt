@@ -33,9 +33,10 @@ Object literals are read as option bags: a WebCrypto algorithm object or Node's 
 | `ts/Fingerprint.tsx:5` | `createHash('md5')` in a JSX attribute and in JSX text | MD5 (false positive) | nothing |
 | `js/forge.js:7` | `forge.pki.rsa.generateKeyPair({` with `bits: KEY_BITS` on the next line | missed | RSA-1024 |
 | `js/forge.js:21` | `generateKeyPairSync("rsa", { modulusLength })`, a shorthand property bound to 1536 | RSA, size unknown | RSA-1536 |
+| `js/jose.mjs:4` | `const ALG = "RS256"`, a JOSE name as a whole string literal | RSA | RSA (the identifier vocabulary; the use on line 8 is reported too) |
 | `js/jose.mjs:8` | `.setProtectedHeader({ alg: ALG })` in a chain that starts on line 8 | missed | RSA (RS256) |
 | `js/jose.mjs:15` | `jwt.sign(…, {` with `algorithm: "HS256"` on the next line | HMAC-SHA-256 on line 16 | HMAC-SHA-256 on line 15 |
-| `js/forge.js:24-25`, `js/jose.mjs:25` | names in a block comment, a string and a template literal | SHA-1, RSA-512, RSA (false positives) | nothing |
+| `js/forge.js:24-25`, `js/jose.mjs:25` | names in a block comment, a string and a template literal (including `"RS256"` quoted inside the template) | SHA-1, RSA-512, RSA (false positives) | nothing |
 
 ## C# (`csharp/`)
 

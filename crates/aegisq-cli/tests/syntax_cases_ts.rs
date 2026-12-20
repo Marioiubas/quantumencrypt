@@ -111,6 +111,7 @@ fn javascript_cases_produce_exactly_the_expected_findings() {
             ("forge.js", 7, "RSA-1024"),      // forge.pki.rsa.generateKeyPair({\n bits: KEY_BITS
             ("forge.js", 14, "MD5"),          // forge.md.md5.create()
             ("forge.js", 21, "RSA-1536"),     // generateKeyPairSync("rsa", { modulusLength }), a shorthand property
+            ("jose.mjs", 4, "RSA"),           // const ALG = "RS256", a whole literal (identifier vocabulary)
             ("jose.mjs", 7, "ECDSA-P256"),    // jose.generateKeyPair("ES256")
             ("jose.mjs", 8, "RSA"),           // .setProtectedHeader({ alg: ALG }) in a chain starting on line 8
             ("jose.mjs", 15, "HMAC-SHA-256"), // jwt.sign(…, {\n algorithm: "HS256"

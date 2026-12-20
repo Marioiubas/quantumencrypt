@@ -96,6 +96,10 @@ pub(crate) struct Rule {
     pub(crate) usage: Usage,
     pub(crate) confidence: Confidence,
     pub(crate) note: Option<&'static str>,
+    /// An identifier rule ([`vocab`]): its pattern names the structural
+    /// context, and a match may start inside a string literal (never in a
+    /// comment or documentation).
+    pub(crate) literal: bool,
 }
 
 const PY: &[Lang] = &[Lang::Python];
@@ -116,10 +120,10 @@ use Usage::{
 
 macro_rules! rule {
     ($id:expr, $langs:expr, $pat:expr, $algo:expr, $usage:expr, $conf:expr) => {
-        Rule { id: $id, langs: $langs, pattern: $pat, algo: $algo, usage: $usage, confidence: $conf, note: None }
+        Rule { id: $id, langs: $langs, pattern: $pat, algo: $algo, usage: $usage, confidence: $conf, note: None, literal: false }
     };
     ($id:expr, $langs:expr, $pat:expr, $algo:expr, $usage:expr, $conf:expr, $note:expr) => {
-        Rule { id: $id, langs: $langs, pattern: $pat, algo: $algo, usage: $usage, confidence: $conf, note: Some($note) }
+        Rule { id: $id, langs: $langs, pattern: $pat, algo: $algo, usage: $usage, confidence: $conf, note: Some($note), literal: false }
     };
 }
 #[allow(unused_imports)] // For the grammar rule tables in crate::ast.
@@ -443,13 +447,17 @@ struct Compiled {
     re: Regex,
 }
 
-/// The grammar modules' rule tables, then [`RULES`]: a grammar's own rules
-/// are more specific, so they come first.
+mod vocab;
+
+/// The grammar modules' rule tables, then [`RULES`], then the identifier
+/// vocabulary ([`vocab::RULES`]): a grammar's own rules are more specific,
+/// so they come first, and call-site rules win over bare identifiers.
 static COMPILED: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
     crate::ast::rule_tables()
         .into_iter()
         .flatten()
         .chain(RULES)
+        .chain(vocab::RULES)
         .map(|rule| Compiled { rule, re: Regex::new(rule.pattern).unwrap_or_else(|e| panic!("rule {}: {e}", rule.id)) })
         .collect()
 });
@@ -521,12 +529,20 @@ struct Segment<'a> {
 }
 
 /// Run the language's rules over one segment (a physical line, or a call
-/// rendered as a logical line). `accept` filters matches by start offset.
-fn scan_segment(lang: Lang, rel_path: &str, seg: &Segment, accept: &dyn Fn(usize) -> bool, st: &mut LineState, out: &mut Vec<Finding>) {
+/// rendered as a logical line). `accept` filters matches by start offset and
+/// whether the rule is an identifier rule (which may start in a string).
+fn scan_segment(
+    lang: Lang,
+    rel_path: &str,
+    seg: &Segment,
+    accept: &dyn Fn(usize, bool) -> bool,
+    st: &mut LineState,
+    out: &mut Vec<Finding>,
+) {
     for c in COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)) {
         let algos: Vec<(Algorithm, bool)> =
             c.re.captures_iter(seg.text)
-                .filter(|caps| caps.get(0).is_some_and(|m| accept(m.start())))
+                .filter(|caps| caps.get(0).is_some_and(|m| accept(m.start(), c.rule.literal)))
                 .flat_map(|caps| algorithms_for(c, &caps))
                 .collect();
         if algos.is_empty() {
@@ -572,12 +588,16 @@ pub fn scan_source(lang: Lang, rel_path: &str, text: &str) -> Vec<Finding> {
 /// Scan one source file's contents. With a syntax [`Analysis`], calls that
 /// span lines or pass constants are also matched as logical lines (before
 /// the physical line, so their more precise result wins), and matches that
-/// start inside string literals or comments are discarded.
+/// start inside string literals or comments are discarded, except that an
+/// identifier rule (module `vocab`) may start at a string literal's opening quote.
 ///
 /// [`Analysis`]: crate::ast::Analysis
 pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::Analysis>) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut offset = 0;
+    // Rendered calls and option bags that reported findings, with the
+    // families they reported (see `in_bag` below).
+    let mut rendered: Vec<(&str, HashSet<Family>)> = Vec::new();
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         let line_start = offset;
         offset += raw.len();
@@ -591,7 +611,15 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                     format!("syntax analysis resolved {}", parts.join(", "))
                 });
                 let seg = Segment { text: &call.text, line: idx, note };
-                scan_segment(lang, rel_path, &seg, &|s| call.accepts(s), &mut st, &mut out);
+                let before = out.len();
+                scan_segment(lang, rel_path, &seg, &|s, _| call.accepts(s), &mut st, &mut out);
+                let families: HashSet<Family> = out[before..].iter().filter_map(|f| f.algorithm.as_ref().map(|a| a.family)).collect();
+                if !families.is_empty() {
+                    if rendered.len() == 64 {
+                        rendered.remove(0);
+                    }
+                    rendered.push((&call.text, families));
+                }
             }
         }
 
@@ -600,10 +628,45 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             continue;
         }
         let seg = Segment { text: line, line: idx, note: None };
-        let accept = |s: usize| !syntax.is_some_and(|a| a.is_inert(line_start + s));
+        // A line whose first token is an option-bag key that a rendered
+        // logical line was matched at instead belongs to that bag: what the
+        // bag already reported is not reported again from its lines.
+        let indent = line_start + (line.len() - trimmed.len());
+        let in_bag = syntax.is_some_and(|a| a.is_inert(indent) && !a.in_string_literal(indent) && !a.in_comment(indent));
+        if in_bag {
+            let own = trimmed.trim_end_matches(',');
+            if let Some((_, families)) = rendered.iter().rev().find(|(t, _)| t.contains(own)) {
+                st.families.extend(families.iter().copied());
+            }
+        }
+        // An identifier rule may start at the opening quote of a string
+        // literal, which is where identifiers such as "RS256" live, but not
+        // inside a longer literal (a template string that quotes "RS256");
+        // comments and documentation stay inert for every rule.
+        let accept = |s: usize, literal: bool| match syntax {
+            None => true,
+            Some(a) => {
+                let o = line_start + s;
+                !a.is_inert(o) || (literal && opens_literal(a, text.as_bytes(), o))
+            }
+        };
         scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
     }
     out
+}
+
+/// Whether byte `o` of `src` is the opening quote of a string literal: the
+/// literal starts at `o` (after a prefix such as `b`, `r`, `f`, `@` or `$`
+/// if it has one), or the quote sits just outside a literal's range.
+fn opens_literal(a: &crate::ast::Analysis, src: &[u8], o: usize) -> bool {
+    if !a.in_string_literal(o) {
+        return !a.is_inert(o) && a.in_string_literal(o + 1);
+    }
+    let mut k = o;
+    while k > 0 && a.in_string_literal(k - 1) && (src[k - 1].is_ascii_alphabetic() || matches!(src[k - 1], b'@' | b'$')) {
+        k -= 1;
+    }
+    k == 0 || !a.in_string_literal(k - 1)
 }
 
 #[cfg(test)]
@@ -622,7 +685,7 @@ mod tests {
     #[test]
     fn all_rules_compile() {
         let grammar_rules: usize = crate::ast::rule_tables().iter().map(|t| t.len()).sum();
-        assert_eq!(COMPILED.len(), grammar_rules + RULES.len());
+        assert_eq!(COMPILED.len(), grammar_rules + RULES.len() + vocab::RULES.len());
         let mut ids: Vec<&str> = COMPILED.iter().map(|c| c.rule.id).collect();
         let n = ids.len();
         ids.sort();
