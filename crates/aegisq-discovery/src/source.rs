@@ -447,6 +447,7 @@ struct Compiled {
     re: Regex,
 }
 
+mod imports;
 mod vocab;
 
 /// The grammar modules' rule tables, then [`RULES`], then the identifier
@@ -526,6 +527,9 @@ struct Segment<'a> {
     text: &'a str,
     line: usize,
     note: Option<String>,
+    /// The evidence to record, if not `text` (a physical line rendered with
+    /// its imported names qualified records the line as written).
+    evidence: Option<&'a str>,
 }
 
 /// Run the language's rules over one segment (a physical line, or a call
@@ -565,7 +569,7 @@ fn scan_segment(
                 Location { path: rel_path.to_string(), line: Some(seg.line + 1) },
                 c.rule.id,
             )
-            .with_evidence(seg.text)
+            .with_evidence(seg.evidence.unwrap_or(seg.text))
             .with_confidence(c.rule.confidence);
             f.fallback = fallback;
             if let Some(n) = c.rule.note {
@@ -598,6 +602,7 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
     // Rendered calls and option bags that reported findings, with the
     // families they reported (see `in_bag` below).
     let mut rendered: Vec<(&str, HashSet<Family>)> = Vec::new();
+    let imports = imports::Imports::read(lang, text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         let line_start = offset;
         offset += raw.len();
@@ -610,7 +615,7 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                     let parts: Vec<String> = call.resolved.iter().map(|r| format!("{} = {} (line {})", r.name, r.value, r.line)).collect();
                     format!("syntax analysis resolved {}", parts.join(", "))
                 });
-                let seg = Segment { text: &call.text, line: idx, note };
+                let seg = Segment { text: &call.text, line: idx, note, evidence: None };
                 let before = out.len();
                 scan_segment(lang, rel_path, &seg, &|s, _| call.accepts(s), &mut st, &mut out);
                 let families: HashSet<Family> = out[before..].iter().filter_map(|f| f.algorithm.as_ref().map(|a| a.family)).collect();
@@ -627,7 +632,7 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         if trimmed.is_empty() || lang.is_comment(trimmed) || line.len() > 2000 {
             continue;
         }
-        let seg = Segment { text: line, line: idx, note: None };
+        let seg = Segment { text: line, line: idx, note: None, evidence: None };
         // A line whose first token is an option-bag key that a rendered
         // logical line was matched at instead belongs to that bag: what the
         // bag already reported is not reported again from its lines.
@@ -651,6 +656,14 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             }
         };
         scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
+        // The same line with its imported names qualified (module
+        // `imports`): a match counts only if it starts in an inserted
+        // qualifier, and is accepted or not as the name it qualifies.
+        if let Some(q) = imports.qualify(line, idx) {
+            let seg = Segment { text: &q.text, line: idx, note: Some(q.note.clone()), evidence: Some(line) };
+            let accept = |s: usize, literal: bool| q.origin(s).is_some_and(|o| accept(o, literal));
+            scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
+        }
     }
     out
 }
@@ -691,6 +704,33 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), n, "rule ids are unique across all tables");
+    }
+
+    #[test]
+    fn imported_names_are_matched_with_their_module() {
+        let ec = "from cryptography.hazmat.primitives.asymmetric.ec import ECDSA\n";
+        assert_eq!(names(Lang::Python, &format!("{ec}s = k.sign(m, ECDSA(h))")), ["ECDSA"]);
+        assert!(names(Lang::Python, "s = k.sign(m, ECDSA(h))").is_empty(), "not imported: no module, no match");
+        assert!(names(Lang::Python, &format!("{ec}s = obj.ECDSA(h)")).is_empty(), "an attribute is not the import");
+        assert_eq!(names(Lang::Python, "from hashlib import md5 as weak\nh = weak(b'x')"), ["MD5"]);
+        assert_eq!(names(Lang::Rust, "use ring::agreement::{X25519, ECDH_P256};\nlet g = [&X25519];"), ["X25519"]);
+        // One finding per line, recorded with the line as written.
+        let f = scan_source(Lang::Python, "x", &format!("{ec}s = k.sign(m, ECDSA(h))"));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].location.line, Some(2));
+        assert_eq!(f[0].evidence, "s = k.sign(m, ECDSA(h))");
+        assert!(f[0].notes.iter().any(|n| n.contains("resolved imported name ECDSA")), "{:?}", f[0].notes);
+    }
+
+    #[cfg(feature = "ast")]
+    #[test]
+    fn imported_names_in_comments_and_strings_stay_inert() {
+        let g = crate::ast::Grammar::for_extension("py").unwrap();
+        let src = "from cryptography.hazmat.primitives.asymmetric.ec import ECDSA\n# k.sign(m, ECDSA(h))\nx = \"ECDSA(h)\"\ny = k.sign(m, ECDSA(h))\n";
+        let a = crate::ast::analyze(g, src).expect("parses");
+        let f = scan_source_with(Lang::Python, "x", src, Some(&a));
+        let lines: Vec<_> = f.iter().map(|f| f.location.line).collect();
+        assert_eq!(lines, [Some(4)]);
     }
 
     #[test]

@@ -84,15 +84,15 @@
     },
     "python": {
      "labels": 68,
-     "tp": 54,
+     "tp": 56,
      "fp": 0,
-     "fn": 14,
-     "exact": 54,
-     "usage_agree": 42,
+     "fn": 12,
+     "exact": 56,
+     "usage_agree": 44,
      "duplicates": 2,
      "optional_hit": 16,
      "precision": 1.0,
-     "recall": 0.794118
+     "recall": 0.823529
     },
     "rust": {
      "labels": 217,
@@ -121,15 +121,15 @@
    },
    "total": {
     "labels": 459,
-    "tp": 412,
+    "tp": 414,
     "fp": 2,
-    "fn": 47,
-    "exact": 411,
-    "usage_agree": 364,
+    "fn": 45,
+    "exact": 413,
+    "usage_agree": 366,
     "duplicates": 106,
     "optional_hit": 120,
-    "precision": 0.995169,
-    "recall": 0.897603
+    "precision": 0.995192,
+    "recall": 0.901961
    }
   }
  },
@@ -214,16 +214,16 @@
   },
   "pyjwt": {
    "labels": 68,
-   "tp": 54,
+   "tp": 56,
    "fp": 0,
-   "fn": 14,
-   "exact": 54,
-   "usage_agree": 42,
+   "fn": 12,
+   "exact": 56,
+   "usage_agree": 44,
    "duplicates": 2,
    "optional_hit": 16,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.794118
+   "recall": 0.823529
   },
   "rcgen": {
    "labels": 62,
