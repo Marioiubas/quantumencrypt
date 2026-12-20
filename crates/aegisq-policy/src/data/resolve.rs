@@ -262,6 +262,7 @@ fn resolve_loaded(parent: &[u8], p: &DataPolicy, child: &[u8], c: &DataPolicy) -
         Err(err) => return Err(ResolveError::Internal(err.to_string())),
     };
 
+    flows_enter_waivers(p, c, &e, &mut refusals);
     let mut checker = Checker { steps: 0 };
     checker.outcomes(p, c, &e, &mut refusals)?;
     if !refusals.is_empty() {
@@ -1847,6 +1848,105 @@ fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
                 );
             }
         }
+    }
+}
+
+/// A flow waiver reaches only a request whose every view the matching flows
+/// address, whatever their outcome (FP-2). A project flow of any outcome
+/// addresses views too, so it can bring a request the org leaves to the
+/// default deny (unwaivable) into an org flow waiver's reach: a loosening
+/// that the outcome comparison does not see, since both sides deny. Such a
+/// flow is refused (`flow-enters-waiver`) unless one org flow addresses
+/// everything it addresses within the grant: every class, destination and
+/// operation the two share, each category the grant reaches, and its
+/// sources and detections. The check is per flow and per org flow, so it
+/// may refuse a flow that several org flows address together.
+fn flows_enter_waivers(p: &DataPolicy, c: &DataPolicy, e: &DataPolicy, out: &mut Vec<Refusal>) {
+    let org: Vec<&Flow> = e.file.flow.iter().filter(|x| p.file.flow.iter().any(|o| o.id == x.id)).collect();
+    let grants: Vec<&format::Waiver> =
+        e.file.waiver.iter().filter(|w| w.loosens == format::Loosens::Flow && w.grant.outcome.is_some()).collect();
+    for fl in &c.file.flow {
+        for w in &grants {
+            let g = &w.grant;
+            let classes: Vec<Class> = Class::ALL
+                .into_iter()
+                .filter(|k| {
+                    waivable(e, *k)
+                        && g.class.as_ref().is_none_or(|l| l.contains(k))
+                        && fl.matcher.class.as_ref().is_none_or(|l| l.contains(k))
+                })
+                .collect();
+            let dests: Vec<&Destination> =
+                e.file.destination.iter().filter(|d| dest_hit(&g.destination, d) && dest_hit(&fl.matcher.destination, d)).collect();
+            let ops: Vec<Operation> = OPERATIONS
+                .into_iter()
+                .filter(|o| {
+                    g.operation.as_ref().is_none_or(|l| l.contains(o)) && fl.matcher.operation.as_ref().is_none_or(|l| l.contains(o))
+                })
+                .collect();
+            if classes.is_empty() || dests.is_empty() || ops.is_empty() || !cats_meet(&fl.matcher.categories, &g.categories) {
+                continue;
+            }
+            let held = org.iter().any(|o| {
+                let m = &o.matcher;
+                classes.iter().all(|k| m.class.as_ref().is_none_or(|l| l.contains(k)))
+                    && dests.iter().all(|d| dest_hit(&m.destination, d))
+                    && ops.iter().all(|x| m.operation.as_ref().is_none_or(|l| l.contains(x)))
+                    && cats_held(&fl.matcher.categories, &g.categories, &m.categories)
+                    && list_held(&fl.matcher.source, &m.source)
+                    && list_held(&fl.matcher.detected, &m.detected)
+            });
+            if !held {
+                refuse(
+                    out,
+                    "flow-enters-waiver",
+                    format!("flow '{}'", fl.id),
+                    format!(
+                        "it decides data that waiver '{}' may loosen and that no org flow decides, so the waiver would reach it \
+                         (a waiver loosens only what an org rule decides); add the rule to the org policy or narrow this one",
+                        w.id
+                    ),
+                );
+                break;
+            }
+        }
+    }
+}
+
+fn dest_hit(l: &Option<Vec<String>>, d: &Destination) -> bool {
+    l.as_ref().is_none_or(|l| l.iter().any(|x| *x == d.id || (x == EXTERNAL_SET && d.is_external())))
+}
+
+/// Whether a flow's categories can address a category the grant reaches.
+fn cats_meet(flow: &Option<Vec<String>>, grant: &Option<Vec<String>>) -> bool {
+    let reached = |c: &str| grant.as_ref().map_or(c != UNCATEGORISED_CATEGORY, |l| l.iter().any(|x| x == c));
+    match (flow, grant) {
+        (Some(l), _) => l.iter().any(|c| reached(c)),
+        (None, Some(g)) => g.iter().any(|c| c != UNCATEGORISED_CATEGORY),
+        (None, None) => true,
+    }
+}
+
+/// Whether the org flow's categories address every category the project
+/// flow addresses that the grant reaches (a list left out addresses every
+/// category but `uncategorised`).
+fn cats_held(flow: &Option<Vec<String>>, grant: &Option<Vec<String>>, org: &Option<Vec<String>>) -> bool {
+    let addressed = |l: &Option<Vec<String>>, c: &str| l.as_ref().map_or(c != UNCATEGORISED_CATEGORY, |l| l.iter().any(|x| x == c));
+    let reached = |c: &str| grant.as_ref().map_or(c != UNCATEGORISED_CATEGORY, |l| l.iter().any(|x| x == c));
+    match (flow, grant) {
+        (Some(l), _) => l.iter().filter(|c| reached(c)).all(|c| addressed(org, c)),
+        (None, Some(g)) => org.is_none() || g.iter().all(|c| org.iter().flatten().any(|x| x == c)),
+        (None, None) => org.is_none(),
+    }
+}
+
+/// Whether the org flow's source or detection list addresses (and matches)
+/// everything the project flow's does: left out, or a superset.
+fn list_held(flow: &Option<Vec<String>>, org: &Option<Vec<String>>) -> bool {
+    match (flow, org) {
+        (_, None) => true,
+        (None, Some(_)) => false,
+        (Some(f), Some(o)) => f.iter().all(|x| o.contains(x)),
     }
 }
 

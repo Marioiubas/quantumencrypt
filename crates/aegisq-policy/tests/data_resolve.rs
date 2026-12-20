@@ -1287,3 +1287,46 @@ fn w1_19d_a_binding_that_gives_categories_to_uncategorised_data_may_not_bring_it
     let broad = org() + &waiver("");
     ok(&broad, &project(&broad, "[[source]]\nid = \"code-search\"\nmatch = { mcp_server = [\"code\"] }\nclass = \"confidential\"\n"));
 }
+
+// ---------------------------------------------------------------------------
+// A project flow may not bring data into an org flow waiver's reach (FP-2)
+
+#[test]
+fn fp_2_a_project_flow_that_addresses_what_no_org_flow_does_inside_a_waiver_is_refused() {
+    // A flow waiver applies only when the matching flows address every view
+    // of the request (FP-2). A project deny for every category to the EU
+    // model would address confidential categories (customer content, say)
+    // that the org leaves to the default deny, which no waiver lifts: with
+    // it, the org's waiver would warn where the org denies. Both sides deny
+    // on the flows alone, so only this check sees it.
+    let waiver = |project: &str| {
+        format!(
+            "\n[[waiver]]\nid = \"eval\"\nloosens = \"flow\"\n\
+             grant = {{ class = [\"confidential\"], destination = [\"openai-eu-gpt\"], operation = [\"llm.chat\"], outcome = \"warn\" }}\n\
+             scope = {{ project = \"{project}\" }}\napproved_by = \"Example Approver\"\nreason = \"Synthetic evaluation\"\n\
+             granted_on = 2027-01-17\nuntil = 2027-01-31\n"
+        )
+    };
+    let base = org();
+    let org = base.clone() + &waiver("support");
+    let wide = "[[flow]]\nid = \"support-nothing-to-eu\"\nmatch = { destination = [\"openai-eu-gpt\"] }\noutcome = \"deny\"\n";
+    // Without the waiver the same flow only tightens.
+    ok(&base, &project(&base, wide));
+    let msg = refused_with(&org, &project(&org, wide), "flow-enters-waiver");
+    assert!(msg.contains("flow 'support-nothing-to-eu'") && msg.contains("waiver 'eval'"), "{msg}");
+    // Narrowed to what an org flow addresses within the grant (personal
+    // data, which the org redacts), the flow gives the waiver no new reach.
+    let narrow = "[[flow]]\nid = \"support-no-pii-to-eu\"\nmatch = { categories = [\"pii\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"deny\"\n";
+    ok(&org, &project(&org, narrow));
+    // Outside the grant (another destination, another class) nothing is refused.
+    for other in [
+        "[[flow]]\nid = \"support-nothing-to-us\"\nmatch = { destination = [\"anthropic-us\"] }\noutcome = \"deny\"\n",
+        "[[flow]]\nid = \"support-no-internal-to-eu\"\nmatch = { class = [\"internal\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"deny\"\n",
+    ] {
+        assert!(!codes(&org, &project(&org, other)).contains(&"flow-enters-waiver"), "{other}");
+    }
+    // A waiver scoped to another project is left out of the effective
+    // policy, so it is not reached either.
+    let elsewhere = base + &waiver("payments");
+    assert!(!codes(&elsewhere, &project(&elsewhere, wide)).contains(&"flow-enters-waiver"));
+}

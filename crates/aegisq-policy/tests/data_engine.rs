@@ -343,12 +343,17 @@ fn effective_with(from: &str, to: &str) -> Box<DataPolicy> {
 
 /// The example org in `transform` mode, with `from` replaced by `to` (which must occur) and `extra` appended.
 fn transform_org(edits: &[(&str, &str)], extra: &str) -> Box<DataPolicy> {
+    parse_policy(&transform_text(edits, extra))
+}
+
+/// The text of [`transform_org`].
+fn transform_text(edits: &[(&str, &str)], extra: &str) -> String {
     let mut o = ex("org.policy.toml").replacen("default = \"observe\"", "default = \"transform\"", 1);
     for (from, to) in edits {
         assert!(o.contains(from), "the org example lacks {from:?}");
         o = o.replacen(from, to, 1);
     }
-    parse_policy(&(o + extra))
+    o + extra
 }
 
 #[test]
@@ -1982,4 +1987,148 @@ fn aq_04_the_baseline_sees_a_change_of_waiver_rule_or_class_with_the_same_outcom
     }
     let r = run_with(&e, &fx, Some(v.to_string().as_bytes()), Some(FailOnChange::Any)).unwrap();
     assert!(!r.change_gate_failed(), "{}", r.to_json());
+}
+
+// ---------------------------------------------------------------------------
+// FP-2: a waiver reaches only what a rule addresses (owner's table, 2026-12-20)
+
+/// The example org with a wiki source beside the CRM, an evaluation rule
+/// for CRM records only (by source, for the CRM's categories), a card
+/// detector and an allow grant: the scenario of the owner's FP-2 report.
+fn crm_wiki_org() -> Box<DataPolicy> {
+    org_edits(&[
+        (
+            "[[detector]]\nname = \"email\"",
+            "[[source]]\nid = \"wiki-pages\"\nmatch = { mcp_server = [\"wiki\"] }\nclass = \"confidential\"\n\
+             categories = [\"customer-content\"]\n\n\
+             [[detector]]\nname = \"payment-card\"\nraises_to = \"confidential\"\nadds = [\"pci\"]\n\n\
+             [[detector]]\nname = \"email\"",
+        ),
+        (
+            "match = { class = [\"confidential\"], categories = [\"pii\", \"pci\", \"source-code\", \"customer-content\", \"uncategorised\"], destination = [\"anthropic-us\"] }",
+            "match = { class = [\"confidential\"], source = [\"crm-customers\"], categories = [\"pii\", \"customer-content\"], destination = [\"anthropic-us\"] }",
+        ),
+        (
+            "grant = { class = [\"confidential\"], destination = [\"anthropic-us\"], operation = [\"llm.chat\"], outcome = \"warn\" }",
+            "grant = { class = [\"confidential\"], destination = [\"anthropic-us\"], operation = [\"llm.chat\"], outcome = \"allow\" }",
+        ),
+    ])
+}
+
+#[test]
+fn fp_2_a_waiver_never_reaches_a_source_or_view_no_rule_addresses() {
+    let p = crm_wiki_org();
+    const CRM_PART: &str = "{ source = { mcp_server = \"crm\", tool = \"get_customer\" } }";
+    const WIKI_PART: &str = "{ source = { mcp_server = \"wiki\", tool = \"get_page\" } }";
+    const CRM_CARD: &str =
+        "{ source = { mcp_server = \"crm\", tool = \"get_customer\" }, detections = [{ detector = \"payment-card\", count = 1 }] }";
+    let ask = |parts: &str, as_of: &str| {
+        let c = case(&format!("{SUPPORT}parts = [{parts}]\n{}as_of = {as_of}", to("anthropic-us")));
+        engine::evaluate(&p, &c.facts(AS_OF))
+    };
+    let lifted = vec!["support-eval-anthropic-2027q1".to_string()];
+    let none: Vec<String> = Vec::new();
+    // CRM records alone: the rule addresses them and the waiver lifts its deny.
+    let d = ask(CRM_PART, "2027-02-01");
+    assert_eq!((d.would_be, d.waivers.clone()), (Outcome::Allow, lifted), "{d:?}");
+    assert!(d.rules.iter().any(|r| r == "conf-to-anthropic-us-denied"), "{d:?}");
+    // Wiki pages alone: no rule addresses them; the default deny stands.
+    for (parts, what) in [
+        (WIKI_PART, "wiki only"),
+        (&format!("{CRM_PART}, {WIKI_PART}") as &str, "CRM and wiki"),
+        (&format!("{WIKI_PART}, {CRM_PART}") as &str, "wiki and CRM"),
+        (CRM_CARD, "CRM with a card number the rule does not address"),
+    ] {
+        let d = ask(parts, "2027-02-01");
+        assert_eq!((d.would_be, d.waivers.clone()), (Outcome::Deny, none.clone()), "{what}: {d:?}");
+    }
+    // After the waiver lapses, nothing is lifted, wiki or CRM.
+    for parts in [WIKI_PART, CRM_PART] {
+        let d = ask(parts, "2027-04-01");
+        assert_eq!((d.would_be, d.waivers.clone()), (Outcome::Deny, none.clone()), "{d:?}");
+    }
+}
+
+/// `text` with every `[[waiver]]` entry taken out.
+fn without_waivers(text: &str) -> String {
+    let mut t: toml::Table = text.parse().unwrap();
+    t.remove("waiver");
+    toml::to_string(&t).unwrap()
+}
+
+#[test]
+fn property_a_waiver_never_lifts_a_default_deny() {
+    // Proposed invariant (FORMAL_POLICY_SPEC I-17; the owner's I-15): a
+    // waiver loosens what a rule decides, so a request that the policy
+    // without its waivers leaves to the default deny (no flow matches, or
+    // some source, category or detection of a part is covered by none) is
+    // lifted by no flow waiver. Checked on its own terms, apart from the
+    // reference model, which could share a wrong reading with the engine.
+    let waivers = generated_waivers();
+    // The example's evaluation deny taken out: its grants then fall on
+    // default-deny cells, the shape of the FP-2 report.
+    let no_eval = (
+        "match = { class = [\"confidential\"], categories = [\"pii\", \"pci\", \"source-code\", \"customer-content\", \"uncategorised\"], destination = [\"anthropic-us\"] }",
+        "match = { class = [\"confidential\"], source = [\"crm-customers\"], categories = [\"pii\", \"customer-content\"], destination = [\"anthropic-us\"] }",
+    );
+    let texts = [
+        ex("org.policy.toml") + &waivers,
+        transform_text(&[no_eval], &waivers),
+        transform_text(&[no_eval, TRANSFORMING_TARGET], &(SOURCE_RULES.to_string() + &waivers)),
+        transform_text(&[NO_UNCATEGORISED_OUT, NO_UNCATEGORISED_INTERNAL], &(SOURCE_CODE_RULES.to_string() + &waivers)),
+    ];
+    let mut g = Lcg(0x5eed_0f02);
+    let (mut defaults, mut tempted) = (0, 0);
+    for (n, text) in texts.iter().enumerate() {
+        let (p, bare) = (parse_policy(text), parse_policy(&without_waivers(text)));
+        let flow_waivers: std::collections::BTreeSet<&str> =
+            p.file.waiver.iter().filter(|w| w.loosens == format::Loosens::Flow).map(|w| w.id.as_str()).collect();
+        assert!(!flow_waivers.is_empty() && bare.file.waiver.is_empty());
+        for i in 0..6_000 {
+            let mut f = gen_facts(&mut g);
+            f.scope = Scope {
+                project: [Some("support"), Some("payments"), None][g.below(3)].map(String::from),
+                env: g.chance(2).then(|| "prod".into()),
+            };
+            if g.chance(2) {
+                f.as_of = [date!(2027 - 01 - 20), date!(2027 - 02 - 15), date!(2027 - 06 - 01), date!(2027 - 12 - 15)][g.below(4)];
+            }
+            let b = engine::evaluate(&bare, &f);
+            if b.rule() != engine::DEFAULT_DENY {
+                continue;
+            }
+            defaults += 1;
+            let d = engine::evaluate(&p, &f);
+            let lifted: Vec<&String> = d.waivers.iter().filter(|w| flow_waivers.contains(w.as_str())).collect();
+            assert!(lifted.is_empty(), "policy {n}, case {i}: a flow waiver lifted a default deny\nwaived {d:?}\nbare {b:?}\nfacts {f:?}");
+            // Without a destination waiver, nothing else differs either.
+            if d.waivers.is_empty() {
+                assert_eq!((d.would_be, d.rule()), (b.would_be, b.rule()), "policy {n}, case {i}: {f:?}");
+            }
+            // A flow waiver in force and in scope whose grant matches the
+            // request's class, destination and operation: the cases the
+            // invariant is about.
+            let dest = p.destination(&f.destination);
+            let c = engine::classified(&p, &f);
+            let hit = p.file.waiver.iter().any(|w| {
+                w.loosens == format::Loosens::Flow
+                    && w.granted_on.0 <= f.as_of
+                    && f.as_of <= w.until.0
+                    && w.scope.as_ref().is_none_or(|s| s.project.is_none() || s.project == f.scope.project)
+                    && w.grant.class.as_ref().is_none_or(|l| l.contains(&c.class))
+                    && dest.is_some_and(|dest| {
+                        w.grant
+                            .destination
+                            .as_ref()
+                            .is_none_or(|l| l.iter().any(|x| *x == dest.id || (x == "*external" && dest.is_external())))
+                    })
+                    && w.grant.operation.as_ref().is_none_or(|l| l.contains(&f.operation))
+            });
+            if hit {
+                tempted += 1;
+            }
+        }
+    }
+    assert!(defaults >= 3_000, "default denies checked: {defaults}");
+    assert!(tempted >= 300, "default denies a flow waiver's grant matched on class, destination and operation: {tempted}");
 }
