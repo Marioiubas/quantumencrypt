@@ -306,9 +306,16 @@ sntrup761x25519-sha512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
 "SHA-224" -> SHA-224
 "SHA-256" -> SHA-256
 "SHA-384" -> SHA-384
+"sha384" -> SHA-384
+"SHA384" -> SHA-384
+"hmac-sha384" -> HMAC-SHA-384
+"HmacSHA384" -> HMAC-SHA-384
 "SHA-512" -> SHA-512
 "SHA3-224" -> SHA3-224
 "SHA3-256" -> SHA3-256
+"SHA3-384" -> SHA3-384
+"sha3_256" -> SHA3-256
+"sha3256" -> SHA3-256
 "SHA3-512" -> SHA3-512
 "SHAKE128" -> SHAKE128
 "SHAKE256" -> SHAKE256

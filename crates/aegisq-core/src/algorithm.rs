@@ -585,9 +585,25 @@ fn sha2_bits(s: &str) -> Option<u16> {
     None
 }
 
+/// The SHA-3 output size named in `s`, if `s` names SHA-3: `sha3` followed
+/// by a non-digit (`sha3-256`, `sha3`) or by a SHA-3 size written without a
+/// separator (`sha3256`). `sha384` is SHA-2-384, not a "SHA3-84" (DA-4).
+fn sha3_in(s: &str) -> Option<u16> {
+    for (i, _) in s.match_indices("sha3") {
+        let rest = &s[i + 4..];
+        let digits = &rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())];
+        match digits {
+            "" => return Some(first_number(rest).map(|n| n as u16).unwrap_or(256)),
+            "224" | "256" | "384" | "512" => return digits.parse().ok(),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn hash_in(s: &str) -> Option<Algorithm> {
-    if s.contains("sha3") {
-        return Some(sha3(first_number(&s[s.find("sha3").unwrap() + 4..]).map(|n| n as u16).unwrap_or(256)));
+    if let Some(bits) = sha3_in(s) {
+        return Some(sha3(bits));
     }
     if let Some(b) = sha2_bits(s) {
         return Some(sha2(b));
@@ -1037,6 +1053,21 @@ mod tests {
         assert_eq!(identify("AES/ECB/PKCS5Padding").unwrap().status, QuantumStatus::ClassicallyBroken);
         assert_eq!(names("AES/GCM/NoPadding"), ["AES-GCM"]);
         assert_eq!(names("DESede/CBC/PKCS5Padding"), ["3DES"]);
+    }
+
+    /// DA-4: `sha384` contains `sha3` but is SHA-2-384, not a "SHA3-84".
+    #[test]
+    fn sha384_is_sha2_not_sha3() {
+        for n in ["sha384", "SHA384", "hmac-sha384", "HmacSHA384", "SHA-384", "sha2-384", "TLS_AES_256_GCM_SHA384"] {
+            let a = hash_in(&n.to_ascii_lowercase().replace('_', "-")).unwrap();
+            assert_eq!((a.name.as_str(), a.family), ("SHA-384", Family::Sha2), "{n}");
+        }
+        for (n, want) in
+            [("sha3-384", "SHA3-384"), ("SHA3_256", "SHA3-256"), ("sha3256", "SHA3-256"), ("sha3", "SHA3-256"), ("sha3-512", "SHA3-512")]
+        {
+            assert_eq!(hash_in(&n.to_ascii_lowercase().replace('_', "-")).unwrap().name, want, "{n}");
+        }
+        assert!(hash_in("sha3842").is_none_or(|a| a.family != Family::Sha3));
     }
 
     #[test]
