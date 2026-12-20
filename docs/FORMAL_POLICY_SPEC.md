@@ -1,10 +1,10 @@
 # Formal policy specification: the data-policy decision engine as built
 
-Status: **proposed, unreviewed.** This is an agent-written description of the code. It is not a proof, and it is not an independent review. It describes `crates/aegisq-policy/src/data/{format,engine,resolve,replay}.rs` as of commit `3a58c9c`, plus the FP-1 fix committed with this document. Where it says "the code does X", that was read from the code and, where a test is named, checked by that test. Where the code and [design/data-policy.md](design/data-policy.md) (the design, pinned) differ, section 12 lists the difference; the design is not edited here.
+Status: **proposed, unreviewed.** This is an agent-written description of the code. It is not a proof, and it is not an independent review. It describes `crates/aegisq-policy/src/data/{format,engine,resolve,replay}.rs` as of commit `3a58c9c`, plus the FP-1 fix committed with this document, updated on 2026-12-20 for the owner's decisions of that day: FP-2 and FP-4 fixed, AQ-02(b) built as Option B, and FP-5, found while building it, fixed. Where it says "the code does X", that was read from the code and, where a test is named, checked by that test. Where the code and [design/data-policy.md](design/data-policy.md) (the design, pinned) differ, section 12 lists the difference; the design is not edited here.
 
 The engine is behind the non-default `experimental-data-policy` feature. It is outside the stability contract and is a G-SEC gated path. Nothing here approves it for deciding real traffic, and nothing here claims that a policy which passes the engine makes a system secure: the engine decides on the facts it is given, and every fact comes from a gateway that does not exist yet (section 2).
 
-Roadmap item: P3.1 of [AEGISQ_TRUST_MASTER_ROADMAP.md](AEGISQ_TRUST_MASTER_ROADMAP.md). It also pins the open question of AQ-02(b) (section 13), which is the owner's to decide before any code.
+Roadmap item: P3.1 of [AEGISQ_TRUST_MASTER_ROADMAP.md](AEGISQ_TRUST_MASTER_ROADMAP.md). Section 13 records the owner's choice for AQ-02(b) and what was built for it.
 
 ## Contents
 
@@ -20,7 +20,7 @@ Roadmap item: P3.1 of [AEGISQ_TRUST_MASTER_ROADMAP.md](AEGISQ_TRUST_MASTER_ROADM
 10. Reroutes, built-ins and modes
 11. Deciding across classes; inheritance
 12. Where the code and the design differ
-13. AQ-02(b): what a transform obligation is (owner decision)
+13. AQ-02(b): what a transform obligation is (owner decision: Option B)
 14. Invariants and their evidence
 15. Findings
 16. Bounded checks to add, and their assumptions
@@ -93,13 +93,13 @@ So coverage is all-of per view while matching is any-of per request. Adding a va
 
 The stage decides one destination before reroute targets, failures, built-ins and modes.
 
-S-6.1 **Most restrictive wins.** Among matching flows (with outcomes per S-5.2), the most restrictive outcome stands. File order never decides the outcome. It does decide two things: which flow's id is reported first, and, when the winning outcome is `reroute`, the target. The first matching reroute flow in file order gives `reroute_to`, so two matching reroutes to different targets are settled by file order (FP-4). File order also picks the reroute alternative of S-6.4.
+S-6.1 **Most restrictive wins.** Among matching flows (with outcomes per S-5.2), the most restrictive outcome stands. File order never decides the outcome or the target; it decides only which flow's id is reported first. When the winning outcome is `reroute` and the matching reroute flows name more than one target, the request is denied with `aegisq.reroute-failed` first (FP-4, fixed 2026-12-20), as two classes' reroutes are (S-11.2).
 
-S-6.2 **Default deny.** No matching flow: `deny` with `aegisq.default-deny`. A winning non-deny outcome whose flows do not cover the request (S-5.4): `deny` with `aegisq.default-deny` first. A default deny from S-5.4 is not replaceable.
+S-6.2 **Default deny.** No matching flow: `deny` with `aegisq.default-deny`. A winning non-deny outcome whose flows do not cover the request (S-5.4): `deny` with `aegisq.default-deny` first. A default deny from S-5.4 is not replaceable. A winning `allow-with-transform` one of whose transform flows holds on no view of any part (it matched only through the union of the parts) is a deny with `aegisq.transform-failed` first, not replaceable: its transform would apply nowhere (S-7.2, I-20).
 
 S-6.3 **Final and replaceable denies.** A winning deny is *replaceable* in `transform` mode when no matched flow is a *final deny*. A flow is a final deny when its outcome at the request is `deny`, it is not `transformable`, and the deny came from its own `outcome = "deny"` or from its own `require`. A deny that comes only from the class's own `require` (a class above the destination's ceiling) is not final.
 
-S-6.4 **The alternative** for a replaceable deny. Candidates are matching flows whose own `require` holds. The first reroute in file order stands in when the candidates cover the request; otherwise every `allow-with-transform` candidate together, when they cover it. When the deny came from the class `require`, a transform candidate qualifies only if its honoured `declassifies_to` brings the class to one whose `require` the destination meets.
+S-6.4 **The alternative** for a replaceable deny. Candidates are matching flows whose own `require` holds. A reroute stands in when the candidates cover the request, unless reroute candidates name different targets, when nothing stands in (FP-4); otherwise every `allow-with-transform` candidate together, when they cover it and each holds on some part (S-7.2). When the deny came from the class `require`, a transform candidate qualifies only if its honoured `declassifies_to` brings the class to one whose `require` the destination meets.
 
 S-6.5 **Order inside the stage:** flows, then flow waivers (S-8.2), then velocity limits (S-9). A limit applies after a waiver, so a waiver never removes a limit's effect; only a limit waiver does (S-9.3).
 
@@ -107,7 +107,7 @@ S-6.5 **Order inside the stage:** flows, then flow waivers (S-8.2), then velocit
 
 S-7.1 **Combination** (`combine_transforms`). When the stage outcome is `allow-with-transform`, the kinds of every matching `allow-with-transform` flow are applied, each kind once, in application order (`drop-field+redact`). The two kinds always combine; a kind that could not would have to deny, and the exhaustive match in `application_rank` makes adding a kind without an order a compile error.
 
-S-7.2 **What a decision records.** `Decision.transforms` is a list of kinds only. A flow's `transform.categories` affects coverage (S-5.3) but is not carried in the decision, and neither is the flow it came from. This is the gap AQ-02(b) names (section 13).
+S-7.2 **What a decision records** (AQ-02(b), Option B; section 13). `Decision.transforms` is the combined list of kinds. `Decision.obligations` says what each applies to: one entry per part and kind, `(part, kind, categories, flows)`. A transform flow contributes its kind to every part with a view (provenance, or one detection) its match holds on, for the categories its `transform.categories` names, or all of the part when absent; entries of one part and kind unite their categories (all absorbs) and flows. The kinds of the obligations are exactly `transforms`, and both are set or empty together.
 
 S-7.3 **Declassification.** A flow declassifies only when it sets `declassifies_to` below the request class and that class's `declassifiable_by` lists the flow's transform kind. The combined class of several flows is the highest class any of them leaves, where a flow that does not declassify leaves the request class. So a request is declassified only when every applied flow declassifies it.
 
@@ -117,9 +117,9 @@ S-7.4 `effective_class` is the declassified class only when the enforced outcome
 
 S-8.1 **Where they apply** (`waiver_applies`): scope (project and env, each when given) matches, and `granted_on <= as_of <= until`. Waivers in project files never reach the engine (the parser refuses them).
 
-S-8.2 **Flow waivers.** If the request class is waivable (`waivable` is not `false`), the least restrictive grant whose outcome is below the stage outcome and that applies and matches wins. It sets that outcome and clears transforms, declassification, reroute and alternative. A grant of `allow-with-transform` is refused by validation and skipped by the engine (AQ-01).
+S-8.2 **Flow waivers.** If the request class is waivable (`waivable` is not `false`), and every view of every part is *addressed* by the matching flows (each category, source and detection of the view covered, as by a permissive flow, by a matching flow whose match holds on the view, whatever its outcome; FP-2, fixed 2026-12-20), the least restrictive grant whose outcome is below the stage outcome and that applies and matches wins. It sets that outcome and clears transforms, obligations, declassification, reroute and alternative. So a waiver loosens only what a rule decides: a source, category or detection that no matching rule addresses stays a default deny, which no waiver lifts. A grant of `allow-with-transform` is refused by validation and skipped by the engine (AQ-01).
 
-S-8.3 **Grant match** (`grant_matches`): class contains, destination (with `*external`) contains, operation contains, and `covered_by(categories)`: when listed, every category of the request is in the list; when left out, the request carries no `uncategorised` (W1-19d). An empty category set never matches. A grant has no `source` or `detected` key, so a waiver can loosen a request whose sources or detections no flow covers (section 12, D-6).
+S-8.3 **Grant match** (`grant_matches`): class contains, destination (with `*external`) contains, operation contains, and `covered_by(categories)`: when listed, every category of the request is in the list; when left out, the request carries no `uncategorised` (W1-19d). An empty category set never matches. A grant has no `source` or `detected` key; S-8.2's addressing rule keeps it from reaching a source or detection that no matching flow addresses.
 
 S-8.4 **Mode waivers** lower the mode in force to the least strict granted mode below it, for a waivable class.
 
@@ -135,13 +135,13 @@ S-9.2 **A missing counter counts as exceeded** (AQ-03). A limit is exceeded when
 
 S-9.3 A matching, exceeded limit is skipped when a limit waiver for its id applies and the class is waivable. Otherwise `on_exceed` maps `deny` and `kill` to `deny`, `warn` to `warn` and `reroute` to `reroute` (to the limit's `reroute_to`). The engine does not set a kill switch; `kill` is a deny here.
 
-S-9.4 A firing `deny`, `kill` or `reroute` limit removes replaceability and the alternative, even when it does not change the outcome (PR-policy-engine-3). A limit more restrictive than the current outcome clears every effect and decides, with its id first.
+S-9.4 A firing `deny`, `kill` or `reroute` limit removes replaceability and the alternative, even when it does not change the outcome (PR-policy-engine-3). A limit more restrictive than the current outcome clears every effect and decides, with its id first. A `reroute` limit that fires on a reroute to another target denies with `aegisq.reroute-failed` first (FP-4).
 
 ## 10. Reroutes, built-ins and modes
 
 S-10.1 **One hop** (`settle`). A reroute takes the target's stage for the same facts. It fails, as a deny with `aegisq.reroute-failed`, when the target is undeclared, killed, unreachable or TEE-required, or when the target's stage is itself a deny or a reroute.
 
-S-10.2 **Full target decision.** A successful reroute carries the target's transforms, declassification, rules and waivers (PR-policy-design-3). A reroute that carries transforms, or an `allow-with-transform`, with `transform_fails` set is a deny with `aegisq.transform-failed`.
+S-10.2 **Full target decision.** A successful reroute carries the target's transforms and obligations, declassification, rules and waivers (PR-policy-design-3). The original destination's transform flows are not carried: they govern sending there, which does not happen. A reroute that carries transforms, or an `allow-with-transform`, with `transform_fails` set is a deny with `aegisq.transform-failed`.
 
 S-10.3 **Built-ins** apply after the stage and settle, and clear every effect, replaceability included:
 
@@ -159,20 +159,20 @@ S-10.4 **Modes** (`mode_in_force`). The mode is the strictest of the default (`o
 |---|---|
 | `fail-closed` | The decision as it stands |
 | `transform` | The decision, except that a replaceable deny with an alternative becomes the settled alternative (S-6.4, S-10.1) |
-| `warn` | With an Enforcing or Always built-in: the decision. Otherwise any non-allow outcome becomes `warn`, and transforms, reroute and declassification are dropped |
+| `warn` | With an Enforcing or Always built-in: the decision. Otherwise any non-allow outcome becomes `warn`, and transforms, obligations, reroute and declassification are dropped |
 | `observe` | With an Always built-in: the decision. Otherwise `allow`, effects dropped |
 
 `would_be` is always the outcome before the mode was applied.
 
 ## 11. Deciding across classes; inheritance
 
-S-11.1 **Every class from provenance up** (`evaluate`). The request is decided at each class from its provenance class to its class, each time with the mode, waivers, limits and flows judged at that class. The most restrictive outcome stands.
+S-11.1 **Every class from the lowest part up** (`evaluate`). The request is decided at each class from the lowest provenance class of a part (without detector raises; the session taint's class is a floor) to its class, each time with the mode, waivers, limits and flows judged at that class. The most restrictive outcome stands. Until FP-5 (fixed 2026-12-20) the range started at the request's provenance class, the highest of the parts', so one more part of a higher class could move the decision past flows keyed to the other parts' class.
 
-S-11.2 **Equal outcomes** (`merge_equal`). The decision at the higher class stands, with the rules of both. For `allow-with-transform`, and for two reroutes to the same target, the transforms of both are combined (S-7.1) and the effective class is the higher of the two. Two reroutes to different targets deny with `aegisq.reroute-failed`. The reroute case is new with FP-1 (section 15): before it, the higher class's reroute kept only its own transforms.
+S-11.2 **Equal outcomes** (`merge_equal`). The decision at the higher class stands, with the rules of both. For `allow-with-transform`, and for two reroutes to the same target, the transforms and the obligations of both are combined (S-7.1, S-7.2) and the effective class is the higher of the two. Two reroutes to different targets deny with `aegisq.reroute-failed`. The reroute case is new with FP-1 (section 15): before it, the higher class's reroute kept only its own transforms.
 
 S-11.3 `would_be` is the most restrictive over the classes, and `class` is the request class.
 
-S-11.4 **Inheritance** (`resolve`). A project may only use the closed list of design 6.2, in the stated direction, and the result is also checked by outcome. For every set of facts the effective decision must be at least as restrictive as the org's, and between two `allow-with-transform` decisions the effective one must apply every kind the org's did. Classification changes must only raise, and must not move data out of a class-keyed mode scope or limit, or into a waiver's reach (the resolver's module comment lists the refusal codes).
+S-11.4 **Inheritance** (`resolve`). A project may only use the closed list of design 6.2, in the stated direction, and the result is also checked by outcome. For every set of facts the effective decision must be at least as restrictive as the org's, and between two `allow-with-transform` decisions the effective one must apply every kind the org's did. Classification changes must only raise, and must not move data out of a class-keyed mode scope or limit, or into a waiver's reach (the resolver's module comment lists the refusal codes). A project flow of any outcome that addresses data, within an org flow waiver's grant, that no single org flow addresses is refused (`flow-enters-waiver`, FP-2): it would bring a default deny into the waiver's reach while both sides deny on the flows alone. The check is per flow and per org flow, so it may refuse a flow that several org flows address together.
 
 S-11.5 The resolver's outcome check is an exhaustive search over certificates of the facts the flows can tell apart, for one view of one part. Multi-part requests are not searched: for flows, a loosening of a multi-part request is argued to be a loosening of one of its views, and for classification changes this is an argued step, an open question for the reviewers. A pair too large to check is refused.
 
@@ -184,37 +184,39 @@ S-11.5 The resolver's outcome check is an exhaustive search over certificates of
 | D-2 | 7.1: observe enforces "authentication, kill switch and unparseable requests" | The engine has no authentication or parse facts; those belong to the gateway. Observe enforces the kill switch and credential egress | Partly not applicable to an offline engine |
 | D-3 | 9.1: `kill` sets the kill switch for that principal and destination (owner decision 15.10) | `kill` is a deny; nothing is set | Gateway work; not a loosening of the decision |
 | D-4 | 8.1: agent principals without a gateway-minted session are denied; the taint floor applies | No session or principal-kind facts; taint is a fact | Gateway work |
-| D-5 | 3 and 5.3: `transform` names every transform "with their parameters" | Kinds only (S-7.2) | The AQ-02(b) gap, section 13 |
-| D-6 | 6.3: a grant must cover every category of the request | Categories are all-of; a grant has no source or detection keys, so a waiver can loosen a request with uncovered sources or detections | Not addressed in the design; an owner question |
+| D-5 | 3 and 5.3: `transform` names every transform "with their parameters" | Kinds, plus obligations per part with categories and requiring flows (S-7.2) | Resolved by Option B (section 13); parameters beyond categories do not exist for the two kinds |
+| D-6 | 6.3: a grant must cover every category of the request | Categories are all-of, and a flow waiver applies only to a request whose every view the matching flows address (S-8.2) | Resolved by the owner's FP-2 decision (2026-12-20); the design text does not state the addressing rule |
 | D-7 | 5.3 step 5 (W1-19e): among equal decisions "the one at the higher class, with the transforms every equal decision requires" | Before FP-1, reroutes to the same target kept the higher class's transforms only | Fixed with this document (FP-1) |
 | D-8 | 5.3 example and 6.2: `pseudonymize`, `tokenize`, `rehydrate_to` | Refused by the parser until G-CRYPTO | Stricter, as documented in the design |
-| D-9 | 5.3 step 3: "Rule order does not matter" | Two matching reroute flows to different targets at one class: the first in file order gives the target (FP-4) | Order-dependent; across classes the same conflict denies (S-11.2) |
+| D-9 | 5.3 step 3: "Rule order does not matter" | Two matching reroutes (or a reroute limit and flow) to different targets deny (S-6.1, S-9.4) | Resolved by the owner's FP-4 decision (2026-12-20); tested by a permutation property (I-19) |
+| D-10 | 4.2 and 5.3 step 5: the request's class is the maximum over its parts, and detector raises are decided from the provenance class up | Decided from the lowest part's provenance class up (S-11.1) | Stricter: it only adds decisions, of which the most restrictive stands (FP-5) |
 
-## 13. AQ-02(b): what a transform obligation is (owner decision)
+## 13. AQ-02(b): what a transform obligation is (owner decision: Option B)
 
-**The gap.** A decision says `drop-field+redact`, but not which categories each kind applies to, nor which flow required it. A gateway reading the decision cannot tell "redact the PII" from "redact everything". Replay compares only the label, so a policy change that narrows `transform.categories` from `[pii, pci]` to `[pii]` passes `--fail-on-change loosening` unseen, as long as coverage still holds through another flow.
+**Decision (owner, 2026-12-20): Option B**, obligations per part. Built as S-7.2 describes, and the options table below is kept as the record of what was chosen between.
 
-**What is already settled by the code** (S-5.3, S-7.1): a transform flow covers category `c` only when its `transform.categories` names `c` or is absent, and the kinds of every matching transform flow apply. So "which categories must a transform cover" is answered for coverage. What is open is what the decision carries and what a gateway must do with it.
+**The gap it closes.** A decision said `drop-field+redact`, but not which categories each kind applies to, nor which flow required it, nor on which part. A gateway reading the decision could not tell "redact the PII" from "redact everything". Replay compared only the label, so a policy change that narrows `transform.categories` from `[pii, pci]` to `[pii]` passed `--fail-on-change loosening` unseen.
 
-**Proposed semantics (for the owner to accept, change or reject; no code before the decision):**
+**What was built.**
 
-An *obligation* is a triple `(kind, scope, flows)`. `scope` is a set of categories, or `all` when the flow's `transform.categories` is absent. `flows` is the set of flow ids that require it.
+1. **Shape.** `Decision.obligations` lists `(part, kind, categories, flows)`: `part` is the index of the part in the request (0 for a request without parts, which is one part); `categories` is absent for all of the part; `flows` names every flow that requires it. Sorted by part, then in application order.
+2. **Origin.** Each matching `allow-with-transform` flow contributes, on each part with a view its match holds on, its kind for its `transform.categories`. This is the same per-view matching that coverage uses (S-5.4), so a flow that covers nothing of a part does not oblige anything of it either.
+3. **No target, no execution.** A transform flow that holds on no view of any part (it matched only through the union of the parts) denies the request with `aegisq.transform-failed`; in `transform` mode such an alternative stands in for nothing. The reference model (resolve.rs) does the same, written apart.
+4. **Carried and combined.** Obligations go with the transforms: through the alternative (S-6.4), the reroute target and the kill-switch fallback (S-10.2), and the merge of equal decisions across classes (S-11.2, by union). They are cleared with the transforms: by a flow waiver (S-8.2), by any deny, and in `warn` and `observe` (S-10.4).
+5. **Replay.** The report records `obligations`. Against a baseline that records them, an obligation that is gone or narrowed (a part, a category or a requiring flow fewer), with nothing else changed, is a loosening; a wider one is a tightening; both at once is *changed*, which gates as a loosening. A baseline written before obligations existed is not compared on them.
+6. **Meaning for a gateway** (unchanged from the proposal): each obligation applies its kind to the content of its part that the classifier attributed to a category in its scope, and with all to the whole part. The engine cannot check that a gateway does this.
 
-1. **Origin.** Each matching `allow-with-transform` flow contributes `(kind, scope, {id})`, at the stage, the alternative, the reroute target, and every class of S-11.1.
-2. **Combination.** Obligations of the same kind merge: scopes unite (`all` absorbs) and flow sets unite. Kinds apply in application order. An obligation is never dropped by merging decisions (S-11.2), reroutes (S-10.2) or the alternative (S-6.4).
-3. **Meaning for a gateway.** Each obligation applies its kind to every part content the classifier attributed to a category in its scope, and with `all` to every part. This is a contract for the gateway, not something the engine can check.
-4. **Conflict.** A pair of obligations that cannot both be met denies (`aegisq.transform-failed`). None can conflict with the two kinds of this version. The rule exists so that a third kind cannot be added without deciding it.
-5. **Replay.** `policy test` compares the obligation set. A narrower scope, a missing kind or a missing flow counts as a loosening; a wider scope or a new kind counts as a tightening.
+**The proposal's open questions, as built (for the owner to confirm or change):** (2) an obligation with all categories does not need `uncategorised` named: it follows `transform.categories` being absent, and covers the whole part. (3) A requiring flow fewer, with the same part, kind and categories, counts as a loosening in replay (the conservative reading). The resolver's outcome check is unchanged: it searches one view of one part, where the obligations are the kinds with their flows' categories, and a project can only add flows, which only add obligations (argued, not checked).
 
-**Options:**
+**The options as proposed:**
 
 | Option | Decision carries | For | Against |
 |---|---|---|---|
-| A (recommended) | Obligation set as above, per request | Small change: the engine already has every input. Replay can rank scope changes | A gateway applies each obligation to every part with those categories, which may transform more than one flow intended |
-| B | Obligations per part `(part index, kind, scope, flows)` | Exact: no part is transformed for another part's sake | Larger change. Decisions grow with parts, and the resolver's single-part search would need a per-part argument |
+| A (recommended then) | One set of `(kind, scope, flows)` per request | Small change: the engine already has every input. Replay can rank scope changes | A gateway applies each obligation to every part with those categories, which may transform more than one flow intended |
+| B (chosen) | Obligations per part `(part index, kind, scope, flows)` | Exact: no part is transformed for another part's sake | Larger change. Decisions grow with parts, and the resolver's single-part search would need a per-part argument |
 | C | Kinds only, with "apply to all content" as the contract | No engine change | Wrong for `drop-field`, which would drop everything; it hides the narrowing that replay should catch |
 
-Questions for the owner: (1) A, B or C; (2) whether an obligation with scope `all` should also need `uncategorised` named, to match W1-19c; (3) whether replay should treat a change of the `flows` set with the same scope as a change that gates (it does for rules today).
+The proposal asked the owner (1) A, B or C; (2) whether an obligation with scope `all` should also need `uncategorised` named, to match W1-19c; (3) whether replay should treat a change of the `flows` set with the same scope as a change that gates. (1) was answered with B; (2) and (3) are answered above as built, for the owner to confirm.
 
 ## 14. Invariants and their evidence
 
@@ -233,17 +235,34 @@ Questions for the owner: (1) A, B or C; (2) whether an obligation with scope `al
 | I-9 | A reroute and a kill-switch fallback carry the target's full decision | Tested: `pr_policy_design_3_a_reroute_takes_the_targets_full_decision` |
 | I-10 | The effective policy decides at least as restrictively as its org (A_project ⊆ A_org) for single-part facts | Tested: `differential_*` and the resolver's tests, with a merge without checks as a negative control. For multi-part requests: argued (S-11.5) |
 | I-11 | The resolver's reference model and the engine decide the same | Tested on generated facts: `the_resolvers_reference_model_*`. Not tested on multi-class requests where a detector raises the class |
-| I-12 | Every mandatory obligation is kept and incompatible obligations deny | Partly: kinds are kept (I-4, S-7.1); categories per kind are not carried (section 13). No incompatible pair exists today |
+| I-12 | Every mandatory obligation is kept and incompatible obligations deny | Kinds and, since Option B, obligations per part are kept across classes, reroutes and alternatives (I-4, I-22, I-23). No incompatible pair of kinds exists today |
 | I-13 | Uncertainty fails closed: a lapsed declaration reads `unknown`, an undeclared destination denies, a missing counter is exceeded, no flow is a deny | Tested for each case named; "uncertainty" in general is not a checkable property |
 | I-14 | The engine is deterministic: equal inputs give equal decisions | Argued: no clock, randomness, I/O or hash iteration order (only `BTreeSet`, `BTreeMap` and `Vec`) |
+
+**The owner's proposed invariants (2026-12-20).** The owner proposed ten more, numbered I-13 to I-22 in their message. This document already used I-13 and I-14, so they are numbered I-15 to I-24 here, with the owner's number in brackets. Like the rows above, "tested" means checked by the named tests on example and generated inputs, not proved. Where a test is said to fail on the earlier engine, that was checked by running it against the engine of the commit before the fix.
+
+| Id | Invariant | Evidence |
+|---|---|---|
+| I-15 [I-13] | A transformation never escapes the parts its flows authorise it on | Tested: `property_obligations_name_their_part_their_flows_and_nothing_else` (1,500 generated policies in `fail-closed` or `transform`; each obligation's flows are checked, apart from the engine's code, to hold on its part, and its categories to be exactly the union of its flows' `transform.categories`), `aq_02b_each_part_carries_only_the_transforms_its_own_flows_require` |
+| I-16 [I-14] | Every transformation keeps the flows that require it | Tested: the same property (every obligation names at least one flow, of its kind; the obligations' kinds are exactly `transforms`) |
+| I-17 [I-15] | A waiver authorises no source, category, detection or view that no matching rule addresses | Tested: `fp_2_a_waiver_never_reaches_a_source_or_view_no_rule_addresses` (the owner's CRM and wiki table), `property_a_waiver_never_lifts_a_default_deny` (written apart from the reference model: a request the policy without waivers leaves to the default deny is lifted by no flow waiver), and for inheritance `fp_2_a_project_flow_that_addresses_what_no_org_flow_does_inside_a_waiver_is_refused`. The first two fail on the earlier engine |
+| I-18 [I-16] | Conflicting mandatory reroutes deny | Tested: `fp_4_*` (two flows in both orders, alternatives in `transform` mode, a reroute limit with a flow), all failing on the earlier engine. In `warn` and `observe`, `would_be` is the deny and the mode decides the outcome, as for every deny |
+| I-19 [I-17] | The order of rules changes no authorisation or routing | Tested: `property_the_order_of_flow_rules_never_changes_a_decision`, comparing normalised decisions (outcome, `would_be`, mode, classes, transforms, obligations, target, waivers, and rules as a set) over reversed and rotated flow orders, with flows aimed at reroute conflicts. Fails on the earlier engine. Limits and waivers are not permuted |
+| I-20 [I-18] | A transform with no part to apply to prevents execution | Tested: `aq_02b_a_transform_with_no_part_to_apply_to_denies`, and the property of I-15 reaches the case on generated policies (at least 4 times with its seed) |
+| I-21 [I-19] | Removing or narrowing an obligation does not pass replay unseen | Tested: `aq_02b_the_baseline_ranks_a_narrowed_obligation_as_a_loosening`. Holds only for cases in the fixtures and against a baseline that records obligations |
+| I-22 [I-20] | Adding a part does not remove the obligations of the other parts, nor loosen the decision | Tested: the property of I-15 adds a part to each request and checks both. It found FP-5, and fails on the engine before the FP-5 fix |
+| I-23 [I-21] | A detection does not reduce the required transforms | Tested: `property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow` now checks that, at an equal `allow-with-transform` or reroute to the same target, every obligation is still held. A detection that changes the outcome is a visible change, covered by I-3 |
+| I-24 [I-22] | Rerouting keeps every applicable mandatory protection | Partly: a reroute carries the target's whole decision, obligations included (I-9, S-10.2), and built-ins and limits apply to it. The original destination's transform flows are not carried, because they govern sending there (S-10.2); if the owner means them to follow the data, that is a design change and is not built |
 
 ## 15. Findings
 
 **FP-1: an equal reroute dropped the lower class's target transforms (fixed with this document).** Writing S-11.2 from the code showed that `merge_equal` combined transforms only for `allow-with-transform`. A request whose detector raised it from `internal` to `confidential`, under flows that reroute both classes to `internal-llm`, where the target redacts `internal` data and allows `confidential` data, was rerouted with transform `none`. Without the detection it was rerouted with `redact`. So a detection removed a redaction, against design 5.3 step 5 and the W1-19e property. The fix is the AQ-02(a) rule applied to reroutes with the same target; it only adds transforms. The regression test `fp_1_a_detection_keeps_the_lower_class_transform_of_an_equal_reroute` fails without the fix and passes with it. The property test gained the same check, but its generator did not produce the counterexample on the old code, so the targeted test is the evidence. Severity: a loosening in an experimental engine that decides no real traffic.
 
-**FP-2: waivers do not see sources or detections (open; D-6).** A flow waiver can turn the default deny for an uncovered source or detection into `allow`. Whether that is intended (a waiver is the named, dated, human-approved way to loosen) or a gap (a grant written for one source reaches every source) is an owner question. No code change is proposed before the answer.
+**FP-2: waivers did not see sources or detections (fixed 2026-12-20; D-6).** A flow waiver could turn the default deny for an uncovered source or detection into `allow`. The owner confirmed it from the source (grants have no source or detection keys, and the waiver replaced the decision without checking coverage per part) and decided that waivers may not authorise uncovered sources or views. Fix: a flow waiver applies only when every view is addressed by the matching flows (S-8.2), in the engine and, written apart, in the reference model; and the resolver refuses a project flow that would bring data into an org waiver's reach (S-11.4). Consequence for policies: a waiver can no longer lift a default deny, so an org that means a waiver to lift a deny must state the deny as a flow. The example org now does (`conf-to-anthropic-us-denied`, `transformable` as the default deny it stands for).
 
-**FP-4: two reroutes at one class are settled by file order (open; D-9).** When two matching flows reroute to different targets at the same class and nothing more restrictive matches, the target is the first flow's in file order. Swapping the two flows in the file swaps the target; this was checked with a throwaway test and is not committed. Across classes the same conflict denies with `aegisq.reroute-failed` (S-11.2), so the engine is not consistent with itself. `policy lint` does not report it. The resolver appends a project's flows after the org's, so where an org reroute flow matches, the org's target stands in the effective policy. Whether the resolver's outcome check would see a project change that moves a request to a different reroute target of equal rank was not checked here. Proposed fix, for the owner: a conflict of reroute targets at one class denies with `aegisq.reroute-failed`, as across classes, and lint warns about pairs of reroute flows whose matches can overlap. The same rule would apply to the reroute alternative of S-6.4. The change would make some decisions of existing policies more restrictive, and the resolver's reference model would change with it, so it waits for the owner's answer.
+**FP-4: two reroutes at one class were settled by file order (fixed 2026-12-20; D-9).** The owner confirmed it and asked for both paths to be corrected. Fix: conflicting reroute targets deny with `aegisq.reroute-failed` at the stage, between a reroute limit and a flow, and leave no alternative in `transform` mode (S-6.1, S-6.4, S-9.4); the reference model denies alike; `policy lint` warns (`reroute-conflict`) on reroute rules whose matches can overlap with different targets. The report as it was: when two matching flows reroute to different targets at the same class and nothing more restrictive matches, the target was the first flow's in file order. Swapping the two flows in the file swaps the target; this was checked with a throwaway test and is not committed. Across classes the same conflict denies with `aegisq.reroute-failed` (S-11.2), so the engine is not consistent with itself. `policy lint` does not report it. The resolver appends a project's flows after the org's, so where an org reroute flow matches, the org's target stands in the effective policy. Whether the resolver's outcome check would see a project change that moves a request to a different reroute target of equal rank was not checked here. The fix above is the one proposed then; it made some decisions of existing policies more restrictive, and the reference model changed with it.
+
+**FP-5: one more part could loosen a decision or drop the other parts' obligations (fixed 2026-12-20; D-10).** Found by the property written for I-22 while building Option B. The request was decided from its provenance class up, and that class is the highest of its parts'. Adding a part of a higher class therefore moved the decision past flows keyed to the other parts' class. In the counterexample, an internal wiki part carried a `drop-field` obligation from a flow for internal data; a confidential part added beside it raised the request to confidential, and the wiki part's obligation was gone. The same mechanism loosened outcomes: internal personal data alone was a default deny, and with a customer record beside it the request was allowed with a transform (`fp_5_adding_a_part_of_a_higher_class_never_loosens_the_decision`). Fix: decide from the lowest provenance class of a part up (S-11.1). It only adds decisions, of which the most restrictive stands. Severity: a loosening in an experimental engine that decides no real traffic.
 
 **FP-3: modes are judged per class (observation).** In S-11.1, a class-keyed mode scope applies only at that class. A request raised into a `fail-closed` class is enforced there, and the most restrictive decision stands, so this does not loosen. But the reported `mode` is that of the decision that stood, which may not be the strictest mode the request touched. Reported here so that readers of decisions do not read `mode` as "the strictest mode of the request".
 

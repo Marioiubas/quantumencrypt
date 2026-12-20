@@ -27,8 +27,8 @@ From [the code review of 2026-12-14](review/aegisq-code-review-2026-12-14.md). E
 | ID | State | Remaining |
 |---|---|---|
 | AQ-01, AQ-03, AQ-05, AQ-06, AQ-10, AQ-13, AQ-14, AQ-15, AQ-16 | Tested | Review |
-| AQ-02 | Part (a) tested; the same gap for two reroutes to one target (FORMAL_POLICY_SPEC.md FP-1) fixed and tested 2026-12-20 | Part (b): a decision does not record which categories each transform covers. Semantics and options proposed in [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md) section 13; awaits the owner's choice (see "Decisions needed") |
-| AQ-04 | Tested: effects, waivers, categories, mode, class and rules are compared | Per-transform categories follow AQ-02(b) |
+| AQ-02 | Part (a) tested; the same gap for two reroutes to one target (FORMAL_POLICY_SPEC.md FP-1) fixed and tested 2026-12-20 Part (b) built and tested 2026-12-20 as the owner's Option B: obligations per part, with categories and requiring flows, compared by replay ([FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md) section 13) | Questions (2) and (3) of section 13 are answered as built and await the owner's confirmation; a gateway that carries obligations out does not exist |
+| AQ-04 | Tested: effects, waivers, categories, mode, class and rules are compared | Obligations per part are compared since AQ-02(b) (2026-12-20) |
 | AQ-07 | Tested: one deadline per handshake and exchange, and four timeouts per target | Review |
 | AQ-08 | Tested: the walk and OCI layout reads go by directory handle (`cap-std`), so neither a file nor a directory swapped for a link is followed | `--ai-user-configs` still opens by path with a same-file check; review |
 | AQ-09 | Tested: layers, manifests and nested indexes are checked against their digests | The top `index.json` and `docker save` `manifest.json` have no digest to check; registry provenance is out of scope |
@@ -68,7 +68,7 @@ Each track lists its objective, the gate it cannot pass without, and its first c
 
 Objective: every authorized part of AQ-01 to AQ-16 done, CI green, roadmap and docs matching the code.
 
-1. Finish AQ-02(b) once the owner has chosen among the options of FORMAL_POLICY_SPEC.md section 13 (recommended: a decision carries `(transform, categories, source flows)` and replay compares them).
+1. AQ-02(b) is built as Option B (2026-12-20); the owner confirms or changes the answers to questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13.
 2. AQ-08 directory substitution: done with `cap-std` (owner-approved 2026-12-18).
 3. Fuzz and Perf moved to the runner CI uses (2026-12-18). Still to do: make a job fail, not skip, when a mandatory tool or dependency is missing.
 4. Revised G-CRYPTO packet for AQ-11 and AQ-12: the threat (replay, swapped inputs, other signers), the proposed checks, test vectors to be written only after approval. No code before approval.
@@ -98,7 +98,7 @@ Fuzzing finds bugs; it does not show their absence.
 
 ### P3: Formal policy correctness
 
-1. FORMAL_POLICY_SPEC.md: the semantics of authorization, classification, transformations, routing, waivers, counters and inheritance as written in the engine, with every point where the code and the design differ. Proposed 2026-12-20: [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), with differences D-1 to D-9 and findings FP-1 (fixed) to FP-4.
+1. FORMAL_POLICY_SPEC.md: the semantics of authorization, classification, transformations, routing, waivers, counters and inheritance as written in the engine, with every point where the code and the design differ. Proposed 2026-12-20: [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), with differences D-1 to D-10 and findings FP-1 to FP-5 (FP-1, FP-2, FP-4 and FP-5 fixed; FP-3 an observation), and the owner's proposed invariants as I-15 to I-24 with their evidence.
 2. Invariants to state and check: a project never widens the org (A_project ⊆ A_org); every mandatory obligation of every applicable decision is kept, and incompatible or unverifiable obligations deny; uncertainty fails closed; a reroute takes the target's full decision.
 3. Bounded checks first: Kani on the resolver and transform combination, proptest against the existing reference models, then an SMT encoding of inheritance and obligation conflicts. TLA+ only for revocation and ledger state machines once they exist.
 
@@ -138,12 +138,12 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 
 ## Decisions needed from the owner
 
-1. AQ-02(b): the semantics of a transform's categories. Written up 2026-12-20 in FORMAL_POLICY_SPEC.md section 13 as options A (obligations per request, recommended), B (per part) and C (kinds only), with three questions. No code before the answer.
+1. AQ-02(b): answered 2026-12-20 with Option B (per part), and built. Open: confirm questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13 as built.
 2. AQ-08: answered 2026-12-18, `cap-std` approved and used.
 3. CI: answered 2026-12-18, Fuzz and Perf moved to the runner CI uses. The runner itself must be online for any of them to run.
 4. Pure Rust: answered 2026-12-18, rewrite all tooling in Rust; for the OpenSSL C and Go harnesses, write Rust versions, test both, and keep or revert each on the evidence.
 5. Noetform: answered 2026-12-18; the repositories were named on 2026-12-19. Gaps C-1 to C-7 were filed as issues in their repositories on 2026-12-19. Open: the other decisions in section 8 of NOETFORM_INTEGRATION_SPEC.md (ownership of the decision schema, the class bound of the Sandbox overlay, and whether Chronos and Constellation belong in Noetform).
-6. FORMAL_POLICY_SPEC.md FP-2 and FP-4: whether a waiver should also have to cover a request's sources and detections, and whether two reroutes to different targets at one class should deny (as they do across classes) rather than take the first in file order.
+6. FORMAL_POLICY_SPEC.md FP-2 and FP-4: answered 2026-12-20 (waivers may not authorise unaddressed sources or views; conflicting reroutes deny in every path) and fixed. Open: I-24, whether protections required at a rerouted request's original destination should follow it to the target (not built; the target's decision applies, as designed).
 
 ## Deliverables and their state
 
@@ -151,7 +151,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 |---|---|
 | AEGISQ_TRUST_MASTER_ROADMAP.md | This document, proposed |
 | DISCOVERY_ACCURACY_REPORT.md | Planned: after the corpus rerun (P1.1) |
-| FORMAL_POLICY_SPEC.md | Proposed, unreviewed: [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), agent-written from the code; AQ-02(b) awaits the owner |
+| FORMAL_POLICY_SPEC.md | Proposed, unreviewed: [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), agent-written from the code; AQ-02(b) built as the owner's Option B |
 | SECURITY_INVARIANTS.md | Planned |
 | ADVERSARIAL_TEST_MATRIX.md | Planned |
 | Fuzzing and interoperability evidence | Blocked on CI runners |
