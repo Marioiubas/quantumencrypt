@@ -114,10 +114,12 @@
 //! destination meets. Limits, waivers, failed reroutes and transforms and
 //! built-in invariants are never replaced.
 //!
-//! **Detector raises** (W1-19e). Flows need not be monotone in the class,
-//! so the request is decided at every class from its provenance class up
-//! to its class, and the most restrictive decision stands ([`evaluate`]):
-//! a detector hit never loosens a decision.
+//! **Detector raises and mixed parts** (W1-19e; FORMAL_POLICY_SPEC FP-5).
+//! Flows need not be monotone in the class, so the request is decided at
+//! every class from the lowest provenance class of a part up to its class,
+//! and the most restrictive decision stands ([`evaluate`]): neither a
+//! detector hit nor one more part loosens a decision or drops what the
+//! other parts required.
 //!
 //! `effective_class` is the class after a declassifying transform
 //! (`declassifies_to`, honoured only when the class's `declassifiable_by`
@@ -128,8 +130,8 @@ use super::format::{
     CREDENTIAL_DETECTORS, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
 use globset::GlobBuilder;
-use serde::Serialize;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use time::Date;
 
 /// Built-in rule: no flow matched.
@@ -267,6 +269,11 @@ pub struct Decision {
     /// ([`transforms_label`]), `none` when empty.
     #[serde(rename = "transform", serialize_with = "transform_label")]
     pub transforms: Vec<TransformKind>,
+    /// What each transform applies to, part by part (AQ-02(b), the owner's
+    /// Option B of 2026-12-20): one entry per part and kind, with the
+    /// categories it applies to and the flows that require it. Set exactly
+    /// when `transforms` is, and its kinds are those of `transforms`.
+    pub obligations: Vec<Obligation>,
     /// The destination the request goes to when `outcome` is `reroute`.
     pub reroute_to: Option<String>,
     /// Every rule id that matched or fired, the deciding one first.
@@ -280,6 +287,106 @@ pub struct Decision {
 
 fn transform_label<S: serde::Serializer>(t: &[TransformKind], s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&transforms_label(t))
+}
+
+/// A transform a decision requires on one data part (AQ-02(b), Option B):
+/// apply `kind` to the content of part `part` that the classifier gave a
+/// category in `categories`, or to all of the part when `categories` is
+/// absent. `flows` names every flow that requires it. The engine computes
+/// obligations; carrying them out is the gateway's contract, which the
+/// engine cannot check.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Obligation {
+    /// The index of the part in the request's `parts` (0 for a request
+    /// without parts, which is one part).
+    pub part: usize,
+    pub kind: TransformKind,
+    /// Sorted; absent: every category of the part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
+    /// The flows that require it, sorted.
+    pub flows: Vec<String>,
+}
+
+/// Obligations combined: one per part and kind, with the union of their
+/// categories (an absent list, all of the part, absorbs any list) and of
+/// their flows; sorted by part, then in application order.
+pub fn merge_obligations(obligations: impl IntoIterator<Item = Obligation>) -> Vec<Obligation> {
+    let mut by: BTreeMap<(usize, u8), Obligation> = BTreeMap::new();
+    for o in obligations {
+        match by.get_mut(&(o.part, application_rank(o.kind))) {
+            None => {
+                by.insert((o.part, application_rank(o.kind)), o);
+            }
+            Some(e) => {
+                e.categories = match (e.categories.take(), o.categories) {
+                    (Some(a), Some(b)) => Some(a.into_iter().chain(b).collect::<BTreeSet<_>>().into_iter().collect()),
+                    _ => None,
+                };
+                e.flows = e.flows.drain(..).chain(o.flows).collect::<BTreeSet<_>>().into_iter().collect();
+            }
+        }
+    }
+    by.into_values()
+        .map(|mut o| {
+            o.categories = o.categories.map(|c| c.into_iter().collect::<BTreeSet<_>>().into_iter().collect());
+            o.flows = o.flows.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+            o
+        })
+        .collect()
+}
+
+/// Whether obligation `held` asks at least what `o` does: the same part
+/// and kind, every category of `o` (or all of the part), every flow of `o`.
+pub fn obligation_holds(held: &Obligation, o: &Obligation) -> bool {
+    held.part == o.part
+        && held.kind == o.kind
+        && match (&held.categories, &o.categories) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(h), Some(c)) => c.iter().all(|x| h.contains(x)),
+        }
+        && o.flows.iter().all(|f| held.flows.contains(f))
+}
+
+/// Whether every obligation of `before` is held by one of `after`.
+pub fn obligations_held(after: &[Obligation], before: &[Obligation]) -> bool {
+    before.iter().all(|o| after.iter().any(|h| obligation_holds(h, o)))
+}
+
+/// The obligations of the transform flows `flows` on `parts`: each flow
+/// requires its transform on every part with a view (its provenance, or a
+/// detection) the flow's match holds on, for the categories its
+/// `transform.categories` names. `None` when a flow holds on no view of any
+/// part: its transform has nowhere to apply, and the request is denied
+/// rather than the obligation dropped (proposed invariant I-20).
+fn obligations_for(flows: &[&Flow], parts: &[ClassifiedPart]) -> Option<Vec<Obligation>> {
+    let mut out = Vec::new();
+    for fl in flows {
+        let Some(t) = fl.transform.as_ref() else { continue };
+        let mut placed = false;
+        for (i, p) in parts.iter().enumerate() {
+            let on = view_matches(fl, &p.categories, &p.sources, &BTreeSet::new())
+                || p.detections.iter().any(|(d, adds)| {
+                    let cats: BTreeSet<String> = p.categories.union(adds).cloned().collect();
+                    view_matches(fl, &cats, &p.sources, &BTreeSet::from([d.clone()]))
+                });
+            if on {
+                placed = true;
+                out.push(Obligation { part: i, kind: t.kind.0, categories: t.categories.clone(), flows: vec![fl.id.clone()] });
+            }
+        }
+        if !placed {
+            return None;
+        }
+    }
+    Some(merge_obligations(out))
+}
+
+/// The kinds of `obligations`, combined.
+fn kinds_of(obligations: &[Obligation]) -> Vec<TransformKind> {
+    combine_transforms(obligations.iter().map(|o| o.kind))
 }
 
 /// The position of a transform kind in the order transforms are applied:
@@ -358,6 +465,9 @@ struct Request {
     class: Class,
     /// The request's class before any detector raised it.
     provenance: Class,
+    /// The lowest provenance class of a part (with the session taint's
+    /// class as a floor): the request is decided from here up.
+    lowest: Class,
     /// The unions over the parts (the views' sets, without
     /// [`UNBOUND_SOURCE`]); used for matching, waivers, limits and the
     /// credential invariant.
@@ -399,6 +509,7 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
     let mut req = Request {
         class: Class::Public,
         provenance: Class::Public,
+        lowest: Class::Restricted,
         categories: BTreeSet::new(),
         sources: BTreeSet::new(),
         detected: BTreeSet::new(),
@@ -430,6 +541,7 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
             }
         }
         req.provenance = req.provenance.max(class);
+        req.lowest = req.lowest.min(class);
         if cats.is_empty() {
             cats.insert(UNCATEGORISED_CATEGORY.to_string());
         }
@@ -466,6 +578,7 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
     if let Some(t) = &f.session_taint {
         req.class = req.class.max(t.class);
         req.provenance = req.provenance.max(t.class);
+        req.lowest = req.lowest.max(t.class);
         req.categories.extend(t.categories.iter().cloned());
     }
     req
@@ -497,6 +610,9 @@ pub struct Classified {
     /// `default_class`, asserted labels and the session taint, without
     /// detector raises.
     pub provenance_class: Class,
+    /// The lowest class the request is decided at: the lowest provenance
+    /// class of a part, with the session taint's class as a floor.
+    pub lowest_class: Class,
     pub categories: BTreeSet<String>,
     pub sources: BTreeSet<String>,
     pub detected: BTreeSet<String>,
@@ -511,6 +627,7 @@ pub fn classified(policy: &DataPolicy, facts: &Facts) -> Classified {
     Classified {
         class: r.class,
         provenance_class: r.provenance,
+        lowest_class: r.lowest,
         categories: r.categories,
         sources: r.sources,
         detected: r.detected,
@@ -692,6 +809,8 @@ struct Stage {
     replaceable: bool,
     /// Every required transform, combined ([`combine_transforms`]).
     transforms: Vec<TransformKind>,
+    /// What each transform applies to, part by part ([`Obligation`]).
+    obligations: Vec<Obligation>,
     /// The class after the transforms, when they lower it (honoured
     /// `declassifies_to` only).
     declassifies_to: Option<Class>,
@@ -708,6 +827,7 @@ impl Stage {
             outcome,
             replaceable: false,
             transforms: Vec::new(),
+            obligations: Vec::new(),
             declassifies_to: None,
             reroute_to: None,
             rules,
@@ -720,6 +840,7 @@ impl Stage {
     fn clear_effects(&mut self) {
         self.replaceable = false;
         self.transforms.clear();
+        self.obligations.clear();
         self.declassifies_to = None;
         self.reroute_to = None;
         self.alternative = None;
@@ -907,18 +1028,28 @@ impl Ctx<'_> {
                         st.reroute_to = m.flow.reroute_to.clone();
                     }
                     st
-                } else {
-                    let mut st = Stage::new(m.outcome, rules);
-                    if m.outcome == Outcome::AllowWithTransform {
-                        st.transforms = combine_transforms(
-                            matched
-                                .iter()
-                                .filter(|x| x.outcome == Outcome::AllowWithTransform)
-                                .filter_map(|x| x.flow.transform.as_ref().map(|t| t.kind.0)),
-                        );
-                        st.declassifies_to = self.combined_class(matched.iter().map(|x| x.flow));
+                } else if m.outcome == Outcome::AllowWithTransform {
+                    let awt: Vec<&Flow> = matched.iter().filter(|x| x.outcome == Outcome::AllowWithTransform).map(|x| x.flow).collect();
+                    match obligations_for(&awt, &self.r.parts) {
+                        Some(obligations) => {
+                            let mut st = Stage::new(m.outcome, rules);
+                            st.transforms = kinds_of(&obligations);
+                            st.obligations = obligations;
+                            st.declassifies_to = self.combined_class(matched.iter().map(|x| x.flow));
+                            st
+                        }
+                        None => {
+                            // A required transform with no part to apply to
+                            // cannot be carried out as written: deny rather
+                            // than drop it (proposed invariant I-20).
+                            self.exercised.insert(TRANSFORM_FAILED.to_string());
+                            let mut rules = rules;
+                            rules.insert(0, TRANSFORM_FAILED.to_string());
+                            Stage::new(Outcome::Deny, rules)
+                        }
                     }
-                    st
+                } else {
+                    Stage::new(m.outcome, rules)
                 }
             }
         };
@@ -936,9 +1067,14 @@ impl Ctx<'_> {
                 Some(Box::new(a))
             } else {
                 let awt: Vec<(&Flow, Outcome)> = alts.iter().filter(|(_, o)| *o == Outcome::AllowWithTransform).copied().collect();
-                (!awt.is_empty() && self.covered(&awt)).then(|| {
+                let flows: Vec<&Flow> = awt.iter().map(|(fl, _)| *fl).collect();
+                // An alternative whose transform has nowhere to apply
+                // stands in for nothing (I-20).
+                let obligations = if !awt.is_empty() && self.covered(&awt) { obligations_for(&flows, &self.r.parts) } else { None };
+                obligations.map(|obligations| {
                     let mut a = Stage::new(Outcome::AllowWithTransform, rules_with(&awt[0].0.id, &matched));
-                    a.transforms = combine_transforms(awt.iter().filter_map(|(fl, _)| fl.transform.as_ref().map(|t| t.kind.0)));
+                    a.transforms = kinds_of(&obligations);
+                    a.obligations = obligations;
                     a.declassifies_to = self.combined_class(awt.iter().map(|(fl, _)| *fl));
                     Box::new(a)
                 })
@@ -972,6 +1108,7 @@ impl Ctx<'_> {
                 self.exercised.insert(id.to_string());
                 st.waivers.push(id.to_string());
                 st.transforms.clear();
+                st.obligations.clear();
                 st.declassifies_to = None;
                 st.outcome = g;
                 st.replaceable = false;
@@ -1069,6 +1206,7 @@ impl Ctx<'_> {
     fn take_target(&mut self, st: &mut Stage, target: &str) -> bool {
         let Some(t) = self.reroute_target(target) else { return false };
         st.transforms = t.transforms;
+        st.obligations = t.obligations;
         st.declassifies_to = t.declassifies_to;
         for r in t.rules {
             if !st.rules.contains(&r) {
@@ -1168,18 +1306,21 @@ fn fire(st: &mut Stage, cx: &mut Ctx, id: &str, level: Builtin) -> Builtin {
 /// without `default_class` classifies unbound data as `restricted`
 /// (callers should refuse such a policy, as `policy test` does).
 ///
-/// A detector can raise the request's class (section 4.3), and flows need
-/// not be monotone in the class: a policy may allow `confidential` data
-/// where it has no rule for `internal` data. So that a detector hit never
-/// loosens a decision (W1-19e), the request is decided at every class from
-/// its provenance class (without detector raises) up to its class, and the
-/// most restrictive outcome stands; among equals, the decision at the
-/// higher class. `would_be` is the most restrictive over those classes as
-/// well. When no detector raised the class, that is the one decision at
-/// the request's class. `class` is always the request's class.
+/// A detector can raise the request's class (section 4.3), and so can one
+/// more part, and flows need not be monotone in the class: a policy may
+/// allow `confidential` data where it has no rule for `internal` data. So
+/// that neither a detector hit (W1-19e) nor an added part (FORMAL_POLICY_SPEC
+/// FP-5) loosens a decision or drops an obligation the other parts carried,
+/// the request is decided at every class from the lowest provenance class
+/// of a part (without detector raises, with the session taint's class as a
+/// floor) up to its class, and the most restrictive outcome stands; among
+/// equals, the decision at the higher class with the obligations of both
+/// ([`merge_equal`]). `would_be` is the most restrictive over those classes
+/// as well. When every part has the request's class, that is the one
+/// decision at the request's class. `class` is always the request's class.
 pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
     let r = classify(policy, facts);
-    let (low, high) = (r.provenance, r.class);
+    let (low, high) = (r.lowest, r.class);
     let mut out: Option<Decision> = None;
     let mut would_be = Outcome::Allow;
     let mut exercised = BTreeSet::new();
@@ -1227,11 +1368,13 @@ fn merge_equal(lo: Decision, mut hi: Decision) -> Decision {
             hi.outcome = Outcome::Deny;
             hi.reroute_to = None;
             hi.transforms.clear();
+            hi.obligations.clear();
             hi.rules.retain(|x| x != REROUTE_FAILED);
             hi.rules.insert(0, REROUTE_FAILED.to_string());
         }
         Outcome::AllowWithTransform | Outcome::Reroute => {
             hi.transforms = combine_transforms(lo.transforms.iter().chain(hi.transforms.iter()).copied());
+            hi.obligations = merge_obligations(lo.obligations.into_iter().chain(hi.obligations.drain(..)));
             if lo.effective_class > hi.effective_class {
                 hi.effective_class = lo.effective_class;
             }
@@ -1334,6 +1477,7 @@ fn evaluate_at(policy: &DataPolicy, facts: &Facts, r: Request) -> Decision {
                 st.outcome = Outcome::Warn;
             }
             st.transforms.clear();
+            st.obligations.clear();
             st.reroute_to = None;
             st.declassifies_to = None;
             st
@@ -1341,6 +1485,7 @@ fn evaluate_at(policy: &DataPolicy, facts: &Facts, r: Request) -> Decision {
         Mode::Observe => {
             st.outcome = Outcome::Allow;
             st.transforms.clear();
+            st.obligations.clear();
             st.reroute_to = None;
             st.declassifies_to = None;
             st
@@ -1365,6 +1510,7 @@ fn evaluate_at(policy: &DataPolicy, facts: &Facts, r: Request) -> Decision {
         effective_class,
         categories: cx.r.categories.iter().cloned().collect(),
         transforms: if carries { enforced.transforms } else { Vec::new() },
+        obligations: if carries { enforced.obligations } else { Vec::new() },
         reroute_to: if enforced.outcome == Outcome::Reroute { enforced.reroute_to } else { None },
         rules: enforced.rules,
         waivers,

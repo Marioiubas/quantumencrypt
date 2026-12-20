@@ -17,9 +17,14 @@
 //! the other down, is *changed*, which the order cannot rank and so counts
 //! as a loosening; a case that is gone (removed or renamed) counts as a
 //! loosening. A case that is new is *added* and gates nothing.
+//!
+//! At the same outcome, `would_be` and target, the transform obligations
+//! (AQ-02(b), Option B) are ranked when they are all that differs: one
+//! that is gone or narrowed (a part, a category or a requiring flow fewer)
+//! is a loosening, more of them a tightening, and both at once *changed*.
 
 use super::engine::transforms_label;
-use super::engine::{self, Decision};
+use super::engine::{self, Decision, Obligation};
 use super::fixture::{Case, FixtureFile};
 use super::format::{DataPolicy, Mode, Outcome};
 use serde::{Deserialize, Serialize};
@@ -162,6 +167,10 @@ pub struct Compared {
     /// The request's categories, sorted.
     #[serde(default)]
     pub categories: Option<Vec<String>>,
+    /// The transform obligations per part (AQ-02(b)); left out by a
+    /// baseline written before they were recorded, and then not compared.
+    #[serde(default)]
+    pub obligations: Option<Vec<Obligation>>,
 }
 
 impl Compared {
@@ -182,6 +191,26 @@ impl Compared {
             && held(&self.waivers, &after.waivers)
             && held(&self.rules, &after.rules)
             && held(&self.categories, &after.categories)
+            && held(&self.obligations, &after.obligations)
+    }
+
+    /// When `after` differs from this entry only in its transform and
+    /// obligations: whether it asks at least as much of every part
+    /// (`Greater`) or at most as much (`Less`); `None` when it is neither,
+    /// or something else differs too.
+    fn obligations_rank(&self, after: &Compared) -> Option<std::cmp::Ordering> {
+        let (Some(b), Some(a)) = (&self.obligations, &after.obligations) else { return None };
+        let mut same = self.clone();
+        same.transform = after.transform.clone();
+        same.obligations = after.obligations.clone();
+        if !same.same_as(after) {
+            return None;
+        }
+        match (engine::obligations_held(a, b), engine::obligations_held(b, a)) {
+            (true, false) => Some(std::cmp::Ordering::Greater),
+            (false, true) => Some(std::cmp::Ordering::Less),
+            _ => None,
+        }
     }
 }
 
@@ -314,6 +343,7 @@ fn compared(d: &Decision) -> Compared {
             c.sort();
             c
         }),
+        obligations: Some(d.obligations.clone()),
     }
 }
 
@@ -428,8 +458,12 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
             return Err(err("a case id is not a valid id"));
         }
         let t = c.decision.transform.as_str();
+        let ids_ok = c.decision.obligations.iter().flatten().all(|o| {
+            o.flows.iter().all(|f| super::format::valid_id(f)) && o.categories.iter().flatten().all(|x| super::format::valid_id(x))
+        });
         if super::engine::parse_transforms_label(t).is_none()
             || c.decision.reroute_to.as_deref().is_some_and(|r| !super::format::valid_destination_id(r))
+            || !ids_ok
         {
             return Err(ReplayError::Baseline(format!("case '{}': the decision is malformed", c.id)));
         }
@@ -455,7 +489,11 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
                 } else if d1 > 0 || d2 > 0 {
                     ChangeKind::Tightening
                 } else {
-                    ChangeKind::Changed
+                    match b.obligations_rank(a) {
+                        Some(std::cmp::Ordering::Greater) => ChangeKind::Tightening,
+                        Some(std::cmp::Ordering::Less) => ChangeKind::Loosening,
+                        _ => ChangeKind::Changed,
+                    }
                 };
                 out.push(Change { id: id.clone(), change: kind, before: Some(b.clone()), after: Some(a.clone()) });
             }

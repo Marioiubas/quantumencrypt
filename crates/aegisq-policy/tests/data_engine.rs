@@ -803,7 +803,7 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts() {
             let c = engine::classified(p, &f);
             let reference = resolve::reference_decision_parts(
                 p,
-                c.provenance_class,
+                c.lowest_class,
                 c.class,
                 &reference_parts(&c),
                 &f.destination,
@@ -973,16 +973,8 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
             let c = engine::classified(p, &f);
             let parts = reference_parts(&c);
             let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: f.scope.env.as_deref() };
-            let reference = resolve::reference_decision_parts(
-                p,
-                c.provenance_class,
-                c.class,
-                &parts,
-                &f.destination,
-                f.operation,
-                f.as_of,
-                Some(scope),
-            );
+            let reference =
+                resolve::reference_decision_parts(p, c.lowest_class, c.class, &parts, &f.destination, f.operation, f.as_of, Some(scope));
             let d = engine::evaluate(p, &f);
             let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Deny } else { d.would_be };
             let ctx = || format!("policy {n}, case {i}: engine {d:?}\nreference {reference:?}\nfacts {f:?}");
@@ -999,7 +991,7 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
                 }
             }
             let unwaived =
-                resolve::reference_decision_parts(p, c.provenance_class, c.class, &parts, &f.destination, f.operation, f.as_of, None);
+                resolve::reference_decision_parts(p, c.lowest_class, c.class, &parts, &f.destination, f.operation, f.as_of, None);
             if reference.waivers.is_empty() && reference.outcome != unwaived.outcome {
                 kept += 1;
             }
@@ -2131,4 +2123,128 @@ fn property_a_waiver_never_lifts_a_default_deny() {
     }
     assert!(defaults >= 3_000, "default denies checked: {defaults}");
     assert!(tempted >= 300, "default denies a flow waiver's grant matched on class, destination and operation: {tempted}");
+}
+
+// ---------------------------------------------------------------------------
+// AQ-02(b), Option B: obligations per part (owner's decision, 2026-12-20)
+
+const COUNTED: &str = "counters = { distinct_entities = 1, requests = 1, bytes = 1, tool_calls = 1 }\n";
+const CRM_PART: &str = "{ source = { mcp_server = \"crm\", tool = \"get_customer\" } }";
+const PERSON_PART: &str = "{ source = { mcp_server = \"directory\", tool = \"get_person\" } }";
+
+fn obligation(part: usize, kind: format::TransformKind, cats: &[&str], flows: &[&str]) -> engine::Obligation {
+    engine::Obligation {
+        part,
+        kind,
+        categories: Some(cats.iter().map(|c| c.to_string()).collect()),
+        flows: flows.iter().map(|f| f.to_string()).collect(),
+    }
+}
+
+#[test]
+fn aq_02b_each_part_carries_only_the_transforms_its_own_flows_require() {
+    // A customer record and a staff record to the EU model: both are
+    // redacted for PII, only the customer record has customer content
+    // dropped. Before Option B the decision said `drop-field+redact` for the
+    // request as a whole, and a gateway could not tell which part to drop
+    // fields from.
+    let d = decide(&org(), &format!("{PAYMENTS}parts = [{CRM_PART}, {PERSON_PART}]\n{}{COUNTED}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, tl(&d).as_str()), (Outcome::AllowWithTransform, "drop-field+redact"), "{d:?}");
+    use format::TransformKind::{DropField, Redact};
+    assert_eq!(
+        d.obligations,
+        vec![
+            obligation(0, DropField, &["customer-content"], &["conf-customer-content-to-eu-llm-dropped"]),
+            obligation(0, Redact, &["pii"], &["conf-pii-to-eu-llm-redacted"]),
+            obligation(1, Redact, &["pii"], &["conf-pii-to-eu-llm-redacted"]),
+        ],
+        "{d:?}"
+    );
+    // Observe and warn carry no transform, so no obligation either.
+    let d = decide(&org(), &format!("{OTHER}parts = [{CRM_PART}, {PERSON_PART}]\n{}{COUNTED}", to("openai-eu-gpt")));
+    assert!(d.obligations.is_empty() && d.transforms.is_empty(), "{d:?}");
+}
+
+#[test]
+fn aq_02b_a_transform_with_no_part_to_apply_to_denies() {
+    // Proposed invariant I-20 (the owner's I-18): a transform flow that
+    // matches the request only through the union of its parts (customer
+    // content from one part, the staff directory from another) holds on no
+    // single part, so its redaction would apply nowhere. The request is
+    // denied rather than the obligation dropped.
+    let p = org_with(
+        "# Customer records carry customer content as well as PII",
+        "[[flow]]\nid = \"conf-content-from-directory-redacted\"\n\
+         match = { class = [\"confidential\"], categories = [\"customer-content\"], source = [\"directory-people\"], destination = [\"openai-eu-gpt\"] }\n\
+         transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n\n\
+         # Customer records carry customer content as well as PII",
+    );
+    let both = decide(&p, &format!("{PAYMENTS}parts = [{CRM_PART}, {PERSON_PART}]\n{}{COUNTED}", to("openai-eu-gpt")));
+    assert_eq!((both.outcome, both.rule()), (Outcome::Deny, engine::TRANSFORM_FAILED), "{both:?}");
+    // Each part alone: the flow does not match, and the request is decided as before.
+    for part in [CRM_PART, PERSON_PART] {
+        let d = decide(&p, &format!("{PAYMENTS}parts = [{part}]\n{}{COUNTED}", to("openai-eu-gpt")));
+        assert_eq!(d.outcome, Outcome::AllowWithTransform, "{d:?}");
+        assert!(!d.rules.iter().any(|r| r == "conf-content-from-directory-redacted"), "{d:?}");
+    }
+}
+
+#[test]
+fn fp_5_adding_a_part_of_a_higher_class_never_loosens_the_decision() {
+    // Staff chat is internal personal data, for which this org has no rule
+    // to the EU model (its public/internal allow is narrowed to public): a
+    // default deny. Adding a customer record raised the request to
+    // confidential, where the PII redaction and the content drop cover
+    // every part, so before FP-5 the pair was allowed with a transform. The
+    // request is now decided at internal too, and the deny stands.
+    let p = org_edits(&[
+        (
+            "match = { class = [\"public\", \"internal\"], destination = [\"*external\"] }",
+            "match = { class = [\"public\"], destination = [\"*external\"] }",
+        ),
+        (
+            "[[detector]]\nname = \"email\"",
+            "[[source]]\nid = \"staff-chat\"\nmatch = { mcp_server = [\"chat\"] }\nclass = \"internal\"\ncategories = [\"pii\"]\n\n\
+             [[detector]]\nname = \"email\"",
+        ),
+    ]);
+    let chat = "{ source = { mcp_server = \"chat\", tool = \"history\" } }";
+    let ask = |parts: &str| decide(&p, &format!("{PAYMENTS}parts = [{parts}]\n{}{COUNTED}", to("openai-eu-gpt")));
+    assert_eq!(ask(chat).rule(), engine::DEFAULT_DENY);
+    assert_eq!(ask(CRM_PART).outcome, Outcome::AllowWithTransform);
+    for parts in [format!("{chat}, {CRM_PART}"), format!("{CRM_PART}, {chat}")] {
+        let d = ask(&parts);
+        assert_eq!((d.outcome, d.would_be, d.class), (Outcome::Deny, Outcome::Deny, Class::Confidential), "{d:?}");
+    }
+}
+
+#[test]
+fn aq_02b_the_baseline_ranks_a_narrowed_obligation_as_a_loosening() {
+    // Proposed invariant I-21 (the owner's I-19): a policy change that only
+    // narrows what a transform applies to (here the PII redaction from every
+    // category of the part to `pii`) keeps the outcome, the transform label
+    // and the rules; before AQ-02(b) the baseline did not see it.
+    let narrow = org();
+    let wide = org_with("transform = { kind = \"redact\", categories = [\"pii\"] }", "transform = { kind = \"redact\" }");
+    let text = format!(
+        "schema_version = 1\n[[case]]\nid = \"two-records-to-eu\"\n{PAYMENTS}parts = [{CRM_PART}, {PERSON_PART}]\n{}{COUNTED}\
+         expect = {{ outcome = \"allow-with-transform\", transform = \"drop-field+redact\" }}\n",
+        to("openai-eu-gpt")
+    );
+    let fx = vec![("f.toml".to_string(), fixture::parse(text.as_bytes()).unwrap())];
+    let json = |p: &DataPolicy| run_with(p, &fx, None, None).unwrap().to_json();
+    let change = |before: &DataPolicy, after: &DataPolicy| {
+        let r = run_with(after, &fx, Some(json(before).as_bytes()), Some(FailOnChange::Loosening)).unwrap();
+        assert!(r.cases.iter().all(|c| c.passed), "{}", r.to_json());
+        let b = r.baseline.clone().unwrap();
+        (b.changes.iter().map(|c| c.change).collect::<Vec<_>>(), r.change_gate_failed())
+    };
+    assert_eq!(change(&narrow, &wide), (vec![replay::ChangeKind::Tightening], false));
+    assert_eq!(change(&wide, &narrow), (vec![replay::ChangeKind::Loosening], true));
+    assert_eq!(change(&narrow, &narrow), (vec![], false));
+    // A baseline written before obligations were recorded does not compare them.
+    let mut v: serde_json::Value = serde_json::from_str(&json(&wide)).unwrap();
+    v["cases"][0]["decision"].as_object_mut().unwrap().remove("obligations");
+    let r = run_with(&narrow, &fx, Some(v.to_string().as_bytes()), Some(FailOnChange::Any)).unwrap();
+    assert!(!r.change_gate_failed(), "{}", r.to_json());
 }

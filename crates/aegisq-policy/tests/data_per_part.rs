@@ -468,12 +468,15 @@ fn property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow() {
             // AQ-02: at an equal allow-with-transform, no transform is dropped.
             if a.outcome == Outcome::AllowWithTransform && b.outcome == Outcome::AllowWithTransform {
                 assert!(b.transforms.iter().all(|t| a.transforms.contains(t)), "a transform was dropped: {}", ctx());
+                // AQ-02(b), proposed I-23: nor narrowed on any part.
+                assert!(engine::obligations_held(&a.obligations, &b.obligations), "an obligation was narrowed: {}", ctx());
                 same_transform += 1;
             }
             // FORMAL_POLICY_SPEC FP-1: nor at an equal reroute to the same
             // target, whose transforms are the target's.
             if a.outcome == Outcome::Reroute && b.outcome == Outcome::Reroute && a.reroute_to == b.reroute_to {
                 assert!(b.transforms.iter().all(|t| a.transforms.contains(t)), "a reroute dropped a transform: {}", ctx());
+                assert!(engine::obligations_held(&a.obligations, &b.obligations), "a reroute narrowed an obligation: {}", ctx());
                 same_reroute += 1;
             }
             compared += 1;
@@ -535,16 +538,8 @@ fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
                 })
                 .collect();
             let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: f.scope.env.as_deref() };
-            let reference = resolve::reference_decision_parts(
-                &p,
-                c.provenance_class,
-                c.class,
-                &parts,
-                &f.destination,
-                f.operation,
-                f.as_of,
-                Some(scope),
-            );
+            let reference =
+                resolve::reference_decision_parts(&p, c.lowest_class, c.class, &parts, &f.destination, f.operation, f.as_of, Some(scope));
             let d = engine::evaluate(&p, &f);
             let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Deny } else { d.would_be };
             let ctx = || format!("policy:\n{text}\nengine {d:?}\nreference {reference:?}\nfacts {f:?}");
@@ -600,6 +595,7 @@ fn semantic(d: &Decision) -> impl PartialEq + std::fmt::Debug {
     (
         (d.outcome, d.would_be, d.mode, d.class, d.effective_class),
         d.transforms.iter().copied().collect::<BTreeSet<_>>(),
+        d.obligations.clone(),
         d.reroute_to.clone(),
         d.waivers.iter().cloned().collect::<BTreeSet<_>>(),
         d.rules.iter().cloned().collect::<BTreeSet<_>>(),
@@ -655,4 +651,115 @@ fn property_the_order_of_flow_rules_never_changes_a_decision() {
     assert!(compared >= 20_000, "{compared}");
     assert!(conflicts >= 150, "requests denied by aegisq.reroute-failed: {conflicts}");
     assert!(reroutes >= 300, "rerouted requests: {reroutes}");
+}
+
+// ---------------------------------------------------------------------------
+// Obligations per part (AQ-02(b), the owner's Option B of 2026-12-20)
+
+/// Whether flow `fl`'s match holds on some view of part `cp` (its
+/// provenance, or one detection), written apart from the engine.
+fn holds_on_part(fl: &format::Flow, cp: &engine::ClassifiedPart) -> bool {
+    let hit = |l: &Option<Vec<String>>, set: &BTreeSet<String>| l.as_ref().is_none_or(|l| l.iter().any(|x| set.contains(x)));
+    let m = &fl.matcher;
+    let none = BTreeSet::new();
+    let view = |cats: &BTreeSet<String>, dets: &BTreeSet<String>| {
+        hit(&m.categories, cats) && hit(&m.source, &cp.sources) && hit(&m.detected, dets)
+    };
+    view(&cp.categories, &none)
+        || cp.detections.iter().any(|(d, adds)| view(&cp.categories.union(adds).cloned().collect(), &BTreeSet::from([d.clone()])))
+}
+
+#[test]
+fn property_obligations_name_their_part_their_flows_and_nothing_else() {
+    // Proposed invariants (FORMAL_POLICY_SPEC section 14, the owner's I-13,
+    // I-14, I-16 and I-20, renumbered I-15, I-16, I-18 and I-22), checked
+    // apart from the engine's own code:
+    // * the kinds of the obligations are the decision's transforms, and
+    //   every carried transform has an obligation (none without a target);
+    // * each obligation names flows of its kind, whose match holds on that
+    //   part, with the categories their `transform.categories` name: no
+    //   transform escapes the parts its flows authorise it on;
+    // * adding a part never takes an obligation away from the parts that
+    //   were there, while the outcome and target stay the same.
+    let mut g = Lcg(0x5eed_0b19);
+    let (mut carried, mut multi_part, mut narrower, mut added, mut unplaced) = (0, 0, 0, 0, 0);
+    for _ in 0..1_500 {
+        // Modes that carry transforms: fail-closed and transform.
+        let text = gen_policy(&mut g)
+            .replace("default = \"observe\"", "default = \"fail-closed\"")
+            .replace("default = \"warn\"", "default = \"transform\"");
+        let p = parse_policy(&text);
+        for _ in 0..120 {
+            let f = gen_facts(&mut g);
+            let d = engine::evaluate(&p, &f);
+            let ctx = || format!("policy:\n{text}\ndecision {d:?}\nfacts {f:?}");
+            if d.rule() == engine::TRANSFORM_FAILED && !f.transform_fails {
+                unplaced += 1;
+            }
+            let kinds = engine::combine_transforms(d.obligations.iter().map(|o| o.kind));
+            assert_eq!(kinds, d.transforms, "obligations and transforms disagree: {}", ctx());
+            if d.transforms.is_empty() {
+                continue;
+            }
+            carried += 1;
+            let c = engine::classified(&p, &f);
+            // At a reroute, the obligations are the target's; its flows are
+            // matched there, on the same parts.
+            for o in &d.obligations {
+                assert!(o.part < c.parts.len(), "an obligation names no part: {}", ctx());
+                assert!(!o.flows.is_empty(), "an obligation names no flow: {}", ctx());
+                let mut scope: Option<BTreeSet<&str>> = Some(BTreeSet::new());
+                for id in &o.flows {
+                    let fl = p.file.flow.iter().find(|x| x.id == *id).unwrap_or_else(|| panic!("no flow {id}: {}", ctx()));
+                    let t = fl.transform.as_ref().unwrap_or_else(|| panic!("flow {id} has no transform: {}", ctx()));
+                    assert_eq!(t.kind.0, o.kind, "flow {id} requires another kind: {}", ctx());
+                    assert!(holds_on_part(fl, &c.parts[o.part]), "flow {id} does not hold on part {}: {}", o.part, ctx());
+                    scope = match (scope, &t.categories) {
+                        (Some(mut s), Some(l)) => {
+                            s.extend(l.iter().map(String::as_str));
+                            Some(s)
+                        }
+                        _ => None,
+                    };
+                }
+                let got: Option<BTreeSet<&str>> = o.categories.as_ref().map(|l| l.iter().map(String::as_str).collect());
+                assert_eq!(got, scope, "the categories of an obligation are not its flows': {}", ctx());
+                if o.categories.is_some() {
+                    narrower += 1;
+                }
+            }
+            if c.parts.len() > 1 {
+                multi_part += 1;
+            }
+            // One more part, after the others.
+            let mut f2 = f.clone();
+            if f2.parts.is_empty() {
+                f2.parts.push(Part::default());
+            }
+            f2.parts.push(gen_part(&mut g));
+            let d2 = engine::evaluate(&p, &f2);
+            // Nor does it loosen the decision: the request is decided from
+            // the lowest class of a part up (FP-5).
+            assert!(
+                d2.outcome.restrictiveness() >= d.outcome.restrictiveness()
+                    && d2.would_be.restrictiveness() >= d.would_be.restrictiveness(),
+                "adding a part loosened the decision: {}\nafter {d2:?}\nfacts after {f2:?}",
+                ctx()
+            );
+            if d2.outcome == d.outcome && d2.reroute_to == d.reroute_to {
+                assert!(
+                    engine::obligations_held(&d2.obligations, &d.obligations),
+                    "adding a part took an obligation away: {}\nafter {d2:?}\nfacts after {f2:?}",
+                    ctx()
+                );
+                added += 1;
+            }
+        }
+    }
+    // Observed with this seed: 1545, 347, 740, 672 and 8.
+    assert!(carried >= 1_200, "decisions that carry a transform: {carried}");
+    assert!(multi_part >= 250, "of them, multi-part requests: {multi_part}");
+    assert!(narrower >= 500, "obligations limited to categories: {narrower}");
+    assert!(added >= 500, "decisions compared after adding a part: {added}");
+    assert!(unplaced >= 4, "transforms with no part to apply to, denied: {unplaced}");
 }

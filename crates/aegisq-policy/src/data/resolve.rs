@@ -1188,8 +1188,9 @@ pub struct ReferencePart<'a> {
 /// detection, a view with the categories it adds and the detector's name.
 /// A view is decided when a matching `reroute` flow matches it, or when
 /// every element of it is covered by a matching permissive flow whose match
-/// holds for the view. A detector can raise the class, so the request is
-/// decided at every class from `provenance_class` to `class` and the most
+/// holds for the view. A detector or another part can raise the class, so
+/// the request is decided at every class from `provenance_class` (the
+/// engine's lowest provenance class of a part, FP-5) to `class` and the most
 /// restrictive decision stands (among equals, the one at the higher
 /// class, with the transforms of both, and a deny for two reroutes to
 /// different targets; AQ-02). For tests that compare the model with the decision engine
@@ -1700,6 +1701,13 @@ impl Checker {
             }
             let reroute = matched.iter().find(|m| m.2 == REROUTE).map(|m| m.0);
             return Ok(Dec { rank: best, transforms: Vec::new(), reroute });
+        }
+        // A transform flow that holds on no view applies to no part: its
+        // transform cannot be carried out as written, so the request is
+        // denied (AQ-02(b), proposed invariant I-20).
+        if best == TRANSFORM && matched.iter().any(|(_, fl, o)| *o == TRANSFORM && !views.iter().any(|v| matches(&fl.matcher, v, dest, op)))
+        {
+            return Ok(Dec::deny());
         }
         let transforms = engine::combine_transforms(
             matched.iter().filter(|m| m.2 == TRANSFORM).filter_map(|(_, fl, _)| fl.transform.as_ref().map(|t| t.kind.0)),
