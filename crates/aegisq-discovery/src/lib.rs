@@ -247,6 +247,17 @@ pub struct ScanStats {
     /// Of `skipped_excluded`, Terraform state files skipped because
     /// `--include-tfstate` was not given.
     pub skipped_tfstate: usize,
+    /// Members, image layers and parts of archives and executables that
+    /// were not analysed: encrypted, unreadable, over a size cap, nested too
+    /// deep, or left when a limit stopped the walk (DA-6). Each is named by
+    /// a warning, except those past an archive's warning cap. Left out of
+    /// the JSON stats when zero.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub artefact_parts_not_analysed: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// What a coverage gap is: an unexpected failure that makes the scan
@@ -268,7 +279,7 @@ pub struct CoverageGap {
     pub class: GapClass,
     /// Stable, kebab-case: `unsupported-language`, `dependency-directory`,
     /// `too-large`, `unreadable`, `unlistable-directory`,
-    /// `syntax-fallback`; `excluded-path`, `excluded-directory`,
+    /// `syntax-fallback`, `artefact-content`; `excluded-path`, `excluded-directory`,
     /// `terraform-state`, `metadata-directory`, `binary`,
     /// `not-recognised`, `link-or-special`.
     pub kind: &'static str,
@@ -288,6 +299,17 @@ pub struct CoverageGap {
 pub const LANGUAGES_WITH_RULES: &[&str] = &["c", "csharp", "go", "javascript", "jvm", "php", "python", "ruby", "rust", "solidity"];
 
 impl ScanStats {
+    /// Add an archive member's coverage failures (`member`, the stats it
+    /// was scanned with) to this scan's: its language when AegisQ has no
+    /// rules for it, and a syntax-analysis fallback. Its other counts
+    /// describe the member, not the files of the scan, and are not added.
+    pub(crate) fn add_member_failures(&mut self, member: &ScanStats) {
+        for (lang, n) in &member.unsupported_languages {
+            *self.unsupported_languages.entry(lang.clone()).or_default() += n;
+        }
+        self.syntax_fallbacks += member.syntax_fallbacks;
+    }
+
     /// Everything this scan did not analyse, failures first, one entry per
     /// kind. A scan with any [`GapClass::Failure`] is incomplete.
     pub fn coverage_gaps(&self) -> Vec<CoverageGap> {
@@ -311,6 +333,18 @@ impl ScanStats {
                     "{n} dependency or build {} not entered (listed in stats.skipped_directories; --include-vendored \
                      scans them, --exclude declares them out of scope)",
                     plural(n, "directory was", "directories were")
+                ),
+            ));
+        }
+        if self.artefact_parts_not_analysed > 0 {
+            let n = self.artefact_parts_not_analysed;
+            out.push(fail(
+                "artefact-content",
+                n,
+                format!(
+                    "{n} {} of archives, image layers or executables not analysed: encrypted, unreadable, over a \
+                     size cap, nested too deep or past a limit (see warnings)",
+                    plural(n, "member or part", "members or parts")
                 ),
             ));
         }
@@ -757,6 +791,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     let across = xref.follow(&findings, opts.honor_suppressions);
     stats.suppressed += across.iter().filter(|f| f.suppressed.is_some()).count();
     findings.extend(across);
+    stats.artefact_parts_not_analysed += session.not_analysed;
 
     Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings }, ai_assets))
 }
@@ -1291,5 +1326,63 @@ mod tests {
             assert!(matches!(scan(tree.path(), &opts), Err(ScanError::NoSuchKmsExport(_))));
             assert!(matches!(scan_kms_exports(&opts), Err(ScanError::NoSuchKmsExport(_))));
         }
+    }
+
+    /// DA-6: content inside an archive that is not analysed makes the scan
+    /// incomplete as it would on disk: a member over the text cap, a member
+    /// in a language without rules (also nested one archive deeper), and an
+    /// encrypted member. Before, each left at most a warning, and the scan
+    /// read as complete.
+    #[test]
+    fn da_6_content_not_analysed_inside_archives_makes_the_scan_incomplete() {
+        use binary::archive::tests::zip_of;
+        use binary::oci::tests::{tar_of, E};
+        let opts = ScanOptions { limits: binary::Limits { max_text_member_bytes: 1024, ..Default::default() }, ..Default::default() };
+        let scan_one = |name: &str, bytes: &[u8]| {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::write(d.path().join(name), bytes).unwrap();
+            scan(d.path(), &opts).unwrap()
+        };
+
+        // Over the text cap: the RSA-1024 in it is not seen.
+        let big = format!("{RSA_1024_PY}{}\n", "#".repeat(2000));
+        let r = scan_one("app.tar", &tar_of(&[("big.py", E::File(big.as_bytes())), ("ok.py", E::File(b"x = 1\n"))]));
+        assert!(r.findings.is_empty());
+        assert_eq!(r.stats.artefact_parts_not_analysed, 1);
+        assert_eq!(
+            r.stats.incomplete_because(),
+            ["1 member or part of archives, image layers or executables not analysed: encrypted, unreadable, over a \
+              size cap, nested too deep or past a limit (see warnings)"]
+        );
+
+        // A member in a language without rules, at the top and one archive
+        // deeper.
+        let swift: &[u8] = b"import CryptoKit\nlet k = P256.Signing.PrivateKey()\n";
+        let inner = tar_of(&[("y.swift", E::File(swift))]);
+        let r = scan_one("app.tar", &tar_of(&[("x.swift", E::File(swift)), ("inner.tar", E::File(&inner))]));
+        assert_eq!(r.stats.unsupported_languages.get("swift"), Some(&2), "{:?}", r.stats);
+        assert_eq!(r.stats.artefact_parts_not_analysed, 0);
+        assert_eq!(r.stats.incomplete_because(), ["2 files in languages AegisQ has no rules for (swift 2)"]);
+
+        // Encrypted members: every one is counted, past the warning cap too.
+        let members: Vec<(String, &[u8], bool)> = (0..20).map(|i| (format!("s{i}.py"), RSA_1024_PY.as_bytes(), false)).collect();
+        let refs: Vec<(&str, &[u8], bool)> = members.iter().map(|(n, b, d)| (n.as_str(), *b, *d)).collect();
+        let mut zip = zip_of(&refs);
+        for sig in [&b"PK\x03\x04"[..], b"PK\x01\x02"] {
+            let flag = if sig == b"PK\x03\x04" { 6 } else { 8 };
+            let starts: Vec<usize> = zip.windows(4).enumerate().filter(|(_, w)| *w == sig).map(|(i, _)| i).collect();
+            for at in starts {
+                zip[at + flag] |= 1;
+            }
+        }
+        let r = scan_one("app.jar", &zip);
+        assert!(r.findings.is_empty());
+        assert_eq!(r.stats.artefact_parts_not_analysed, 20);
+        assert!(r.warnings.iter().any(|w| w.ends_with("more warnings about this archive not shown")), "{:?}", r.warnings);
+
+        // An archive whose members are all read is complete.
+        let r = scan_one("app.tar", &tar_of(&[("a.py", E::File(RSA_1024_PY.as_bytes()))]));
+        assert_eq!(r.findings.len(), 1);
+        assert!(r.stats.incomplete_because().is_empty(), "{:?}", r.stats.incomplete_because());
     }
 }

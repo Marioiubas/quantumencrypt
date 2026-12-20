@@ -551,7 +551,7 @@ fn read_imports(file: &object::File<'_>, libs: &mut Libraries, rel_path: &str, s
                 }
             }
         }
-        Err(e) => session.warn(rel_path, format_args!("could not read the linked library list: {e}")),
+        Err(e) => session.not_analysed(rel_path, 1, format_args!("could not read the linked library list: {e}")),
     }
     match file.imports() {
         Ok(entries) => {
@@ -567,13 +567,13 @@ fn read_imports(file: &object::File<'_>, libs: &mut Libraries, rel_path: &str, s
                 }
             }
         }
-        Err(e) => session.warn(rel_path, format_args!("could not read the imported symbols: {e}")),
+        Err(e) => session.not_analysed(rel_path, 1, format_args!("could not read the imported symbols: {e}")),
     }
     if malformed > 0 {
-        session.warn(rel_path, format_args!("{malformed} malformed library or import entries skipped"));
+        session.not_analysed(rel_path, malformed, format_args!("{malformed} malformed library or import entries skipped"));
     }
     if capped {
-        session.warn(rel_path, format_args!("stopped after {max_imports} library and import entries"));
+        session.not_analysed(rel_path, 1, format_args!("stopped after {max_imports} library and import entries"));
     }
 }
 
@@ -622,7 +622,7 @@ fn pem_findings(file: &object::File<'_>, rel_path: &str, session: &mut Session, 
             continue;
         }
         let Ok(data) = section.data() else {
-            session.warn(rel_path, "a read-only section lies outside the file; not searched for PEM headers");
+            session.not_analysed(rel_path, 1, "a read-only section lies outside the file; not searched for PEM headers");
             continue;
         };
         let name = section.name_bytes().ok().and_then(clean_name).unwrap_or("(unnamed)").to_string();
@@ -635,7 +635,7 @@ fn pem_findings(file: &object::File<'_>, rel_path: &str, session: &mut Session, 
             let header = format!("-----BEGIN {label}-----");
             let Some(text) = pem_text(data, start, label, &header) else { continue };
             if seen == max_headers {
-                session.warn(rel_path, format_args!("stopped after {max_headers} PEM headers"));
+                session.not_analysed(rel_path, 1, format_args!("stopped after {max_headers} PEM headers"));
                 return out;
             }
             seen += 1;
@@ -665,14 +665,14 @@ fn scan_with(
     max_headers: usize,
 ) -> Option<Scanned> {
     if let Err(e) = session.budget.check_artefact(bytes.len() as u64) {
-        session.warn(rel_path, e);
+        session.not_analysed(rel_path, 1, e);
         return None;
     }
     let what = if kind == ArtefactKind::Elf { "ELF" } else { "PE" };
     let file = match object::File::parse(bytes) {
         Ok(file) => file,
         Err(e) => {
-            session.warn(rel_path, format_args!("not a readable {what} file ({e}); skipped"));
+            session.not_analysed(rel_path, 1, format_args!("not a readable {what} file ({e}); skipped"));
             return None;
         }
     };

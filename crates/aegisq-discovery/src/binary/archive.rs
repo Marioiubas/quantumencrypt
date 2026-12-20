@@ -50,6 +50,7 @@ pub(crate) struct Warnings {
 }
 
 impl Warnings {
+    /// A warning that changes nothing about what was analysed.
     pub(crate) fn warn(&mut self, session: &mut Session, label: &str, message: impl Display) {
         if self.emitted < MAX_WARNINGS_PER_ARCHIVE {
             self.emitted += 1;
@@ -57,6 +58,13 @@ impl Warnings {
         } else {
             self.dropped += 1;
         }
+    }
+
+    /// `count` members or parts not analysed, with a warning saying why: the
+    /// count is kept in full even past the warning cap (DA-6).
+    pub(crate) fn skip(&mut self, session: &mut Session, label: &str, count: usize, message: impl Display) {
+        session.not_analysed += count;
+        self.warn(session, label, message);
     }
 
     pub(crate) fn finish(self, session: &mut Session, archive: &str) {
@@ -152,12 +160,12 @@ pub(crate) fn walk_zip(
         let entry = match entry {
             Ok(entry) => entry,
             Err(e) => {
-                warnings.warn(session, archive, format!("stopped: unreadable central directory entry: {}", clean(e)));
+                warnings.skip(session, archive, 1, format!("stopped: unreadable central directory entry: {}", clean(e)));
                 break;
             }
         };
         if let Err(e) = session.budget.charge_entry() {
-            warnings.warn(session, archive, e);
+            warnings.skip(session, archive, 1, e);
             break;
         }
         if entry.is_dir() || entry.is_symlink() {
@@ -165,19 +173,19 @@ pub(crate) fn walk_zip(
         }
         let label = member_label(archive, entry.name_raw());
         if entry.encrypted() {
-            warnings.warn(session, &label, "skipped an encrypted member: AegisQ never decrypts or tries passwords");
+            warnings.skip(session, &label, 1, "skipped an encrypted member: AegisQ never decrypts or tries passwords");
             continue;
         }
         let max = session.budget.limits().max_artefact_bytes;
         if entry.size() > max {
-            warnings.warn(session, &label, super::LimitExceeded::Size { limit: max, size: entry.size() });
+            warnings.skip(session, &label, 1, super::LimitExceeded::Size { limit: max, size: entry.size() });
             continue;
         }
         let compressed = entry.compressed_size();
         let mut reader = match entry.with_reader(files.reader_mut(), zip::ZipReadOptions::new()) {
             Ok(r) => r,
             Err(e) => {
-                warnings.warn(session, &label, format!("skipped a member: {}", clean(e)));
+                warnings.skip(session, &label, 1, format!("skipped a member: {}", clean(e)));
                 continue;
             }
         };
@@ -186,9 +194,9 @@ pub(crate) fn walk_zip(
                 drop(reader);
                 visit(Member { label, bytes }, session);
             }
-            Err(Unread::Member(why)) => warnings.warn(session, &label, why),
+            Err(Unread::Member(why)) => warnings.skip(session, &label, 1, why),
             Err(Unread::Archive(why)) => {
-                warnings.warn(session, archive, why);
+                warnings.skip(session, archive, 1, why);
                 break;
             }
         }

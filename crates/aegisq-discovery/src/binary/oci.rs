@@ -198,7 +198,7 @@ fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanRe
         let format =
             detect(&index.members).ok_or_else(|| not_image("it holds neither oci-layout and index.json nor manifest.json".into()))?;
         if let Some(why) = index.stopped {
-            session.warn(&name, why);
+            session.not_analysed(&name, 1, why);
         }
         let src = Source::Tar { bytes: &tar, members: index.members };
         let images = image_layers(&src, format, &name, &mut session).map_err(not_image)?;
@@ -207,6 +207,7 @@ fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanRe
     session.handled += 1;
     stats.files_scanned = 1;
     stats.by_kind.insert(KIND_IMAGE.into(), 1);
+    stats.artefact_parts_not_analysed += session.not_analysed;
     let assets = std::mem::take(&mut session.ai_assets);
     Ok((ScanResult { root: path.to_path_buf(), findings, stats, warnings: session.warnings }, assets))
 }
@@ -241,7 +242,7 @@ pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut
             Ok(true) => {}
             Ok(false) => return None,
             Err(why) => {
-                session.warn(rel_path, format!("not a readable gzip stream ({why}); skipped"));
+                session.not_analysed(rel_path, 1, format!("not a readable gzip stream ({why}); skipped"));
                 return None;
             }
         }
@@ -251,7 +252,7 @@ pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut
     let index = match index_tar(bytes, session.budget.limits()) {
         Ok(index) => index,
         Err(why) => {
-            session.warn(rel_path, format!("not a readable tar archive ({why}); skipped"));
+            session.not_analysed(rel_path, 1, format!("not a readable tar archive ({why}); skipped"));
             return None;
         }
     };
@@ -261,7 +262,7 @@ pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut
         match image_layers(&src, format, rel_path, session) {
             Ok(images) => {
                 if let Some(why) = stopped {
-                    session.warn(rel_path, why);
+                    session.not_analysed(rel_path, 1, why);
                 }
                 let findings = scan_layers(rel_path, &src, images, depth, stats, session);
                 return Some(Scanned { kind: KIND_IMAGE, findings });
@@ -309,7 +310,7 @@ fn walk_members(
     session: &mut Session,
 ) -> Option<Vec<Finding>> {
     if let Err(e) = session.budget.check_depth(depth) {
-        session.warn(archive, e);
+        session.not_analysed(archive, 1, e);
         return Some(Vec::new());
     }
     let mut findings = Vec::new();
@@ -321,7 +322,7 @@ fn walk_members(
     match walked {
         Ok(()) => Some(findings),
         Err(why) => {
-            session.warn(archive, format!("not a readable tar archive ({why}); skipped"));
+            session.not_analysed(archive, 1, format!("not a readable tar archive ({why}); skipped"));
             None
         }
     }
@@ -619,7 +620,7 @@ pub(crate) fn walk_tar(
                 Ok(MemberData::Read(b)) => bytes = Some(b),
                 Ok(MemberData::OverTextCap) => over_text_cap += 1,
                 Ok(MemberData::OverArtefactCap(size)) => {
-                    warnings.warn(session, &label, LimitExceeded::Size { limit: limits.max_artefact_bytes, size })
+                    warnings.skip(session, &label, 1, LimitExceeded::Size { limit: limits.max_artefact_bytes, size })
                 }
                 Err(e) => break Some(meter.reason(&limits, compressed).unwrap_or_else(|| format!("stopped: {}", clean(e)))),
             }
@@ -636,11 +637,16 @@ pub(crate) fn walk_tar(
     // Charge what was read after the last entry (padding, the end blocks).
     let _ = meter.sync(&mut charged, &mut session.budget);
     if let Some(why) = stopped {
-        warnings.warn(session, archive, why);
+        warnings.skip(session, archive, 1, why);
     }
     if over_text_cap > 0 {
         let cap = limits.max_text_member_bytes;
-        warnings.warn(session, archive, format!("{over_text_cap} members over the {cap}-byte text cap were not scanned"));
+        warnings.skip(
+            session,
+            archive,
+            over_text_cap as usize,
+            format!("{over_text_cap} members over the {cap}-byte text cap were not scanned"),
+        );
     }
     warnings.finish(session, archive);
     Ok(())
@@ -857,7 +863,7 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
                    session: &mut Session| {
         for d in children {
             if queue.len() >= MAX_MANIFESTS {
-                warnings.warn(session, image, format!("skipped manifests past the first {MAX_MANIFESTS}"));
+                warnings.skip(session, image, 1, format!("skipped manifests past the first {MAX_MANIFESTS}"));
                 break;
             }
             queue.push_back((d, depth, unverified));
@@ -867,7 +873,7 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
     let mut followed = 0usize;
     'manifests: while let Some((descriptor, depth, parent_unverified)) = queue.pop_front() {
         let Some(path) = blob_path(&descriptor.digest) else {
-            warnings.warn(session, image, "skipped a manifest whose digest is not algorithm:encoded");
+            warnings.skip(session, image, 1, "skipped a manifest whose digest is not algorithm:encoded");
             continue;
         };
         if !seen.insert(path.clone()) {
@@ -875,14 +881,14 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
         }
         followed += 1;
         if followed > MAX_MANIFESTS {
-            warnings.warn(session, image, format!("stopped: more than {MAX_MANIFESTS} manifests"));
+            warnings.skip(session, image, 1, format!("stopped: more than {MAX_MANIFESTS} manifests"));
             break;
         }
         let label = format!("{image}!{}", descriptor.digest);
         let bytes = match src.read(&path, MAX_JSON_BYTES) {
             Ok(bytes) => bytes,
             Err(why) => {
-                warnings.warn(session, &label, format!("skipped a manifest: {why}"));
+                warnings.skip(session, &label, 1, format!("skipped a manifest: {why}"));
                 continue;
             }
         };
@@ -896,13 +902,13 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
         let doc: OciDoc = match parse_json(&bytes, "the manifest") {
             Ok(doc) => doc,
             Err(why) => {
-                warnings.warn(session, &label, format!("skipped a manifest: {why}"));
+                warnings.skip(session, &label, 1, format!("skipped a manifest: {why}"));
                 continue;
             }
         };
         if let Some(children) = doc.manifests {
             if depth >= MAX_INDEX_DEPTH {
-                warnings.warn(session, &label, format!("skipped an index nested more than {MAX_INDEX_DEPTH} deep"));
+                warnings.skip(session, &label, 1, format!("skipped an index nested more than {MAX_INDEX_DEPTH} deep"));
             } else {
                 enqueue(&mut queue, children, depth + 1, unverified, warnings, session);
             }
@@ -912,13 +918,13 @@ fn oci_layers(src: &Source, image: &str, session: &mut Session, warnings: &mut W
         for d in doc.layers.unwrap_or_default() {
             layer_refs += 1;
             if layer_refs > MAX_LAYERS {
-                warnings.warn(session, image, format!("stopped: more than {MAX_LAYERS} layer references"));
+                warnings.skip(session, image, 1, format!("stopped: more than {MAX_LAYERS} layer references"));
                 images.push(layers);
                 break 'manifests;
             }
             match blob_path(&d.digest) {
                 Some(path) => layers.push(LayerRef { label: d.digest, path, listed_unverified: unverified }),
-                None => warnings.warn(session, &label, "skipped a layer whose digest is not algorithm:encoded"),
+                None => warnings.skip(session, &label, 1, "skipped a layer whose digest is not algorithm:encoded"),
             }
         }
         images.push(layers);
@@ -932,19 +938,19 @@ fn docker_layers(src: &Source, image: &str, session: &mut Session, warnings: &mu
     let mut layer_refs = 0usize;
     for (i, entry) in list.into_iter().enumerate() {
         if i >= MAX_MANIFESTS {
-            warnings.warn(session, image, format!("stopped: more than {MAX_MANIFESTS} images in manifest.json"));
+            warnings.skip(session, image, 1, format!("stopped: more than {MAX_MANIFESTS} images in manifest.json"));
             break;
         }
         let mut layers = Vec::new();
         for raw in entry.layers {
             layer_refs += 1;
             if layer_refs > MAX_LAYERS {
-                warnings.warn(session, image, format!("stopped: more than {MAX_LAYERS} layer references"));
+                warnings.skip(session, image, 1, format!("stopped: more than {MAX_LAYERS} layer references"));
                 break;
             }
             let path = normalize(raw.as_bytes());
             if path.is_empty() || path.len() > MAX_INDEXED_NAME || path.split('/').any(|p| p == "..") {
-                warnings.warn(session, image, "skipped a layer whose path is not a plain relative name");
+                warnings.skip(session, image, 1, "skipped a layer whose path is not a plain relative name");
                 continue;
             }
             let label = path
@@ -1047,7 +1053,7 @@ fn scan_layers(
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     if let Err(e) = session.budget.check_depth(depth) {
-        session.warn(image, e);
+        session.not_analysed(image, 1, e);
         return findings;
     }
     let mut scanned = BTreeSet::new();
@@ -1063,14 +1069,14 @@ fn scan_layers(
             let blob = match src.read(&layers[j].path, max) {
                 Ok(blob) => blob,
                 Err(why) => {
-                    warnings.warn(session, &label, format!("skipped a layer: {why}"));
+                    warnings.skip(session, &label, 1, format!("skipped a layer: {why}"));
                     continue;
                 }
             };
             // The digest is checked against the bytes; a layer that does not
             // match is still scanned, under an `unverified:` label (AQ-09).
             if let Some((relabel, why)) = check_digest(&layers[j].label, &blob) {
-                warnings.warn(session, &label, why);
+                warnings.skip(session, &label, 1, why);
                 layers[j].label = relabel;
             } else if layers[j].listed_unverified {
                 layers[j].label = format!("unverified:{}", layers[j].label);
@@ -1089,7 +1095,7 @@ fn scan_layers(
             });
             vis.finish_layer();
             if let Err(why) = walked {
-                warnings.warn(session, &label, format!("skipped a layer: {why}"));
+                warnings.skip(session, &label, 1, format!("skipped a layer: {why}"));
             }
         }
     }

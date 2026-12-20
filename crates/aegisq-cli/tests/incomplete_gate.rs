@@ -243,3 +243,29 @@ fn every_output_format_carries_the_verdict_the_scope_and_the_gate() {
     assert!(has("aegisq:coverage.failure", "1 file in languages"), "{props:?}");
     assert!(has("aegisq:coverage.gate", "inconclusive"), "{props:?}");
 }
+
+/// DA-6: a member of an archive that is not analysed (here, a source file
+/// over the 2 MiB text cap inside a tar) makes the scan incomplete, as the
+/// same file on disk would: `--fail-on` fails on it and every format says
+/// why. Before, the scan read as complete with only a warning.
+#[test]
+fn content_not_analysed_inside_an_archive_fails_the_gate() {
+    let t = tempfile::tempdir().unwrap();
+    let mut big = String::from(RSA.1);
+    big.push_str(&"#".repeat(3 * 1024 * 1024));
+    let mut b = tar::Builder::new(Vec::new());
+    let mut h = tar::Header::new_gnu();
+    h.set_mode(0o644);
+    h.set_size(big.len() as u64);
+    b.append_data(&mut h, "big.py", big.as_bytes()).unwrap();
+    std::fs::write(t.path().join("app.tar"), b.into_inner().unwrap()).unwrap();
+
+    let (_, stderr) = expect(&["scan", s(&t), "--fail-on", "low"], 1);
+    assert!(stderr.contains("incomplete scan"), "{stderr}");
+    let r = json(&["scan", s(&t)]);
+    assert_eq!(r["coverage"]["complete"], false, "{}", r["coverage"]);
+    assert_eq!(r["coverage"]["coverage_failures"][0]["kind"], "artefact-content", "{}", r["coverage"]);
+    assert_eq!(r["stats"]["artefact_parts_not_analysed"], 1);
+    assert!(r["findings"].as_array().unwrap().is_empty());
+    expect(&["scan", s(&t), "--fail-on", "low", "--allow-incomplete"], 0);
+}

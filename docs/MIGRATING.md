@@ -16,6 +16,9 @@ A scan is incomplete when something inside its declared scope was not analysed. 
 | `dependency-directory` | `node_modules`, `vendor`, `target` or another dependency or build directory was not entered. | `--include-vendored` to scan them, or `--exclude node_modules` (one per directory) to declare them out of scope. |
 | `too-large`, `unreadable`, `unlistable-directory` | Files over the size limit, or files and directories that could not be read. | Fix permissions, or `--exclude` them. |
 | `syntax-fallback` | Syntax analysis failed or ran out of time, so only line rules ran. | See the warnings; report a parser failure as a bug. |
+| `artefact-content` | Members, image layers or parts of an archive or executable were not analysed: encrypted, unreadable, over a size cap, nested too deep, or left when a limit stopped the walk. | See the warnings; scan the content another way, or raise the caps where that is safe. |
+
+Archive and image members count as files do: a member in a language without rules, or one whose syntax analysis fell back, adds to `unsupported-language` and `syntax-fallback`. A container image with shell scripts in it is therefore incomplete, as the same scripts on disk are.
 
 `--exclude` is an explicit, recorded decision: excluded paths are listed under `coverage.scope_exclusions` with `declared_by: "--exclude"`, and `coverage.scope.exclude` lists the patterns, so whoever reads the report sees what was left out and why. Do not exclude code to make a gate pass; that makes the report say less, not the code safer.
 

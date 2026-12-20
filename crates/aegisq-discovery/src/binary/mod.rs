@@ -136,6 +136,12 @@ pub struct Session {
     /// Files and members an artefact module handled (returned findings for).
     pub handled: usize,
     pub warnings: Vec<String>,
+    /// Members, layers and parts of artefacts that were not analysed:
+    /// skipped, unreadable, encrypted, over a cap, or left after a limit
+    /// stopped the walk (DA-6). Each also has a warning, except those past
+    /// an archive's warning cap. A scan with any is incomplete
+    /// ([`crate::ScanStats::artefact_parts_not_analysed`]).
+    pub not_analysed: usize,
     /// Run the AI rules ([`crate::ai`], `aegisq scan --ai`): off unless set.
     pub ai: bool,
     /// AI assets found so far, files and archive members alike; the caller
@@ -157,6 +163,7 @@ impl Session {
             recognised: 0,
             handled: 0,
             warnings: Vec::new(),
+            not_analysed: 0,
             ai: false,
             ai_assets: Vec::new(),
         }
@@ -165,6 +172,15 @@ impl Session {
     /// Record a warning about `rel_path` (a path, or `archive!member`).
     pub fn warn(&mut self, rel_path: &str, message: impl std::fmt::Display) {
         self.warnings.push(format!("{rel_path}: {message}"));
+    }
+
+    /// Record that `count` members or parts of the artefact `rel_path`
+    /// were not analysed, with a warning saying why. Every reader reports
+    /// content it did not analyse here, never through [`Self::warn`] alone,
+    /// so that the scan reads as incomplete (DA-6).
+    pub fn not_analysed(&mut self, rel_path: &str, count: usize, message: impl std::fmt::Display) {
+        self.not_analysed += count;
+        self.warn(rel_path, message);
     }
 }
 

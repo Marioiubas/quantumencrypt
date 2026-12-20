@@ -42,7 +42,7 @@ const KIND: &str = "zip";
 pub(crate) fn scan(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
     let member_depth = session.depth + 1;
     if let Err(e) = session.budget.check_depth(member_depth) {
-        session.warn(rel_path, e);
+        session.not_analysed(rel_path, 1, e);
         return Some(Scanned { kind: KIND, findings: Vec::new() });
     }
     let mut findings = Vec::new();
@@ -52,7 +52,7 @@ pub(crate) fn scan(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session:
     match walked {
         Ok(()) => Some(Scanned { kind: KIND, findings }),
         Err(why) => {
-            session.warn(rel_path, format!("not a readable zip archive ({why}); skipped"));
+            session.not_analysed(rel_path, 1, format!("not a readable zip archive ({why}); skipped"));
             None
         }
     }
@@ -66,7 +66,7 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
     if is_class_file(&bytes) {
         match ConstantPool::parse(&bytes) {
             Ok(pool) => out.extend(class_findings(&label, &pool, session)),
-            Err(e) => session.warn(&label, format!("not a readable class file: {e}")),
+            Err(e) => session.not_analysed(&label, 1, format!("not a readable class file: {e}")),
         }
         return;
     }
@@ -96,6 +96,10 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
         crate::suppress::apply_ai(&String::from_utf8_lossy(&bytes), &mut session.ai_assets[ai_start..]);
     }
     stats.suppressed += member_stats.suppressed;
+    // What the member (or, for a nested archive, its members) could not
+    // analyse makes the scan incomplete as it would for a file on disk
+    // (DA-6): before, these counts were dropped with `member_stats`.
+    stats.add_member_failures(&member_stats);
     out.extend(found);
 }
 
