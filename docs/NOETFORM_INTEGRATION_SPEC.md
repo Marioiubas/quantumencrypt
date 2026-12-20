@@ -186,7 +186,7 @@ These were found while reading other repositories for this specification. They a
 
 ## 6. Invariants
 
-Numbered for the planned SECURITY_INVARIANTS.md and ADVERSARIAL_TEST_MATRIX.md. Each will need a test that fails when the invariant is broken. None is tested across components yet.
+Indexed, with their status, in [SECURITY_INVARIANTS.md](SECURITY_INVARIANTS.md) (section N); the adversarial test matrix for discovery is [COMPLETENESS_MATRIX.md](COMPLETENESS_MATRIX.md). Each will need a test that fails when the invariant is broken. None is tested across components yet.
 
 - **N-1** A deny from any applicable mandatory authority stops the action. No other component's output lifts it.
 - **N-2** A missing, late, malformed or unknown-version answer from a mandatory authority is a deny.

@@ -307,7 +307,7 @@ fn runtime_selected_algorithms_are_uncertain_in_every_format() {
     let why =
         "1 call selects its algorithm at run time from a value the scan did not resolve (hashlib.new 1): what it uses is unknown, not safe";
     let (text, _) = expect(&["scan", s(&t), "--fail-on", "high"], 0);
-    assert!(text.contains("Coverage: complete for the declared scope"), "{text}");
+    assert!(text.contains("Coverage: complete for the declared scope") && text.contains("Not complete detection"), "{text}");
     assert!(
         text.contains("Unresolved (not findings; unknown, not safe):") && text.contains(why) && text.contains("a.py:3  hashlib.new"),
         "{text}"

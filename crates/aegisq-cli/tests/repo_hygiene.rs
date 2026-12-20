@@ -411,3 +411,75 @@ fn ci_checkout_matches_the_composite_action() {
         assert_eq!(copy, canonical, "ci.yml's checkout step must match the composite action");
     }
 }
+
+/// The `[dependencies]` table of a manifest (not dev- or build-dependencies),
+/// as text.
+fn normal_dependencies(manifest: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in manifest.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            inside = t == "[dependencies]" || t.starts_with("[target.") && t.ends_with(".dependencies]");
+            continue;
+        }
+        if inside {
+            out.push_str(t);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// SECURITY_INVARIANTS H-3 (Noetform N-12): the probe's record-only
+/// certificate verifier is structurally unavailable to anything but the
+/// probe. Only `aegisq-cli`, behind its optional `probe` feature, depends on
+/// `aegisq-probe` (`aegisq-bench` only in its tests); the verifier type is
+/// private; and no other source file accepts a server certificate without
+/// validating it.
+#[test]
+fn the_probes_record_only_verifier_stays_in_the_probe() {
+    for member in workspace_members() {
+        let manifest = read(&format!("{member}/Cargo.toml"));
+        let deps = normal_dependencies(&manifest);
+        let Some(line) = deps.lines().find(|l| l.starts_with("aegisq-probe")) else { continue };
+        assert!(
+            member == "crates/aegisq-cli" && line.contains("optional = true"),
+            "{member} depends on aegisq-probe ({line}): only the CLI's optional probe feature may (SECURITY_INVARIANTS H-3)"
+        );
+    }
+    let tls = read("crates/aegisq-probe/src/tls.rs");
+    assert!(tls.contains("struct RecordOnly(") && !tls.contains("pub struct RecordOnly") && !tls.contains("pub(crate) struct RecordOnly"));
+    // Built at run time, so that this file does not match itself.
+    let needle = ["ServerCertVerified", "::assertion"].concat();
+    let mut accepting = Vec::new();
+    let mut stack = vec![repo_root().join("crates"), repo_root().join("xtask")];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap().flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "target" && n != "fixtures" && n != "golden") {
+                    stack.push(p);
+                }
+            } else if p.extension().is_some_and(|e| e == "rs") && fs::read_to_string(&p).is_ok_and(|s| s.contains(&needle)) {
+                accepting.push(p.strip_prefix(repo_root()).unwrap().display().to_string());
+            }
+        }
+    }
+    assert_eq!(accepting, ["crates/aegisq-probe/src/tls.rs"], "only the probe accepts a certificate without validating it");
+}
+
+/// SECURITY_INVARIANTS H-1 (PLAN_2.0 hard stop): no gateway or vault code
+/// before P0a and the item's own approval. A tripwire, not a proof: a
+/// workspace member named for either fails here, so adding one is a visible
+/// change to this test, which the owner reviews.
+#[test]
+fn no_gateway_or_vault_crate_before_p0a() {
+    for member in workspace_members() {
+        let name = member.rsplit('/').next().unwrap().to_ascii_lowercase();
+        assert!(
+            !name.contains("gateway") && !name.contains("vault"),
+            "{member}: gateway and vault code waits for P0a and its item-specific approval (docs/PLAN_2.0.md, SECURITY_INVARIANTS H-1)"
+        );
+    }
+}
