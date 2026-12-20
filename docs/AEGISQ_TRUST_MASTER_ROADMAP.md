@@ -27,7 +27,7 @@ From [the code review of 2026-12-14](review/aegisq-code-review-2026-12-14.md). E
 | ID | State | Remaining |
 |---|---|---|
 | AQ-01, AQ-03, AQ-05, AQ-06, AQ-10, AQ-13, AQ-14, AQ-15, AQ-16 | Tested | Review |
-| AQ-02 | Part (a) tested; the same gap for two reroutes to one target (FORMAL_POLICY_SPEC.md FP-1) fixed and tested 2026-12-20 Part (b) built and tested 2026-12-20 as the owner's Option B: obligations per part, with categories and requiring flows, compared by replay ([FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md) section 13) | Questions (2) and (3) of section 13 are answered as built and await the owner's confirmation; a gateway that carries obligations out does not exist |
+| AQ-02 | Part (a) tested; the same gap for two reroutes to one target (FORMAL_POLICY_SPEC.md FP-1) fixed and tested 2026-12-20 Part (b) built and tested 2026-12-20 as the owner's Option B: obligations per part, with categories and requiring flows, compared by replay ([FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md) section 13) | Questions (2) and (3) of section 13 answered as built and confirmed by the owner (2026-12-20); a gateway that carries obligations out does not exist |
 | AQ-04 | Tested: effects, waivers, categories, mode, class and rules are compared | Obligations per part are compared since AQ-02(b) (2026-12-20) |
 | AQ-07 | Tested: one deadline per handshake and exchange, and four timeouts per target | Review |
 | AQ-08 | Tested: the walk and OCI layout reads go by directory handle (`cap-std`), so neither a file nor a directory swapped for a link is followed | `--ai-user-configs` still opens by path with a same-file check; review |
@@ -68,7 +68,7 @@ Each track lists its objective, the gate it cannot pass without, and its first c
 
 Objective: every authorized part of AQ-01 to AQ-16 done, CI green, roadmap and docs matching the code.
 
-1. AQ-02(b) is built as Option B (2026-12-20); the owner confirms or changes the answers to questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13.
+1. AQ-02(b) is built as Option B (2026-12-20), with questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13 confirmed by the owner.
 2. AQ-08 directory substitution: done with `cap-std` (owner-approved 2026-12-18).
 3. Fuzz and Perf moved to the runner CI uses (2026-12-18). Still to do: make a job fail, not skip, when a mandatory tool or dependency is missing.
 4. Revised G-CRYPTO packet for AQ-11 and AQ-12: the threat (replay, swapped inputs, other signers), the proposed checks, test vectors to be written only after approval. No code before approval.
@@ -138,7 +138,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 
 ## Decisions needed from the owner
 
-1. AQ-02(b): answered 2026-12-20 with Option B (per part), and built. Open: confirm questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13 as built.
+1. AQ-02(b): answered 2026-12-20 with Option B (per part), built, and questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13 confirmed as built.
 2. AQ-08: answered 2026-12-18, `cap-std` approved and used.
 3. CI: answered 2026-12-18, Fuzz and Perf moved to the runner CI uses. The runner itself must be online for any of them to run.
 4. Pure Rust: answered 2026-12-18, rewrite all tooling in Rust; for the OpenSSL C and Go harnesses, write Rust versions, test both, and keep or revert each on the evidence.

@@ -206,7 +206,7 @@ S-11.5 The resolver's outcome check is an exhaustive search over certificates of
 5. **Replay.** The report records `obligations`. Against a baseline that records them, an obligation that is gone or narrowed (a part, a category or a requiring flow fewer), with nothing else changed, is a loosening; a wider one is a tightening; both at once is *changed*, which gates as a loosening. A baseline written before obligations existed is not compared on them.
 6. **Meaning for a gateway** (unchanged from the proposal): each obligation applies its kind to the content of its part that the classifier attributed to a category in its scope, and with all to the whole part. The engine cannot check that a gateway does this.
 
-**The proposal's open questions, as built (for the owner to confirm or change):** (2) an obligation with all categories does not need `uncategorised` named: it follows `transform.categories` being absent, and covers the whole part. (3) A requiring flow fewer, with the same part, kind and categories, counts as a loosening in replay (the conservative reading). The resolver's outcome check is unchanged: it searches one view of one part, where the obligations are the kinds with their flows' categories, and a project can only add flows, which only add obligations (argued, not checked).
+**The proposal's open questions, as built and confirmed by the owner on 2026-12-20:** (2) an obligation with all categories does not need `uncategorised` named: it follows `transform.categories` being absent, and covers the whole part. (3) A requiring flow fewer, with the same part, kind and categories, counts as a loosening in replay (the conservative reading). The resolver's outcome check is unchanged: it searches one view of one part, where the obligations are the kinds with their flows' categories, and a project can only add flows, which only add obligations (argued, not checked).
 
 **The options as proposed:**
 
@@ -216,7 +216,7 @@ S-11.5 The resolver's outcome check is an exhaustive search over certificates of
 | B (chosen) | Obligations per part `(part index, kind, scope, flows)` | Exact: no part is transformed for another part's sake | Larger change. Decisions grow with parts, and the resolver's single-part search would need a per-part argument |
 | C | Kinds only, with "apply to all content" as the contract | No engine change | Wrong for `drop-field`, which would drop everything; it hides the narrowing that replay should catch |
 
-The proposal asked the owner (1) A, B or C; (2) whether an obligation with scope `all` should also need `uncategorised` named, to match W1-19c; (3) whether replay should treat a change of the `flows` set with the same scope as a change that gates. (1) was answered with B; (2) and (3) are answered above as built, for the owner to confirm.
+The proposal asked the owner (1) A, B or C; (2) whether an obligation with scope `all` should also need `uncategorised` named, to match W1-19c; (3) whether replay should treat a change of the `flows` set with the same scope as a change that gates. (1) was answered with B; (2) and (3) as built above, confirmed by the owner the same day.
 
 ## 14. Invariants and their evidence
 
