@@ -2657,12 +2657,27 @@
     },
     "files_scanned": 18,
     "files_seen": 20,
+    "not_recognised": 2,
     "skipped_binary": 0,
+    "skipped_code_directories": 0,
+    "skipped_directories": [],
+    "skipped_directories_total": 0,
     "skipped_excluded": 0,
+    "skipped_links_and_special": 0,
     "skipped_too_large": 0,
+    "skipped_unlistable_dirs": 0,
+    "skipped_unreadable": 0,
     "suppressed": 0,
     "syntax_analysed": 6,
-    "syntax_fallbacks": 0
+    "syntax_fallbacks": 0,
+    "unsupported_languages": {}
   },
-  "warnings": []
+  "warnings": [],
+  "coverage": {
+    "complete": true,
+    "incomplete_because": [],
+    "also_not_analysed": [
+      "2 files: text that no detector recognised"
+    ]
+  }
 }

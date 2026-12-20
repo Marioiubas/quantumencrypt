@@ -10,7 +10,7 @@ This is step P1.1 (rerun both corpora at the current revision) and the first pas
 - Precision is high wherever there are enough findings to say so. Recall is not: 0.79 for Rust, 0.06 to 0.14 for the other training languages, and 0.11 (95% interval 0.05 to 0.24) on the 44-label holdout.
 - Of the 264 training-split misses, 212 (80%) are algorithm names that appear outside any cryptographic API call: JOSE algorithm tables (`"RS256"`, `A128KW`), TLS cipher-suite constants, `ring` algorithm constants, enum and class constants. The rules match API call sites only. These are real uses of the algorithms, so they are misses for an inventory, not label errors.
 - 37 misses are API calls the rules do not cover, most of them **verification** calls (`ecdsa.Verify`, `rsa.VerifyPSS`, `key.verify`) and HMAC and hash constructors. The rules cover the signing side of several APIs and not the verifying side.
-- **Two coverage defects** (section 4): a file in a language AegisQ has no rules for is counted as seen and then dropped without a counter, a warning or a mark in any report format; and vendored directories are pruned before they are counted. A directory of Swift and Elixir code that generates RSA-1024 keys scans as "0 findings" and passes `--fail-on low`.
+- **Two coverage defects** (section 4, both fixed later on 2026-12-20; see the status there): a file in a language AegisQ has no rules for is counted as seen and then dropped without a counter, a warning or a mark in any report format; and vendored directories are pruned before they are counted. A directory of Swift and Elixir code that generates RSA-1024 keys scans as "0 findings" and passes `--fail-on low`.
 - The AI corpus (experimental, UNREVIEWED) also matches its baseline: holdout precision 1.00, recall 0.86 (0.79 to 0.91); training recall 0.75.
 - No proposed P1 target can be assessed. The holdout sets are small, and all labels were written by agent sessions of the same orchestrating session that wrote the rules, so they do not meet the gate's "labelled independently" condition (section 6).
 
@@ -98,6 +98,8 @@ By language, holdout recall runs from 0.69 (Go, 13 labels) to 1.00 (TypeScript, 
 
 Measured at `d60854e` with the release binary.
 
+**Status (2026-12-20, after this report): DA-1, DA-2 and DA-3 fixed** as the proposal below describes, with `--fail-on-incomplete` off by default. Every skip is counted in `stats`, every scan report carries `coverage` (`complete` and the reasons) in JSON, CBOM, SARIF, text and Markdown, and the Markdown limitations name every parsed language. See [THREAT_MODEL.md](THREAT_MODEL.md) T46 for the tests and the residual risk. The measurements below are kept as they were taken.
+
 **DA-1. Files in unsupported languages are dropped silently.** A directory holding `x.swift` (CryptoKit P-256) and `m.ex` (`:crypto.generate_key(:rsa, {1024, 65537})`) gives:
 
 - text: "0 findings ... No findings at or above 'low'.";
@@ -118,7 +120,7 @@ The only trace is the difference between `files_seen` and `files_scanned` in JSO
 
 1. Count each skip by reason, unsupported language and pruned directories included, and list the languages that were skipped with their file counts.
 2. Put a `complete: false` flag with the reasons in JSON and CBOM, a run-level note in SARIF, and a banner above the findings in text and Markdown ("N files were not analysed: ...").
-3. Add a flag so that an incomplete scan fails a CI gate (for example `--fail-on-incomplete`), and decide whether it should be the default when `--fail-on` is given. That decision changes the CLI's behaviour under the stability contract, so it belongs to the owner.
+3. Add a flag so that an incomplete scan fails a CI gate (for example `--fail-on-incomplete`), and decide whether it should be the default when `--fail-on` is given. That decision changes the CLI's behaviour under the stability contract, so it belongs to the owner. (Built as `--fail-on-incomplete`, off by default; the default is still the owner's decision.)
 
 ## 5. What the numbers do not show
 
@@ -140,10 +142,10 @@ The only trace is the difference between `files_seen` and `files_scanned` in JSO
 
 In the order they would raise accuracy most per unit of work, and each subject to the corpus gate (no language may lose precision or recall):
 
-1. **DA-1 and DA-2** (section 4): make every skip counted and visible, and incompleteness able to fail CI. This changes no recall figure, but it is the difference between "nothing found" and "nothing looked at".
+1. **DA-1 and DA-2** (section 4): make every skip counted and visible, and incompleteness able to fail CI. This changes no recall figure, but it is the difference between "nothing found" and "nothing looked at". Done 2026-12-20, except the owner's decision on the flag's default.
 2. **Verification-side and constructor rules** (section 3.3): Go `Verify*` and `hmac.New`, Python `verify`, `hmac.new`, `hashlib.*`, `padding.PSS`, Ed448, `ring` key-pair types, node-forge. These are ordinary API patterns of the kind the rules already handle.
 3. **Algorithm-identifier vocabulary**, starting with JOSE (`RS256` to `EdDSA`, `A128KW`, `ECDH-ES`, `PBES2`) and TLS cipher-suite names: 212 of 264 training misses. This needs its own precision design (an identifier in a string is not always a use), and its own negative controls.
 4. **Independent labels.** New packages, a C# and a C or C++ package first, labelled by a person who has not written rules, in the three splits the roadmap lists. Until then no target in section 6 can be claimed.
 5. **Cross-file analysis** (imports, helpers in other files), after the above, as the roadmap's step 4 orders it.
 
-This report changes no code, label or baseline. The two corpus baselines remain as committed.
+The report itself changed no code, label or baseline; the DA-1 to DA-3 fixes came after it and change no corpus figure. The two corpus baselines remain as committed.

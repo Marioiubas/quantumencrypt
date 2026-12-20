@@ -132,12 +132,24 @@ pub fn to_sarif(report: &Report) -> Value {
         results.extend(report.ai_assets().iter().map(ai_result));
     }
 
+    let mut run = json!({
+        "tool": {"driver": {"name": "AegisQ", "version": report.version, "informationUri": "https://github.com/marioiubas/quantumencrypt", "rules": rules}},
+        "results": results,
+    });
+    // An incomplete scan says so in the run (DA-1, DA-2): one warning
+    // notification per reason, and the verdict in the run's properties.
+    if let Some(c) = &report.coverage {
+        let notes: Vec<Value> = c
+            .incomplete_because
+            .iter()
+            .map(|r| json!({"level": "warning", "message": {"text": format!("Incomplete scan: {r}")}}))
+            .collect();
+        run["invocations"] = json!([{"executionSuccessful": true, "toolExecutionNotifications": notes}]);
+        run["properties"] = json!({"aegisq:coverage": {"complete": c.complete, "incompleteBecause": c.incomplete_because}});
+    }
     json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{
-            "tool": {"driver": {"name": "AegisQ", "version": report.version, "informationUri": "https://github.com/marioiubas/quantumencrypt", "rules": rules}},
-            "results": results,
-        }],
+        "runs": [run],
     })
 }

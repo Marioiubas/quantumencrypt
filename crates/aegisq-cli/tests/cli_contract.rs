@@ -237,6 +237,7 @@ fn scan_flags_are_pinned() {
         "--include-vendored",
         "--no-suppressions",
         "--no-syntax",
+        "--fail-on-incomplete",
         "--include-tfstate",
         "--kms-export <value>",
         "--reproducible",
@@ -440,6 +441,37 @@ fn report_without_secrets(dir: &tempfile::TempDir) -> String {
     let path = dir.path().join("no-secrets.json");
     std::fs::write(&path, doc.to_string()).unwrap();
     path.to_str().unwrap().to_string()
+}
+
+/// DA-1 and DA-2: code AegisQ has no rules for, or a dependency directory
+/// it does not enter, leaves the scan incomplete. Every output says so;
+/// `--fail-on` alone still exits 0 when nothing was found (its meaning is
+/// unchanged), and `--fail-on-incomplete` exits 1.
+#[test]
+fn an_incomplete_scan_says_so_and_fails_with_fail_on_incomplete() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("x.swift"), "import CryptoKit\nlet k = P256.Signing.PrivateKey()\n").unwrap();
+    std::fs::create_dir(tmp.path().join("node_modules")).unwrap();
+    std::fs::write(tmp.path().join("node_modules/k.js"), "crypto.generateKeyPairSync('rsa', { modulusLength: 1024 })\n").unwrap();
+    let dir = tmp.path().to_str().unwrap();
+    let out = aegisq(&["scan", dir]);
+    assert_eq!(code(&out), 0);
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("INCOMPLETE SCAN"), "{text}");
+    assert!(text.contains("1 file in languages AegisQ has no rules for (swift 1)"), "{text}");
+    assert!(text.contains("1 dependency or build directory was not entered"), "{text}");
+    assert!(text.contains("in what was analysed"), "{text}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("aegisq: incomplete scan"));
+    expect_code(&["scan", dir, "--fail-on", "low"], 0);
+    expect_code(&["scan", dir, "--fail-on-incomplete"], 1);
+    let json: Value = serde_json::from_slice(&aegisq(&["scan", dir, "--format", "json"]).stdout).unwrap();
+    assert_eq!(json["coverage"]["complete"], false);
+    assert_eq!(json["stats"]["skipped_directories"], serde_json::json!(["node_modules"]));
+    // Scanning the dependency directory as well leaves only the Swift file.
+    let json: Value = serde_json::from_slice(&aegisq(&["scan", dir, "--include-vendored", "--format", "json"]).stdout).unwrap();
+    assert_eq!(json["coverage"]["incomplete_because"].as_array().unwrap().len(), 1, "{}", json["coverage"]);
+    // A complete scan passes the gate.
+    expect_code(&["scan", BANK, "--fail-on-incomplete"], 0);
 }
 
 #[test]

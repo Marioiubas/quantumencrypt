@@ -58,7 +58,7 @@ Options:
 
 Exit status:
   0  success: nothing tripped a gate
-  1  a gate tripped: --fail-on, --fail-on-new, a policy violation, a failed known-answer or size check
+  1  a gate tripped: --fail-on, --fail-on-new, --fail-on-incomplete, a policy violation, a failed known-answer or size check
   2  a usage, configuration or allow-list error, including a refused probe target
 ```
 
@@ -104,7 +104,9 @@ Options:
       --no-suppressions
           Ignore `aegisq:ignore` comments, to audit what has been suppressed
       --no-syntax
-          Use line rules only: no tree-sitter parsing of Python, Java or Go
+          Use line rules only: no syntax-aware parsing of any language
+      --fail-on-incomplete
+          Exit with status 1 if the scan is incomplete: files in languages without rules, dependency or build directories not entered, or files too large, unreadable or without syntax analysis. The report says what was left out in every format either way
       --include-tfstate
           Also read Terraform state (*.tfstate) for KMS and TLS key specs, through the same attribute allow-list as .tf files. State can hold secrets and private keys in plain text, so it is skipped by default; no other value from it reaches the report
       --kms-export <FILE>
@@ -407,7 +409,9 @@ Options:
       --no-suppressions
           Ignore `aegisq:ignore` comments, to audit what has been suppressed
       --no-syntax
-          Use line rules only: no tree-sitter parsing of Python, Java or Go
+          Use line rules only: no syntax-aware parsing of any language
+      --fail-on-incomplete
+          Exit with status 1 if the scan is incomplete: files in languages without rules, dependency or build directories not entered, or files too large, unreadable or without syntax analysis. The report says what was left out in every format either way
       --include-tfstate
           Also read Terraform state (*.tfstate) for KMS and TLS key specs, through the same attribute allow-list as .tf files. State can hold secrets and private keys in plain text, so it is skipped by default; no other value from it reaches the report
       --kms-export <FILE>

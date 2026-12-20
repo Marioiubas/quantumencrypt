@@ -421,7 +421,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
 
     let a = &report.assumptions;
     let s = &report.summary;
-    let meta_props = vec![
+    let mut meta_props = vec![
         prop("mosca.dataLifetimeYears", a.data_lifetime_years),
         prop("mosca.migrationYears", a.migration_years),
         prop("mosca.signatureValidityYears", a.signature_validity_years),
@@ -436,6 +436,12 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         prop("summary.pqSafe", s.pq_safe),
         prop("summary.suppressed", s.suppressed),
     ];
+    // Whether the inventory is complete (DA-1, DA-2), with one property per
+    // reason when it is not.
+    if let Some(c) = &report.coverage {
+        meta_props.push(prop("coverage.complete", c.complete));
+        meta_props.extend(c.incomplete_because.iter().map(|r| prop("coverage.incompleteBecause", r)));
+    }
 
     json!({
         "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",

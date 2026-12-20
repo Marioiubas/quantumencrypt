@@ -51,6 +51,10 @@ pub(crate) enum Visit<'a> {
     File(Found<'a>),
     /// A directory that could not be listed or opened; the walk goes on.
     Error(String),
+    /// A directory `descend` declined: it was not entered (DA-2).
+    Pruned(PathBuf),
+    /// A symbolic link, FIFO, socket or device: not followed and not read.
+    Special,
 }
 
 struct Frame {
@@ -105,7 +109,8 @@ pub(crate) fn walk(root: &Path, descend: &dyn Fn(&OsStr) -> bool, visit: &mut dy
                     Err(e) => visit(Visit::Error(format!("{}: {e}", path.display()))),
                 }
             }
-            Kind::Dir | Kind::Other => {}
+            Kind::Dir => visit(Visit::Pruned(path)),
+            Kind::Other => visit(Visit::Special),
         }
     }
 }
@@ -150,6 +155,8 @@ mod tests {
         walk(root, &|n| n != "skip", &mut |v| match v {
             Visit::File(f) => out.push(f.path.strip_prefix(root).unwrap().display().to_string()),
             Visit::Error(e) => out.push(format!("error {}", e.rsplit(": ").next().unwrap())),
+            Visit::Pruned(p) => out.push(format!("pruned {}", p.strip_prefix(root).unwrap().display())),
+            Visit::Special => out.push("special".into()),
         });
         out
     }
@@ -166,7 +173,7 @@ mod tests {
         std::fs::write(outside.path().join("secret"), "x").unwrap();
         symlink(outside.path(), r.join("ln-dir")).unwrap();
         symlink(outside.path().join("secret"), r.join("ln-file")).unwrap();
-        assert_eq!(names(r), ["a", "b/a", "b/z", "c/d/e"]);
+        assert_eq!(names(r), ["a", "b/a", "b/z", "c/d/e", "special", "special", "pruned skip"]);
     }
 
     /// AQ-08: a directory swapped for a link to somewhere else after its
@@ -191,6 +198,7 @@ mod tests {
                 seen.push(f.path.display().to_string());
             }
             Visit::Error(e) => seen.push(format!("error: {e}")),
+            Visit::Pruned(_) | Visit::Special => {}
         });
         assert!(seen.iter().all(|s| !s.ends_with("secret")), "{seen:?}");
         assert!(seen.iter().any(|s| s.contains("error") && s.contains("not followed")), "{seen:?}");

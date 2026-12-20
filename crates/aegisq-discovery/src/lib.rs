@@ -73,6 +73,71 @@ pub const DEFAULT_EXCLUDED_DIRS: &[&str] = &[
     ".next",
 ];
 
+/// Of [`DEFAULT_EXCLUDED_DIRS`], the ones that hold no code to inventory:
+/// version-control metadata and tool caches. Skipping them does not make a
+/// scan incomplete; skipping any other default-excluded directory
+/// (dependencies, virtual environments, build output) does (DA-2).
+pub const METADATA_DIRS: &[&str] = &[".git", ".hg", ".svn", "__pycache__", ".mypy_cache", ".idea"];
+
+/// Source files in programming languages that AegisQ has no rules for, by
+/// extension, with the language's name. Such a file is never analysed for
+/// cryptography, so a scan that meets one is incomplete (DA-1). The list
+/// names only languages, not data or markup formats, which hold no code.
+pub const UNSUPPORTED_LANGUAGES: &[(&str, &str)] = &[
+    ("swift", "swift"),
+    ("dart", "dart"),
+    ("ex", "elixir"),
+    ("exs", "elixir"),
+    ("erl", "erlang"),
+    ("hrl", "erlang"),
+    ("lua", "lua"),
+    ("pl", "perl"),
+    ("pm", "perl"),
+    ("r", "r"),
+    ("jl", "julia"),
+    ("hs", "haskell"),
+    ("clj", "clojure"),
+    ("cljs", "clojure"),
+    ("cljc", "clojure"),
+    ("fs", "fsharp"),
+    ("fsx", "fsharp"),
+    ("vb", "visual-basic"),
+    ("ps1", "powershell"),
+    ("psm1", "powershell"),
+    ("sh", "shell"),
+    ("bash", "shell"),
+    ("zsh", "shell"),
+    ("ksh", "shell"),
+    ("bat", "batch"),
+    ("cmd", "batch"),
+    ("zig", "zig"),
+    ("nim", "nim"),
+    ("cr", "crystal"),
+    ("ml", "ocaml"),
+    ("mli", "ocaml"),
+    ("elm", "elm"),
+    ("tcl", "tcl"),
+    ("cob", "cobol"),
+    ("cbl", "cobol"),
+    ("f90", "fortran"),
+    ("adb", "ada"),
+    ("ads", "ada"),
+    ("pas", "pascal"),
+    ("vue", "vue"),
+    ("svelte", "svelte"),
+    ("astro", "astro"),
+];
+
+/// The language without rules that a file extension names, if any.
+pub fn unsupported_language(ext: &str) -> Option<&'static str> {
+    let ext = ext.to_ascii_lowercase();
+    UNSUPPORTED_LANGUAGES.iter().find(|(e, _)| *e == ext).map(|(_, l)| *l)
+}
+
+/// The most directories [`ScanStats::skipped_directories`] lists; the rest
+/// are counted in `skipped_directories_total` only.
+pub const MAX_LISTED_DIRS: usize = 100;
+
 #[derive(Debug, Clone)]
 pub struct ScanOptions {
     /// Files larger than this are skipped.
@@ -149,6 +214,103 @@ pub struct ScanStats {
     pub syntax_fallbacks: usize,
     /// Files scanned per detector kind (`python`, `config.tls`, `manifest`...).
     pub by_kind: BTreeMap<String, usize>,
+    /// Files and archive members in a language without rules, by language
+    /// ([`UNSUPPORTED_LANGUAGES`]): not analysed for cryptography (DA-1).
+    pub unsupported_languages: BTreeMap<String, usize>,
+    /// Text files that no detector recognised (documentation, data,
+    /// formats without rules). Neither scanned nor a language AegisQ
+    /// knows to hold code.
+    pub not_recognised: usize,
+    /// Files that could not be opened or read (permissions, a file swapped
+    /// for a link, I/O errors); each also has a warning.
+    pub skipped_unreadable: usize,
+    /// Directories that could not be listed or opened; each also has a
+    /// warning.
+    pub skipped_unlistable_dirs: usize,
+    /// Symbolic links, FIFOs, sockets and devices met by the walk: never
+    /// followed or read (AQ-08).
+    pub skipped_links_and_special: usize,
+    /// Directories not entered (relative paths, at most [`MAX_LISTED_DIRS`]):
+    /// the default-excluded ones without `--include-vendored` (DA-2). The
+    /// files inside them are not counted anywhere: the walk does not enter
+    /// them.
+    pub skipped_directories: Vec<String>,
+    /// All directories not entered, listed or not.
+    pub skipped_directories_total: usize,
+    /// Of those, directories that may hold code (dependencies, virtual
+    /// environments, build output), as opposed to [`METADATA_DIRS`].
+    pub skipped_code_directories: usize,
+}
+
+impl ScanStats {
+    /// Why this scan did not analyse everything it would otherwise have
+    /// analysed, one line each; empty when nothing was left out. A scan with
+    /// a reason is incomplete: the absence of a finding in it says nothing
+    /// about what was left out.
+    pub fn incomplete_because(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let n: usize = self.unsupported_languages.values().sum();
+        if n > 0 {
+            let by: Vec<String> = self.unsupported_languages.iter().map(|(l, c)| format!("{l} {c}")).collect();
+            out.push(format!("{n} {} in languages AegisQ has no rules for ({})", plural(n, "file", "files"), by.join(", ")));
+        }
+        if self.skipped_code_directories > 0 {
+            let n = self.skipped_code_directories;
+            out.push(format!(
+                "{n} dependency or build {} not entered (listed in stats.skipped_directories; --include-vendored scans them)",
+                plural(n, "directory was", "directories were")
+            ));
+        }
+        if self.skipped_too_large > 0 {
+            let n = self.skipped_too_large;
+            out.push(format!("{n} {} over the size limit", plural(n, "file", "files")));
+        }
+        if self.skipped_unreadable > 0 {
+            let n = self.skipped_unreadable;
+            out.push(format!("{n} {} could not be read (see warnings)", plural(n, "file", "files")));
+        }
+        if self.skipped_unlistable_dirs > 0 {
+            let n = self.skipped_unlistable_dirs;
+            out.push(format!("{n} {} could not be listed (see warnings)", plural(n, "directory", "directories")));
+        }
+        if self.syntax_fallbacks > 0 {
+            let n = self.syntax_fallbacks;
+            out.push(format!(
+                "{n} {} got line rules only: syntax analysis failed or ran out of time (see warnings)",
+                plural(n, "file", "files")
+            ));
+        }
+        out
+    }
+
+    /// What was left out by design or by the user's choice, one line each.
+    /// These do not make the scan incomplete, but they were not analysed.
+    pub fn also_not_analysed(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let metadata = self.skipped_directories_total - self.skipped_code_directories;
+        if metadata > 0 {
+            out.push(format!("{metadata} version-control or tool-cache {} not entered", plural(metadata, "directory", "directories")));
+        }
+        for (n, what) in [
+            (self.skipped_excluded, "excluded by --exclude, or Terraform state without --include-tfstate"),
+            (self.skipped_binary, "binary, in no format AegisQ reads"),
+            (self.not_recognised, "text that no detector recognised"),
+            (self.skipped_links_and_special, "symbolic links or special files, never followed"),
+        ] {
+            if n > 0 {
+                out.push(format!("{n} {}: {what}", plural(n, "file", "files")));
+            }
+        }
+        out
+    }
+}
+
+fn plural(n: usize, one: &'static str, many: &'static str) -> &'static str {
+    if n == 1 {
+        one
+    } else {
+        many
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -261,6 +423,9 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
         out.extend(found.findings);
     }
     let lang = ext.as_deref().and_then(source::Lang::from_extension);
+    if let Some(l) = ext.as_deref().and_then(unsupported_language) {
+        *stats.unsupported_languages.entry(l.into()).or_default() += 1;
+    }
     let mut analysis = None;
     if let Some(lang) = lang {
         kinds.push(lang.label());
@@ -313,6 +478,8 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
         for k in kinds {
             *stats.by_kind.entry(k.into()).or_default() += 1;
         }
+    } else if !ext.as_deref().is_some_and(|e| unsupported_language(e).is_some()) {
+        stats.not_recognised += 1;
     }
     out
 }
@@ -375,7 +542,23 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
         let entry = match visit {
             walk::Visit::File(f) => f,
             walk::Visit::Error(e) => {
+                stats.skipped_unlistable_dirs += 1;
                 warnings.push(format!("walk error: {e}"));
+                return;
+            }
+            walk::Visit::Pruned(p) => {
+                stats.skipped_directories_total += 1;
+                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                if !METADATA_DIRS.contains(&name.as_str()) {
+                    stats.skipped_code_directories += 1;
+                }
+                if stats.skipped_directories.len() < MAX_LISTED_DIRS {
+                    stats.skipped_directories.push(relative(&base, &p));
+                }
+                return;
+            }
+            walk::Visit::Special => {
+                stats.skipped_links_and_special += 1;
                 return;
             }
         };
@@ -404,6 +587,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
         let (file, meta) = match entry.open() {
             Ok(x) => x,
             Err(e) => {
+                stats.skipped_unreadable += 1;
                 warnings.push(format!("{rel}: {e}"));
                 return;
             }
@@ -424,7 +608,10 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 stats.skipped_too_large += 1;
                 warnings.push(format!("{rel}: grew past {cap} bytes while it was read; not scanned"));
             }
-            Err(e) => warnings.push(format!("{rel}: {e}")),
+            Err(e) => {
+                stats.skipped_unreadable += 1;
+                warnings.push(format!("{rel}: {e}"));
+            }
             Ok(true) => {
                 let fallbacks = stats.syntax_fallbacks;
                 let handled = session.handled;
@@ -533,6 +720,7 @@ fn read_kms_export(
     let bytes = match fsread::read_regular(path, true, opts.max_file_bytes) {
         Ok(b) => b,
         Err(e) => {
+            stats.skipped_unreadable += 1;
             session.warn(rel, e);
             return Some(Vec::new());
         }
@@ -578,6 +766,101 @@ fn analyze_guarded(f: impl FnOnce() -> Option<ast::Analysis>) -> Option<ast::Ana
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const RSA_1024_PY: &str =
+        "from cryptography.hazmat.primitives.asymmetric import rsa\nk = rsa.generate_private_key(public_exponent=65537, key_size=1024)\n";
+
+    fn write(root: &Path, rel: &str, text: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    /// DA-1: code in a language without rules is counted by language and
+    /// makes the scan incomplete; it was dropped without a trace before.
+    #[test]
+    fn da_1_files_in_languages_without_rules_make_the_scan_incomplete() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "x.swift", "import CryptoKit\nlet k = P256.Signing.PrivateKey()\n");
+        write(d.path(), "m.ex", ":crypto.generate_key(:rsa, {1024, 65537})\n");
+        write(d.path(), "deploy.sh", "openssl genrsa -out k.pem 1024\n");
+        let r = scan(d.path(), &ScanOptions::default()).unwrap();
+        assert!(r.findings.is_empty());
+        let s = &r.stats;
+        assert_eq!((s.files_seen, s.files_scanned, s.not_recognised), (3, 0, 0));
+        let langs: Vec<(&str, usize)> = s.unsupported_languages.iter().map(|(l, n)| (l.as_str(), *n)).collect();
+        assert_eq!(langs, [("elixir", 1), ("shell", 1), ("swift", 1)]);
+        assert_eq!(s.incomplete_because(), ["3 files in languages AegisQ has no rules for (elixir 1, shell 1, swift 1)"]);
+    }
+
+    /// DA-2: dependency and build directories that are not entered are
+    /// listed and make the scan incomplete; version-control metadata does
+    /// not. With `include_default_excluded` they are scanned and the scan is
+    /// complete.
+    #[test]
+    fn da_2_directories_not_entered_are_listed_and_dependency_ones_make_the_scan_incomplete() {
+        let d = tempfile::tempdir().unwrap();
+        for dir in ["src", "node_modules/lib", "vendor", ".git", ".hidden"] {
+            write(d.path(), &format!("{dir}/k.py"), RSA_1024_PY);
+        }
+        let r = scan(d.path(), &ScanOptions::default()).unwrap();
+        let mut paths: Vec<&str> = r.findings.iter().map(|f| f.location.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, [".hidden/k.py", "src/k.py"]);
+        let s = &r.stats;
+        assert_eq!(s.skipped_directories, [".git", "node_modules", "vendor"]);
+        assert_eq!((s.skipped_directories_total, s.skipped_code_directories), (3, 2));
+        assert_eq!(s.incomplete_because().len(), 1, "{:?}", s.incomplete_because());
+        assert!(s.incomplete_because()[0].starts_with("2 dependency or build directories were not entered"));
+        assert_eq!(s.also_not_analysed(), ["1 version-control or tool-cache directory not entered"]);
+
+        let all = ScanOptions { include_default_excluded: true, ..Default::default() };
+        let r = scan(d.path(), &all).unwrap();
+        assert_eq!(r.findings.len(), 5);
+        assert!(r.stats.incomplete_because().is_empty(), "{:?}", r.stats.incomplete_because());
+
+        // Only metadata left out: complete.
+        let m = tempfile::tempdir().unwrap();
+        write(m.path(), "src/k.py", RSA_1024_PY);
+        write(m.path(), ".git/config", "[core]\n");
+        let r = scan(m.path(), &ScanOptions::default()).unwrap();
+        assert!(r.stats.incomplete_because().is_empty());
+        assert_eq!(r.stats.skipped_directories, [".git"]);
+    }
+
+    /// Every file the walk meets is accounted for by exactly one outcome
+    /// when no file is both scanned and in a language without rules.
+    #[test]
+    fn every_file_seen_is_accounted_for() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "a.py", RSA_1024_PY);
+        write(d.path(), "README.md", "nothing here\n");
+        write(d.path(), "x.swift", "let a = 1\n");
+        write(d.path(), "skip/me.py", RSA_1024_PY);
+        std::fs::write(d.path().join("blob.bin"), [0u8, 1, 2, 0, 3]).unwrap();
+        std::fs::write(d.path().join("big.py"), "#".repeat(64)).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(d.path().join("a.py"), d.path().join("link.py")).unwrap();
+        let opts = ScanOptions { exclude: vec!["skip/**".into()], max_file_bytes: 32, ..Default::default() };
+        let r = scan(d.path(), &opts).unwrap();
+        let s = &r.stats;
+        let unsupported: usize = s.unsupported_languages.values().sum();
+        assert_eq!(
+            s.files_seen,
+            s.files_scanned
+                + s.skipped_binary
+                + s.skipped_excluded
+                + s.skipped_too_large
+                + s.skipped_unreadable
+                + s.not_recognised
+                + unsupported,
+            "{s:?}"
+        );
+        assert_eq!((s.files_scanned, s.skipped_binary, s.skipped_excluded, s.skipped_too_large), (0, 1, 1, 2), "{s:?}");
+        assert_eq!((s.not_recognised, unsupported), (1, 1));
+        #[cfg(unix)]
+        assert_eq!(s.skipped_links_and_special, 1);
+    }
 
     #[test]
     fn a_panic_in_syntax_analysis_falls_back_to_line_rules() {

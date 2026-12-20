@@ -35,7 +35,7 @@ const BIN: &str = "aegisq";
 /// each man page. Exit codes are part of the stability contract.
 pub const EXIT_STATUS: &[(&str, &str)] = &[
     ("0", "success: nothing tripped a gate"),
-    ("1", "a gate tripped: --fail-on, --fail-on-new, a policy violation, a failed known-answer or size check"),
+    ("1", "a gate tripped: --fail-on, --fail-on-new, --fail-on-incomplete, a policy violation, a failed known-answer or size check"),
     ("2", "a usage, configuration or allow-list error, including a refused probe target"),
 ];
 

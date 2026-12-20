@@ -48,8 +48,18 @@ pub fn to_text(report: &Report, min: Priority) -> String {
     );
     let _ = writeln!(o);
 
+    if let Some(c) = report.coverage.as_ref().filter(|c| !c.complete) {
+        let _ = writeln!(o, "  INCOMPLETE SCAN: not everything was analysed, so a missing finding proves nothing about what was left out:");
+        for r in &c.incomplete_because {
+            let _ = writeln!(o, "    - {r}");
+        }
+        let _ = writeln!(o);
+    }
+
     let shown: Vec<_> = report.active().filter(|f| f.assessment.priority <= min).collect();
-    if shown.is_empty() {
+    if shown.is_empty() && report.is_incomplete() {
+        let _ = writeln!(o, "  No findings at or above '{}' in what was analysed.", min.label());
+    } else if shown.is_empty() {
         let _ = writeln!(o, "  No findings at or above '{}'.", min.label());
     } else {
         let _ = writeln!(o, "  {:<9} {:>5}  {:<34} {:<20} {:>6}  LOCATION", "PRIORITY", "SCORE", "ASSET", "STATUS", "P(Z<H)");

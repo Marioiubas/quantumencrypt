@@ -220,6 +220,11 @@ pub struct Report {
     #[schemars(extend("type" = "object"))]
     pub stats: serde_json::Value,
     pub warnings: Vec<String>,
+    /// What a file scan analysed and what it left out (`aegisq scan`).
+    /// Absent for live probes. When `complete` is false, the absence of a
+    /// finding says nothing about what was left out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<Coverage>,
     /// The findings come from live network probes (`aegisq probe`), not files.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub live_probe: bool,
@@ -233,6 +238,29 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub ai_summary: Option<AiSummary>,
+}
+
+/// What a scan analysed and what it left out (DISCOVERY_ACCURACY_REPORT
+/// DA-1 and DA-2).
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
+pub struct Coverage {
+    /// False when the scan left out something it would otherwise have
+    /// analysed: files in languages without rules, dependency or build
+    /// directories, files over the size limit, unreadable files or
+    /// directories, or files whose syntax analysis failed.
+    pub complete: bool,
+    /// Why the scan is incomplete, one line each; empty when it is complete.
+    pub incomplete_because: Vec<String>,
+    /// What was left out by design or by the user's choice (version-control
+    /// metadata, `--exclude`, binaries in no format AegisQ reads, links),
+    /// one line each. These do not make the scan incomplete.
+    pub also_not_analysed: Vec<String>,
+}
+
+impl Coverage {
+    pub fn new(incomplete_because: Vec<String>, also_not_analysed: Vec<String>) -> Self {
+        Coverage { complete: incomplete_because.is_empty(), incomplete_because, also_not_analysed }
+    }
 }
 
 impl Report {
@@ -258,10 +286,22 @@ impl Report {
             findings,
             stats,
             warnings,
+            coverage: None,
             live_probe: false,
             ai_assets: None,
             ai_summary: None,
         }
+    }
+
+    /// Attach what the scan analysed and left out.
+    pub fn with_coverage(mut self, coverage: Coverage) -> Self {
+        self.coverage = Some(coverage);
+        self
+    }
+
+    /// The scan's coverage is known and incomplete.
+    pub fn is_incomplete(&self) -> bool {
+        self.coverage.as_ref().is_some_and(|c| !c.complete)
     }
 
     /// Attach the AI assets of `aegisq scan --ai` (an empty list when none

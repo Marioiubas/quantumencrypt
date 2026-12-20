@@ -5,7 +5,7 @@ use aegisq_core::AiAsset;
 use aegisq_discovery::binary::oci;
 use aegisq_discovery::{scan, scan_kms_exports, ScanOptions, ScanResult};
 use aegisq_policy::assess_all;
-use aegisq_report::Report;
+use aegisq_report::{Coverage, Report};
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -35,9 +35,15 @@ pub struct ScanArgs {
     /// Ignore `aegisq:ignore` comments, to audit what has been suppressed.
     #[arg(long)]
     no_suppressions: bool,
-    /// Use line rules only: no tree-sitter parsing of Python, Java or Go.
+    /// Use line rules only: no syntax-aware parsing of any language.
     #[arg(long)]
     no_syntax: bool,
+    /// Exit with status 1 if the scan is incomplete: files in languages
+    /// without rules, dependency or build directories not entered, or files
+    /// too large, unreadable or without syntax analysis. The report says
+    /// what was left out in every format either way.
+    #[arg(long)]
+    fail_on_incomplete: bool,
     /// Also read Terraform state (*.tfstate) for KMS and TLS key specs,
     /// through the same attribute allow-list as .tf files. State can hold
     /// secrets and private keys in plain text, so it is skipped by default;
@@ -295,6 +301,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         .unwrap_or_else(|| target.display().to_string());
     let assessed = assess_all(result.findings, &policy);
     let policy_source = policy_path.map(|p| p.display().to_string());
+    let coverage = Coverage::new(result.stats.incomplete_because(), result.stats.also_not_analysed());
     let mut report = Report::new(
         subject,
         now.format(&Rfc3339)?,
@@ -303,7 +310,8 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         assessed,
         serde_json::to_value(&result.stats)?,
         result.warnings,
-    );
+    )
+    .with_coverage(coverage);
     if let Some(assets) = ai_assets {
         report = report.with_ai_assets(assets);
     }
@@ -329,5 +337,12 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
             );
         }
     }
-    emit(&report, &a.out, reproducible)
+    let code = emit(&report, &a.out, reproducible)?;
+    if let Some(c) = report.coverage.as_ref().filter(|c| !c.complete) {
+        eprintln!("aegisq: incomplete scan: {}", c.incomplete_because.join("; "));
+        if a.fail_on_incomplete {
+            return Ok(ExitCode::from(1));
+        }
+    }
+    Ok(code)
 }

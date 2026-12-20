@@ -37,7 +37,7 @@ From [the code review of 2026-12-14](review/aegisq-code-review-2026-12-14.md). E
 
 ### Discovery accuracy
 
-From `tests/corpus/BASELINE.json`, written at 0.6.0-dev. Rerun at `d60854e` on 2026-12-20 ([DISCOVERY_ACCURACY_REPORT.md](DISCOVERY_ACCURACY_REPORT.md)): every count is unchanged, so the syntax analysis that landed since changed nothing on this corpus. Most misses are algorithm names outside an API call, which the rules do not try to match. The rerun also found that files in unsupported languages and vendored directories are dropped from a scan without any mark (DA-1, DA-2).
+From `tests/corpus/BASELINE.json`, written at 0.6.0-dev. Rerun at `d60854e` on 2026-12-20 ([DISCOVERY_ACCURACY_REPORT.md](DISCOVERY_ACCURACY_REPORT.md)): every count is unchanged, so the syntax analysis that landed since changed nothing on this corpus. Most misses are algorithm names outside an API call, which the rules do not try to match. The rerun also found that files in unsupported languages and vendored directories were dropped from a scan without any mark (DA-1, DA-2); fixed the same day.
 
 | Split | Language | Labels | Precision | Recall |
 |---|---|---:|---:|---:|
@@ -84,7 +84,7 @@ Objective, proposed and subject to independently labelled data: precision at lea
 2. Find why recall outside Rust is low: label each miss as unsupported pattern, missing rule, analysis limit (imports, wrappers, constants across files) or label error. First pass 2026-12-20 on the training split (agent triage, holdout not opened): 212 of 264 misses are identifiers outside a call, 37 missing rules, 12 analysis limits, 3 label questions.
 3. Grow the corpus with labels written by someone who did not write the rules, in three splits: development, calibration and a held-out set never used for tuning.
 4. Semantic analysis, in order of expected recall gain: cross-file symbol resolution, constant propagation across modules, bounded interprocedural following of wrappers, type-aware API matching, dependency-aware classification. Each lands behind the corpus gate: no language may lose recall or precision.
-5. Report unsupported patterns in the output rather than dropping them, and mark a scan incomplete whenever a file, archive or language was skipped.
+5. Report unsupported patterns in the output rather than dropping them, and mark a scan incomplete whenever a file, archive or language was skipped. Files and directories: done 2026-12-20 (DA-1, DA-2; `coverage` in every report, `--fail-on-incomplete`, THREAT_MODEL T46). Open: whether `--fail-on-incomplete` becomes the default (owner), skips inside archives and image layers, and unsupported patterns inside supported languages.
 
 Gate: the targets count only on a held-out set labelled independently.
 
@@ -150,7 +150,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 | Deliverable | State |
 |---|---|
 | AEGISQ_TRUST_MASTER_ROADMAP.md | This document, proposed |
-| DISCOVERY_ACCURACY_REPORT.md | Proposed, unreviewed: [DISCOVERY_ACCURACY_REPORT.md](DISCOVERY_ACCURACY_REPORT.md), the P1.1 rerun and a first P1.2 triage; coverage defects DA-1 to DA-3 open |
+| DISCOVERY_ACCURACY_REPORT.md | Proposed, unreviewed: [DISCOVERY_ACCURACY_REPORT.md](DISCOVERY_ACCURACY_REPORT.md), the P1.1 rerun and a first P1.2 triage; coverage defects DA-1 to DA-3 fixed 2026-12-20 |
 | FORMAL_POLICY_SPEC.md | Proposed, unreviewed: [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), agent-written from the code; AQ-02(b) built as the owner's Option B |
 | SECURITY_INVARIANTS.md | Planned |
 | ADVERSARIAL_TEST_MATRIX.md | Planned |

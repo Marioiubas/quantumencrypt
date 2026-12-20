@@ -7,6 +7,17 @@
     "assumptions": {
       "$ref": "#/$defs/Assumptions"
     },
+    "coverage": {
+      "description": "What a file scan analysed and what it left out (`aegisq scan`).\nAbsent for live probes. When `complete` is false, the absence of a\nfinding says nothing about what was left out.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Coverage"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "findings": {
       "type": "array",
       "items": {
@@ -505,6 +516,35 @@
         "high",
         "medium",
         "low"
+      ]
+    },
+    "Coverage": {
+      "description": "What a scan analysed and what it left out (DISCOVERY_ACCURACY_REPORT\nDA-1 and DA-2).",
+      "type": "object",
+      "properties": {
+        "also_not_analysed": {
+          "description": "What was left out by design or by the user's choice (version-control\nmetadata, `--exclude`, binaries in no format AegisQ reads, links),\none line each. These do not make the scan incomplete.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "complete": {
+          "description": "False when the scan left out something it would otherwise have\nanalysed: files in languages without rules, dependency or build\ndirectories, files over the size limit, unreadable files or\ndirectories, or files whose syntax analysis failed.",
+          "type": "boolean"
+        },
+        "incomplete_because": {
+          "description": "Why the scan is incomplete, one line each; empty when it is complete.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "complete",
+        "incomplete_because",
+        "also_not_analysed"
       ]
     },
     "Exposure": {
