@@ -1312,7 +1312,10 @@ fn decide_waived(
         .any(|w| w.loosens == format::Loosens::Destination && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id)));
     let dec = checker.decide_views(side, f, views, d, op, d.lapsed(as_of) && !kept)?;
     let mut best: Option<(format::Outcome, &str)> = None;
-    for w in applying.iter().filter(|w| w.loosens == format::Loosens::Flow) {
+    // A flow waiver reaches only a request whose every view the matching
+    // flows address, whatever their outcome (FP-2).
+    let reach = addressed(side, f, views, d, op);
+    for w in applying.iter().filter(|w| reach && w.loosens == format::Loosens::Flow) {
         let Some(g) = w.grant.outcome else { continue };
         if g == format::Outcome::AllowWithTransform {
             continue; // never granted (AQ-01)
@@ -1324,6 +1327,20 @@ fn decide_waived(
     Ok(match best {
         None => (dec, None),
         Some((g, id)) => (Dec { rank: g.restrictiveness(), transforms: Vec::new(), reroute: None }, Some(id.to_string())),
+    })
+}
+
+/// Whether every view (`f` itself when `views` is empty) is addressed: each
+/// of its elements is covered, as by a permissive flow, by a flow that
+/// matches the request and the view, of any outcome (FP-2). Written apart
+/// from the engine's `addressed`, sharing only the coverage of one element.
+fn addressed(side: &Side, f: &Fact, views: &[Fact], d: &Destination, op: Operation) -> bool {
+    let matched: Vec<&Flow> = side.flows.iter().filter(|fl| matches(&fl.matcher, f, d, op)).copied().collect();
+    let one = [f.clone()];
+    let views = if views.is_empty() { &one[..] } else { views };
+    views.iter().all(|v| {
+        let at: Vec<&Flow> = matched.iter().filter(|fl| matches(&fl.matcher, v, d, op)).copied().collect();
+        v.elems().all(|e| at.iter().any(|fl| covers_elem(fl, 0, e)))
     })
 }
 
@@ -1673,6 +1690,13 @@ impl Checker {
             }
         }
         if best == REROUTE {
+            // Reroutes to different targets deny, whatever their file order
+            // (FP-4).
+            let targets: BTreeSet<Option<&String>> =
+                matched.iter().filter(|m| m.2 == REROUTE).map(|(_, fl, _)| fl.reroute_to.as_ref()).collect();
+            if targets.len() > 1 {
+                return Ok(Dec::deny());
+            }
             let reroute = matched.iter().find(|m| m.2 == REROUTE).map(|m| m.0);
             return Ok(Dec { rank: best, transforms: Vec::new(), reroute });
         }

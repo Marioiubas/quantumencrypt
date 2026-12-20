@@ -698,3 +698,26 @@ fn the_schema_rejects_unknown_keys_everywhere_and_reuses_v1_rules() {
     required.sort();
     assert_eq!(required, ["approved_by", "grant", "granted_on", "id", "loosens", "reason", "until"]);
 }
+
+#[test]
+fn fp_4_lint_warns_on_reroute_rules_that_can_meet_with_different_targets() {
+    const CODE: &str = "reroute-conflict";
+    let found = |r: &LintReport| r.findings.iter().filter(|f| f.code == CODE).map(|f| f.location.clone()).collect::<Vec<_>>();
+    let reroute = |id: &str, m: &str, to: &str| {
+        format!("\n[[flow]]\nid = \"{id}\"\nmatch = {{ {m} }}\noutcome = \"reroute\"\nreroute_to = \"{to}\"\n")
+    };
+    // The org's own reroute is alone: nothing to report.
+    assert_eq!(found(&lint_text(&org(), "2027-01-01")), Vec::<String>::new());
+    // A second reroute that can meet it, to another target.
+    let text = org() + &reroute("r-pii-eu", "categories = [\"pii\"], destination = [\"anthropic-us\"]", "openai-eu-gpt");
+    let r = lint_text(&text, "2027-01-01");
+    assert_eq!(found(&r), vec!["flow 'r-pii-eu'".to_string()], "{:?}", r.findings);
+    let f = r.findings.iter().find(|f| f.code == CODE).unwrap();
+    assert_eq!(f.severity, Severity::Warning);
+    assert!(f.message.contains("restricted-stays-internal") && f.message.contains("aegisq.reroute-failed"), "{}", f.message);
+    // The same target, or classes that cannot meet: nothing.
+    let same = org() + &reroute("r-same", "destination = [\"anthropic-us\"]", "internal-llm");
+    assert_eq!(found(&lint_text(&same, "2027-01-01")), Vec::<String>::new());
+    let apart = org() + &reroute("r-public", "class = [\"public\"], destination = [\"anthropic-us\"]", "openai-eu-gpt");
+    assert_eq!(found(&lint_text(&apart, "2027-01-01")), Vec::<String>::new());
+}

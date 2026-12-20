@@ -162,7 +162,8 @@ fn an_asserted_label_counts_only_from_a_listed_asserter_and_only_raises() {
 
 #[test]
 fn no_matching_flow_is_default_deny() {
-    let d = decide(&org(), &format!("{PAYMENTS}{}", to("anthropic-us")));
+    // Confidential data without PII to the EU model: no flow matches it.
+    let d = decide(&org(), &format!("{PAYMENTS}parts = [{{ label = \"Corp-Confidential\" }}]\n{}", to("openai-eu-gpt")));
     assert_eq!((d.outcome, d.would_be, d.mode), (Outcome::Deny, Outcome::Deny, Mode::FailClosed));
     assert_eq!(d.rule(), engine::DEFAULT_DENY);
 }
@@ -398,7 +399,9 @@ fn a_transformable_flow_deny_may_be_replaced_in_transform_mode() {
     // Still a deny with nothing to replace it, and in fail-closed.
     let p = transform_org(&[], SOURCE_CODE_RULES);
     let d = decide(&p, &format!("{OTHER}{SOURCE_CODE_TAINT}{}", to("anthropic-us")));
-    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "no-source-code-out"));
+    // The example's evaluation rule (FP-2) is also a matching deny, listed first in file order.
+    assert_eq!(d.outcome, Outcome::Deny);
+    assert!(d.rules.iter().any(|r| r == "no-source-code-out"), "{:?}", d.rules);
     let d = decide(&p, &format!("{PAYMENTS}{CRM}{SOURCE_CODE_TAINT}{}", to("openai-eu-gpt")));
     assert_eq!((d.mode, d.outcome, d.rule()), (Mode::FailClosed, Outcome::Deny, "no-source-code-out"));
     // A failed transform still denies.
@@ -459,6 +462,13 @@ fn a_default_deny_is_decided_by_a_declassifying_transform_as_before() {
     assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::DEFAULT_DENY));
 }
 
+/// The deciding rule, skipping the example's explicit evaluation deny
+/// (`conf-to-anthropic-us-denied`, FP-2), which also matches confidential
+/// requests to anthropic-us and is listed first when it ties.
+fn besides_eval(d: &Decision) -> &str {
+    d.rules.iter().map(String::as_str).find(|r| *r != "conf-to-anthropic-us-denied").unwrap_or("")
+}
+
 #[test]
 fn a_class_above_the_ceiling_is_replaced_only_by_a_transform_that_declassifies_within_it() {
     // confidential requires zero retention, which anthropic-us does not
@@ -468,25 +478,26 @@ fn a_class_above_the_ceiling_is_replaced_only_by_a_transform_that_declassifies_w
     let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
     assert_eq!(d.would_be, Outcome::Deny);
     assert_eq!(
-        (d.outcome, d.rule(), tl(&d).as_str(), d.class, d.effective_class),
+        (d.outcome, besides_eval(&d), tl(&d).as_str(), d.class, d.effective_class),
         (Outcome::AllowWithTransform, "conf-pii-to-us-llm-redacted", "redact", Class::Confidential, Class::Internal)
     );
     // fail-closed denies it.
     let d = decide(&p, &format!("{PAYMENTS}{PII}{}", to("anthropic-us")));
-    assert_eq!((d.mode, d.outcome, d.rule()), (Mode::FailClosed, Outcome::Deny, "conf-pii-to-us-llm-redacted"));
+    assert_eq!((d.mode, d.outcome), (Mode::FailClosed, Outcome::Deny));
+    assert!(d.rules.iter().any(|r| r == "conf-pii-to-us-llm-redacted"), "{:?}", d.rules);
     // A failed transform denies.
     let d = decide(&p, &format!("{OTHER}{PII}{}transform_fails = true", to("anthropic-us")));
-    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::TRANSFORM_FAILED));
+    assert_eq!((d.outcome, besides_eval(&d)), (Outcome::Deny, engine::TRANSFORM_FAILED));
 
     // The deny stands when the transform leaves the class above the ceiling:
     // internal requires zero retention too,
     let p = transform_org(&[CONF_CEILING, INTERNAL_CEILING], &us_redaction(TO_INTERNAL));
     let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
-    assert_eq!((d.outcome, d.rule(), d.effective_class), (Outcome::Deny, "conf-pii-to-us-llm-redacted", Class::Confidential));
+    assert_eq!((d.outcome, besides_eval(&d), d.effective_class), (Outcome::Deny, "conf-pii-to-us-llm-redacted", Class::Confidential));
     // the transform does not declassify,
     let p = transform_org(&[CONF_CEILING], &us_redaction(""));
     let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
-    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "conf-pii-to-us-llm-redacted"));
+    assert_eq!((d.outcome, besides_eval(&d)), (Outcome::Deny, "conf-pii-to-us-llm-redacted"));
     // or the class does not let that transform declassify it.
     let p = transform_org(
         &[(
@@ -496,7 +507,7 @@ fn a_class_above_the_ceiling_is_replaced_only_by_a_transform_that_declassifies_w
         &us_redaction(TO_INTERNAL),
     );
     let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
-    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, "conf-pii-to-us-llm-redacted"));
+    assert_eq!((d.outcome, besides_eval(&d)), (Outcome::Deny, "conf-pii-to-us-llm-redacted"));
 
     // Customer records also carry customer content, which the US
     // redaction does not cover: the deny stands (PR-policy-design-1).
@@ -523,7 +534,7 @@ fn an_explicit_deny_beside_a_class_ceiling_deny_is_final_unless_transformable() 
     let p = transform_org(&[CONF_CEILING], &(us_redaction(TO_INTERNAL) + US_CONTENT_DROP + &deny));
     let d = decide(&p, &format!("{OTHER}{CRM}{}", to("anthropic-us")));
     assert_eq!(
-        (d.outcome, d.rule(), tl(&d).as_str(), d.effective_class),
+        (d.outcome, besides_eval(&d), tl(&d).as_str(), d.effective_class),
         (Outcome::AllowWithTransform, "conf-pii-to-us-llm-redacted", "drop-field+redact", Class::Internal)
     );
     // Without the customer-content drop, the redaction alone does not
@@ -921,10 +932,11 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
     // target), a destination waiver that keeps a lapsed declaration, and a
     // grant without `categories` that does not reach uncategorised content.
     let waivers = generated_waivers();
-    // Confidential PII to anthropic-us is rerouted to internal-llm, where a
-    // waiver may lower the target's decision.
-    let reroute = "\n[[flow]]\nid = \"conf-pii-to-us-rerouted\"\n\
-                   match = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"anthropic-us\"] }\n\
+    // Confidential PII to openai-eu-gpt is rerouted to internal-llm, where a
+    // waiver may lower the target's decision. (Not to anthropic-us, where the
+    // example's explicit evaluation deny, FP-2, outranks a reroute.)
+    let reroute = "\n[[flow]]\nid = \"conf-pii-to-eu-rerouted\"\n\
+                   match = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"openai-eu-gpt\"] }\n\
                    outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n";
     let policies = [
         parse_policy(&(ex("org.policy.toml") + &waivers)),
@@ -1012,7 +1024,9 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
     assert!(compared >= 14_000, "{compared}");
     assert!(waived >= 300, "decisions a flow waiver lowered: {waived}");
     assert!(at_target >= 20, "reroutes whose target a flow waiver lowered: {at_target}");
-    assert!(kept >= 20, "decisions a destination waiver changed: {kept}");
+    // Fewer since the example's explicit evaluation deny (FP-2) decides
+    // confidential requests to anthropic-us whatever its declaration.
+    assert!(kept >= 10, "decisions a destination waiver changed: {kept}");
     assert!(strict >= 200, "uncategorised content a grant without categories would otherwise reach: {strict}");
 }
 
@@ -1668,7 +1682,8 @@ fn w1_19d_a_waiver_grant_without_categories_does_not_reach_uncategorised_content
     let p = without_uncategorised_waiver();
     let d = ask(&p, UNBOUND);
     assert_eq!(d.categories, id(format::UNCATEGORISED_CATEGORY));
-    assert_eq!((d.would_be, d.rule(), d.waivers.clone()), (Outcome::Deny, engine::DEFAULT_DENY, Vec::<String>::new()), "{d:?}");
+    // Denied by the example's evaluation rule, which the grant does not lift here.
+    assert_eq!((d.would_be, d.rule(), d.waivers.clone()), (Outcome::Deny, "conf-to-anthropic-us-denied", Vec::<String>::new()), "{d:?}");
     // A request without parts is uncategorised content as well.
     assert_eq!(decide(&p, &format!("{support}{}", to("anthropic-us"))).would_be, Outcome::Deny);
     // Categorised content is still waived by it.
@@ -1778,23 +1793,88 @@ fn fp_1_a_detection_keeps_the_lower_class_transform_of_an_equal_reroute() {
     // class to confidential, and the reroute used to carry the confidential
     // decision's transforms alone, so the detection dropped the redaction.
     let extra = "\n[[flow]]\nid = \"t-int-reroute\"\n\
-                 match = { class = [\"internal\"], destination = [\"anthropic-us\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+                 match = { class = [\"internal\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
                  \n[[flow]]\nid = \"t-conf-reroute\"\n\
-                 match = { class = [\"confidential\"], destination = [\"anthropic-us\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+                 match = { class = [\"confidential\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
                  \n[[flow]]\nid = \"t-int-target-redact\"\n\
                  match = { class = [\"internal\"], categories = [\"uncategorised\", \"pii\"], destination = [\"internal-llm\"] }\n\
                  transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n\n[mode]";
     let p = org_with("\n[mode]", extra);
     let plain = "parts = [{ label = \"Corp-Internal\" }]\n";
     let email = "parts = [{ label = \"Corp-Internal\", detections = [{ detector = \"email\", count = 1 }] }]\n";
-    let d = decide(&p, &format!("{PAYMENTS}{}{plain}", to("anthropic-us")));
+    let d = decide(&p, &format!("{PAYMENTS}{}{plain}", to("openai-eu-gpt")));
     assert_eq!((d.outcome, d.reroute_to.as_deref(), tl(&d).as_str()), (Outcome::Reroute, Some("internal-llm"), "redact"));
-    let d = decide(&p, &format!("{PAYMENTS}{}{email}", to("anthropic-us")));
+    let d = decide(&p, &format!("{PAYMENTS}{}{email}", to("openai-eu-gpt")));
     assert_eq!(d.class, Class::Confidential);
     assert_eq!((d.outcome, d.reroute_to.as_deref(), tl(&d).as_str()), (Outcome::Reroute, Some("internal-llm"), "redact"), "{:?}", d.rules);
     // A failing transform now denies the detected request as well.
-    let d = decide(&p, &format!("{PAYMENTS}{}{email}transform_fails = true\n", to("anthropic-us")));
+    let d = decide(&p, &format!("{PAYMENTS}{}{email}transform_fails = true\n", to("openai-eu-gpt")));
     assert_eq!(d.outcome, Outcome::Deny, "{:?}", d.rules);
+}
+
+/// Two reroute flows for internal data to anthropic-us, to `first` and
+/// then `second`.
+fn two_reroutes(first: &str, second: &str) -> Box<DataPolicy> {
+    let extra = format!(
+        "\n[[flow]]\nid = \"r-a\"\nmatch = {{ class = [\"internal\"], destination = [\"anthropic-us\"] }}\noutcome = \"reroute\"\nreroute_to = \"{first}\"\n\
+         \n[[flow]]\nid = \"r-b\"\nmatch = {{ class = [\"internal\"], destination = [\"anthropic-us\"] }}\noutcome = \"reroute\"\nreroute_to = \"{second}\"\n\n[mode]"
+    );
+    org_with("\n[mode]", &extra)
+}
+
+#[test]
+fn fp_4_two_reroutes_to_different_targets_deny_whatever_their_order() {
+    // FORMAL_POLICY_SPEC FP-4: the first matching reroute in file order used
+    // to give the target. Now a conflict denies, as across classes.
+    let plain = "parts = [{ label = \"Corp-Internal\" }]\n";
+    let run = |p: &DataPolicy| decide(p, &format!("{PAYMENTS}{}{plain}", to("anthropic-us")));
+    for (a, b) in [("internal-llm", "openai-eu-gpt"), ("openai-eu-gpt", "internal-llm")] {
+        let d = run(&two_reroutes(a, b));
+        assert_eq!((d.outcome, d.rule(), d.reroute_to.as_deref()), (Outcome::Deny, engine::REROUTE_FAILED, None), "{a} then {b}");
+        assert!(d.rules.iter().any(|r| r == "r-a") && d.rules.iter().any(|r| r == "r-b"), "{:?}", d.rules);
+    }
+    // Two rules to the same target are no conflict.
+    let d = run(&two_reroutes("internal-llm", "internal-llm"));
+    assert_eq!((d.outcome, d.reroute_to.as_deref()), (Outcome::Reroute, Some("internal-llm")));
+    // The conflict is a deny in observe mode's would_be too.
+    let d = decide(&two_reroutes("internal-llm", "openai-eu-gpt"), &format!("{OTHER}{}{plain}", to("anthropic-us")));
+    assert_eq!((d.outcome, d.would_be), (Outcome::Allow, Outcome::Deny));
+}
+
+#[test]
+fn fp_4_conflicting_reroute_alternatives_do_not_replace_a_deny_in_transform_mode() {
+    // A transformable deny, and two reroute rules that could stand in for it.
+    let rules = |second: &str| {
+        format!(
+            "\n[[flow]]\nid = \"t-deny\"\nmatch = {{ class = [\"internal\"], destination = [\"anthropic-us\"] }}\ntransformable = true\noutcome = \"deny\"\n\
+             \n[[flow]]\nid = \"t-r1\"\nmatch = {{ class = [\"internal\"], destination = [\"anthropic-us\"] }}\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+             \n[[flow]]\nid = \"t-r2\"\nmatch = {{ class = [\"internal\"], destination = [\"anthropic-us\"] }}\noutcome = \"reroute\"\nreroute_to = \"{second}\"\n"
+        )
+    };
+    let plain = "parts = [{ label = \"Corp-Internal\" }]\n";
+    let run = |p: &DataPolicy| decide(p, &format!("{OTHER}{}{plain}", to("anthropic-us")));
+    let d = run(&transform_org(&[], &rules("internal-llm")));
+    assert_eq!((d.mode, d.outcome, d.reroute_to.as_deref()), (Mode::Transform, Outcome::Reroute, Some("internal-llm")));
+    let d = run(&transform_org(&[], &rules("openai-eu-gpt")));
+    assert_eq!((d.mode, d.outcome, d.rule()), (Mode::Transform, Outcome::Deny, "t-deny"));
+}
+
+#[test]
+fn fp_4_a_reroute_limit_and_a_reroute_flow_to_different_targets_deny() {
+    let extra = "\n[[flow]]\nid = \"r-a\"\nmatch = { class = [\"internal\"], destination = [\"anthropic-us\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+                 \n[[limit]]\nid = \"l-r\"\nmatch = { destination = [\"anthropic-us\"] }\nwindow = \"1h\"\nmax_requests = 1\non_exceed = \"reroute\"\nreroute_to = \"TARGET\"\n\n[mode]";
+    let plain = "parts = [{ label = \"Corp-Internal\" }]\n";
+    let run = |target: &str, requests: u64| {
+        let p = org_with("\n[mode]", &extra.replace("TARGET", target));
+        decide(&p, &format!("{PAYMENTS}counters = {{ distinct_entities = 1, requests = {requests} }}\n{}{plain}", to("anthropic-us")))
+    };
+    let d = run("openai-eu-gpt", 5);
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::REROUTE_FAILED), "{:?}", d.rules);
+    assert!(d.rules.iter().any(|r| r == "l-r"), "{:?}", d.rules);
+    let d = run("internal-llm", 5);
+    assert_eq!((d.outcome, d.reroute_to.as_deref()), (Outcome::Reroute, Some("internal-llm")));
+    let d = run("openai-eu-gpt", 0);
+    assert_eq!((d.outcome, d.reroute_to.as_deref()), (Outcome::Reroute, Some("internal-llm")));
 }
 
 /// Counters that exceed no limit: the differential tests compare flows and

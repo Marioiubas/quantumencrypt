@@ -13,7 +13,7 @@ scope = { project = "marketing" }
 operation = "llm.chat"
 destination = "anthropic-us"
 parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
-expect = { outcome = "allow", would_be = "deny", mode = "observe", rule = "aegisq.default-deny" }
+expect = { outcome = "allow", would_be = "deny", mode = "observe", rule = "conf-to-anthropic-us-denied" }
 
 [[case]]
 id = "observe-still-blocks-credentials"

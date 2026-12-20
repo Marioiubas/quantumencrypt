@@ -31,7 +31,7 @@
 //! text; no other text of the documents reaches the output.
 
 use super::format::{
-    Class, DataPolicy, Destination, Document, FlowMatch, Level, Outcome, Retention, TrainingUse, Waiver, WaiverDocument,
+    Class, DataPolicy, Destination, Document, Flow, FlowMatch, Level, Outcome, Retention, TrainingUse, Waiver, WaiverDocument,
     CREDENTIALS_CATEGORY, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
 use crate::rules::format_date;
@@ -277,6 +277,7 @@ fn lint_policy(p: &DataPolicy, parent: Option<&DataPolicy>, as_of: Date) -> Resu
 
     references(&mut cx, p);
     flows(&mut cx, p);
+    reroute_conflicts(&mut cx, p);
     declassification(&mut cx, p);
 
     let mut statuses = Vec::new();
@@ -547,6 +548,59 @@ fn flows(cx: &mut Ctx, p: &DataPolicy) {
                 );
             }
         }
+    }
+}
+
+/// Whether two match lists can both hold for one request: either is left
+/// out, or they share a value.
+fn lists_overlap<T: PartialEq>(a: &Option<Vec<T>>, b: &Option<Vec<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.iter().any(|x| b.contains(x)),
+        _ => true,
+    }
+}
+
+/// Reroute rules that can match one request and name different targets
+/// (FP-4): the engine denies such a request (`aegisq.reroute-failed`)
+/// rather than let file order choose. Categories, sources and detections
+/// are matched any-of over a request's parts, so any two lists of them can
+/// hold at once; class, destination (with `*external` taken as overlapping
+/// every destination) and operation decide whether the rules can meet.
+fn reroute_conflicts(cx: &mut Ctx, p: &DataPolicy) {
+    let org: Vec<&Flow> = cx.org.filter(|o| !std::ptr::eq(*o, p)).map(|o| o.file.flow.iter().collect()).unwrap_or_default();
+    let mine: Vec<&Flow> = p.file.flow.iter().collect();
+    let dest_overlap = |a: &Option<Vec<String>>, b: &Option<Vec<String>>| {
+        let ext = |l: &Option<Vec<String>>| l.as_ref().is_some_and(|l| l.iter().any(|d| d == "*external"));
+        ext(a) || ext(b) || lists_overlap(a, b)
+    };
+    let mut found = Vec::new();
+    for (i, b) in mine.iter().enumerate().filter(|(_, f)| f.outcome == Outcome::Reroute) {
+        for a in org.iter().chain(&mine[..i]).filter(|f| f.outcome == Outcome::Reroute) {
+            let (ma, mb) = (&a.matcher, &b.matcher);
+            if a.reroute_to != b.reroute_to
+                && lists_overlap(&ma.class, &mb.class)
+                && lists_overlap(&ma.operation, &mb.operation)
+                && dest_overlap(&ma.destination, &mb.destination)
+            {
+                found.push((
+                    b.id.clone(),
+                    a.id.clone(),
+                    a.reroute_to.clone().unwrap_or_default(),
+                    b.reroute_to.clone().unwrap_or_default(),
+                ));
+            }
+        }
+    }
+    for (b, a, ta, tb) in found {
+        cx.push(
+            Severity::Warning,
+            "reroute-conflict",
+            format!("flow '{b}'"),
+            format!(
+                "this rule and rule '{a}' can match the same request and reroute it to different targets ('{tb}' and '{ta}'); such a request \
+                 is denied (aegisq.reroute-failed), whatever the order of the rules"
+            ),
+        );
     }
 }
 

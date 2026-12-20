@@ -154,6 +154,18 @@ id = "uncategorised-to-internal-model"
 match = { categories = ["uncategorised"], destination = ["internal-llm"] }
 outcome = "allow"
 
+# A waiver loosens what a rule decides, never data that no rule names
+# (FORMAL_POLICY_SPEC FP-2): the evaluation waivers below lift this
+# explicit deny, which names every category, uncategorised included, so
+# that confidential prompts to the evaluated provider are decided by a rule.
+# It is transformable, as the default deny it stands for: in transform
+# mode a transform or reroute rule may still replace it.
+[[flow]]
+id = "conf-to-anthropic-us-denied"
+match = { class = ["confidential"], categories = ["pii", "pci", "source-code", "customer-content", "uncategorised"], destination = ["anthropic-us"] }
+transformable = true
+outcome = "deny"
+
 [mode]
 default = "observe"
 scopes = [{ project = "payments", mode = "fail-closed" }]

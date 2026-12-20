@@ -573,7 +573,9 @@ fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
         }
     }
     assert!(compared >= 35_000, "{compared}");
-    assert!(permissive >= 3_000, "permissive decisions: {permissive}");
+    // Fewer since FP-2: a generated flow waiver no longer lowers a request
+    // that no matching flow addresses.
+    assert!(permissive >= 2_000, "permissive decisions: {permissive}");
     assert!(denied_per_part >= 500, "denies the union would not explain: {denied_per_part}");
     assert!(intervals >= 3_000, "requests a detector raised: {intervals}");
 }
@@ -581,4 +583,76 @@ fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
 #[allow(dead_code)]
 fn str_set(s: &BTreeSet<String>) -> BTreeSet<&str> {
     s.iter().map(String::as_str).collect()
+}
+
+/// `text` with its `[[flow]]` rules reordered by `order` (applied to their
+/// file order), written back as TOML.
+fn with_flows(text: &str, order: impl Fn(&mut Vec<toml::Value>)) -> String {
+    let mut t: toml::Table = text.parse().unwrap();
+    if let Some(toml::Value::Array(flows)) = t.get_mut("flow") {
+        order(flows);
+    }
+    toml::to_string(&t).unwrap()
+}
+
+/// What a decision means, without the order of its diagnostic rule list.
+fn semantic(d: &Decision) -> impl PartialEq + std::fmt::Debug {
+    (
+        (d.outcome, d.would_be, d.mode, d.class, d.effective_class),
+        d.transforms.iter().copied().collect::<BTreeSet<_>>(),
+        d.reroute_to.clone(),
+        d.waivers.iter().cloned().collect::<BTreeSet<_>>(),
+        d.rules.iter().cloned().collect::<BTreeSet<_>>(),
+    )
+}
+
+#[test]
+fn property_the_order_of_flow_rules_never_changes_a_decision() {
+    // FORMAL_POLICY_SPEC FP-4 and invariant I-19 (rule-permutation
+    // independence): reversing or rotating the flows of a generated policy
+    // gives the same decision for every generated request, compared by
+    // meaning (outcome, would_be, mode, classes, transforms, reroute
+    // target, waivers, and the set of rules), not by the order in which
+    // rules are listed.
+    let mut g = Lcg(0x5eed_0f04);
+    let (mut compared, mut conflicts, mut reroutes) = (0, 0, 0);
+    for _ in 0..300 {
+        let mut text = gen_policy(&mut g);
+        if g.chance(2) {
+            // Aimed at FP-4: two broad reroute rules, to the same or to
+            // different targets, and targets that accept the request.
+            let classes = g.subset(&CLASSES);
+            text += &format!(
+                "[[flow]]\nid = \"rr1\"\nmatch = {{ class = {classes}, destination = [\"anthropic-us\"] }}\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+                 [[flow]]\nid = \"rr2\"\nmatch = {{ class = {}, destination = [\"anthropic-us\"] }}\noutcome = \"reroute\"\nreroute_to = \"{}\"\n\
+                 [[flow]]\nid = \"rr-accept\"\nmatch = {{ categories = [\"pii\", \"pci\", \"hr\", \"uncategorised\"], destination = [\"internal-llm\", \"openai-eu-gpt\"] }}\noutcome = \"allow\"\n",
+                g.subset(&CLASSES),
+                g.pick(&["internal-llm", "openai-eu-gpt", "openai-eu-gpt"]),
+            );
+        }
+        let p = parse_policy(&text);
+        if p.file.flow.len() < 2 {
+            continue;
+        }
+        let reversed = parse_policy(&with_flows(&text, |f| f.reverse()));
+        let rotated = parse_policy(&with_flows(&text, |f| f.rotate_left(1)));
+        for _ in 0..100 {
+            let facts = gen_facts(&mut g);
+            let d = engine::evaluate(&p, &facts);
+            for (name, q) in [("reversed", &reversed), ("rotated", &rotated)] {
+                let e = engine::evaluate(q, &facts);
+                assert_eq!(semantic(&d), semantic(&e), "{name}:\n{text}\nfacts {facts:?}\nbefore {d:?}\nafter {e:?}");
+            }
+            compared += 1;
+            if d.rules.first().map(String::as_str) == Some(engine::REROUTE_FAILED) && d.rules.iter().any(|r| r == "rr2") {
+                conflicts += 1;
+            }
+            if d.would_be == Outcome::Reroute {
+                reroutes += 1;
+            }
+        }
+    }
+    assert!(compared >= 20_000, "{compared}");
+    assert!(conflicts >= 150, "requests denied by aegisq.reroute-failed: {conflicts}");
+    assert!(reroutes >= 300, "rerouted requests: {reroutes}");
 }

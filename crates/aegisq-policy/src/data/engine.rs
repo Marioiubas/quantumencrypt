@@ -647,6 +647,16 @@ fn permissive(o: Outcome) -> bool {
     o.restrictiveness() <= Outcome::AllowWithTransform.restrictiveness()
 }
 
+/// Whether every view of every part is addressed by the matching flows
+/// `matched`, whatever their outcome (FP-2): each category, source and
+/// detection of a view is covered (as in [`flow_covers`], without the
+/// transform's own categories) by a flow whose match holds on the view.
+/// A flow waiver applies only to such a request.
+fn addressed(matched: &[Matched], parts: &[ClassifiedPart]) -> bool {
+    let all: Vec<(&Flow, Outcome)> = matched.iter().map(|m| (m.flow, Outcome::Allow)).collect();
+    parts_covered(&all, parts)
+}
+
 /// Whether `w` is in force on `as_of` and in the request's scope.
 fn waiver_applies(w: &Waiver, f: &Facts) -> bool {
     let in_scope = w.scope.as_ref().is_none_or(|s| {
@@ -733,6 +743,15 @@ impl Matched<'_> {
     fn final_deny(&self) -> bool {
         self.outcome == Outcome::Deny && !self.flow.transformable && (self.flow.outcome == Outcome::Deny || !self.own_require)
     }
+}
+
+/// Whether the flows with outcome `reroute` among `flows` name more than one
+/// target (FP-4). A flow's outcome is the one it has at the request, so a
+/// reroute flow whose `require` is not met is a deny here, not a target.
+fn reroute_conflict<'f>(flows: impl IntoIterator<Item = (&'f Flow, Outcome)>) -> bool {
+    let targets: BTreeSet<Option<&String>> =
+        flows.into_iter().filter(|(_, o)| *o == Outcome::Reroute).map(|(fl, _)| fl.reroute_to.as_ref()).collect();
+    targets.len() > 1
 }
 
 /// `first`, then the other ids of `matched` in file order.
@@ -873,6 +892,14 @@ impl Ctx<'_> {
                     let mut rules = rules;
                     rules.insert(0, DEFAULT_DENY.to_string());
                     Stage::new(Outcome::Deny, rules)
+                } else if m.outcome == Outcome::Reroute && reroute_conflict(matched.iter().map(|x| (x.flow, x.outcome))) {
+                    // Two matching reroutes to different targets cannot both
+                    // be honoured, and file order must not choose (FP-4):
+                    // deny, as two classes' reroutes do (`merge_equal`).
+                    self.exercised.insert(REROUTE_FAILED.to_string());
+                    let mut rules = rules;
+                    rules.insert(0, REROUTE_FAILED.to_string());
+                    Stage::new(Outcome::Deny, rules)
                 } else if !permissive(m.outcome) {
                     let mut st = Stage::new(m.outcome, rules);
                     st.replaceable = m.outcome == Outcome::Deny && !matched.iter().any(Matched::final_deny);
@@ -897,10 +924,13 @@ impl Ctx<'_> {
         };
         if st.outcome == Outcome::Deny && st.replaceable {
             let alts: Vec<(&Flow, Outcome)> = matched.iter().filter_map(|m| self.alternative_outcome(m, d).map(|o| (m.flow, o))).collect();
-            // A reroute (the first in file order) stands in before a
-            // transform, when the alternatives cover every part (W1-19e).
+            // A reroute stands in before a transform, when the alternatives
+            // cover every part (W1-19e). Reroute alternatives to different
+            // targets conflict, and then nothing stands in (FP-4).
             let reroute = alts.iter().find(|(_, o)| *o == Outcome::Reroute).filter(|_| self.covered(&alts));
-            st.alternative = if let Some((fl, _)) = reroute {
+            st.alternative = if reroute.is_some() && reroute_conflict(alts.iter().copied()) {
+                None
+            } else if let Some((fl, _)) = reroute {
                 let mut a = Stage::new(Outcome::Reroute, rules_with(&fl.id, &matched));
                 a.reroute_to = fl.reroute_to.clone();
                 Some(Box::new(a))
@@ -915,8 +945,12 @@ impl Ctx<'_> {
             };
         }
 
-        // Flow waivers: the least restrictive grant that applies.
-        if waivable(self.p, self.r.class) {
+        // Flow waivers: the least restrictive grant that applies, and only
+        // to a request every view of which some matching flow addresses
+        // (FP-2): a waiver loosens what the policy's rules decide, never
+        // data no rule names (a source, detection or category no matching
+        // rule covers, of any outcome).
+        if waivable(self.p, self.r.class) && addressed(&matched, &self.r.parts) {
             let mut grant: Option<(Outcome, &str)> = None;
             for w in self.p.file.waiver.iter().filter(|w| w.loosens == super::format::Loosens::Flow) {
                 let Some(g) = w.grant.outcome else { continue };
@@ -997,6 +1031,14 @@ impl Ctx<'_> {
                 st.outcome = o;
                 st.reroute_to = if o == Outcome::Reroute { l.reroute_to.clone() } else { None };
                 st.rules.insert(0, l.id.clone());
+            } else if o == Outcome::Reroute && st.outcome == Outcome::Reroute && st.reroute_to != l.reroute_to {
+                // A reroute limit and a reroute flow to different targets
+                // conflict as two flows do (FP-4).
+                self.exercised.insert(REROUTE_FAILED.to_string());
+                st.clear_effects();
+                st.outcome = Outcome::Deny;
+                st.rules.insert(0, l.id.clone());
+                st.rules.insert(0, REROUTE_FAILED.to_string());
             } else {
                 st.rules.push(l.id.clone());
             }

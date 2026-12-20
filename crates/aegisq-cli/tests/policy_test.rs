@@ -130,7 +130,8 @@ fn w1_19d_uncategorised_content_is_not_waived_by_a_grant_without_categories() {
     assert_eq!(ids, vec![case], "{v:#}");
     let c = failed[0];
     assert_eq!((&c["decision"]["outcome"], &c["decision"]["would_be"]), (&"deny".into(), &"deny".into()), "{c:#}");
-    assert_eq!(c["decision"]["rules"][0], "aegisq.default-deny", "{c:#}");
+    // The org's explicit evaluation deny decides, unwaived (FP-2: the waivers lift that rule).
+    assert_eq!(c["decision"]["rules"][0], "conf-to-anthropic-us-denied", "{c:#}");
     assert_eq!(c["decision"]["waivers"], serde_json::json!([]), "{c:#}");
     // With the examples as committed, the case passes through the named grant.
     let out = support(&["--format", "json"]);
