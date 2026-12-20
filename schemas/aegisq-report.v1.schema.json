@@ -519,32 +519,99 @@
       ]
     },
     "Coverage": {
-      "description": "What a scan analysed and what it left out (DISCOVERY_ACCURACY_REPORT\nDA-1 and DA-2).",
+      "description": "What a scan analysed and what it left out (DISCOVERY_ACCURACY_REPORT\nDA-1 and DA-2), measured against a declared scope.\n\nCompleteness is measured against [`Scope`]: what the user asked to scan\nand the documented defaults. Things the scope excludes are listed in\n`scope_exclusions`; things it covers that were nevertheless not\nanalysed are `coverage_failures`, and any of them makes the scan\nincomplete. Neither status is a security verdict: a complete scan is\nnot complete detection, and an incomplete one is inconclusive.",
       "type": "object",
       "properties": {
-        "also_not_analysed": {
-          "description": "What was left out by design or by the user's choice (version-control\nmetadata, `--exclude`, binaries in no format AegisQ reads, links),\none line each. These do not make the scan incomplete.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "complete": {
-          "description": "False when the scan left out something it would otherwise have\nanalysed: files in languages without rules, dependency or build\ndirectories, files over the size limit, unreadable files or\ndirectories, or files whose syntax analysis failed.",
+          "description": "False when anything inside the declared scope was not analysed\n(`coverage_failures` is not empty).",
           "type": "boolean"
         },
-        "incomplete_because": {
-          "description": "Why the scan is incomplete, one line each; empty when it is complete.",
+        "coverage_failures": {
+          "description": "Unexpected gaps inside the declared scope.",
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/CoverageItem"
+          }
+        },
+        "evidence_status": {
+          "description": "What the evidence can support: `complete-for-declared-scope`, or\n`inconclusive` when the scan is incomplete. No flag changes it.",
+          "$ref": "#/$defs/EvidenceStatus"
+        },
+        "gate": {
+          "description": "The exit-status gate this run applied, when it is known.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Gate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "description": "The scope against which completeness is measured.",
+          "$ref": "#/$defs/Scope"
+        },
+        "scope_exclusions": {
+          "description": "Intentional exclusions, each with the flag or documented default\nthat declared it. Not analysed, but not failures.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageItem"
           }
         }
       },
       "required": [
         "complete",
-        "incomplete_because",
-        "also_not_analysed"
+        "evidence_status",
+        "scope",
+        "coverage_failures",
+        "scope_exclusions"
+      ]
+    },
+    "CoverageItem": {
+      "description": "One kind of thing a scan did not analyse.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "declared_by": {
+          "description": "For a scope exclusion: the flag or documented default behind it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detail": {
+          "description": "One human-readable line.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Stable, kebab-case (`unsupported-language`, `excluded-path`...).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "count",
+        "detail"
+      ]
+    },
+    "EvidenceStatus": {
+      "description": "What a scan's evidence can support.",
+      "oneOf": [
+        {
+          "description": "Everything inside the declared scope was analysed. Still not proof\nof security: the rules find only the patterns they match.",
+          "type": "string",
+          "const": "complete-for-declared-scope"
+        },
+        {
+          "description": "Something inside the declared scope was not analysed: a missing\nfinding proves nothing about it.",
+          "type": "string",
+          "const": "inconclusive"
+        }
       ]
     },
     "Exposure": {
@@ -600,6 +667,68 @@
         "hmac",
         "kdf",
         "other"
+      ]
+    },
+    "Gate": {
+      "description": "The exit-status gate a scan applied (`--fail-on`, `--fail-on-incomplete`,\n`--allow-incomplete`).",
+      "type": "object",
+      "properties": {
+        "allow_incomplete": {
+          "description": "`--allow-incomplete` was given. It changes the exit status only:\nnever `complete` or `evidence_status`.",
+          "type": "boolean"
+        },
+        "fail_on": {
+          "description": "The `--fail-on` threshold, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fail_on_incomplete": {
+          "description": "An incomplete scan trips the gate: implied by `--fail-on`, or given\nas `--fail-on-incomplete`, unless `--allow-incomplete`.",
+          "type": "boolean"
+        },
+        "outcome": {
+          "$ref": "#/$defs/GateOutcome"
+        },
+        "tripped_by": {
+          "description": "Why the gate tripped, one line each; empty unless it did.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "fail_on_incomplete",
+        "allow_incomplete",
+        "outcome",
+        "tripped_by"
+      ]
+    },
+    "GateOutcome": {
+      "description": "What the gate decided.",
+      "oneOf": [
+        {
+          "description": "No gate flag: an exploratory scan, exit status 0 whatever it found.",
+          "type": "string",
+          "const": "not-gated"
+        },
+        {
+          "description": "Exit status 1.",
+          "type": "string",
+          "const": "tripped"
+        },
+        {
+          "description": "No finding at or above the threshold, and the scan is complete for\nits declared scope. Not a proof of security.",
+          "type": "string",
+          "const": "passed-for-declared-scope"
+        },
+        {
+          "description": "No finding at or above the threshold in what was analysed, but the\nscan is incomplete and `--allow-incomplete` let it exit 0: advisory\nonly, never a pass.",
+          "type": "string",
+          "const": "inconclusive"
+        }
       ]
     },
     "Horizon": {
@@ -796,6 +925,50 @@
           "type": "string",
           "const": "unknown"
         }
+      ]
+    },
+    "Scope": {
+      "description": "The scope a scan's completeness is measured against.",
+      "type": "object",
+      "properties": {
+        "exclude": {
+          "description": "`--exclude` patterns: paths they match are out of scope.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "include_tfstate": {
+          "description": "`--include-tfstate`: Terraform state is read.",
+          "type": "boolean"
+        },
+        "include_vendored": {
+          "description": "`--include-vendored`: dependency and build directories are in scope.",
+          "type": "boolean"
+        },
+        "languages_with_rules": {
+          "description": "Source languages with rules; files in other languages are coverage\nfailures.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "statement": {
+          "description": "One line saying what the scope is.",
+          "type": "string"
+        },
+        "syntax_analysis": {
+          "description": "Syntax-aware analysis is on (no `--no-syntax`).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "statement",
+        "include_vendored",
+        "exclude",
+        "include_tfstate",
+        "syntax_analysis",
+        "languages_with_rules"
       ]
     },
     "ScopeSummary": {

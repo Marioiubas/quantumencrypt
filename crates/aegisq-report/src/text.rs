@@ -48,10 +48,30 @@ pub fn to_text(report: &Report, min: Priority) -> String {
     );
     let _ = writeln!(o);
 
-    if let Some(c) = report.coverage.as_ref().filter(|c| !c.complete) {
-        let _ = writeln!(o, "  INCOMPLETE SCAN: not everything was analysed, so a missing finding proves nothing about what was left out:");
-        for r in &c.incomplete_because {
-            let _ = writeln!(o, "    - {r}");
+    if let Some(c) = &report.coverage {
+        if c.complete {
+            let _ = writeln!(
+                o,
+                "  Coverage: complete for the declared scope. Not complete detection: the rules find only the patterns they match."
+            );
+        } else {
+            let _ = writeln!(
+                o,
+                "  INCOMPLETE SCAN (evidence: inconclusive): not everything in the declared scope was analysed, so a missing finding proves nothing about what was left out:"
+            );
+            for r in c.incomplete_because() {
+                let _ = writeln!(o, "    - {r}");
+            }
+        }
+        let _ = writeln!(o, "  Scope: {}", c.scope.statement);
+        if !c.scope_exclusions.is_empty() {
+            let _ = writeln!(o, "  Declared out of scope:");
+            for x in &c.scope_exclusions {
+                let _ = writeln!(o, "    - {} ({})", x.detail, x.declared_by.as_deref().unwrap_or("declared"));
+            }
+        }
+        if let Some(g) = &c.gate {
+            let _ = writeln!(o, "  Gate: {}", g.outcome.label());
         }
         let _ = writeln!(o);
     }

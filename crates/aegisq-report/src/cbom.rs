@@ -440,7 +440,13 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
     // reason when it is not.
     if let Some(c) = &report.coverage {
         meta_props.push(prop("coverage.complete", c.complete));
-        meta_props.extend(c.incomplete_because.iter().map(|r| prop("coverage.incompleteBecause", r)));
+        meta_props.push(prop("coverage.evidenceStatus", evidence_label(c.evidence_status)));
+        meta_props.push(prop("coverage.scope", &c.scope.statement));
+        meta_props.extend(c.incomplete_because().map(|r| prop("coverage.failure", r)));
+        meta_props.extend(c.scope_exclusions.iter().map(|x| prop("coverage.scopeExclusion", &x.detail)));
+        if let Some(g) = &c.gate {
+            meta_props.push(prop("coverage.gate", g.outcome.label()));
+        }
     }
 
     json!({
@@ -488,6 +494,13 @@ pub fn to_cbom_reproducible(report: &Report) -> Value {
     let serial = content_serial(&doc);
     doc["serialNumber"] = json!(format!("urn:uuid:{serial}"));
     doc
+}
+
+fn evidence_label(e: crate::EvidenceStatus) -> &'static str {
+    match e {
+        crate::EvidenceStatus::CompleteForDeclaredScope => "complete-for-declared-scope",
+        crate::EvidenceStatus::Inconclusive => "inconclusive",
+    }
 }
 
 #[cfg(test)]

@@ -4,8 +4,9 @@ use super::{emit, now_utc, parse_priority, resolve_policy, OutputArgs, PolicyArg
 use aegisq_core::AiAsset;
 use aegisq_discovery::binary::oci;
 use aegisq_discovery::{scan, scan_kms_exports, ScanOptions, ScanResult};
+use aegisq_discovery::{GapClass, LANGUAGES_WITH_RULES};
 use aegisq_policy::assess_all;
-use aegisq_report::{Coverage, Report};
+use aegisq_report::{Coverage, CoverageItem, Gate, GateOutcome, Report, Scope};
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -40,10 +41,17 @@ pub struct ScanArgs {
     no_syntax: bool,
     /// Exit with status 1 if the scan is incomplete: files in languages
     /// without rules, dependency or build directories not entered, or files
-    /// too large, unreadable or without syntax analysis. The report says
-    /// what was left out in every format either way.
+    /// too large, unreadable or without syntax analysis. Implied by
+    /// --fail-on. The report says what was left out in every format either
+    /// way.
     #[arg(long)]
     fail_on_incomplete: bool,
+    /// With --fail-on, do not fail because the scan is incomplete: for
+    /// advisory runs only. Findings at or above the threshold still fail.
+    /// The report still says the scan is incomplete and its evidence
+    /// inconclusive: this is never a pass.
+    #[arg(long, requires = "fail_on", conflicts_with = "fail_on_incomplete")]
+    allow_incomplete: bool,
     /// Also read Terraform state (*.tfstate) for KMS and TLS key specs,
     /// through the same attribute allow-list as .tf files. State can hold
     /// secrets and private keys in plain text, so it is skipped by default;
@@ -301,7 +309,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         .unwrap_or_else(|| target.display().to_string());
     let assessed = assess_all(result.findings, &policy);
     let policy_source = policy_path.map(|p| p.display().to_string());
-    let coverage = Coverage::new(result.stats.incomplete_because(), result.stats.also_not_analysed());
+    let coverage = coverage(&a, &result.stats);
     let mut report = Report::new(
         subject,
         now.format(&Rfc3339)?,
@@ -312,6 +320,8 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         result.warnings,
     )
     .with_coverage(coverage);
+    let gate = gate(&a, &report)?;
+    report = report.with_gate(gate);
     if let Some(assets) = ai_assets {
         report = report.with_ai_assets(assets);
     }
@@ -338,11 +348,106 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         }
     }
     let code = emit(&report, &a.out, reproducible)?;
-    if let Some(c) = report.coverage.as_ref().filter(|c| !c.complete) {
-        eprintln!("aegisq: incomplete scan: {}", c.incomplete_because.join("; "));
-        if a.fail_on_incomplete {
-            return Ok(ExitCode::from(1));
+    let Some(c) = &report.coverage else { return Ok(code) };
+    if !c.complete {
+        let why: Vec<&str> = c.incomplete_because().collect();
+        eprintln!("aegisq: incomplete scan, the evidence is inconclusive: {}", why.join("; "));
+    }
+    let Some(g) = &c.gate else { return Ok(code) };
+    if g.tripped_by.iter().any(|t| t == INCOMPLETE_TRIP) && !a.fail_on_incomplete {
+        eprintln!(
+            "aegisq: --fail-on also fails an incomplete scan; --allow-incomplete exits 0 for advisory runs, \
+             without making the scan complete"
+        );
+    }
+    if g.outcome == GateOutcome::Inconclusive {
+        eprintln!(
+            "aegisq: --allow-incomplete: exit status 0 although the scan is incomplete; this is not a security \
+             pass, and the report still says the evidence is inconclusive"
+        );
+    }
+    Ok(if g.outcome == GateOutcome::Tripped { ExitCode::from(1) } else { code })
+}
+
+/// The `tripped_by` line of an incomplete scan.
+const INCOMPLETE_TRIP: &str = "incomplete scan: the evidence is inconclusive";
+
+/// What the scan analysed and left out, against the scope its flags
+/// declare.
+fn coverage(a: &ScanArgs, stats: &aegisq_discovery::ScanStats) -> Coverage {
+    let mut statement = String::from("every file under the scan target");
+    if a.include_vendored {
+        statement.push_str(", dependency and build directories included and entered (--include-vendored)");
+    } else {
+        statement.push_str(", dependency and build directories included (not entered without --include-vendored)");
+    }
+    statement.push_str(", except: ");
+    if !a.exclude.is_empty() {
+        statement.push_str(&format!("paths matching --exclude ({}); ", a.exclude.join(", ")));
+    }
+    if !a.include_tfstate {
+        statement.push_str("Terraform state (without --include-tfstate); ");
+    }
+    statement.push_str(
+        "version-control and tool-cache directories; binaries and text in formats without rules; links and \
+         special files. Analysed with the rules for source in ",
+    );
+    statement.push_str(&LANGUAGES_WITH_RULES.join(", "));
+    statement.push_str(" and the configuration, manifest, certificate, key, binary and archive formats AegisQ reads");
+    if a.no_syntax {
+        statement.push_str(", line rules only (--no-syntax)");
+    }
+    statement.push('.');
+    let scope = Scope {
+        statement,
+        include_vendored: a.include_vendored,
+        exclude: a.exclude.clone(),
+        include_tfstate: a.include_tfstate,
+        syntax_analysis: !a.no_syntax,
+        languages_with_rules: LANGUAGES_WITH_RULES.iter().map(|l| l.to_string()).collect(),
+    };
+    let (mut failures, mut exclusions) = (Vec::new(), Vec::new());
+    for g in stats.coverage_gaps() {
+        let item = CoverageItem { kind: g.kind.into(), count: g.count, detail: g.detail, declared_by: g.declared_by.map(Into::into) };
+        match g.class {
+            GapClass::Failure => failures.push(item),
+            GapClass::ScopeExclusion => exclusions.push(item),
         }
     }
-    Ok(code)
+    Coverage::new(scope, failures, exclusions)
+}
+
+/// The exit-status gate: `--fail-on` fails on findings at or above the
+/// threshold and, unless `--allow-incomplete`, on an incomplete scan;
+/// `--fail-on-incomplete` fails on an incomplete scan alone. Without either,
+/// a scan is exploratory and never fails on what it found.
+fn gate(a: &ScanArgs, report: &Report) -> Result<Gate> {
+    let threshold = a.out.fail_on.as_deref().map(parse_priority).transpose()?;
+    let fail_on_incomplete = (threshold.is_some() && !a.allow_incomplete) || a.fail_on_incomplete;
+    let mut tripped_by = Vec::new();
+    if let Some(t) = threshold {
+        let hits = report.active().filter(|f| f.assessment.priority <= t).count();
+        if hits > 0 {
+            tripped_by.push(format!("{hits} finding(s) at or above '{}'", t.label()));
+        }
+    }
+    if fail_on_incomplete && report.is_incomplete() {
+        tripped_by.push(INCOMPLETE_TRIP.into());
+    }
+    let outcome = if threshold.is_none() && !a.fail_on_incomplete {
+        GateOutcome::NotGated
+    } else if !tripped_by.is_empty() {
+        GateOutcome::Tripped
+    } else if report.is_incomplete() {
+        GateOutcome::Inconclusive
+    } else {
+        GateOutcome::PassedForDeclaredScope
+    };
+    Ok(Gate {
+        fail_on: threshold.map(|t| t.label().to_string()),
+        fail_on_incomplete,
+        allow_incomplete: a.allow_incomplete,
+        outcome,
+        tripped_by,
+    })
 }

@@ -58,7 +58,7 @@ Options:
 
 Exit status:
   0  success: nothing tripped a gate
-  1  a gate tripped: --fail-on, --fail-on-new, --fail-on-incomplete, a policy violation, a failed known-answer or size check
+  1  a gate tripped: --fail-on (a finding at or above it, or an incomplete scan unless --allow-incomplete), --fail-on-incomplete, --fail-on-new, a policy violation, a failed known-answer or size check
   2  a usage, configuration or allow-list error, including a refused probe target
 ```
 
@@ -90,7 +90,7 @@ Options:
       --min-priority <MIN_PRIORITY>
           Hide findings below this priority in text output [default: low]
       --fail-on <FAIL_ON>
-          Exit with status 1 if any finding is at or above this priority
+          Exit with status 1 if any finding is at or above this priority. For `scan`, also if the scan is incomplete (see --allow-incomplete)
   -c, --config <CONFIG>
           Policy file. `scan` defaults to <path>/aegisq.toml when present
       --data-lifetime <DATA_LIFETIME>
@@ -106,7 +106,9 @@ Options:
       --no-syntax
           Use line rules only: no syntax-aware parsing of any language
       --fail-on-incomplete
-          Exit with status 1 if the scan is incomplete: files in languages without rules, dependency or build directories not entered, or files too large, unreadable or without syntax analysis. The report says what was left out in every format either way
+          Exit with status 1 if the scan is incomplete: files in languages without rules, dependency or build directories not entered, or files too large, unreadable or without syntax analysis. Implied by --fail-on. The report says what was left out in every format either way
+      --allow-incomplete
+          With --fail-on, do not fail because the scan is incomplete: for advisory runs only. Findings at or above the threshold still fail. The report still says the scan is incomplete and its evidence inconclusive: this is never a pass
       --include-tfstate
           Also read Terraform state (*.tfstate) for KMS and TLS key specs, through the same attribute allow-list as .tf files. State can hold secrets and private keys in plain text, so it is skipped by default; no other value from it reaches the report
       --kms-export <FILE>
@@ -149,7 +151,7 @@ Options:
       --min-priority <MIN_PRIORITY>
           Hide findings below this priority in text output [default: low]
       --fail-on <FAIL_ON>
-          Exit with status 1 if any finding is at or above this priority
+          Exit with status 1 if any finding is at or above this priority. For `scan`, also if the scan is incomplete (see --allow-incomplete)
   -c, --config <CONFIG>
           Policy file. `scan` defaults to <path>/aegisq.toml when present
       --data-lifetime <DATA_LIFETIME>
@@ -395,7 +397,7 @@ Options:
       --min-priority <MIN_PRIORITY>
           Hide findings below this priority in text output [default: low]
       --fail-on <FAIL_ON>
-          Exit with status 1 if any finding is at or above this priority
+          Exit with status 1 if any finding is at or above this priority. For `scan`, also if the scan is incomplete (see --allow-incomplete)
   -c, --config <CONFIG>
           Policy file. `scan` defaults to <path>/aegisq.toml when present
       --data-lifetime <DATA_LIFETIME>
@@ -411,7 +413,9 @@ Options:
       --no-syntax
           Use line rules only: no syntax-aware parsing of any language
       --fail-on-incomplete
-          Exit with status 1 if the scan is incomplete: files in languages without rules, dependency or build directories not entered, or files too large, unreadable or without syntax analysis. The report says what was left out in every format either way
+          Exit with status 1 if the scan is incomplete: files in languages without rules, dependency or build directories not entered, or files too large, unreadable or without syntax analysis. Implied by --fail-on. The report says what was left out in every format either way
+      --allow-incomplete
+          With --fail-on, do not fail because the scan is incomplete: for advisory runs only. Findings at or above the threshold still fail. The report still says the scan is incomplete and its evidence inconclusive: this is never a pass
       --include-tfstate
           Also read Terraform state (*.tfstate) for KMS and TLS key specs, through the same attribute allow-list as .tf files. State can hold secrets and private keys in plain text, so it is skipped by default; no other value from it reaches the report
       --kms-export <FILE>

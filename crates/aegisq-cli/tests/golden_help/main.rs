@@ -234,7 +234,7 @@ fn top_level_help_documents_the_exit_codes() {
     for line in [
         "Exit status:",
         "  0  success: nothing tripped a gate",
-        "  1  a gate tripped: --fail-on, --fail-on-new, --fail-on-incomplete, a policy violation, a failed known-answer or size check",
+        "  1  a gate tripped: --fail-on (a finding at or above it, or an incomplete scan unless --allow-incomplete), --fail-on-incomplete, --fail-on-new, a policy violation, a failed known-answer or size check",
         "  2  a usage, configuration or allow-list error, including a refused probe target",
     ] {
         assert!(help.lines().any(|l| l == line), "the top-level --help lacks {line:?}:\n{help}");

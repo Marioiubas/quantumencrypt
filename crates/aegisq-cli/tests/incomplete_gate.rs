@@ -1,0 +1,245 @@
+//! The completeness gate of `aegisq scan` (docs/MIGRATING.md, "--fail-on
+//! also fails an incomplete scan"):
+//!
+//! * without a gate flag a scan is exploratory: exit status 0 whatever it
+//!   found, with the completeness verdict in every output format;
+//! * `--fail-on X` fails on a finding at or above X and on an incomplete
+//!   scan;
+//! * `--fail-on-incomplete` fails on an incomplete scan alone;
+//! * `--allow-incomplete` (with `--fail-on` only) lets an incomplete scan
+//!   exit 0 for advisory runs, but never changes the reported coverage: the
+//!   evidence stays `inconclusive` and the gate outcome is never a pass;
+//! * intentional, declared scope exclusions (`--exclude`, documented
+//!   defaults) are reported apart from coverage failures and do not make a
+//!   scan incomplete.
+
+use serde_json::Value;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn aegisq(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_aegisq")).args(args).env_remove("SOURCE_DATE_EPOCH").output().expect("run aegisq")
+}
+
+fn code(out: &Output) -> i32 {
+    out.status.code().expect("aegisq exited normally")
+}
+
+fn run(args: &[&str]) -> (i32, String, String) {
+    let out = aegisq(args);
+    (code(&out), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+}
+
+fn expect(args: &[&str], want: i32) -> (String, String) {
+    let (got, stdout, stderr) = run(args);
+    assert_eq!(got, want, "aegisq {args:?}\nstdout: {stdout}\nstderr: {stderr}");
+    (stdout, stderr)
+}
+
+fn json(args: &[&str]) -> Value {
+    let mut a = args.to_vec();
+    a.extend(["--format", "json"]);
+    let (_, stdout, stderr) = run(&a);
+    serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}\n{stderr}"))
+}
+
+/// A tree with one finding of priority `info` (SHA-256), plus whatever
+/// `extra` adds.
+fn tree(extra: &[(&str, &str)]) -> tempfile::TempDir {
+    let t = tempfile::tempdir().unwrap();
+    write(t.path(), "src/a.py", "import hashlib\nh = hashlib.sha256(b'x')\n");
+    for (p, body) in extra {
+        write(t.path(), p, body);
+    }
+    t
+}
+
+fn write(root: &Path, rel: &str, body: &str) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, body).unwrap();
+}
+
+const SWIFT: (&str, &str) = ("app/x.swift", "import CryptoKit\nlet k = P256.Signing.PrivateKey()\n");
+const VENDORED: (&str, &str) = ("node_modules/k/k.js", "crypto.generateKeyPairSync('rsa', { modulusLength: 1024 })\n");
+const RSA: (&str, &str) = (
+    "src/b.py",
+    "from cryptography.hazmat.primitives.asymmetric import rsa\nk = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n",
+);
+
+fn s(p: &tempfile::TempDir) -> &str {
+    p.path().to_str().unwrap()
+}
+
+#[test]
+fn without_a_gate_an_incomplete_scan_is_exploratory_and_says_so() {
+    let t = tree(&[SWIFT, VENDORED]);
+    let (stdout, stderr) = expect(&["scan", s(&t)], 0);
+    assert!(stdout.contains("INCOMPLETE SCAN (evidence: inconclusive)"), "{stdout}");
+    assert!(stdout.contains("1 file in languages AegisQ has no rules for (swift 1)"), "{stdout}");
+    assert!(stdout.contains("1 dependency or build directory was not entered"), "{stdout}");
+    assert!(stdout.contains("Scope: every file under the scan target"), "{stdout}");
+    assert!(stdout.contains("Gate: not gated"), "{stdout}");
+    assert!(stderr.contains("incomplete scan, the evidence is inconclusive"), "{stderr}");
+    let r = json(&["scan", s(&t)]);
+    let c = &r["coverage"];
+    assert_eq!(c["complete"], false);
+    assert_eq!(c["evidence_status"], "inconclusive");
+    assert_eq!(c["gate"]["outcome"], "not-gated");
+    let kinds: Vec<&str> = c["coverage_failures"].as_array().unwrap().iter().map(|i| i["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["unsupported-language", "dependency-directory"]);
+    assert_eq!(r["stats"]["skipped_directories"], serde_json::json!(["node_modules"]));
+}
+
+#[test]
+fn fail_on_implies_fail_on_incomplete() {
+    let t = tree(&[SWIFT]);
+    // Only an `info` finding: below every threshold, so only incompleteness trips.
+    for threshold in ["critical", "high", "medium", "low", "info"] {
+        let (_, stderr) = expect(&["scan", s(&t), "--fail-on", threshold], 1);
+        assert!(stderr.contains("--fail-on also fails an incomplete scan"), "{stderr}");
+    }
+    let g = &json(&["scan", s(&t), "--fail-on", "high"])["coverage"]["gate"];
+    assert_eq!(g["outcome"], "tripped");
+    assert_eq!(g["fail_on_incomplete"], true);
+    assert_eq!(g["tripped_by"], serde_json::json!(["incomplete scan: the evidence is inconclusive"]));
+}
+
+#[test]
+fn an_incomplete_scan_without_findings_fails_the_gate() {
+    let t = tempfile::tempdir().unwrap();
+    write(t.path(), SWIFT.0, SWIFT.1);
+    let r = json(&["scan", s(&t)]);
+    assert_eq!(r["findings"].as_array().unwrap().len(), 0);
+    let (stdout, _) = expect(&["scan", s(&t), "--fail-on", "critical"], 1);
+    assert!(stdout.contains("in what was analysed"), "{stdout}");
+    expect(&["scan", s(&t), "--fail-on-incomplete"], 1);
+    expect(&["scan", s(&t)], 0);
+}
+
+#[test]
+fn severity_thresholds_on_a_complete_scan() {
+    let low = tree(&[]);
+    expect(&["scan", s(&low), "--fail-on", "high"], 0);
+    expect(&["scan", s(&low), "--fail-on", "info"], 1);
+    let g = &json(&["scan", s(&low), "--fail-on", "high"])["coverage"]["gate"];
+    assert_eq!(g["outcome"], "passed-for-declared-scope");
+    let high = tree(&[RSA]);
+    expect(&["scan", s(&high), "--fail-on", "high"], 1);
+    expect(&["scan", s(&high), "--fail-on", "critical"], 0);
+    expect(&["scan", s(&high), "--fail-on-incomplete"], 0);
+    let g = &json(&["scan", s(&high), "--fail-on", "medium"])["coverage"]["gate"];
+    assert_eq!(g["tripped_by"], serde_json::json!(["1 finding(s) at or above 'medium'"]));
+}
+
+#[test]
+fn allow_incomplete_changes_the_exit_status_only() {
+    let t = tree(&[SWIFT, VENDORED]);
+    let (stdout, stderr) = expect(&["scan", s(&t), "--fail-on", "high", "--allow-incomplete"], 0);
+    assert!(stdout.contains("INCOMPLETE SCAN (evidence: inconclusive)"), "{stdout}");
+    assert!(stdout.contains("Gate: inconclusive"), "{stdout}");
+    assert!(stderr.contains("this is not a security pass"), "{stderr}");
+    let plain = json(&["scan", s(&t)]);
+    let allowed = json(&["scan", s(&t), "--fail-on", "high", "--allow-incomplete"]);
+    for key in ["complete", "evidence_status", "scope", "coverage_failures", "scope_exclusions"] {
+        assert_eq!(allowed["coverage"][key], plain["coverage"][key], "{key}");
+    }
+    assert_eq!(allowed["coverage"]["evidence_status"], "inconclusive");
+    let g = &allowed["coverage"]["gate"];
+    assert_eq!(
+        (g["outcome"].as_str(), g["allow_incomplete"].as_bool(), g["fail_on_incomplete"].as_bool()),
+        (Some("inconclusive"), Some(true), Some(false))
+    );
+    // Findings at or above the threshold still fail.
+    let t = tree(&[SWIFT, RSA]);
+    expect(&["scan", s(&t), "--fail-on", "high", "--allow-incomplete"], 1);
+    // On a complete scan it changes nothing.
+    let t = tree(&[]);
+    let g = &json(&["scan", s(&t), "--fail-on", "high", "--allow-incomplete"])["coverage"]["gate"];
+    assert_eq!(g["outcome"], "passed-for-declared-scope");
+}
+
+#[test]
+fn conflicting_or_meaningless_flags_are_usage_errors() {
+    let t = tree(&[SWIFT]);
+    let (_, stderr) = expect(&["scan", s(&t), "--allow-incomplete"], 2);
+    assert!(stderr.contains("--fail-on"), "{stderr}");
+    expect(&["scan", s(&t), "--fail-on-incomplete", "--allow-incomplete"], 2);
+    expect(&["scan", s(&t), "--fail-on", "high", "--fail-on-incomplete", "--allow-incomplete"], 2);
+    // Both gates together are consistent: the stricter one.
+    expect(&["scan", s(&t), "--fail-on", "critical", "--fail-on-incomplete"], 1);
+}
+
+#[test]
+fn declared_scope_exclusions_are_not_coverage_failures() {
+    let t = tree(&[VENDORED, ("plan.tfstate", "{}"), ("docs/x.swift", SWIFT.1)]);
+    // node_modules is a coverage failure until --exclude declares it out of scope.
+    expect(&["scan", s(&t), "--fail-on", "high", "--exclude", "docs/**"], 1);
+    let args = ["scan", s(&t), "--fail-on", "high", "--exclude", "docs/**", "--exclude", "node_modules"];
+    let (stdout, _) = expect(&args, 0);
+    assert!(stdout.contains("Coverage: complete for the declared scope"), "{stdout}");
+    assert!(stdout.contains("Declared out of scope:"), "{stdout}");
+    let r = json(&args);
+    let c = &r["coverage"];
+    assert_eq!(c["evidence_status"], "complete-for-declared-scope");
+    assert_eq!(c["coverage_failures"], serde_json::json!([]));
+    assert_eq!(c["scope"]["exclude"], serde_json::json!(["docs/**", "node_modules"]));
+    let x: Vec<(&str, &str)> = c["scope_exclusions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["kind"].as_str().unwrap(), i["declared_by"].as_str().unwrap()))
+        .collect();
+    assert!(x.contains(&("excluded-path", "--exclude")), "{x:?}");
+    assert!(x.contains(&("excluded-directory", "--exclude")), "{x:?}");
+    assert!(x.iter().any(|(k, d)| *k == "terraform-state" && d.contains("--include-tfstate")), "{x:?}");
+    assert_eq!(c["gate"]["outcome"], "passed-for-declared-scope");
+}
+
+#[test]
+fn every_output_format_carries_the_verdict_the_scope_and_the_gate() {
+    let t = tree(&[SWIFT]);
+    let dir = tempfile::tempdir().unwrap();
+    let out = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+    let (cbom, sarif, md, js) = (out("r.cdx.json"), out("r.sarif"), out("r.md"), out("r.json"));
+    let (text, _) = expect(
+        &["scan", s(&t), "--fail-on", "high", "--allow-incomplete", "--cbom", &cbom, "--sarif", &sarif, "--markdown", &md, "--json", &js],
+        0,
+    );
+    let read = |p: &str| std::fs::read_to_string(p).unwrap();
+    // Text.
+    for want in ["INCOMPLETE SCAN (evidence: inconclusive)", "Scope: ", "Gate: inconclusive"] {
+        assert!(text.contains(want), "text lacks {want:?}: {text}");
+    }
+    // Markdown.
+    let md = read(&md);
+    for want in ["**Incomplete scan: the evidence is inconclusive.**", "**Scope:**", "**Gate:** inconclusive"] {
+        assert!(md.contains(want), "markdown lacks {want:?}: {md}");
+    }
+    // JSON.
+    let js: Value = serde_json::from_str(&read(&js)).unwrap();
+    assert_eq!(js["coverage"]["evidence_status"], "inconclusive");
+    assert!(js["coverage"]["scope"]["statement"].as_str().unwrap().starts_with("every file under the scan target"));
+    assert_eq!(js["coverage"]["gate"]["outcome"], "inconclusive");
+    // SARIF: a warning notification, and the whole coverage in the run's properties.
+    let sarif: Value = serde_json::from_str(&read(&sarif)).unwrap();
+    let run = &sarif["runs"][0];
+    let note = &run["invocations"][0]["toolExecutionNotifications"][0];
+    assert_eq!(note["level"], "warning");
+    assert!(note["message"]["text"].as_str().unwrap().starts_with("Incomplete scan (evidence inconclusive)"));
+    assert_eq!(run["properties"]["aegisq:coverage"], js["coverage"]);
+    // CycloneDX: metadata properties.
+    let cbom: Value = serde_json::from_str(&read(&cbom)).unwrap();
+    let props: Vec<(String, String)> = cbom["metadata"]["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["name"].as_str().unwrap().into(), p["value"].as_str().unwrap().into()))
+        .collect();
+    let has = |n: &str, v: &str| props.iter().any(|(pn, pv)| pn == n && pv.starts_with(v));
+    assert!(has("aegisq:coverage.complete", "false"), "{props:?}");
+    assert!(has("aegisq:coverage.evidenceStatus", "inconclusive"), "{props:?}");
+    assert!(has("aegisq:coverage.scope", "every file under the scan target"), "{props:?}");
+    assert!(has("aegisq:coverage.failure", "1 file in languages"), "{props:?}");
+    assert!(has("aegisq:coverage.gate", "inconclusive"), "{props:?}");
+}

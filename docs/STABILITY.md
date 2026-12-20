@@ -38,11 +38,24 @@ feature sets is pinned in `help/<command>@<features>.txt` where it differs.
 | Code | Meaning |
 |---|---|
 | 0 | Success: nothing tripped a gate. |
-| 1 | A gate tripped: `--fail-on`, `diff --fail-on-new`, a `policy check` violation, a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
+| 1 | A gate tripped: `--fail-on` (for `scan`, a finding at or above it, or an incomplete scan unless `--allow-incomplete`), `scan --fail-on-incomplete`, `diff --fail-on-new`, a `policy check` violation, a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
 | 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, and an unsigned input under `--require-signed`. |
 
 `aegisq --help` prints this table. Enforced by `cli_contract.rs` (one case
 per gate and error class) and by the pinned top-level help.
+
+**Exception: `scan --fail-on` and incomplete scans (1.1).** From 1.1,
+`aegisq scan --fail-on X` also exits 1 when the scan is incomplete, where
+1.0 exited 0 if no finding was at or above X. This changes the exit code of
+an existing flag without a deprecation period or a major release, which
+rule 3 below would otherwise require. The owner approved the exception on
+2026-12-20 because the 1.0 behaviour let a CI gate pass on code AegisQ
+never analysed (docs/DISCOVERY_ACCURACY_REPORT.md, DA-1 and DA-2), which is
+a security defect rather than a compatibility choice. `--allow-incomplete`
+restores the exit status for advisory runs without changing what the
+report says. [MIGRATING.md](MIGRATING.md#110-scan---fail-on-also-fails-an-incomplete-scan)
+says what to do; `crates/aegisq-cli/tests/incomplete_gate.rs` pins the
+behaviour.
 
 ### Report formats
 

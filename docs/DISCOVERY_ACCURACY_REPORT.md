@@ -98,7 +98,7 @@ By language, holdout recall runs from 0.69 (Go, 13 labels) to 1.00 (TypeScript, 
 
 Measured at `d60854e` with the release binary.
 
-**Status (2026-12-20, after this report): DA-1, DA-2 and DA-3 fixed** as the proposal below describes, with `--fail-on-incomplete` off by default. Every skip is counted in `stats`, every scan report carries `coverage` (`complete` and the reasons) in JSON, CBOM, SARIF, text and Markdown, and the Markdown limitations name every parsed language. See [THREAT_MODEL.md](THREAT_MODEL.md) T46 for the tests and the residual risk. The measurements below are kept as they were taken.
+**Status (2026-12-20, after this report): DA-1, DA-2 and DA-3 fixed** as the proposal below describes. Every skip is counted in `stats`, every scan report carries `coverage` in JSON, CBOM, SARIF, text and Markdown (the declared scope, the coverage failures that make a scan incomplete and its evidence `inconclusive`, the declared scope exclusions, and the gate), and the Markdown limitations name every parsed language. The owner then decided (same day) that `--fail-on` implies `--fail-on-incomplete`, with `--allow-incomplete` as an advisory override that never changes the reported coverage (docs/MIGRATING.md). See [THREAT_MODEL.md](THREAT_MODEL.md) T46 for the tests and the residual risk. The measurements below are kept as they were taken.
 
 **DA-1. Files in unsupported languages are dropped silently.** A directory holding `x.swift` (CryptoKit P-256) and `m.ex` (`:crypto.generate_key(:rsa, {1024, 65537})`) gives:
 
@@ -120,7 +120,7 @@ The only trace is the difference between `files_seen` and `files_scanned` in JSO
 
 1. Count each skip by reason, unsupported language and pruned directories included, and list the languages that were skipped with their file counts.
 2. Put a `complete: false` flag with the reasons in JSON and CBOM, a run-level note in SARIF, and a banner above the findings in text and Markdown ("N files were not analysed: ...").
-3. Add a flag so that an incomplete scan fails a CI gate (for example `--fail-on-incomplete`), and decide whether it should be the default when `--fail-on` is given. That decision changes the CLI's behaviour under the stability contract, so it belongs to the owner. (Built as `--fail-on-incomplete`, off by default; the default is still the owner's decision.)
+3. Add a flag so that an incomplete scan fails a CI gate (for example `--fail-on-incomplete`), and decide whether it should be the default when `--fail-on` is given. That decision changes the CLI's behaviour under the stability contract, so it belongs to the owner. (Built as `--fail-on-incomplete`; on 2026-12-20 the owner made it implied by `--fail-on`, with `--allow-incomplete` for advisory runs.)
 
 ## 5. What the numbers do not show
 

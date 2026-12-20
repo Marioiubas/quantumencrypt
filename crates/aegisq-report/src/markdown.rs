@@ -89,23 +89,27 @@ pub fn to_markdown(report: &Report) -> String {
 
     if let Some(c) = &report.coverage {
         if c.complete {
-            let _ = writeln!(o, "**Coverage:** no file in a format AegisQ reads was left out. Complete coverage is not complete detection: the rules find only the patterns they match (see the limitations below).\n");
+            let _ = writeln!(o, "**Coverage: complete for the declared scope.** Nothing inside the scope below was left out. Complete coverage is not complete detection: the rules find only the patterns they match (see the limitations below).\n");
         } else {
             let _ = writeln!(
                 o,
-                "**Incomplete scan.** Not everything was analysed, so a missing finding proves nothing about what was left out:\n"
+                "**Incomplete scan: the evidence is inconclusive.** Not everything in the declared scope was analysed, so a missing finding proves nothing about what was left out:\n"
             );
-            for r in &c.incomplete_because {
+            for r in c.incomplete_because() {
                 let _ = writeln!(o, "- {}", esc(r));
             }
             let _ = writeln!(o);
         }
-        if !c.also_not_analysed.is_empty() {
-            let _ = writeln!(o, "Also not analysed, by design or by choice:\n");
-            for r in &c.also_not_analysed {
-                let _ = writeln!(o, "- {}", esc(r));
+        let _ = writeln!(o, "**Scope:** {}\n", esc(&c.scope.statement));
+        if !c.scope_exclusions.is_empty() {
+            let _ = writeln!(o, "Declared out of scope, by a flag or a documented default:\n");
+            for x in &c.scope_exclusions {
+                let _ = writeln!(o, "- {} ({})", esc(&x.detail), esc(x.declared_by.as_deref().unwrap_or("declared")));
             }
             let _ = writeln!(o);
+        }
+        if let Some(g) = &c.gate {
+            let _ = writeln!(o, "**Gate:** {}.\n", esc(g.outcome.label()));
         }
     }
 

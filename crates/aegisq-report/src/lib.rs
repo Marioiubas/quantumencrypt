@@ -241,25 +241,139 @@ pub struct Report {
 }
 
 /// What a scan analysed and what it left out (DISCOVERY_ACCURACY_REPORT
-/// DA-1 and DA-2).
-#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
+/// DA-1 and DA-2), measured against a declared scope.
+///
+/// Completeness is measured against [`Scope`]: what the user asked to scan
+/// and the documented defaults. Things the scope excludes are listed in
+/// `scope_exclusions`; things it covers that were nevertheless not
+/// analysed are `coverage_failures`, and any of them makes the scan
+/// incomplete. Neither status is a security verdict: a complete scan is
+/// not complete detection, and an incomplete one is inconclusive.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Coverage {
-    /// False when the scan left out something it would otherwise have
-    /// analysed: files in languages without rules, dependency or build
-    /// directories, files over the size limit, unreadable files or
-    /// directories, or files whose syntax analysis failed.
+    /// False when anything inside the declared scope was not analysed
+    /// (`coverage_failures` is not empty).
     pub complete: bool,
-    /// Why the scan is incomplete, one line each; empty when it is complete.
-    pub incomplete_because: Vec<String>,
-    /// What was left out by design or by the user's choice (version-control
-    /// metadata, `--exclude`, binaries in no format AegisQ reads, links),
-    /// one line each. These do not make the scan incomplete.
-    pub also_not_analysed: Vec<String>,
+    /// What the evidence can support: `complete-for-declared-scope`, or
+    /// `inconclusive` when the scan is incomplete. No flag changes it.
+    pub evidence_status: EvidenceStatus,
+    /// The scope against which completeness is measured.
+    pub scope: Scope,
+    /// Unexpected gaps inside the declared scope.
+    pub coverage_failures: Vec<CoverageItem>,
+    /// Intentional exclusions, each with the flag or documented default
+    /// that declared it. Not analysed, but not failures.
+    pub scope_exclusions: Vec<CoverageItem>,
+    /// The exit-status gate this run applied, when it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate: Option<Gate>,
+}
+
+/// What a scan's evidence can support.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum EvidenceStatus {
+    /// Everything inside the declared scope was analysed. Still not proof
+    /// of security: the rules find only the patterns they match.
+    CompleteForDeclaredScope,
+    /// Something inside the declared scope was not analysed: a missing
+    /// finding proves nothing about it.
+    Inconclusive,
+}
+
+/// The scope a scan's completeness is measured against.
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
+pub struct Scope {
+    /// One line saying what the scope is.
+    pub statement: String,
+    /// `--include-vendored`: dependency and build directories are in scope.
+    pub include_vendored: bool,
+    /// `--exclude` patterns: paths they match are out of scope.
+    pub exclude: Vec<String>,
+    /// `--include-tfstate`: Terraform state is read.
+    pub include_tfstate: bool,
+    /// Syntax-aware analysis is on (no `--no-syntax`).
+    pub syntax_analysis: bool,
+    /// Source languages with rules; files in other languages are coverage
+    /// failures.
+    pub languages_with_rules: Vec<String>,
+}
+
+/// One kind of thing a scan did not analyse.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct CoverageItem {
+    /// Stable, kebab-case (`unsupported-language`, `excluded-path`...).
+    pub kind: String,
+    pub count: usize,
+    /// One human-readable line.
+    pub detail: String,
+    /// For a scope exclusion: the flag or documented default behind it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared_by: Option<String>,
+}
+
+/// The exit-status gate a scan applied (`--fail-on`, `--fail-on-incomplete`,
+/// `--allow-incomplete`).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Gate {
+    /// The `--fail-on` threshold, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fail_on: Option<String>,
+    /// An incomplete scan trips the gate: implied by `--fail-on`, or given
+    /// as `--fail-on-incomplete`, unless `--allow-incomplete`.
+    pub fail_on_incomplete: bool,
+    /// `--allow-incomplete` was given. It changes the exit status only:
+    /// never `complete` or `evidence_status`.
+    pub allow_incomplete: bool,
+    pub outcome: GateOutcome,
+    /// Why the gate tripped, one line each; empty unless it did.
+    pub tripped_by: Vec<String>,
+}
+
+/// What the gate decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum GateOutcome {
+    /// No gate flag: an exploratory scan, exit status 0 whatever it found.
+    NotGated,
+    /// Exit status 1.
+    Tripped,
+    /// No finding at or above the threshold, and the scan is complete for
+    /// its declared scope. Not a proof of security.
+    PassedForDeclaredScope,
+    /// No finding at or above the threshold in what was analysed, but the
+    /// scan is incomplete and `--allow-incomplete` let it exit 0: advisory
+    /// only, never a pass.
+    Inconclusive,
+}
+
+impl GateOutcome {
+    pub fn label(self) -> &'static str {
+        match self {
+            GateOutcome::NotGated => "not gated",
+            GateOutcome::Tripped => "tripped",
+            GateOutcome::PassedForDeclaredScope => "passed for the declared scope",
+            GateOutcome::Inconclusive => "inconclusive (incomplete scan allowed by --allow-incomplete; not a pass)",
+        }
+    }
 }
 
 impl Coverage {
-    pub fn new(incomplete_because: Vec<String>, also_not_analysed: Vec<String>) -> Self {
-        Coverage { complete: incomplete_because.is_empty(), incomplete_because, also_not_analysed }
+    pub fn new(scope: Scope, coverage_failures: Vec<CoverageItem>, scope_exclusions: Vec<CoverageItem>) -> Self {
+        let complete = coverage_failures.is_empty();
+        Coverage {
+            complete,
+            evidence_status: if complete { EvidenceStatus::CompleteForDeclaredScope } else { EvidenceStatus::Inconclusive },
+            scope,
+            coverage_failures,
+            scope_exclusions,
+            gate: None,
+        }
+    }
+
+    /// The failure lines: why the scan is incomplete.
+    pub fn incomplete_because(&self) -> impl Iterator<Item = &str> {
+        self.coverage_failures.iter().map(|c| c.detail.as_str())
     }
 }
 
@@ -296,6 +410,14 @@ impl Report {
     /// Attach what the scan analysed and left out.
     pub fn with_coverage(mut self, coverage: Coverage) -> Self {
         self.coverage = Some(coverage);
+        self
+    }
+
+    /// Record the exit-status gate applied to this report.
+    pub fn with_gate(mut self, gate: Gate) -> Self {
+        if let Some(c) = &mut self.coverage {
+            c.gate = Some(gate);
+        }
         self
     }
 

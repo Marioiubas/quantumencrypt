@@ -4,6 +4,25 @@ Before 1.0, a minor version of AegisQ could change the command line, the report 
 
 Versions 0.2 and 0.3 were never released separately (their commits still said `0.1.0`), and no 0.x version was tagged; the CHANGELOG names the commits each version corresponds to.
 
+## 1.1.0: `scan --fail-on` also fails an incomplete scan
+
+**Behaviour change.** From 1.1, `aegisq scan --fail-on X` exits 1 when the scan is incomplete, even if no finding is at or above X. In 1.0 it exited 0. A CI job that passed with 1.0 can fail with 1.1 without any new finding. This is an owner-approved exception to the deprecation rule ([STABILITY.md](STABILITY.md#exit-codes)): the 1.0 gate passed on code AegisQ never analysed.
+
+A scan is incomplete when something inside its declared scope was not analysed. Every output says what, under `coverage`:
+
+| `coverage_failures` kind | What it means | What to do |
+|---|---|---|
+| `unsupported-language` | Files in a language AegisQ has no rules for (Swift, Elixir, shell...). | Review that code another way, or `--exclude` it to declare it out of scope. |
+| `dependency-directory` | `node_modules`, `vendor`, `target` or another dependency or build directory was not entered. | `--include-vendored` to scan them, or `--exclude node_modules` (one per directory) to declare them out of scope. |
+| `too-large`, `unreadable`, `unlistable-directory` | Files over the size limit, or files and directories that could not be read. | Fix permissions, or `--exclude` them. |
+| `syntax-fallback` | Syntax analysis failed or ran out of time, so only line rules ran. | See the warnings; report a parser failure as a bug. |
+
+`--exclude` is an explicit, recorded decision: excluded paths are listed under `coverage.scope_exclusions` with `declared_by: "--exclude"`, and `coverage.scope.exclude` lists the patterns, so whoever reads the report sees what was left out and why. Do not exclude code to make a gate pass; that makes the report say less, not the code safer.
+
+For an advisory job that must not fail on incompleteness, add `--allow-incomplete`. It changes the exit status only: findings at or above X still exit 1, the report still says `complete: false` and `evidence_status: "inconclusive"`, the gate outcome is `inconclusive`, and standard error says the run is not a security pass. Without `--fail-on` or `--fail-on-incomplete`, a scan is exploratory and exits 0 as before, with the verdict in every output. `--allow-incomplete` without `--fail-on`, or together with `--fail-on-incomplete`, is a usage error (exit 2).
+
+Tools that read AegisQ reports should treat a report whose `coverage.evidence_status` is `inconclusive` as inconclusive at best, never as a pass, unless their own acceptance requirements, set independently of the scan, explicitly accept the declared scope (docs/NOETFORM_INTEGRATION_SPEC.md, I-2 and I-3).
+
 ## In short
 
 1. Re-scan with 1.0 and keep the new JSON report (`--json`) as your baseline. `aegisq diff` reads JSON reports and CBOMs from 0.4.0 on, but findings that 0.x could not see (below) appear as *new* against an older baseline.
@@ -34,7 +53,7 @@ Since 0.4, every file AegisQ writes (`--output`, `--json`, `--cbom`, `--sarif`, 
 | Code | Meaning |
 |---|---|
 | 0 | Success: nothing tripped a gate |
-| 1 | A gate tripped: `--fail-on`, `diff --fail-on-new`, a `policy check` violation, a failed known-answer test or size check, or a `verify` failure |
+| 1 | A gate tripped: `--fail-on` (for `scan` since 1.1, also an incomplete scan; below), `scan --fail-on-incomplete`, `diff --fail-on-new`, a `policy check` violation, a failed known-answer test or size check, or a `verify` failure |
 | 2 | A usage, configuration or allow-list error, including a refused probe target, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an output path that is a symbolic link, and an unsigned input under `--require-signed` |
 
 From 1.0 this table is part of the contract and printed by `aegisq --help`. A CI job that treats any non-zero exit as a finding should tell 1 (findings) from 2 (the job is misconfigured).

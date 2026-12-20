@@ -2663,7 +2663,9 @@
     "skipped_directories": [],
     "skipped_directories_total": 0,
     "skipped_excluded": 0,
+    "skipped_excluded_directories": 0,
     "skipped_links_and_special": 0,
+    "skipped_tfstate": 0,
     "skipped_too_large": 0,
     "skipped_unlistable_dirs": 0,
     "skipped_unreadable": 0,
@@ -2675,9 +2677,40 @@
   "warnings": [],
   "coverage": {
     "complete": true,
-    "incomplete_because": [],
-    "also_not_analysed": [
-      "2 files: text that no detector recognised"
-    ]
+    "evidence_status": "complete-for-declared-scope",
+    "scope": {
+      "statement": "every file under the scan target, dependency and build directories included (not entered without --include-vendored), except: Terraform state (without --include-tfstate); version-control and tool-cache directories; binaries and text in formats without rules; links and special files. Analysed with the rules for source in c, csharp, go, javascript, jvm, php, python, ruby, rust, solidity and the configuration, manifest, certificate, key, binary and archive formats AegisQ reads.",
+      "include_vendored": false,
+      "exclude": [],
+      "include_tfstate": false,
+      "syntax_analysis": true,
+      "languages_with_rules": [
+        "c",
+        "csharp",
+        "go",
+        "javascript",
+        "jvm",
+        "php",
+        "python",
+        "ruby",
+        "rust",
+        "solidity"
+      ]
+    },
+    "coverage_failures": [],
+    "scope_exclusions": [
+      {
+        "kind": "not-recognised",
+        "count": 2,
+        "detail": "2 files: text that no detector recognised",
+        "declared_by": "default: text formats without rules"
+      }
+    ],
+    "gate": {
+      "fail_on_incomplete": false,
+      "allow_incomplete": false,
+      "outcome": "not-gated",
+      "tripped_by": []
+    }
   }
 }

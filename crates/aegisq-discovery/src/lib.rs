@@ -238,70 +238,161 @@ pub struct ScanStats {
     /// All directories not entered, listed or not.
     pub skipped_directories_total: usize,
     /// Of those, directories that may hold code (dependencies, virtual
-    /// environments, build output), as opposed to [`METADATA_DIRS`].
+    /// environments, build output), as opposed to [`METADATA_DIRS`], and
+    /// that no `--exclude` pattern declares out of scope.
     pub skipped_code_directories: usize,
+    /// Directories not entered that may hold code but that an `--exclude`
+    /// pattern matches: declared out of scope, not a coverage failure.
+    pub skipped_excluded_directories: usize,
+    /// Of `skipped_excluded`, Terraform state files skipped because
+    /// `--include-tfstate` was not given.
+    pub skipped_tfstate: usize,
 }
 
+/// What a coverage gap is: an unexpected failure that makes the scan
+/// incomplete, or an intentional, documented exclusion from its scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GapClass {
+    /// Something the declared scope covers was not analysed: the scan is
+    /// incomplete, and a missing finding proves nothing about it.
+    Failure,
+    /// Left out by the declared scope: by a flag the user gave, or by a
+    /// documented default. Not analysed, but not a coverage failure.
+    ScopeExclusion,
+}
+
+/// One kind of thing a scan did not analyse, with how many and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CoverageGap {
+    pub class: GapClass,
+    /// Stable, kebab-case: `unsupported-language`, `dependency-directory`,
+    /// `too-large`, `unreadable`, `unlistable-directory`,
+    /// `syntax-fallback`; `excluded-path`, `excluded-directory`,
+    /// `terraform-state`, `metadata-directory`, `binary`,
+    /// `not-recognised`, `link-or-special`.
+    pub kind: &'static str,
+    pub count: usize,
+    /// One human-readable line.
+    pub detail: String,
+    /// For a scope exclusion: the flag or the documented default that
+    /// declared it.
+    pub declared_by: Option<&'static str>,
+}
+
+/// The source languages AegisQ has rules for, by the labels of
+/// `stats.by_kind` (`jvm` is Java, Kotlin, Scala and Groovy; `javascript`
+/// includes TypeScript; `c` includes C++ and Objective-C): with the
+/// configuration, manifest, certificate, key, binary and archive formats
+/// it reads, the scope against which a scan's completeness is measured.
+pub const LANGUAGES_WITH_RULES: &[&str] = &["c", "csharp", "go", "javascript", "jvm", "php", "python", "ruby", "rust", "solidity"];
+
 impl ScanStats {
-    /// Why this scan did not analyse everything it would otherwise have
-    /// analysed, one line each; empty when nothing was left out. A scan with
-    /// a reason is incomplete: the absence of a finding in it says nothing
-    /// about what was left out.
-    pub fn incomplete_because(&self) -> Vec<String> {
+    /// Everything this scan did not analyse, failures first, one entry per
+    /// kind. A scan with any [`GapClass::Failure`] is incomplete.
+    pub fn coverage_gaps(&self) -> Vec<CoverageGap> {
         let mut out = Vec::new();
+        let fail = |kind, count, detail: String| CoverageGap { class: GapClass::Failure, kind, count, detail, declared_by: None };
         let n: usize = self.unsupported_languages.values().sum();
         if n > 0 {
             let by: Vec<String> = self.unsupported_languages.iter().map(|(l, c)| format!("{l} {c}")).collect();
-            out.push(format!("{n} {} in languages AegisQ has no rules for ({})", plural(n, "file", "files"), by.join(", ")));
+            out.push(fail(
+                "unsupported-language",
+                n,
+                format!("{n} {} in languages AegisQ has no rules for ({})", plural(n, "file", "files"), by.join(", ")),
+            ));
         }
         if self.skipped_code_directories > 0 {
             let n = self.skipped_code_directories;
-            out.push(format!(
-                "{n} dependency or build {} not entered (listed in stats.skipped_directories; --include-vendored scans them)",
-                plural(n, "directory was", "directories were")
+            out.push(fail(
+                "dependency-directory",
+                n,
+                format!(
+                    "{n} dependency or build {} not entered (listed in stats.skipped_directories; --include-vendored \
+                     scans them, --exclude declares them out of scope)",
+                    plural(n, "directory was", "directories were")
+                ),
             ));
         }
-        if self.skipped_too_large > 0 {
-            let n = self.skipped_too_large;
-            out.push(format!("{n} {} over the size limit", plural(n, "file", "files")));
+        for (kind, n, one, many, why) in [
+            ("too-large", self.skipped_too_large, "file", "files", "over the size limit"),
+            ("unreadable", self.skipped_unreadable, "file", "files", "could not be read (see warnings)"),
+            ("unlistable-directory", self.skipped_unlistable_dirs, "directory", "directories", "could not be listed (see warnings)"),
+            (
+                "syntax-fallback",
+                self.syntax_fallbacks,
+                "file",
+                "files",
+                "got line rules only: syntax analysis failed or ran out of time (see warnings)",
+            ),
+        ] {
+            if n > 0 {
+                out.push(fail(kind, n, format!("{n} {} {why}", plural(n, one, many))));
+            }
         }
-        if self.skipped_unreadable > 0 {
-            let n = self.skipped_unreadable;
-            out.push(format!("{n} {} could not be read (see warnings)", plural(n, "file", "files")));
-        }
-        if self.skipped_unlistable_dirs > 0 {
-            let n = self.skipped_unlistable_dirs;
-            out.push(format!("{n} {} could not be listed (see warnings)", plural(n, "directory", "directories")));
-        }
-        if self.syntax_fallbacks > 0 {
-            let n = self.syntax_fallbacks;
-            out.push(format!(
-                "{n} {} got line rules only: syntax analysis failed or ran out of time (see warnings)",
-                plural(n, "file", "files")
-            ));
+        let metadata = self.skipped_directories_total - self.skipped_code_directories - self.skipped_excluded_directories;
+        let by_user = self.skipped_excluded - self.skipped_tfstate;
+        for (kind, n, one, many, what, declared_by) in [
+            ("excluded-path", by_user, "file", "files", "matched --exclude", "--exclude"),
+            (
+                "excluded-directory",
+                self.skipped_excluded_directories,
+                "dependency or build directory",
+                "dependency or build directories",
+                "not entered, matched by --exclude",
+                "--exclude",
+            ),
+            (
+                "terraform-state",
+                self.skipped_tfstate,
+                "Terraform state file",
+                "Terraform state files",
+                "not read: state can hold secrets in plain text",
+                "default; --include-tfstate reads key specs from it",
+            ),
+            (
+                "metadata-directory",
+                metadata,
+                "version-control or tool-cache directory",
+                "version-control or tool-cache directories",
+                "not entered",
+                "default: version-control and tool-cache directories",
+            ),
+            ("binary", self.skipped_binary, "file", "files", "binary, in no format AegisQ reads", "default: binary formats without rules"),
+            (
+                "not-recognised",
+                self.not_recognised,
+                "file",
+                "files",
+                "text that no detector recognised",
+                "default: text formats without rules",
+            ),
+            (
+                "link-or-special",
+                self.skipped_links_and_special,
+                "symbolic link or special file",
+                "symbolic links or special files",
+                "never followed",
+                "default: links and special files are never followed",
+            ),
+        ] {
+            if n > 0 {
+                out.push(CoverageGap {
+                    class: GapClass::ScopeExclusion,
+                    kind,
+                    count: n,
+                    detail: format!("{n} {}: {what}", plural(n, one, many)),
+                    declared_by: Some(declared_by),
+                });
+            }
         }
         out
     }
 
-    /// What was left out by design or by the user's choice, one line each.
-    /// These do not make the scan incomplete, but they were not analysed.
-    pub fn also_not_analysed(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let metadata = self.skipped_directories_total - self.skipped_code_directories;
-        if metadata > 0 {
-            out.push(format!("{metadata} version-control or tool-cache {} not entered", plural(metadata, "directory", "directories")));
-        }
-        for (n, what) in [
-            (self.skipped_excluded, "excluded by --exclude, or Terraform state without --include-tfstate"),
-            (self.skipped_binary, "binary, in no format AegisQ reads"),
-            (self.not_recognised, "text that no detector recognised"),
-            (self.skipped_links_and_special, "symbolic links or special files, never followed"),
-        ] {
-            if n > 0 {
-                out.push(format!("{n} {}: {what}", plural(n, "file", "files")));
-            }
-        }
-        out
+    /// The [`GapClass::Failure`] lines of [`Self::coverage_gaps`]: why this
+    /// scan is incomplete; empty when it is complete for its declared scope.
+    pub fn incomplete_because(&self) -> Vec<String> {
+        self.coverage_gaps().into_iter().filter(|g| g.class == GapClass::Failure).map(|g| g.detail).collect()
     }
 }
 
@@ -378,6 +469,7 @@ pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, sessio
     if kms::terraform::is_state_file(file_name) {
         if !session.include_tfstate {
             stats.skipped_excluded += 1;
+            stats.skipped_tfstate += 1;
             session.warn(
                 rel_path,
                 "Terraform state skipped: it can hold secrets and private keys in plain text \
@@ -550,7 +642,14 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 stats.skipped_directories_total += 1;
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if !METADATA_DIRS.contains(&name.as_str()) {
-                    stats.skipped_code_directories += 1;
+                    // A directory an --exclude pattern covers is out of the
+                    // declared scope; one pruned by default is not.
+                    let rel = relative(&base, &p);
+                    if excludes.is_match(&rel) || excludes.is_match(format!("{rel}/x")) {
+                        stats.skipped_excluded_directories += 1;
+                    } else {
+                        stats.skipped_code_directories += 1;
+                    }
                 }
                 if stats.skipped_directories.len() < MAX_LISTED_DIRS {
                     stats.skipped_directories.push(relative(&base, &p));
@@ -812,7 +911,8 @@ mod tests {
         assert_eq!((s.skipped_directories_total, s.skipped_code_directories), (3, 2));
         assert_eq!(s.incomplete_because().len(), 1, "{:?}", s.incomplete_because());
         assert!(s.incomplete_because()[0].starts_with("2 dependency or build directories were not entered"));
-        assert_eq!(s.also_not_analysed(), ["1 version-control or tool-cache directory not entered"]);
+        let declared: Vec<_> = s.coverage_gaps().into_iter().filter(|g| g.class == GapClass::ScopeExclusion).map(|g| g.detail).collect();
+        assert_eq!(declared, ["1 version-control or tool-cache directory: not entered"]);
 
         let all = ScanOptions { include_default_excluded: true, ..Default::default() };
         let r = scan(d.path(), &all).unwrap();
@@ -830,6 +930,43 @@ mod tests {
 
     /// Every file the walk meets is accounted for by exactly one outcome
     /// when no file is both scanned and in a language without rules.
+    #[test]
+    fn languages_with_rules_names_every_language_with_rules() {
+        for ext in ["py", "java", "kt", "go", "js", "ts", "rs", "c", "cpp", "cs", "sol", "rb", "php"] {
+            let lang = source::Lang::from_extension(ext).unwrap();
+            assert!(LANGUAGES_WITH_RULES.contains(&lang.label()), "{ext}");
+        }
+    }
+
+    #[test]
+    fn an_excluded_dependency_directory_is_declared_scope_not_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        for d in ["node_modules/k", "vendor", "src"] {
+            std::fs::create_dir_all(dir.path().join(d)).unwrap();
+        }
+        std::fs::write(dir.path().join("src/a.py"), "import hashlib\n").unwrap();
+        std::fs::write(dir.path().join("plan.tfstate"), "{}").unwrap();
+        let opts = ScanOptions { exclude: vec!["node_modules/**".into()], ..Default::default() };
+        let s = scan(dir.path(), &opts).unwrap().stats;
+        assert_eq!((s.skipped_code_directories, s.skipped_excluded_directories, s.skipped_tfstate), (1, 1, 1));
+        let gaps = s.coverage_gaps();
+        let kinds: Vec<_> = gaps.iter().map(|g| (g.class, g.kind)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (GapClass::Failure, "dependency-directory"),
+                (GapClass::ScopeExclusion, "excluded-directory"),
+                (GapClass::ScopeExclusion, "terraform-state"),
+            ]
+        );
+        assert!(gaps.iter().all(|g| (g.class == GapClass::ScopeExclusion) == g.declared_by.is_some()));
+        // Excluding the other one too leaves a scan complete for its declared scope.
+        let opts = ScanOptions { exclude: vec!["node_modules".into(), "vendor/**".into()], ..Default::default() };
+        let s = scan(dir.path(), &opts).unwrap().stats;
+        assert!(s.incomplete_because().is_empty(), "{:?}", s.coverage_gaps());
+        assert_eq!(s.skipped_excluded_directories, 2);
+    }
+
     #[test]
     fn every_file_seen_is_accounted_for() {
         let d = tempfile::tempdir().unwrap();

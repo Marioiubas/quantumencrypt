@@ -87,6 +87,7 @@ Each interface has an ID, an owner on each side, a state and a gate. "AegisQ sid
 - **Exists on IntelligenceOS's side.** `schemas/evidence-envelope.v1.schema.json` and `intelos ingest envelope`. `aegisq` is a known `source`, with the example kind `pq_readiness`.
 - **AegisQ side:** not built. It is not gated, because it only reshapes existing 1.x reports. Proposed mapping:
   - A scan is `info`, or `inconclusive` when it skipped files, hit limits or reported warnings. A partial inventory cannot show that something is absent.
+  - **Required (owner, 2026-12-20):** a scan report whose `coverage.complete` is false (`coverage.evidence_status` is `inconclusive`) is `inconclusive` at best, never `pass`, whatever its findings and whatever its `coverage.gate` says. `--allow-incomplete` changes only AegisQ's exit status, and a gate outcome of `inconclusive` is not a pass. The only exception is an acceptance requirement established independently of the scan (by the owner of the acceptance policy, not by the scan's flags or the pipeline that ran it) that explicitly accepts the declared `coverage.scope`, and its exact coverage failures, for that subject. A report with no `coverage` object (an older AegisQ, or `probe`) gives no completeness evidence and is `inconclusive` for any claim of absence. The inventory feed (`scan --inventory-feed`, experimental) has one record per finding and no completeness information, and an incomplete scan with no findings writes an empty feed: IntelligenceOS must never infer absence from the feed, only from a scan report's `coverage`. Adding a scan-level record to the feed is a change to its design (docs/design/aibom.md, section 5) and is not made here.
   - A policy check that did not pass is `fail`.
   - A known-answer or size check is `pass` or `fail`, and a fully skipped bench is `inconclusive`.
   - `detail.binds` names the scanned commit and the report's SHA-256, so the evidence goes stale when either changes.
@@ -95,6 +96,8 @@ Each interface has an ID, an owner on each side, a state and a gate. "AegisQ sid
 ### I-3 AegisQ → CodeProof: report import
 
 - **Exists on CodeProof's side.** `src/accept/import/aegisq.rs` reads AegisQ JSON with `schema_version` 1 (scan, probe, policy-check, bench-kat, bench-sizes, diff). It refuses CBOM and SARIF. Its mapping matches I-2: only AegisQ's own gates produce `fail`, and partial results are `inconclusive`.
+- **Required (owner, 2026-12-20):** CodeProof applies the I-2 rule for incomplete discovery evidence. A scan report whose `coverage.complete` is false is `inconclusive` at best and never yields Accept on its own, regardless of its findings, its `coverage.gate` outcome or the exit status of the run that made it. It may count toward Accept only where an acceptance requirement established independently of AegisQ and of the pipeline explicitly permits the declared `coverage.scope` with those coverage failures. Declared `scope_exclusions` are part of what the requirement must accept: a path excluded by `--exclude` is not evidence about that path.
+- **Gap (C-9):** the importer predates `coverage` (added in 1.1.0-dev) and does not read it, so it cannot yet tell a complete scan from an incomplete one with the same findings.
 - **Gap (C-6):** the importer verifies no signatures. AegisQ's signed reports (`aegisq attest`) are G-CRYPTO gated, and their review asked for changes (AQ-11, AQ-12). Until approved, a signature on an AegisQ report must not be read by CodeProof, or by anyone else, as authorization. Even when approved, a valid signature shows who produced the bytes, not that the producer was entitled to decide (code review, section 3).
 - **AegisQ side:** keep `schema_version` 1 stable (docs/STABILITY.md). Any breaking change needs a version bump that CodeProof refuses until it is supported.
 
@@ -144,6 +147,7 @@ These were found while reading other repositories for this specification. They a
 | C-6 | CodeProof | The AegisQ importer verifies no signatures; policy-digest pinning and signed evidence are optional by default. | `src/accept/import/aegisq.rs`, `src/accept/gate.rs` | Required digest and signature checks in the Noetform profile, once AegisQ signing is approved (I-3). | [Marioiubas/codeproof#46](https://github.com/Marioiubas/codeproof/issues/46) |
 | C-7 | NeuralSurgeon | The surgery policy is bypassed by the HTTP route and inbox; the review pause continues on timeout. | `server.py`, `surgery.py`, `recorder.py` | Treated as advisory only (I-6); `on_timeout: "stop"` if it is ever relied on. | [Marioiubas/NeuralSurgeon#10](https://github.com/Marioiubas/NeuralSurgeon/issues/10) |
 | C-8 | All | Four decision vocabularies and no obligation field outside AegisQ. | section 3 | The lattice in section 3, with "unmapped means deny". | (this document) |
+| C-9 | CodeProof, IntelligenceOS | Neither reads AegisQ's `coverage` (new in 1.1.0-dev): an incomplete scan with no findings can be read as a pass. | `src/accept/import/aegisq.rs` (CodeProof); the AegisQ envelope mapping (IntelligenceOS, not built) | `coverage.complete: false` maps to `inconclusive` at best, unless an independently established acceptance requirement permits the declared scope (I-2, I-3, N-13). | Not filed (owner decision 5, section 8) |
 
 ## 6. Invariants
 
@@ -161,6 +165,7 @@ Numbered for the planned SECURITY_INVARIANTS.md and ADVERSARIAL_TEST_MATRIX.md. 
 - **N-10** Evidence is not authorization: a `pass` envelope, a signed report or an Accept verdict grants nothing beyond what its own authority decides.
 - **N-11** No record is described as proving that every event was captured or that a decision was correct.
 - **N-12** Probe-only certificate behaviour (the probe's record-only verifier) has no dependency path into any gateway component.
+- **N-13** Incomplete discovery evidence is never a pass. An AegisQ scan whose coverage is incomplete is `inconclusive` at best in every consumer, whatever its findings, flags or exit status, unless an acceptance requirement established independently of the scan explicitly permits its declared scope. A clean scan is not proof that a system is secure in any case.
 
 ## 7. Order of work
 
@@ -168,7 +173,7 @@ Numbered for the planned SECURITY_INVARIANTS.md and ADVERSARIAL_TEST_MATRIX.md. 
 2. **Gated on AQ-04 and the data-policy review:** the complete `Decision` (credential scope, limits, provenance digest), then I-4's request and response schema as a specification.
 3. **Gated on P0a and G-SEC:** the I-1 overlay export, and any I-4 code.
 4. **Gated on G-CRYPTO:** signing of the overlay, the reports and the ledger.
-5. **Other repositories, by their owner:** C-1 to C-7.
+5. **Other repositories, by their owner:** C-1 to C-7, and C-9.
 
 ## 8. Decisions needed from the owner
 
@@ -176,3 +181,4 @@ Numbered for the planned SECURITY_INVARIANTS.md and ADVERSARIAL_TEST_MATRIX.md. 
 2. Which component owns the common lattice and the decision schema of section 3. IntelligenceOS is the composer, but the schema must not be changeable by one authority alone.
 3. The session class bound for I-1 (section 4): per session, per workspace, or the policy-wide maximum.
 4. Whether Chronos and Constellation belong in Noetform at all. Neither is a policy or execution component today.
+5. Whether to file C-9 in Marioiubas/codeproof and Marioiubas/intelligenceos, as C-1 to C-7 were.

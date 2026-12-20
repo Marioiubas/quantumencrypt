@@ -62,7 +62,8 @@ pub struct OutputArgs {
     /// Hide findings below this priority in text output.
     #[arg(long, default_value = "low")]
     pub min_priority: String,
-    /// Exit with status 1 if any finding is at or above this priority.
+    /// Exit with status 1 if any finding is at or above this priority. For
+    /// `scan`, also if the scan is incomplete (see --allow-incomplete).
     #[arg(long)]
     pub fail_on: Option<String>,
 }

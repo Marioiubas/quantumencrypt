@@ -4,6 +4,12 @@ AegisQ Discovery <AEGISQ_VERSION> — ai-manifests
   critical 0   high 0   medium 0   low 1   info 4
   Policy: built-in defaults. Defaults X = 10 y data lifetime, Y = 5 y migration, 0 scope(s); CRQC arrival curve is the ILLUSTRATIVE default (set your own in aegisq.toml)
 
+  Coverage: complete for the declared scope. Not complete detection: the rules find only the patterns they match.
+  Scope: every file under the scan target, dependency and build directories included (not entered without --include-vendored), except: Terraform state (without --include-tfstate); version-control and tool-cache directories; binaries and text in formats without rules; links and special files. Analysed with the rules for source in c, csharp, go, javascript, jvm, php, python, ruby, rust, solidity and the configuration, manifest, certificate, key, binary and archive formats AegisQ reads.
+  Declared out of scope:
+    - 1 file: text that no detector recognised (default: text formats without rules)
+  Gate: not gated
+
   PRIORITY  SCORE  ASSET                              STATUS               P(Z<H)  LOCATION
   low           9  cargo rsa                          quantum-vulnerable        -  rust-svc/Cargo.toml:9
   info          0  go github.com/cloudflare/circl     hybrid-pq                 -  go-svc/go.mod:8

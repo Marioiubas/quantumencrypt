@@ -137,15 +137,15 @@ pub fn to_sarif(report: &Report) -> Value {
         "results": results,
     });
     // An incomplete scan says so in the run (DA-1, DA-2): one warning
-    // notification per reason, and the verdict in the run's properties.
+    // notification per coverage failure, and the coverage, its scope and
+    // the gate in the run's properties.
     if let Some(c) = &report.coverage {
         let notes: Vec<Value> = c
-            .incomplete_because
-            .iter()
-            .map(|r| json!({"level": "warning", "message": {"text": format!("Incomplete scan: {r}")}}))
+            .incomplete_because()
+            .map(|r| json!({"level": "warning", "message": {"text": format!("Incomplete scan (evidence inconclusive): {r}")}}))
             .collect();
         run["invocations"] = json!([{"executionSuccessful": true, "toolExecutionNotifications": notes}]);
-        run["properties"] = json!({"aegisq:coverage": {"complete": c.complete, "incompleteBecause": c.incomplete_because}});
+        run["properties"] = json!({"aegisq:coverage": c});
     }
     json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
