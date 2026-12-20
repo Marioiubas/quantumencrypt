@@ -285,6 +285,17 @@ sntrup761x25519-sha512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
 "RSA-2048" -> RSA-2048
 "rsa4096" -> RSA-4096
 "rsaEncryption" -> RSA
+"RSA/ECB/OAEPWithSHA-512AndMGF1Padding" -> RSA
+"RSA/ECB/OAEPWithSHA-256AndMGF1Padding" -> RSA
+"RSA-OAEP-512" -> RSA
+"RSA-SHA512" -> RSA
+"rsa_pss_rsae_sha512" -> RSA
+"RSA_PKCS1_SHA512" -> RSA
+"RSA_PSS_SHA512" -> RSA
+"rsa512" -> RSA-512
+"RSA-512" -> RSA-512
+"RSA_4096" -> RSA-4096
+"rsa:3072" -> RSA-3072
 "DSA" -> DSA
 "DH" -> FFDH
 "DHE" -> FFDH

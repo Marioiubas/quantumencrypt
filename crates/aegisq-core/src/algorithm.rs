@@ -534,6 +534,19 @@ fn first_number(s: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
+/// Extract an RSA modulus size: a number that follows `rsa` directly or
+/// after one separator (`rsa2048`, `rsa-4096`, `rsa:3072`). Any other number
+/// in the name is not a key size: in `rsa/ecb/oaepwithsha-512...` and
+/// `rsa-sha512` it is the digest size (DA-5).
+fn rsa_key_bits(s: &str) -> Option<u32> {
+    s.match_indices("rsa").find_map(|(i, _)| {
+        let rest = &s[i + 3..];
+        let rest = rest.strip_prefix(['-', ':', '/', ' ']).unwrap_or(rest);
+        let digits = &rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())];
+        digits.parse().ok().filter(|b| *b >= 512)
+    })
+}
+
 /// Extract the AES key size, accepting `aes128`, `aes-256`, `aes_192`.
 fn aes_key_bits(s: &str) -> Option<u16> {
     let idx = s.find("aes")?;
@@ -817,7 +830,7 @@ pub fn identify_all(raw: &str) -> Vec<Algorithm> {
         return vec![ecdh(Some(s))];
     }
     if s.starts_with("rsa") || s.contains("-rsa") || s.contains("rsaencryption") || s == "rsa" {
-        let bits = first_number(s).filter(|b| *b >= 512);
+        let bits = rsa_key_bits(s);
         let mut out = vec![rsa(bits)];
         if let Some(h) = hash_in(s) {
             if h.status == QuantumStatus::ClassicallyBroken {
@@ -1056,6 +1069,19 @@ mod tests {
     }
 
     /// DA-4: `sha384` contains `sha3` but is SHA-2-384, not a "SHA3-84".
+    #[test]
+    fn a_digest_size_is_not_an_rsa_key_size() {
+        for n in ["RSA/ECB/OAEPWithSHA-512AndMGF1Padding", "RSA-SHA512", "rsa-sha512", "RSA_PSS_SHA512", "RSA-OAEP-512"] {
+            assert!(identify_all(n).iter().all(|a| a.name != "RSA-512"), "{n}");
+            assert_eq!(identify_all(n)[0].name, "RSA", "{n}");
+        }
+        for (n, want) in
+            [("rsa512", "RSA-512"), ("RSA-2048", "RSA-2048"), ("RSA_4096", "RSA-4096"), ("rsa:3072", "RSA-3072"), ("rsa4096", "RSA-4096")]
+        {
+            assert_eq!(identify_all(n)[0].name, want, "{n}");
+        }
+    }
+
     #[test]
     fn sha384_is_sha2_not_sha3() {
         for n in ["sha384", "SHA384", "hmac-sha384", "HmacSHA384", "SHA-384", "sha2-384", "TLS_AES_256_GCM_SHA384"] {
