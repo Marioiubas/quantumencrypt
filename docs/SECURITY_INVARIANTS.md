@@ -86,7 +86,7 @@ The engine's invariants, I-1 to I-24, are stated with their evidence in [FORMAL_
 
 N-1 to N-13, in [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md), section 6: no component overrides a mandatory denial; a missing or unknown answer is a deny; obligations are the union; obligated outcomes execute only where they can be enforced; reroutes are decided afresh and keep their protections; relaxed modes never authorise; no data leaves before every check; no production keys to the general worker pool; no secrets in records; evidence is not authorisation; records claim no completeness; probe certificate behaviour never reaches a gateway; incomplete discovery is never a pass.
 
-**Status: specified.** None is tested across components. The AegisQ-side parts that are tested appear above: H-3 (N-12), D-1 (N-13), and the engine's I-24 (N-5). Synthetic conformance fixtures for the shared contract are directive deliverable 6, not yet written.
+**Status: specified.** None is tested across components. The AegisQ-side parts that are tested appear above: H-3 (N-12), D-1 (N-13), and the engine's I-24 (N-5). Synthetic conformance fixtures (2026-12-21): the proposed contract `contracts.authority-composition/v0` in Marioiubas/intelligenceos (branch `contracts/restrictive-composition`, commit `81b60101b20a…`) has 19 fixtures for N-1 to N-6 and N-10. A reference composer reproduces them, and twelve flawed composers are each caught (NOETFORM_INTEGRATION_SPEC section 4, I-9). That checks the contract against itself, not any running component. AegisQ's answers in it are its engine's real output, kept equal by `crates/aegisq-cli/tests/noetform_contract.rs`.
 
 ## Changing this document
 

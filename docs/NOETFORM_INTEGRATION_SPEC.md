@@ -88,9 +88,9 @@ A proposal for mapping each component's outcome, from least to most restrictive.
 | Lattice | AegisQ data policy (`Outcome`) | Sandbox (`DecisionResult`) | CodeProof gate | IntelligenceOS router | IntelligenceOS evidence `status` |
 |---|---|---|---|---|---|
 | allow | `allow` | `Allow` in Enforce mode | `Accept` | routed | `pass` |
-| allow with obligations | `warn` (recorded), `allow-with-transform`, `reroute` | (none) | (none) | (none) | (none) |
+| allow with obligations | `allow-with-transform`, `reroute` (in `fail-closed` or `transform` mode) | (none) | (none) | (none) | (none) |
 | undecided: treat as deny | (none) | (none) | `Escalate`; verify `INCONCLUSIVE` | (none) | `inconclusive` |
-| deny | `deny` | `Deny`, or any decision made in Record, Shadow or Audit mode | `Block`; verify `FAIL` | `403 policy_denied` | `fail` |
+| deny | `deny`, or any decision made in `observe` or `warn` mode (N-6) | `Deny`, or any decision made in Record, Shadow or Audit mode | `Block`; verify `FAIL` | `403 policy_denied` | `fail` |
 | not a decision | scan and bench reports | evidence export | report.json | (none) | `info` |
 
 Notes:
@@ -168,6 +168,27 @@ None in production. IntelligenceOS's architecture describes it as an offline res
 
 None. Its gates (G1, G2) concern GPU rendering feasibility and are unrelated to this policy.
 
+### I-9 Shared contract: authority composition (`contracts.authority-composition/v0`)
+
+- **Proposed, unreviewed, synthetic only (2026-12-21).** It lives under `IntelligenceOS/contracts/authority-composition` (Marioiubas/intelligenceos, branch `contracts/restrictive-composition`, commit `81b60101b20a9492ef230309c9232b92bee238d34c64d7f9df0140390d57618c`). It is the companion of the restrictive-composition contract (I-1). It states how the orchestrator combines the decisions of every mandatory authority for one action into one effective decision, following section 2.2. It takes effect only after joint review by the authorities it names. An agent wrote it.
+- **Fixtures:** 19 static synthetic cases.
+  - **Decisions and precedence:** a successful decision; deny precedence in both directions; a deny that a fallback does not route around; relaxed modes.
+  - **Bad or missing answers:** missing, unreachable, unknown-version and unmappable answers; a stale policy digest.
+  - **Reroutes and obligations:** conflicting authorities; reroutes decided afresh and keeping their obligations; obligation preservation; partial transformation.
+  - **Evidence and acceptance:** unverifiable and mismatched evidence; evidence that is not authorization; a CodeProof escalation.
+
+  Only the successful case is executable. No authentication of fulfilment evidence is recognised, so every obligated action denies (N-4).
+- **Tests there:** a reference composer written from the contract reproduces every fixture. Twelve deliberately flawed composers (ignore a missing authority, least restrictive wins, trust relaxed modes, skip the digest, and others) each disagree with at least one fixture.
+- **AegisQ side** (built, test-only):
+  - AegisQ's answers in the fixtures are copied unchanged from `examples/noetform/aegisq-answers.json` at commit `ed487e4950aeb5876611abb8b0e8586057a4542787835b3bfde186adb0f6aeeb`. That file is the output of `aegisq policy test` over `examples/noetform/aegisq-answers.fixtures.toml` against the example org policy (sha256 `953b5e08…`).
+  - `crates/aegisq-cli/tests/noetform_contract.rs` keeps the file equal to the engine's output, byte for byte. It also checks the contract's lattice mapping, with negative controls.
+  - An engine change that changes an answer fails that test until the file and the contract fixtures are regenerated together.
+- **What it does not show:**
+  - The Sandbox, router, CodeProof and deployment answers are hand-written in the shape the contract assumes. No component emits the contract today.
+  - Agreement between the two repositories is checked by the pinned commit and SHA-256, not by a test that reads both.
+  - Passing fixtures say nothing about any running system.
+- **Not gated:** it builds no gateway, transformation or signing. Using it for real requests is I-4, which stays gated on P0a and G-SEC; evidence authentication stays gated on G-CRYPTO.
+
 ## 5. Gaps found in the surveyed repositories
 
 These were found while reading other repositories for this specification. They are not fixed here. Each was filed as an issue in its repository at the owner's request (C-1 to C-7 on 2026-12-19, C-9 on 2026-12-20), and each repository's owner decides on the fix. Each is a place where composition as specified in section 2 would not hold today.
@@ -217,3 +238,4 @@ Indexed, with their status, in [SECURITY_INVARIANTS.md](SECURITY_INVARIANTS.md) 
 3. The session class bound for I-1 (section 4): per session, per workspace, or the policy-wide maximum.
 4. Whether Chronos and Constellation belong in Noetform at all. Neither is a policy or execution component today.
 5. Answered 2026-12-20: C-9 is filed in Marioiubas/codeproof and Marioiubas/intelligenceos (section 5).
+6. (2026-12-21) The I-9 contract maps AegisQ's `warn` mode to deny, as a relaxed mode (N-6). Section 3 had listed it under allow with obligations, and has been changed to match. This is more restrictive. Please confirm, or say which way it should go. The other open questions of I-9 (who owns the lattice, a policy digest inside AegisQ's decision, and whether the router carries obligations) are in the contract's README, section 8.

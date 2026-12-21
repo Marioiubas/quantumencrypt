@@ -171,4 +171,5 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 | Reviewer handoff packets | P0a packet exists; G-CRYPTO packet for AQ-11 and AQ-12 planned |
 | Release acceptance matrix | Planned |
 | Noetform integration specifications | Proposed: [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md), specification only, unreviewed |
+| Noetform shared-contract proposal and synthetic conformance fixtures | Proposed, unreviewed (2026-12-21): `contracts/authority-composition` in Marioiubas/intelligenceos at `81b60101b20a…`, 19 fixtures with a reference composer and negative controls; AegisQ's answers pinned at `ed487e4950ae…` (NOETFORM_INTEGRATION_SPEC I-9). Awaits joint review by the authorities it names |
 | Privacy infrastructure runbooks | Not started: gated on P0a |
