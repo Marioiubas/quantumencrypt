@@ -1,0 +1,361 @@
+{
+  "kind": "aegisq-policy-test",
+  "schema_version": 1,
+  "status": "experimental, UNREVIEWED",
+  "policy": {
+    "file": "examples/data-policy/org.policy.toml",
+    "sha256": "953b5e08992ab97d528c455c3993b85a5247219c35c05f40cc5eec2948639470",
+    "level": "org",
+    "name": "Example Corp data policy"
+  },
+  "as_of": "2027-02-01",
+  "fixtures": [
+    {
+      "file": "examples/noetform/aegisq-answers.fixtures.toml",
+      "sha256": "acf80ff3001fd8864be053cf63a40044a1b1f86b58b400eb37b510be4e6b2afa",
+      "cases": 7
+    }
+  ],
+  "cases": [
+    {
+      "id": "aegisq-allow",
+      "fixture": "examples/noetform/aegisq-answers.fixtures.toml",
+      "as_of": "2027-02-01",
+      "passed": true,
+      "expect": {
+        "outcome": "allow",
+        "transform": "none",
+        "mode": "fail-closed"
+      },
+      "decision": {
+        "outcome": "allow",
+        "would_be": "allow",
+        "mode": "fail-closed",
+        "class": "confidential",
+        "effective_class": "confidential",
+        "categories": [
+          "uncategorised"
+        ],
+        "transform": "none",
+        "obligations": [],
+        "reroute_to": null,
+        "rules": [
+          "anything-to-internal-model",
+          "uncategorised-to-internal-model"
+        ],
+        "waivers": []
+      },
+      "mismatches": []
+    },
+    {
+      "id": "aegisq-allow-with-transform",
+      "fixture": "examples/noetform/aegisq-answers.fixtures.toml",
+      "as_of": "2027-02-01",
+      "passed": true,
+      "expect": {
+        "outcome": "allow-with-transform",
+        "transform": "redact",
+        "mode": "fail-closed"
+      },
+      "decision": {
+        "outcome": "allow-with-transform",
+        "would_be": "allow-with-transform",
+        "mode": "fail-closed",
+        "class": "confidential",
+        "effective_class": "internal",
+        "categories": [
+          "pii"
+        ],
+        "transform": "redact",
+        "obligations": [
+          {
+            "part": 0,
+            "kind": "redact",
+            "categories": [
+              "pii"
+            ],
+            "flows": [
+              "conf-pii-to-eu-llm-redacted"
+            ]
+          }
+        ],
+        "reroute_to": null,
+        "rules": [
+          "conf-pii-to-eu-llm-redacted"
+        ],
+        "waivers": []
+      },
+      "mismatches": []
+    },
+    {
+      "id": "aegisq-allow-with-transform-at-internal-llm",
+      "fixture": "examples/noetform/aegisq-answers.fixtures.toml",
+      "as_of": "2027-02-01",
+      "passed": true,
+      "expect": {
+        "outcome": "allow",
+        "transform": "none",
+        "mode": "fail-closed"
+      },
+      "decision": {
+        "outcome": "allow",
+        "would_be": "allow",
+        "mode": "fail-closed",
+        "class": "confidential",
+        "effective_class": "confidential",
+        "categories": [
+          "pii"
+        ],
+        "transform": "none",
+        "obligations": [],
+        "reroute_to": null,
+        "rules": [
+          "anything-to-internal-model"
+        ],
+        "waivers": []
+      },
+      "mismatches": []
+    },
+    {
+      "id": "aegisq-two-parts-redacted",
+      "fixture": "examples/noetform/aegisq-answers.fixtures.toml",
+      "as_of": "2027-02-01",
+      "passed": true,
+      "expect": {
+        "outcome": "allow-with-transform",
+        "transform": "redact",
+        "mode": "fail-closed"
+      },
+      "decision": {
+        "outcome": "allow-with-transform",
+        "would_be": "allow-with-transform",
+        "mode": "fail-closed",
+        "class": "confidential",
+        "effective_class": "internal",
+        "categories": [
+          "pii"
+        ],
+        "transform": "redact",
+        "obligations": [
+          {
+            "part": 0,
+            "kind": "redact",
+            "categories": [
+              "pii"
+            ],
+            "flows": [
+              "conf-pii-to-eu-llm-redacted"
+            ]
+          },
+          {
+            "part": 1,
+            "kind": "redact",
+            "categories": [
+              "pii"
+            ],
+            "flows": [
+              "conf-pii-to-eu-llm-redacted"
+            ]
+          }
+        ],
+        "reroute_to": null,
+        "rules": [
+          "conf-pii-to-eu-llm-redacted"
+        ],
+        "waivers": []
+      },
+      "mismatches": []
+    },
+    {
+      "id": "aegisq-reroute",
+      "fixture": "examples/noetform/aegisq-answers.fixtures.toml",
+      "as_of": "2027-02-01",
+      "passed": true,
+      "expect": {
+        "outcome": "reroute",
+        "reroute_to": "internal-llm",
+        "mode": "fail-closed"
+      },
+      "decision": {
+        "outcome": "reroute",
+        "would_be": "reroute",
+        "mode": "fail-closed",
+        "class": "restricted",
+        "effective_class": "restricted",
+        "categories": [
+          "uncategorised"
+        ],
+        "transform": "none",
+        "obligations": [],
+        "reroute_to": "internal-llm",
+        "rules": [
+          "restricted-stays-internal",
+          "anything-to-internal-model",
+          "uncategorised-to-internal-model"
+        ],
+        "waivers": []
+      },
+      "mismatches": []
+    },
+    {
+      "id": "aegisq-deny",
+      "fixture": "examples/noetform/aegisq-answers.fixtures.toml",
+      "as_of": "2027-02-01",
+      "passed": true,
+      "expect": {
+        "outcome": "deny",
+        "rule": "conf-to-anthropic-us-denied",
+        "mode": "fail-closed"
+      },
+      "decision": {
+        "outcome": "deny",
+        "would_be": "deny",
+        "mode": "fail-closed",
+        "class": "confidential",
+        "effective_class": "confidential",
+        "categories": [
+          "customer-content",
+          "pii"
+        ],
+        "transform": "none",
+        "obligations": [],
+        "reroute_to": null,
+        "rules": [
+          "conf-to-anthropic-us-denied",
+          "pii-entities-per-hour"
+        ],
+        "waivers": []
+      },
+      "mismatches": []
+    },
+    {
+      "id": "aegisq-observe",
+      "fixture": "examples/noetform/aegisq-answers.fixtures.toml",
+      "as_of": "2027-02-01",
+      "passed": true,
+      "expect": {
+        "outcome": "allow",
+        "would_be": "deny",
+        "rule": "conf-to-anthropic-us-denied",
+        "mode": "observe"
+      },
+      "decision": {
+        "outcome": "allow",
+        "would_be": "deny",
+        "mode": "observe",
+        "class": "confidential",
+        "effective_class": "confidential",
+        "categories": [
+          "customer-content",
+          "pii"
+        ],
+        "transform": "none",
+        "obligations": [],
+        "reroute_to": null,
+        "rules": [
+          "conf-to-anthropic-us-denied",
+          "pii-entities-per-hour"
+        ],
+        "waivers": []
+      },
+      "mismatches": []
+    }
+  ],
+  "coverage": {
+    "required": false,
+    "items": [
+      {
+        "kind": "flow",
+        "id": "public-internal-anywhere-declared",
+        "exercised": false
+      },
+      {
+        "kind": "flow",
+        "id": "public-internal-uncategorised-anywhere-declared",
+        "exercised": false
+      },
+      {
+        "kind": "flow",
+        "id": "conf-pii-to-eu-llm-redacted",
+        "exercised": true
+      },
+      {
+        "kind": "flow",
+        "id": "conf-customer-content-to-eu-llm-dropped",
+        "exercised": false
+      },
+      {
+        "kind": "flow",
+        "id": "restricted-stays-internal",
+        "exercised": true
+      },
+      {
+        "kind": "flow",
+        "id": "anything-to-internal-model",
+        "exercised": true
+      },
+      {
+        "kind": "flow",
+        "id": "uncategorised-to-internal-model",
+        "exercised": true
+      },
+      {
+        "kind": "flow",
+        "id": "conf-to-anthropic-us-denied",
+        "exercised": true
+      },
+      {
+        "kind": "limit",
+        "id": "pii-entities-per-hour",
+        "exercised": true
+      },
+      {
+        "kind": "waiver",
+        "id": "support-eval-anthropic-2027q1",
+        "exercised": false
+      },
+      {
+        "kind": "waiver",
+        "id": "support-eval-anthropic-uncategorised-2027q1",
+        "exercised": false
+      },
+      {
+        "kind": "built-in",
+        "id": "aegisq.default-deny",
+        "exercised": false
+      },
+      {
+        "kind": "built-in",
+        "id": "aegisq.credential-egress",
+        "exercised": false
+      },
+      {
+        "kind": "built-in",
+        "id": "aegisq.kill-switch",
+        "exercised": false
+      },
+      {
+        "kind": "built-in",
+        "id": "aegisq.unknown-destination",
+        "exercised": false
+      }
+    ],
+    "uncovered": 9
+  },
+  "baseline": null,
+  "summary": {
+    "cases": 7,
+    "passed": 7,
+    "failed": 0,
+    "uncovered": 9,
+    "loosening": 0,
+    "tightening": 0
+  },
+  "passed": true,
+  "notes": [
+    "Experimental and UNREVIEWED: the decision engine and the fixture parser have no recorded human review (G-SEC).",
+    "A passing run shows that the policy decides these fixtures as expected; it does not show that the policy or the fixtures express the organisation's intent.",
+    "Decisions are computed from the facts in the fixtures. Fixture text is checked for credential shapes and then dropped; content detectors are not run.",
+    "Destination attributes (retention, training use, region) are the operator's declarations, never verified by AegisQ."
+  ]
+}

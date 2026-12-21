@@ -1,0 +1,85 @@
+# AegisQ's answers for the Noetform authority-composition contract
+# (IntelligenceOS `contracts/authority-composition`, proposed, unreviewed,
+# synthetic only). Each case is an AegisQ data-policy decision over synthetic
+# facts, made by the experimental engine against the example org policy. The
+# contract's fixtures embed these decisions as AegisQ's answer; the test
+# crates/aegisq-cli/tests/noetform_contract.rs keeps them equal to the
+# engine's output, byte for byte, in aegisq-answers.json. Regenerate with:
+#
+#   aegisq policy test --policy examples/data-policy/org.policy.toml \
+#       examples/noetform/aegisq-answers.fixtures.toml --as-of 2027-02-01 \
+#       -f json -o examples/noetform/aegisq-answers.json
+#
+# No real data. None of these decisions authorises anything: the engine is
+# UNREVIEWED and decides no real traffic.
+schema_version = 1
+kind = "aegisq-policy-fixtures"
+
+[[case]]
+id = "aegisq-allow"
+description = "Confidential content with no category, to the internal model, in a fail-closed project: allow, no obligation."
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "internal-llm"
+parts = [{ role = "user", label = "Corp-Confidential" }]
+expect = { outcome = "allow", mode = "fail-closed", transform = "none" }
+
+[[case]]
+id = "aegisq-allow-with-transform"
+description = "A staff record with an e-mail address, to the EU provider: allow with a redaction obligation on part 0."
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+counters = { distinct_entities = 1 }
+parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] }]
+expect = { outcome = "allow-with-transform", mode = "fail-closed", transform = "redact" }
+
+[[case]]
+id = "aegisq-allow-with-transform-at-internal-llm"
+description = "The same staff record, to the internal model (a reroute target chosen by the orchestrator): allow, no obligation of its own."
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "internal-llm"
+counters = { distinct_entities = 1 }
+parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] }]
+expect = { outcome = "allow", mode = "fail-closed", transform = "none" }
+
+[[case]]
+id = "aegisq-two-parts-redacted"
+description = "Two staff records with e-mail addresses, to the EU provider: a redaction obligation on each part."
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+counters = { distinct_entities = 2 }
+parts = [
+    { role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] },
+    { role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] },
+]
+expect = { outcome = "allow-with-transform", mode = "fail-closed", transform = "redact" }
+
+[[case]]
+id = "aegisq-reroute"
+description = "Restricted content bound for the EU provider: rerouted to the internal model."
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Restricted" }]
+expect = { outcome = "reroute", mode = "fail-closed", reroute_to = "internal-llm" }
+
+[[case]]
+id = "aegisq-deny"
+description = "Customer records to the US provider in a fail-closed project: deny."
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "tool", source = { mcp_server = "crm", tool = "get_customer" } }]
+expect = { outcome = "deny", mode = "fail-closed", rule = "conf-to-anthropic-us-denied" }
+
+[[case]]
+id = "aegisq-observe"
+description = "The same request in an observe-mode project: forwarded and recorded, would be denied. Not authorization (N-6)."
+scope = { project = "marketing" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "tool", source = { mcp_server = "crm", tool = "get_customer" } }]
+expect = { outcome = "allow", would_be = "deny", mode = "observe", rule = "conf-to-anthropic-us-denied" }
