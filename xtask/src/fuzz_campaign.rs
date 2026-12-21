@@ -64,6 +64,9 @@ const MAX_LOG: u64 = 1 << 30;
 /// worker reported. libFuzzer's feature count is not exactly reproducible
 /// across runs, so this is a tolerance, not a proof.
 const COVERAGE_TOLERANCE: f64 = 0.95;
+/// libFuzzer may run a little past `-max_total_time`; a claim beyond the
+/// task's time by more than this is impossible.
+const TIME_SLACK: i64 = 60;
 /// Each crash input is run against the pinned binary for at most this long.
 const REPRO_SECONDS: u64 = 60;
 
@@ -353,6 +356,7 @@ fn verify(a: VerifyArgs) -> Result<u8, String> {
         serde_json::from_slice(&read_capped(&a.bundle.join("campaign.json"), MAX_FILE)?).map_err(|e| format!("campaign.json: {e}"))?;
     let tasks = campaign["tasks"].as_array().ok_or("campaign.json: no tasks")?;
     let bins = campaign["binaries_sha256"].as_object().ok_or("campaign.json: no binaries")?;
+    let limit = campaign["seconds_per_task"].as_i64().ok_or("campaign.json: no seconds_per_task")?;
     let mut per_target: BTreeMap<String, (i64, i64)> = BTreeMap::new();
     let mut report = Vec::new();
     let mut failed = false;
@@ -380,6 +384,14 @@ fn verify(a: VerifyArgs) -> Result<u8, String> {
         let seconds = fuzzed_seconds(&log).unwrap_or(0);
         r["claimed_seconds"] = json!(seconds);
         r["claimed_exit_status"] = claim["exit_status"].clone();
+        // The time itself cannot be checked, but a claim of more time than
+        // the task was given cannot be true.
+        if seconds > limit.saturating_add(TIME_SLACK) {
+            r["verdict"] = json!("mismatch: claims more time than the task allowed");
+            failed = true;
+            report.push(r);
+            continue;
+        }
         // Crashes: each must reproduce against the pinned binary; one
         // that does not is kept as a failure to investigate.
         let crashes = files(&out.join("crashes")).unwrap_or_default();
@@ -694,7 +706,7 @@ echo "#99 DONE cov: 10 ft: 2 corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
         work(&b, &results, 4);
         // Task 0 names another binary; task 1 reports coverage its corpus
         // does not reach; task 2 returns a crash that reproduces; task 3
-        // returns nothing.
+        // returns nothing. (Task 1's time is checked below.)
         let t0 = results.join("0/out/task.json");
         let lie = std::fs::read_to_string(&t0).unwrap().replace("\"binary_sha256\": \"", "\"binary_sha256\": \"00");
         std::fs::write(&t0, lie).unwrap();
@@ -718,6 +730,15 @@ echo "#99 DONE cov: 10 ft: 2 corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
             (led["tasks"][2]["verdict"].as_str(), led["tasks"][2]["crashes"][0]["reproduced"].as_bool()),
             (Some("crash"), Some(false))
         );
+        // More time than the task was given (7 s here) is refused; time
+        // within it is a claim that cannot be checked.
+        let l1 = results.join("1/out/fuzz.log");
+        let log = std::fs::read_to_string(&l1).unwrap();
+        let at = log.find("runs in ").unwrap() + "runs in ".len();
+        let end = at + log[at..].find(' ').unwrap();
+        std::fs::write(&l1, format!("{}{}{}", &log[..at], 7 + TIME_SLACK + 1, &log[end..])).unwrap();
+        let (_, led) = verify_into(&tmp.0, &b, &results);
+        assert_eq!(led["tasks"][1]["verdict"], "mismatch: claims more time than the task allowed");
     }
 
     #[test]
