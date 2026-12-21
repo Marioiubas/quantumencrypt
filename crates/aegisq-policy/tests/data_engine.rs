@@ -2168,12 +2168,16 @@ fn aq_02b_each_part_carries_only_the_transforms_its_own_flows_require() {
 }
 
 #[test]
-fn aq_02b_a_transform_with_no_part_to_apply_to_denies() {
-    // Proposed invariant I-20 (the owner's I-18): a transform flow that
-    // matches the request only through the union of its parts (customer
-    // content from one part, the staff directory from another) holds on no
-    // single part, so its redaction would apply nowhere. The request is
-    // denied rather than the obligation dropped.
+fn aq_02b_a_transform_flow_that_holds_on_no_part_does_not_apply() {
+    // A transform flow that matches the request only through the union of
+    // its parts (customer content from one part, the staff directory from
+    // another) holds on no single part, so its redaction would apply
+    // nowhere. Under AQ-02(b) as first built, the request was denied
+    // (`aegisq.transform-failed`, proposed invariant I-20); one more part or
+    // detection that met the flow on its own then lifted the deny, against
+    // I-3 and I-22 (FORMAL_POLICY_SPEC FP-6). Since the owner's option (a)
+    // of 2026-12-21, such a flow does not apply: the pair is decided by the
+    // other flows, as each part alone is.
     let p = org_with(
         "# Customer records carry customer content as well as PII",
         "[[flow]]\nid = \"conf-content-from-directory-redacted\"\n\
@@ -2182,12 +2186,19 @@ fn aq_02b_a_transform_with_no_part_to_apply_to_denies() {
          # Customer records carry customer content as well as PII",
     );
     let both = decide(&p, &format!("{PAYMENTS}parts = [{CRM_PART}, {PERSON_PART}]\n{}{COUNTED}", to("openai-eu-gpt")));
-    assert_eq!((both.outcome, both.rule()), (Outcome::Deny, engine::TRANSFORM_FAILED), "{both:?}");
+    assert_ne!(both.rule(), engine::TRANSFORM_FAILED, "{both:?}");
+    assert!(!both.rules.iter().any(|r| r == "conf-content-from-directory-redacted"), "{both:?}");
+    assert_eq!(both.outcome, Outcome::AllowWithTransform, "{both:?}");
     // Each part alone: the flow does not match, and the request is decided as before.
     for part in [CRM_PART, PERSON_PART] {
         let d = decide(&p, &format!("{PAYMENTS}parts = [{part}]\n{}{COUNTED}", to("openai-eu-gpt")));
         assert_eq!(d.outcome, Outcome::AllowWithTransform, "{d:?}");
         assert!(!d.rules.iter().any(|r| r == "conf-content-from-directory-redacted"), "{d:?}");
+        // The pair carries at least what each part alone requires.
+        assert!(
+            engine::combine_transforms(both.transforms.iter().chain(d.transforms.iter()).copied()) == both.transforms,
+            "{both:?} {d:?}"
+        );
     }
 }
 

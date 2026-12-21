@@ -367,12 +367,7 @@ fn obligations_for(flows: &[&Flow], parts: &[ClassifiedPart]) -> Option<Vec<Obli
         let Some(t) = fl.transform.as_ref() else { continue };
         let mut placed = false;
         for (i, p) in parts.iter().enumerate() {
-            let on = view_matches(fl, &p.categories, &p.sources, &BTreeSet::new())
-                || p.detections.iter().any(|(d, adds)| {
-                    let cats: BTreeSet<String> = p.categories.union(adds).cloned().collect();
-                    view_matches(fl, &cats, &p.sources, &BTreeSet::from([d.clone()]))
-                });
-            if on {
+            if holds_on_part(fl, p) {
                 placed = true;
                 out.push(Obligation { part: i, kind: t.kind.0, categories: t.categories.clone(), flows: vec![fl.id.clone()] });
             }
@@ -382,6 +377,30 @@ fn obligations_for(flows: &[&Flow], parts: &[ClassifiedPart]) -> Option<Vec<Obli
         }
     }
     Some(merge_obligations(out))
+}
+
+/// Whether `fl`'s match holds on a view of part `p`: its provenance, or one
+/// of its detections with the categories that detection adds.
+fn holds_on_part(fl: &Flow, p: &ClassifiedPart) -> bool {
+    view_matches(fl, &p.categories, &p.sources, &BTreeSet::new())
+        || p.detections.iter().any(|(d, adds)| {
+            let cats: BTreeSet<String> = p.categories.union(adds).cloned().collect();
+            view_matches(fl, &cats, &p.sources, &BTreeSet::from([d.clone()]))
+        })
+}
+
+/// Whether flow `fl` applies to the request `r` at `d`. A flow is matched on
+/// the unions of the parts' sets ([`flow_matches`]); an
+/// `allow-with-transform` flow must also hold on a view of some part, since
+/// its transform applies part by part (FORMAL_POLICY_SPEC FP-6, the owner's
+/// option (a) of 2026-12-21). Without this, a transform flow whose source
+/// and detection come from different parts matched, could be placed on no
+/// part and denied (I-20), and one more detection or part that met it on
+/// its own lifted that deny, against I-3 and I-22. A flow of any other
+/// outcome keeps matching the unions: a deny or a reroute so matched only
+/// adds restrictions.
+fn flow_applies(fl: &Flow, r: &Request, d: &Destination, op: Operation) -> bool {
+    flow_matches(fl, r, d, op) && (fl.outcome != Outcome::AllowWithTransform || r.parts.iter().any(|p| holds_on_part(fl, p)))
 }
 
 /// The kinds of `obligations`, combined.
@@ -991,7 +1010,7 @@ impl Ctx<'_> {
         let class_ok = self.class_require_met(self.r.class, d);
         let mut matched: Vec<Matched> = Vec::new();
         for fl in &self.p.file.flow {
-            if flow_matches(fl, &self.r, d, op) {
+            if flow_applies(fl, &self.r, d, op) {
                 let own_require = self.flow_require_met(fl, d);
                 let outcome = if own_require && class_ok { fl.outcome } else { Outcome::Deny };
                 matched.push(Matched { flow: fl, outcome, own_require });

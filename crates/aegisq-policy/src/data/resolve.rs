@@ -1681,19 +1681,23 @@ impl Checker {
         lapsed: bool,
     ) -> Result<Dec, ResolveError> {
         self.step(side.flows.len() as u64 + 1)?;
+        let one = [f.clone()];
+        let views = if views.is_empty() { &one[..] } else { views };
+        // A transform flow applies only where its match holds on a view;
+        // one matched only through the unions of different parts applies to
+        // nothing (FP-6, option (a)). Other flows match the unions.
         let matched: Vec<(usize, &Flow, u8)> = side
             .flows
             .iter()
             .enumerate()
             .filter(|(_, fl)| matches(&fl.matcher, f, dest, op))
+            .filter(|(_, fl)| fl.outcome != format::Outcome::AllowWithTransform || views.iter().any(|v| matches(&fl.matcher, v, dest, op)))
             .map(|(i, fl)| (i, *fl, side.outcome(fl, f.class, &dest.id, lapsed)))
             .collect();
         let Some(best) = matched.iter().map(|m| m.2).max() else { return Ok(Dec::deny()) };
         if best == DENY {
             return Ok(Dec::deny());
         }
-        let one = [f.clone()];
-        let views = if views.is_empty() { &one[..] } else { views };
         for v in views {
             let at: Vec<(&Flow, u8)> =
                 matched.iter().filter(|(_, fl, _)| matches(&fl.matcher, v, dest, op)).map(|(_, fl, o)| (*fl, *o)).collect();

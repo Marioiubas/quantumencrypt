@@ -136,6 +136,31 @@ fn a_part_without_a_source_binding_is_denied_in_fail_closed_mode() {
 }
 
 #[test]
+fn fp_6_a_transform_flow_applies_only_where_it_holds_on_a_part() {
+    // FORMAL_POLICY_SPEC FP-6, option (a): the redaction flow names the CRM
+    // source and the email detection. With the CRM part free of email and
+    // another part carrying it, no part meets the flow, so it does not
+    // apply: the allow flow decides. It used to match on the unions, find
+    // no part to redact and deny (I-20); one more email detection on the
+    // CRM part then lifted the deny, against I-3.
+    let p = sources_org(
+        "[[source]]\nid = \"wiki\"\nmatch = { mcp_server = [\"wiki\"] }\nclass = \"confidential\"\ncategories = [\"customer-content\"]\n\
+         [[detector]]\nname = \"email\"\nraises_to = \"confidential\"\nadds = [\"customer-content\"]\n\
+         [[flow]]\nid = \"all\"\nmatch = { categories = [\"customer-content\"] }\noutcome = \"allow\"\n\
+         [[flow]]\nid = \"crm-email\"\nmatch = { source = [\"crm\"], detected = [\"email\"] }\ntransform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n",
+    );
+    let ask = |parts: &str| decide(&p, &format!("operation = \"llm.chat\"\ndestination = \"internal-llm\"\nparts = [{parts}]\n"));
+    let email = "detections = [{ detector = \"email\", count = 1 }]";
+    let apart = ask(&format!("{{ source = {{ mcp_server = \"crm\" }} }}, {{ source = {{ mcp_server = \"wiki\" }}, {email} }}"));
+    assert_eq!(apart.outcome, Outcome::Allow, "{apart:?}");
+    assert!(!apart.rules.iter().any(|r| r == "crm-email"), "{apart:?}");
+    // Where a part meets it, it applies, to that part only.
+    let together = ask(&format!("{{ source = {{ mcp_server = \"crm\" }}, {email} }}, {{ source = {{ mcp_server = \"wiki\" }}, {email} }}"));
+    assert_eq!(together.outcome, Outcome::AllowWithTransform, "{together:?}");
+    assert_eq!(together.obligations.iter().map(|o| o.part).collect::<Vec<_>>(), vec![0], "{together:?}");
+}
+
+#[test]
 fn coverage_is_decided_for_each_part_not_for_the_union() {
     // The CRM flow covers customer content from the CRM. A second part
     // carries the same category from an unbound source: the CRM flow does
@@ -756,10 +781,12 @@ fn property_obligations_name_their_part_their_flows_and_nothing_else() {
             }
         }
     }
-    // Observed with this seed: 1545, 347, 740, 672 and 8.
+    // Observed with this seed: 1773, 425, 955 and 784. Since FP-6 option (a)
+    // a transform flow applies only where it holds on a part, so a transform
+    // with no part to apply to is no longer reached (it was 8 before).
     assert!(carried >= 1_200, "decisions that carry a transform: {carried}");
     assert!(multi_part >= 250, "of them, multi-part requests: {multi_part}");
     assert!(narrower >= 500, "obligations limited to categories: {narrower}");
     assert!(added >= 500, "decisions compared after adding a part: {added}");
-    assert!(unplaced >= 4, "transforms with no part to apply to, denied: {unplaced}");
+    assert_eq!(unplaced, 0, "transforms with no part to apply to, denied: {unplaced}");
 }
