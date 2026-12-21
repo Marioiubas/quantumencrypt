@@ -75,7 +75,7 @@ x509-parser = "0.16"
 # binary/archive.rs reads the central directory with zip::unstable::read::
 # ZipIterable (memory independent of the entry count), and zip's unstable API
 # may change in a patch release.
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2"] }
 
 # SLH-DSA signing with the small ('s') parameter sets takes minutes in an
 # unoptimised build. Optimise, in dev and test builds too, the bench crate
