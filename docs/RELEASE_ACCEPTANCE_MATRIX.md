@@ -82,7 +82,7 @@ The directive of 2026-12-20 adds these requirements. They are not in PLAN_1.0. T
 | A-8 | Dependency auditing | `cargo deny --all-features --locked check` (advisories, licences, bans, sources) in every verify; the libcrux helper has its own `deny.toml` | Tested locally | CI (A-2) |
 | A-9 | Reproducible release builds | `cargo xtask release compare`: two local x86_64 Linux builds were byte-identical (packet section 10). Not gating; other targets never built | Tested locally (one target) | The GitHub dry run (R-7) |
 | A-10 | Coverage, provenance and uncertainty survive every output format | Coverage verdict in JSON, CBOM, SARIF and Markdown since DA-1/DA-2, with tests; CodeProof ingestion is a contract proposal only ([NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md)) | Tested locally (AegisQ formats) | CodeProof's side: joint contract review |
-| A-11 | Exact-hash reviewer packages | Deliverable 9, not yet written | Planned | Deliverable 9 |
+| A-11 | Exact-hash reviewer packages | [review/packages/](review/packages/): G-SEC and G-CRYPTO packages pinned at `dev/2.x` `3e65cd27b3c3…`, with a `sha256sum` file; `crates/aegisq-cli/tests/review_packages.rs` keeps them consistent (2026-12-21) | Implemented | Named reviewers: owner |
 
 ## 5. What a review is bound to: rc.1 and `dev/2.x` differ
 
@@ -128,7 +128,7 @@ None of these is in the 1.0 contract. Each stays off by default, labelled experi
 
 ## 9. Owner decisions, in order
 
-1. **Which candidate is reviewed:** `1.0.0-rc.1` as it stands, or a new rc cut from `dev/2.x` later (section 5). This decides the hashes of deliverable 9.
+1. **Which candidate is reviewed:** decided 2026-12-21: `dev/2.x`. The packages of deliverable 9 pin `3e65cd27b3c3…`. A release from that content needs a new rc cut from it; reviews of these hashes do not count for `1.0.0-rc.1`'s 21 differing paths.
 2. **The 2026-12-13 ledger entry on `release/1.0`:** whether to bring it to the release branch, where it matches.
 3. **CI:** billing (CI-1), the runner (CI-2, CI-3) and the default branch (CI-5), then the rc.1 tag for the rehearsal (R-9, R-14).
 4. **Fuzzing campaign** (R-4), and whether ComputeMesh hours may count.
