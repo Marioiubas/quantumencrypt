@@ -34,6 +34,8 @@ Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev
 
 ### Added
 
+- docs/review/AQ11_AQ12_GCRYPTO_PACKET.md: the revised G-CRYPTO review request for AQ-11 and AQ-12 (signed-statement parsing; signer, order and subject binding in `verify` and `diff --require-signed`). It holds 13 reproductions on the pinned code, using synthetic keys that are not committed, plus proposed checks, questions for the reviewer and planned test vectors. Documentation only: no change to the signing code, which stays experimental and UNREVIEWED.
+
 - docs/review/packages/: exact-hash G-SEC and G-CRYPTO reviewer packages, pinned at `dev/2.x` `3e65cd27b3c3…` with a `sha256sum` file of all 41 gated paths. They are not reviews. The G-CRYPTO package gives the whole 18-line snapshot diff since the 2026-12-13 review and notes (O-1) that a snapshot review covers the table and its listed spellings, not the classifier on every input. A test keeps the packages and their hash file consistent.
 
 - docs/RELEASE_ACCEPTANCE_MATRIX.md: every acceptance criterion of release 1.0 and of the directive's release assurance, with its evidence, state and blocker. It accepts nothing. It records that the one ledger review (2026-12-13) matches the classification snapshot of `1.0.0-rc.1`, but is committed only on `dev/2.x`, and that 21 of rc.1's 33 gated paths differ on `dev/2.x`.

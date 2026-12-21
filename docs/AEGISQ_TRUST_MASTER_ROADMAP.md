@@ -33,7 +33,7 @@ From [the code review of 2026-12-14](review/aegisq-code-review-2026-12-14.md). E
 | AQ-08 | Tested: the walk and OCI layout reads go by directory handle (`cap-std`), so neither a file nor a directory swapped for a link is followed | `--ai-user-configs` still opens by path with a same-file check; review |
 | AQ-09 | Tested: layers, manifests and nested indexes are checked against their digests | The top `index.json` and `docker save` `manifest.json` have no digest to check; registry provenance is out of scope |
 | AQ-11 | Not started | G-CRYPTO: `attest.rs` has "changes requested". A review request went to an outside cryptographer on 2026-12-15; no answer recorded |
-| AQ-12 | Wording fixed | Signer role, freshness, subject and input binding are G-CRYPTO, as above |
+| AQ-12 | Wording fixed | Signer role, freshness, subject and input binding are G-CRYPTO, as above. Revised packet with reproductions and proposed checks: [review/AQ11_AQ12_GCRYPTO_PACKET.md](review/AQ11_AQ12_GCRYPTO_PACKET.md) (2026-12-21, unreviewed) |
 
 ### Discovery accuracy
 
@@ -73,7 +73,7 @@ Objective: every authorized part of AQ-01 to AQ-16 done, CI green, roadmap and d
 1. AQ-02(b) is built as Option B (2026-12-20), with questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13 confirmed by the owner.
 2. AQ-08 directory substitution: done with `cap-std` (owner-approved 2026-12-18).
 3. Fuzz and Perf moved to the runner CI uses (2026-12-18), on `dev/2.x` only (CI-5). Fail, not skip, when a mandatory tool is missing: checked 2026-12-21 for the Go interop and OpenSSL 3.5 tests (a negative control in CI_FUZZING_RECOVERY_REPORT.md section 4), and verify now fails on a stale fuzz lockfile. Other optional tools were not surveyed. CI itself is not green: it has not run since 2026-12-14 (CI-1, CI-2).
-4. Revised G-CRYPTO packet for AQ-11 and AQ-12: the threat (replay, swapped inputs, other signers), the proposed checks, test vectors to be written only after approval. No code before approval.
+4. Revised G-CRYPTO packet for AQ-11 and AQ-12: the threat (replay, swapped inputs, other signers), the proposed checks, test vectors to be written only after approval. No code before approval. Packet written, unreviewed (2026-12-21): [review/AQ11_AQ12_GCRYPTO_PACKET.md](review/AQ11_AQ12_GCRYPTO_PACKET.md), with 13 reproductions on the pinned code, 12 proposed checks, 8 questions for the reviewer and 15 planned vectors. No code changed.
 5. Reconcile branches: `main`, `release/1.0`, `dev/2.x` and the default branch `claude/serene-gauss-gga9t0`; five open dependabot branches.
 
 Gates: G-SEC entries for every changed G-SEC path; G-CRYPTO for AQ-11 and AQ-12.
@@ -170,7 +170,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 | Formal verification plan and bounded results | Proposed, unreviewed: [FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md); bounded checks E-1 to E-6 of the policy engine, which found FP-6 (fixed 2026-12-21 with option (a); the full bound passes since) |
 | ADVERSARIAL_TEST_MATRIX.md | Planned |
 | Fuzzing and interoperability evidence | CI and fuzzing recovery report written, unreviewed: [CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) (2026-12-21). A 120-second smoke run of all 37 targets found no crash; 4.50 of 888 CPU-hours recorded. CI is blocked on billing and an offline runner (owner actions) |
-| Reviewer handoff packets | P0a packet exists. Exact-hash G-SEC and G-CRYPTO packages written, unreviewed (2026-12-21): [review/packages/](review/packages/), pinned at `dev/2.x` `3e65cd27b3c3…` by the owner's choice, 38 G-SEC and 3 G-CRYPTO paths with a `sha256sum` file. G-CRYPTO packet for AQ-11 and AQ-12 planned |
+| Reviewer handoff packets | P0a packet exists. Exact-hash G-SEC and G-CRYPTO packages written, unreviewed (2026-12-21): [review/packages/](review/packages/), pinned at `dev/2.x` `3e65cd27b3c3…` by the owner's choice, 38 G-SEC and 3 G-CRYPTO paths with a `sha256sum` file. G-CRYPTO packet for AQ-11 and AQ-12 written, unreviewed (2026-12-21): [review/AQ11_AQ12_GCRYPTO_PACKET.md](review/AQ11_AQ12_GCRYPTO_PACKET.md) |
 | Release acceptance matrix | Written, unreviewed: [RELEASE_ACCEPTANCE_MATRIX.md](RELEASE_ACCEPTANCE_MATRIX.md) (2026-12-21). Release 1.0 fails its review-gate and timeline-pack release checks at both candidates, and CI, fuzz hours and the release rehearsal are blocked on the owner. 21 of rc.1's 33 gated paths differ on `dev/2.x`, so the owner picks the candidate to review first |
 | Noetform integration specifications | Proposed: [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md), specification only, unreviewed |
 | Noetform shared-contract proposal and synthetic conformance fixtures | Proposed, unreviewed (2026-12-21): `contracts/authority-composition` in Marioiubas/intelligenceos at `81b60101b20a…`, 19 fixtures with a reference composer and negative controls; AegisQ's answers pinned at `ed487e4950ae…` (NOETFORM_INTEGRATION_SPEC I-9). Awaits joint review by the authorities it names |
