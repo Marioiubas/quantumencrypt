@@ -267,7 +267,17 @@ struct Label {
     name: String,
     extra: Option<String>,
     optional: bool,
+    /// The evidence class (algorithm labels only), if the label gives one.
+    class: Option<String>,
 }
+
+/// The evidence classes a cryptography label may name in `class`
+/// (docs/SEMANTIC_DISCOVERY_SPEC.md, section 2). Descriptive: recall is
+/// reported per class, and nothing is gated on it.
+const CLASSES: &[&str] = &["advertised", "configuration", "direct", "transitive"];
+
+/// The class shown for a label without one.
+const UNCLASSIFIED: &str = "unclassified";
 
 struct LabelSet {
     files: Vec<String>,
@@ -337,7 +347,7 @@ fn load_labels(
     let (keys, required): (&[&str], &[&str]) = if mode.ai {
         (&["file", "line", "end_line", "kind", "provider", "optional", "note"], &["file", "line", "kind"])
     } else {
-        (&["file", "line", "end_line", "algorithm", "usage", "optional", "note"], &["file", "line", "algorithm", "usage"])
+        (&["file", "line", "end_line", "algorithm", "usage", "optional", "note", "class"], &["file", "line", "algorithm", "usage"])
     };
     let mut labels = Vec::new();
     let mut seen = BTreeSet::new();
@@ -401,10 +411,15 @@ fn load_labels(
         if t.get("note").is_some_and(|n| !n.is_str()) {
             return Err(format!("{where_}: note must be a string"));
         }
+        let class = match t.get("class") {
+            None => None,
+            Some(toml::Value::String(c)) if CLASSES.contains(&c.as_str()) => Some(c.clone()),
+            Some(_) => return Err(format!("{where_}: class must be one of {}", py_list(CLASSES))),
+        };
         if !seen.insert((file.clone(), line, name.clone())) {
             return Err(format!("{where_}: duplicate label {file}:{line} {name}"));
         }
-        labels.push(Label { file, line, end, name, extra, optional });
+        labels.push(Label { file, line, end, name, extra, optional, class });
     }
     Ok(LabelSet { files, labels })
 }
@@ -442,6 +457,9 @@ type SplitCounts = (Vec<BTreeMap<String, Counts>>, Counts);
 struct Eval {
     groups: Vec<BTreeMap<String, Counts>>,
     outcomes: Vec<Outcome>,
+    /// Required labels and true positives per evidence class (algorithm
+    /// labels only; empty for the AI corpus).
+    classes: BTreeMap<String, (i64, i64)>,
 }
 
 fn as_line(v: Option<&Value>) -> Option<i64> {
@@ -521,6 +539,7 @@ fn evaluate(set: &LabelSet, findings: &[Value], names: &BTreeMap<String, String>
     let mut by_file = findings_by_file(findings, &scope, Some(names));
     let mut counts: BTreeMap<String, Counts> = BTreeMap::new();
     let mut outcomes = Vec::new();
+    let mut classes: BTreeMap<String, (i64, i64)> = BTreeMap::new();
     for path in &scope {
         let c = counts.entry(language_of(path, "other").to_string()).or_default();
         let mut labs: Vec<&Label> = set.labels.iter().filter(|l| l.file == *path).collect();
@@ -575,6 +594,9 @@ fn evaluate(set: &LabelSet, findings: &[Value], names: &BTreeMap<String, String>
             });
         }
         for s in &req {
+            let cls = classes.entry(s.lab.class.clone().unwrap_or_else(|| UNCLASSIFIED.into())).or_default();
+            cls.0 += 1;
+            cls.1 += i64::from(s.hit.is_some());
             let Some(i) = s.hit else {
                 c[FN] += 1;
                 outcomes.push(Outcome {
@@ -600,7 +622,7 @@ fn evaluate(set: &LabelSet, findings: &[Value], names: &BTreeMap<String, String>
             }
         }
     }
-    Eval { groups: vec![counts], outcomes }
+    Eval { groups: vec![counts], outcomes, classes }
 }
 
 /// Match one package's AI assets with its labels.
@@ -682,7 +704,7 @@ fn evaluate_ai(set: &LabelSet, assets: &[Value]) -> Eval {
     }
     // The language-row placeholder above used an empty kind; drop it.
     by_kind.remove("");
-    Eval { groups: vec![by_kind, by_lang], outcomes }
+    Eval { groups: vec![by_kind, by_lang], outcomes, classes: BTreeMap::new() }
 }
 
 /// POSIX shell words (Python's shlex.split).
@@ -1123,6 +1145,32 @@ fn measure(mode: &Mode, a: &Args) -> CResult<(PerRepo, String, J)> {
     Ok((per_repo, digest, version))
 }
 
+/// Recall per evidence class, when any label names a class: per split, as
+/// aggregates only (no package or file is named), so held-out figures show
+/// nothing a rule writer may not see. Descriptive; nothing is gated on it.
+fn print_classes(per_repo: &PerRepo, out: &mut dyn Write) {
+    let mut by_split: BTreeMap<&str, BTreeMap<&str, (i64, i64)>> = BTreeMap::new();
+    for (split, res) in per_repo.values() {
+        for (class, (labels, tp)) in &res.classes {
+            let c = by_split.entry(split.as_str()).or_default().entry(class.as_str()).or_default();
+            c.0 += labels;
+            c.1 += tp;
+        }
+    }
+    let classified = by_split.values().any(|m| m.keys().any(|k| *k != UNCLASSIFIED));
+    if !classified {
+        return;
+    }
+    w!(out, "\nrecall by evidence class (required labels; descriptive, not gated):");
+    w!(out, "{:<12}{:<15}{:>7}{:>6}{:>8}", "split", "class", "labels", "TP", "recall");
+    for (split, m) in &by_split {
+        for (class, (labels, tp)) in m {
+            let recall = if *labels > 0 { fmt3(Some(*tp as f64 / *labels as f64)) } else { "-".into() };
+            w!(out, "{split:<12}{class:<15}{labels:>7}{tp:>6}{recall:>8}");
+        }
+    }
+}
+
 fn to_j(v: &Value) -> J {
     match v {
         Value::Null => J::Null,
@@ -1155,6 +1203,7 @@ fn run(mode: &Mode, args: Vec<String>, out: &mut dyn Write, err: &mut dyn Write)
     };
     let report = build_report(mode, &per_repo, &digest, &version);
     print_table(mode, &report, out);
+    print_classes(&per_repo, out);
     if a.details {
         for (rid, (split, res)) in &per_repo {
             if split != "train" && !a.show_holdout {
@@ -1247,7 +1296,7 @@ mod tests {
     }
 
     fn label(file: &str, line: i64, name: &str, extra: Option<&str>) -> Label {
-        Label { file: file.into(), line, end: line, name: name.into(), extra: extra.map(String::from), optional: false }
+        Label { file: file.into(), line, end: line, name: name.into(), extra: extra.map(String::from), optional: false, class: None }
     }
 
     fn set(files: &[&str], labels: Vec<Label>) -> LabelSet {
@@ -1349,7 +1398,7 @@ mod tests {
     }
 
     fn ai_label(file: &str, line: i64, end: i64, kind: &str, provider: Option<&str>, optional: bool) -> Label {
-        Label { file: file.into(), line, end, name: kind.into(), extra: provider.map(String::from), optional }
+        Label { file: file.into(), line, end, name: kind.into(), extra: provider.map(String::from), optional, class: None }
     }
 
     fn asset(path: &str, line: i64, kind: &str, provider: Option<&str>) -> Value {
@@ -1498,6 +1547,13 @@ mod tests {
             ("escaping path", "files = [\"src/a.rs\"]", "files = [\"src/a.rs\", \"../x.rs\"]", "'../x.rs' leaves its directory"),
             ("not toml", "schema_version = 1", "schema_version = = 1", ""),
             ("bool line", "line = 2", "line = true", "line and end_line must be integers"),
+            (
+                "unknown class",
+                "line = 2",
+                "line = 2\nclass = \"vibes\"",
+                "class must be one of ['advertised', 'configuration', 'direct', 'transitive']",
+            ),
+            ("class not a string", "line = 2", "line = 2\nclass = 1", "class must be one of"),
         ];
         for (what, old, new, msg) in cases {
             let e = load(&GOOD.replacen(old, new, 1)).err().unwrap_or_else(|| panic!("{what}: accepted"));
@@ -1505,6 +1561,41 @@ mod tests {
         }
         let e = load(&format!("{GOOD}\n{}", &GOOD[GOOD.find("[[label]]").unwrap()..])).err().unwrap();
         assert!(e.ends_with("label #2: duplicate label src/a.rs:2 SHA-256"), "{e}");
+    }
+
+    #[test]
+    fn recall_is_reported_per_evidence_class_as_aggregates_only() {
+        let fx = Fixture::new();
+        fs::create_dir_all(fx.p("tree/src")).unwrap();
+        fs::write(fx.p("tree/src/a.rs"), "1\n2\n3\n4\n").unwrap();
+        let path = fx.p("l.toml");
+        let text = format!(
+            "{GOOD}class = \"transitive\"\n\n[[label]]\nfile = \"src/a.rs\"\nline = 3\nalgorithm = \"MD5\"\nusage = \"integrity\"\nclass = \"direct\"\n\n\
+             [[label]]\nfile = \"src/a.rs\"\nline = 4\nalgorithm = \"SHA-1\"\nusage = \"integrity\"\n"
+        );
+        fs::write(&path, text).unwrap();
+        let set = load_labels(&path, "r1", Some(&names()), Some(&fx.p("tree")), &ALGORITHMS).unwrap();
+        assert_eq!(set.labels[0].class.as_deref(), Some("transitive"));
+        let found = [finding("src/a.rs", 2, Some("SHA-256"), "integrity", "d", "algorithm")];
+        let ev = evaluate(&set, &found, &names());
+        let want: BTreeMap<String, (i64, i64)> =
+            [("direct", (1, 0)), ("transitive", (1, 1)), (UNCLASSIFIED, (1, 0))].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        assert_eq!(ev.classes, want);
+        let mut per_repo = PerRepo::new();
+        per_repo.insert("secret-held-out-id".into(), ("holdout".into(), ev));
+        let mut out = Vec::new();
+        print_classes(&per_repo, &mut out);
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("holdout     transitive           1     1   1.000"), "{out}");
+        assert!(!out.contains("secret-held-out-id") && !out.contains("src/a.rs"), "{out}");
+        // Without any class, nothing is printed: v1 output is unchanged.
+        let mut plain = set;
+        plain.labels.iter_mut().for_each(|l| l.class = None);
+        let mut per_repo = PerRepo::new();
+        per_repo.insert("r1".into(), ("train".into(), evaluate(&plain, &found, &names())));
+        let mut out = Vec::new();
+        print_classes(&per_repo, &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

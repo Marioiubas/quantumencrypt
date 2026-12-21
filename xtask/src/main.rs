@@ -17,6 +17,7 @@ mod artefacts_pe;
 mod common;
 mod corpus;
 mod corpus_eval;
+mod corpus_v2;
 mod feature_matrix;
 mod fetch;
 mod fuzz_ledger;
@@ -45,6 +46,7 @@ commands (each takes --help):
   corpus           fetch and verify the labelled scanner corpus pinned in tests/corpus
   corpus-eval      measure aegisq scan on the corpus and gate on no regression
   corpus-eval-ai   the same for aegisq scan --ai on the AI corpus (experimental)
+  corpus-v2-check  check the shape of a corpus version 2 label change (owner's acceptance)
   feature-matrix   print the experimental features of a workspace package
   fuzz-ledger      run a local fuzz campaign, sum a run, write fuzz/STATUS.md
   fuzz-seeds       write the seed inputs of fuzz/corpus from the repository's examples
@@ -68,6 +70,7 @@ fn main() -> ExitCode {
         Some("corpus") => corpus::main(args.collect()),
         Some("corpus-eval") => corpus_eval::main(args.collect()),
         Some("corpus-eval-ai") => corpus_eval::main_ai(args.collect()),
+        Some("corpus-v2-check") => corpus_v2::main(args.collect()),
         Some("feature-matrix") => feature_matrix::main(args.collect()),
         Some("fuzz-ledger") => fuzz_ledger::main(args.collect()),
         Some("fuzz-seeds") => fuzz_seeds::main(args.collect()),

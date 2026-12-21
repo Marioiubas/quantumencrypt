@@ -232,7 +232,7 @@ The W1-08e build agent wrote the rules from the W1-08d description above and its
 - node-forge `lib/ssh.js:69`, `:75`, `:76`, `:99` (`_sha1(...)`) and rcgen `src/key_pair.rs:96`, `:232`, `:238`, `:258` (`ecdsa_from_pkcs8(...)`): labelled as uses in version 1.
 - jose `dist/webapi/lib/jws_algorithms.js:63` (`Ed25519: eddsa()`) and `jwe_algorithms.js:66` to `:69` (`ecdh(...)`): the functions return WebCrypto descriptors; whether they are name tables or uses is the labeller's call, and `ecdh` chooses X25519 on a branch.
 
-The labeller's commit is version 2: it changes only label files, regenerates `BASELINE.json` and `AI_BASELINE.json` with the default build, adds a row here, and leaves `versions/v1/` as it is. Helper following (`experimental-helpers`) is enabled by default only after the version 2 corpus passes every gate with it, in a separate change.
+The labeller's commit is version 2: it changes only label files, regenerates `BASELINE.json` and `AI_BASELINE.json` with the default build, adds a row here, and leaves `versions/v1/` as it is. Labels the labeller adds or changes carry `class` (`direct`, `transitive`, `configuration` or `advertised`; `corpus-eval` then prints recall per class, as split totals only, ungated), and `cargo xtask corpus-v2-check --base START` checks the commit's shape. The full procedure, pins and the owner's acceptance checklist are in [docs/review/CORPUS_V2_HANDOFF.md](../../docs/review/CORPUS_V2_HANDOFF.md). Helper following (`experimental-helpers`) is enabled by default only after the version 2 corpus passes every gate with it, in a separate change.
 
 ## Human spot-check (pending)
 
