@@ -1,0 +1,136 @@
+{
+  "commit": "ceee8b1f193835d8d2d1e776d67901e8f776efc4bb34b978672db81cc6c41fbd",
+  "event": "local",
+  "run_id": "local-20261221T154332Z",
+  "targets": {
+    "acvp_json": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ai_endpoint_url": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "allow_list": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ast_csharp": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ast_go": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ast_java": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ast_python": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ast_rust": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ast_ts": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ast_wrappers": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "attest_allowed_signers": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "attest_verify": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "cbom_in": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "config_ssh": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "config_tls": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "data_policy": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "deps_manifest": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "dotenv": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "elf_pe": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "external_reply": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "hcl": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "jar": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "kms_json": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "ldap_ber": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "material_der": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "material_pem": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "material_ssh_keys": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "mcp_config": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "oci": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "policy_config": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "policy_rules": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "probe_ssh": {
+      "exit_status": 0,
+      "seconds": 121
+    }
+  },
+  "total_cpu_hours": 1.076
+}

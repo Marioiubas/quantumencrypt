@@ -1,0 +1,28 @@
+{
+  "commit": "ceee8b1f193835d8d2d1e776d67901e8f776efc4bb34b978672db81cc6c41fbd",
+  "event": "local",
+  "run_id": "local-20261221T155144Z",
+  "targets": {
+    "server_hello": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "smtp_reply": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "snapshot_json": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "socks_reply": {
+      "exit_status": 0,
+      "seconds": 121
+    },
+    "suppress_apply": {
+      "exit_status": 0,
+      "seconds": 121
+    }
+  },
+  "total_cpu_hours": 0.168
+}

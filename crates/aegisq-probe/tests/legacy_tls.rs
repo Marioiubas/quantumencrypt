@@ -368,7 +368,10 @@ fn an_ip_address_target_gets_no_server_name() {
 
 #[test]
 fn a_closed_port_is_unknown_not_a_panic() {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let v = legacy::probe_version(Version::Tls10, "legacy.test", &mut connector(SocketAddr::from(([127, 0, 0, 1], port))));
+    // Port 0 accepts no connection on any host. A port taken from a dropped
+    // listener could be bound again by a test running in parallel before
+    // the probe connects, which made this test fail on the self-hosted
+    // runner on 2026-12-14 ("could not send the ClientHello: Broken pipe").
+    let v = legacy::probe_version(Version::Tls10, "legacy.test", &mut connector(SocketAddr::from(([127, 0, 0, 1], 0))));
     assert!(unknown(&v).contains("could not connect"), "{v:?}");
 }

@@ -53,12 +53,14 @@ The holdout has 44 labels in two languages. No confidence interval can support t
 
 ### Fuzzing
 
-From [fuzz/STATUS.md](../fuzz/STATUS.md): 37 targets, 3.26 CPU-hours in all, 0 of 37 at the 24 CPU-hours each that 1.0 needs (888 in all), 3 crashed or failed runs recorded.
+From [fuzz/STATUS.md](../fuzz/STATUS.md): 37 targets, 4.50 CPU-hours in all, 0 of 37 at the 24 CPU-hours each that 1.0 needs (888 in all), 3 crashed or failed runs recorded (2026-12-08, each fixed with a regression input). A local smoke run on 2026-12-21 ran every target 120 seconds at `ceee8b1` with no crash ([CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) section 3.1).
 
 ### CI
 
-- The CI workflow runs on a self-hosted runner. Its run for `dev/2.x` of 2026-12-17 21:23 UTC was still queued hours later: the runner was not online.
-- The scheduled Fuzz and Perf workflows still name `ubuntu-latest`. Every run since 2026-12-14 has failed without a runner being assigned, so no fuzz hours or perf results have been recorded by CI.
+Diagnosed in [CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) (2026-12-21):
+- GitHub-hosted jobs have been refused for billing since 2026-12-08 (CI-1). Scheduled Fuzz and Perf run from the default branch's workflow files, which still name `ubuntu-latest` (CI-5), so every scheduled run since then has failed without starting.
+- The self-hosted runner has been offline since 2026-12-14 18:45 UTC (CI-2). No `dev/2.x` commit after `2bddd9f` has a CI result.
+- Fixed in this repository: a probe test race (CI-4), the fuzz README (CI-7) and a stale `fuzz/Cargo.lock`, now checked by verify (CI-9). Billing, the runner, its disk and the default branch are owner actions.
 
 ## The tracks
 
@@ -70,7 +72,7 @@ Objective: every authorized part of AQ-01 to AQ-16 done, CI green, roadmap and d
 
 1. AQ-02(b) is built as Option B (2026-12-20), with questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13 confirmed by the owner.
 2. AQ-08 directory substitution: done with `cap-std` (owner-approved 2026-12-18).
-3. Fuzz and Perf moved to the runner CI uses (2026-12-18). Still to do: make a job fail, not skip, when a mandatory tool or dependency is missing.
+3. Fuzz and Perf moved to the runner CI uses (2026-12-18), on `dev/2.x` only (CI-5). Fail, not skip, when a mandatory tool is missing: checked 2026-12-21 for the Go interop and OpenSSL 3.5 tests (a negative control in CI_FUZZING_RECOVERY_REPORT.md section 4), and verify now fails on a stale fuzz lockfile. Other optional tools were not surveyed. CI itself is not green: it has not run since 2026-12-14 (CI-1, CI-2).
 4. Revised G-CRYPTO packet for AQ-11 and AQ-12: the threat (replay, swapped inputs, other signers), the proposed checks, test vectors to be written only after approval. No code before approval.
 5. Reconcile branches: `main`, `release/1.0`, `dev/2.x` and the default branch `claude/serene-gauss-gga9t0`; five open dependabot branches.
 
@@ -167,7 +169,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 | Corpus version 2 handoff | Written: [review/CORPUS_V2_HANDOFF.md](review/CORPUS_V2_HANDOFF.md) and its tooling (2026-12-21); no label exists, no labeller named |
 | Formal verification plan and bounded results | Proposed, unreviewed: [FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md); bounded checks E-1 to E-6 of the policy engine, which found FP-6 (fixed 2026-12-21 with option (a); the full bound passes since) |
 | ADVERSARIAL_TEST_MATRIX.md | Planned |
-| Fuzzing and interoperability evidence | Blocked on CI runners |
+| Fuzzing and interoperability evidence | CI and fuzzing recovery report written, unreviewed: [CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) (2026-12-21). A 120-second smoke run of all 37 targets found no crash; 4.50 of 888 CPU-hours recorded. CI is blocked on billing and an offline runner (owner actions) |
 | Reviewer handoff packets | P0a packet exists; G-CRYPTO packet for AQ-11 and AQ-12 planned |
 | Release acceptance matrix | Planned |
 | Noetform integration specifications | Proposed: [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md), specification only, unreviewed |

@@ -227,6 +227,33 @@ fn self_test() -> Result<(), String> {
     }
 }
 
+/// The crates `fuzz/Cargo.lock` resolves to a version the workspace's
+/// `Cargo.lock` does not hold, as `name: fuzz version (workspace: versions)`.
+/// Crates only the fuzz harness uses (libfuzzer-sys, arbitrary) are not
+/// compared. An empty list means the fuzz binaries are built from the same
+/// dependency versions as the shipped crates.
+pub fn lock_drift(workspace_lock: &str, fuzz_lock: &str) -> Result<Vec<String>, String> {
+    fn versions(lock: &str, which: &str) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+        let doc: toml::Value = toml::from_str(lock).map_err(|e| format!("{which} Cargo.lock: {e}"))?;
+        let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for p in doc.get("package").and_then(toml::Value::as_array).ok_or(format!("{which} Cargo.lock has no [[package]]"))? {
+            let field = |k: &str| p.get(k).and_then(toml::Value::as_str).ok_or(format!("{which} Cargo.lock: a package without {k}"));
+            out.entry(field("name")?.to_string()).or_default().insert(field("version")?.to_string());
+        }
+        Ok(out)
+    }
+    let ws = versions(workspace_lock, "workspace")?;
+    let mut drift = Vec::new();
+    for (name, fuzz_versions) in versions(fuzz_lock, "fuzz")? {
+        let Some(ws_versions) = ws.get(&name) else { continue };
+        for v in fuzz_versions.difference(ws_versions) {
+            let held: Vec<&str> = ws_versions.iter().map(String::as_str).collect();
+            drift.push(format!("{name}: {v} (workspace: {})", held.join(", ")));
+        }
+    }
+    Ok(drift)
+}
+
 pub fn main(args: Vec<String>) -> u8 {
     if args == ["--self-test"] {
         return match self_test() {
@@ -284,6 +311,26 @@ pub fn main(args: Vec<String>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lock(pkgs: &[(&str, &str)]) -> String {
+        pkgs.iter().map(|(n, v)| format!("[[package]]\nname = \"{n}\"\nversion = \"{v}\"\n\n")).collect()
+    }
+
+    #[test]
+    fn lock_drift_names_each_shared_crate_at_another_version() {
+        let ws = lock(&[("serde", "1.0.230"), ("ecdsa", "0.17.1"), ("rand_core", "0.6.4"), ("rand_core", "0.9.3")]);
+        let fuzz = lock(&[("serde", "1.0.229"), ("ecdsa", "0.17.1"), ("rand_core", "0.9.3"), ("libfuzzer-sys", "0.4.10")]);
+        assert_eq!(lock_drift(&ws, &fuzz).unwrap(), ["serde: 1.0.229 (workspace: 1.0.230)"]);
+        assert_eq!(lock_drift(&ws, &ws).unwrap(), Vec::<String>::new());
+        assert!(lock_drift("not toml [", &fuzz).is_err());
+        assert!(lock_drift(&ws, "[[package]]\nname = \"x\"\n").is_err());
+    }
+
+    #[test]
+    fn the_committed_fuzz_lock_does_not_drift_from_the_workspace() {
+        let read = |p: &str| std::fs::read_to_string(repo().join(p)).unwrap();
+        assert_eq!(lock_drift(&read("Cargo.lock"), &read("fuzz/Cargo.lock")).unwrap(), Vec::<String>::new());
+    }
 
     #[test]
     fn the_self_test_passes() {

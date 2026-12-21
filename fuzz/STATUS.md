@@ -5,46 +5,46 @@ fuzz workflow's artefacts and of local runs (`cargo xtask fuzz-ledger run`). Do 
 by one libFuzzer process, so its hours are CPU-hours. 1.0 needs at least 24 CPU-hours per target with no open crash
 (docs/PLAN_1.0.md, 09-02).
 
-- Ledgers: 6 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z)
-- Total: 3.26 CPU-hours over 37 targets; 0 of 37 have reached 24 hours
+- Ledgers: 8 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z)
+- Total: 4.50 CPU-hours over 37 targets; 0 of 37 have reached 24 hours
 - Runs that crashed or failed: 3 (each must be fixed with a regression input before the target counts)
 
 | Target | CPU-hours | Of the goal | Runs | Crashed runs | Last crash |
 |---|---:|---:|---:|---:|---|
-| `acvp_json` | 0.09 | 0% | 1 | 0 |  |
-| `ai_endpoint_url` | 0.02 | 0% | 1 | 0 |  |
-| `allow_list` | 0.09 | 0% | 1 | 0 |  |
-| `ast_csharp` | 0.09 | 0% | 1 | 0 |  |
-| `ast_go` | 0.09 | 0% | 1 | 0 |  |
-| `ast_java` | 0.09 | 0% | 1 | 0 |  |
-| `ast_python` | 0.09 | 0% | 1 | 0 |  |
-| `ast_rust` | 0.09 | 0% | 1 | 0 |  |
-| `ast_ts` | 0.09 | 0% | 1 | 0 |  |
-| `ast_wrappers` | 0.09 | 0% | 1 | 0 |  |
-| `attest_allowed_signers` | 0.09 | 0% | 1 | 0 |  |
-| `attest_verify` | 0.09 | 0% | 1 | 0 |  |
-| `cbom_in` | 0.09 | 0% | 1 | 0 |  |
-| `config_ssh` | 0.09 | 0% | 1 | 0 |  |
-| `config_tls` | 0.09 | 0% | 1 | 0 |  |
-| `data_policy` | 0.08 | 0% | 1 | 0 |  |
-| `deps_manifest` | 0.09 | 0% | 1 | 0 |  |
-| `dotenv` | 0.02 | 0% | 1 | 0 |  |
-| `elf_pe` | 0.09 | 0% | 1 | 0 |  |
-| `external_reply` | 0.09 | 0% | 1 | 0 |  |
-| `hcl` | 0.09 | 0% | 1 | 0 |  |
-| `jar` | 0.12 | 0% | 2 | 1 | local local-20261208T090244Z at 55582dcda067 |
-| `kms_json` | 0.10 | 0% | 2 | 1 | local local-20261208T090244Z at 55582dcda067 |
-| `ldap_ber` | 0.09 | 0% | 1 | 0 |  |
-| `material_der` | 0.09 | 0% | 1 | 0 |  |
-| `material_pem` | 0.09 | 0% | 1 | 0 |  |
-| `material_ssh_keys` | 0.09 | 0% | 1 | 0 |  |
-| `mcp_config` | 0.02 | 0% | 1 | 0 |  |
-| `oci` | 0.14 | 1% | 2 | 1 | local local-20261208T090244Z at 55582dcda067 |
-| `policy_config` | 0.09 | 0% | 1 | 0 |  |
-| `policy_rules` | 0.09 | 0% | 1 | 0 |  |
-| `probe_ssh` | 0.09 | 0% | 1 | 0 |  |
-| `server_hello` | 0.09 | 0% | 1 | 0 |  |
-| `smtp_reply` | 0.09 | 0% | 1 | 0 |  |
-| `snapshot_json` | 0.09 | 0% | 1 | 0 |  |
-| `socks_reply` | 0.09 | 0% | 1 | 0 |  |
-| `suppress_apply` | 0.09 | 0% | 1 | 0 |  |
+| `acvp_json` | 0.13 | 1% | 2 | 0 |  |
+| `ai_endpoint_url` | 0.05 | 0% | 2 | 0 |  |
+| `allow_list` | 0.13 | 1% | 2 | 0 |  |
+| `ast_csharp` | 0.13 | 1% | 2 | 0 |  |
+| `ast_go` | 0.13 | 1% | 2 | 0 |  |
+| `ast_java` | 0.13 | 1% | 2 | 0 |  |
+| `ast_python` | 0.13 | 1% | 2 | 0 |  |
+| `ast_rust` | 0.13 | 1% | 2 | 0 |  |
+| `ast_ts` | 0.13 | 1% | 2 | 0 |  |
+| `ast_wrappers` | 0.13 | 1% | 2 | 0 |  |
+| `attest_allowed_signers` | 0.13 | 1% | 2 | 0 |  |
+| `attest_verify` | 0.13 | 1% | 2 | 0 |  |
+| `cbom_in` | 0.13 | 1% | 2 | 0 |  |
+| `config_ssh` | 0.13 | 1% | 2 | 0 |  |
+| `config_tls` | 0.13 | 1% | 2 | 0 |  |
+| `data_policy` | 0.12 | 0% | 2 | 0 |  |
+| `deps_manifest` | 0.13 | 1% | 2 | 0 |  |
+| `dotenv` | 0.05 | 0% | 2 | 0 |  |
+| `elf_pe` | 0.13 | 1% | 2 | 0 |  |
+| `external_reply` | 0.13 | 1% | 2 | 0 |  |
+| `hcl` | 0.13 | 1% | 2 | 0 |  |
+| `jar` | 0.15 | 1% | 3 | 1 | local local-20261208T090244Z at 55582dcda067 |
+| `kms_json` | 0.13 | 1% | 3 | 1 | local local-20261208T090244Z at 55582dcda067 |
+| `ldap_ber` | 0.13 | 1% | 2 | 0 |  |
+| `material_der` | 0.13 | 1% | 2 | 0 |  |
+| `material_pem` | 0.13 | 1% | 2 | 0 |  |
+| `material_ssh_keys` | 0.13 | 1% | 2 | 0 |  |
+| `mcp_config` | 0.05 | 0% | 2 | 0 |  |
+| `oci` | 0.18 | 1% | 3 | 1 | local local-20261208T090244Z at 55582dcda067 |
+| `policy_config` | 0.13 | 1% | 2 | 0 |  |
+| `policy_rules` | 0.13 | 1% | 2 | 0 |  |
+| `probe_ssh` | 0.13 | 1% | 2 | 0 |  |
+| `server_hello` | 0.13 | 1% | 2 | 0 |  |
+| `smtp_reply` | 0.13 | 1% | 2 | 0 |  |
+| `snapshot_json` | 0.13 | 1% | 2 | 0 |  |
+| `socks_reply` | 0.13 | 1% | 2 | 0 |  |
+| `suppress_apply` | 0.13 | 1% | 2 | 0 |  |

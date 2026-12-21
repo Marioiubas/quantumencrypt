@@ -120,6 +120,18 @@ impl Verify {
         step("lint: fuzz target selection self-test");
         self.run("cargo xtask fuzz-targets --self-test")?;
 
+        // cargo-fuzz has no --locked, so a stale fuzz/Cargo.lock is silently
+        // rewritten at build time (CI-9 in docs/CI_FUZZING_RECOVERY_REPORT.md).
+        // The fuzz workflow has the same check; this one does not need CI.
+        // The fuzz binaries must also be built from the versions that ship.
+        step("lint: fuzz/Cargo.lock is current and holds the workspace's versions");
+        self.quiet("cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml")?;
+        let read = |p: &str| std::fs::read_to_string(self.root.join(p)).map_err(|e| Fail(format!("{p}: {e}")));
+        let drift = crate::fuzz_targets::lock_drift(&read("Cargo.lock")?, &read("fuzz/Cargo.lock")?).map_err(Fail)?;
+        if !drift.is_empty() {
+            return fail(format!("fuzz/Cargo.lock resolves crates to other versions than Cargo.lock: {}", drift.join("; ")));
+        }
+
         step("lint: clippy (default features)");
         self.run("cargo clippy --locked --all-targets -- -D warnings")?;
 
