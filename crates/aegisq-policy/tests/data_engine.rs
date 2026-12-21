@@ -2466,8 +2466,11 @@ fn a_reroute_declassifies_only_as_far_as_both_sides_take_it() {
     assert_eq!((d.outcome, d.effective_class), (Outcome::Reroute, Class::Confidential), "{d:?}");
     // A target that declassifies further, to public: the higher class
     // left, internal, stands.
-    let to_public = (TRANSFORMING_TARGET.0, "match = { destination = [\"internal-llm\"] }\ntransform = { kind = \"redact\" }\n\
-                     declassifies_to = \"public\"\noutcome = \"allow-with-transform\"");
+    let to_public = (
+        TRANSFORMING_TARGET.0,
+        "match = { destination = [\"internal-llm\"] }\ntransform = { kind = \"redact\" }\n\
+                     declassifies_to = \"public\"\noutcome = \"allow-with-transform\"",
+    );
     let d = ask(&parse_policy(&transform_text(&[to_public], reroute)));
     assert_eq!((d.outcome, d.effective_class), (Outcome::Reroute, Class::Internal), "{d:?}");
 }
