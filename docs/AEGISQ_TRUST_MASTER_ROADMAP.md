@@ -171,7 +171,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 | ADVERSARIAL_TEST_MATRIX.md | Planned |
 | Fuzzing and interoperability evidence | CI and fuzzing recovery report written, unreviewed: [CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) (2026-12-21). A 120-second smoke run of all 37 targets found no crash; 4.50 of 888 CPU-hours recorded. CI is blocked on billing and an offline runner (owner actions) |
 | Reviewer handoff packets | P0a packet exists; G-CRYPTO packet for AQ-11 and AQ-12 planned |
-| Release acceptance matrix | Planned |
+| Release acceptance matrix | Written, unreviewed: [RELEASE_ACCEPTANCE_MATRIX.md](RELEASE_ACCEPTANCE_MATRIX.md) (2026-12-21). Release 1.0 fails its review-gate and timeline-pack release checks at both candidates, and CI, fuzz hours and the release rehearsal are blocked on the owner. 21 of rc.1's 33 gated paths differ on `dev/2.x`, so the owner picks the candidate to review first |
 | Noetform integration specifications | Proposed: [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md), specification only, unreviewed |
 | Noetform shared-contract proposal and synthetic conformance fixtures | Proposed, unreviewed (2026-12-21): `contracts/authority-composition` in Marioiubas/intelligenceos at `81b60101b20a…`, 19 fixtures with a reference composer and negative controls; AegisQ's answers pinned at `ed487e4950ae…` (NOETFORM_INTEGRATION_SPEC I-9). Awaits joint review by the authorities it names |
 | Privacy infrastructure runbooks | Not started: gated on P0a |

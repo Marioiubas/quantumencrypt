@@ -34,6 +34,8 @@ Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev
 
 ### Added
 
+- docs/RELEASE_ACCEPTANCE_MATRIX.md: every acceptance criterion of release 1.0 and of the directive's release assurance, with its evidence, state and blocker. It accepts nothing. It records that the one ledger review (2026-12-13) matches the classification snapshot of `1.0.0-rc.1`, but is committed only on `dev/2.x`, and that 21 of rc.1's 33 gated paths differ on `dev/2.x`.
+
 - docs/CI_FUZZING_RECOVERY_REPORT.md: why CI and fuzzing have produced no result since 2026-12-08 and 2026-12-14, what was fixed, and the owner's actions. Two local fuzz ledgers (a 120-second run of all 37 targets at `ceee8b1`, no crash) and the regenerated fuzz/STATUS.md.
 
 - Noetform shared-contract fixtures (proposed, unreviewed, synthetic only): `examples/noetform/aegisq-answers.json`, AegisQ's answers for the contract `contracts.authority-composition/v0` in Marioiubas/intelligenceos (`contracts/authority-composition`, commit `81b60101b20a…`), produced by `aegisq policy test` over `examples/noetform/aegisq-answers.fixtures.toml`. `crates/aegisq-cli/tests/noetform_contract.rs` keeps the file equal to the engine's output and checks the contract's mapping of an AegisQ decision into the common lattice: relaxed modes (`observe`, `warn`) are a deny. No production interface; see docs/NOETFORM_INTEGRATION_SPEC.md, I-9.
