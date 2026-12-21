@@ -10,3 +10,6 @@ examine_globs = ["crates/aegisq-policy/src/data/engine.rs", "crates/aegisq-polic
 test_package = ["aegisq-policy"]
 profile = "mutants"
 timeout_multiplier = 3.0
+# Copy only what git tracks: an untracked `fuzz/target` (gigabytes) in
+# each build directory filled the disk and ended a run (2026-12-21).
+gitignore = true

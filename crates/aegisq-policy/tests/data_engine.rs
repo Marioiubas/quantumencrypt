@@ -2294,3 +2294,18 @@ fn i_24_a_reroute_carries_the_protections_of_the_original_destination() {
     let d = decide(&p, &format!("{PAYMENTS}{CRM}{}transform_fails = true\n", to("openai-eu-gpt")));
     assert_eq!(d.outcome, Outcome::Deny, "{:?}", d.rules);
 }
+
+#[test]
+fn a_built_in_deny_drops_a_transform_mode_alternative() {
+    // In transform mode the redaction would stand in for the class-ceiling
+    // deny of PII to anthropic-us (see the test above). A kill switch with
+    // no fallback reroute for anthropic-us is a built-in deny: it must
+    // clear that alternative, so the request is denied, not transformed
+    // (mutation testing: `Stage::clear_effects` replaced with `()`).
+    let p = transform_org(&[CONF_CEILING], &us_redaction(TO_INTERNAL));
+    let d = decide(&p, &format!("{OTHER}{PII}{}", to("anthropic-us")));
+    assert_eq!((d.mode, d.outcome), (Mode::Transform, Outcome::AllowWithTransform));
+    let d = decide(&p, &format!("{OTHER}{PII}{}kill_switch = [\"anthropic-us\"]", to("anthropic-us")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::KILL_SWITCH), "{d:?}");
+    assert!(d.transforms.is_empty() && d.reroute_to.is_none(), "{d:?}");
+}

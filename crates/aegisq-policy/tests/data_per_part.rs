@@ -790,3 +790,24 @@ fn property_obligations_name_their_part_their_flows_and_nothing_else() {
     assert!(added >= 500, "decisions compared after adding a part: {added}");
     assert_eq!(unplaced, 0, "transforms with no part to apply to, denied: {unplaced}");
 }
+
+#[test]
+fn a_flow_keyed_by_one_detection_does_not_cover_another() {
+    // `all_covered` takes the facts of a view or, in the resolver's search,
+    // of a whole request, which can carry several detections. A flow whose
+    // match names only `email` covers a set with `email` but not one that
+    // also has `phone` (mutation testing: `flow_covers_detected` replaced
+    // with `true`; in `parts_covered` each detection view holds a single
+    // detection, which the matching flows always name).
+    let p = sources_org(
+        "[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\n\
+         [[detector]]\nname = \"phone\"\nraises_to = \"confidential\"\n\
+         [[flow]]\nid = \"email-to-internal\"\nmatch = { detected = [\"email\"] }\noutcome = \"allow\"\n",
+    );
+    let flows: Vec<(&format::Flow, Outcome)> = p.file.flow.iter().map(|fl| (fl, fl.outcome)).collect();
+    let none = BTreeSet::<String>::new();
+    let dets = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<BTreeSet<String>>();
+    assert!(engine::all_covered(&flows, &none, &none, &dets(&["email"])));
+    assert!(!engine::all_covered(&flows, &none, &none, &dets(&["email", "phone"])));
+    assert!(!engine::all_covered(&flows, &none, &none, &dets(&["phone"])));
+}

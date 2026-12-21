@@ -2,7 +2,7 @@
 //! (docs/MUTATION_TESTING.md).
 //!
 //! ```text
-//! cargo xtask mutants [--jobs N] [--shard K/N] [--exclude GLOB]... [--out DIR]
+//! cargo xtask mutants [--jobs N] [--shard K/N] [--exclude GLOB]... [--out DIR] [--iterate]
 //! cargo xtask mutants --check DIR      # gate an existing run's results
 //! ```
 //!
@@ -12,6 +12,11 @@
 //! - every mutant the tests missed, and every one that timed out, must be
 //!   listed in `docs/mutants/survivors.txt` with a reason;
 //! - a listed survivor that the tests now catch is reported as stale.
+//!
+//! `--iterate` resumes an interrupted run in the same `--out` directory:
+//! cargo-mutants skips the mutants that run already caught or found
+//! unviable, and tests the rest (missed, timed out or never reached)
+//! again against the current tests.
 //!
 //! A survivor's reason is the triager's claim (for example "equivalent:
 //! the mutant cannot change any output"). An agent's triage is not a
@@ -29,7 +34,7 @@ use std::process::Command;
 
 use crate::common::{read_capped, repo, split_flag};
 
-const USAGE: &str = "usage: cargo xtask mutants [--jobs N] [--shard K/N] [--exclude GLOB]... [--out DIR]
+const USAGE: &str = "usage: cargo xtask mutants [--jobs N] [--shard K/N] [--exclude GLOB]... [--out DIR] [--iterate]
        cargo xtask mutants --check DIR";
 
 /// The version the results in docs/MUTATION_TESTING.md were made with.
@@ -113,8 +118,13 @@ pub fn main(args: Vec<String>) -> u8 {
     let root = repo();
     let (mut jobs, mut shard, mut out, mut check_dir) = (None, None, None, None);
     let mut excludes: Vec<String> = Vec::new();
+    let mut iterate = false;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
+        if arg == "--iterate" {
+            iterate = true;
+            continue;
+        }
         let (k, v) = split_flag(&arg);
         let Some(v) = v.or_else(|| it.next()) else {
             eprintln!("error: {k} needs a value\n{USAGE}");
@@ -164,11 +174,18 @@ pub fn main(args: Vec<String>) -> u8 {
             for e in &excludes {
                 c.args(["--exclude", e]);
             }
+            if iterate {
+                c.arg("--iterate");
+            }
             match c.status() {
                 // 0: all caught; 2: missed; 3: timeouts. 4 is a failing baseline.
                 Ok(s) if matches!(s.code(), Some(0 | 2 | 3)) => {}
-                Ok(s) => {
+                Ok(s) if s.code() == Some(4) => {
                     eprintln!("error: cargo mutants exited with {s}: the unmutated tree must pass its tests first");
+                    return 1;
+                }
+                Ok(s) => {
+                    eprintln!("error: cargo mutants exited with {s}: the run did not finish (see its log)");
                     return 1;
                 }
                 Err(e) => {
