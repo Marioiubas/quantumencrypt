@@ -13,6 +13,12 @@
 //!   listed in `docs/mutants/survivors.txt` with a reason;
 //! - a listed survivor that the tests now catch is reported as stale.
 //!
+//! Mutants are matched by file and description, not by line, so that an
+//! unrelated edit does not unlist one. Several mutants of one function can
+//! share a description (two `&&` in one function): an entry covers one
+//! survivor, so a description listed once does not also cover a second
+//! survivor with that description, which must be listed again.
+//!
 //! `--iterate` resumes an interrupted run in the same `--out` directory:
 //! cargo-mutants skips the mutants that run already caught or found
 //! unviable, and tests the rest (missed, timed out or never reached)
@@ -28,7 +34,7 @@
 //! - 2: a usage error, `cargo-mutants` not installed (a missing tool fails
 //!   rather than skips), or unreadable results.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -54,9 +60,10 @@ pub fn key(line: &str) -> Option<String> {
 
 /// The listed survivors: `path: description  # reason (triaged by ...)`
 /// lines; blank lines and lines starting with `#` are comments. An entry
-/// without a reason is an error.
-pub fn listed(text: &str) -> Result<BTreeSet<String>, String> {
-    let mut out = BTreeSet::new();
+/// without a reason is an error. Each name maps to how many times it is
+/// listed: one entry covers one survivor.
+pub fn listed(text: &str) -> Result<BTreeMap<String, usize>, String> {
+    let mut out = BTreeMap::new();
     for (n, line) in text.lines().enumerate() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') {
@@ -68,41 +75,49 @@ pub fn listed(text: &str) -> Result<BTreeSet<String>, String> {
         if reason.trim().is_empty() {
             return Err(format!("{SURVIVORS}:{}: an empty reason", n + 1));
         }
-        out.insert(name.trim().to_string());
+        *out.entry(name.trim().to_string()).or_insert(0) += 1;
     }
     Ok(out)
 }
 
-/// The keys of the mutants in one of cargo-mutants' result lists
-/// (`missed.txt`, `timeout.txt`, `caught.txt`).
-fn result_keys(dir: &Path, file: &str) -> Result<Vec<String>, String> {
+/// The mutants in one of cargo-mutants' result lists (`missed.txt`,
+/// `timeout.txt`, `caught.txt`), each with its [`key`].
+fn result_lines(dir: &Path, file: &str) -> Result<Vec<(String, String)>, String> {
     let p = dir.join("mutants.out").join(file);
     if !p.exists() {
         return Ok(Vec::new());
     }
     let text = String::from_utf8(read_capped(&p, 64 << 20)?).map_err(|e| format!("{}: {e}", p.display()))?;
-    text.lines().filter(|l| !l.trim().is_empty()).map(|l| key(l).ok_or_else(|| format!("{}: not a mutant: {l}", p.display()))).collect()
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| key(l).map(|k| (l.to_string(), k)).ok_or_else(|| format!("{}: not a mutant: {l}", p.display())))
+        .collect()
 }
 
 /// Gate the results in `dir` against the survivors list. Returns the exit
 /// status and prints the summary.
 pub fn check(dir: &Path, survivors: &str) -> Result<u8, String> {
     let ok = listed(survivors)?;
-    let missed = result_keys(dir, "missed.txt")?;
-    let timeout = result_keys(dir, "timeout.txt")?;
-    let caught = result_keys(dir, "caught.txt")?;
-    let unviable = result_keys(dir, "unviable.txt")?;
+    let missed = result_lines(dir, "missed.txt")?;
+    let timeout = result_lines(dir, "timeout.txt")?;
+    let caught = result_lines(dir, "caught.txt")?;
+    let unviable = result_lines(dir, "unviable.txt")?;
     println!("mutants: {} caught, {} missed, {} timed out, {} unviable", caught.len(), missed.len(), timeout.len(), unviable.len());
     let mut status = 0;
-    for m in missed.iter().chain(&timeout) {
-        if !ok.contains(m) {
-            println!("UNLISTED SURVIVOR: {m}");
+    let mut surviving: BTreeMap<&str, usize> = BTreeMap::new();
+    for (line, k) in missed.iter().chain(&timeout) {
+        let n = surviving.entry(k.as_str()).or_insert(0);
+        *n += 1;
+        if *n > ok.get(k).copied().unwrap_or(0) {
+            println!("UNLISTED SURVIVOR: {line}");
             status = 1;
         }
     }
-    let caught: BTreeSet<&String> = caught.iter().collect();
-    for s in &ok {
-        if caught.contains(s) {
+    // Stale: the run caught a mutant of that name, and fewer of that name
+    // survived than are listed.
+    let caught: BTreeSet<&str> = caught.iter().map(|(_, k)| k.as_str()).collect();
+    for (s, n) in &ok {
+        if caught.contains(s.as_str()) && surviving.get(s.as_str()).copied().unwrap_or(0) < *n {
             println!("stale entry (now caught): {s}");
         }
     }
@@ -232,6 +247,22 @@ mod tests {
         assert_eq!(check(&tmp.0, listed_a).unwrap(), 0);
         assert!(check(&tmp.0, "crates/x/src/a.rs: replace f -> bool with true\n").is_err());
         assert!(check(&tmp.0, "crates/x/src/a.rs: replace f -> bool with true  # \n").is_err());
+    }
+
+    #[test]
+    fn one_entry_covers_one_survivor_of_its_name() {
+        // Two `&&` of one function share a description: listing it once
+        // must not hide the second one surviving.
+        let tmp = TempDir::new("mutants-gate-twice");
+        let first = "crates/x/src/a.rs:30:9: replace && with || in h";
+        let second = "crates/x/src/a.rs:40:21: replace && with || in h";
+        let once = "crates/x/src/a.rs: replace && with || in h  # equivalent (agent-triaged, unreviewed)\n";
+        results(&tmp.0, &[first, second], &[]);
+        assert_eq!(check(&tmp.0, once).unwrap(), 1);
+        assert_eq!(check(&tmp.0, &once.repeat(2)).unwrap(), 0);
+        // One of the two caught: the one entry still covers the other.
+        results(&tmp.0, &[first], &[second]);
+        assert_eq!(check(&tmp.0, once).unwrap(), 0);
     }
 
     #[test]

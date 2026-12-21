@@ -2309,3 +2309,165 @@ fn a_built_in_deny_drops_a_transform_mode_alternative() {
     assert_eq!((d.outcome, d.rule()), (Outcome::Deny, engine::KILL_SWITCH), "{d:?}");
     assert!(d.transforms.is_empty() && d.reroute_to.is_none(), "{d:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Mutation-testing survivors (engine.rs, 2026-12-21; docs/MUTATION_TESTING.md)
+
+/// An org waiver: `loosens`, its `grant` and `scope` (each without braces),
+/// in force on [`AS_OF`].
+fn waiver(id: &str, loosens: &str, grant: &str, scope: &str) -> String {
+    format!(
+        "\n[[waiver]]\nid = \"{id}\"\nloosens = \"{loosens}\"\ngrant = {{ {grant} }}\nscope = {{ {scope} }}\n\
+         approved_by = \"Example Approver\"\nreason = \"Synthetic example\"\ngranted_on = 2027-01-15\nuntil = 2027-03-31\n"
+    )
+}
+
+#[test]
+fn a_limit_waiver_waives_only_its_own_limit_in_its_own_scope() {
+    // engine.rs:1184 `&&` → `||`: any limit waiver would waive every limit,
+    // in or out of its scope.
+    let over = |p: &DataPolicy, counters: &str| decide(p, &format!("{PAYMENTS}{CRM}{}counters = {{ {counters} }}", to("openai-eu-gpt")));
+    let pii = "distinct_entities = 201, requests = 1";
+    let raise = |scope: &str| waiver("pii-limit-raised", "limit", "limit = \"pii-entities-per-hour\"", scope);
+    let p = parse_policy(&(ex("org.policy.toml") + &raise("project = \"payments\"")));
+    let d = over(&p, pii);
+    assert_eq!((d.outcome, d.waivers.clone()), (Outcome::AllowWithTransform, vec!["pii-limit-raised".to_string()]), "{d:?}");
+    // Out of its scope.
+    let p = parse_policy(&(ex("org.policy.toml") + &raise("project = \"support\"")));
+    let d = over(&p, pii);
+    assert_eq!((d.outcome, d.rule(), d.waivers.len()), (Outcome::Deny, "pii-entities-per-hour", 0), "{d:?}");
+    // A waiver of another limit.
+    let requests = "\n[[limit]]\nid = \"requests-per-hour\"\nmatch = { destination = [\"*external\"] }\nwindow = \"1h\"\n\
+                    max_requests = 1000\non_exceed = \"warn\"\n";
+    let other = waiver("requests-raised", "limit", "limit = \"requests-per-hour\"", "project = \"payments\"");
+    let p = parse_policy(&(ex("org.policy.toml") + requests + &other));
+    let d = over(&p, pii);
+    assert_eq!((d.outcome, d.rule(), d.waivers.len()), (Outcome::Deny, "pii-entities-per-hour", 0), "{d:?}");
+}
+
+#[test]
+fn a_reroute_limit_reroutes_to_its_own_target() {
+    // engine.rs:1209 `==` → `!=`: the limit's target was dropped.
+    let p = org_with("on_exceed = \"deny\"", "on_exceed = \"reroute\"\nreroute_to = \"internal-llm\"");
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}counters = {{ distinct_entities = 201 }}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.reroute_to.as_deref(), d.rule()), (Outcome::Reroute, Some("internal-llm"), "pii-entities-per-hour"), "{d:?}");
+}
+
+#[test]
+fn a_mode_scope_applies_only_to_the_env_class_and_destination_it_names() {
+    // engine.rs:1321-1323 `==` → `!=`: a scope applied everywhere but where it names.
+    let scoped = |s: &str| {
+        org_with("scopes = [{ project = \"payments\", mode = \"fail-closed\" }]", &format!("scopes = [{{ {s}, mode = \"fail-closed\" }}]"))
+    };
+    let mode = |p: &DataPolicy, body: String| decide(p, &body).mode;
+    let p = scoped("env = \"prod\"");
+    let in_env = |env: &str| format!("scope = {{ project = \"other\", env = \"{env}\" }}\n{CRM}{}", to("anthropic-us"));
+    assert_eq!((mode(&p, in_env("prod")), mode(&p, in_env("dev"))), (Mode::FailClosed, Mode::Observe));
+    let p = scoped("class = \"restricted\"");
+    let with = |parts: &str| format!("{OTHER}{parts}{}", to("anthropic-us"));
+    assert_eq!((mode(&p, with(CARDS)), mode(&p, with(CRM))), (Mode::FailClosed, Mode::Observe));
+    let p = scoped("destination = \"anthropic-us\"");
+    let at = |dest: &str| format!("{OTHER}{CRM}{}", to(dest));
+    assert_eq!((mode(&p, at("anthropic-us")), mode(&p, at("openai-eu-gpt"))), (Mode::FailClosed, Mode::Observe));
+}
+
+#[test]
+fn a_mode_waiver_that_does_not_lower_the_mode_is_not_exercised() {
+    // engine.rs:1337 `<` → `<=`: a grant of the mode in force was recorded
+    // as a waiver that decided the request.
+    let grant = |m: &str| waiver("payments-mode", "mode", &format!("class = [\"confidential\"], mode = \"{m}\""), "project = \"payments\"");
+    let ask = |p: &DataPolicy| decide(p, &format!("{PAYMENTS}{CRM}{}", to("anthropic-us")));
+    let d = ask(&parse_policy(&(ex("org.policy.toml") + &grant("fail-closed"))));
+    assert_eq!((d.mode, d.waivers.len()), (Mode::FailClosed, 0), "{d:?}");
+    let d = ask(&parse_policy(&(ex("org.policy.toml") + &grant("warn"))));
+    assert_eq!((d.mode, d.waivers.clone()), (Mode::Warn, vec!["payments-mode".to_string()]), "{d:?}");
+}
+
+#[test]
+fn two_classes_rerouted_to_different_targets_deny_and_keep_both_rules() {
+    // engine.rs:1428 `!=` → `==`: the higher class's rules were dropped from
+    // the reroute-failed decision.
+    let extra = "\n[[flow]]\nid = \"t-int-reroute\"\n\
+                 match = { class = [\"internal\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"anthropic-us\"\n\
+                 \n[[flow]]\nid = \"t-conf-reroute\"\n\
+                 match = { class = [\"confidential\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\n[mode]";
+    let p = org_with("\n[mode]", extra);
+    let email = "parts = [{ label = \"Corp-Internal\", detections = [{ detector = \"email\", count = 1 }] }]\n";
+    let d = decide(&p, &format!("{PAYMENTS}{}{email}", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule(), d.reroute_to.clone()), (Outcome::Deny, engine::REROUTE_FAILED, None), "{:?}", d.rules);
+    for r in ["t-int-reroute", "t-conf-reroute"] {
+        assert!(d.rules.iter().any(|x| x == r), "{r}: {:?}", d.rules);
+    }
+}
+
+#[test]
+fn two_classes_transformed_keep_the_higher_class_left() {
+    // engine.rs:1434 `>` → `==` / `<`: the merged decision must keep the
+    // higher of the two classes' effective classes.
+    let flows = |conf_declassify: &str| {
+        format!(
+            "\n[[flow]]\nid = \"t-internal-dropfield\"\n\
+             match = {{ class = [\"internal\"], categories = [\"uncategorised\", \"pii\"], destination = [\"openai-eu-gpt\"] }}\n\
+             transform = {{ kind = \"drop-field\" }}\noutcome = \"allow-with-transform\"\n\
+             \n[[flow]]\nid = \"t-conf-uncat-redact\"\n\
+             match = {{ class = [\"confidential\"], categories = [\"uncategorised\"], destination = [\"openai-eu-gpt\"] }}\n\
+             transform = {{ kind = \"redact\" }}\n{conf_declassify}outcome = \"allow-with-transform\"\n\n[mode]"
+        )
+    };
+    let email = "parts = [{ label = \"Corp-Internal\", detections = [{ detector = \"email\", count = 1 }] }]\n";
+    let ask = |p: &DataPolicy| decide(p, &format!("{PAYMENTS}{}{email}", to("openai-eu-gpt")));
+    // The confidential decision stays confidential: it is left.
+    let d = ask(&org_with("\n[mode]", &flows("")));
+    assert_eq!((d.outcome, d.class, d.effective_class), (Outcome::AllowWithTransform, Class::Confidential, Class::Confidential));
+    // The confidential decision declassifies to public, the internal one
+    // does not declassify: internal is left.
+    let text = ex("org.policy.toml").replacen("declassifies_to = \"internal\"", "declassifies_to = \"public\"", 1).replacen(
+        "\n[mode]",
+        &flows("declassifies_to = \"public\"\n"),
+        1,
+    );
+    let d = ask(&parse_policy(&text));
+    assert_eq!((d.outcome, d.class, d.effective_class), (Outcome::AllowWithTransform, Class::Confidential, Class::Internal), "{d:?}");
+}
+
+#[test]
+fn a_kill_switch_fallback_never_reroutes_a_denied_request_and_keeps_its_rules() {
+    let p = org();
+    // engine.rs:1487 `&&` → `||`: a request the flows deny was rerouted by
+    // the fallback, and the default `deny` fallback was tried as a target.
+    let conf = "parts = [{ label = \"Corp-Confidential\" }]\n";
+    let d = decide(&p, &format!("{PAYMENTS}{conf}{}kill_switch = [\"openai-eu-gpt\"]", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule(), d.reroute_to.clone()), (Outcome::Deny, engine::KILL_SWITCH, None), "{:?}", d.rules);
+    let d = decide(&p, &format!("{PAYMENTS}{}kill_switch = [\"anthropic-us\"]", to("anthropic-us")));
+    assert!(!d.rules.iter().any(|r| r == engine::REROUTE_FAILED), "{:?}", d.rules);
+    // engine.rs:1499 `!=` → `==`: the fallback reroute kept only the kill switch.
+    let d = decide(&p, &format!("{PAYMENTS}{CRM}{}kill_switch = [\"openai-eu-gpt\"]", to("openai-eu-gpt")));
+    assert_eq!((d.outcome, d.rule()), (Outcome::Reroute, engine::KILL_SWITCH));
+    for r in ["conf-pii-to-eu-llm-redacted", "anything-to-internal-model"] {
+        assert!(d.rules.iter().any(|x| x == r), "{r}: {:?}", d.rules);
+    }
+}
+
+#[test]
+fn a_reroute_declassifies_only_as_far_as_both_sides_take_it() {
+    // engine.rs:1114 `&&` → `||` (a flow without a transform counted as a
+    // protection, so nothing was declassified) and engine.rs:1260/1261
+    // (`take_target` match arms deleted).
+    let reroute = "\n[[flow]]\nid = \"conf-customer-content-stays-internal\"\n\
+                   match = { class = [\"confidential\"], categories = [\"customer-content\"], destination = [\"openai-eu-gpt\"] }\n\
+                   outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n";
+    let ask = |p: &DataPolicy| decide(p, &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
+    // A target without transforms: the original destination's
+    // declassifying protections decide.
+    let d = ask(&parse_policy(&(ex("org.policy.toml") + reroute)));
+    assert_eq!((d.outcome, tl(&d).as_str(), d.effective_class), (Outcome::Reroute, "drop-field+redact", Class::Internal), "{d:?}");
+    // A target that transforms without declassifying: nothing is.
+    let d = ask(&parse_policy(&transform_text(&[TRANSFORMING_TARGET], reroute)));
+    assert_eq!((d.outcome, d.effective_class), (Outcome::Reroute, Class::Confidential), "{d:?}");
+    // A target that declassifies further, to public: the higher class
+    // left, internal, stands.
+    let to_public = (TRANSFORMING_TARGET.0, "match = { destination = [\"internal-llm\"] }\ntransform = { kind = \"redact\" }\n\
+                     declassifies_to = \"public\"\noutcome = \"allow-with-transform\"");
+    let d = ask(&parse_policy(&transform_text(&[to_public], reroute)));
+    assert_eq!((d.outcome, d.effective_class), (Outcome::Reroute, Class::Internal), "{d:?}");
+}

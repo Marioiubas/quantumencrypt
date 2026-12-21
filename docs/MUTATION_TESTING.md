@@ -49,7 +49,9 @@ The first runs the whole scope. The second runs one file: cargo-mutants adds `--
 - exits 1 if any mutant that was missed or timed out is not listed, with a reason, in [docs/mutants/survivors.txt](mutants/survivors.txt);
 - reports listed survivors that the tests now catch as stale.
 
-Entries are matched by file and mutation, not by line, so an unrelated edit does not unlist one.
+Entries are matched by file and mutation, not by line, so an unrelated edit does not unlist one. One entry covers one survivor: two mutants of one function can share a description (`replace && with || in evaluate_at` occurs at two lines of `engine.rs`), and listing the description once does not cover a second survivor with it.
+
+`--iterate` resumes an interrupted run in the same `--out` directory, or re-tests a run's survivors against new tests: cargo-mutants skips the mutants that directory's last run caught or found unviable. Each run rewrites `mutants.out`, so the results of a resumed run are the sum of its runs (section 3 gives them by run).
 
 The run is not part of `scripts/verify.sh` or CI. One mutant takes about a minute on a 4-core machine (a build of `aegisq-policy` and its tests, then the tests), so the whole scope takes several hours.
 

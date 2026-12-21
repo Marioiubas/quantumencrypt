@@ -3,3 +3,14 @@
 #   path: description  # reason (triaged by WHO on DATE; reviewed or not)
 # `cargo xtask mutants` fails on a survivor not listed here. An agent's
 # triage is a claim, not a review: entries say who triaged them.
+
+# engine.rs, run of 2026-12-21 (docs/MUTATION_TESTING.md section 4).
+crates/aegisq-policy/src/data/engine.rs: replace < with <= in Ctx<'_>::declassified  # equivalent: `to == class` makes alternative_outcome need class_require_met(class), which is false wherever that deny arises, and combined_class falls back to the class anyway (agent-triaged 2026-12-21, unreviewed)
+crates/aegisq-policy/src/data/engine.rs: replace < with <= in Ctx<'_>::combined_class  # equivalent: Some(class) is masked by evaluate_at's `to < class` guard and by take_target's max with a class no higher (agent-triaged 2026-12-21, unreviewed)
+crates/aegisq-policy/src/data/engine.rs: replace && with || in Ctx<'_>::stage  # equivalent (line 1083): an alternative is computed for a non-replaceable deny too, but it is only ever used when the stage is replaceable, and computing it has no side effect (agent-triaged 2026-12-21, unreviewed)
+crates/aegisq-policy/src/data/engine.rs: replace < with <= in Ctx<'_>::stage  # not equivalent, unspecified (line 1142): between two flow waivers with the same grant the later one is recorded instead of the first; outcome unchanged, but the waiver id reported and counted as exercised differs. Needs an owner decision on the tie-break before a test pins it (agent-triaged 2026-12-21, unreviewed)
+crates/aegisq-policy/src/data/engine.rs: replace > with >= in evaluate  # equivalent: equal restrictiveness means the same outcome, so the assignment changes nothing (agent-triaged 2026-12-21, unreviewed)
+crates/aegisq-policy/src/data/engine.rs: replace > with >= in merge_equal  # equivalent: assigns an equal effective class (agent-triaged 2026-12-21, unreviewed)
+crates/aegisq-policy/src/data/engine.rs: replace match guard carries && to < class with true in evaluate_at  # equivalent, defence in depth: declassifies_to is Some only for allow-with-transform or reroute and only below the class; every path to another outcome clears it (clear_effects, the flow-waiver branch, fire, warn and observe) (agent-triaged 2026-12-21, unreviewed)
+crates/aegisq-policy/src/data/engine.rs: replace && with || in evaluate_at  # equivalent, defence in depth (line 1556 only; line 1487 is killed by a test): as the guard above, `to < class` always holds when declassifies_to is Some (agent-triaged 2026-12-21, unreviewed)
+crates/aegisq-policy/src/data/engine.rs: replace < with <= in evaluate_at  # equivalent (line 1556): `to == class` gives the class either way (agent-triaged 2026-12-21, unreviewed)
