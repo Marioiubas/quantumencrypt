@@ -5,7 +5,7 @@ Status: **plan and first results, written by the implementing agent on 2026-12-2
 This document does three things:
 
 - it records which property of AegisQ is checked, by what method, within what bound and under what assumptions;
-- it gives the one family of bounded results that exists (section 3);
+- it gives the bounded results that exist (section 3: E-1 to E-6 in 3.1, E-7 to E-10 in 3.2);
 - it sets out what is planned (section 4).
 
 What it does not claim:
@@ -37,8 +37,8 @@ Related documents:
 
 | Component | State | Property kind | Method (now → planned) | Notes |
 |---|---|---|---|---|
-| Data-policy decision engine (`aegisq-policy`, `data/engine.rs`) | experimental; decides no real traffic | Safety invariants of a pure function (I-1 to I-24) | example and property tests, reference model, **bounded exhaustive E-1 to E-6** → Kani on the merge functions, a wider universe | The engine has no state, clock, I/O or randomness (I-14), so it is a good candidate for exhaustive and symbolic checks |
-| Policy resolver (`data/resolve.rs`) | experimental | The effective policy is at least as restrictive as its org (I-10) | search over facts the flows distinguish, tests with a negative control → bounded exhaustive over org and project pairs (E-7), then an SMT encoding | Multi-part soundness is argued, not checked (FORMAL_POLICY_SPEC S-11.5) |
+| Data-policy decision engine (`aegisq-policy`, `data/engine.rs`) | experimental; decides no real traffic | Safety invariants of a pure function (I-1 to I-24) | example and property tests, reference model, **bounded exhaustive E-1 to E-6, E-8 to E-10**, mutation testing ([MUTATION_TESTING.md](MUTATION_TESTING.md)) → Kani on the merge functions, a wider universe | The engine has no state, clock, I/O or randomness (I-14), so it is a good candidate for exhaustive and symbolic checks |
+| Policy resolver (`data/resolve.rs`) | experimental | The effective policy is at least as restrictive as its org (I-10) | search over facts the flows distinguish, tests with a negative control, **bounded exhaustive E-7** over single-flow orgs and projects of zero or one flow, mutation testing → wider E-7, then an SMT encoding | Multi-part soundness was argued (FORMAL_POLICY_SPEC S-11.5); E-7 checks it for requests of up to two parts in its universe (3.2) |
 | Discovery (`aegisq-discovery`) | shipped | Coverage accounting; termination within bounds; that no text is read past its bounds | tests, fuzzing, the completeness matrix → Kani on small pure helpers (`source::windows`, `dynamic::argument`), a property check of coverage accounting | Whether a finding is *right* is an accuracy question (corpus), not a formal one |
 | Report formats | shipped | Schemas, determinism | schema drift test, reproducible goldens | — |
 | Signing and attestation (`attest.rs`) | G-CRYPTO gated, awaiting review | — | **none by agents** | Any formal work on these paths is part of their G-CRYPTO review |
@@ -144,7 +144,7 @@ Both universe sizes are asserted by the tests, so a change that shrinks either o
 
 **Not checked (unverified properties):**
 
-- **Modes and policy features:**
+- **Modes and policy features** (the `warn` and `observe` modes, limits and waivers are checked in 3.2, for single-flow policies only):
   - the `warn` and `observe` modes;
   - limits and counters (I-8);
   - waivers (I-17);
@@ -158,7 +158,7 @@ Both universe sizes are asserted by the tests, so a change that shrinks either o
   - categories beyond `pii`.
 - **Policies:**
   - three or more generated flows;
-  - project and effective policies, and so the resolver (I-10);
+  - project and effective policies, and so the resolver (I-10), here (see 3.2 for E-7);
   - mode scopes (FP-3).
 - **Requests:** three or more parts.
 - **Properties:**
@@ -167,6 +167,79 @@ Both universe sizes are asserted by the tests, so a change that shrinks either o
   - the reference model's own correctness: E-4 is agreement, and a shared misreading would pass.
 - **Implementation level:** the Rust compiler, the `toml` parser and the standard library are trusted, and integer overflow is outside the universe.
 
+### 3.2 E-7 to E-10: modes, waivers, limits and the resolver
+
+**Where:** `crates/aegisq-policy/tests/data_bounded.rs`, the section "F-1 and F-2 of the plan".
+
+**Revision:** the commit that adds this section to `dev/2.x`; its parent is `c18b8e5ba88603817189017dce34b7669d7d5b20c8267472f9cf2d34b048ea49`. That commit adds tests only: `engine.rs` and `resolve.rs` are as at `c18b8e5…`. The full-bound run below was made on that parent with the new test file in the working tree.
+
+**Universe.** Each check starts from the **single-flow policies** of 3.1. Each is the fixed base with one generated flow from the flow shapes, combined with every mode, detector raise and acceptance variant:
+
+- 180 single-flow policies at the default bound (2 modes × 1 raise × 3 acceptance variants × 30 shapes);
+- 1,728 at the full bound (2 × 2 × 3 × 144).
+
+The requests are those of 3.1: 30 at the default bound and 84 at the full bound. Pairs of generated flows are left out so that each added dimension stays exhaustive at a run time CI can afford. Every universe size is asserted, as in 3.1.
+
+| Id | Property (FORMAL_POLICY_SPEC) | What varies | Checked |
+|---|---|---|---|
+| E-8 | S-3.3, S-10.4: the mode only ever loosens, and `would_be` does not depend on it | Each `transform`-mode policy, re-written into `observe`, `warn`, `transform` and `fail-closed` | (a) the outcome is ordered `observe` ≤ `warn` ≤ `transform` ≤ `fail-closed`; (b) `would_be` is equal in all four; (c) in `fail-closed` the outcome is `would_be`; (d) `observe` gives `allow`, and (e) `warn` gives `allow` or `warn`, both with no transform, obligation or reroute |
+| E-9 | I-17, S-8: a waiver loosens only what a rule decided | One waiver added to each policy. It is a flow grant (by class, destination, categories and outcome) or a mode grant, and has one of three windows (in force on the check date, lapsed or not yet started) and one of three scopes (none, the request's project or another project) | (a) a lapsed, future or other-project waiver changes no decision (compared by meaning as in E-3); (b) at a default deny, no flow waiver applies, and `would_be` and the deciding rule are unchanged; (c) no waiver makes `outcome` or `would_be` more restrictive |
+| E-10 | I-8, S-9.2, S-9.3: limits never loosen and an unknown count is exceeded | One limit of 5 requests per hour added to each policy. It matches everything, a class, a category or a destination, with `on_exceed` `deny`, `kill`, `warn` or a reroute. The request counter is 0, 5, 6 or missing | (a) counts of 0 and 5 decide as the policy without the limit; (b) a missing counter decides as 6; (c) 6 never loosens against 5; (d) a firing `deny` or `kill` limit denies; (e) a limit waiver in force for the limit decides as the policy without the limit |
+| E-7 | I-10, S-11.4: resolver soundness | Org: each single-flow policy (default bound: only the 30 `transform`-mode policies with acceptance variant A2). Project: zero or one flow from the **project flows** (class any, `internal` or `confidential`; destination any, `anthropic-us` or `internal-llm`; the six outcomes; 24 of these 54 at the default bound), with or without raising `default_class` to `confidential` | For each project the resolver accepts, on every request of one or two parts: neither the outcome nor `would_be` of the effective policy is lower than the org's, and at two `allow-with-transform` decisions every transform of the org's is kept |
+
+E-7 checks multi-part requests. FORMAL_POLICY_SPEC S-11.5 had only argued that they are sound. E-7 checks them in this universe, and nothing more.
+
+**Results.**
+
+| Bound | Revision | Result | Cases checked |
+|---|---|---|---|
+| default | the commit adding this section | pass | E-8: 2,700 requests in four modes (2,218 where the mode changed the outcome). E-9: 243,000 (115,560 at a default deny; a waiver applied in 13,736). E-10: 86,400 (the limit fired in 66,876). E-7: 533 projects resolved (15,990 comparisons) and 967 refused. About 65 s in debug for the four, on top of E-1 to E-6 |
+| full | the commit adding this section | **pass**, all of E-7 to E-10 | E-8: 72,576 (58,140). E-9: 41,368,320 (28,163,700 at a default deny; a waiver applied in 370,640). E-10: 2,322,432 (the limit fired in 1,682,856). E-7: 40,372 projects resolved (3,391,248 comparisons) and 149,708 refused. Release mode, 1,106 s with 4 test threads |
+
+**Negative controls.** As in 3.1, each was a temporary edit in a throwaway worktree, run at the default bound, reverted and never committed:
+
+| Control | Edit | Result |
+|---|---|---|
+| NC-8a | `observe` keeps the enforcing outcome | E-8 fails (E-8a) |
+| NC-8b | `warn` keeps a deny | E-8 fails (E-8d/e) |
+| NC-8, discarded | `observe` keeps its transforms | E-8 **passes**. This edit is an equivalent mutant, so it was discarded as a control. `evaluate` builds the decision with no transforms unless the outcome is `allow-with-transform` or reroute, so the line it removes is redundant |
+| NC-9 | a waiver stays in force after its `until` date | E-9 fails (E-9a) |
+| NC-10 | a missing counter does not exceed a limit (AQ-03 re-introduced) | E-10 fails (E-10b) |
+| NC-7 | the resolver's outcome comparison never finds a lower outcome | E-7 fails |
+
+E-7 also carries a built-in control. Each refused project's flow and `default_class` is written into the org without the resolver's checks, and the result is evaluated. A refusal is "caught" if that unchecked merge loosens some decision. At the default bound 120 of the 967 refusals are caught; at the full bound 49,160 of the 149,708. So the universe contains loosening projects, and E-7 would fail if the resolver accepted them. The remaining refusals loosen no request of this universe. They may be refusals of loosenings this universe cannot express, or refusals that are stricter than needed; this check cannot tell which.
+
+The mutation run in [MUTATION_TESTING.md](MUTATION_TESTING.md) is the broader broken-code control for these checks and the rest of the policy tests.
+
+**Assumptions.** Those of 3.1. In addition:
+
+- the waivers are checked at one date (2027-02-01), with whole-day windows;
+- one project (`support`) is checked;
+- `approved_by` is taken as given (it is a record, not an authentication).
+
+**Not checked (unverified properties):**
+
+- **Combinations.** Two generated flows with a waiver, a limit or a project flow. One waiver or one limit at a time; waivers and limits together.
+- **Waivers:**
+  - waivers in a separate waiver file (only `[[waiver]]` entries in the policy itself are checked);
+  - `env` scopes;
+  - `max_days` and other lint rules (E-9 checks the engine, not lint);
+  - flow grants with `operation` or `source`.
+- **Limits:**
+  - the `bytes`, `distinct_entities` and `tool_calls` counters;
+  - a limit with more than one cap;
+  - two limits;
+  - limits with operations;
+  - the `kill` action's effect beyond the decision.
+- **Modes:** mode scopes (FP-3), and mode grants of `warn` and `transform` at the default bound.
+- **The resolver:**
+  - projects of two or more flows;
+  - `require` clauses;
+  - project limits and labels;
+  - `extends` chains;
+  - the resolver by a second implementation: E-7 checks the resolver's acceptance against the engine's decisions, and both are this repository's code, so a misreading they share passes.
+- **Requests:** as in 3.1, so at most two parts, and no kill switch, credential or session taint.
+
 ## 4. Plan
 
 Ordered by expected value per effort. **Gated** means the item needs a review or decision before it may start. The tool items need tools this environment does not have: Kani, CBMC, an SMT solver or TLC are not installed, and installing them needs network access the session may not have.
@@ -174,8 +247,8 @@ Ordered by expected value per effort. **Gated** means the item needs a review or
 | # | Item | Method | Bound and assumptions | Depends on |
 |---|---|---|---|---|
 | F-0 | Done 2026-12-21: FP-6 decided (option (a)), fixed in `engine.rs` and the reference model, and the full bound passes. Remaining: run the full bound on every engine change, for example as a scheduled CI job, since the default bound cannot see FP-6 | bounded exhaustive (E-1, E-2 at the full bound) as the acceptance test | as in 3.1 | G-SEC review of the `engine.rs` and `resolve.rs` change |
-| F-1 | Extend E-1 to E-6 to waivers (I-17: a waiver never lifts a default deny), limits (I-8), `warn` and `observe` modes, and three flows at the default bound if the run time allows | bounded exhaustive | as in 3.1, plus one waiver grant shape and one limit | — |
-| F-2 | E-7: resolver soundness (I-10), for every org and project pair of the universe, the effective policy decides each request at least as restrictively as the org | bounded exhaustive | org from the universe, a project of zero to two flows | — |
+| F-1 | **Partly done 2026-12-21 (3.2: E-8 to E-10, single-flow policies).** Remaining: three flows, and waivers and limits combined with two flows. Extend E-1 to E-6 to waivers (I-17: a waiver never lifts a default deny), limits (I-8), `warn` and `observe` modes, and three flows at the default bound if the run time allows | bounded exhaustive | as in 3.1, plus one waiver grant shape and one limit | — |
+| F-2 | **Done 2026-12-21 for projects of zero or one flow (3.2).** Remaining: projects of two flows, `require` clauses and project limits. E-7: resolver soundness (I-10), for every org and project pair of the universe, the effective policy decides each request at least as restrictively as the org | bounded exhaustive | org from the universe, a project of zero to two flows | — |
 | F-3 | Kani harnesses for `combine_transforms`, `merge_obligations`, `obligations_held` and `merge_equal`: for all decisions up to a size, the merge keeps both inputs' transforms and obligations and denies conflicting targets | bounded model check | decisions of at most 2 obligations and 2 rules | Kani installed; G-SEC review of any change to `engine.rs` needed for harnesses placed in it (harnesses in a separate test crate avoid that) |
 | F-4 | Kani harnesses for `source::windows` (every match of up to `WINDOW_OVERLAP` bytes lies wholly inside some window) and `dynamic::argument` (never panics; returns a substring) | bounded model check | strings up to a small length, with the constants reduced by a `cfg(kani)` override | Kani installed |
 | F-5 | Coverage conservation: every file under the scan root is analysed, a scope exclusion or a coverage failure, never more than one and never none | property test over generated trees, then bounded exhaustive over trees of up to 3 entries | file kinds from the completeness matrix | — |
@@ -195,4 +268,4 @@ cargo test -p aegisq-policy --test data_bounded -- --nocapture
 AEGISQ_BOUNDED=full cargo test --release -p aegisq-policy --test data_bounded -- --nocapture
 ```
 
-Both print the counts reported in 3.1. When the universe, the engine or these checks change, run the full bound again and add a row to the results table with the new revision. Old rows stay: they describe the revision they name.
+Both print the counts reported in 3.1 and 3.2. When the universe, the engine or these checks change, run the full bound again and add a row to the results table with the new revision. Old rows stay: they describe the revision they name.

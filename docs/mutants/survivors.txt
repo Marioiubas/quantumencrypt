@@ -1,0 +1,5 @@
+# Mutants of the data-policy engine that the tests do not catch, each with
+# the reason it is accepted (docs/MUTATION_TESTING.md). One per line:
+#   path: description  # reason (triaged by WHO on DATE; reviewed or not)
+# `cargo xtask mutants` fails on a survivor not listed here. An agent's
+# triage is a claim, not a review: entries say who triaged them.

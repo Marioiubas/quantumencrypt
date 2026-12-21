@@ -396,3 +396,347 @@ fn bounded_reference_model_and_obligations() {
     println!("E-4 compared {compared}, E-5 obligations {carried}");
     assert!(compared > 0 && carried > 0);
 }
+
+// ---------------------------------------------------------------------------
+// F-1 and F-2 of the plan (section 4): modes, waivers, limits (E-8 to E-10)
+// and resolver soundness (E-7). These use the single-flow policies of the
+// universe above (one generated flow, every mode, detector setting and
+// acceptance variant), so that each added dimension stays exhaustive at a
+// run time CI can afford.
+
+/// The policies of `policies()` with one generated flow.
+fn single_flow_policies() -> Vec<String> {
+    let sh = shapes();
+    let raises: &[&str] = if full() { &["confidential", "restricted"] } else { &["confidential"] };
+    let mut out = Vec::new();
+    for mode in ["fail-closed", "transform"] {
+        for r in raises {
+            let b = base(mode, r);
+            let at = b.find("[mode]").unwrap();
+            for acc in ACCEPT {
+                for s in &sh {
+                    out.push(format!("{}{}{acc}{}", &b[..at], flow_text(0, *s), &b[at..]));
+                }
+            }
+        }
+    }
+    let raises_n = raises.len();
+    assert_eq!(out.len(), 2 * raises_n * ACCEPT.len() * sh.len(), "the bound changed: update the plan's results table");
+    out
+}
+
+/// The decision without its diagnostics: what is enforced and why it
+/// would be, without rule and waiver lists.
+fn effect(d: &Decision) -> impl PartialEq + std::fmt::Debug {
+    (
+        (d.outcome, d.would_be, d.mode, d.class, d.effective_class),
+        d.transforms.iter().copied().collect::<BTreeSet<_>>(),
+        d.obligations.clone(),
+        d.reroute_to.clone(),
+    )
+}
+
+/// E-8 (S-3.3, S-10.4): for every single-flow policy in each of the four
+/// modes and every request, (a) the outcome is ordered by the mode
+/// (`observe` <= `warn` <= `transform` <= `fail-closed` in restrictiveness),
+/// (b) `would_be` is the same in every mode, (c) in `fail-closed` the
+/// outcome is `would_be`, (d) in `observe` the outcome is `allow` and
+/// (e) in `warn` it is `allow` or `warn`, in both with every effect
+/// dropped. The universe has no kill switch, credential or drift, so no
+/// Always built-in fires; an undeclared or TEE-only destination is not in
+/// it either.
+#[test]
+fn bounded_modes_order_outcomes_and_keep_would_be() {
+    let rs = requests();
+    let modes = ["observe", "warn", "transform", "fail-closed"];
+    let mut compared = 0u64;
+    let mut differs = 0u64;
+    for text in single_flow_policies().iter().filter(|t| t.contains("default = \"transform\"")) {
+        let ps: Vec<Box<DataPolicy>> =
+            modes.iter().map(|m| parse_policy(&text.replace("default = \"transform\"", &format!("default = \"{m}\"")))).collect();
+        for f in &rs {
+            let ds: Vec<Decision> = ps.iter().map(|p| engine::evaluate(p, f)).collect();
+            let ctx = || format!("policy:\n{text}\nfacts {f:?}\ndecisions {ds:#?}");
+            for k in 1..ds.len() {
+                assert!(ds[k - 1].outcome.restrictiveness() <= ds[k].outcome.restrictiveness(), "E-8a: {}", ctx());
+                assert_eq!(ds[k - 1].would_be, ds[k].would_be, "E-8b: {}", ctx());
+            }
+            assert_eq!(ds[3].outcome, ds[3].would_be, "E-8c: {}", ctx());
+            for (k, allowed) in [(0, &[Outcome::Allow][..]), (1, &[Outcome::Allow, Outcome::Warn][..])] {
+                let d = &ds[k];
+                assert!(allowed.contains(&d.outcome), "E-8d/e: {}", ctx());
+                assert!(d.transforms.is_empty() && d.obligations.is_empty() && d.reroute_to.is_none(), "E-8d/e effects: {}", ctx());
+            }
+            if ds[0].outcome != ds[3].outcome {
+                differs += 1;
+            }
+            compared += 1;
+        }
+    }
+    println!("E-8 compared {compared} requests in four modes ({differs} where the mode changed the outcome)");
+    assert!(compared > 0 && differs > 0);
+}
+
+/// One waiver entry. `window` 0 is in force on `AS_OF`, 1 has lapsed,
+/// 2 has not started; `scope` 0 is none, 1 the request's project, 2 another.
+fn waiver_text(grant: &str, loosens: &str, window: usize, scope: usize) -> String {
+    let (from, until) = [("2027-01-15", "2027-03-01"), ("2026-10-01", "2026-12-01"), ("2027-03-01", "2027-04-01")][window];
+    let scope = ["", "scope = { project = \"support\" }\n", "scope = { project = \"payments\" }\n"][scope];
+    format!(
+        "[[waiver]]\nid = \"w\"\nloosens = \"{loosens}\"\ngrant = {{ {grant} }}\n{scope}approved_by = \"Test Person\"\n\
+         reason = \"bounded check\"\ngranted_on = {from}\nuntil = {until}\n"
+    )
+}
+
+/// Every waiver grant of the universe: flow grants by class, destination,
+/// categories and outcome, and mode grants.
+/// The default bound leaves out the `internal` class, the `internal-llm`
+/// destination, the `pii`-only categories, the `warn` outcome and the
+/// `warn` and `transform` modes.
+fn waiver_grants() -> Vec<(&'static str, String)> {
+    let f = full();
+    let pick = |all: &[&'static str], default: &[usize]| -> Vec<&'static str> {
+        if f {
+            all.to_vec()
+        } else {
+            default.iter().map(|&i| all[i]).collect()
+        }
+    };
+    let mut v = Vec::new();
+    for class in pick(&["", "class = [\"internal\"], ", "class = [\"confidential\"], "], &[0, 2]) {
+        for dest in pick(&["", "destination = [\"anthropic-us\"], ", "destination = [\"internal-llm\"], "], &[0, 1]) {
+            for cats in pick(&["", "categories = [\"pii\"], ", "categories = [\"pii\", \"uncategorised\"], "], &[0, 2]) {
+                for outcome in pick(&["allow", "warn"], &[0]) {
+                    v.push(("flow", format!("{class}{dest}{cats}outcome = \"{outcome}\"")));
+                }
+            }
+        }
+    }
+    for mode in pick(&["observe", "warn", "transform"], &[0]) {
+        v.push(("mode", format!("mode = \"{mode}\"")));
+    }
+    assert_eq!(v.len(), if f { 57 } else { 9 }, "the bound changed: update the plan's results table");
+    v
+}
+
+/// E-9 (I-17, S-8): for every single-flow policy, every waiver of the
+/// universe and every request: (a) a waiver that is not in force on the
+/// date, or is scoped to another project, changes nothing; (b) a request
+/// that the policy without waivers leaves to the default deny is lifted by
+/// no flow waiver, and keeps its `would_be` and deciding rule under any
+/// waiver; (c) a waiver never makes a decision more restrictive.
+#[test]
+fn bounded_waivers_loosen_only_what_a_rule_decides() {
+    let rs = requests();
+    let grants = waiver_grants();
+    let (mut checked, mut defaults, mut applied) = (0u64, 0u64, 0u64);
+    for text in single_flow_policies() {
+        let bare = parse_policy(&text);
+        let bare_ds: Vec<Decision> = rs.iter().map(|f| engine::evaluate(&bare, f)).collect();
+        for (loosens, grant) in &grants {
+            for window in 0..3 {
+                for scope in 0..3 {
+                    // Lapsed or future waivers in every scope, in-force ones in each scope.
+                    if window > 0 && scope > 0 {
+                        continue;
+                    }
+                    let wtext = format!("{text}{}", waiver_text(grant, loosens, window, scope));
+                    let p = parse_policy(&wtext);
+                    for (f, b) in rs.iter().zip(&bare_ds) {
+                        let d = engine::evaluate(&p, f);
+                        let ctx = || format!("policy:\n{wtext}\nfacts {f:?}\nbare {b:?}\nwaived {d:?}");
+                        if window > 0 || scope == 2 {
+                            assert_eq!(semantic(&d), semantic(b), "E-9a: an inactive waiver changed a decision: {}", ctx());
+                        }
+                        if b.rule() == engine::DEFAULT_DENY {
+                            defaults += 1;
+                            assert!(*loosens != "flow" || d.waivers.is_empty(), "E-9b: a flow waiver lifted a default deny: {}", ctx());
+                            assert_eq!((d.would_be, d.rule()), (b.would_be, b.rule()), "E-9b: {}", ctx());
+                        }
+                        assert!(
+                            d.outcome.restrictiveness() <= b.outcome.restrictiveness()
+                                && d.would_be.restrictiveness() <= b.would_be.restrictiveness(),
+                            "E-9c: a waiver tightened a decision: {}",
+                            ctx()
+                        );
+                        if !d.waivers.is_empty() {
+                            applied += 1;
+                        }
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("E-9 checked {checked} (default denies {defaults}, waiver applied {applied})");
+    assert!(checked > 0 && defaults > 0 && applied > 0);
+}
+
+/// Every limit of the universe: one cap of 5 requests per hour, matching
+/// everything or by class, category or destination, with each `on_exceed`.
+fn limit_texts() -> Vec<String> {
+    let mut v = Vec::new();
+    for m in ["", "class = [\"confidential\"]", "categories = [\"pii\"]", "destination = [\"anthropic-us\"]"] {
+        for on in [
+            "on_exceed = \"deny\"",
+            "on_exceed = \"kill\"",
+            "on_exceed = \"warn\"",
+            "on_exceed = \"reroute\"\nreroute_to = \"internal-llm\"",
+        ] {
+            v.push(format!("[[limit]]\nid = \"lim\"\nmatch = {{ {m} }}\nwindow = \"1h\"\nmax_requests = 5\n{on}\n"));
+        }
+    }
+    v
+}
+
+/// E-10 (I-8, S-9): for every single-flow policy, every limit of the
+/// universe and every request with the request counter at 0, 5 (the cap),
+/// 6 or missing: (a) a counter at or under the cap decides as the policy
+/// without the limit; (b) a missing counter decides as an exceeded one;
+/// (c) exceeding never loosens; (d) a firing `deny` or `kill` limit
+/// denies in `fail-closed` and `transform`; (e) a limit waiver in force
+/// for the limit, whose grant names every category (a grant without
+/// `categories` does not reach `uncategorised`, S-8.3), decides as the
+/// policy without it.
+#[test]
+fn bounded_limits_never_loosen_and_a_missing_counter_is_exceeded() {
+    let rs = requests();
+    let (mut checked, mut fired) = (0u64, 0u64);
+    let with = |f: &Facts, n: Option<u64>| {
+        let mut g = f.clone();
+        g.counters.requests = n;
+        g
+    };
+    for text in single_flow_policies() {
+        let bare = parse_policy(&text);
+        let enforcing = true; // both modes of the universe enforce (fail-closed, transform)
+        for limit in limit_texts() {
+            let ltext = format!("{text}{limit}");
+            let p = parse_policy(&ltext);
+            let wtext = format!(
+                "{ltext}{}",
+                waiver_text("limit = \"lim\", categories = [\"pii\", \"pci\", \"hr\", \"uncategorised\"]", "limit", 0, 0)
+            );
+            let pw = parse_policy(&wtext);
+            for f in &rs {
+                let b = engine::evaluate(&bare, f);
+                let d: Vec<Decision> = [Some(0), Some(5), Some(6), None].into_iter().map(|n| engine::evaluate(&p, &with(f, n))).collect();
+                let ctx = || format!("policy:\n{ltext}\nfacts {f:?}\nbare {b:?}\ndecisions {d:#?}");
+                assert_eq!(effect(&d[0]), effect(&b), "E-10a (0): {}", ctx());
+                assert_eq!(effect(&d[1]), effect(&b), "E-10a (5): {}", ctx());
+                assert_eq!(effect(&d[2]), effect(&d[3]), "E-10b: {}", ctx());
+                assert!(
+                    d[2].outcome.restrictiveness() >= d[1].outcome.restrictiveness()
+                        && d[2].would_be.restrictiveness() >= d[1].would_be.restrictiveness(),
+                    "E-10c: {}",
+                    ctx()
+                );
+                if d[2].rules.iter().any(|r| r == "lim") {
+                    fired += 1;
+                    if enforcing && (limit.contains("\"deny\"") || limit.contains("\"kill\"")) {
+                        assert_eq!(d[2].outcome, Outcome::Deny, "E-10d: {}", ctx());
+                    }
+                }
+                let w = engine::evaluate(&pw, &with(f, Some(6)));
+                assert_eq!(effect(&w), effect(&b), "E-10e: a limit waiver: {}", ctx());
+                checked += 1;
+            }
+        }
+    }
+    println!("E-10 checked {checked} (limit fired in {fired})");
+    assert!(checked > 0 && fired > 0);
+}
+
+/// Every project flow of the E-7 universe: class, destination and outcome.
+/// The default bound leaves out the `internal` class and the
+/// `anthropic-us` destination.
+fn project_flows() -> Vec<String> {
+    let mut v = Vec::new();
+    let classes: &[Option<&str>] = if full() { &CLASS_M } else { &[None, Some("confidential")] };
+    let dests: &[Option<&str>] = if full() { &[None, Some("anthropic-us"), Some("internal-llm")] } else { &[None, Some("internal-llm")] };
+    for class in classes.iter().copied() {
+        for dest in dests.iter().copied() {
+            for outcome in OUTCOMES {
+                let mut m = Vec::new();
+                if let Some(c) = class {
+                    m.push(format!("class = [\"{c}\"]"));
+                }
+                if let Some(d) = dest {
+                    m.push(format!("destination = [\"{d}\"]"));
+                }
+                v.push(format!("[[flow]]\nid = \"p0\"\nmatch = {{ {} }}\n{outcome}", m.join(", ")));
+            }
+        }
+    }
+    assert_eq!(v.len(), if full() { 54 } else { 24 }, "the bound changed: update the plan's results table");
+    v
+}
+
+/// E-7 (I-10, S-11.4): for every single-flow org policy (in the default
+/// bound: the `transform` ones with the A2 acceptance flows) and every project
+/// of zero or one flow, with or without raising `default_class`, that the
+/// resolver accepts, the effective policy decides every request (one or
+/// two parts) at least as restrictively as the org: neither the outcome nor
+/// `would_be` is lower, and at two `allow-with-transform` decisions every
+/// transform kind of the org's is applied. Negative control: for the
+/// projects it refuses, the same project flow spliced into the org without
+/// the resolver's checks loosens some decision.
+#[test]
+fn bounded_resolved_projects_are_at_least_as_restrictive_as_the_org() {
+    let rs = requests();
+    let flows = project_flows();
+    let (mut resolved, mut refused, mut caught, mut compared) = (0u64, 0u64, 0u64, 0u64);
+    // The resolver's outcome checks are costly in a debug build, so the
+    // default bound takes the `transform` orgs with the A2 acceptance flows
+    // only; the full bound takes every single-flow org.
+    let orgs: Vec<String> = single_flow_policies()
+        .into_iter()
+        .filter(|o| full() || (o.contains("default = \"transform\"") && o.contains("id = \"acc-i\"")))
+        .collect();
+    assert_eq!(orgs.len(), if full() { 1728 } else { 30 }, "the bound changed: update the plan's results table");
+    for org in orgs {
+        let po = parse_policy(&org);
+        let od: Vec<Decision> = rs.iter().map(|f| engine::evaluate(&po, f)).collect();
+        let sha = aegisq_policy::rules::sha256_hex(org.as_bytes());
+        for raise in ["", "default_class = \"confidential\"\n"] {
+            for flow in std::iter::once(None).chain(flows.iter().map(Some)) {
+                let child = format!(
+                    "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"project\"\nname = \"P\"\nproject = \"support\"\n\
+                     extends = {{ sha256 = \"{sha}\" }}\n{raise}{}",
+                    flow.map_or("", String::as_str)
+                );
+                match resolve::resolve(org.as_bytes(), child.as_bytes()) {
+                    Ok(r) => {
+                        resolved += 1;
+                        for (f, o) in rs.iter().zip(&od) {
+                            let e = engine::evaluate(&r.policy, f);
+                            let ctx = || format!("org:\n{org}\nproject:\n{child}\nfacts {f:?}\norg {o:?}\neffective {e:?}");
+                            assert!(!looser(&e, o), "E-7: the effective policy loosened: {}", ctx());
+                            if e.outcome == Outcome::AllowWithTransform && o.outcome == Outcome::AllowWithTransform {
+                                assert!(o.transforms.iter().all(|t| e.transforms.contains(t)), "E-7: a transform dropped: {}", ctx());
+                            }
+                            compared += 1;
+                        }
+                    }
+                    Err(resolve::ResolveError::Refused(_)) => {
+                        refused += 1;
+                        // The negative control: the project's flow and
+                        // default_class written into the org unchecked.
+                        let at = org.find("[mode]").unwrap();
+                        let mut naive = format!("{}{}{}", &org[..at], flow.map_or("", String::as_str), &org[at..]);
+                        if !raise.is_empty() {
+                            naive = naive.replacen("default_class = \"internal\"", "default_class = \"confidential\"", 1);
+                        }
+                        let pn = parse_policy(&naive);
+                        if rs.iter().zip(&od).any(|(f, o)| looser(&engine::evaluate(&pn, f), o)) {
+                            caught += 1;
+                        }
+                    }
+                    Err(e) => panic!("{e}\n--- org:\n{org}\n--- project:\n{child}"),
+                }
+            }
+        }
+    }
+    println!("E-7 resolved {resolved} (compared {compared}), refused {refused}, of which {caught} loosen when merged unchecked");
+    assert!(resolved > 0 && refused > 0 && caught > 0);
+}

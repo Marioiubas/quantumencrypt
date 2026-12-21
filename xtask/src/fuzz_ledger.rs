@@ -51,7 +51,7 @@ const MAX_LOG: u64 = 1 << 30;
 /// The status report's command line, as it appears in fuzz/STATUS.md.
 const STATUS_COMMAND: &str = "cargo xtask fuzz-ledger status --write fuzz/STATUS.md LEDGER...";
 
-fn all_targets(fuzz_dir: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn all_targets(fuzz_dir: &Path) -> Result<Vec<String>, String> {
     let dir = fuzz_dir.join("fuzz_targets");
     let mut out = Vec::new();
     for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
@@ -67,7 +67,7 @@ fn all_targets(fuzz_dir: &Path) -> Result<Vec<String>, String> {
 }
 
 /// `git rev-parse HEAD` in the repository, or "unknown".
-fn commit(root: &Path) -> String {
+pub(crate) fn commit(root: &Path) -> String {
     Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(root)
@@ -82,7 +82,7 @@ fn commit(root: &Path) -> String {
 
 /// The fuzzing seconds of the last libFuzzer summary in a log
 /// (`^Done \d+ runs in (\d+) second`), or None.
-fn fuzzed_seconds(log: &[u8]) -> Option<i64> {
+pub(crate) fn fuzzed_seconds(log: &[u8]) -> Option<i64> {
     let digits = |s: &[u8]| s.iter().take_while(|b| b.is_ascii_digit()).count();
     let mut found = None;
     for line in log.split(|&b| b == b'\n') {
@@ -100,7 +100,7 @@ fn fuzzed_seconds(log: &[u8]) -> Option<i64> {
 
 /// JSON with sorted keys and two-space indentation, as Python's
 /// `json.dumps(v, indent=2, sort_keys=True)` wrote it.
-fn pretty(value: &Value) -> String {
+pub(crate) fn pretty(value: &Value) -> String {
     fn sorted(v: &Value) -> Value {
         match v {
             Value::Object(m) => {
@@ -115,7 +115,7 @@ fn pretty(value: &Value) -> String {
 }
 
 /// `round(x, 3)` as Python computes it (correctly rounded, ties to even).
-fn round3(x: f64) -> f64 {
+pub(crate) fn round3(x: f64) -> f64 {
     format!("{x:.3}").parse().unwrap_or(x)
 }
 
@@ -156,7 +156,7 @@ fn summarise(run_dir: &Path, run_id: &str, event: &str, rev: &str) -> Result<Val
 }
 
 /// Ledgers from files, each counted once (by content).
-fn load_ledgers(paths: &[String]) -> Result<Vec<Value>, String> {
+pub(crate) fn load_ledgers(paths: &[String]) -> Result<Vec<Value>, String> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for p in paths {
@@ -187,10 +187,22 @@ struct Acc {
     retired: bool,
 }
 
+/// `status` over the repository's targets (tests of other modules).
+#[cfg(test)]
+pub(crate) fn status_for_tests(ledgers: &[Value]) -> String {
+    status(ledgers, &all_targets(&repo().join("fuzz")).unwrap())
+}
+
 /// fuzz/STATUS.md for these ledgers.
 fn status(ledgers: &[Value], targets: &[String]) -> String {
     let mut acc: BTreeMap<String, Acc> = targets.iter().map(|t| (t.clone(), Acc::default())).collect();
-    for led in ledgers {
+    // ComputeMesh hours are a worker's own claims (CI_FUZZING_RECOVERY_REPORT
+    // section 3.2, ComputeMesh gap C-5): listed apart, never counted towards
+    // the goal, until the owner decides whether they count at all.
+    let (claimed, counted): (Vec<&Value>, Vec<&Value>) =
+        ledgers.iter().partition(|l| l.get("event").and_then(Value::as_str) == Some(crate::fuzz_campaign::EVENT));
+    let ledgers = counted;
+    for led in &ledgers {
         let Some(entries) = led.get("targets").and_then(Value::as_object) else { continue };
         for (t, r) in entries {
             let a = acc.entry(t.clone()).or_insert_with(|| Acc { retired: true, ..Acc::default() });
@@ -222,10 +234,25 @@ fn status(ledgers: &[Value], targets: &[String]) -> String {
         format!("- Ledgers: {} ({names})", ledgers.len()),
         format!("- Total: {total:.2} CPU-hours over {n} targets; {reached} of {n} have reached 24 hours"),
         format!("- Runs that crashed or failed: {crashes} (each must be fixed with a regression input before the target counts)"),
+    ];
+    if !claimed.is_empty() {
+        let secs: i64 = claimed
+            .iter()
+            .filter_map(|l| l.get("targets").and_then(Value::as_object))
+            .flat_map(|t| t.values())
+            .filter_map(|r| int_field(r, "seconds"))
+            .fold(0i64, i64::saturating_add);
+        lines.push(format!(
+            "- ComputeMesh ledgers: {} with {:.2} CPU-hours claimed by workers, **not counted** above (the owner has not decided whether they count)",
+            claimed.len(),
+            secs as f64 / 3600.0
+        ));
+    }
+    lines.extend([
         String::new(),
         "| Target | CPU-hours | Of the goal | Runs | Crashed runs | Last crash |".to_string(),
         "|---|---:|---:|---:|---:|---|".to_string(),
-    ];
+    ]);
     for (t, a) in &acc {
         let hours = a.seconds as f64 / 3600.0;
         let name = if a.retired { format!("{t} (no longer a target)") } else { t.clone() };
@@ -610,8 +637,10 @@ mod tests {
     #[test]
     fn the_committed_status_is_current() {
         let root = repo();
-        let mut ledgers: Vec<String> = std::fs::read_dir(root.join("fuzz/ledgers"))
-            .unwrap()
+        let mut ledgers: Vec<String> = ["fuzz/ledgers", "fuzz/ledgers/computemesh"]
+            .iter()
+            .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
+            .flatten()
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
             .map(|p| p.display().to_string())
@@ -622,7 +651,7 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("fuzz/STATUS.md")).unwrap(),
             text,
-            "fuzz/STATUS.md is stale: cargo xtask fuzz-ledger status --write fuzz/STATUS.md fuzz/ledgers/*.json"
+            "fuzz/STATUS.md is stale: cargo xtask fuzz-ledger status --write fuzz/STATUS.md fuzz/ledgers/*.json (and fuzz/ledgers/computemesh/*.json)"
         );
     }
 

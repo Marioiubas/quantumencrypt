@@ -124,3 +124,11 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.memchr]
 opt-level = 3
+
+# Mutation testing (`cargo xtask mutants`, docs/MUTATION_TESTING.md): each
+# mutant rebuilds aegisq-policy and runs all its tests, the bounded checks
+# included, so the tests are built with some optimisation and no debug info.
+[profile.mutants]
+inherits = "test"
+opt-level = 1
+debug = false

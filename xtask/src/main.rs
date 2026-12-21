@@ -20,9 +20,11 @@ mod corpus_eval;
 mod corpus_v2;
 mod feature_matrix;
 mod fetch;
+mod fuzz_campaign;
 mod fuzz_ledger;
 mod fuzz_seeds;
 mod fuzz_targets;
+mod mutants;
 mod openssl35_harness;
 mod openssl_build;
 mod openssl_report;
@@ -48,9 +50,11 @@ commands (each takes --help):
   corpus-eval-ai   the same for aegisq scan --ai on the AI corpus (experimental)
   corpus-v2-check  check the shape of a corpus version 2 label change (owner's acceptance)
   feature-matrix   print the experimental features of a workspace package
+  fuzz-campaign    pack a fuzz campaign for ComputeMesh workers; verify what they return
   fuzz-ledger      run a local fuzz campaign, sum a run, write fuzz/STATUS.md
   fuzz-seeds       write the seed inputs of fuzz/corpus from the repository's examples
   fuzz-targets     pick the fuzz targets a change touches (JSON list)
+  mutants          mutation testing of the data-policy engine (cargo-mutants)
   openssl-harness  compile the OpenSSL 3.5 KAT harness against the pinned build
   openssl-build    build (or reuse) the pinned OpenSSL 3.5 test peer and print its prefix
   openssl-report   check a bench kat report for the OpenSSL 3.5 harness
@@ -72,9 +76,11 @@ fn main() -> ExitCode {
         Some("corpus-eval-ai") => corpus_eval::main_ai(args.collect()),
         Some("corpus-v2-check") => corpus_v2::main(args.collect()),
         Some("feature-matrix") => feature_matrix::main(args.collect()),
+        Some("fuzz-campaign") => fuzz_campaign::main(args.collect()),
         Some("fuzz-ledger") => fuzz_ledger::main(args.collect()),
         Some("fuzz-seeds") => fuzz_seeds::main(args.collect()),
         Some("fuzz-targets") => fuzz_targets::main(args.collect()),
+        Some("mutants") => mutants::main(args.collect()),
         Some("openssl-harness") => openssl35_harness::main(args.collect()),
         Some("openssl-build") => openssl_build::main(args.collect()),
         Some("openssl-report") => openssl_report::main(args.collect()),

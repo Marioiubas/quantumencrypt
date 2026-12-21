@@ -1,0 +1,12 @@
+# cargo-mutants configuration: mutation testing of the data-policy engine
+# (docs/MUTATION_TESTING.md). Run with `cargo xtask mutants` or
+# `cargo mutants --package aegisq-policy`.
+#
+# Scope: the decision engine and the resolver, the two files the policy
+# invariants (docs/FORMAL_POLICY_SPEC.md section 14) are about. Every
+# test of aegisq-policy runs against each mutant, the bounded checks at
+# their default bound included.
+examine_globs = ["crates/aegisq-policy/src/data/engine.rs", "crates/aegisq-policy/src/data/resolve.rs"]
+test_package = ["aegisq-policy"]
+profile = "mutants"
+timeout_multiplier = 3.0
