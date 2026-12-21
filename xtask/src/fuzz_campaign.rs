@@ -161,6 +161,50 @@ fn clean(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The local paths a build writes into its binaries (panic locations,
+/// debug information): the checkout, the cargo home and the home
+/// directory, most general first. A worker must not learn them, since they
+/// can carry a user name.
+fn local_prefixes(root: &Path) -> Vec<String> {
+    let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
+    let cargo_home = std::env::var("CARGO_HOME").ok().or_else(|| home.as_ref().map(|h| format!("{h}/.cargo")));
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf()).display().to_string();
+    home.into_iter().chain(cargo_home).chain(std::iter::once(root)).collect()
+}
+
+/// RUSTFLAGS that rewrite every local prefix to a neutral one. rustc
+/// applies the last matching flag, so the most specific comes last.
+fn remap_flags(prefixes: &[String]) -> String {
+    prefix_flags(prefixes, "--remap-path-prefix")
+}
+
+/// The same for the C and C++ compilers (libFuzzer itself is C++, built by
+/// `libfuzzer-sys` through the `cc` crate, which reads CFLAGS and CXXFLAGS).
+fn c_remap_flags(prefixes: &[String]) -> String {
+    prefix_flags(prefixes, "-ffile-prefix-map")
+}
+
+fn prefix_flags(prefixes: &[String], flag: &str) -> String {
+    let neutral = ["/home", "/cargo", "/aegisq"];
+    prefixes.iter().zip(neutral).map(|(p, n)| format!("{flag}={p}={n}")).collect::<Vec<_>>().join(" ")
+}
+
+/// `extra` after the value of `var`, if it is set.
+fn with_env(var: &str, extra: String) -> String {
+    match std::env::var(var) {
+        Ok(f) if !f.trim().is_empty() => format!("{f} {extra}"),
+        _ => extra,
+    }
+}
+
+/// Refuse a binary that still holds a local prefix.
+fn holds_prefix(bin: &[u8], prefixes: &[String]) -> bool {
+    prefixes.iter().any(|p| {
+        let needle = format!("{p}/");
+        bin.windows(needle.len()).any(|w| w == needle.as_bytes())
+    })
+}
+
 fn nightly_version(root: &Path) -> String {
     Command::new("rustc")
         .args(["+nightly", "-V"])
@@ -182,12 +226,22 @@ fn pack(a: PackArgs, root: &Path) -> Result<u8, String> {
     if a.seconds == 0 || a.shards == 0 {
         return Err("--seconds and --shards must be at least 1".into());
     }
+    let prefixes = local_prefixes(root);
     let bin_dir = match &a.prebuilt {
         Some(d) => d.clone(),
         None => {
             clean(root)?;
+            // cargo-fuzz adds its own flags to RUSTFLAGS.
+            let flags = with_env("RUSTFLAGS", remap_flags(&prefixes));
+            let (cflags, cxxflags) = (with_env("CFLAGS", c_remap_flags(&prefixes)), with_env("CXXFLAGS", c_remap_flags(&prefixes)));
             for t in &targets {
-                let st = Command::new("cargo").args(["+nightly", "fuzz", "build", "--release", t]).current_dir(root).status();
+                let st = Command::new("cargo")
+                    .args(["+nightly", "fuzz", "build", "--release", t])
+                    .env("RUSTFLAGS", &flags)
+                    .env("CFLAGS", &cflags)
+                    .env("CXXFLAGS", &cxxflags)
+                    .current_dir(root)
+                    .status();
                 if !st.map_err(|e| e.to_string())?.success() {
                     return Err(format!("cargo +nightly fuzz build {t} failed"));
                 }
@@ -208,6 +262,9 @@ fn pack(a: PackArgs, root: &Path) -> Result<u8, String> {
         let src = bin_dir.join(t);
         let dst = a.out.join("bin").join(t);
         std::fs::copy(&src, &dst).map_err(io(&src))?;
+        if holds_prefix(&read_capped(&dst, MAX_FILE)?, &prefixes) {
+            return Err(format!("bin/{t} holds a local path (the checkout, the cargo home or the home directory): nothing is packed"));
+        }
         binaries.insert(t.clone(), sha256_file(&dst)?);
         let seeds = root.join("fuzz/corpus").join(t);
         let into = a.out.join("seeds").join(t);
@@ -548,6 +605,39 @@ echo "#99 DONE cov: 10 ft: 2 corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
         // A second pack into the same directory is refused.
         let again = s(&["pack", "--out", &b.display().to_string(), "--seconds", "7", "--prebuilt", "/nonexistent"]);
         assert_eq!(main_in(again, &repo()), 2);
+    }
+
+    #[test]
+    fn a_binary_holding_a_local_path_is_not_packed() {
+        let tmp = TempDir::new("campaign-paths");
+        let bins = tmp.0.join("prebuilt");
+        std::fs::create_dir_all(&bins).unwrap();
+        let t = all_targets(&repo().join("fuzz")).unwrap().remove(0);
+        stub(&bins, &t);
+        let pack = |out: &Path| {
+            let args = s(&[
+                "pack",
+                "--out",
+                &out.display().to_string(),
+                "--seconds",
+                "7",
+                "--target",
+                &t,
+                "--prebuilt",
+                &bins.display().to_string(),
+            ]);
+            main_in(args, &repo())
+        };
+        assert_eq!(pack(&tmp.0.join("clean")), 0);
+        // A panic location of the kind rustc writes without remapping.
+        let root = repo().canonicalize().unwrap();
+        let mut bin = std::fs::read(bins.join(&t)).unwrap();
+        bin.extend_from_slice(format!("\n# {}/crates/x/src/lib.rs\n", root.display()).as_bytes());
+        std::fs::write(bins.join(&t), bin).unwrap();
+        assert_eq!(pack(&tmp.0.join("bundle")), 2);
+        // The flags rewrite the most specific prefix last.
+        let f = remap_flags(&["/h".into(), "/h/.cargo".into(), "/h/src".into()]);
+        assert_eq!(f, "--remap-path-prefix=/h=/home --remap-path-prefix=/h/.cargo=/cargo --remap-path-prefix=/h/src=/aegisq");
     }
 
     #[test]
