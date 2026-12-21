@@ -15,7 +15,7 @@ Each invariant has the highest status its evidence supports, in this order. A hi
 | **independently reviewed** | A reviewer who did not write it has signed it off in docs/reviews/LEDGER.toml. **No invariant in this document has this status.** The ledger's one entry is a review of an earlier classification snapshot, not of an invariant. |
 | **production-validated** | Observed to hold in production use. **None has this status**; there is no production deployment. |
 
-"Bounded" in a row means the evidence covers a stated size or input class only. No formal proof of any invariant exists. The formal checks planned for the policy engine are in [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), section 16.
+"Bounded" in a row means the evidence covers a stated size or input class only. No formal proof of any invariant exists. The formal checks planned, and the bounded results that exist, are in [FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md).
 
 ## G. Governance and review
 
@@ -78,7 +78,8 @@ Each invariant has the highest status its evidence supports, in this order. A hi
 The engine's invariants, I-1 to I-24, are stated with their evidence in [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md), section 14. In summary:
 
 - **Tested on example and generated inputs:** deny is never replaced by a less restrictive outcome (I-1, I-8); adding a detection never loosens a decision or drops a transform (I-3, I-4, I-23); credentials and the kill switch hold in every mode (I-5); failed transforms deny (I-6); waivers authorise nothing no rule addresses (I-17); conflicting reroutes deny (I-18); rule order changes nothing (I-19); a reroute keeps the original destination's protections (I-24); adding a part never loosens (I-22).
-- **Argued, not tested:** determinism (I-14), and the resolver's multi-part restriction (I-10 for multi-part requests).
+- **Checked exhaustively within a small stated universe** (FORMAL_VERIFICATION_PLAN.md, E-1 to E-6, with negative controls): I-4, I-23, I-19, I-11 in `fail-closed`, part of I-15 and I-16, and a smoke check of I-14 hold in both bounds; I-3 and I-22 hold in the default bound and are **violated** in the full bound by finding FP-6 (FORMAL_POLICY_SPEC section 15; open, in the fail-closed direction, awaiting the owner). Outside the universe these are as tested above.
+- **Argued, not tested:** determinism (I-14) beyond the smoke check, and the resolver's multi-part restriction (I-10 for multi-part requests).
 - **Status:** tested, bounded by the generators' sizes and seeds. None of them is independently reviewed, and the engine is behind `experimental-data-policy`. Obligation-bearing requests stay denied until their obligations can be verified as fulfilled (N-3, N-4).
 
 ## N. Composition with Noetform components

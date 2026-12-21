@@ -227,7 +227,7 @@ The proposal asked the owner (1) A, B or C; (2) whether an obligation with scope
 |---|---|---|
 | I-1 | No matching flow, or an uncovered permissive or reroute outcome: deny, and that deny is never replaced | Tested: `pr_policy_design_1_*`, `w1_19a_*`, `w1_19c_*`, `a_reroute_needs_coverage_too` |
 | I-2 | Coverage per part: a flow covers a part's provenance only through a match on that view | Tested: `coverage_is_decided_for_each_part_not_for_the_union`, `a_flow_keyed_by_a_detection_covers_only_what_the_detection_adds` |
-| I-3 | Adding a detection to any part never makes the outcome or `would_be` less restrictive | Tested: property `property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow` (400 generated policies; the test asserts at least 40,000 compared pairs) |
+| I-3 | Adding a detection to any part never makes the outcome or `would_be` less restrictive | Tested: property `property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow` (400 generated policies; the test asserts at least 40,000 compared pairs). **Violated** in the full bounded universe by FP-6 (open): a transform flow matched through different parts denies, and a detection lifts the deny |
 | I-4 | Adding a detection never drops a transform at an equal `allow-with-transform` or at an equal reroute to the same target | Tested: `aq_02_a_detection_keeps_the_lower_class_transform`, `fp_1_*`, and the property above (which reaches the reroute branch at least 20 times but did not reach the FP-1 counterexample before the fix; see FP-1) |
 | I-5 | Credential egress and an active kill switch hold in every mode and cannot be waived | Tested: `credentials_are_denied_in_every_mode_and_cannot_be_waived`, `the_kill_switch_uses_its_fallback_and_holds_in_every_mode` |
 | I-6 | A failed transform or reroute denies in `transform` and `fail-closed` | Tested: `a_failed_transform_denies_in_every_enforcing_mode`, `a_reroute_is_checked_at_its_target_one_hop_only` |
@@ -251,7 +251,7 @@ The proposal asked the owner (1) A, B or C; (2) whether an obligation with scope
 | I-19 [I-17] | The order of rules changes no authorisation or routing | Tested: `property_the_order_of_flow_rules_never_changes_a_decision`, comparing normalised decisions (outcome, `would_be`, mode, classes, transforms, obligations, target, waivers, and rules as a set) over reversed and rotated flow orders, with flows aimed at reroute conflicts. Fails on the earlier engine. Limits and waivers are not permuted |
 | I-20 [I-18] | A transform with no part to apply to prevents execution | Tested: `aq_02b_a_transform_with_no_part_to_apply_to_denies`, and the property of I-15 reaches the case on generated policies (at least 4 times with its seed) |
 | I-21 [I-19] | Removing or narrowing an obligation does not pass replay unseen | Tested: `aq_02b_the_baseline_ranks_a_narrowed_obligation_as_a_loosening`. Holds only for cases in the fixtures and against a baseline that records obligations |
-| I-22 [I-20] | Adding a part does not remove the obligations of the other parts, nor loosen the decision | Tested: the property of I-15 adds a part to each request and checks both. It found FP-5, and fails on the engine before the FP-5 fix |
+| I-22 [I-20] | Adding a part does not remove the obligations of the other parts, nor loosen the decision | Tested: the property of I-15 adds a part to each request and checks both. It found FP-5, and fails on the engine before the FP-5 fix. **Violated** in the full bounded universe by FP-6 (open): a part that meets a transform flow on its own lifts the deny FP-6 describes |
 | I-23 [I-21] | A detection does not reduce the required transforms | Tested: `property_adding_a_detection_to_any_part_never_turns_a_deny_into_an_allow` now checks that, at an equal `allow-with-transform` or reroute to the same target, every obligation is still held. A detection that changes the outcome is a visible change, covered by I-3 |
 | I-24 [I-22] | Rerouting keeps every applicable mandatory protection | Tested (2026-12-20): a reroute, the kill-switch fallback included, carries the target's whole decision and the transform obligations of the original destination's flows (S-10.2, D-11); built-ins and limits apply to it. `i_24_a_reroute_carries_the_protections_of_the_original_destination` and `pr_policy_design_3_a_reroute_takes_the_targets_full_decision`, and the reference model agrees on generated facts; all three fail on the earlier engine. "Applicable" is read as: flows that match the request at the original destination and whose own `require` that destination meets. A flow whose own `require` is unmet is a final deny (S-6.2) and so carries nothing to a reroute |
 
@@ -265,9 +265,35 @@ The proposal asked the owner (1) A, B or C; (2) whether an obligation with scope
 
 **FP-5: one more part could loosen a decision or drop the other parts' obligations (fixed 2026-12-20; D-10).** Found by the property written for I-22 while building Option B. The request was decided from its provenance class up, and that class is the highest of its parts'. Adding a part of a higher class therefore moved the decision past flows keyed to the other parts' class. In the counterexample, an internal wiki part carried a `drop-field` obligation from a flow for internal data; a confidential part added beside it raised the request to confidential, and the wiki part's obligation was gone. The same mechanism loosened outcomes: internal personal data alone was a default deny, and with a customer record beside it the request was allowed with a transform (`fp_5_adding_a_part_of_a_higher_class_never_loosens_the_decision`). Fix: decide from the lowest provenance class of a part up (S-11.1). It only adds decisions, of which the most restrictive stands. Severity: a loosening in an experimental engine that decides no real traffic.
 
+**FP-6: a transform flow matched through different parts denies, and one more detection lifts the deny (found 2026-12-21; open, not fixed).** Found by the bounded check E-1 at the full bound ([FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md), section 3.1). Flows are matched against the request's unions (S-5): a flow `{ source = ["crm-records"], detected = ["email"] }` matches a request whose CRM part has no email and whose wiki part does. Its obligations are placed per part (Option B), and no single part holds both conditions, so I-20 denies with `aegisq.transform-failed`; at a reroute target the same deny becomes `aegisq.reroute-failed`. Add an email detection to the CRM part, or a third part that is CRM data with an email, and the flow holds on that part: the request is allowed with the transform, or rerouted. Minimal case, `fail-closed`, destination `internal-llm`:
+
+```toml
+[[flow]]
+id = "f0"
+match = {  }
+outcome = "allow"
+[[flow]]
+id = "f1"
+match = { source = ["crm-records"], detected = ["email"] }
+transform = { kind = "redact" }
+outcome = "allow-with-transform"
+[[flow]]
+id = "acc"
+match = { categories = ["pii", "pci", "hr", "uncategorised"], destination = ["internal-llm", "openai-eu-gpt"] }
+outcome = "allow"
+```
+
+with parts CRM (no detection) and wiki (email): deny, `aegisq.transform-failed`. The same with an email detection on the CRM part as well: allow-with-transform, redact on the CRM part.
+
+This breaks I-3 and I-22 as stated (a detection, or a part, makes the decision less restrictive). The deny it lifts is stricter than the policy reads part by part: no part meets `f1`, and `f0` allows the request, so the per-part reading is `allow`, and the lifted decision is not looser than that reading. Content can trigger it (an email address in one part), so it matters for predictability more than for confidentiality. Severity: a monotonicity defect, in the fail-closed direction, in an experimental engine that decides no real traffic.
+
+Not fixed: `engine.rs` is G-SEC gated and the semantics are the owner's to decide. Options: (a) a permissive flow with a transform applies only where it holds on some part, so a flow that matches only through the union of different parts neither applies its transform nor counts as matching (deny flows keep matching the union, which only adds restrictions); (b) keep the deny and restate I-3 and I-22 to exclude it, which leaves content-triggered non-monotonicity. Recommended: (a), with E-1 and E-2 at the full bound as its acceptance test.
+
 **FP-3: modes are judged per class (observation).** In S-11.1, a class-keyed mode scope applies only at that class. A request raised into a `fail-closed` class is enforced there, and the most restrictive decision stands, so this does not loosen. But the reported `mode` is that of the decision that stood, which may not be the strictest mode the request touched. Reported here so that readers of decisions do not read `mode` as "the strictest mode of the request".
 
 ## 16. Bounded checks to add, and their assumptions
+
+The first bounded results (exhaustive checks E-1 to E-6 of a stated universe, with negative controls) and the current plan are in [FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md), which supersedes the list below as the plan of record; the list is kept as written.
 
 Each check states its scope. A passing check says nothing outside it, and results will be kept apart from test results.
 
