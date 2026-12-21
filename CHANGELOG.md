@@ -34,6 +34,14 @@ Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev
 
 ### Added
 
+- Bounded checks E-7 to E-10 of the data-policy engine (`crates/aegisq-policy/tests/data_bounded.rs`, docs/FORMAL_VERIFICATION_PLAN.md section 3.2): modes only loosen and keep `would_be`; a waiver loosens only what a rule decides; limits never loosen and a missing counter is exceeded; and a resolved project is at least as restrictive as its org on requests of one and two parts. Both bounds pass, and each check fails on a deliberately broken engine or resolver (NC-7 to NC-10). Tests only: the engine and resolver are unchanged.
+
+- `cargo xtask mutants` and docs/MUTATION_TESTING.md: mutation testing of `data/engine.rs` and `data/resolve.rs` with cargo-mutants 27.1.0 against every `aegisq-policy` test. A survivor not listed with a reason in `docs/mutants/survivors.txt` fails the run, and a missing cargo-mutants is an error. It is not part of `scripts/verify.sh`: a full run takes hours.
+
+- `cargo xtask fuzz-campaign` and fuzz/COMPUTEMESH_CAMPAIGN.md: packs pinned fuzz binaries (with local paths removed) and synthetic seeds for ComputeMesh workers, and verifies what they return: bundle hashes, binary hashes, crash reproduction, corpus replay against the reported coverage, and time no longer than the task allowed. Worker hours go to a `computemesh` ledger that `fuzz-ledger status` lists but does not count. Prepared and dry-run locally; nothing was submitted.
+
+- docs/ADVERSARIAL_TEST_MATRIX.md: threat rows T1 to T46 mapped to their tests, test kinds, recorded negative controls and gaps.
+
 - docs/review/AQ11_AQ12_GCRYPTO_PACKET.md: the revised G-CRYPTO review request for AQ-11 and AQ-12 (signed-statement parsing; signer, order and subject binding in `verify` and `diff --require-signed`). It holds 13 reproductions on the pinned code, using synthetic keys that are not committed, plus proposed checks, questions for the reviewer and planned test vectors. Documentation only: no change to the signing code, which stays experimental and UNREVIEWED.
 
 - docs/review/packages/: exact-hash G-SEC and G-CRYPTO reviewer packages, pinned at `dev/2.x` `3e65cd27b3c3…` with a `sha256sum` file of all 41 gated paths. They are not reviews. The G-CRYPTO package gives the whole 18-line snapshot diff since the 2026-12-13 review and notes (O-1) that a snapshot review covers the table and its listed spellings, not the classifier on every input. A test keeps the packages and their hash file consistent.
