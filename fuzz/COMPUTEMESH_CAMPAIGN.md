@@ -92,11 +92,52 @@ The ledger claims 0.068 CPU-hours. It is not counted and not committed.
 
 The unit tests of `xtask/src/fuzz_campaign.rs` cover the same cases with a stub fuzzer, so they run in every `cargo test`.
 
+### 2.1 Every target packed (2026-12-22)
+
+- Commit: `f8f01a7eace4c9676a6e98ed92f996b123c6c8d8fbe4effc488f8a24b1017f78` (`dev/2.x`, pushed).
+- Toolchain: `rustc 1.102.0-nightly (d25cb0721 2026-12-06)`.
+- Commands (the first makes the neutral cargo home, with hard links to the crates already downloaded):
+
+  ```sh
+  mkdir /cargo && cp -al ~/.cargo/registry /cargo/
+  CARGO_HOME=/cargo cargo xtask fuzz-campaign pack --out BUNDLE --seconds 60 --shards 1
+  ```
+
+- Result: 37 targets, `acvp_json` and `external_reply` for the first time. The bundle is 2.9 GB. `strings` finds neither the home directory nor the checkout in any of the 37 binaries.
+- Four tasks were run as a worker would run them, 60 s each, all exit 0. `verify` gave:
+
+| Target | Verdict | Reported `cov`, `ft` | Replayed `cov`, `ft` |
+|---|---|---|---|
+| `acvp_json` | ok | 2,508, 6,278 | 2,455, 6,222 |
+| `config_ssh` | ok | 2,146, 9,480 | 2,144, 9,468 |
+| `external_reply` | ok | 1,913, 6,799 | 1,913, 6,780 |
+| `material_ssh_keys` | coverage not confirmed (section 3) | 5,904, 14,735 | 5,905, 13,925 |
+
+`verify` exited 1, as it must: one task was refused and the other 33 had no result.
+
+**Negative controls**, each on a copy of these results: a claimed time of 86,400 s and a binary hash of zeros were both refused as a mismatch, exit 1.
+
+### 2.2 Order of the campaign
+
+The 24 CPU-hours apply to every target. The order says only which run first: the parsers that changed most recently, then those that read what an attacker controls over a network, then the rest.
+
+1. `material_ssh_keys`, `config_ssh`, `material_pem`, `material_der`, `jar`, `data_policy`: changed on 2026-12-22 (C29 to C34, FP-7).
+2. `probe_ssh`, `server_hello`, `smtp_reply`, `ldap_ber`, `socks_reply`, `external_reply`, `acvp_json`: replies and vectors from outside.
+3. `oci`, `kms_json` (with `jar`, the targets that crashed on 2026-12-08), `elf_pe`, `hcl`.
+4. Every other target.
+
+A campaign for the first group:
+
+```sh
+CARGO_HOME=/cargo cargo xtask fuzz-campaign pack --out BUNDLE --seconds 3600 --shards 24 --target material_ssh_keys --target config_ssh --target material_pem --target material_der --target jar --target data_policy
+```
+
 ## 3. Known limitations
 
 - **Time is a claim.** `verify` cannot check how long a worker fuzzed. It refuses only time beyond the task's limit. A worker that ran for 1 second and claims 60 passes, provided it returns a corpus that reaches the coverage it reports. A corpus can be grown anywhere, so coverage confirms the corpus, not the time. This is why the hours are not counted.
 - **Coverage tolerance.** libFuzzer's feature count is not exactly reproducible across runs, so the check is 95% of the reported value. It is a tolerance, not a proof.
-- **Two targets cannot be packed yet.** `acvp_json` and `external_reply` link `aegisq-bench`, which builds `aws-lc-sys`. After remapping, that C build still embeds `/root/.cargo/registry/...` source paths, so `pack` refuses those two binaries. This is the check working, not a bypass. To pack them, build from a checkout and a `CARGO_HOME` whose paths reveal nothing, or find which flag the `aws-lc-sys` build drops. This is not done.
+- **Packing needs a cargo home at `/cargo`.** `aws-lc-sys` compiles some of its C sources (jitterentropy) without the CFLAGS of the environment, so the remapping flags do not reach them, and `acvp_json` and `external_reply` would hold the path of the cargo home. `pack` still refuses that. With the cargo home at the neutral path `/cargo` there is nothing to rewrite, and all 37 targets pack (section 2.1).
+- **An honest task can be refused.** In the run of section 2.1, `material_ssh_keys` reported 14,735 features and its replay reached 13,925, which is 94.5% and below the limit of 95%. Three more replays gave 13,890 to 13,924. The edges (`cov`) were the same, 5,904. So some of the features depend on the inputs that ran before, as they do for code that keeps caches, and a replay does not reach them. The likely cause is the caches of the `regex` crate; this was not proved. The limit was not lowered: a refused task is looked at, it is not lost. The owner can decide to compare `cov` as well.
 - **`run.sh`'s hash check guards against corruption, not against the worker.** A worker can change `run.sh` and `SHA256SUMS` together. What protects the result is that `verify` runs on the trusted machine against the trusted bundle.
 - **`verify` runs the pinned binaries on inputs a worker chose.** The binaries are built to take hostile input, but run `verify` in a disposable directory, with no credentials in its environment.
 - **Linux x86_64 only.** The binaries are built for the packing machine's target. Workers need `sh`, `sha256sum`, `sed`, `cut` and the C runtime the binaries link against.
@@ -112,7 +153,7 @@ The unit tests of `xtask/src/fuzz_campaign.rs` cover the same cases with a stub 
 Running it, once decided:
 
 ```sh
-cargo xtask fuzz-campaign pack --out BUNDLE --seconds 3600 --shards 24
+CARGO_HOME=/cargo cargo xtask fuzz-campaign pack --out BUNDLE --seconds 3600 --shards 24
 ```
 
 Then run the `submit` line from `BUNDLE/campaign.json` with the bundle's path in place of `BUNDLE`, and fetch the results:

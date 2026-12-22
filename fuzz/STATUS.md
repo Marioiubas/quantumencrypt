@@ -5,13 +5,13 @@ fuzz workflow's artefacts and of local runs (`cargo xtask fuzz-ledger run`). Do 
 by one libFuzzer process, so its hours are CPU-hours. 1.0 needs at least 24 CPU-hours per target with no open crash
 (docs/PLAN_1.0.md, 09-02).
 
-- Ledgers: 8 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z)
-- Total: 4.50 CPU-hours over 37 targets; 0 of 37 have reached 24 hours
+- Ledgers: 9 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z, local local-20261222T211024Z)
+- Total: 8.50 CPU-hours over 37 targets; 0 of 37 have reached 24 hours
 - Runs that crashed or failed: 3 (each must be fixed with a regression input before the target counts)
 
 | Target | CPU-hours | Of the goal | Runs | Crashed runs | Last crash |
 |---|---:|---:|---:|---:|---|
-| `acvp_json` | 0.13 | 1% | 2 | 0 |  |
+| `acvp_json` | 0.63 | 3% | 3 | 0 |  |
 | `ai_endpoint_url` | 0.05 | 0% | 2 | 0 |  |
 | `allow_list` | 0.13 | 1% | 2 | 0 |  |
 | `ast_csharp` | 0.13 | 1% | 2 | 0 |  |
@@ -24,20 +24,20 @@ by one libFuzzer process, so its hours are CPU-hours. 1.0 needs at least 24 CPU-
 | `attest_allowed_signers` | 0.13 | 1% | 2 | 0 |  |
 | `attest_verify` | 0.13 | 1% | 2 | 0 |  |
 | `cbom_in` | 0.13 | 1% | 2 | 0 |  |
-| `config_ssh` | 0.13 | 1% | 2 | 0 |  |
+| `config_ssh` | 0.63 | 3% | 3 | 0 |  |
 | `config_tls` | 0.13 | 1% | 2 | 0 |  |
-| `data_policy` | 0.12 | 0% | 2 | 0 |  |
+| `data_policy` | 0.62 | 3% | 3 | 0 |  |
 | `deps_manifest` | 0.13 | 1% | 2 | 0 |  |
 | `dotenv` | 0.05 | 0% | 2 | 0 |  |
 | `elf_pe` | 0.13 | 1% | 2 | 0 |  |
-| `external_reply` | 0.13 | 1% | 2 | 0 |  |
+| `external_reply` | 0.63 | 3% | 3 | 0 |  |
 | `hcl` | 0.13 | 1% | 2 | 0 |  |
-| `jar` | 0.15 | 1% | 3 | 1 | local local-20261208T090244Z at 55582dcda067 |
+| `jar` | 0.65 | 3% | 4 | 1 | local local-20261208T090244Z at 55582dcda067 |
 | `kms_json` | 0.13 | 1% | 3 | 1 | local local-20261208T090244Z at 55582dcda067 |
 | `ldap_ber` | 0.13 | 1% | 2 | 0 |  |
-| `material_der` | 0.13 | 1% | 2 | 0 |  |
-| `material_pem` | 0.13 | 1% | 2 | 0 |  |
-| `material_ssh_keys` | 0.13 | 1% | 2 | 0 |  |
+| `material_der` | 0.63 | 3% | 3 | 0 |  |
+| `material_pem` | 0.63 | 3% | 3 | 0 |  |
+| `material_ssh_keys` | 0.63 | 3% | 3 | 0 |  |
 | `mcp_config` | 0.05 | 0% | 2 | 0 |  |
 | `oci` | 0.18 | 1% | 3 | 1 | local local-20261208T090244Z at 55582dcda067 |
 | `policy_config` | 0.13 | 1% | 2 | 0 |  |

@@ -1,0 +1,40 @@
+{
+  "commit": "f8f01a7eace4c9676a6e98ed92f996b123c6c8d8fbe4effc488f8a24b1017f78",
+  "event": "local",
+  "run_id": "local-20261222T211024Z",
+  "targets": {
+    "acvp_json": {
+      "exit_status": 0,
+      "seconds": 1801
+    },
+    "config_ssh": {
+      "exit_status": 0,
+      "seconds": 1801
+    },
+    "data_policy": {
+      "exit_status": 0,
+      "seconds": 1801
+    },
+    "external_reply": {
+      "exit_status": 0,
+      "seconds": 1801
+    },
+    "jar": {
+      "exit_status": 0,
+      "seconds": 1801
+    },
+    "material_der": {
+      "exit_status": 0,
+      "seconds": 1801
+    },
+    "material_pem": {
+      "exit_status": 0,
+      "seconds": 1801
+    },
+    "material_ssh_keys": {
+      "exit_status": 0,
+      "seconds": 1801
+    }
+  },
+  "total_cpu_hours": 4.002
+}

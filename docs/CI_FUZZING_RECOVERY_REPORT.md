@@ -21,6 +21,32 @@ Revision examined: `dev/2.x` at `ceee8b1f193835d8d2d1e776d67901e8f776efc4bb34b97
 
 A local verify run is evidence from one Linux machine. It is not CI: CI is independent of the session, runs on other platforms and keeps its results.
 
+### Update, 2026-12-22
+
+Read again through the REST API at about 20:00 UTC. **CI is not restored, and nothing in the repository can restore it.**
+
+| Workflow | State on 2026-12-22 |
+|---|---|
+| CI on `dev/2.x` | Still no job has started. The run for each push is queued for the self-hosted runner, and cancelled by the next push |
+| Fuzz and Perf (scheduled) | Both failed again without starting, on `ubuntu-latest`, from the default branch (CI-1, CI-5) |
+
+In its place, `scripts/verify.sh --full` was run at `f8f01a7eace4c9676a6e98ed92f996b123c6c8d8fbe4effc488f8a24b1017f78`: "all gates passed", exit 0. `--full` runs the same gates as the jobs of `ci.yml`, on one Linux machine, by the agent:
+
+| CI job | Local result at `f8f01a7` |
+|---|---|
+| Format, vet and clippy | Passed |
+| Tests (with Go interop required) | Passed |
+| Pure-Rust build (no C dependencies) | Passed, with and without `experimental-signing` |
+| Minimum supported Rust version (1.90) | Passed |
+| Experimental features (all at once) | Passed, with and without default features |
+| Advisories, licences, bans and sources | Passed |
+| CBOM and native JSON validation, policy packs, performance smoke | Passed |
+| Known-answer tests on the full ACVP vector sets | 1,636 passed, 0 failed, 2,570 skipped because a provider's API cannot run them |
+| OpenSSL 3.5 interoperability and KAT harness | Passed. 1,512 of 2,103 cases, the rest skipped as pre-hash |
+| Labelled corpus | No regression from either baseline |
+
+Over all feature sets, 5,716 test executions passed, none failed and none was ignored; most tests run in several feature sets. This is not CI: it is not independent of the agent, and it covers no platform but Linux.
+
 ## 2. Root causes
 
 | ID | Cause | Evidence | Effect | Who can fix it |
@@ -74,6 +100,10 @@ Its result is in section 3.1. Its ledger is added to `fuzz/ledgers/`, and `fuzz/
 - The 3 crashed runs of 2026-12-08 are still listed. Each was fixed with a regression input, and none recurred.
 
 **Caveat on these hours.** Both runs built against the lockfile the build rewrote (CI-9). It resolved `ecdsa` 0.17.0 and `serde` 1.0.229, not the 0.17.1 and 1.0.230 committed here. The ledgers name commit `ceee8b1`, but the binaries differ from that commit's workspace in those four crate versions. The hours are recorded as they ran. A campaign that counts toward the 24-hour requirement should be built from the corrected lockfile.
+
+### 3.1.1 Result on 2026-12-22
+
+The eight targets of highest priority ([fuzz/COMPUTEMESH_CAMPAIGN.md](../fuzz/COMPUTEMESH_CAMPAIGN.md) section 2.2) ran for 1,800 s each, four at a time, with the packed binaries of `f8f01a7`: `material_ssh_keys`, `config_ssh`, `material_pem`, `material_der`, `jar`, `data_policy`, `acvp_json` and `external_reply`. No crash. The total is now 8.50 of 888 CPU-hours, and 0 of 37 targets have reached 24. On the machine used here, with 4 cores, the rest would take more than nine days without a pause, and the machine does not last that long.
 
 ### 3.2 What it would take to reach 24 CPU-hours per target
 
