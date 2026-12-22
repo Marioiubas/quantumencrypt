@@ -106,6 +106,17 @@ Runs 1 and 2 were paused while `scripts/verify.sh` ran (23:18 to 23:32, 01:35 to
 
 **The mutant without a result.** `delete !` in `Checker::coverings` (line 1646) makes the search grow without end. In run 2 the system killed its test run at 13.9 GB of memory. cargo-mutants records that as a failure in none of its lists, and `cargo xtask mutants` said nothing about it. The gate now compares the lists with the run's own list of mutants, and counts one without a result as a survivor. The `engine.rs` totals add up to all 339 mutants, so none was lost there. From run 3 on, the runs have a memory limit (section 2). The mutant's tests then fail with an allocation error, and it counts as caught.
 
+### resolve.rs after the FP-7 fix, 2026-12-22: changed lines only
+
+The table above is for `resolve.rs` before the FP-7 fix (FORMAL_POLICY_SPEC section 15), which changed the file. It now has 540 mutants. Only the 55 on lines the fix changed were run again (`cargo mutants --in-diff`, `--jobs 2`):
+
+1. **First pass**, on `9757b85…`: 30 caught, 8 unviable, 17 missed, none timed out. One of the 17 was already listed. Fourteen changed what a step counts. One merged transform flows that transform different categories, which can hide a loosening. One is equivalent.
+2. **Second pass** (`--iterate`), on `b46258a…`, with new tests: 15 caught, 2 missed, both listed. `cargo xtask mutants --check` on its results exits 0.
+
+The other 485 mutants have not been run on the new code. A full run is needed before the first table can be said to hold for it.
+
+Line numbers in the `resolve.rs` table of section 4 are those before the fix; `survivors.txt` has the current ones.
+
 ## 4. Triage of survivors
 
 Each missed or timed-out mutant is either:
@@ -174,6 +185,8 @@ Run 4 left twelve survivors (agent-triaged 2026-12-22, unreviewed), with their r
 
 - **Ten are provisionally equivalent.**
 - **Two are not equivalent, and accepted:** they change by a little when the check gives up on a pair that is too large (`>` → `>=` in `step`; one step fewer for each decision). It still refuses such a pair.
+
+The FP-7 fix removed the line of the second accepted one, and added one provisionally equivalent survivor (`<=` → `>` in `distinct_lists`). The list still has twelve entries for `resolve.rs`: eleven provisionally equivalent and one accepted.
 
 **Two claims of equivalence were wrong.** The implementing agent had first judged the `witness_sets` guard (1760) and the merge of keyed entries (810) equivalent by reasoning. A test written for another mutant killed the first, which loosens the check. Checking the second against the code showed that it can change the effective policy's text. The other claims were then checked against the code again, by the same agent. This is why the list is provisional: an independent reviewer should try to break each entry.
 

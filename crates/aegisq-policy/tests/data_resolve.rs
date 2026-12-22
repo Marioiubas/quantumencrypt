@@ -1813,7 +1813,9 @@ fn a_reroute_with_the_lists_of_an_allow_before_it_is_still_searched() {
 fn transforms_of_different_categories_are_searched_apart() {
     // The org lets health data go out redacted and denies personal data.
     // The project's two flows have the same lists; only the second one
-    // covers personal data, so the first cannot stand for it (FP-7).
+    // covers personal data, so the first cannot stand for it (FP-7). They
+    // need a source and a detection, which the search only puts together
+    // from the covering flow itself.
     let o = org();
     let (start, end) = (o.find("[[flow]]").unwrap(), o.find("[mode]").unwrap());
     let transform = |id: &str, lists: &str, categories: &str| {
@@ -1824,7 +1826,7 @@ fn transforms_of_different_categories_are_searched_apart() {
         )
     };
     let org = format!("{}{}\n{}", &o[..start], transform("health", "categories = [\"phi\"]", "phi"), &o[end..]);
-    let lists = "categories = [\"phi\", \"pii\"], source = [\"kb-articles\"]";
+    let lists = "categories = [\"phi\", \"pii\"], source = [\"kb-articles\"], detected = [\"email\"]";
     let (health, personal) = (transform("mine-health", lists, "phi"), transform("mine-personal", lists, "pii"));
     ok(&org, &project(&org, &health));
     refused_with(&org, &project(&org, &(health + &personal)), "flow-loosens");
