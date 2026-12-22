@@ -217,7 +217,8 @@ static SSH_PUB: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?:^|\s)(?P<type>ssh-rsa|ssh-dss|ssh-ed25519|ssh-ed448|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-mldsa\S*)\s+(?P<blob>AAAA[0-9A-Za-z+/=]+)").unwrap()
 });
 
-/// Modulus size of an OpenSSH `ssh-rsa` public key blob.
+/// Modulus size of an OpenSSH `ssh-rsa` public key blob. `None` if it does
+/// not decode, or its modulus is zero or negative.
 fn ssh_rsa_bits(blob_b64: &str) -> Option<u32> {
     let blob = base64::engine::general_purpose::STANDARD.decode(blob_b64).ok()?;
     let mut i = 0usize;
@@ -233,6 +234,9 @@ fn ssh_rsa_bits(blob_b64: &str) -> Option<u32> {
     }
     let _e = next()?;
     let n = next()?;
+    if n.first().is_some_and(|b| b & 0x80 != 0) {
+        return None;
+    }
     let n = &n[n.iter().position(|b| *b != 0)?..];
     Some((n.len() as u32 - 1) * 8 + (8 - n[0].leading_zeros()))
 }
@@ -247,7 +251,7 @@ pub fn scan_ssh_public_keys(path: &str, text: &str) -> Vec<Finding> {
         if let Some(c) = SSH_PUB.captures(line) {
             let ty = &c["type"];
             let algo = if ty == "ssh-rsa" { Some(alg::rsa(ssh_rsa_bits(&c["blob"]))) } else { alg::identify(ty) };
-            out.push(
+            out.push(with_undecoded_note(
                 Finding::new(
                     AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: format!("OpenSSH {ty}") },
                     algo,
@@ -256,10 +260,19 @@ pub fn scan_ssh_public_keys(path: &str, text: &str) -> Vec<Finding> {
                     "ssh.public-key",
                 )
                 .with_evidence(ty),
-            );
+            ));
         }
     }
     out
+}
+
+/// Lines that name an `ssh-rsa` key but hold nothing that looks like one, so
+/// [`scan_ssh_public_keys`] gives no finding for them: the key data is
+/// missing or damaged at its start.
+pub(crate) fn ssh_rsa_lines_without_a_key(text: &str) -> usize {
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.split_whitespace().any(|w| w == "ssh-rsa") && !SSH_PUB.is_match(l))
+        .count()
 }
 
 #[cfg(test)]

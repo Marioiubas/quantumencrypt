@@ -47,6 +47,17 @@ fn rsa_pem(body: &str) -> String {
     format!("-----BEGIN RSA PUBLIC KEY-----\n{body}\n-----END RSA PUBLIC KEY-----\n")
 }
 
+/// An `ssh-rsa` line for a key with the modulus `n`, as written in the key.
+fn ssh_rsa(n: &[u8]) -> String {
+    let string = |b: &[u8]| [&u32::try_from(b.len()).unwrap().to_be_bytes()[..], b].concat();
+    format!("ssh-rsa {} user@host\n", STANDARD.encode([string(b"ssh-rsa"), string(&[1, 0, 1]), string(n)].concat()))
+}
+
+/// A 1024-bit modulus, with the leading zero that keeps it positive.
+fn modulus() -> Vec<u8> {
+    [&[0, 0xc1][..], &[0x41; 127]].concat()
+}
+
 /// A PEM block of a kind AegisQ does not decode.
 fn other_pem(label: &str) -> String {
     format!("-----BEGIN {label}-----\nAAAA\n-----END {label}-----\n")
@@ -75,6 +86,7 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("Empty.class", b"\xca\xfe\xba\xbe\0\0\0\x34\0\x01".to_vec(), Analysed),
         ("public.pem", b(PUBLIC_PEM), Analysed),
         ("rsa.pem", rsa_pem(RSA_KEY).into_bytes(), Analysed),
+        ("authorized_keys", ssh_rsa(&modulus()).into_bytes(), Analysed),
         ("notes.txt", b("nothing here\n"), Excluded("not-recognised")),
         ("empty.crt", vec![], Excluded("not-recognised")),
         ("blob.bin", vec![0, 1, 2, 0], Excluded("binary")),
@@ -89,6 +101,8 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("release.asc", other_pem("PGP SIGNATURE").into_bytes(), Failure("unreadable")),
         ("rsa-bad.pem", rsa_pem("AAAA").into_bytes(), Failure("unreadable")),
         ("part.pem", format!("{PUBLIC_PEM}{}", other_pem("DH PARAMETERS")).into_bytes(), Failure("unreadable")),
+        ("bad.pub", b("ssh-rsa AAAAB3NzaC1yc2E= user@host\n"), Failure("unreadable")),
+        ("known_hosts", b("host ssh-rsa BBBB\n"), Failure("unreadable")),
         ("bad.tf", b("resource \"x\" {\n"), Failure("unreadable")),
         ("bad.tfstate", b("not json\n"), Failure("unreadable")),
         ("old.tfstate", b("{\"version\": 3}\n"), Failure("unreadable")),
@@ -299,6 +313,63 @@ fn an_rsa_key_in_a_public_key_block_or_certificate_is_read_or_reported() {
             assert_eq!(r.stats.incomplete_because().is_empty(), *read, "{what}");
         }
     }
+}
+
+/// An `ssh-rsa` key that does not decode is reported without a size and makes
+/// the scan incomplete; one with nothing like a key after its name gives no
+/// finding, and makes it incomplete too (C32).
+#[test]
+fn an_ssh_rsa_key_that_does_not_decode_is_reported_and_not_read() {
+    const ED25519: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample user@host\n";
+    let good = ssh_rsa(&modulus());
+    let cut = format!("{}\n", &good[..8 + 100]);
+    let broken = good.replacen("AAAAB3NzaC1yc2E", "AAAAB3Nz!C1yc2E", 1);
+    let other_type = good.replacen("AAAAB3NzaC1yc2E", "AAAAB3NzaC1kc3M", 1);
+    assert!(broken != good && other_type != good);
+    // Text, findings by name in order, and the keys that were not read.
+    let rows: Vec<(String, Vec<&str>, usize)> = vec![
+        (good.clone(), vec!["RSA-1024"], 0),
+        (format!("no-pty,command=\"a b\" {good}"), vec!["RSA-1024"], 0),
+        (cut.clone(), vec!["RSA"], 1),
+        (broken, vec!["RSA"], 1),
+        (other_type, vec!["RSA"], 1),
+        // Negative, zero and empty.
+        (ssh_rsa(&modulus()[1..]), vec!["RSA"], 1),
+        (ssh_rsa(&[0, 0]), vec!["RSA"], 1),
+        (ssh_rsa(&[]), vec!["RSA"], 1),
+        // Nothing that looks like a key.
+        ("ssh-rsa\n".into(), vec![], 1),
+        ("host ssh-rsa !!!! user@host\n".into(), vec![], 1),
+        (format!("{good}{cut}{ED25519}ssh-rsa BBBB\n"), vec!["Ed25519", "RSA", "RSA-1024"], 2),
+        // Not a key: a comment, and the comment of another key.
+        ("# ssh-rsa keys go here\n".into(), vec![], 0),
+        (ED25519.replace("user@host", "replaces the ssh-rsa key"), vec!["Ed25519"], 0),
+    ];
+    for name in ["authorized_keys", "known_hosts", "id_rsa.pub"] {
+        for (text, reported, damaged) in &rows {
+            let d = tempfile::tempdir().unwrap();
+            put(d.path(), name, text.as_bytes());
+            let r = scan(d.path(), &options()).unwrap();
+            let what = format!("{name}: {text}{:?}", r.warnings);
+            let mut names: Vec<&str> = r.findings.iter().map(|f| f.algorithm.as_ref().unwrap().name.as_str()).collect();
+            names.sort_unstable();
+            assert_eq!(&names, reported, "{what}");
+            for f in &r.findings {
+                let noted = f.notes.iter().any(|n| n == "the key does not decode: its size is not known");
+                assert_eq!(noted, f.algorithm.as_ref().unwrap().name == "RSA", "{what}");
+            }
+            assert_eq!(r.stats.skipped_unreadable, usize::from(*damaged > 0), "{what}");
+            assert_eq!(r.stats.incomplete_because().is_empty(), *damaged == 0, "{what}");
+            let warning = format!("{name}: {damaged} ssh-rsa public key(s) not analysed");
+            assert_eq!(r.warnings.iter().filter(|w| w.starts_with(&warning)).count(), usize::from(*damaged > 0), "{what}");
+        }
+    }
+    // Source code that quotes one: reported, with the note, and read.
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), "authorized_keys.py", format!("KEY = \"\"\"\n{cut}ssh-rsa BBBB\n\"\"\"\n").as_bytes());
+    let r = scan(d.path(), &options()).unwrap();
+    assert!(r.stats.incomplete_because().is_empty(), "{:?}", r.warnings);
+    assert_eq!(r.findings.len(), 1);
 }
 
 /// Scan a tree of `files` (indices into [`kinds`], with their directories)

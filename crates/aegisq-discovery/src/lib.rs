@@ -893,7 +893,17 @@ fn scan_bytes_xref(
     let lname = file_name.to_ascii_lowercase();
     if lname.ends_with(".pub") || lname.starts_with("authorized_keys") || lname.starts_with("known_hosts") {
         kinds.push("ssh-keys");
-        out.extend(material::scan_ssh_public_keys(rel_path, &text));
+        let f = material::scan_ssh_public_keys(rel_path, &text);
+        // An `ssh-rsa` key that does not decode was not read, as in a PEM
+        // file (C32). Source code with such a name may only quote a key.
+        if lang.is_none() {
+            let damaged = f.iter().filter(|f| material::is_undecoded_rsa_key(f)).count() + material::ssh_rsa_lines_without_a_key(&text);
+            if damaged > 0 {
+                unread = true;
+                session.warn(rel_path, format!("{damaged} ssh-rsa public key(s) not analysed: the key does not decode"));
+            }
+        }
+        out.extend(f);
     }
 
     if !kinds.is_empty() {
