@@ -195,6 +195,7 @@ E-7 checks multi-part requests. FORMAL_POLICY_SPEC S-11.5 had only argued that t
 |---|---|---|---|
 | default | the commit adding this section | pass | E-8: 2,700 requests in four modes (2,218 where the mode changed the outcome). E-9: 243,000 (115,560 at a default deny; a waiver applied in 13,736). E-10: 86,400 (the limit fired in 66,876). E-7: 533 projects resolved (15,990 comparisons) and 967 refused. About 65 s in debug for the four, on top of E-1 to E-6 |
 | full | the commit adding this section | **pass**, all of E-7 to E-10 | E-8: 72,576 (58,140). E-9: 41,368,320 (28,163,700 at a default deny; a waiver applied in 370,640). E-10: 2,322,432 (the limit fired in 1,682,856). E-7: 40,372 projects resolved (3,391,248 comparisons) and 149,708 refused. Release mode, 1,106 s with 4 test threads |
+| full, E-7 only | `c5156cb2…` (after the FP-7 fix to `resolve.rs`) | **pass** | The same counts as the row above: 40,372 projects resolved (3,391,248 comparisons) and 149,708 refused. Release mode, 1,727 s on one thread beside another job |
 
 **Negative controls.** As in 3.1, each was a temporary edit in a throwaway worktree, run at the default bound, reverted and never committed:
 
