@@ -44,4 +44,11 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2026-12-22
 
-8.50 hours are recorded and **none qualify**: they were spent before the CPU time was measured, and `WORKERS.toml` lists no worker. The next step is the owner's: to list a worker.
+9.12 hours are recorded and **none qualify**.
+
+- 8.50 hours were spent before the CPU time was measured. They can never qualify.
+- 0.61 hours are the first hosted run with measured CPU time ([run 51193693663](https://github.com/Marioiubas/quantumencrypt/actions/runs/51193693663) at `4615fb2`, 60 s a target). 36 of 37 targets ran, none crashed, and GitHub's record fits each of them. `ast_ts` did not run: its checkout failed with a network error, which the workflow now retries. These hours do not count because `WORKERS.toml` lists no worker.
+
+The next step is the owner's: to list a worker. If `github-hosted` is listed, these 0.61 hours count too.
+
+If a job of a campaign fails for a reason outside the fuzzer, start a new run for it. Re-running it makes a second attempt, whose ledger and job record name another attempt than the first jobs, and what does not match is refused.

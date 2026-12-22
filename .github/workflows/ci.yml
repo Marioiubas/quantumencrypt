@@ -50,7 +50,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -124,7 +129,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -167,7 +177,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -209,7 +224,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -250,7 +270,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -305,7 +330,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -338,7 +368,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -400,7 +435,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -441,7 +481,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'
@@ -513,7 +558,12 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          # A network error is retried; any other failure still fails, later.
+          for try in 1 2 3 4; do
+            git -c http.extraheader="AUTHORIZATION: basic ${auth}" fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" && break
+            if [ "$try" = 4 ]; then exit 1; fi
+            sleep $((try * 5))
+          done
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
           git log -1 --format='Checked out %H (%s)'

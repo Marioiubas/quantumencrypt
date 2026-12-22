@@ -330,6 +330,34 @@ approved_on = 2027-01-01
         assert!(judge(&b, &ledger("github-hosted", "7.1")).unwrap_err().contains("exactly one job"));
     }
 
+    /// The committed hosted runs, against GitHub's own records as committed.
+    /// The worker list here is the test's: it says that the records fit, not
+    /// that the hours count.
+    #[test]
+    fn the_committed_hosted_runs_fit_githubs_records() {
+        let root = crate::common::repo();
+        let mut b = Basis::load(&root).unwrap();
+        b.workers = workers(LISTED).unwrap();
+        assert!(!b.monitors.is_empty());
+        for run in b.monitors.keys() {
+            let raw = std::fs::read(root.join(format!("fuzz/ledgers/workflow_dispatch-{run}.json"))).unwrap();
+            let mut l: Value = serde_json::from_slice(&raw).unwrap();
+            // Whatever the candidate is by now, the run named its own.
+            b.candidate = l["implementation_sha256"].as_str().unwrap().to_string();
+            let names: Vec<String> = l["targets"].as_object().unwrap().keys().cloned().collect();
+            assert!(names.len() >= 30, "{run}");
+            for t in &names {
+                let s = b.seconds(&l, t, &l["targets"][t], &mut BTreeSet::new()).unwrap();
+                assert!(s > 0.0, "{run} {t}");
+                // The same run claiming a day is refused.
+                l["targets"][t]["wall_seconds"] = json!(86400.0);
+                l["targets"][t]["cpu_seconds"] = json!(86400.0);
+                let e = b.seconds(&l, t, &l["targets"][t], &mut BTreeSet::new()).unwrap_err();
+                assert!(e.contains("GitHub recorded a step"), "{run} {t}: {e}");
+            }
+        }
+    }
+
     #[test]
     fn a_worker_needs_an_approval_and_a_known_kind_of_monitoring() {
         assert!(workers("").unwrap().is_empty());

@@ -34,7 +34,7 @@ The check confirms that each cited test exists. It does not confirm that the tes
 | differential | Compared with an independent implementation or a reference model |
 | bounded | Every case of a stated finite universe ([FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md)) |
 | golden | Compared with a committed expected output |
-| fuzz | A `cargo fuzz` target. Hours run so far are in [fuzz/STATUS.md](../fuzz/STATUS.md): 8.50 hours recorded over 37 targets, of which none qualify ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and none has the 24 CPU-hours release 1.0 needs |
+| fuzz | A `cargo fuzz` target. Hours run so far are in [fuzz/STATUS.md](../fuzz/STATUS.md): 9.12 hours recorded over 37 targets, of which none qualify ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and none has the 24 CPU-hours release 1.0 needs |
 | mutation | The tests are run against generated broken versions of the code (section 2) |
 
 Paths: `cli/` is `crates/aegisq-cli`, `disc/` is `crates/aegisq-discovery`, `pol/` is `crates/aegisq-policy`, `probe/` is `crates/aegisq-probe`, `rep/` is `crates/aegisq-report`, `bench/` is `crates/aegisq-bench`, `core/` is `crates/aegisq-core`.
@@ -123,7 +123,7 @@ None of these vectors exists. They are G-CRYPTO-gated: they will be written only
 ## 4. Cross-cutting gaps
 
 1. **Mutation testing covers two files.** It is configured for `engine.rs` and `resolve.rs` only (A-6; [MUTATION_TESTING.md](MUTATION_TESTING.md)). No discovery, probe, report or bench code is in scope, and none of the G-CRYPTO paths is.
-2. **Fuzz hours are far below the gate.** fuzz/STATUS.md shows 8.50 recorded hours over 37 targets, none of them qualifying, and 0 of 37 have the 24 CPU-hours that 1.0 needs. Eight targets have about 0.6 h (2026-12-22), most others about 0.13 h; the AI targets (`ai_endpoint_url`, `dotenv`, `mcp_config`) about 0.05 h.
+2. **Fuzz hours are far below the gate.** fuzz/STATUS.md shows 9.12 recorded hours over 37 targets, none of them qualifying, and 0 of 37 have the 24 CPU-hours that 1.0 needs. Eight targets have about 0.6 h (2026-12-22), most others about 0.13 h; the AI targets (`ai_endpoint_url`, `dotenv`, `mcp_config`) about 0.05 h.
 
    A ComputeMesh campaign is prepared but not run ([fuzz/COMPUTEMESH_CAMPAIGN.md](../fuzz/COMPUTEMESH_CAMPAIGN.md)). Its hours are worker claims and do not count (the owner's decision of 2026-12-22); the crashes it finds do.
 3. **Fuzz checks run with scaled-down limits.**

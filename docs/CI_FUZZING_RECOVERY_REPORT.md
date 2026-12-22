@@ -58,7 +58,9 @@ The owner made the repository public, so GitHub-hosted runners cost nothing. A s
 | CI-5, CI-6 (default branch, `dev/**` smoke run) | Unchanged, owner decisions |
 | CI-8 (perf machine) | Settled: Perf runs on `ubuntu-latest`, the machine its bound is stated for |
 
-**What counts as fuzzing time changed too.** The owner's decisions of that day are in [fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md): CPU-hours measured outside the fuzzer, on workers the owner lists, count; ComputeMesh hours do not. None of the 8.50 recorded hours qualifies, because their CPU time was not measured. The hosted fuzz workflow now measures it, and a run may fuzz each target for up to five hours.
+**What counts as fuzzing time changed too.** The owner's decisions of that day are in [fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md): CPU-hours measured outside the fuzzer, on workers the owner lists, count; ComputeMesh hours do not. None of the 8.50 hours recorded before that day qualifies, because their CPU time was not measured. The hosted fuzz workflow now measures it, and a run may fuzz each target for up to five hours.
+
+A first hosted fuzz run at `4615fb2` ([run 51193693663](https://github.com/Marioiubas/quantumencrypt/actions/runs/51193693663), 60 s a target) ran 36 of 37 targets without a crash and recorded 0.61 measured CPU-hours. The job of `ast_ts` failed before it started fuzzing: "Error in the HTTP2 framing layer" while fetching the repository. The checkout step of every workflow now tries four times.
 
 ## 2. Root causes
 
