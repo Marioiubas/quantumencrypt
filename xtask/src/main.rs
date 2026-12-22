@@ -14,12 +14,14 @@
 mod acvp_vectors;
 mod artefacts;
 mod artefacts_pe;
+mod candidate;
 mod common;
 mod corpus;
 mod corpus_eval;
 mod corpus_v2;
 mod feature_matrix;
 mod fetch;
+mod fuzz_basis;
 mod fuzz_campaign;
 mod fuzz_ledger;
 mod fuzz_seeds;
@@ -45,6 +47,7 @@ const USAGE: &str = "usage: cargo xtask <command> [options]
 commands (each takes --help):
   acvp-vectors     fetch the pinned NIST ACVP vector sets, or trim them for embedding
   artefacts        rebuild the binary fixtures of examples/artefacts (bin, pe, jar, oci)
+  candidate        check the tree against the frozen implementation candidate
   corpus           fetch and verify the labelled scanner corpus pinned in tests/corpus
   corpus-eval      measure aegisq scan on the corpus and gate on no regression
   corpus-eval-ai   the same for aegisq scan --ai on the AI corpus (experimental)
@@ -71,6 +74,7 @@ fn main() -> ExitCode {
     let code = match args.next().as_deref() {
         Some("acvp-vectors") => acvp_vectors::main(args.collect()),
         Some("artefacts") => artefacts::main(args.collect()),
+        Some("candidate") => candidate::main(args.collect()),
         Some("corpus") => corpus::main(args.collect()),
         Some("corpus-eval") => corpus_eval::main(args.collect()),
         Some("corpus-eval-ai") => corpus_eval::main_ai(args.collect()),

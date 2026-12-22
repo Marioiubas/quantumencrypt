@@ -1,0 +1,15 @@
+# Workers whose measured fuzzing hours count towards qualification
+# (fuzz/QUALIFICATION.md).
+#
+# ONLY THE OWNER ADDS ENTRIES TO THIS FILE. Agents, bots and contributors must
+# never add, change or remove an entry. With no entry, no hour counts.
+#
+# Entry format (TOML; every key is required):
+#
+#   [[worker]]
+#   id = "github-hosted"            # what a ledger names with --worker
+#   class = "github-hosted"         # or "local": a machine the owner controls
+#   monitoring = "<who records the run besides the job itself, and how>"
+#   approved_by = "<full name of the owner>"
+#   approved_on = 2027-01-31        # a TOML date, not a string
+#

@@ -47,6 +47,19 @@ In its place, `scripts/verify.sh --full` was run at `f8f01a7eace4c9676a6e98ed92f
 
 Over all feature sets, 5,716 test executions passed, none failed and none was ignored; most tests run in several feature sets. This is not CI: it is not independent of the agent, and it covers no platform but Linux.
 
+### Update, 2026-12-22, evening: the repository is public and every workflow runs on hosted runners
+
+The owner made the repository public, so GitHub-hosted runners cost nothing. A self-hosted runner would now run the code of anyone who opens a pull request. Commit `a82e419` therefore puts every job on GitHub-hosted runners, and a test refuses any other runner. The repository variable `AEGISQ_RUNNER` is no longer read.
+
+| Cause | State now |
+|---|---|
+| CI-1 (billing) | Should no longer apply to a public repository. Confirmed: hosted jobs start. **CI passed at `a82e419`, all 10 jobs** ([run 51185792114](https://github.com/Marioiubas/quantumencrypt/actions/runs/51185792114), 2026-12-22 22:24 to 22:39 UTC). It is the first green CI result on `dev/2.x` since 2026-12-14, and the first on hosted Linux runners. The scheduled Fuzz and Perf runs have not been seen since |
+| CI-2, CI-3 (the runner is offline, its disk full) | No longer matter. The owner should remove the runner and the variable from the repository's settings |
+| CI-5, CI-6 (default branch, `dev/**` smoke run) | Unchanged, owner decisions |
+| CI-8 (perf machine) | Settled: Perf runs on `ubuntu-latest`, the machine its bound is stated for |
+
+**What counts as fuzzing time changed too.** The owner's decisions of that day are in [fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md): CPU-hours measured outside the fuzzer, on workers the owner lists, count; ComputeMesh hours do not. None of the 8.50 recorded hours qualifies, because their CPU time was not measured. The hosted fuzz workflow now measures it, and a run may fuzz each target for up to five hours.
+
 ## 2. Root causes
 
 | ID | Cause | Evidence | Effect | Who can fix it |
@@ -109,15 +122,15 @@ The eight targets of highest priority ([fuzz/COMPUTEMESH_CAMPAIGN.md](../fuzz/CO
 
 888 CPU-hours is about 37 days of one core. The roadmap's planning estimate is about 69 hours elapsed on two 8-core workers at 80% use. No such campaign is scheduled. Options, none started:
 
-1. **The self-hosted runner, by dispatch.** `fuzz.yml` with `seconds: 3600` gives 1 hour per target per run, so it needs 24 runs. The run time of each job is capped at 90 minutes. The ledger artefacts must be downloaded into `fuzz/ledgers/` to count. This needs CI-2, and CI-5 for scheduled runs.
+1. **GitHub-hosted runners, by dispatch** (since 2026-12-22). `fuzz.yml` with `seconds: 17300` gives about 4.8 hours per target per run, so five runs reach 24 hours each. The ledger artefacts and GitHub's job records must be committed, and the owner must list `github-hosted` in `fuzz/WORKERS.toml` ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)).
 2. **Local runs** with `cargo xtask fuzz-ledger run --seconds N --jobs N`, on any machine the owner trusts, with the ledgers committed.
 3. **ComputeMesh, as an isolated research campaign,** as the directive puts it: exact pinned binaries, synthetic inputs, no production credentials, and no dependency on an unaccepted ComputeMesh release. A proposed shape:
    - **Pinned inputs.** Build each target once, on a trusted machine, at one commit. Record the SHA-256 of every fuzz binary and of every seed corpus. Workers receive only those binaries and the committed synthetic corpora. They get no repository credentials, no tokens and no secrets: a fuzz job needs none (NOETFORM_INTEGRATION_SPEC I-5, N-8).
    - **Crashes are self-verifying.** A crash input is reproduced on a trusted machine against the same pinned binary before it counts. A crash that does not reproduce is recorded and investigated, not discarded.
-   - **Hours are not.** A worker's tags and its reported run time are its own claims (ComputeMesh gap C-5). Hours from ComputeMesh therefore need their own ledger event (for example `computemesh`). They count toward the 24-hour requirement only if the owner accepts that evidence.
+   - **Hours are not.** A worker's tags and its reported run time are its own claims (ComputeMesh gap C-5). Hours from ComputeMesh therefore need their own ledger event (for example `computemesh`). They do not count toward the 24-hour requirement (the owner's decision of 2026-12-22).
 
      A way to make them checkable: each worker returns its grown corpus and libFuzzer's final statistics (`-print_final_stats=1`). A trusted machine then replays the corpus and confirms the coverage it reports. That checks coverage, not time.
-   - **Gate.** The requirement stays 24 CPU-hours per target. The owner decides whether ComputeMesh hours count at all.
+   - **Gate.** The requirement stays 24 CPU-hours per target. ComputeMesh hours do not count (the owner's decision of 2026-12-22).
 
 ## 4. Negative controls
 
@@ -156,10 +169,9 @@ The eight targets of highest priority ([fuzz/COMPUTEMESH_CAMPAIGN.md](../fuzz/CO
 
 ## 7. Owner actions, in order
 
-1. **Billing (CI-1):** restore payment or raise the spending limit, or decide that GitHub-hosted runners are not used. If they are not, the release workflow (GitHub-hosted, `ubuntu-24.04` and a platform matrix) needs a new plan before any release.
-2. **Runner (CI-2, CI-3):** bring the self-hosted runner online, and free its disk.
+1. **Runner (CI-2, CI-3):** remove the self-hosted runner and the variable `AEGISQ_RUNNER` from the repository's settings. The workflows no longer use either (2026-12-22).
+2. **Trusted workers:** decide which workers' measured hours count, and list them in `fuzz/WORKERS.toml`.
 3. **Default branch (CI-5):** decide the default branch, or bring the current `fuzz.yml` and `perf.yml` to it (roadmap P0.5).
-4. **Fuzz campaign (section 3.2):** choose where the 888 CPU-hours run, and whether ComputeMesh hours can count.
-5. **Perf machine (CI-8):** name the machine the bound is stated for.
+4. **Fuzz campaign (section 3.2):** start the 888 CPU-hours on the workers listed.
 
 Gates unchanged: P0a, P0b, G-SEC and G-CRYPTO. 1.0 is not accepted. Its fuzzing requirement is not met, and its CI is not green on any platform.

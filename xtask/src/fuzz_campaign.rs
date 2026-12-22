@@ -296,6 +296,7 @@ fn pack(a: PackArgs, root: &Path) -> Result<u8, String> {
     let campaign = json!({
         "kind": "aegisq-fuzz-campaign",
         "commit": commit(root),
+        "implementation_sha256": crate::candidate::digest(root)?,
         "cargo_lock_sha256": lock("Cargo.lock"),
         "fuzz_lock_sha256": lock("fuzz/Cargo.lock"),
         "toolchain": nightly_version(root),
@@ -308,7 +309,7 @@ fn pack(a: PackArgs, root: &Path) -> Result<u8, String> {
             n - 1,
             a.seconds + 600
         ),
-        "note": "Synthetic inputs and fuzz binaries only. Give the job no --env, no credential and no other --input. Hours a worker reports are claims: they are not counted towards the 24 CPU-hour goal unless the owner decides otherwise."
+        "note": "Synthetic inputs and fuzz binaries only. Give the job no --env, no credential and no other --input. Hours a worker reports are claims: they are not counted towards the 24 CPU-hour goal (the owner's decision of 2026-12-22)."
     });
     std::fs::write(a.out.join("campaign.json"), pretty(&campaign) + "\n").map_err(io(&a.out))?;
     let s = sums(&a.out)?;
@@ -363,6 +364,7 @@ fn verify(a: VerifyArgs) -> Result<u8, String> {
     let bins = campaign["binaries_sha256"].as_object().ok_or("campaign.json: no binaries")?;
     let limit = campaign["seconds_per_task"].as_i64().ok_or("campaign.json: no seconds_per_task")?;
     let mut per_target: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+    let mut seeds_reach: BTreeMap<String, Option<(u64, u64)>> = BTreeMap::new();
     let mut report = Vec::new();
     let mut failed = false;
     for task in tasks {
@@ -408,21 +410,35 @@ fn verify(a: VerifyArgs) -> Result<u8, String> {
         }
         let crashed = !crashes.is_empty() || claim["exit_status"].as_i64() != Some(0);
         r["crashes"] = json!(repro);
-        // Coverage: replay the returned corpus and compare.
+        // Coverage: replay what the worker ran on, its corpus and the
+        // bundle's own seeds, and compare. libFuzzer does not copy a seed
+        // into the corpus it writes, so what only a seed reaches is missing
+        // from the returned files alone. The seeds prove nothing about the
+        // worker: its corpus must reach further than they do.
         let reported = features(&log, "DONE");
         let corpus = out.join("corpus");
-        let replayed = if corpus.is_dir() {
-            let (_, o) = run_bin(&bin, &["-runs=0".into(), corpus.display().to_string()])?;
-            features(&o, "INITED")
-        } else {
-            None
+        let seeds = a.bundle.join("seeds").join(target);
+        let replay = |dirs: &[&Path]| -> Result<Option<(u64, u64)>, String> {
+            let mut args = vec!["-runs=0".to_string()];
+            args.extend(dirs.iter().filter(|d| d.is_dir()).map(|d| d.display().to_string()));
+            Ok(features(&run_bin(&bin, &args)?.1, "INITED"))
+        };
+        let replayed = if corpus.is_dir() { replay(&[&corpus, &seeds])? } else { None };
+        let base = match seeds_reach.get(target) {
+            Some(b) => *b,
+            None => {
+                let b = if seeds.is_dir() { replay(&[&seeds])? } else { None };
+                seeds_reach.insert(target.to_string(), b);
+                b
+            }
         };
         let confirmed = match (reported, replayed) {
-            (Some((_, ft)), Some((_, rft))) => rft as f64 >= COVERAGE_TOLERANCE * ft as f64,
+            (Some((_, ft)), Some((_, rft))) => rft as f64 >= COVERAGE_TOLERANCE * ft as f64 && rft > base.map_or(0, |b| b.1),
             _ => false,
         };
         r["reported_cov_ft"] = json!(reported);
         r["replayed_cov_ft"] = json!(replayed);
+        r["seeds_cov_ft"] = json!(base);
         r["coverage_confirmed"] = json!(confirmed);
         r["verdict"] = json!(if crashed {
             "crash"
@@ -441,6 +457,7 @@ fn verify(a: VerifyArgs) -> Result<u8, String> {
     let total: i64 = per_target.values().map(|v| v.0).sum();
     let ledger = json!({
         "commit": campaign["commit"],
+        "implementation_sha256": campaign["implementation_sha256"],
         "event": EVENT,
         "run_id": a.run_id,
         "targets": per_target.iter().map(|(t, (s, e))| (t.clone(), json!({"seconds": s, "exit_status": e}))).collect::<serde_json::Map<_, _>>(),
@@ -528,18 +545,19 @@ mod tests {
 
     /// A stand-in fuzz binary: with a corpus directory and `-max_total_time`
     /// it adds an input and prints a libFuzzer summary; with `-runs=0` it
-    /// prints an INITED line whose `ft:` is the number of corpus inputs; run
+    /// prints an INITED line whose `ft:` is the number of inputs in all the
+    /// directories given; run
     /// on one input whose content is `boom`, it exits 77 (a crash).
     fn stub(dir: &Path, name: &str) {
         let script = r##"#!/bin/sh
-c=""; replay=""; one=""; prefix=""
-for a in "$@"; do case "$a" in
+c=""; replay=""; one=""; prefix=""; n=0
+for a in "$@"; do [ -d "$a" ] && n=$((n + $(ls "$a" | wc -l))); case "$a" in
   -runs=0) replay=1;; -runs=1) one=1;; -artifact_prefix=*) prefix="${a#-artifact_prefix=}";; -*) ;;
   *) [ -z "$c" ] && c="$a";; esac; done
 if [ -n "$one" ]; then [ "$(cat "$c")" = boom ] && exit 77; exit 0; fi
-if [ -n "$replay" ]; then n=$(ls "$c" | wc -l); echo "#2 INITED cov: 10 ft: $n corp: $n/1b"; exit 0; fi
-printf a > "$c/in-1"; printf b > "$c/in-2"
-echo "#99 DONE cov: 10 ft: 2 corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
+if [ -n "$replay" ]; then echo "#2 INITED cov: 10 ft: $n corp: $n/1b"; exit 0; fi
+printf a > "$c/in-1"; printf b > "$c/in-2"; n=$((n + 2))
+echo "#99 DONE cov: 10 ft: $n corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
 "##;
         let p = dir.join(name);
         std::fs::write(&p, script).unwrap();
@@ -730,7 +748,7 @@ echo "#99 DONE cov: 10 ft: 2 corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
         let lie = std::fs::read_to_string(&t0).unwrap().replace("\"binary_sha256\": \"", "\"binary_sha256\": \"00");
         std::fs::write(&t0, lie).unwrap();
         let l1 = results.join("1/out/fuzz.log");
-        let log = std::fs::read_to_string(&l1).unwrap().replace("ft: 2 ", "ft: 900 ");
+        let log = std::fs::read_to_string(&l1).unwrap().replace("cov: 10 ft: ", "cov: 10 ft: 900");
         std::fs::write(&l1, log).unwrap();
         std::fs::write(results.join("2/out/crashes/crash-1"), "boom").unwrap();
         std::fs::remove_dir_all(results.join("3")).unwrap();
@@ -758,6 +776,38 @@ echo "#99 DONE cov: 10 ft: 2 corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
         std::fs::write(&l1, format!("{}{}{}", &log[..at], 7 + TIME_SLACK + 1, &log[end..])).unwrap();
         let (_, led) = verify_into(&tmp.0, &b, &results);
         assert_eq!(led["tasks"][1]["verdict"], "mismatch: claims more time than the task allowed");
+    }
+
+    /// libFuzzer leaves its seeds out of the corpus it writes: a replay
+    /// without them would miss what only they reach, and refuse an honest
+    /// worker. With them, a worker that returns nothing of its own must still
+    /// be refused.
+    #[test]
+    fn the_seeds_are_replayed_and_do_not_stand_in_for_a_corpus() {
+        let tmp = TempDir::new("campaign-seeds");
+        let b = bundle(&tmp.0);
+        let results = tmp.0.join("results");
+        work(&b, &results, 4);
+        let (code, led) = verify_into(&tmp.0, &b, &results);
+        assert_eq!(code, 0, "{led:#}");
+        for t in led["tasks"].as_array().unwrap() {
+            let ft = |k: &str| t[k][1].as_u64().unwrap();
+            assert!(ft("seeds_cov_ft") > 0, "{t}");
+            assert_eq!(ft("replayed_cov_ft"), ft("seeds_cov_ft") + 2, "{t}");
+            // The two inputs returned are far below 95% on their own.
+            assert!((2.0) < COVERAGE_TOLERANCE * ft("reported_cov_ft") as f64, "{t}");
+        }
+        // Task 0 returns an empty corpus and reports what the seeds reach.
+        let seeds = led["tasks"][0]["seeds_cov_ft"][1].as_u64().unwrap();
+        for f in ["in-1", "in-2"] {
+            std::fs::remove_file(results.join("0/out/corpus").join(f)).unwrap();
+        }
+        let l0 = results.join("0/out/fuzz.log");
+        let log = std::fs::read_to_string(&l0).unwrap().replace(&format!("ft: {} ", seeds + 2), &format!("ft: {seeds} "));
+        std::fs::write(&l0, log).unwrap();
+        let (code, led) = verify_into(&tmp.0, &b, &results);
+        assert_eq!((code, led["tasks"][0]["verdict"].as_str()), (1, Some("coverage not confirmed")), "{led:#}");
+        assert_eq!(led["tasks"][1]["verdict"], "ok");
     }
 
     #[test]

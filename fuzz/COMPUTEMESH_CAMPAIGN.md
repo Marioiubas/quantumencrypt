@@ -1,10 +1,10 @@
 # Sustained fuzzing through ComputeMesh: preparation and local dry run
 
-Status: **prepared, not run.** Written by the implementing agent on 2026-12-21; nobody independent has reviewed it. No job has been submitted to any ComputeMesh deployment. Submitting one, and deciding whether its hours count, are the owner's decisions.
+Status: **prepared, not run.** Written by the implementing agent on 2026-12-21; nobody independent has reviewed it. No job has been submitted to any ComputeMesh deployment. Submitting one is the owner's decision. **Its hours do not count** towards the requirement: the owner decided on 2026-12-22 to "use distributed fuzzing for bug discovery, but keep its self-reported hours separate" ([QUALIFICATION.md](QUALIFICATION.md)).
 
 This is the isolated research campaign of [docs/CI_FUZZING_RECOVERY_REPORT.md](../docs/CI_FUZZING_RECOVERY_REPORT.md) section 3.2, prepared under the directive's terms: "an isolated research campaign using exact pinned binaries, synthetic inputs and no production credentials—not a dependency on an unaccepted ComputeMesh release candidate".
 
-The requirement is unchanged: **24 CPU-hours per target with no open crash**, for all 37 targets, 888 CPU-hours in all. Hours run on ComputeMesh workers are **not counted** towards it unless the owner decides otherwise.
+The requirement is unchanged: **24 CPU-hours per target with no open crash**, for all 37 targets, 888 CPU-hours in all. Hours run on ComputeMesh workers are **not counted** towards it. A crash found there does count against the target.
 
 ## 1. What exists
 
@@ -43,7 +43,7 @@ It passes no `--env` and no other `--input`, and a task needs no token, key, rep
 2. for each task, requires `task.json` to name the task's index, its target and the bundle's binary hash;
 3. refuses a claimed fuzzing time longer than the task was given (more than 60 s over);
 4. runs every returned crash input against the pinned binary. A crash input that does not reproduce is kept and reported, not dropped;
-5. replays the returned corpus with `-runs=0` and requires it to reach at least 95% of the features (`ft`) the worker reported.
+5. replays the returned corpus together with the bundle's seeds, with `-runs=0`, and requires at least 95% of the features (`ft`) the worker reported, and more than the seeds reach alone.
 
 It writes a ledger with the event `computemesh`, `"claimed": true` and every task's verdict, and exits 1 if any task is not `ok`. `cargo xtask fuzz-ledger status` lists `computemesh` ledgers on a line of their own, marked **not counted**, and leaves them out of every total.
 
@@ -137,7 +137,7 @@ CARGO_HOME=/cargo cargo xtask fuzz-campaign pack --out BUNDLE --seconds 3600 --s
 - **Time is a claim.** `verify` cannot check how long a worker fuzzed. It refuses only time beyond the task's limit. A worker that ran for 1 second and claims 60 passes, provided it returns a corpus that reaches the coverage it reports. A corpus can be grown anywhere, so coverage confirms the corpus, not the time. This is why the hours are not counted.
 - **Coverage tolerance.** libFuzzer's feature count is not exactly reproducible across runs, so the check is 95% of the reported value. It is a tolerance, not a proof.
 - **Packing needs a cargo home at `/cargo`.** `aws-lc-sys` compiles some of its C sources (jitterentropy) without the CFLAGS of the environment, so the remapping flags do not reach them, and `acvp_json` and `external_reply` would hold the path of the cargo home. `pack` still refuses that. With the cargo home at the neutral path `/cargo` there is nothing to rewrite, and all 37 targets pack (section 2.1).
-- **An honest task can be refused.** In the run of section 2.1, `material_ssh_keys` reported 14,735 features and its replay reached 13,925, which is 94.5% and below the limit of 95%. Three more replays gave 13,890 to 13,924. The edges (`cov`) were the same, 5,904. So some of the features depend on the inputs that ran before, as they do for code that keeps caches, and a replay does not reach them. The likely cause is the caches of the `regex` crate; this was not proved. The limit was not lowered: a refused task is looked at, it is not lost. The owner can decide to compare `cov` as well.
+- **The refused SSH task of section 2.1 is explained and fixed**, without lowering the limit: the replay left the seeds out, and start-up work was counted as coverage ([COVERAGE_REPLAY.md](COVERAGE_REPLAY.md)). An honest task can still be refused if its corpus replays below 95%; it is then looked at, not lost.
 - **`run.sh`'s hash check guards against corruption, not against the worker.** A worker can change `run.sh` and `SHA256SUMS` together. What protects the result is that `verify` runs on the trusted machine against the trusted bundle.
 - **`verify` runs the pinned binaries on inputs a worker chose.** The binaries are built to take hostile input, but run `verify` in a disposable directory, with no credentials in its environment.
 - **Linux x86_64 only.** The binaries are built for the packing machine's target. Workers need `sh`, `sha256sum`, `sed`, `cut` and the C runtime the binaries link against.
@@ -147,7 +147,7 @@ CARGO_HOME=/cargo cargo xtask fuzz-campaign pack --out BUNDLE --seconds 3600 --s
 ## 4. What the owner decides
 
 1. Whether to run the campaign on ComputeMesh at all, on which workers, and from which commit. The pack commit should be one whose fuzz targets will be reviewed.
-2. Whether, and under what conditions, `computemesh` hours count towards the 24 CPU-hours per target. Until that decision is written down, `fuzz-ledger status` keeps them apart.
+2. ~~Whether `computemesh` hours count.~~ Decided on 2026-12-22: they do not. `fuzz-ledger status` lists them apart.
 3. Who submits the jobs. Agents do not submit them.
 
 Running it, once decided:
@@ -167,3 +167,16 @@ cargo xtask fuzz-campaign verify --bundle BUNDLE --results RESULTS --run-id ID -
 ```
 
 Any `crash` verdict is investigated: a reproduced crash input becomes a `regression-*` corpus file and a fix. Investigation also covers crashes that did not reproduce.
+
+## 5. What it would take for distributed hours to count
+
+A long-term goal, set by the owner on 2026-12-22: ComputeMesh "should support independently attributable distributed fuzzing evidence", as an objective across Fabric, Evidence and Trust. Nothing of it exists, and nothing here depends on it.
+
+What is missing today is a record that somebody other than the worker makes. Such a record would have to say:
+
+1. **who** ran the task: an identity of the worker that it cannot choose itself (gap C-5: worker tags are self-reported);
+2. **what** ran: the hash of the binary that was started, not of the one that was sent;
+3. **how long** on the CPU: measured by the machine's supervisor, outside the task's reach;
+4. that it was made **for this task**, once: bound to the job and the task index, so it cannot be replayed.
+
+The coordinator would keep it, and the verifier here would need a new worker class with its own check (`fuzz_basis.rs`). Whether such a record is signed, and with what keys, is a design under G-CRYPTO and is not proposed here.

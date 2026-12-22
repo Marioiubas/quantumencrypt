@@ -114,6 +114,9 @@ impl Verify {
         self.run("cargo clippy --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --target-dir target/libcrux-pq --all-targets -- -D warnings")?;
         self.run("cargo test --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --target-dir target/libcrux-pq")?;
 
+        step("lint: the implementation is the frozen candidate (docs/CANDIDATE.md)");
+        self.run("cargo xtask candidate")?;
+
         step("lint: review gates (the check is advisory)");
         self.run("cargo xtask review-gates")?;
 

@@ -17,11 +17,15 @@
 //! that did not exit 0), and the progress towards the 24 CPU-hours per target
 //! that 1.0 needs.
 //!
-//! Each target is fuzzed by one libFuzzer process (one core), so a target's
-//! seconds are its CPU-seconds. They are the fuzzing time libFuzzer reports
-//! ("Done N runs in S second(s)"), so the time `cargo fuzz run` spends
-//! building is not counted; wall time is used only when the log has no such
-//! line. `run` fuzzes up to --jobs targets at a time with
+//! Each target is fuzzed by one libFuzzer process (one core). Its `seconds`
+//! are the elapsed time libFuzzer itself reports ("Done N runs in S
+//! second(s)"), so the time `cargo fuzz run` spends building is not counted;
+//! wall time is used only when the log has no such line. With --bin-dir on
+//! Linux, `run` also measures the process from outside: `cpu_seconds`, the
+//! user and system time the kernel accounts to it, and `wall_seconds`. Only
+//! measured time can count towards the goal, and only under the conditions of
+//! `fuzz_basis` (fuzz/QUALIFICATION.md); `status` lists the rest as recorded.
+//! --worker names the machine as fuzz/WORKERS.toml does. `run` fuzzes up to --jobs targets at a time with
 //! `cargo +nightly fuzz run`, or with the binaries in --bin-dir; new corpus
 //! inputs go into the run directory, never into fuzz/corpus/, and crash
 //! inputs into <run>/artifacts/<target>/.
@@ -39,9 +43,10 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::common::{hex, py_str, read_capped, repo, split_flag};
+use crate::fuzz_basis::{Basis, WORKERS};
 
-const USAGE: &str = "usage: cargo xtask fuzz-ledger run --seconds N [--jobs N] --out DIR [--bin-dir DIR] [--target T]...
-       cargo xtask fuzz-ledger sum RUN_DIR [--run-id ID] [--event E] [--commit C]
+const USAGE: &str = "usage: cargo xtask fuzz-ledger run --seconds N [--jobs N] --out DIR [--bin-dir DIR] [--worker ID] [--target T]...
+       cargo xtask fuzz-ledger sum RUN_DIR [--run-id ID] [--event E] [--commit C] [--worker ID]
        cargo xtask fuzz-ledger status [LEDGER...] [--write FILE]";
 
 const GOAL_HOURS: f64 = 24.0;
@@ -123,6 +128,54 @@ fn int_field(v: &Value, key: &str) -> Option<i64> {
     v.get(key).filter(|x| !x.is_boolean()).and_then(Value::as_i64)
 }
 
+/// What `run` measures of a target's process, carried into the ledger.
+const MEASURED: [&str; 5] = ["cpu_seconds", "wall_seconds", "started_at", "finished_at", "binary_sha256"];
+
+/// Name the implementation and the worker a ledger is about.
+fn attribute(mut ledger: Value, root: &Path, worker: Option<&str>) -> Result<Value, String> {
+    ledger["implementation_sha256"] = json!(crate::candidate::digest(root)?);
+    if let Some(w) = worker {
+        ledger["worker"] = json!(w);
+    }
+    Ok(ledger)
+}
+
+/// User plus system time, in clock ticks, from the text of /proc/PID/stat.
+/// The command name, in parentheses, may itself hold spaces and parentheses.
+fn cpu_ticks(stat: &str) -> Option<u64> {
+    let mut fields = stat.get(stat.rfind(')')? + 1..)?.split_whitespace().skip(11);
+    let mut next = || fields.next()?.parse::<u64>().ok();
+    next()?.checked_add(next()?)
+}
+
+/// Clock ticks per second, or None where the kernel does not say.
+fn ticks_per_second() -> Option<f64> {
+    let o = Command::new("getconf").arg("CLK_TCK").stderr(Stdio::null()).output().ok().filter(|o| o.status.success())?;
+    String::from_utf8(o.stdout).ok()?.trim().parse::<u32>().ok().filter(|t| *t > 0).map(f64::from)
+}
+
+/// Wait for `child`, watching the CPU time the kernel accounts to it. An
+/// exited process keeps its account until it is waited for, so the last look,
+/// which always comes just before the wait, is the final one.
+fn watch(child: &mut std::process::Child) -> std::io::Result<(std::process::ExitStatus, Option<f64>)> {
+    let stat = PathBuf::from(format!("/proc/{}/stat", child.id()));
+    let mut ticks = None;
+    loop {
+        ticks = std::fs::read_to_string(&stat).ok().and_then(|s| cpu_ticks(&s)).or(ticks);
+        if let Some(status) = child.try_wait()? {
+            let cpu = ticks.zip(ticks_per_second()).map(|(t, hz)| round3(t as f64 / hz));
+            return Ok((status, cpu));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ`, now.
+fn now_text() -> String {
+    let t = time::OffsetDateTime::now_utc();
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", t.year(), u8::from(t.month()), t.day(), t.hour(), t.minute(), t.second())
+}
+
 /// The ledger of one run, from its run-time-*.json records.
 fn summarise(run_dir: &Path, run_id: &str, event: &str, rev: &str) -> Result<Value, String> {
     let mut paths = Vec::new();
@@ -144,7 +197,13 @@ fn summarise(run_dir: &Path, run_id: &str, event: &str, rev: &str) -> Result<Val
             return Err(format!("{}: not a run-time record", p.display()));
         };
         total = total.saturating_add(seconds);
-        targets.insert(py_str(Some(target)), json!({"seconds": seconds, "exit_status": status}));
+        let mut entry = json!({"seconds": seconds, "exit_status": status});
+        for key in MEASURED {
+            if let Some(v) = r.get(key).filter(|v| !v.is_null()) {
+                entry[key] = v.clone();
+            }
+        }
+        targets.insert(py_str(Some(target)), entry);
     }
     Ok(json!({
         "commit": rev,
@@ -185,20 +244,37 @@ struct Acc {
     crashes: u64,
     last: Option<String>,
     retired: bool,
+    /// Seconds that count towards the goal, and an open crash at the
+    /// candidate, which stops the target from qualifying.
+    counted: f64,
+    crashed_at_candidate: bool,
 }
 
 /// `status` over the repository's targets (tests of other modules).
 #[cfg(test)]
 pub(crate) fn status_for_tests(ledgers: &[Value]) -> String {
-    status(ledgers, &all_targets(&repo().join("fuzz")).unwrap())
+    status(ledgers, &all_targets(&repo().join("fuzz")).unwrap(), &Basis::default())
 }
 
 /// fuzz/STATUS.md for these ledgers.
-fn status(ledgers: &[Value], targets: &[String]) -> String {
+fn status(ledgers: &[Value], targets: &[String], basis: &Basis) -> String {
     let mut acc: BTreeMap<String, Acc> = targets.iter().map(|t| (t.clone(), Acc::default())).collect();
+    // What counts, and the hours that do not, by reason. A crash at the
+    // candidate blocks its target whoever found it, a ComputeMesh worker too.
+    let (mut runs, mut not_counted) = (BTreeSet::new(), BTreeMap::<String, f64>::new());
+    for led in ledgers {
+        for (t, r) in led.get("targets").and_then(Value::as_object).into_iter().flatten() {
+            let Some(a) = acc.get_mut(t) else { continue };
+            a.crashed_at_candidate |= basis.at_candidate(led) && int_field(r, "exit_status") != Some(0);
+            match basis.seconds(led, t, r, &mut runs) {
+                Ok(s) => a.counted += s,
+                Err(why) => *not_counted.entry(why).or_default() += int_field(r, "seconds").unwrap_or(0) as f64,
+            }
+        }
+    }
     // ComputeMesh hours are a worker's own claims (CI_FUZZING_RECOVERY_REPORT
-    // section 3.2, ComputeMesh gap C-5): listed apart, never counted towards
-    // the goal, until the owner decides whether they count at all.
+    // section 3.2, ComputeMesh gap C-5): listed apart and never counted (the
+    // owner's decision of 2026-12-22).
     let (claimed, counted): (Vec<&Value>, Vec<&Value>) =
         ledgers.iter().partition(|l| l.get("event").and_then(Value::as_str) == Some(crate::fuzz_campaign::EVENT));
     let ledgers = counted;
@@ -222,17 +298,23 @@ fn status(ledgers: &[Value], targets: &[String]) -> String {
     let names = if names.is_empty() { "none".to_string() } else { names.into_iter().collect::<Vec<_>>().join(", ") };
     let crashes: u64 = acc.values().map(|a| a.crashes).sum();
     let n = targets.len();
+    let qualifying = targets.iter().map(|t| acc[t].counted.min(goal)).sum::<f64>() / 3600.0;
+    let qualified = targets.iter().filter(|t| acc[*t].counted >= goal && !acc[*t].crashed_at_candidate).count();
     let mut lines = vec![
         "# Fuzzing status".to_string(),
         String::new(),
         format!("Generated by `{STATUS_COMMAND}` from the `fuzz-run-hours` ledgers of the"),
-        "fuzz workflow's artefacts and of local runs (`cargo xtask fuzz-ledger run`). Do not edit by hand. Each target is fuzzed"
+        "fuzz workflow's artefacts and of local runs (`cargo xtask fuzz-ledger run`). Do not edit by hand. 1.0 needs at least 24"
             .to_string(),
-        "by one libFuzzer process, so its hours are CPU-hours. 1.0 needs at least 24 CPU-hours per target with no open crash".to_string(),
-        "(docs/PLAN_1.0.md, 09-02).".to_string(),
+        "CPU-hours per target with no open crash (docs/PLAN_1.0.md, 09-02).".to_string(),
+        String::new(),
+        "**Recorded** hours are the elapsed time libFuzzer reports for its one process. **Qualifying** hours are the part that".to_string(),
+        format!("counts: CPU time measured from outside the fuzzer, at the frozen candidate, on a worker listed in `{WORKERS}`, and for"),
+        "a remote worker covered by an outside record of the job ([QUALIFICATION.md](QUALIFICATION.md)).".to_string(),
         String::new(),
         format!("- Ledgers: {} ({names})", ledgers.len()),
         format!("- Total: {total:.2} CPU-hours over {n} targets; {reached} of {n} have reached 24 hours"),
+        format!("- Qualified: {qualifying:.2} of {:.0} CPU-hours; {qualified} of {n} targets qualified", GOAL_HOURS * n as f64),
         format!("- Runs that crashed or failed: {crashes} (each must be fixed with a regression input before the target counts)"),
     ];
     if !claimed.is_empty() {
@@ -243,21 +325,34 @@ fn status(ledgers: &[Value], targets: &[String]) -> String {
             .filter_map(|r| int_field(r, "seconds"))
             .fold(0i64, i64::saturating_add);
         lines.push(format!(
-            "- ComputeMesh ledgers: {} with {:.2} CPU-hours claimed by workers, **not counted** above (the owner has not decided whether they count)",
+            "- ComputeMesh ledgers: {} with {:.2} CPU-hours claimed by workers, **not counted** above (kept apart by the owner's decision of 2026-12-22)",
             claimed.len(),
             secs as f64 / 3600.0
         ));
     }
+    if !not_counted.is_empty() {
+        lines.extend(["- Not counted towards qualification, by the first reason that applies:".to_string()]);
+        lines.extend(not_counted.iter().map(|(why, s)| format!("  - {:.2} hours: {why}", s / 3600.0)));
+    }
     lines.extend([
         String::new(),
-        "| Target | CPU-hours | Of the goal | Runs | Crashed runs | Last crash |".to_string(),
-        "|---|---:|---:|---:|---:|---|".to_string(),
+        "| Target | Recorded hours | Qualifying CPU-hours | Of the goal | Runs | Crashed runs | Last crash |".to_string(),
+        "|---|---:|---:|---:|---:|---:|---|".to_string(),
     ]);
     for (t, a) in &acc {
         let hours = a.seconds as f64 / 3600.0;
         let name = if a.retired { format!("{t} (no longer a target)") } else { t.clone() };
-        let pct = (hours / GOAL_HOURS).min(1.0) * 100.0;
-        lines.push(format!("| `{name}` | {hours:.2} | {pct:.0}% | {} | {} | {} |", a.runs, a.crashes, a.last.as_deref().unwrap_or("")));
+        let counted = a.counted / 3600.0;
+        // Rounded down: 100% only when the goal is reached.
+        let pct = (counted / GOAL_HOURS).min(1.0) * 100.0;
+        let open = if a.crashed_at_candidate { " (open crash)" } else { "" };
+        lines.push(format!(
+            "| `{name}` | {hours:.2} | {counted:.2} | {:.0}%{open} | {} | {} | {} |",
+            pct.floor(),
+            a.runs,
+            a.crashes,
+            a.last.as_deref().unwrap_or("")
+        ));
     }
     lines.join("\n") + "\n"
 }
@@ -267,6 +362,7 @@ struct RunArgs {
     jobs: usize,
     out: PathBuf,
     bin_dir: Option<PathBuf>,
+    worker: Option<String>,
     targets: Vec<String>,
 }
 
@@ -297,13 +393,27 @@ fn fuzz_one(target: &str, a: &RunArgs, root: &Path, rev: &str) -> Result<Value, 
     let log_path = a.out.join(format!("{target}.log"));
     let log = std::fs::File::create(&log_path).map_err(|e| err(&log_path, e))?;
     let log2 = log.try_clone().map_err(|e| err(&log_path, e))?;
-    let start = Instant::now();
-    let status = cmd.current_dir(root).stdin(Stdio::null()).stdout(log).stderr(log2).status().map_err(|e| format!("{target}: {e}"))?;
+    let binary = match &a.bin_dir {
+        Some(bin) => Some(hex(&Sha256::digest(read_capped(&bin.join(target), MAX_LOG)?))),
+        None => None,
+    };
+    let (start, started_at) = (Instant::now(), now_text());
+    let mut child = cmd.current_dir(root).stdin(Stdio::null()).stdout(log).stderr(log2).spawn().map_err(|e| format!("{target}: {e}"))?;
+    let (status, cpu) = watch(&mut child).map_err(|e| format!("{target}: {e}"))?;
+    let wall = round3(start.elapsed().as_secs_f64());
     // A process killed by a signal has no exit code; Python reported -signal.
     let code = status.code().map(i64::from).unwrap_or(-1);
     let logged = read_capped(&log_path, MAX_LOG).unwrap_or_default();
     let seconds = fuzzed_seconds(&logged).unwrap_or(start.elapsed().as_secs() as i64);
-    let record = json!({"target": target, "seconds": seconds, "exit_status": code, "event": "local", "commit": rev});
+    let mut record = json!({"target": target, "seconds": seconds, "exit_status": code, "event": "local", "commit": rev});
+    // Without --bin-dir the process is cargo, which also builds.
+    if let (Some(sum), Some(cpu)) = (binary, cpu) {
+        record["binary_sha256"] = json!(sum);
+        record["cpu_seconds"] = json!(cpu);
+        record["wall_seconds"] = json!(wall);
+        record["started_at"] = json!(started_at);
+        record["finished_at"] = json!(now_text());
+    }
     let path = a.out.join(format!("run-time-{target}.json"));
     let compact = {
         let keys: BTreeMap<&str, &Value> = record.as_object().into_iter().flatten().map(|(k, v)| (k.as_str(), v)).collect();
@@ -362,7 +472,7 @@ fn run(a: RunArgs, root: &Path) -> Result<u8, String> {
         now.minute(),
         now.second()
     );
-    let ledger = summarise(&a.out, &run_id, "local", &rev)?;
+    let ledger = attribute(summarise(&a.out, &run_id, "local", &rev)?, root, a.worker.as_deref())?;
     let path = a.out.join("fuzz-run-hours.json");
     std::fs::write(&path, pretty(&ledger) + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
     let failed: Vec<&String> = ledger
@@ -435,7 +545,7 @@ fn main_in(args: Vec<String>, root: &Path) -> u8 {
     }
     let result = match cmd.as_str() {
         "run" => {
-            let (f, pos) = match parse(rest, &["--seconds", "--jobs", "--out", "--bin-dir", "--target"], &["--target"]) {
+            let (f, pos) = match parse(rest, &["--seconds", "--jobs", "--out", "--bin-dir", "--worker", "--target"], &["--target"]) {
                 Ok(p) => p,
                 Err(e) => return usage(&e),
             };
@@ -458,12 +568,13 @@ fn main_in(args: Vec<String>, root: &Path) -> u8 {
                 jobs: jobs.min(1024) as usize,
                 out: PathBuf::from(out),
                 bin_dir: last(&f, "--bin-dir").map(PathBuf::from),
+                worker: last(&f, "--worker"),
                 targets: f.get("--target").cloned().unwrap_or_default(),
             };
             run(a, root)
         }
         "sum" => {
-            let (f, pos) = match parse(rest, &["--run-id", "--event", "--commit"], &[]) {
+            let (f, pos) = match parse(rest, &["--run-id", "--event", "--commit", "--worker"], &[]) {
                 Ok(p) => p,
                 Err(e) => return usage(&e),
             };
@@ -471,7 +582,8 @@ fn main_in(args: Vec<String>, root: &Path) -> u8 {
             let rev = last(&f, "--commit").filter(|c| !c.is_empty()).unwrap_or_else(|| commit(root));
             let run_id = last(&f, "--run-id").unwrap_or_default();
             let event = last(&f, "--event").unwrap_or_else(|| "local".into());
-            summarise(Path::new(run_dir), &run_id, &event, &rev).and_then(|ledger| {
+            let worker = last(&f, "--worker");
+            summarise(Path::new(run_dir), &run_id, &event, &rev).and_then(|l| attribute(l, root, worker.as_deref())).and_then(|ledger| {
                 let text = pretty(&ledger) + "\n";
                 let path = Path::new(run_dir).join("fuzz-run-hours.json");
                 std::fs::write(&path, &text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -484,7 +596,7 @@ fn main_in(args: Vec<String>, root: &Path) -> u8 {
                 Ok(p) => p,
                 Err(e) => return usage(&e),
             };
-            let text = match load_ledgers(&pos).and_then(|l| Ok(status(&l, &all_targets(&root.join("fuzz"))?))) {
+            let text = match load_ledgers(&pos).and_then(|l| Ok(status(&l, &all_targets(&root.join("fuzz"))?, &Basis::load(root)?))) {
                 Ok(t) => t,
                 Err(e) => {
                     eprintln!("error: {e}");
@@ -609,17 +721,79 @@ mod tests {
         );
         let old = w("old.json", led("0", json!({"retired_target": {"seconds": 60, "exit_status": 0}}), "push"));
         let targets = s(&["jar", "oci", "pem"]);
-        let text = status(&load_ledgers(&[a, b, dup, old]).unwrap(), &targets);
+        let text = status(&load_ledgers(&[a, b, dup, old]).unwrap(), &targets, &Basis::default());
         let r = rows(&text);
-        assert_eq!(r["`jar`"][..4], s(&["24.00", "100%", "2", "0"]));
-        assert_eq!(r["`oci`"][..4], s(&["1.00", "4%", "2", "1"]));
-        assert!(r["`oci`"][4].contains("schedule 2"));
-        assert_eq!(r["`retired_target (no longer a target)`"][..2], s(&["0.02", "0%"]));
-        assert_eq!(r["`pem`"][..4], s(&["0.00", "0%", "0", "0"]));
+        assert_eq!(r["`jar`"][..5], s(&["24.00", "0.00", "0%", "2", "0"]));
+        assert_eq!(r["`oci`"][..5], s(&["1.00", "0.00", "0%", "2", "1"]));
+        assert!(r["`oci`"][5].contains("schedule 2"));
+        assert_eq!(r["`retired_target (no longer a target)`"][..3], s(&["0.02", "0.00", "0%"]));
+        assert_eq!(r["`pem`"][..5], s(&["0.00", "0.00", "0%", "0", "0"]));
         assert!(text.contains("- Ledgers: 3 (push 0, schedule 1, schedule 2)"));
         assert!(text.contains("1 of 3 have reached 24 hours"));
         assert!(text.contains("Runs that crashed or failed: 1"));
-        assert!(status(&[], &targets).contains("- Ledgers: 0 (none)"));
+        assert!(text.contains("- Qualified: 0.00 of 72 CPU-hours; 0 of 3 targets qualified"));
+        assert!(text.contains("  - 25.00 hours: CPU time not measured"), "{text}");
+        assert!(status(&[], &targets, &Basis::default()).contains("- Ledgers: 0 (none)"));
+    }
+
+    #[test]
+    fn a_target_qualifies_on_counted_hours_and_no_open_crash() {
+        use crate::fuzz_basis::tests::{basis, ledger};
+        let day = |run: &str| {
+            let mut l = ledger("bench-1", run);
+            l["targets"]["jar"] = json!({"seconds": 43200, "exit_status": 0, "cpu_seconds": 43200.0, "wall_seconds": 43201.0,
+                "started_at": run, "finished_at": run});
+            l
+        };
+        let targets = s(&["jar", "oci"]);
+        let text = status(&[day("a"), day("b")], &targets, &basis());
+        assert!(text.contains("- Qualified: 24.00 of 48 CPU-hours; 1 of 2 targets qualified"), "{text}");
+        assert_eq!(rows(&text)["`jar`"][..3], s(&["24.00", "24.00", "100%"]));
+        // A little short is not enough, and is not shown as 100%.
+        let mut short = day("b");
+        short["targets"]["jar"]["cpu_seconds"] = json!(43199.0);
+        let text = status(&[day("a"), short], &targets, &basis());
+        assert!(text.contains("0 of 2 targets qualified"), "{text}");
+        assert_eq!(rows(&text)["`jar`"][2], "99%");
+        // The same run again adds nothing.
+        let text = status(&[day("a"), day("a")], &targets, &basis());
+        assert!(text.contains("- Qualified: 12.00 of 48") && text.contains("run a is counted already"), "{text}");
+        // One target's surplus does not stand in for another's hours.
+        let text = status(&[day("a"), day("b"), day("c")], &targets, &basis());
+        assert!(text.contains("- Qualified: 24.00 of 48 CPU-hours; 1 of 2"), "{text}");
+        // A crash at the candidate blocks, even one a ComputeMesh worker found.
+        let mut crash = ledger("", "cm");
+        crash["event"] = json!("computemesh");
+        crash["targets"]["jar"]["exit_status"] = json!(1);
+        let text = status(&[day("a"), day("b"), crash.clone()], &targets, &basis());
+        assert!(text.contains("0 of 2 targets qualified") && text.contains("100% (open crash)"), "{text}");
+        // One at another implementation does not.
+        crash["implementation_sha256"] = json!("0".repeat(64));
+        let text = status(&[day("a"), day("b"), crash], &targets, &basis());
+        assert!(text.contains("1 of 2 targets qualified"), "{text}");
+    }
+
+    #[test]
+    fn cpu_time_is_read_from_the_kernel_not_from_the_fuzzer() {
+        let stat = "42 (a) b (c)) R 1 42 42 0 -1 4194304 100 0 0 0 250 50 7 8 20 0 1 0 999 1 1";
+        assert_eq!(cpu_ticks(stat), Some(300));
+        for bad in ["", "42 (x", "42 (x) R 1 2", "42 (x) R 1 42 42 0 -1 4194304 100 0 0 0 a 50"] {
+            assert_eq!(cpu_ticks(bad), None, "{bad:?}");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            // A process that sleeps uses no CPU time, however long it takes;
+            // one that spins uses about as much as elapses.
+            let run = |script: &str| {
+                let mut c = Command::new("sh").args(["-c", script]).spawn().unwrap();
+                watch(&mut c).unwrap()
+            };
+            let (st, cpu) = run("exec sleep 0.6");
+            assert!(st.success() && cpu.unwrap() < 0.2, "{cpu:?}");
+            let (st, cpu) = run("i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done; exit 3");
+            assert_eq!(st.code(), Some(3));
+            assert!(cpu.unwrap() > 0.05, "{cpu:?}");
+        }
     }
 
     #[test]
@@ -647,7 +821,7 @@ mod tests {
             .collect();
         ledgers.sort();
         assert!(!ledgers.is_empty(), "fuzz/ledgers/ holds no ledger");
-        let text = status(&load_ledgers(&ledgers).unwrap(), &all_targets(&root.join("fuzz")).unwrap());
+        let text = status(&load_ledgers(&ledgers).unwrap(), &all_targets(&root.join("fuzz")).unwrap(), &Basis::load(&root).unwrap());
         assert_eq!(
             std::fs::read_to_string(root.join("fuzz/STATUS.md")).unwrap(),
             text,
@@ -691,6 +865,8 @@ mod tests {
             "7",
             "--jobs",
             "2",
+            "--worker",
+            "w-1",
             "--bin-dir",
             &bins.display().to_string(),
             "--target",
@@ -729,8 +905,20 @@ mod tests {
         assert_eq!(led["event"], "local");
         // The fuzzing time libFuzzer reports, not the wall time of the run.
         assert_eq!(led["targets"]["jar"]["seconds"], 5);
+        // What was measured says otherwise: the stand-in only claims 5 s.
+        #[cfg(target_os = "linux")]
+        {
+            let jar = &led["targets"]["jar"];
+            assert!(jar["cpu_seconds"].as_f64().unwrap() < 2.0 && jar["wall_seconds"].as_f64().unwrap() < 5.0, "{jar}");
+            assert_eq!(jar["binary_sha256"], hex(&Sha256::digest(std::fs::read(bins.join("jar")).unwrap())));
+        }
+        assert_eq!(led["worker"], "w-1");
+        assert_eq!(led["implementation_sha256"], crate::candidate::digest(&root).unwrap());
         let rec = std::fs::read_to_string(out.join("run-time-jar.json")).unwrap();
-        assert!(rec.starts_with("{\"commit\": ") && rec.ends_with("\"target\": \"jar\"}\n"), "{rec}");
+        // One line, keys in order.
+        assert!(rec.starts_with('{') && rec.ends_with("}\n") && rec.lines().count() == 1, "{rec}");
+        assert!(rec.contains("\"commit\": ") && rec.contains("\"seconds\": 5, "), "{rec}");
+        assert!(rec.find("\"commit\"") < rec.find("\"event\"") && rec.find("\"event\"") < rec.find("\"target\": \"jar\""), "{rec}");
     }
 
     #[cfg(unix)]

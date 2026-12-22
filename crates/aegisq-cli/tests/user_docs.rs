@@ -564,17 +564,21 @@ fn fuzz_block() -> String {
     let status = read("fuzz/STATUS.md");
     let mut o = String::new();
     for line in status.lines() {
-        if line.starts_with("- Ledgers:") || line.starts_with("- Total:") || line.starts_with("- Runs that crashed") {
+        if line.starts_with("- Ledgers:")
+            || line.starts_with("- Total:")
+            || line.starts_with("- Qualified:")
+            || line.starts_with("- Runs that crashed")
+        {
             o.push_str(line);
             o.push('\n');
         }
     }
-    o.push_str("\n| Target | CPU-hours | Of the 24-hour goal | Crashed runs |\n|---|---:|---:|---:|\n");
+    o.push_str("\n| Target | Recorded hours | Qualifying CPU-hours | Of the 24-hour goal | Crashed runs |\n|---|---:|---:|---:|---:|\n");
     let mut rows = 0;
     for line in status.lines() {
         let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-        if cells.len() == 8 && cells[1].starts_with('`') {
-            o.push_str(&format!("| {} | {} | {} | {} |\n", cells[1], cells[2], cells[3], cells[5]));
+        if cells.len() == 9 && cells[1].starts_with('`') {
+            o.push_str(&format!("| {} | {} | {} | {} | {} |\n", cells[1], cells[2], cells[3], cells[4], cells[6]));
             rows += 1;
         }
     }

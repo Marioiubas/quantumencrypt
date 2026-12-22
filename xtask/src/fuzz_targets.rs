@@ -35,7 +35,7 @@ const USAGE: &str = "usage: cargo xtask fuzz-targets [--all] METADATA_JSON < CHA
 const EVERY_TARGET: [&str; 5] = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "fuzz/Cargo.toml", "fuzz/Cargo.lock"];
 /// Files under fuzz/ that no target builds or reads: the run-hours ledger
 /// tooling and its ledgers.
-const NO_TARGET: [&str; 2] = ["fuzz/ledger.py", "fuzz/ledgers/"];
+const NO_TARGET: [&str; 3] = ["fuzz/ledger.py", "fuzz/ledgers/", "fuzz/WORKERS.toml"];
 /// Paths outside its crate whose files a target's entry point embeds
 /// (include_bytes!): the TEST ONLY signing fixtures.
 const EMBEDS: [(&str, &str); 1] = [("attest_verify", "crates/aegisq-cli/tests/fixtures/signing/")];
@@ -196,7 +196,7 @@ fn self_test() -> Result<(), String> {
         (&["fuzz/corpus/ssh/seed-x"], &["ssh"]),
         (&["fuzz/fuzz_targets/pem.rs"], &["pem"]),
         (&["fuzz/README.md"], &[]),
-        (&["fuzz/STATUS.md", "fuzz/ledger.py", "fuzz/ledgers/local-20261208T000000Z.json"], &[]),
+        (&["fuzz/STATUS.md", "fuzz/ledger.py", "fuzz/ledgers/local-20261208T000000Z.json", "fuzz/WORKERS.toml"], &[]),
         (&["fuzz/other-file.txt"], &all),
         (&["fuzz/Cargo.lock"], &all),
         (&["Cargo.lock"], &all),

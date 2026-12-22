@@ -12,6 +12,15 @@ Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev
 
 The repository has been public since 2026-12-22, so hosted runners cost nothing, and a self-hosted runner would run the code of anyone who opens a pull request. The workflows no longer read the repository variable `AEGISQ_RUNNER`, and a test refuses a workflow that names a runner which is not one of GitHub's own.
 
+### Security qualification: a frozen candidate, and which fuzzing hours count
+
+No behaviour of `aegisq` changes; its sources are frozen at `f8f01a7`.
+
+- **Frozen candidate** (docs/CANDIDATE.md): `cargo xtask candidate` compares everything `aegisq` is built from with a list of 132 SHA-256 hashes. Verify and CI fail on any difference until the owner approves a new pin.
+- **Qualifying hours** (fuzz/QUALIFICATION.md): `fuzz-ledger run` measures each fuzzer's CPU time from outside the process. `fuzz-ledger status` counts it only at the frozen candidate, on a worker listed in `fuzz/WORKERS.toml` (which only the owner edits) and, for a hosted runner, within GitHub's own record of the job. ComputeMesh hours never count; a crash found there blocks its target. None of the 8.50 hours recorded so far qualifies.
+- **Coverage replay** (fuzz/COVERAGE_REPLAY.md): `fuzz-campaign verify` refused an honest SSH task at 94.5%. The causes were the seeds missing from the replay, and start-up work counted as coverage. Both are fixed; the limit of 95% is unchanged.
+- The fuzz workflow measures its hours and can fuzz each target for up to five hours per dispatch, instead of one.
+
 ### Behaviour change: `scan --fail-on` also fails an incomplete scan
 
 **`aegisq scan --fail-on X` now exits 1 when the scan is incomplete, even with no finding at or above X.** Approved by the owner on 2026-12-20 as an exception to the deprecation rule of docs/STABILITY.md, because the old behaviour let a CI gate pass on code AegisQ never analysed (DA-1, DA-2). A scan is incomplete when something inside its declared scope was not analysed: a file in a language without rules, a dependency or build directory not entered, a file over the size limit or unreadable, a directory that could not be listed, or a file whose syntax analysis failed.

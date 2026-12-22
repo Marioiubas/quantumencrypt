@@ -53,13 +53,13 @@ The holdout has 44 labels in two languages. No confidence interval can support t
 
 ### Fuzzing
 
-From [fuzz/STATUS.md](../fuzz/STATUS.md): 37 targets, 8.50 CPU-hours in all, 0 of 37 at the 24 CPU-hours each that 1.0 needs (888 in all), 3 crashed or failed runs recorded (2026-12-08, each fixed with a regression input). A local smoke run on 2026-12-21 ran every target 120 seconds at `ceee8b1` with no crash ([CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) section 3.1).
+From [fuzz/STATUS.md](../fuzz/STATUS.md): 37 targets, 8.50 hours recorded, none of them qualifying ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), 0 of 37 at the 24 CPU-hours each that 1.0 needs (888 in all), 3 crashed or failed runs recorded (2026-12-08, each fixed with a regression input). A local smoke run on 2026-12-21 ran every target 120 seconds at `ceee8b1` with no crash ([CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) section 3.1).
 
 ### CI
 
 Diagnosed in [CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) (2026-12-21):
 - GitHub-hosted jobs have been refused for billing since 2026-12-08 (CI-1). Scheduled Fuzz and Perf run from the default branch's workflow files, which still name `ubuntu-latest` (CI-5), so every scheduled run since then has failed without starting.
-- The self-hosted runner has been offline since 2026-12-14 18:45 UTC (CI-2). No `dev/2.x` commit after `2bddd9f` has a CI result.
+- The self-hosted runner has been offline since 2026-12-14 18:45 UTC (CI-2). **Changed on 2026-12-22:** the repository is public and every workflow names GitHub-hosted runners. CI passed at `a82e419` that day, all 10 jobs, on Linux.
 - Fixed in this repository: a probe test race (CI-4), the fuzz README (CI-7) and a stale `fuzz/Cargo.lock`, now checked by verify (CI-9). Billing, the runner, its disk and the default branch are owner actions.
 
 ## The tracks
@@ -93,7 +93,7 @@ Gate: the targets count only on a held-out set labelled independently.
 ### P2: Continuous adversarial assurance
 
 1. CI green on every supported platform, testing the release binaries.
-2. 24 CPU-hours per fuzz target with no open crash, each crash fixed with a regression input. A planning estimate on two 8-core workers at 80% use is about 69 hours elapsed. That is an estimate, not a scheduled campaign.
+2. 24 CPU-hours per fuzz target with no open crash, each crash fixed with a regression input. A planning estimate on two 8-core workers at 80% use is about 69 hours elapsed. That is an estimate, not a scheduled campaign. Only hours measured outside the fuzzer, at the frozen candidate ([CANDIDATE.md](CANDIDATE.md)), on workers the owner lists, count ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)).
 3. Property-based, differential (against OpenSSL and Go, already in `tools/`), mutation and sanitizer runs, and resource-exhaustion and malformed-input tests for every parser.
 
 Fuzzing finds bugs; it does not show their absence.
@@ -152,7 +152,7 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 
 1. AQ-02(b): answered 2026-12-20 with Option B (per part), built, and questions (2) and (3) of FORMAL_POLICY_SPEC.md section 13 confirmed as built.
 2. AQ-08: answered 2026-12-18, `cap-std` approved and used.
-3. CI: answered 2026-12-18, Fuzz and Perf moved to the runner CI uses. The runner itself must be online for any of them to run.
+3. CI: answered 2026-12-22. The repository is public, and every workflow runs on GitHub-hosted runners.
 4. Pure Rust: answered 2026-12-18, rewrite all tooling in Rust; for the OpenSSL C and Go harnesses, write Rust versions, test both, and keep or revert each on the evidence.
 5. Noetform: answered 2026-12-18; the repositories were named on 2026-12-19. Gaps C-1 to C-7 were filed as issues in their repositories on 2026-12-19. Ownership, composition and the shared-contract location were answered on 2026-12-20 (section 2.3 there). Still open in its section 8: the owner of the common lattice, the class bound of the Sandbox overlay, and whether Chronos and Constellation belong in Noetform.
 6. FORMAL_POLICY_SPEC.md FP-2 and FP-4: answered 2026-12-20 (waivers may not authorise unaddressed sources or views; conflicting reroutes deny in every path) and fixed. I-24 resolved 2026-12-20 in the direction the owner's invariant states: a rerouted request carries the transforms its original destination requires as well as the target's (FORMAL_POLICY_SPEC S-10.2, D-11). It only adds transforms.
@@ -169,9 +169,11 @@ Code the project runs is to be Rust where that is practical. Today that is not s
 | Corpus version 2 handoff | Written: [review/CORPUS_V2_HANDOFF.md](review/CORPUS_V2_HANDOFF.md) and its tooling (2026-12-21); no label exists, no labeller named |
 | Formal verification plan and bounded results | Proposed, unreviewed: [FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md); bounded checks E-1 to E-6 of the policy engine, which found FP-6 (fixed 2026-12-21 with option (a); the full bound passes since), and E-7 to E-10 (modes, waivers, limits, resolver soundness for one-flow projects; both bounds pass, with negative controls) |
 | ADVERSARIAL_TEST_MATRIX.md | Written, unreviewed: [ADVERSARIAL_TEST_MATRIX.md](ADVERSARIAL_TEST_MATRIX.md) (2026-12-21): T1 to T46 mapped to 162 existing tests (more since), 19 rows with a recorded negative control, the policy engine's checks by property, and the gaps. Mutation testing of the policy engine and resolver configured and run: [MUTATION_TESTING.md](MUTATION_TESTING.md) |
-| Fuzzing and interoperability evidence | CI and fuzzing recovery report written, unreviewed: [CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) (2026-12-21). A 120-second smoke run of all 37 targets found no crash; 8.50 of 888 CPU-hours recorded (2026-12-22). CI is blocked on billing and an offline runner (owner actions). A ComputeMesh campaign is prepared and dry-run locally with negative controls, not submitted; its hours would be worker claims, not counted unless the owner decides ([fuzz/COMPUTEMESH_CAMPAIGN.md](../fuzz/COMPUTEMESH_CAMPAIGN.md)) |
+| Fuzzing and interoperability evidence | CI and fuzzing recovery report written, unreviewed: [CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) (2026-12-21). A 120-second smoke run of all 37 targets found no crash; 8.50 hours recorded and 0.00 of 888 qualifying (2026-12-22). CI moved to GitHub-hosted runners that day. A ComputeMesh campaign is prepared and dry-run locally with negative controls, not submitted; its hours are worker claims and do not count (owner, 2026-12-22) ([fuzz/COMPUTEMESH_CAMPAIGN.md](../fuzz/COMPUTEMESH_CAMPAIGN.md)) |
 | Reviewer handoff packets | P0a packet exists. Exact-hash G-SEC and G-CRYPTO packages written, unreviewed: [review/packages/](review/packages/), pinned at `dev/2.x` `f8f01a7eace4…` (2026-12-22, by the owner's order; before, `3e65cd27b3c3…`), with one guide for the RSA and SSH changes C29 to C34, 38 G-SEC and 3 G-CRYPTO paths with a `sha256sum` file. G-CRYPTO packet for AQ-11 and AQ-12 written, unreviewed (2026-12-21): [review/AQ11_AQ12_GCRYPTO_PACKET.md](review/AQ11_AQ12_GCRYPTO_PACKET.md) |
 | Release acceptance matrix | Written, unreviewed: [RELEASE_ACCEPTANCE_MATRIX.md](RELEASE_ACCEPTANCE_MATRIX.md) (2026-12-21). Release 1.0 fails its review-gate and timeline-pack release checks at both candidates, and CI, fuzz hours and the release rehearsal are blocked on the owner. 21 of rc.1's 33 gated paths differ on `dev/2.x`, so the owner picks the candidate to review first |
+| Frozen candidate | `f8f01a7`, frozen 2026-12-22 by the owner's order: [CANDIDATE.md](CANDIDATE.md), checked by verify and CI |
+| Distributed fuzzing evidence (long term) | Not started. The owner's objective of 2026-12-22 across Fabric, Evidence and Trust: ComputeMesh "should support independently attributable distributed fuzzing evidence". What is missing is listed in [fuzz/COMPUTEMESH_CAMPAIGN.md](../fuzz/COMPUTEMESH_CAMPAIGN.md) section 5. Any signing of such evidence is under G-CRYPTO |
 | Noetform integration specifications | Proposed: [NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md), specification only, unreviewed |
 | Noetform shared-contract proposal and synthetic conformance fixtures | Proposed, unreviewed (2026-12-21): `contracts/authority-composition` in Marioiubas/intelligenceos at `81b60101b20a…`, 19 fixtures with a reference composer and negative controls; AegisQ's answers pinned at `ed487e4950ae…` (NOETFORM_INTEGRATION_SPEC I-9). Awaits joint review by the authorities it names |
 | Privacy infrastructure runbooks | Not started: gated on P0a |
