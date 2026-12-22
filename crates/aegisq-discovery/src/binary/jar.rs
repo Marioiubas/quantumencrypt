@@ -18,6 +18,8 @@
 //!   properties, XML, Maven manifests, PEM and DER members are scanned like
 //!   files, and nested archives are walked up to the depth cap.
 //!
+//! A class file on disk, outside an archive, is read the same way.
+//!
 //! Nothing is decoded beyond the constant pool: no bytecode, no key store
 //! contents, and nothing is decrypted or tried with a password.
 
@@ -63,12 +65,10 @@ pub(crate) fn scan(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session:
 /// `depth` archives around it.
 pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
     let Member { label, bytes } = member;
-    if is_class_file(&bytes) {
-        match ConstantPool::parse(&bytes) {
-            Ok(pool) => out.extend(class_findings(&label, &pool, session)),
-            Err(e) => session.not_analysed(&label, 1, format!("not a readable class file: {e}")),
-        }
-        return;
+    match class_file(&label, &bytes, session) {
+        Some(Ok(found)) => return out.extend(found),
+        Some(Err(why)) => return session.not_analysed(&label, 1, why),
+        None => {}
     }
     if let Some(f) = key_store(&label, &bytes) {
         out.push(f);
@@ -193,6 +193,16 @@ fn der_content(b: &[u8], at: usize, tag: u8) -> Option<usize> {
 }
 
 // --------------------------------------------------------------- class files
+
+/// The findings of `bytes` when they are a class file, or why it could not
+/// be read: a member of an archive or image layer, or a file on disk
+/// (`crate::scan_bytes_in`). The caller counts what was not read.
+pub(crate) fn class_file(label: &str, bytes: &[u8], session: &Session) -> Option<Result<Vec<Finding>, String>> {
+    is_class_file(bytes).then(|| match ConstantPool::parse(bytes) {
+        Ok(pool) => Ok(class_findings(label, &pool, session)),
+        Err(e) => Err(format!("not a readable class file: {e}")),
+    })
+}
 
 /// A class file: `CAFEBABE` and a major version from Java 1.0 (45) on. A
 /// Mach-O universal binary shares the magic but has a small architecture

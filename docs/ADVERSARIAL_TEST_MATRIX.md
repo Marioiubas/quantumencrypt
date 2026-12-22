@@ -39,7 +39,7 @@ The check confirms that each cited test exists. It does not confirm that the tes
 
 Paths: `cli/` is `crates/aegisq-cli`, `disc/` is `crates/aegisq-discovery`, `pol/` is `crates/aegisq-policy`, `probe/` is `crates/aegisq-probe`, `rep/` is `crates/aegisq-report`, `bench/` is `crates/aegisq-bench`, `core/` is `crates/aegisq-core`.
 
-**Later changes.** 2026-12-22: T7, T8 and T39 (section 4 item 5), T32 (key stores on disk) and T46 (DA-9; its five tests fail on the code before the fix) gained tests, which the counts above do not include.
+**Later changes.** 2026-12-22: T7, T8 and T39 (section 4 item 5), T32 (key stores and class files on disk) and T46 (DA-9; its five tests fail on the code before the fix) gained tests, which the counts above do not include.
 
 ## 1. Threat rows
 

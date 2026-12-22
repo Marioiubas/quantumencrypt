@@ -379,8 +379,8 @@ fn check_string_literal_matches(a: &ast::Analysis, text: &str) {
 /// `grammar` through `ast::analyze` (see `check_analysis` and
 /// `check_resolved`) and a scan with syntax analysis on, whose findings pass
 /// `check_findings`, lie on a line of the file, and come from at most one
-/// analysis or fallback. Input that is a key store gives its one finding,
-/// without a line, whatever the file is called.
+/// analysis or fallback. Input that is a key store or a class file is read as
+/// one, whatever the file is called: its findings have no line.
 fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
     let text = String::from_utf8_lossy(data);
     let rows = text.split('\n').count();
@@ -394,6 +394,14 @@ fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
     if crate::binary::jar::key_store(name, data).is_some() {
         check_jar_findings(&findings);
         assert!(findings.len() == 1 && findings[0].detector == "jar.keystore" && findings[0].location.line.is_none(), "{findings:?}");
+        return;
+    }
+    let session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
+    if crate::binary::jar::class_file(name, data, &session).is_some() {
+        check_jar_findings(&findings);
+        for f in &findings {
+            assert!(f.location.line.is_none(), "class-file finding with a line: {f:?}");
+        }
         return;
     }
     check_findings(&findings);
@@ -886,11 +894,22 @@ mod tests {
         check_findings(&[f]);
     }
 
+    /// A class file that refers to `javax/crypto/Cipher` and holds the string
+    /// constant `DES`, which gives a finding without a line.
+    const CLASS: &[u8] = b"\xca\xfe\xba\xbe\0\0\0\x34\0\x05\x01\0\x13javax/crypto/Cipher\x07\0\x01\x01\0\x03DES\x08\0\x03";
+
     #[test]
     fn entry_points_accept_empty_and_arbitrary_input() {
-        for data in
-            [&b""[..], b"\0", b"\xff\xfe", b"-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----", b"\xfe\xed\xfe\xed\0\0\0\x02body"]
-        {
+        let session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
+        assert_eq!(crate::binary::jar::class_file("A.class", CLASS, &session).unwrap().unwrap().len(), 1);
+        for data in [
+            &b""[..],
+            b"\0",
+            b"\xff\xfe",
+            b"-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----",
+            b"\xfe\xed\xfe\xed\0\0\0\x02body",
+            CLASS,
+        ] {
             fuzz_pem(data);
             fuzz_der(data);
             fuzz_ssh_public_keys(data);

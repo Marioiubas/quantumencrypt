@@ -52,6 +52,8 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("good.tfstate", b("{\"version\": 4, \"resources\": []}\n"), Analysed),
         ("ok.zip", zip("b.py", b"import hashlib\nhashlib.sha1(b'x')\n"), Analysed),
         ("a.jks", b"\xfe\xed\xfe\xed\0\0\0\x02body".to_vec(), Analysed),
+        // Version 52 and an empty constant pool.
+        ("Empty.class", b"\xca\xfe\xba\xbe\0\0\0\x34\0\x01".to_vec(), Analysed),
         ("notes.txt", b("nothing here\n"), Excluded("not-recognised")),
         ("empty.crt", vec![], Excluded("not-recognised")),
         ("blob.bin", vec![0, 1, 2, 0], Excluded("binary")),
@@ -65,6 +67,8 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("bad.tf", b("resource \"x\" {\n"), Failure("unreadable")),
         ("bad.tfstate", b("not json\n"), Failure("unreadable")),
         ("old.tfstate", b("{\"version\": 3}\n"), Failure("unreadable")),
+        // Says two constants, holds none.
+        ("Bad.class", b"\xca\xfe\xba\xbe\0\0\0\x34\0\x03".to_vec(), Failure("unreadable")),
         ("bad.ipynb", b("{bad"), Failure("unreadable")),
         ("Cargo.toml", b("[dependencies\n"), Failure("unreadable")),
         ("pyproject.toml", b("= 1\n"), Failure("unreadable")),

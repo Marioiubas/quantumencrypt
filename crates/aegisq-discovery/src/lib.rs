@@ -698,6 +698,21 @@ fn scan_bytes_xref(
         return vec![f];
     }
 
+    // A class file on disk, as in a JAR: its string constants (C31).
+    match binary::jar::class_file(rel_path, bytes, session) {
+        Some(Ok(found)) => {
+            stats.files_scanned += 1;
+            *stats.by_kind.entry("class-file".into()).or_default() += 1;
+            return found;
+        }
+        Some(Err(why)) => {
+            stats.skipped_unreadable += 1;
+            session.warn(rel_path, why);
+            return out;
+        }
+        None => {}
+    }
+
     let looks_pem = bytes.starts_with(b"-----") || bytes.windows(11).take(4096).any(|w| w == b"-----BEGIN ");
     if matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert")) && !looks_pem && !bytes.is_empty() {
         let f = material::scan_der(rel_path, bytes, now);

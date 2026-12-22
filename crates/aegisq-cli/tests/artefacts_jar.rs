@@ -204,6 +204,55 @@ fn key_stores_on_disk_are_reported_and_never_opened() {
     }
 }
 
+/// A class file on disk gives the findings it gives inside a JAR, except for
+/// the path; one that cannot be read makes the scan incomplete; and none of a
+/// private key's body in a string constant reaches the report.
+#[test]
+fn class_files_on_disk_give_what_they_give_in_a_jar() {
+    let jar = std::fs::read(fixture()).unwrap();
+    let mut jar = zip::ZipArchive::new(std::io::Cursor::new(jar)).unwrap();
+    let names: Vec<String> = jar.file_names().map(|n| n.unwrap().into_owned()).filter(|n| n.ends_with(".class")).collect();
+    assert_eq!(names.len(), 3);
+    let dir = tempfile::tempdir().unwrap();
+    for n in &names {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut jar.by_name(n).unwrap(), &mut b).unwrap();
+        let p = dir.path().join(n);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b).unwrap();
+    }
+    // All of a finding but its path and the fingerprint made from it.
+    let parts = |r: &Value, prefix: &str| {
+        let mut v: Vec<String> = r["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| {
+                let path = f["location"]["path"].as_str().unwrap().strip_prefix(prefix)?.to_string();
+                let line = &f["location"]["line"];
+                path.ends_with(".class").then(|| {
+                    format!("{path} {line} {} {} {} {} {}", f["detector"], f["algorithm"], f["evidence"], f["usage"], f["confidence"])
+                })
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let r = scan_json(dir.path());
+    let on_disk = parts(&r, "");
+    assert!(on_disk.len() >= 7, "{on_disk:?}");
+    assert_eq!(on_disk, parts(&scan_json(&fixture()), "bank-payments.jar!").into_iter().filter(|f| !f.contains('!')).collect::<Vec<_>>());
+    assert_eq!((&r["stats"]["by_kind"]["class-file"], &r["coverage"]["complete"]), (&3.into(), &true.into()));
+    assert!(!r.to_string().contains("QUVHSVNR"));
+
+    let whole = std::fs::read(dir.path().join("bank/jar/PaymentCrypto.class")).unwrap();
+    std::fs::write(dir.path().join("Cut.class"), &whole[..40]).unwrap();
+    let r = scan_json(dir.path());
+    assert_eq!((&r["stats"]["skipped_unreadable"], &r["coverage"]["complete"]), (&1.into(), &false.into()));
+    let warned = |w: &Value| w.as_str().unwrap().starts_with("Cut.class: not a readable class file: ");
+    assert!(r["warnings"].as_array().unwrap().iter().any(warned), "{}", r["warnings"]);
+}
+
 /// A zip bomb in a scanned tree: the scan finishes with a warning, reports
 /// what it could read, and writes nothing next to the archive.
 #[test]
