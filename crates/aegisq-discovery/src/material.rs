@@ -213,13 +213,21 @@ pub fn scan_der(path: &str, bytes: &[u8], now: OffsetDateTime) -> Vec<Finding> {
     }
 }
 
+/// How the type of an OpenSSH certificate ends.
+const SSH_CERT: &str = "-cert-v01@openssh.com";
+
 static SSH_PUB: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?:^|\s)(?P<type>ssh-rsa|ssh-dss|ssh-ed25519|ssh-ed448|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-mldsa\S*)\s+(?P<blob>AAAA[0-9A-Za-z+/=]+)").unwrap()
+    regex::Regex::new(r"(?:^|\s)(?P<type>(?:ssh-rsa|ssh-dss|ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519|sk-ecdsa-sha2-nistp256)-cert-v01@openssh\.com|ssh-rsa|ssh-dss|ssh-ed25519|ssh-ed448|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-mldsa\S*)\s+(?P<blob>AAAA[0-9A-Za-z+/=]+)").unwrap()
 });
 
-/// Modulus size of an OpenSSH `ssh-rsa` public key blob. `None` if it does
-/// not decode, or its modulus is zero or negative.
-fn ssh_rsa_bits(blob_b64: &str) -> Option<u32> {
+/// A word and key data, as in a line for a key of any type: the data starts
+/// with the length of the type's name, so with `AAAA`.
+static SSH_ANY: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\S\s+AAAA[0-9A-Za-z+/=]+").unwrap());
+
+/// Modulus size of an OpenSSH RSA public key blob of type `ty`: `ssh-rsa`, or
+/// the certificate of such a key, which has a nonce before the key. `None` if
+/// it does not decode, or its modulus is zero or negative.
+fn ssh_rsa_bits(ty: &str, blob_b64: &str) -> Option<u32> {
     let blob = base64::engine::general_purpose::STANDARD.decode(blob_b64).ok()?;
     let mut i = 0usize;
     let mut next = || -> Option<&[u8]> {
@@ -228,9 +236,11 @@ fn ssh_rsa_bits(blob_b64: &str) -> Option<u32> {
         i += 4 + len;
         Some(s)
     };
-    let ty = next()?;
-    if ty != b"ssh-rsa" {
+    if next()? != ty.as_bytes() {
         return None;
+    }
+    if ty.ends_with(SSH_CERT) {
+        next()?;
     }
     let _e = next()?;
     let n = next()?;
@@ -250,28 +260,37 @@ pub fn scan_ssh_public_keys(path: &str, text: &str) -> Vec<Finding> {
         }
         if let Some(c) = SSH_PUB.captures(line) {
             let ty = &c["type"];
-            let algo = if ty == "ssh-rsa" { Some(alg::rsa(ssh_rsa_bits(&c["blob"]))) } else { alg::identify(ty) };
-            out.push(with_undecoded_note(
-                Finding::new(
-                    AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: format!("OpenSSH {ty}") },
-                    algo,
-                    Usage::Authentication,
-                    loc(path, i + 1),
-                    "ssh.public-key",
-                )
-                .with_evidence(ty),
-            ));
+            // A certificate is reported by the key it certifies.
+            let key = ty.strip_suffix(SSH_CERT);
+            let algo = if key.unwrap_or(ty) == "ssh-rsa" {
+                Some(alg::rsa(ssh_rsa_bits(ty, &c["blob"])))
+            } else {
+                alg::identify(key.unwrap_or(ty))
+            };
+            let mut f = Finding::new(
+                AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: format!("OpenSSH {ty}") },
+                algo,
+                Usage::Authentication,
+                loc(path, i + 1),
+                "ssh.public-key",
+            )
+            .with_evidence(ty);
+            if key.is_some() {
+                f = f.with_note("an OpenSSH certificate: the key it certifies; the key of the authority that signed it is not reported");
+            }
+            out.push(with_undecoded_note(f));
         }
     }
     out
 }
 
-/// Lines that name an `ssh-rsa` key but hold nothing that looks like one, so
-/// [`scan_ssh_public_keys`] gives no finding for them: the key data is
-/// missing or damaged at its start.
-pub(crate) fn ssh_rsa_lines_without_a_key(text: &str) -> usize {
+/// Lines for an SSH key that [`scan_ssh_public_keys`] gives no finding for:
+/// the key's type is not one it knows, or an RSA type is named and the key
+/// data is missing or damaged at its start.
+pub(crate) fn unread_ssh_lines(text: &str) -> usize {
+    let rsa = |w: &str| w.strip_suffix(SSH_CERT).unwrap_or(w) == "ssh-rsa";
     text.lines()
-        .filter(|l| !l.trim_start().starts_with('#') && l.split_whitespace().any(|w| w == "ssh-rsa") && !SSH_PUB.is_match(l))
+        .filter(|l| !l.trim_start().starts_with('#') && (SSH_ANY.is_match(l) || l.split_whitespace().any(rsa)) && !SSH_PUB.is_match(l))
         .count()
 }
 
@@ -358,7 +377,7 @@ mod tests {
         n.extend(std::iter::repeat_n(0xAB, 255));
         put(&n);
         let b64 = base64::engine::general_purpose::STANDARD.encode(&blob);
-        assert_eq!(ssh_rsa_bits(&b64), Some(2048));
+        assert_eq!(ssh_rsa_bits("ssh-rsa", &b64), Some(2048));
         let f = scan_ssh_public_keys("authorized_keys", &format!("ssh-rsa {b64} ops@bank\n"));
         assert_eq!(f[0].algorithm.as_ref().unwrap().name, "RSA-2048");
     }

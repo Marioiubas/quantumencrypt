@@ -87,6 +87,7 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("public.pem", b(PUBLIC_PEM), Analysed),
         ("rsa.pem", rsa_pem(RSA_KEY).into_bytes(), Analysed),
         ("authorized_keys", ssh_rsa(&modulus()).into_bytes(), Analysed),
+        ("id-cert.pub", ssh_cert("ssh-rsa", &[&[1, 0, 1], &modulus()]).into_bytes(), Analysed),
         ("notes.txt", b("nothing here\n"), Excluded("not-recognised")),
         ("empty.crt", vec![], Excluded("not-recognised")),
         ("blob.bin", vec![0, 1, 2, 0], Excluded("binary")),
@@ -102,6 +103,7 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("rsa-bad.pem", rsa_pem("AAAA").into_bytes(), Failure("unreadable")),
         ("part.pem", format!("{PUBLIC_PEM}{}", other_pem("DH PARAMETERS")).into_bytes(), Failure("unreadable")),
         ("bad.pub", b("ssh-rsa AAAAB3NzaC1yc2E= user@host\n"), Failure("unreadable")),
+        ("new.pub", b("ssh-new@example.org AAAAE3NzaC1uZXdAZXhhbXBsZS5vcmc=\n"), Failure("unreadable")),
         ("known_hosts", b("host ssh-rsa BBBB\n"), Failure("unreadable")),
         ("bad.tf", b("resource \"x\" {\n"), Failure("unreadable")),
         ("bad.tfstate", b("not json\n"), Failure("unreadable")),
@@ -360,7 +362,7 @@ fn an_ssh_rsa_key_that_does_not_decode_is_reported_and_not_read() {
             }
             assert_eq!(r.stats.skipped_unreadable, usize::from(*damaged > 0), "{what}");
             assert_eq!(r.stats.incomplete_because().is_empty(), *damaged == 0, "{what}");
-            let warning = format!("{name}: {damaged} ssh-rsa public key(s) not analysed");
+            let warning = format!("{name}: {damaged} SSH public key(s) not analysed");
             assert_eq!(r.warnings.iter().filter(|w| w.starts_with(&warning)).count(), usize::from(*damaged > 0), "{what}");
         }
     }
@@ -370,6 +372,71 @@ fn an_ssh_rsa_key_that_does_not_decode_is_reported_and_not_read() {
     let r = scan(d.path(), &options()).unwrap();
     assert!(r.stats.incomplete_because().is_empty(), "{:?}", r.warnings);
     assert_eq!(r.findings.len(), 1);
+}
+
+/// An OpenSSH certificate line: the type, a nonce, the key's `fields` and,
+/// for the rest of the certificate, some text.
+fn ssh_cert(base: &str, fields: &[&[u8]]) -> String {
+    let string = |b: &[u8]| [&u32::try_from(b.len()).unwrap().to_be_bytes()[..], b].concat();
+    let ty = format!("{base}-cert-v01@openssh.com");
+    let key: Vec<u8> = fields.iter().flat_map(|f| string(f)).collect();
+    format!("{ty} {} user@host\n", STANDARD.encode([string(ty.as_bytes()), string(&[7; 32]), key, b"the rest".to_vec()].concat()))
+}
+
+/// OpenSSH certificates are reported by the key they certify; an RSA one that
+/// does not decode, and a key of a type AegisQ does not know, make the scan
+/// incomplete (C33).
+#[test]
+fn an_openssh_certificate_or_unknown_key_type_is_reported_or_not_read() {
+    let rsa = ssh_cert("ssh-rsa", &[&[1, 0, 1], &modulus()]);
+    let mldsa = "ssh-mldsa-44 AAAADHNzaC1tbGRzYS00NA== user@host\n";
+    let unknown = "ssh-new@example.org AAAAE3NzaC1uZXdAZXhhbXBsZS5vcmc= user@host\n";
+    // Text, the finding's name, and whether it was read.
+    let rows: Vec<(String, Option<&str>, bool)> = vec![
+        (rsa.clone(), Some("RSA-1024"), true),
+        (format!("cert-authority,principals=\"a b\" {rsa}"), Some("RSA-1024"), true),
+        (ssh_cert("ssh-dss", &[&[1], &[1], &[1], &[1]]), Some("DSA"), true),
+        (ssh_cert("ssh-ed25519", &[&[1; 32]]), Some("Ed25519"), true),
+        (ssh_cert("sk-ssh-ed25519", &[&[1; 32], b"ssh:"]), Some("Ed25519"), true),
+        (ssh_cert("ecdsa-sha2-nistp256", &[b"nistp256", &[4; 65]]), Some("ECDSA-P256"), true),
+        (ssh_cert("ecdsa-sha2-nistp521", &[b"nistp521", &[4; 133]]), Some("ECDSA-P521"), true),
+        (ssh_cert("sk-ecdsa-sha2-nistp256", &[b"nistp256", &[4; 65], b"ssh:"]), Some("ECDSA-P256"), true),
+        (mldsa.into(), Some("ML-DSA-44"), true),
+        // An RSA certificate that does not decode: cut, with a negative
+        // modulus, with the key data of a plain key, or without any.
+        (format!("{}\n", &rsa[..29 + 120]), Some("RSA"), false),
+        (ssh_cert("ssh-rsa", &[&[1, 0, 1], &modulus()[1..]]), Some("RSA"), false),
+        (ssh_rsa(&modulus()).replacen("ssh-rsa", "ssh-rsa-cert-v01@openssh.com", 1), Some("RSA"), false),
+        (rsa.replacen("ssh-rsa-cert-v01@openssh.com", "ssh-rsa", 1), Some("RSA"), false),
+        ("ssh-rsa-cert-v01@openssh.com BBBB\n".into(), None, false),
+        // Key types AegisQ does not know; the older certificate has another
+        // layout.
+        (unknown.into(), None, false),
+        (format!("host,10.0.0.1 {unknown}"), None, false),
+        (rsa.replacen("cert-v01", "cert-v00", 1), None, false),
+        // Text that is not a key line.
+        ("ssh-new@example.org keys are not used here\n".into(), None, true),
+        (format!("# {unknown}"), None, true),
+    ];
+    for name in ["authorized_keys", "known_hosts", "id-cert.pub"] {
+        for (text, reported, read) in &rows {
+            let d = tempfile::tempdir().unwrap();
+            put(d.path(), name, text.as_bytes());
+            let r = scan(d.path(), &options()).unwrap();
+            let what = format!("{name}: {text}{:?}", r.warnings);
+            let names: Vec<&str> = r.findings.iter().map(|f| f.algorithm.as_ref().unwrap().name.as_str()).collect();
+            assert_eq!(names, Vec::from_iter(*reported), "{what}");
+            for f in &r.findings {
+                let has = |note: &str| f.notes.iter().any(|n| n.starts_with(note));
+                assert_eq!(has("an OpenSSH certificate"), f.evidence.contains("-cert-v01@"), "{what}");
+                assert_eq!(has("the key does not decode"), !read, "{what}");
+            }
+            assert_eq!(r.stats.skipped_unreadable, usize::from(!read), "{what}");
+            assert_eq!(r.stats.incomplete_because().is_empty(), *read, "{what}");
+            let warning = format!("{name}: 1 SSH public key(s) not analysed");
+            assert_eq!(r.warnings.iter().filter(|w| w.starts_with(&warning)).count(), usize::from(!read), "{what}");
+        }
+    }
 }
 
 /// Scan a tree of `files` (indices into [`kinds`], with their directories)
