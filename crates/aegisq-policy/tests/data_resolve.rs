@@ -1330,3 +1330,110 @@ fn fp_2_a_project_flow_that_addresses_what_no_org_flow_does_inside_a_waiver_is_r
     let elsewhere = base + &waiver("payments");
     assert!(!codes(&elsewhere, &project(&elsewhere, wide)).contains(&"flow-enters-waiver"));
 }
+
+// ---------------------------------------------------------------------------
+// Mutation-testing survivors (resolve.rs, 2026-12-22; docs/MUTATION_TESTING.md)
+
+#[test]
+fn restating_an_org_value_is_not_a_loosening() {
+    // Each value equals the org's: default class, detector, default mode,
+    // kill-switch fallback and (with an org at 1.2) the TLS minimum.
+    let org = org();
+    let child = project(
+        &org,
+        "default_class = \"confidential\"\n\
+         [[detector]]\nname = \"email\"\nraises_to = \"confidential\"\nadds = [\"pii\"]\n\
+         [mode]\ndefault = \"observe\"\n\
+         [kill_switch]\nfallback = { \"openai-eu-gpt\" = \"internal-llm\" }\n",
+    );
+    let r = ok(&org, &child);
+    assert_eq!(r.policy.file.kill_switch.as_ref().unwrap().fallback.as_ref().unwrap()["openai-eu-gpt"], "internal-llm");
+    let o12 = org_with("min_version = \"1.3\"", "min_version = \"1.2\"");
+    ok(&o12, &project(&o12, "[crypto.tls]\nmin_version = \"1.2\"\n"));
+    // An org that sets no minimum: a project may set the highest.
+    let none = org_with("min_version = \"1.3\"\n", "");
+    ok(&none, &project(&none, "[crypto.tls]\nmin_version = \"1.3\"\n"));
+    assert!(refused(&none, &project(&none, "[crypto.tls]\nmin_version = \"1.2\"\n")).contains(&"crypto-loosened"));
+}
+
+#[test]
+fn a_lowered_default_mode_and_a_loosened_fallback_name_the_org_value() {
+    let warn = org_with("default = \"observe\"", "default = \"warn\"");
+    ok(&warn, &project(&warn, "[mode]\ndefault = \"warn\"\n"));
+    let msg = refused_with(&warn, &project(&warn, "[mode]\ndefault = \"observe\"\n"), "mode-lowered");
+    assert!(msg.contains("observe is below the org's warn"), "{msg}");
+    let org = org();
+    let msg =
+        refused_with(&org, &project(&org, "[kill_switch]\nfallback = { \"openai-eu-gpt\" = \"anthropic-us\" }\n"), "fallback-loosened");
+    assert!(msg.contains("the org falls back to 'internal-llm'"), "{msg}");
+    let msg =
+        refused_with(&org, &project(&org, "[kill_switch]\nfallback = { \"anthropic-us\" = \"internal-llm\" }\n"), "fallback-loosened");
+    assert!(msg.contains("the org falls back to 'deny'"), "{msg}");
+}
+
+#[test]
+fn a_limit_with_an_org_id_keeps_each_part_of_its_match() {
+    let org = org();
+    let limit = |m: &str, window: &str| {
+        project(&org, &format!("[[limit]]\nid = \"pii-entities-per-hour\"\nmatch = {{ {m} }}\nwindow = \"{window}\"\nmax_distinct_entities = 100\non_exceed = \"deny\"\n"))
+    };
+    let same = "categories = [\"pii\"], destination = [\"*external\"]";
+    ok(&org, &limit(same, "1h"));
+    for m in [
+        "class = [\"confidential\"], categories = [\"pii\"], destination = [\"*external\"]",
+        "categories = [\"pii\", \"phi\"], destination = [\"*external\"]",
+        "categories = [\"pii\"], destination = [\"openai-eu-gpt\"]",
+        "categories = [\"pii\"], destination = [\"*external\"], operation = [\"llm.chat\"]",
+    ] {
+        assert!(refused(&org, &limit(m, "1h")).contains(&"limit-changed"), "{m}");
+    }
+    assert!(refused(&org, &limit(same, "2h")).contains(&"limit-changed"));
+}
+
+#[test]
+fn a_reroute_limit_keeps_its_org_target() {
+    let limit = "\n[[limit]]\nid = \"tool-calls\"\nmatch = { destination = [\"*external\"] }\nwindow = \"1h\"\nmax_tool_calls = 5\n";
+    let org = org() + limit + "on_exceed = \"reroute\"\nreroute_to = \"internal-llm\"\n";
+    ok(&org, &project(&org, &format!("{}on_exceed = \"reroute\"\nreroute_to = \"internal-llm\"\n", limit.trim_start())));
+    let child = project(&org, &format!("{}on_exceed = \"reroute\"\nreroute_to = \"anthropic-us\"\n", limit.trim_start()));
+    assert!(refused(&org, &child).contains(&"limit-action"));
+}
+
+#[test]
+fn bindings_of_different_kinds_of_source_never_overlap() {
+    // An org binding of a vector collection at restricted does not bind a
+    // tool, a path, a database or a bucket, so a project may bind those at
+    // the default class.
+    let org =
+        org_with("[[detector]]", "[[source]]\nid = \"kb\"\nmatch = { collection = [\"kb\"] }\nclass = \"restricted\"\n\n[[detector]]");
+    for m in
+        ["mcp_server = [\"wiki\"]", "tool = [\"search\"]", "path = [\"/srv/docs/**\"]", "db = [\"analytics\"]", "bucket = [\"exports\"]"]
+    {
+        ok(&org, &project(&org, &format!("[[source]]\nid = \"mine\"\nmatch = {{ {m} }}\nclass = \"confidential\"\n")));
+    }
+    // The same kind still overlaps.
+    let child = project(&org, "[[source]]\nid = \"mine\"\nmatch = { collection = [\"kb*\"] }\nclass = \"confidential\"\n");
+    assert!(refused(&org, &child).contains(&"binding-below-parent"));
+}
+
+#[test]
+fn hiding_the_only_destination_of_a_flow_drops_the_flow() {
+    let org = org();
+    let r = ok(&org, &project(&org, "hide_destinations = [\"openai-eu-gpt\"]\n"));
+    let e = &r.policy.file;
+    assert!(e.destination.iter().all(|d| d.id != "openai-eu-gpt"));
+    assert!(e.flow.iter().all(|f| f.id != "conf-pii-to-eu-llm-redacted"), "{}", r.text);
+    assert!(e.flow.iter().any(|f| f.id == "restricted-stays-internal"));
+    assert!(!e.kill_switch.as_ref().unwrap().fallback.as_ref().unwrap().contains_key("openai-eu-gpt"));
+}
+
+#[test]
+fn a_project_category_is_added_after_the_orgs_once() {
+    let org = org();
+    let child = project(
+        &org,
+        "[categories]\nnames = [\"pii\", \"hr\"]\n[[source]]\nid = \"hr-files\"\nmatch = { path = [\"/srv/hr/**\"] }\nclass = \"confidential\"\ncategories = [\"hr\"]\n",
+    );
+    let r = ok(&org, &child);
+    assert_eq!(r.policy.categories(), ["pii", "phi", "pci", "source-code", "customer-content", "hr"]);
+}
