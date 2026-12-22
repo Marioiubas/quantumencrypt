@@ -1529,6 +1529,22 @@ fn reference_a_reroute_to_a_tee_required_target_denies() {
     assert_eq!(at(tee), (format::Outcome::Deny, None));
 }
 
+#[test]
+fn a_projects_destination_replaces_the_orgs_entry_as_written() {
+    // The org writes a default out (`tee = "none"`) that the project leaves
+    // out. The project's entry replaces the org's rather than merging with
+    // it, so the effective text, and with it the digest that consumers pin,
+    // depends on the project's entry alone.
+    let written = "training_use = \"excluded-by-contract\"\ntee = \"none\"\ncredential_ref";
+    let org = org_with("training_use = \"excluded-by-contract\"\ncredential_ref", written);
+    assert!(ok(&org, &project(&org, "")).text.contains("tee = \"none\""));
+    let start = org.find("[[destination]]\nid = \"openai-eu-gpt\"").unwrap();
+    let end = start + org[start..].find("[[destination]]\nid = \"anthropic-us\"").unwrap();
+    let entry = org[start..end].replace("tee = \"none\"\n", "").replace("review_by = 2027-11-30", "review_by = 2027-06-30");
+    let r = ok(&org, &project(&org, &entry));
+    assert!(r.text.contains("review_by = 2027-06-30") && !r.text.contains("tee ="), "{}", r.text);
+}
+
 /// A flow waiver for confidential data to anthropic-us, where the fixture's
 /// flows decide nothing for confidential data.
 fn us_waiver(extra: &str) -> String {
