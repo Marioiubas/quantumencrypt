@@ -867,16 +867,18 @@ fn scan_bytes_xref(
         let f = material::scan_pem_text(rel_path, &text, now);
         // In a PEM file every block gives one finding, or it was not read:
         // its kind is not one AegisQ decodes (a certificate request, a CRL,
-        // DH parameters, PGP, ...) or it does not decode (C29). Other files
-        // may only quote a header.
+        // DH parameters, PGP, ...) or it does not decode (C29). An RSA key
+        // that does not decode is reported from its label, and not read
+        // either. Other files may only quote a header.
         let is_pem = text.trim_start().starts_with("-----BEGIN ")
             || matches!(ext.as_deref(), Some("pem" | "der" | "cer" | "crt" | "cert" | "csr" | "crl"));
         let blocks = text.matches("-----BEGIN ").count();
-        if is_pem && f.len() < blocks {
+        let read = f.iter().filter(|f| !material::is_undecoded_rsa_key(f)).count();
+        if is_pem && read < blocks {
             unread = true;
             session.warn(
                 rel_path,
-                format!("{} of {blocks} PEM blocks not analysed: of a kind AegisQ does not read, or not readable", blocks - f.len()),
+                format!("{} of {blocks} PEM blocks not analysed: of a kind AegisQ does not read, or not readable", blocks - read),
             );
         }
         if !is_pem || !f.is_empty() {

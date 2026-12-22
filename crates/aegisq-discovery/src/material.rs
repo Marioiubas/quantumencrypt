@@ -163,16 +163,15 @@ pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding
                 }
                 _ => {
                     let bits = rsa_pkcs1_public_bits(&der);
-                    out.push(
-                        Finding::new(
-                            AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: "PKCS#1 RSA (PEM)".into() },
-                            Some(alg::rsa(bits)),
-                            Usage::Unknown,
-                            loc(path, line),
-                            "pem.public-key",
-                        )
-                        .with_evidence(&begin),
-                    );
+                    let f = Finding::new(
+                        AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: PKCS1_PUBLIC.into() },
+                        Some(alg::rsa(bits)),
+                        Usage::Unknown,
+                        loc(path, line),
+                        "pem.public-key",
+                    )
+                    .with_evidence(&begin);
+                    out.push(if bits.is_some() { f } else { f.with_note("the key does not decode: its size is not known") });
                 }
             }
         }
@@ -180,10 +179,20 @@ pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding
     out
 }
 
-/// Size of the modulus in a DER `RSAPublicKey` (PKCS#1).
+/// Size of the modulus in a DER `RSAPublicKey` (PKCS#1). `None` if it does
+/// not decode, or its modulus is empty or negative (`key_size` is then 0).
 fn rsa_pkcs1_public_bits(der: &[u8]) -> Option<u32> {
     let (_, rsa) = x509_parser::public_key::RSAPublicKey::from_der(der).ok()?;
-    Some(rsa.key_size() as u32)
+    Some(rsa.key_size() as u32).filter(|bits| *bits > 0)
+}
+
+const PKCS1_PUBLIC: &str = "PKCS#1 RSA (PEM)";
+
+/// Whether `f` is an `RSA PUBLIC KEY` block that did not decode: the label
+/// says RSA, and nothing else is known.
+pub(crate) fn is_undecoded_rsa_key(f: &Finding) -> bool {
+    matches!(&f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format } if format == PKCS1_PUBLIC)
+        && f.algorithm.as_ref().is_some_and(|a| a.parameter_set.is_none())
 }
 
 /// Parse a DER-encoded certificate file.

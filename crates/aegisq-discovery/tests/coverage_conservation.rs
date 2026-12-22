@@ -37,6 +37,15 @@ const BAD_PEM: &[u8] = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE
 const PUBLIC_PEM: &str =
     "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAQUVHSVNRLVRFU1QtT05MWS1OT1QtQS1SRUFMLUtFWSE=\n-----END PUBLIC KEY-----\n";
 
+/// `RSAPublicKey`s whose modulus is 128 bytes of text: a 1024-bit key, and
+/// the same without the leading zero, which makes the modulus negative.
+const RSA_KEY: &str = "MIGJAoGBAMFBRUdJU1EtVEVTVC1PTkxZLU5PVC1BLUtFWS1BRUdJU1EtVEVTVC1PTkxZLU5PVC1BLUtFWS1BRUdJU1EtVEVTVC1PTkxZLU5PVC1BLUtFWS1BRUdJU1EtVEVTVC1PTkxZLU5PVC1BLUtFWS1BRUdJU1EtVEVTVC1PTkxZLU5PAgMBAAE=";
+const RSA_NEGATIVE: &str = "MIGIAoGAwUFFR0lTUS1URVNULU9OTFktTk9ULUEtS0VZLUFFR0lTUS1URVNULU9OTFktTk9ULUEtS0VZLUFFR0lTUS1URVNULU9OTFktTk9ULUEtS0VZLUFFR0lTUS1URVNULU9OTFktTk9ULUEtS0VZLUFFR0lTUS1URVNULU9OTFktTk8CAwEAAQ==";
+
+fn rsa_pem(body: &str) -> String {
+    format!("-----BEGIN RSA PUBLIC KEY-----\n{body}\n-----END RSA PUBLIC KEY-----\n")
+}
+
 /// A PEM block of a kind AegisQ does not decode.
 fn other_pem(label: &str) -> String {
     format!("-----BEGIN {label}-----\nAAAA\n-----END {label}-----\n")
@@ -64,6 +73,7 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         // Version 52 and an empty constant pool.
         ("Empty.class", b"\xca\xfe\xba\xbe\0\0\0\x34\0\x01".to_vec(), Analysed),
         ("public.pem", b(PUBLIC_PEM), Analysed),
+        ("rsa.pem", rsa_pem(RSA_KEY).into_bytes(), Analysed),
         ("notes.txt", b("nothing here\n"), Excluded("not-recognised")),
         ("empty.crt", vec![], Excluded("not-recognised")),
         ("blob.bin", vec![0, 1, 2, 0], Excluded("binary")),
@@ -76,6 +86,7 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("bad.pem", BAD_PEM.to_vec(), Failure("unreadable")),
         ("request.csr", format!("Certificate Request:\n{}", other_pem("CERTIFICATE REQUEST")).into_bytes(), Failure("unreadable")),
         ("release.asc", other_pem("PGP SIGNATURE").into_bytes(), Failure("unreadable")),
+        ("rsa-bad.pem", rsa_pem("AAAA").into_bytes(), Failure("unreadable")),
         ("part.pem", format!("{PUBLIC_PEM}{}", other_pem("DH PARAMETERS")).into_bytes(), Failure("unreadable")),
         ("bad.tf", b("resource \"x\" {\n"), Failure("unreadable")),
         ("bad.tfstate", b("not json\n"), Failure("unreadable")),
@@ -204,6 +215,32 @@ fn every_pem_block_is_read_or_reported() {
     put(d.path(), "README.md", b"A request starts with -----BEGIN CERTIFICATE REQUEST-----.\n");
     let r = scan(d.path(), &options()).unwrap();
     assert_eq!((r.stats.skipped_unreadable, r.warnings.len()), (0, 0), "{:?}", r.warnings);
+}
+
+/// An `RSA PUBLIC KEY` block that does not decode is still reported, from its
+/// label and as such, and makes the scan incomplete. In a file that is not
+/// PEM the finding says it, and a block that is not base64 gives none.
+#[test]
+fn an_rsa_key_that_does_not_decode_is_reported_and_not_read() {
+    let rows = [
+        ("k.pem", RSA_KEY, Some("RSA-1024"), true),
+        ("k.pem", RSA_NEGATIVE, Some("RSA"), false),
+        ("k.pem", &RSA_KEY[..RSA_KEY.len() / 8 * 4], Some("RSA"), false),
+        ("k.pem", "AAAA", Some("RSA"), false),
+        ("k.pem", "", Some("RSA"), false),
+        ("k.pem", "not base64!", None, false),
+        ("k.yaml", "AAAA", Some("RSA"), true),
+    ];
+    for (name, body, reported, complete) in rows {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), name, format!("# key\n{}", rsa_pem(body)).as_bytes());
+        let r = scan(d.path(), &options()).unwrap();
+        let names: Vec<&str> = r.findings.iter().map(|f| f.algorithm.as_ref().unwrap().name.as_str()).collect();
+        assert_eq!(names, Vec::from_iter(reported), "{name} {body}");
+        assert_eq!(r.stats.incomplete_because().is_empty(), complete, "{name} {body}: {:?}", r.warnings);
+        let noted = r.findings.iter().any(|f| f.notes.iter().any(|n| n == "the key does not decode: its size is not known"));
+        assert_eq!(noted, reported == Some("RSA"), "{name} {body}");
+    }
 }
 
 /// Scan a tree of `files` (indices into [`kinds`], with their directories)
