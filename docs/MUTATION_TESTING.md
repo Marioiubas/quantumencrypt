@@ -111,7 +111,8 @@ Runs 1 and 2 were paused while `scripts/verify.sh` ran (23:18 to 23:32, 01:35 to
 The table above is for `resolve.rs` before the FP-7 fix (FORMAL_POLICY_SPEC section 15), which changed the file. It now has 540 mutants. Only the 55 on lines the fix changed were run again (`cargo mutants --in-diff`, `--jobs 2`):
 
 1. **First pass**, on `9757b85…`: 30 caught, 8 unviable, 17 missed, none timed out. One of the 17 was already listed. Fourteen changed what a step counts. One merged transform flows that transform different categories, which can hide a loosening. One is equivalent.
-2. **Second pass** (`--iterate`), on `b46258a…`, with new tests: 15 caught, 2 missed, both listed. `cargo xtask mutants --check` on its results exits 0.
+2. **Second pass** (`--iterate`), on `b46258a…`, with new tests: 14 caught, 3 missed. The mutant that merges the transform flows was still missed: the new test for it was refused because of an example the search finds without that flow.
+3. **Third pass** (`--iterate --jobs 3`), on `dba4b4e…`, with that test corrected: 1 caught, 2 missed, both listed. `cargo xtask mutants --check` on its results exits 0. In all: 45 caught, 8 unviable, 2 missed.
 
 The other 485 mutants have not been run on the new code. A full run is needed before the first table can be said to hold for it.
 
