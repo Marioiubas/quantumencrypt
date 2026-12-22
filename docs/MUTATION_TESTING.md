@@ -1,6 +1,6 @@
 # Mutation testing of the data-policy engine
 
-Status: **configured, and run on `engine.rs` by the implementing agent on 2026-12-21; `resolve.rs` in progress.** Nobody independent has reviewed this document, the configuration or the triage below. RELEASE_ACCEPTANCE_MATRIX item A-6.
+Status: **configured, and run on `engine.rs` and `resolve.rs` by the implementing agent on 2026-12-21 and 2026-12-22.** Nobody independent has reviewed this document, the configuration or the triage below. RELEASE_ACCEPTANCE_MATRIX item A-6.
 
 Mutation testing makes many small, deliberate changes ("mutants") to the code. Each one, for example, replaces `<` with `<=`, makes a function return a default value, or deletes a `!`. The tests are then run against each mutant:
 
@@ -47,7 +47,14 @@ The first runs the whole scope. The second runs one file: cargo-mutants adds `--
 - exits 2 if cargo-mutants is not installed: a missing tool fails, never skips;
 - exits 1 if the unmutated tree fails its tests;
 - exits 1 if any mutant that was missed or timed out is not listed, with a reason, in [docs/mutants/survivors.txt](mutants/survivors.txt);
+- counts a mutant without a result as a survivor: one whose test run was killed by a signal, or that an interrupted run never reached. It exits 2 if the run's list of mutants is missing;
 - reports listed survivors that the tests now catch as stale.
+
+A mutant can also make the code use memory without end. Set a limit in the shell before a run (8 GB here), so that its tests fail instead of the system killing the run:
+
+```sh
+ulimit -v 8388608
+```
 
 Entries are matched by file and mutation, not by line, so an unrelated edit does not unlist one. One entry covers one survivor: two mutants of one function can share a description (`replace && with || in evaluate_at` occurs at two lines of `engine.rs`), and listing the description once does not cover a second survivor with it.
 
@@ -57,31 +64,47 @@ The run is not part of `scripts/verify.sh` or CI. One mutant takes about a minut
 
 ## 3. Results
 
-### engine.rs: done, 2026-12-21
+### engine.rs: done, 2026-12-22
 
 | | Mutants |
 |---|---|
-| Caught | 310 |
+| Caught | 311 |
 | Unviable (do not compile) | 20 |
-| Missed, listed in `survivors.txt` | 9 |
+| Missed, listed in `survivors.txt` | 8 |
 | Timed out | 0 |
 | **Total** | **339** |
 
-The run took three runs of `cargo xtask mutants` in one `--out` directory, with `--jobs 2` and then `--jobs 1`:
+The results come from four runs of `cargo xtask mutants` in one `--out` directory, with `--jobs 2` or `--jobs 1`:
 
 1. **Run 1**, from 18:41 UTC, on the tree of `6951b85…`, ended after 2 h 35 min when the disk filled. cargo-mutants copied the untracked `fuzz/target` directory (6.2 GB) into each build directory. By then: 186 caught, 13 unviable, 5 missed, 1 timed out. `.cargo/mutants.toml` now sets `gitignore = true`, so only what git tracks is copied (100–260 MB a copy).
 2. **Run 2** (`--iterate`), from about 21:22 UTC, on `5b4ea37…`. That commit adds tests for two of run 1's survivors, `Stage::clear_effects` and `flow_covers_detected`. It re-tested the other 140 mutants: 110 caught, 7 unviable, 23 missed, none timed out. Run 1's timeout (`dest_in -> true`) was caught.
 3. **Run 3** (`--iterate --jobs 1`), from 23:05 UTC, on the tree of `c6a32ce…`, re-tested the 23 survivors against new tests: 14 caught, 9 missed. `cargo xtask mutants --check` on its results exited 0 with the nine entries listed then.
+4. **Run 4** (`--iterate --jobs 2`), from 06:03 to 06:09 UTC on 2026-12-22, on `1d8019b…`, re-tested the nine survivors: 1 caught (`stage` line 1142, the waiver tie-break of section 4), 8 missed. `cargo xtask mutants` exited 0 with the eight entries now listed.
 
-The runs were paused (SIGSTOP) while `scripts/verify.sh` ran, from 19:37 to 19:50 and from 21:24 to 21:37 UTC. A pause can make a mutant time out falsely. No engine.rs mutant timed out in runs 2 and 3.
+The runs were paused (SIGSTOP) while `scripts/verify.sh` ran, from 19:37 to 19:50 and from 21:24 to 21:37 UTC. A pause can make a mutant time out falsely. No engine.rs mutant timed out in runs 2 to 4.
 
-`engine.rs` and `resolve.rs` are the same in all three trees: only tests, xtask and documents changed.
+`engine.rs` and `resolve.rs` are the same in all four trees: only tests, xtask and documents changed.
 
-The table gives run 3's results. One of its nine survivors, `stage` line 1142, has since been killed by a test (section 4), so `survivors.txt` lists eight. That was confirmed by hand, not yet by a run.
+### resolve.rs: done, 2026-12-22
 
-### resolve.rs: in progress
+| | Mutants |
+|---|---|
+| Caught | 478 |
+| Unviable (do not compile) | 26 |
+| Missed, listed in `survivors.txt` | 12 |
+| Timed out, or without a result | 0 |
+| **Total** | **516** |
 
-Started at 22:51 UTC on `5b4ea37…`, with `--jobs 2`: 516 mutants. Its first timeouts came while run 3 above competed for the CPU, with test runs of about 85 s against an 88 s timeout. Every timeout is re-tested before it counts.
+The results come from four runs with `--jobs 2` in one `--out` directory. `resolve.rs` is the same in all four trees.
+
+1. **Run 1**, from 22:51 UTC on 2026-12-21, on `5b4ea37…`, ended when the container restarted, at about 03:22. By then: 286 caught, 18 unviable, 33 missed, 9 timed out, 170 not finished.
+2. **Run 2** (`--iterate`), from 03:23 to 05:34 UTC, on `7a9f957…`, re-tested the other 212: 151 caught, 8 unviable, 50 missed, 2 timed out, and 1 without a result (below).
+3. **Run 3** (`--iterate`), from 05:35 to 06:02 UTC, on `1d8019b…`, re-tested those 53 against new tests: 40 caught, 13 missed, none timed out.
+4. **Run 4** (`--iterate`), ending at 06:20 UTC, on `0158c51…`, re-tested the 13: 1 caught, 12 missed. `cargo xtask mutants --check` on its results exits 0.
+
+Runs 1 and 2 were paused while `scripts/verify.sh` ran (23:18 to 23:32, 01:35 to 01:48, 03:28 to 03:42 and 03:46 to 04:01 UTC), and run 1 competed with the `engine.rs` run for the CPU. Both can make a mutant time out falsely. Runs 3 and 4 were neither paused nor sharing the machine with another run, and nothing timed out in them.
+
+**The mutant without a result.** `delete !` in `Checker::coverings` (line 1646) makes the search grow without end. In run 2 the system killed its test run at 13.9 GB of memory. cargo-mutants records that as a failure in none of its lists, and `cargo xtask mutants` said nothing about it. The gate now compares the lists with the run's own list of mutants, and counts one without a result as a survivor. The `engine.rs` totals add up to all 339 mutants, so none was lost there. From run 3 on, the runs have a memory limit (section 2). The mutant's tests then fail with an allocation error, and it counts as caught.
 
 ## 4. Triage of survivors
 
@@ -115,7 +138,7 @@ The two most serious are 1184 and 1487: each turned a deny into something less r
 Run 3 left nine survivors (agent-triaged 2026-12-21, unreviewed):
 
 - **Eight are provisionally equivalent**, and listed in `survivors.txt` with their reasons. Five are guards made redundant by an invariant elsewhere: `declassifies_to` is set only below the class, and only for allow-with-transform or reroute (`declassified`, `combined_class`, and the three mutants of the effective-class guard in `evaluate_at`). The guard in `evaluate_at` is defence in depth, kept on purpose. The other three are a comparison that assigns an equal value (`evaluate`, `merge_equal`) and an alternative computed but never read (`stage`, line 1083).
-- **One was not equivalent, and is now killed:** `stage`, line 1142. Between two flow waivers with the same grant, the mutant recorded the later one instead of the first. The owner decided on 2026-12-22 that the first applicable waiver in file order is recorded, in the engine and the reference model, and that file order determines attribution only, never authorisation (FORMAL_POLICY_SPEC S-8.7). This is the existing behaviour.
+- **One was not equivalent, and is now killed:** `stage`, line 1142. Between two flow waivers with the same grant, the mutant recorded the later one instead of the first. The owner decided on 2026-12-22 that the first applicable waiver in file order is recorded, in the engine and the reference model, and that file order determines attribution only, never authorisation (FORMAL_POLICY_SPEC S-8.7). This is the existing behaviour. Run 4 confirmed that the tests catch the mutant.
 
 Two tests in `data_engine.rs` pin that decision. Negative controls, run by hand on 2026-12-22 in a throwaway worktree of `a629acb…` with the new tests:
 
@@ -128,6 +151,31 @@ Two tests in `data_engine.rs` pin that decision. Negative controls, run by hand 
 | `engine.rs` 1142: the first applicable grant wins, whatever it grants | fails | fails |
 
 The negative controls of FORMAL_VERIFICATION_PLAN 3.2 showed one equivalent mutant by hand: dropping `st.transforms.clear()` in `observe` mode. `evaluate` already gives no transforms unless the outcome is `allow-with-transform` or reroute, so the line is redundant.
+
+### resolve.rs survivors
+
+New tests in `crates/aegisq-policy/tests/data_resolve.rs` killed every survivor that is not listed (and one test in `data_engine.rs` the tie-break, line 1336). The runs confirmed each kill. By what the mutants let through:
+
+| Mutants (line) | What the tests did not constrain | Test |
+|---|---|---|
+| `witness_sets` guard (1760); `pick` (1778); the unnamed detection (1558); `seen` (1596); `a_certs` (1616) | **the no-loosening check missed a real loosening**, when it needed several facts at once or a detection no flow names | `a_binding_that_only_adds_a_category_is_checked`, `a_class_change_*`, `a_project_reroute_that_names_all_three_dimensions_may_not_replace_a_deny` |
+| the unchanged-binding and unchanged-detector tests (2007, 2034) | **a changed binding or detector was not checked at all** | the first two of those, and `a_detector_or_label_the_project_changes_in_one_part_is_checked` |
+| `list_held` → `true` (1981); `cats_held` (1969, 1970, 1973) | **a project flow brought data into an org waiver's reach**; some also refused harmless flows | `a_project_flow_enters_a_waiver_only_by_categories_and_operations_the_grant_reaches` |
+| `Checker::step` (1452, 1453) | **the limit on the check did nothing**: no test reached it | `policies_too_large_to_check_are_not_resolved` |
+| `cats_meet` (1957, 1960); the operations (1919, 1922); `class_keys` (1801, 1805); the lapse window (1505) | harmless projects were refused | the waiver test above, `a_mode_scope_a_class_change_leaves_matters_only_if_nothing_as_broad_keeps_its_mode`, `an_unchanged_review_date_is_not_checked_as_if_it_lapsed_early` |
+| the closed list (310, 325, 450, 482, 524 to 526, 532, 603, 672 to 675) | restated org values, limits and unrelated bindings were refused, or a changed limit accepted | `restating_an_org_value_is_not_a_loosening`, `a_limit_with_an_org_id_keeps_each_part_of_its_match`, `a_reroute_limit_keeps_its_org_target`, `bindings_of_different_kinds_of_source_never_overlap` |
+| the merge (740, 774, 778, 810, 851, 868) | the effective policy's content or text | `hiding_*`, `a_project_category_is_added_after_the_orgs_once`, `a_projects_destination_replaces_the_orgs_entry_as_written` |
+| the reference model (1284, 1325, 1723); an org without flows (1683 `-`) | the model the engine is compared with | `reference_*`, `an_org_without_flows_resolves_and_denies` |
+| labels in messages (297, 310, 1411, 1412, 1420) | what a refusal says | `a_lowered_default_mode_and_a_loosened_fallback_name_the_org_value`, `a_flow_loosens_refusal_names_the_fact_and_both_outcomes` |
+
+`resolve.rs` itself does none of these things: each row describes a broken copy that every earlier test passed.
+
+Run 4 left twelve survivors (agent-triaged 2026-12-22, unreviewed), with their reasons in `survivors.txt`:
+
+- **Ten are provisionally equivalent.**
+- **Two are not equivalent, and accepted:** they change by a little when the check gives up on a pair that is too large (`>` → `>=` in `step`; one step fewer for each decision). It still refuses such a pair.
+
+**Two claims of equivalence were wrong.** The implementing agent had first judged the `witness_sets` guard (1760) and the merge of keyed entries (810) equivalent by reasoning. A test written for another mutant killed the first, which loosens the check. Checking the second against the code showed that it can change the effective policy's text. The other claims were then checked against the code again, by the same agent. This is why the list is provisional: an independent reviewer should try to break each entry.
 
 ## 5. Limitations
 
