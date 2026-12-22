@@ -158,6 +158,62 @@ fn every_third_party_action_is_pinned_by_commit_sha() {
     assert!(unpinned.is_empty(), "actions not pinned by a full commit SHA: {unpinned:#?}");
 }
 
+/// Lines that pick a runner which is not one of GitHub's own: `runs-on:` or a
+/// matrix `runner:` whose value is not a hosted label. An expression other
+/// than `${{ matrix.runner }}` can name anything (a repository variable, an
+/// input), so it is refused too.
+fn foreign_runners(text: &str) -> Vec<String> {
+    let hosted = |v: &str| ["ubuntu-", "macos-", "windows-"].iter().any(|p| v.starts_with(p)) && !v.contains(char::is_whitespace);
+    text.lines()
+        .map(|l| l.split(" #").next().unwrap_or(l).trim().trim_start_matches("- ").trim())
+        .filter(|l| !l.starts_with('#'))
+        .filter(|l| match (l.strip_prefix("runs-on:"), l.strip_prefix("runner:")) {
+            (Some(v), _) => !hosted(v.trim()) && v.trim() != "${{ matrix.runner }}",
+            (_, Some(v)) => !hosted(v.trim()),
+            _ => l.contains("self-hosted"),
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn foreign_runner_detector() {
+    for ok in [
+        "runs-on: ubuntu-latest",
+        "  runs-on: ubuntu-24.04 # pinned",
+        "runs-on: ${{ matrix.runner }}",
+        "- runner: macos-15",
+        "# self-hosted",
+    ] {
+        assert!(foreign_runners(ok).is_empty(), "{ok}");
+    }
+    for bad in [
+        "runs-on: self-hosted",
+        "runs-on: [self-hosted, linux]",
+        "runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}",
+        "runs-on: ${{ inputs.runner }}",
+        "runs-on:",
+        "- runner: my-mac",
+        "labels: self-hosted",
+    ] {
+        assert_eq!(foreign_runners(bad).len(), 1, "{bad}");
+    }
+}
+
+/// The repository is public and ci.yml runs on pull requests: on a runner of
+/// the owner's, anyone's pull request would run its code there.
+#[test]
+fn every_job_runs_on_a_github_hosted_runner() {
+    let mut jobs = 0;
+    for path in workflow_files() {
+        let text = fs::read_to_string(&path).unwrap();
+        jobs += text.matches("runs-on:").count();
+        let bad = foreign_runners(&text);
+        assert!(bad.is_empty(), "{}: not a GitHub-hosted runner: {bad:?}", path.display());
+    }
+    assert!(jobs >= 10, "only {jobs} jobs found");
+}
+
 /// Logical command lines (with `\` continuations joined) that run cargo.
 fn cargo_calls(text: &str) -> Vec<String> {
     let mut joined = Vec::new();

@@ -9,9 +9,13 @@ AegisQ is a read-only post-quantum migration assessment toolkit. It finds and cl
 - Never relax `-D warnings`, add `#[ignore]`, or drop an `AEGISQ_REQUIRE_*` variable to get green.
 - Commit messages say what changed and why.
 
-## CI and Actions minutes
+## CI
 
-`scripts/verify.sh` is the gate of record whenever GitHub Actions cannot run. To keep within the account's Actions minutes, ci.yml runs on pushes to `main`, `release/**` and `dev/**` and on pull requests (a newer push cancels the older run), fuzzing and the performance scan run weekly, and Dependabot opens updates monthly. Setting the repository variable `AEGISQ_RUNNER` (for example to `self-hosted`) runs every ci.yml job on a registered self-hosted Linux runner, which uses no hosted minutes; the release workflow always uses GitHub-hosted runners so that its builds stay reproducible. A self-hosted runner reuses one work folder for every job, so the checkout step removes an existing `origin` remote and cleans the folder, build output included, before it checks out. On a macOS runner only 127.0.0.1 answers by default, and the probe tests also use 127.0.0.2; add that address once per boot with `sudo ifconfig lo0 alias 127.0.0.2 up`. The performance smoke needs GNU time, which on macOS is `brew install gnu-time`.
+`scripts/verify.sh` is the gate of record whenever GitHub Actions cannot run. ci.yml runs on pushes to `main`, `release/**` and `dev/**` and on pull requests (a newer push cancels the older run), fuzzing and the performance scan run weekly, and Dependabot opens updates monthly.
+
+Every workflow runs on GitHub-hosted runners. **Do not point a workflow at a self-hosted runner.** The repository is public and ci.yml runs on pull requests, so anyone who opens one would run their code on that machine. The repository variable `AEGISQ_RUNNER`, which used to select a self-hosted runner, is no longer read.
+
+To run the gates on a Mac: only 127.0.0.1 answers there by default, and the probe tests also use 127.0.0.2, so add that address once per boot with `sudo ifconfig lo0 alias 127.0.0.2 up`. The performance smoke needs GNU time (`brew install gnu-time`).
 
 ## Review gates
 

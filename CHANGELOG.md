@@ -8,6 +8,10 @@ No version has been tagged yet. The entries below name the commits each version 
 
 Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev/2.x`. The workspace version is `1.1.0-dev`. New features start behind non-default `experimental-*` features and are outside the stability contract until reviewed.
 
+### CI: every workflow runs on GitHub-hosted runners
+
+The repository has been public since 2026-12-22, so hosted runners cost nothing, and a self-hosted runner would run the code of anyone who opens a pull request. The workflows no longer read the repository variable `AEGISQ_RUNNER`, and a test refuses a workflow that names a runner which is not one of GitHub's own.
+
 ### Behaviour change: `scan --fail-on` also fails an incomplete scan
 
 **`aegisq scan --fail-on X` now exits 1 when the scan is incomplete, even with no finding at or above X.** Approved by the owner on 2026-12-20 as an exception to the deprecation rule of docs/STABILITY.md, because the old behaviour let a CI gate pass on code AegisQ never analysed (DA-1, DA-2). A scan is incomplete when something inside its declared scope was not analysed: a file in a language without rules, a dependency or build directory not entered, a file over the size limit or unreadable, a directory that could not be listed, or a file whose syntax analysis failed.

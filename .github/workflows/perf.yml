@@ -29,7 +29,7 @@ env:
 jobs:
   scan:
     name: Scan 1M lines within the bound
-    runs-on: ${{ vars.AEGISQ_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       # This repository uses Git's SHA-256 object format, which actions/checkout
@@ -41,7 +41,7 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
-          # A self-hosted runner reuses this folder between jobs; start clean.
+          # Start clean, whatever the folder held.
           git remote remove origin 2>/dev/null || true
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
