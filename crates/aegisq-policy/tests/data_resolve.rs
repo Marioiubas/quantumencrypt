@@ -1766,10 +1766,15 @@ fn an_org_without_flows_resolves_and_denies() {
 
 #[test]
 fn policies_too_large_to_check_are_not_resolved() {
-    // 1,200 flows spread over every class, destination and operation, and
-    // one that names 56 categories: well inside the format's limits, and
+    // About 1,200 flows spread over every class, destination and operation,
+    // and one that names 56 categories: well inside the format's limits, and
     // more evaluations than the check allows. It must stop with an error,
     // never answer from part of the search.
+    //
+    // Two sizes, because the count goes up by more than one at a time: with
+    // 1,200 flows it reaches exactly MAX_CHECK_STEPS, and with 1,199 it
+    // passes over that number. A limit that stops only at the exact number
+    // would resolve the second.
     let names: Vec<String> = (0..56).map(|i| format!("\"c{i}\"")).collect();
     let names = names.join(", ");
     let mut org = org_with("\"customer-content\"]\n\n[labels]", &format!("\"customer-content\", {names}]\n\n[labels]"));
@@ -1778,12 +1783,19 @@ fn policies_too_large_to_check_are_not_resolved() {
     let dests = ["internal-llm", "openai-eu-gpt", "anthropic-us"];
     let ops = ["llm.chat", "llm.embed", "mcp.tool_call", "tool.result", "rag.retrieve"];
     for i in 0..1200 {
+        if i == 1199 {
+            assert_too_complex(&org);
+        }
         let (class, dest, op) = (classes[i % 4], dests[i / 4 % 3], ops[i / 12 % 5]);
         org += &format!(
             "\n[[flow]]\nid = \"f{i}\"\nmatch = {{ class = [\"{class}\"], destination = [\"{dest}\"], operation = [\"{op}\"] }}\noutcome = \"deny\"\n"
         );
     }
-    match resolve::resolve(org.as_bytes(), project(&org, "").as_bytes()) {
+    assert_too_complex(&org);
+}
+
+fn assert_too_complex(org: &str) {
+    match resolve::resolve(org.as_bytes(), project(org, "").as_bytes()) {
         Err(ResolveError::TooComplex) => {}
         Err(e) => panic!("{e}"),
         Ok(_) => panic!("resolved"),

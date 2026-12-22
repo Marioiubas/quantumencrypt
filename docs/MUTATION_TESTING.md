@@ -22,7 +22,7 @@ What a run does not show:
 | Tests run against each mutant | every test of `aegisq-policy`, including the bounded checks E-1 to E-10 at their default bound ([FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md)). The CLI tests in `aegisq-cli` are not run |
 | Build profile | `[profile.mutants]` in `Cargo.toml`: the test profile with `opt-level = 1` and no debug info, to make each mutant's test run shorter |
 | Timeout | 3 × the unmutated test time (cargo-mutants' `timeout_multiplier`) |
-| Mutants | engine.rs 339, resolve.rs 516 (`cargo mutants --list`) |
+| Mutants | engine.rs 339, resolve.rs 540 (`cargo mutants --list`) |
 
 cargo-mutants works on a copy of the tree. No mutant is ever written into the repository, so the G-SEC-gated files `engine.rs` and `resolve.rs` are not changed.
 
@@ -85,7 +85,7 @@ The runs were paused (SIGSTOP) while `scripts/verify.sh` ran, from 19:37 to 19:5
 
 `engine.rs` and `resolve.rs` are the same in all four trees: only tests, xtask and documents changed.
 
-### resolve.rs: done, 2026-12-22
+### resolve.rs before the FP-7 fix: done, 2026-12-22
 
 | | Mutants |
 |---|---|
@@ -106,15 +106,31 @@ Runs 1 and 2 were paused while `scripts/verify.sh` ran (23:18 to 23:32, 01:35 to
 
 **The mutant without a result.** `delete !` in `Checker::coverings` (line 1646) makes the search grow without end. In run 2 the system killed its test run at 13.9 GB of memory. cargo-mutants records that as a failure in none of its lists, and `cargo xtask mutants` said nothing about it. The gate now compares the lists with the run's own list of mutants, and counts one without a result as a survivor. The `engine.rs` totals add up to all 339 mutants, so none was lost there. From run 3 on, the runs have a memory limit (section 2). The mutant's tests then fail with an allocation error, and it counts as caught.
 
-### resolve.rs after the FP-7 fix, 2026-12-22: changed lines only
+### resolve.rs after the FP-7 fix: done, 2026-12-22
 
-The table above is for `resolve.rs` before the FP-7 fix (FORMAL_POLICY_SPEC section 15), which changed the file. It now has 540 mutants. Only the 55 on lines the fix changed were run again (`cargo mutants --in-diff`, `--jobs 2`):
+The table above is for `resolve.rs` before the FP-7 fix (FORMAL_POLICY_SPEC section 15), which changed the file. It now has 540 mutants, and all of them were run on the new code:
 
-1. **First pass**, on `9757b85…`: 30 caught, 8 unviable, 17 missed, none timed out. One of the 17 was already listed. Fourteen changed what a step counts. One merged transform flows that transform different categories, which can hide a loosening. One is equivalent.
-2. **Second pass** (`--iterate`), on `b46258a…`, with new tests: 14 caught, 3 missed. The mutant that merges the transform flows was still missed: the new test for it was refused because of an example the search finds without that flow.
-3. **Third pass** (`--iterate --jobs 3`), on `dba4b4e…`, with that test corrected: 1 caught, 2 missed, both listed. `cargo xtask mutants --check` on its results exits 0. In all: 45 caught, 8 unviable, 2 missed.
+| | Mutants |
+|---|---|
+| Caught | 502 |
+| Unviable (do not compile) | 28 |
+| Missed, listed in `survivors.txt` | 10 |
+| Timed out, or without a result | 0 |
+| **Total** | **540** |
 
-The other 485 mutants have not been run on the new code. A full run is needed before the first table can be said to hold for it.
+The results come from three runs with `--jobs 2` in one `--out` directory. `resolve.rs` is the same in all three trees.
+
+1. **Run 1**, from 10:23 to 15:45 UTC, on `5840d72…`: 491 caught, 28 unviable, 11 missed, 10 timed out. It was paused while `scripts/verify.sh` ran (10:59 to 11:25, 11:46 to 12:06, 12:19 to 12:39, 12:47 to 13:07 and 13:15 to 13:35 UTC).
+2. **Run 2** (`--iterate`), from 15:46 to 15:59 UTC, on `02c66d9…`, neither paused nor sharing the machine with another run, re-tested those 21: all ten timeouts were caught, so they came from the pauses. The same 11 were missed.
+3. **Run 3** (`--iterate`), from 16:01 to 16:08 UTC, on `02c66d9…` with the new test below, re-tested the 11: 1 caught, 10 missed. `cargo xtask mutants` exits 0 with the ten entries now listed.
+
+In the logs of runs 1 and 2, 500 of the 501 caught mutants failed a named test. The other is the mutant without end described above (`delete !` in `Checker::coverings`, now line 1680), which ran into the memory limit.
+
+**One new survivor, killed with a test.** `>` → `==` in `Checker::step` (line 1469) stops the check only when the count of steps is exactly 100,000,000. The count goes up by more than one at a time, so it usually passes over that number, and a pair that is too large would be resolved instead of refused. The test for the limit, `policies_too_large_to_check_are_not_resolved`, did not notice: with its 1,200 flows, the count since the fix happens to reach exactly 100,000,000. It now also checks 1,199 flows, where the count passes over the limit. That case fails on the mutant (105,653,140 steps, and the pair is resolved) and passes on the code as it is.
+
+**Two entries removed.** `delete !` in `Checker::cell` (line 1580) and `<` → `<=` in `class_keys` are now caught, by the tests that count steps, which came with the FP-7 fix. Those tests see the extra or missing work, not a different decision.
+
+Before this full run, only the 55 mutants on the lines the fix changed had been run again (`cargo mutants --in-diff`), in three passes on `9757b85…`, `b46258a…` and `dba4b4e…`. In the first pass, fourteen of the 17 missed changed what a step counts, and one merged transform flows that transform different categories, which can hide a loosening. New tests killed them.
 
 Line numbers in the `resolve.rs` table of section 4 are those before the fix; `survivors.txt` has the current ones.
 
@@ -187,7 +203,7 @@ Run 4 left twelve survivors (agent-triaged 2026-12-22, unreviewed), with their r
 - **Ten are provisionally equivalent.**
 - **Two are not equivalent, and accepted:** they change by a little when the check gives up on a pair that is too large (`>` → `>=` in `step`; one step fewer for each decision). It still refuses such a pair.
 
-The FP-7 fix removed the line of the second accepted one, and added one provisionally equivalent survivor (`<=` → `>` in `distinct_lists`). The list still has twelve entries for `resolve.rs`: eleven provisionally equivalent and one accepted.
+The FP-7 fix removed the line of the second accepted one, and added one provisionally equivalent survivor (`<=` → `>` in `distinct_lists`). The full run after the fix removed two more (section 3). The list has ten entries for `resolve.rs`: nine provisionally equivalent and one accepted. The reason given for the entry in `reference_decision_parts` named line 1259; the survivor is at line 1262, and the reason now says so.
 
 **Two claims of equivalence were wrong.** The implementing agent had first judged the `witness_sets` guard (1760) and the merge of keyed entries (810) equivalent by reasoning. A test written for another mutant killed the first, which loosens the check. Checking the second against the code showed that it can change the effective policy's text. The other claims were then checked against the code again, by the same agent. This is why the list is provisional: an independent reviewer should try to break each entry.
 
