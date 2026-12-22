@@ -155,7 +155,7 @@ The only trace is the difference between `files_seen` and `files_scanned` in JSO
 | `--kms-export` file that is not an export | In no counter outside the tree, `not-recognised` in it; a warning |
 | More than 10,000 key resources or keys in one file | Analysed, a warning |
 
-**Fix:** each is now the coverage failure `unreadable`, with a warning, on disk and in archives. A `package.json` that starts with a byte-order mark is now read, as npm does; that can add findings. The changed code is in `lib.rs` and `deps.rs`, neither a gated path. Two gaps found on the way stay open (matrix C29, C30). Corpus figures have not been rerun for this fix.
+**Fix:** each is now the coverage failure `unreadable`, with a warning, on disk and in archives. A `package.json` that starts with a byte-order mark is now read, as npm does; that can add findings. The changed code is in `lib.rs` and `deps.rs`, neither a gated path. Two gaps found on the way stay open (matrix C29, C30). Corpus gates rerun at `e25a0d3` on 2026-12-22: no regression from either baseline (`cargo xtask corpus-eval` and `corpus-eval-ai`); holdout recall is still 0.114, with 5 of 44 labels found.
 
 **Not checked here, and needed before P1 step 5 is closed:** archives and container layers that are skipped or partly read; files over the size cap and binaries (these are counted in `skipped_too_large` and `skipped_binary`, but no text output mentions them); syntax-analysis fallbacks (`syntax_fallbacks`); unreadable files and permission errors; and files excluded by `--exclude`.
 
