@@ -1810,6 +1810,27 @@ fn a_reroute_with_the_lists_of_an_allow_before_it_is_still_searched() {
 }
 
 #[test]
+fn transforms_of_different_categories_are_searched_apart() {
+    // The org lets health data go out redacted and denies personal data.
+    // The project's two flows have the same lists; only the second one
+    // covers personal data, so the first cannot stand for it (FP-7).
+    let o = org();
+    let (start, end) = (o.find("[[flow]]").unwrap(), o.find("[mode]").unwrap());
+    let transform = |id: &str, lists: &str, categories: &str| {
+        us_flow(
+            id,
+            &format!("class = [\"public\"], {lists}"),
+            &format!("\"allow-with-transform\"\ntransform = {{ kind = \"redact\", categories = [\"{categories}\"] }}"),
+        )
+    };
+    let org = format!("{}{}\n{}", &o[..start], transform("health", "categories = [\"phi\"]", "phi"), &o[end..]);
+    let lists = "categories = [\"phi\", \"pii\"], source = [\"kb-articles\"]";
+    let (health, personal) = (transform("mine-health", lists, "phi"), transform("mine-personal", lists, "pii"));
+    ok(&org, &project(&org, &health));
+    refused_with(&org, &project(&org, &(health + &personal)), "flow-loosens");
+}
+
+#[test]
 fn flows_repeated_under_other_ids_change_no_result() {
     // The search makes candidates from one flow of each kind (FP-7). A copy
     // of every org flow under another id must leave each result as it was.

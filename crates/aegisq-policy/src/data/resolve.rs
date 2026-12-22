@@ -2170,22 +2170,29 @@ mod tests {
         assert!(!scopes_overlap(&s(Some("a"), Mode::Warn), &s(Some("b"), Mode::Warn)));
     }
 
-    /// The org fixture with `extra` after it, against a project that adds
-    /// nothing: the steps its checks take.
-    fn steps(extra: &str) -> u64 {
-        let org = format!("{}{extra}", include_str!("../../tests/data_policy/org.policy.toml"));
-        let Ok(Document::Policy(p)) = format::parse(org.as_bytes()) else { panic!("the org policy does not parse") };
-        let child = format!(
+    /// The org fixture with `extra` after it, and a project policy for it
+    /// with `body`.
+    fn pair(extra: &str, body: &str) -> (Box<DataPolicy>, Box<DataPolicy>) {
+        let parse = |text: String| match format::parse(text.as_bytes()) {
+            Ok(Document::Policy(p)) => p,
+            Ok(_) => panic!("not a policy"),
+            Err(e) => panic!("{e}"),
+        };
+        let p = parse(format!("{}{extra}", include_str!("../../tests/data_policy/org.policy.toml")));
+        let c = parse(format!(
             "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"project\"\nname = \"S\"\nproject = \"support\"\n\
-             extends = {{ sha256 = \"{}\" }}\n",
+             extends = {{ sha256 = \"{}\" }}\n{body}",
             p.sha256
-        );
-        let Ok(Document::Policy(c)) = format::parse(child.as_bytes()) else { panic!("the project policy does not parse") };
-        let e = resolve(org.as_bytes(), child.as_bytes()).expect("resolves").policy;
+        ));
+        (p, c)
+    }
+
+    /// The steps of checking the org fixture with `extra` against itself.
+    fn steps(extra: &str) -> u64 {
+        let (p, c) = pair(extra, "");
         let mut checker = Checker { steps: 0 };
         let mut refusals = Vec::new();
-        flows_enter_waivers(&mut checker, &p, &c, &e, &mut refusals).unwrap();
-        checker.outcomes(&p, &c, &e, &mut refusals).unwrap();
+        checker.outcomes(&p, &c, &p, &mut refusals).unwrap();
         assert!(refusals.is_empty());
         checker.steps
     }
@@ -2219,5 +2226,50 @@ mod tests {
         let lists = format!("categories = [\"pii\", \"phi\", \"pci\", \"source-code\", \"customer-content\"], detected = [{all}]");
         let wide = steps(&flows(1, &format!("{CELL}, {lists}"), "deny"));
         assert!(wide - base > 2 * 45 * 45 * CANDIDATE_STEPS, "{base} steps without the flow, {wide} with it");
+    }
+
+    #[test]
+    fn each_part_of_the_check_counts_what_it_does() {
+        let waivers: String = (0..3)
+            .map(|i| {
+                format!(
+                    "\n[[waiver]]\nid = \"w{i}\"\nloosens = \"flow\"\ngrant = {{ class = [\"internal\"], destination = [\"anthropic-us\"], \
+                     categories = [\"pii\", \"phi\"], outcome = \"allow\" }}\napproved_by = \"A person\"\nreason = \"evaluation\"\n\
+                     granted_on = 2027-01-01\nuntil = 2027-01-31\n"
+                )
+            })
+            .collect();
+        let lists = "destination = [\"internal-llm\", \"anthropic-us\"], categories = [\"pii\", \"phi\", \"pci\"], \
+                     source = [\"payments-db\", \"kb-articles\"], detected = [\"email\", \"iban\"]";
+        let (p, c) = pair(&(waivers + &flows(2, lists, "allow")), &flows(1, "class = [\"public\"]", "deny"));
+        let flow = p.file.flow.last().unwrap();
+        assert_eq!(listed_values(flow), 2 + 3 + 2 + 2);
+        let (scopes, limits, waivers) = (1, 1, 3);
+        assert_eq!((p.file.limit.len(), p.file.waiver.len()), (limits, waivers));
+
+        // A witness set for each choice of one value from each list.
+        let mut checker = Checker { steps: 0 };
+        let nothing = Fact::none();
+        assert_eq!(checker.witness_sets(flow, &nothing).unwrap().len(), 3 * 2 * 2);
+        assert_eq!(checker.steps, 12 * CANDIDATE_STEPS);
+
+        // Nothing to cover: one look over the two flows.
+        let mut checker = Checker { steps: 0 };
+        assert_eq!(checker.coverings(&[(flow, 0), (flow, 0)], &nothing).unwrap().len(), 1);
+        assert_eq!(checker.steps, 2 + 1);
+
+        // Each class the data leaves reads the scopes, limits and waivers;
+        // then each waiver compares its categories with the added ones.
+        let mut change = Change::new("", Class::Restricted);
+        change.pre.class = Class::Internal;
+        change.categories = BTreeSet::from(["pii", "phi", "pci"]);
+        let mut checker = Checker { steps: 0 };
+        class_keys(&mut checker, &p, &change, &mut Vec::new()).unwrap();
+        assert_eq!(checker.steps, (2 * (scopes + limits + waivers) + waivers * (1 + 3 * 2)) as u64);
+
+        // Each project flow against each waiver reads the destinations.
+        let mut checker = Checker { steps: 0 };
+        flows_enter_waivers(&mut checker, &p, &c, &p, &mut Vec::new()).unwrap();
+        assert_eq!(checker.steps, waivers as u64 * (CANDIDATE_STEPS + p.file.destination.len() as u64));
     }
 }
