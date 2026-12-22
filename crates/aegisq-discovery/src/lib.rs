@@ -893,18 +893,15 @@ fn scan_bytes_xref(
     let lname = file_name.to_ascii_lowercase();
     if lname.ends_with(".pub") || lname.starts_with("authorized_keys") || lname.starts_with("known_hosts") {
         kinds.push("ssh-keys");
-        let f = material::scan_ssh_public_keys(rel_path, &text);
-        // An RSA key that does not decode was not read, as in a PEM file
-        // (C32), nor was a key of an unknown type (C33). Source code with such a name may only quote a key.
-        if lang.is_none() {
-            let damaged = f.iter().filter(|f| material::is_undecoded_rsa_key(f)).count() + material::unread_ssh_lines(&text);
-            if damaged > 0 {
-                unread = true;
-                session
-                    .warn(rel_path, format!("{damaged} SSH public key(s) not analysed: of a type AegisQ does not know, or not readable"));
-            }
+        // An RSA key or a certificate that does not decode was not read, as in
+        // a PEM file (C32), nor was a key of an unknown type (C33). Source
+        // code with such a name may only quote a key.
+        let damaged = if lang.is_none() { material::unread_ssh_lines(&text) } else { 0 };
+        if damaged > 0 {
+            unread = true;
+            session.warn(rel_path, format!("{damaged} SSH public key(s) not analysed: of a type AegisQ does not know, or not readable"));
         }
-        out.extend(f);
+        out.extend(material::scan_ssh_public_keys(rel_path, &text));
     }
 
     if !kinds.is_empty() {
