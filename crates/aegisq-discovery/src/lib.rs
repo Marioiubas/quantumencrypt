@@ -865,13 +865,21 @@ fn scan_bytes_xref(
     }
     if text.contains("-----BEGIN ") {
         let f = material::scan_pem_text(rel_path, &text, now);
-        // A PEM file whose blocks are of kinds AegisQ reads and gave nothing.
-        // Other files may only quote a header.
-        let is_pem = text.trim_start().starts_with("-----BEGIN ") || matches!(ext.as_deref(), Some("pem" | "der" | "cer" | "crt" | "cert"));
-        if f.is_empty() && is_pem && READ_PEM_LABELS.iter().any(|l| text.contains(&format!("-----BEGIN {l}-----"))) {
+        // In a PEM file every block gives one finding, or it was not read:
+        // its kind is not one AegisQ decodes (a certificate request, a CRL,
+        // DH parameters, PGP, ...) or it does not decode (C29). Other files
+        // may only quote a header.
+        let is_pem = text.trim_start().starts_with("-----BEGIN ")
+            || matches!(ext.as_deref(), Some("pem" | "der" | "cer" | "crt" | "cert" | "csr" | "crl"));
+        let blocks = text.matches("-----BEGIN ").count();
+        if is_pem && f.len() < blocks {
             unread = true;
-            session.warn(rel_path, "no readable certificate or public key in this PEM file: its content was not analysed");
-        } else {
+            session.warn(
+                rel_path,
+                format!("{} of {blocks} PEM blocks not analysed: of a kind AegisQ does not read, or not readable", blocks - f.len()),
+            );
+        }
+        if !is_pem || !f.is_empty() {
             kinds.push("pem");
         }
         out.extend(f);
@@ -899,9 +907,6 @@ fn scan_bytes_xref(
     }
     out
 }
-
-/// The PEM blocks [`material::scan_pem_text`] decodes.
-const READ_PEM_LABELS: [&str; 3] = ["CERTIFICATE", "PUBLIC KEY", "RSA PUBLIC KEY"];
 
 fn build_excludes(patterns: &[String]) -> Result<GlobSet, ScanError> {
     let mut b = GlobSetBuilder::new();

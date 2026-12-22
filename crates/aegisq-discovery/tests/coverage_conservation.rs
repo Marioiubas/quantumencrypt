@@ -33,6 +33,15 @@ use Class::{Analysed, Excluded, Failure};
 
 const BAD_PEM: &[u8] = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
 
+/// An Ed25519 public key (SPKI) of 32 bytes of text.
+const PUBLIC_PEM: &str =
+    "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAQUVHSVNRLVRFU1QtT05MWS1OT1QtQS1SRUFMLUtFWSE=\n-----END PUBLIC KEY-----\n";
+
+/// A PEM block of a kind AegisQ does not decode.
+fn other_pem(label: &str) -> String {
+    format!("-----BEGIN {label}-----\nAAAA\n-----END {label}-----\n")
+}
+
 fn zip(name: &str, content: &[u8]) -> Vec<u8> {
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
@@ -54,6 +63,7 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("a.jks", b"\xfe\xed\xfe\xed\0\0\0\x02body".to_vec(), Analysed),
         // Version 52 and an empty constant pool.
         ("Empty.class", b"\xca\xfe\xba\xbe\0\0\0\x34\0\x01".to_vec(), Analysed),
+        ("public.pem", b(PUBLIC_PEM), Analysed),
         ("notes.txt", b("nothing here\n"), Excluded("not-recognised")),
         ("empty.crt", vec![], Excluded("not-recognised")),
         ("blob.bin", vec![0, 1, 2, 0], Excluded("binary")),
@@ -64,6 +74,9 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("junk.cer", vec![0x30, 0x82, 0xff, 0xff, 0], Failure("unreadable")),
         ("key.der", vec![0x30, 0x03, 2, 1, 0], Failure("unreadable")),
         ("bad.pem", BAD_PEM.to_vec(), Failure("unreadable")),
+        ("request.csr", format!("Certificate Request:\n{}", other_pem("CERTIFICATE REQUEST")).into_bytes(), Failure("unreadable")),
+        ("release.asc", other_pem("PGP SIGNATURE").into_bytes(), Failure("unreadable")),
+        ("part.pem", format!("{PUBLIC_PEM}{}", other_pem("DH PARAMETERS")).into_bytes(), Failure("unreadable")),
         ("bad.tf", b("resource \"x\" {\n"), Failure("unreadable")),
         ("bad.tfstate", b("not json\n"), Failure("unreadable")),
         ("old.tfstate", b("{\"version\": 3}\n"), Failure("unreadable")),
@@ -152,6 +165,45 @@ fn each_kind_of_file_is_accounted_for() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// In a PEM file, every block gives a finding or is counted as not read (C29).
+#[test]
+fn every_pem_block_is_read_or_reported() {
+    let private = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
+    let bad = String::from_utf8(BAD_PEM.to_vec()).unwrap();
+    // The blocks, and whether each is read.
+    let mut blocks = vec![(PUBLIC_PEM.to_string(), true), (private.to_string(), true), (bad, false)];
+    // The end of the block is missing.
+    blocks.push((PUBLIC_PEM.replace("END", "FIN"), false));
+    for label in ["CERTIFICATE REQUEST", "X509 CRL", "DH PARAMETERS", "EC PUBLIC KEY", "TRUSTED CERTIFICATE", "PGP PUBLIC KEY BLOCK"] {
+        blocks.push((other_pem(label), false));
+    }
+    let expect = |name: &str, text: &str, findings: usize, not_read: usize, all: usize| {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), name, text.as_bytes());
+        let r = scan(d.path(), &options()).unwrap();
+        assert_eq!((r.findings.len(), r.stats.skipped_unreadable), (findings, usize::from(not_read > 0)), "{text}");
+        let warning = format!("{name}: {not_read} of {all} PEM blocks ");
+        assert_eq!(r.warnings.iter().any(|w| w.starts_with(&warning)), not_read > 0, "{:?}", r.warnings);
+        assert_eq!(r.stats.incomplete_because().is_empty(), not_read == 0, "{text}");
+    };
+    for (a, a_read) in &blocks {
+        expect("k.pem", a, usize::from(*a_read), usize::from(!a_read), 1);
+        for (b, b_read) in &blocks {
+            // A block without its end takes in the next one up to its end.
+            if a.contains("FIN") {
+                continue;
+            }
+            let read = usize::from(*a_read) + usize::from(*b_read);
+            expect("k.pem", &format!("# two blocks\n{a}{b}"), read, 2 - read, 2);
+        }
+    }
+    // Not a PEM file: text that quotes a header.
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), "README.md", b"A request starts with -----BEGIN CERTIFICATE REQUEST-----.\n");
+    let r = scan(d.path(), &options()).unwrap();
+    assert_eq!((r.stats.skipped_unreadable, r.warnings.len()), (0, 0), "{:?}", r.warnings);
 }
 
 /// Scan a tree of `files` (indices into [`kinds`], with their directories)
