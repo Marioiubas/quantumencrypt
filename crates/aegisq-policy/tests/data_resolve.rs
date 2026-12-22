@@ -1437,3 +1437,94 @@ fn a_project_category_is_added_after_the_orgs_once() {
     let r = ok(&org, &child);
     assert_eq!(r.policy.categories(), ["pii", "phi", "pci", "source-code", "customer-content", "hr"]);
 }
+
+#[test]
+fn a_flow_loosens_refusal_names_the_fact_and_both_outcomes() {
+    let org = org();
+    for (outcome, after) in [
+        ("outcome = \"allow\"", "allow"),
+        ("outcome = \"warn\"", "warn"),
+        ("outcome = \"reroute\"\nreroute_to = \"internal-llm\"", "reroute"),
+    ] {
+        let child = project(
+            &org,
+            &format!("[[flow]]\nid = \"conf-to-anthropic\"\nmatch = {{ class = [\"confidential\"], destination = [\"anthropic-us\"] }}\n{outcome}\n"),
+        );
+        let msg = refused_with(&org, &child, "flow-loosens");
+        let want = format!(
+            "for confidential data with categories [(any other category)] sent to 'anthropic-us' for llm.chat, \
+             the org decides deny but the effective policy decides {after};"
+        );
+        assert!(msg.contains(&want), "{msg}");
+    }
+}
+
+#[test]
+fn hiding_a_destination_drops_only_its_mode_scopes() {
+    let org = org_with(
+        "scopes = [{ project = \"payments\", mode = \"fail-closed\" }]",
+        "scopes = [{ project = \"payments\", mode = \"fail-closed\" }, { destination = \"anthropic-us\", mode = \"warn\" }, { destination = \"openai-eu-gpt\", mode = \"warn\" }]",
+    );
+    let r = ok(&org, &project(&org, "hide_destinations = [\"anthropic-us\"]\n"));
+    let scopes = r.policy.file.mode.as_ref().unwrap().scopes.as_ref().unwrap();
+    let kept: Vec<Option<&str>> = scopes.iter().map(|s| s.destination.as_deref()).collect();
+    assert_eq!(kept, [None, Some("openai-eu-gpt")]);
+}
+
+#[test]
+fn reference_a_flow_waiver_does_not_keep_a_lapsed_declaration() {
+    // anthropic-us lapses after 2027-05-30; its retention is then unknown,
+    // so a flow that requires `days:30` no longer holds. Only a destination
+    // waiver keeps the declaration; a flow waiver naming the destination
+    // lowers the decision it finds.
+    let flow = "\n[[flow]]\nid = \"internal-to-us\"\nmatch = { class = [\"internal\"], destination = [\"anthropic-us\"] }\n\
+                require = { retention = [\"days:30\"] }\noutcome = \"allow\"\n";
+    let w = |id: &str, loosens: &str, grant: &str| {
+        format!(
+            "\n[[waiver]]\nid = \"{id}\"\nloosens = \"{loosens}\"\ngrant = {{ {grant} }}\nscope = {{ project = \"support\" }}\n\
+             approved_by = \"Example Approver\"\nreason = \"Synthetic example\"\ngranted_on = 2027-05-15\nuntil = 2027-06-30\n"
+        )
+    };
+    let at = |extra: &str| {
+        let p = policy(&(org() + flow + extra));
+        let d = resolve::reference_decision_waived(
+            &p,
+            Class::Internal,
+            &["pii"].into(),
+            &Default::default(),
+            &Default::default(),
+            "anthropic-us",
+            format::Operation::LlmChat,
+            time::macros::date!(2027 - 06 - 15),
+            resolve::ReferenceScope { project: Some("support"), env: None },
+        );
+        (d.outcome, d.waivers)
+    };
+    assert_eq!(at(""), (format::Outcome::Deny, vec![]));
+    assert_eq!(at(&w("keep-us", "destination", "destination = [\"anthropic-us\"]")), (format::Outcome::Allow, vec![]));
+    let warn = w("warn-us", "flow", "class = [\"internal\"], destination = [\"anthropic-us\"], outcome = \"warn\"");
+    assert_eq!(at(&warn), (format::Outcome::Warn, vec!["warn-us".to_string()]));
+}
+
+#[test]
+fn reference_a_reroute_to_a_tee_required_target_denies() {
+    let flows = "\n[[flow]]\nid = \"conf-phi-stays-internal\"\nmatch = { class = [\"confidential\"], categories = [\"phi\"], destination = [\"openai-eu-gpt\"] }\n\
+                 outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+                 [[flow]]\nid = \"conf-internal\"\nmatch = { class = [\"confidential\"], destination = [\"internal-llm\"] }\noutcome = \"allow\"\n";
+    let at = |org: String| {
+        let d = resolve::reference_decision(
+            &policy(&(org + flows)),
+            Class::Confidential,
+            &["phi"].into(),
+            &Default::default(),
+            &Default::default(),
+            "openai-eu-gpt",
+            format::Operation::LlmChat,
+            time::macros::date!(2027 - 02 - 01),
+        );
+        (d.outcome, d.reroute_to)
+    };
+    assert_eq!(at(org()), (format::Outcome::Reroute, Some("internal-llm".to_string())));
+    let tee = org_with("region = \"eu-central\"", "region = \"eu-central\"\ntee = \"required\"");
+    assert_eq!(at(tee), (format::Outcome::Deny, None));
+}
