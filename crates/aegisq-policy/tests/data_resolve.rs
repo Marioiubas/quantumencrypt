@@ -1791,6 +1791,55 @@ fn policies_too_large_to_check_are_not_resolved() {
 }
 
 #[test]
+fn a_reroute_with_the_lists_of_an_allow_before_it_is_still_searched() {
+    // The org denies personal data that also comes from a source its allow
+    // does not name. The project's reroute matches it anyway. Its allow has
+    // the same lists and comes first; it cannot stand for the reroute
+    // (FP-7), since the allow leaves the other source uncovered.
+    let o = org();
+    let (start, end) = (o.find("[[flow]]").unwrap(), o.find("[mode]").unwrap());
+    let broad =
+        us_flow("two-sources", "class = [\"public\"], categories = [\"pii\"], source = [\"payments-db\", \"kb-articles\"]", "\"allow\"");
+    let org = format!("{}{broad}\n{}", &o[..start], &o[end..]);
+    let lists = "class = [\"public\"], categories = [\"pii\"], source = [\"kb-articles\"]";
+    let allow = us_flow("mine", lists, "\"allow\"");
+    ok(&org, &project(&org, &allow));
+    let reroute = us_flow("mine-internal", lists, "\"reroute\"\nreroute_to = \"internal-llm\"");
+    refused_with(&org, &project(&org, &reroute), "flow-loosens");
+    refused_with(&org, &project(&org, &(allow + &reroute)), "flow-loosens");
+}
+
+#[test]
+fn flows_repeated_under_other_ids_change_no_result() {
+    // The search makes candidates from one flow of each kind (FP-7). A copy
+    // of every org flow under another id must leave each result as it was.
+    let mut g = Gen(0xF7);
+    let (mut resolved, mut refused) = (0, 0);
+    for _ in 0..150 {
+        let org = gen_org(&mut g);
+        let child = gen_child(&mut g, &org);
+        let at = org.find("[[flow]]").expect("a flow");
+        let end = org[at..].find("\n[mode]").map_or(org.len(), |i| at + i);
+        let copies = org[at..end].replace("id = \"", "id = \"copy-");
+        let twice = format!("{org}\n{copies}");
+        let codes = |o: &str, c: &str| match resolve::resolve(o.as_bytes(), c.as_bytes()) {
+            Ok(_) => Vec::new(),
+            Err(ResolveError::Refused(r)) => r.into_iter().map(|x| (x.code, x.location)).collect(),
+            Err(e) => panic!("{e}\n{o}"),
+        };
+        let child2 = child.replace(&sha256_hex(org.as_bytes()), &sha256_hex(twice.as_bytes()));
+        let (one, two) = (codes(&org, &child), codes(&twice, &child2));
+        assert_eq!(one, two, "{org}\n---\n{child}");
+        if one.is_empty() {
+            resolved += 1;
+        } else {
+            refused += 1;
+        }
+    }
+    assert!(resolved >= 10 && refused >= 10, "{resolved} resolved, {refused} refused");
+}
+
+#[test]
 fn reference_a_reroute_carries_only_the_transform_flows_as_protections() {
     // The warn matches the request only through two different parts. It is
     // no protection of the destination, so it does not block the reroute.

@@ -137,13 +137,22 @@ use super::format::{
 };
 use crate::rules::Action;
 use globset::GlobBuilder;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use time::Date;
 
-/// The search for a counterexample stops, and the pair is refused, after
-/// this many flow evaluations.
-pub const MAX_CHECK_STEPS: u64 = 50_000_000;
+/// The checks of the merged policy stop, and the pair is refused, after
+/// this many steps. One step is about one flow evaluation; every loop
+/// whose length the policies choose counts its work (FP-7). Before FP-7 the
+/// limit was 50 million flow evaluations with the rest uncounted.
+pub const MAX_CHECK_STEPS: u64 = 100_000_000;
+
+/// How many listed values a flow evaluation may compare for one more step.
+const VALUES_PER_STEP: u64 = 32;
+
+/// The steps one candidate set of facts costs to build and look up, beside
+/// the flow evaluations of deciding it.
+const CANDIDATE_STEPS: u64 = 16;
 
 /// The first lines of every effective policy.
 pub const EFFECTIVE_HEADER: &str = "# Effective data policy written by `aegisq policy resolve` (experimental, UNREVIEWED).\n\
@@ -185,7 +194,7 @@ pub enum ResolveError {
     NoDefaultClass,
     #[error("the project policy goes beyond what its org policy allows; nothing was resolved:\n{}", list(.0))]
     Refused(Vec<Refusal>),
-    #[error("the policies are too large to check every outcome (more than {MAX_CHECK_STEPS} evaluations); nothing was resolved")]
+    #[error("the policies are too large to check every outcome (more than {MAX_CHECK_STEPS} steps); nothing was resolved")]
     TooComplex,
     #[error("internal error: the effective policy does not load ({0}); nothing was written")]
     Internal(String),
@@ -262,8 +271,8 @@ fn resolve_loaded(parent: &[u8], p: &DataPolicy, child: &[u8], c: &DataPolicy) -
         Err(err) => return Err(ResolveError::Internal(err.to_string())),
     };
 
-    flows_enter_waivers(p, c, &e, &mut refusals);
     let mut checker = Checker { steps: 0 };
+    flows_enter_waivers(&mut checker, p, c, &e, &mut refusals)?;
     checker.outcomes(p, c, &e, &mut refusals)?;
     if !refusals.is_empty() {
         return Err(ResolveError::Refused(refusals));
@@ -1022,17 +1031,24 @@ impl<'a> Change<'a> {
 struct Side<'a> {
     policy: &'a DataPolicy,
     flows: Vec<&'a Flow>,
+    /// The policy's destinations by id (the parser refuses a repeated id).
+    destinations: HashMap<&'a str, &'a Destination>,
+    /// The steps one decision on these flows costs.
+    cost: u64,
 }
 
 impl<'a> Side<'a> {
     fn new(policy: &'a DataPolicy) -> Self {
-        Side { policy, flows: policy.file.flow.iter().collect() }
+        let flows: Vec<&Flow> = policy.file.flow.iter().collect();
+        let values: u64 = flows.iter().map(|f| listed_values(f)).sum();
+        let destinations = policy.file.destination.iter().map(|d| (d.id.as_str(), d)).collect();
+        Side { policy, destinations, cost: 1 + flows.len() as u64 + values / VALUES_PER_STEP, flows }
     }
 
     /// The flow's outcome for `class` data sent to `dest`: deny when its
     /// require, or the class's own require (section 5.4), is not met.
     fn outcome(&self, f: &Flow, class: Class, dest: &str, lapsed: bool) -> u8 {
-        if let Some(d) = self.policy.destination(dest) {
+        if let Some(d) = self.destinations.get(dest) {
             let as_of = if lapsed { d.review_by.0.next_day().unwrap_or(Date::MAX) } else { d.review_by.0 };
             let class_req = self.policy.file.class.get(class).and_then(|c| c.require.as_ref());
             if f.require.iter().chain(class_req).any(|req| !req.met_by(d, as_of)) {
@@ -1044,7 +1060,7 @@ impl<'a> Side<'a> {
 
     /// Whether the flow's own `require` (not its class's) is met at `dest`.
     fn own_met(&self, f: &Flow, dest: &str, lapsed: bool) -> bool {
-        let Some(d) = self.policy.destination(dest) else { return true };
+        let Some(d) = self.destinations.get(dest) else { return true };
         let as_of = if lapsed { d.review_by.0.next_day().unwrap_or(Date::MAX) } else { d.review_by.0 };
         f.require.iter().all(|req| req.met_by(d, as_of))
     }
@@ -1491,7 +1507,7 @@ impl Checker {
                     ),
                 );
             }
-            class_keys(e, &ch, out);
+            class_keys(self, e, &ch, out)?;
         }
         Ok(())
     }
@@ -1537,18 +1553,25 @@ impl Checker {
         lapsed_a: bool,
         lapsed_b: bool,
     ) -> Result<Option<Violation>, ResolveError> {
+        self.step(a.cost + b.cost)?;
         let after = class.max(change.floor);
         let b_flows: Vec<&Flow> = b.flows.iter().filter(|f| single(&f.matcher, class, dest, op)).copied().collect();
         let a_flows: Vec<(&Flow, u8)> =
             a.flows.iter().filter(|f| single(&f.matcher, after, dest, op)).map(|f| (*f, a.outcome(f, after, &dest.id, lapsed_a))).collect();
         let pre = &change.pre;
+        // Flows with the same lists make the same candidates: one of each
+        // stands for all (FP-7). The decisions below still read every flow.
+        let b_lists = distinct_lists(b_flows.iter().map(|f| (*f, 0)));
+        let a_lists = distinct_lists(a_flows.iter().copied());
+        let (a_permissive, a_restrictive): (Vec<_>, Vec<_>) = a_lists.iter().copied().partition(|(_, o)| *o <= TRANSFORM);
 
         // Every value a list of either side names, in each dimension, and
         // one that none names: those are decided alike, so one stands for all.
         let mut cats: BTreeSet<&str> = BTreeSet::from([OTHER_CATEGORY, UNCATEGORISED_CATEGORY]);
         let mut srcs: BTreeSet<&str> = BTreeSet::new();
         let mut dets: BTreeSet<&str> = BTreeSet::new();
-        for f in b_flows.iter().copied().chain(a_flows.iter().map(|(f, _)| *f)) {
+        for (f, _) in b_lists.iter().chain(&a_lists) {
+            self.step(listed_values(f))?;
             cats.extend(f.matcher.categories.iter().flatten().map(String::as_str));
             cats.extend(f.transform.iter().flat_map(|t| t.categories.iter().flatten()).map(String::as_str));
             srcs.extend(f.matcher.source.iter().flatten().map(String::as_str));
@@ -1566,11 +1589,17 @@ impl Checker {
         // What `b` decides: a witness of one of its flows, or a value none
         // of its permissive flows may cover, or nothing.
         let mut certs: Vec<Vec<Elem>> = vec![Vec::new()];
-        for f in &b_flows {
+        let mut made: HashSet<Vec<Elem>> = HashSet::new();
+        for (f, _) in &b_lists {
             for c in pick(&f.matcher.categories) {
                 for s in pick(&f.matcher.source) {
                     for d in pick(&f.matcher.detected) {
-                        certs.push(c.map(Elem::Category).into_iter().chain(s.map(Elem::Source)).chain(d.map(Elem::Detected)).collect());
+                        self.step(CANDIDATE_STEPS)?;
+                        let cert: Vec<Elem> =
+                            c.map(Elem::Category).into_iter().chain(s.map(Elem::Source)).chain(d.map(Elem::Detected)).collect();
+                        if made.insert(cert.clone()) {
+                            certs.push(cert);
+                        }
                     }
                 }
             }
@@ -1589,7 +1618,8 @@ impl Checker {
                 let mut fact = base.clone();
                 fact.categories.extend(c0);
                 for t0 in change.apply(&fact) {
-                    for adds in self.a_certs(&a_flows, &t0)? {
+                    for adds in self.a_certs(&a_restrictive, &a_permissive, &t0)? {
+                        self.step(CANDIDATE_STEPS)?;
                         let (mut f, mut moved) = (fact.clone(), t0.clone());
                         f.extend(adds.iter().copied());
                         moved.extend(adds.iter().copied());
@@ -1611,12 +1641,17 @@ impl Checker {
     /// The certificates for what `a` decides on `t`, the facts after the
     /// change: nothing; a witness of one restrictive flow; or a covering of
     /// every element by permissive flows ([`Checker::coverings`]).
-    fn a_certs<'f>(&mut self, a_flows: &[(&'f Flow, u8)], t: &Fact<'f>) -> Result<Vec<Vec<Elem<'f>>>, ResolveError> {
+    fn a_certs<'f>(
+        &mut self,
+        restrictive: &[(&'f Flow, u8)],
+        permissive: &[(&'f Flow, u8)],
+        t: &Fact<'f>,
+    ) -> Result<Vec<Vec<Elem<'f>>>, ResolveError> {
         let mut out = vec![Vec::new()];
-        for (g, _) in a_flows.iter().filter(|(_, o)| *o >= REROUTE) {
-            out.extend(witness_sets(g, t));
+        for (g, _) in restrictive {
+            out.extend(self.witness_sets(g, t)?);
         }
-        out.extend(self.coverings(a_flows, t)?);
+        out.extend(self.coverings(permissive, t)?);
         Ok(out)
     }
 
@@ -1628,13 +1663,12 @@ impl Checker {
     /// match; a witness value is itself an element to cover. A smallest
     /// counterexample is made of such witnesses (each chosen from the
     /// counterexample's own facts), so the search stays exact.
-    fn coverings<'f>(&mut self, a_flows: &[(&'f Flow, u8)], t: &Fact<'f>) -> Result<Vec<Vec<Elem<'f>>>, ResolveError> {
-        let perm: Vec<(&Flow, u8)> = a_flows.iter().filter(|(_, o)| *o <= TRANSFORM).copied().collect();
+    fn coverings<'f>(&mut self, perm: &[(&'f Flow, u8)], t: &Fact<'f>) -> Result<Vec<Vec<Elem<'f>>>, ResolveError> {
         let mut out = Vec::new();
         let mut seen: HashSet<(BTreeSet<Elem>, Vec<usize>)> = HashSet::new();
         let mut stack: Vec<(BTreeSet<Elem>, Vec<usize>)> = vec![(BTreeSet::new(), Vec::new())];
         while let Some((adds, chosen)) = stack.pop() {
-            self.step(1)?;
+            self.step(perm.len() as u64 + 1)?;
             let mut full = t.clone();
             full.extend(adds.iter().copied());
             let uncovered = full.elems().find(|e| !chosen.iter().any(|&i| covers_elem(perm[i].0, perm[i].1, *e)));
@@ -1646,7 +1680,7 @@ impl Checker {
                 if !covers_elem(g, *o, e) {
                     continue;
                 }
-                for w in witness_sets(g, &full) {
+                for w in self.witness_sets(g, &full)? {
                     let mut adds2 = adds.clone();
                     adds2.extend(w);
                     let mut chosen2 = chosen.clone();
@@ -1655,6 +1689,31 @@ impl Checker {
                     if seen.insert((adds2.clone(), chosen2.clone())) {
                         stack.push((adds2, chosen2));
                     }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The ways to make `g` match facts that already hold `t`: for each list
+    /// `t` does not meet yet, one of its values. They are counted before they
+    /// are built, so a pair that is refused does not fill memory first.
+    fn witness_sets<'f>(&mut self, g: &'f Flow, t: &Fact) -> Result<Vec<Vec<Elem<'f>>>, ResolveError> {
+        fn need<'f>(l: &'f Option<Vec<String>>, have: &BTreeSet<&str>) -> Vec<Option<&'f str>> {
+            match l {
+                Some(v) if !v.iter().any(|x| have.contains(x.as_str())) => v.iter().map(|x| Some(x.as_str())).collect(),
+                _ => vec![None],
+            }
+        }
+        let cats = need(&g.matcher.categories, &t.categories);
+        let srcs = need(&g.matcher.source, &t.sources);
+        let dets = need(&g.matcher.detected, &t.detected);
+        self.step(CANDIDATE_STEPS * (cats.len() * srcs.len() * dets.len()) as u64)?;
+        let mut out = Vec::new();
+        for c in &cats {
+            for s in &srcs {
+                for d in &dets {
+                    out.push(c.map(Elem::Category).into_iter().chain(s.map(Elem::Source)).chain(d.map(Elem::Detected)).collect());
                 }
             }
         }
@@ -1680,7 +1739,7 @@ impl Checker {
         op: Operation,
         lapsed: bool,
     ) -> Result<Dec, ResolveError> {
-        self.step(side.flows.len() as u64 + 1)?;
+        self.step(side.cost)?;
         let one = [f.clone()];
         let views = if views.is_empty() { &one[..] } else { views };
         // A transform flow applies only where its match holds on a view;
@@ -1752,24 +1811,25 @@ fn covers_elem(g: &Flow, o: u8, e: Elem) -> bool {
     }
 }
 
-/// The ways to make `g` match facts that already hold `t`: for each list
-/// `t` does not meet yet, one of its values.
-fn witness_sets<'f>(g: &'f Flow, t: &Fact) -> Vec<Vec<Elem<'f>>> {
-    fn need<'f>(l: &'f Option<Vec<String>>, have: &BTreeSet<&str>) -> Vec<Option<&'f str>> {
-        match l {
-            Some(v) if !v.iter().any(|x| have.contains(x.as_str())) => v.iter().map(|x| Some(x.as_str())).collect(),
-            _ => vec![None],
-        }
-    }
-    let mut out = Vec::new();
-    for c in need(&g.matcher.categories, &t.categories) {
-        for s in need(&g.matcher.source, &t.sources) {
-            for d in need(&g.matcher.detected, &t.detected) {
-                out.push(c.map(Elem::Category).into_iter().chain(s.map(Elem::Source)).chain(d.map(Elem::Detected)).collect());
-            }
-        }
-    }
-    out
+/// The flows of `flows` whose lists differ, the first of each, permissive
+/// and restrictive ones apart (by their outcome): the categories, sources and detections it matches and, for a transform, the
+/// categories it transforms. Two flows alike in these
+/// have the same witnesses and cover the same elements.
+fn distinct_lists<'f>(flows: impl Iterator<Item = (&'f Flow, u8)>) -> Vec<(&'f Flow, u8)> {
+    let mut seen = HashSet::new();
+    flows
+        .filter(|(f, o)| {
+            let transformed = f.transform.as_ref().filter(|_| *o == TRANSFORM).map(|t| &t.categories);
+            seen.insert((*o <= TRANSFORM, &f.matcher.categories, &f.matcher.source, &f.matcher.detected, transformed))
+        })
+        .collect()
+}
+
+/// How many values the lists of `f` name.
+fn listed_values(f: &Flow) -> u64 {
+    let m = &f.matcher;
+    let lists = [&m.destination, &m.categories, &m.source, &m.detected].into_iter().chain(f.transform.iter().map(|t| &t.categories));
+    lists.flatten().map(|l| l.len() as u64).sum()
 }
 
 /// The witness values of a list: each of its values, or none when the
@@ -1793,7 +1853,7 @@ fn waivable(p: &DataPolicy, c: Class) -> bool {
 /// class from one that is not), or into a waiver by its categories (W1-19d,
 /// below). Each loosens what is enforced for that data while every flow
 /// outcome may stay the same, so the change is refused.
-fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
+fn class_keys(checker: &mut Checker, e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) -> Result<(), ResolveError> {
     let to = ch.floor;
     let settings = e.file.mode.as_ref();
     let default = settings.and_then(|m| m.default).unwrap_or(Mode::Observe);
@@ -1801,10 +1861,12 @@ fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
     let broader = |t: &Option<String>, s: &Option<String>| t.is_none() || t == s;
     let mut found: BTreeSet<&'static str> = BTreeSet::new();
     for from in Class::ALL.into_iter().filter(|c| *c >= ch.pre.class && *c < to) {
+        checker.step((scopes.len() + e.file.limit.len() + e.file.waiver.len()) as u64)?;
         for (i, s) in scopes.iter().enumerate() {
             if s.class != Some(from) || s.mode <= default {
                 continue;
             }
+            checker.step(scopes.len() as u64)?;
             let kept = scopes.iter().any(|t| {
                 t.class.is_none_or(|c| c == to)
                     && t.mode >= s.mode
@@ -1866,6 +1928,7 @@ fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
     // `uncategorised` away (W1-19e), so only a binding is checked here.
     if !ch.categories.is_empty() && ch.pre.categories.is_empty() && ch.pre.detected.is_empty() {
         for w in &e.file.waiver {
+            checker.step(1 + (ch.categories.len() * w.grant.categories.as_ref().map_or(0, Vec::len)) as u64)?;
             let g = &w.grant;
             let class_hit = Class::ALL.into_iter().any(|c| c >= to && waivable(e, c) && g.class.as_ref().is_none_or(|l| l.contains(&c)));
             let named = g.categories.as_ref().is_some_and(|l| l.iter().any(|c| c == UNCATEGORISED_CATEGORY));
@@ -1884,6 +1947,7 @@ fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
             }
         }
     }
+    Ok(())
 }
 
 /// A flow waiver reaches only a request whose every view the matching flows
@@ -1896,12 +1960,19 @@ fn class_keys(e: &DataPolicy, ch: &Change, out: &mut Vec<Refusal>) {
 /// operation the two share, each category the grant reaches, and its
 /// sources and detections. The check is per flow and per org flow, so it
 /// may refuse a flow that several org flows address together.
-fn flows_enter_waivers(p: &DataPolicy, c: &DataPolicy, e: &DataPolicy, out: &mut Vec<Refusal>) {
+fn flows_enter_waivers(
+    checker: &mut Checker,
+    p: &DataPolicy,
+    c: &DataPolicy,
+    e: &DataPolicy,
+    out: &mut Vec<Refusal>,
+) -> Result<(), ResolveError> {
     let org: Vec<&Flow> = e.file.flow.iter().filter(|x| p.file.flow.iter().any(|o| o.id == x.id)).collect();
     let grants: Vec<&format::Waiver> =
         e.file.waiver.iter().filter(|w| w.loosens == format::Loosens::Flow && w.grant.outcome.is_some()).collect();
     for fl in &c.file.flow {
         for w in &grants {
+            checker.step(CANDIDATE_STEPS + e.file.destination.len() as u64)?;
             let g = &w.grant;
             let classes: Vec<Class> = Class::ALL
                 .into_iter()
@@ -1922,6 +1993,7 @@ fn flows_enter_waivers(p: &DataPolicy, c: &DataPolicy, e: &DataPolicy, out: &mut
             if classes.is_empty() || dests.is_empty() || ops.is_empty() || !cats_meet(&fl.matcher.categories, &g.categories) {
                 continue;
             }
+            checker.step(org.len() as u64)?;
             let held = org.iter().any(|o| {
                 let m = &o.matcher;
                 classes.iter().all(|k| m.class.as_ref().is_none_or(|l| l.contains(k)))
@@ -1946,6 +2018,7 @@ fn flows_enter_waivers(p: &DataPolicy, c: &DataPolicy, e: &DataPolicy, out: &mut
             }
         }
     }
+    Ok(())
 }
 
 fn dest_hit(l: &Option<Vec<String>>, d: &Destination) -> bool {
@@ -2095,5 +2168,56 @@ mod tests {
             |project: Option<&str>, mode| ModeScope { project: project.map(Into::into), env: None, class: None, destination: None, mode };
         assert!(scopes_overlap(&s(Some("a"), Mode::Warn), &s(None, Mode::Warn)));
         assert!(!scopes_overlap(&s(Some("a"), Mode::Warn), &s(Some("b"), Mode::Warn)));
+    }
+
+    /// The org fixture with `extra` after it, against a project that adds
+    /// nothing: the steps its checks take.
+    fn steps(extra: &str) -> u64 {
+        let org = format!("{}{extra}", include_str!("../../tests/data_policy/org.policy.toml"));
+        let Ok(Document::Policy(p)) = format::parse(org.as_bytes()) else { panic!("the org policy does not parse") };
+        let child = format!(
+            "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"project\"\nname = \"S\"\nproject = \"support\"\n\
+             extends = {{ sha256 = \"{}\" }}\n",
+            p.sha256
+        );
+        let Ok(Document::Policy(c)) = format::parse(child.as_bytes()) else { panic!("the project policy does not parse") };
+        let e = resolve(org.as_bytes(), child.as_bytes()).expect("resolves").policy;
+        let mut checker = Checker { steps: 0 };
+        let mut refusals = Vec::new();
+        flows_enter_waivers(&mut checker, &p, &c, &e, &mut refusals).unwrap();
+        checker.outcomes(&p, &c, &e, &mut refusals).unwrap();
+        assert!(refusals.is_empty());
+        checker.steps
+    }
+
+    fn flows(n: usize, matcher: &str, outcome: &str) -> String {
+        (0..n).map(|i| format!("\n[[flow]]\nid = \"n{i}\"\nmatch = {{ {matcher} }}\noutcome = \"{outcome}\"\n")).collect()
+    }
+
+    const CELL: &str = "class = [\"public\"], destination = [\"internal-llm\"], operation = [\"llm.embed\"]";
+
+    #[test]
+    fn flows_with_the_same_lists_add_work_in_proportion() {
+        // FP-7: each such flow made the candidates of the first over again,
+        // and permissive ones were also combined with each other. Now only
+        // the decisions grow, by one evaluation a flow: 80 flows take about
+        // 5 times the steps of one (17 to 23 times without the change).
+        let lists = "source = [\"payments-db\", \"kb-articles\"], categories = [\"pii\", \"phi\"], detected = [\"email\", \"iban\"]";
+        for outcome in ["deny", "allow"] {
+            let same = |n| steps(&flows(n, &format!("{CELL}, {lists}"), outcome));
+            let (one, many) = (same(1), same(80));
+            assert!(many < 8 * one, "{outcome}: {one} steps for one flow, {many} for 80");
+        }
+    }
+
+    #[test]
+    fn candidates_and_listed_values_count_as_steps() {
+        // Building a candidate counts, not only deciding it: 5 categories by
+        // 9 detections, from both sides.
+        let all = "\"aba-routing\", \"bic\", \"date-of-birth\", \"email\", \"iban\", \"ip-address\", \"national-id\", \"payment-card\", \"phone\"";
+        let base = steps("");
+        let lists = format!("categories = [\"pii\", \"phi\", \"pci\", \"source-code\", \"customer-content\"], detected = [{all}]");
+        let wide = steps(&flows(1, &format!("{CELL}, {lists}"), "deny"));
+        assert!(wide - base > 2 * 45 * 45 * CANDIDATE_STEPS, "{base} steps without the flow, {wide} with it");
     }
 }
