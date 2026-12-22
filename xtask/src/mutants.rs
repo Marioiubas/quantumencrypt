@@ -11,6 +11,10 @@
 //! against each mutant. Then it checks the run:
 //! - every mutant the tests missed, and every one that timed out, must be
 //!   listed in `docs/mutants/survivors.txt` with a reason;
+//! - every mutant of the run must have a result. cargo-mutants puts a
+//!   mutant whose test run was killed by a signal (out of memory, for
+//!   example), or that an interrupted run never reached, in none of its
+//!   lists; such a mutant counts as a survivor;
 //! - a listed survivor that the tests now catch is reported as stale.
 //!
 //! Mutants are matched by file and description, not by line, so that an
@@ -94,6 +98,22 @@ fn result_lines(dir: &Path, file: &str) -> Result<Vec<(String, String)>, String>
         .collect()
 }
 
+/// The mutants of the run that are in none of the result lists.
+fn without_result(dir: &Path, lists: &[&[(String, String)]]) -> Result<Vec<(String, String)>, String> {
+    let p = dir.join("mutants.out/mutants.json");
+    let bad = |e: &dyn std::fmt::Display| format!("{}: {e}", p.display());
+    let all: serde_json::Value = serde_json::from_slice(&read_capped(&p, 64 << 20)?).map_err(|e| bad(&e))?;
+    let done: BTreeSet<&str> = lists.iter().flat_map(|l| l.iter().map(|(line, _)| line.trim_end())).collect();
+    let mut out = Vec::new();
+    for m in all.as_array().ok_or_else(|| bad(&"not a list"))? {
+        let name = m["name"].as_str().ok_or_else(|| bad(&"a mutant without a name"))?;
+        if !done.contains(name) {
+            out.push((name.to_string(), key(name).ok_or_else(|| bad(&format!("not a mutant: {name}")))?));
+        }
+    }
+    Ok(out)
+}
+
 /// Gate the results in `dir` against the survivors list. Returns the exit
 /// status and prints the summary.
 pub fn check(dir: &Path, survivors: &str) -> Result<u8, String> {
@@ -102,10 +122,21 @@ pub fn check(dir: &Path, survivors: &str) -> Result<u8, String> {
     let timeout = result_lines(dir, "timeout.txt")?;
     let caught = result_lines(dir, "caught.txt")?;
     let unviable = result_lines(dir, "unviable.txt")?;
-    println!("mutants: {} caught, {} missed, {} timed out, {} unviable", caught.len(), missed.len(), timeout.len(), unviable.len());
+    let none = without_result(dir, &[&missed, &timeout, &caught, &unviable])?;
+    println!(
+        "mutants: {} caught, {} missed, {} timed out, {} unviable, {} without a result",
+        caught.len(),
+        missed.len(),
+        timeout.len(),
+        unviable.len(),
+        none.len()
+    );
+    for (line, _) in &none {
+        println!("no result (killed by a signal, or never reached): {line}");
+    }
     let mut status = 0;
     let mut surviving: BTreeMap<&str, usize> = BTreeMap::new();
-    for (line, k) in missed.iter().chain(&timeout) {
+    for (line, k) in missed.iter().chain(&timeout).chain(&none) {
         let n = surviving.entry(k.as_str()).or_insert(0);
         *n += 1;
         if *n > ok.get(k).copied().unwrap_or(0) {
@@ -230,6 +261,13 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("missed.txt"), missed.join("\n")).unwrap();
         std::fs::write(d.join("caught.txt"), caught.join("\n")).unwrap();
+        run_of(dir, &[missed, caught].concat());
+    }
+
+    /// The mutants the run set out to test.
+    fn run_of(dir: &Path, all: &[&str]) {
+        let list: Vec<_> = all.iter().map(|m| serde_json::json!({ "name": m })).collect();
+        std::fs::write(dir.join("mutants.out/mutants.json"), serde_json::to_vec(&list).unwrap()).unwrap();
     }
 
     const A: &str = "crates/x/src/a.rs:10:5: replace f -> bool with true";
@@ -263,6 +301,21 @@ mod tests {
         // One of the two caught: the one entry still covers the other.
         results(&tmp.0, &[first], &[second]);
         assert_eq!(check(&tmp.0, once).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_mutant_without_a_result_is_a_survivor() {
+        let tmp = TempDir::new("mutants-gate-none");
+        results(&tmp.0, &[], &[B]);
+        assert_eq!(check(&tmp.0, "").unwrap(), 0);
+        // A was tested, but its test run was killed: it is in no list.
+        run_of(&tmp.0, &[A, B]);
+        assert_eq!(check(&tmp.0, "").unwrap(), 1);
+        let listed_a = "crates/x/src/a.rs: replace f -> bool with true  # exhausts memory (agent-triaged, unreviewed)\n";
+        assert_eq!(check(&tmp.0, listed_a).unwrap(), 0);
+        // Without the run's own list nothing shows that it was complete.
+        std::fs::remove_file(tmp.0.join("mutants.out/mutants.json")).unwrap();
+        assert!(check(&tmp.0, "").is_err());
     }
 
     #[test]

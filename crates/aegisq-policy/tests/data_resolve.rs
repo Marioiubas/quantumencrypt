@@ -1528,3 +1528,272 @@ fn reference_a_reroute_to_a_tee_required_target_denies() {
     let tee = org_with("region = \"eu-central\"", "region = \"eu-central\"\ntee = \"required\"");
     assert_eq!(at(tee), (format::Outcome::Deny, None));
 }
+
+/// A flow waiver for confidential data to anthropic-us, where the fixture's
+/// flows decide nothing for confidential data.
+fn us_waiver(extra: &str) -> String {
+    format!(
+        "\n[[waiver]]\nid = \"eval\"\nloosens = \"flow\"\n\
+         grant = {{ class = [\"confidential\"], destination = [\"anthropic-us\"]{extra}, outcome = \"warn\" }}\n\
+         scope = {{ project = \"support\" }}\napproved_by = \"Example Approver\"\nreason = \"Synthetic evaluation\"\n\
+         granted_on = 2027-01-17\nuntil = 2027-01-31\n"
+    )
+}
+
+/// A deny for confidential data to anthropic-us, with `extra` match keys.
+fn us_deny(id: &str, extra: &str) -> String {
+    format!("\n[[flow]]\nid = \"{id}\"\nmatch = {{ class = [\"confidential\"], destination = [\"anthropic-us\"]{extra} }}\noutcome = \"deny\"\n")
+}
+
+#[test]
+fn a_project_flow_enters_a_waiver_only_by_categories_and_operations_the_grant_reaches() {
+    // `None`: the org has no flow for this data. `Some(m)`: an org deny with
+    // match keys `m`. Each project flow is a deny, so only the waiver check
+    // can refuse it.
+    let uncat = ", categories = [\"uncategorised\"]";
+    let (pii, phi) = (", categories = [\"pii\"]", ", categories = [\"phi\"]");
+    let (pii_phi, pii_uncat) = (", categories = [\"pii\", \"phi\"]", ", categories = [\"pii\", \"uncategorised\"]");
+    let (crm, crm_db) = (", source = [\"crm-customers\"]", ", source = [\"payments-db\", \"crm-customers\"]");
+    let (email, phone) = (", detected = [\"email\"]", ", detected = [\"phone\"]");
+    for (grant, org_flow, flow, enters) in [
+        // The flow and the grant share no category.
+        ("", None, uncat, false),
+        (phi, None, pii, false),
+        (uncat, None, "", false),
+        // They share one, and no org flow addresses it.
+        ("", None, pii, true),
+        (pii, None, pii, true),
+        (pii, None, "", true),
+        // They share no operation.
+        (", operation = [\"llm.chat\"]", None, ", operation = [\"rag.retrieve\"]", false),
+        (", operation = [\"llm.chat\"]", None, ", operation = [\"llm.chat\"]", true),
+        // An org flow addresses every category they share.
+        ("", Some(""), pii, false),
+        ("", Some(pii), pii_uncat, false),
+        (pii, Some(pii), pii_phi, false),
+        (pii, Some(""), "", false),
+        (pii, Some(pii_phi), "", false),
+        // An org flow addresses another category, or not all they share.
+        ("", Some(phi), pii, true),
+        ("", Some(pii), pii_phi, true),
+        (pii, Some(phi), "", true),
+        (pii_phi, Some(pii), "", true),
+        ("", Some(pii), "", true),
+        // An org flow addresses every source or detection the flow does,
+        // or not.
+        ("", Some(""), crm, false),
+        ("", Some(crm), crm, false),
+        ("", Some(crm_db), crm, false),
+        ("", Some(crm), crm_db, true),
+        ("", Some(crm), "", true),
+        ("", Some(email), email, false),
+        ("", Some(email), phone, true),
+        ("", Some(email), "", true),
+    ] {
+        let org = org() + &org_flow.map(|m| us_deny("org-deny", m)).unwrap_or_default() + &us_waiver(grant);
+        let want: &[&str] = if enters { &["flow-enters-waiver"] } else { &[] };
+        assert_eq!(codes(&org, &project(&org, &us_deny("mine", flow))), want, "grant {grant:?}, org {org_flow:?}, flow {flow:?}");
+    }
+}
+
+#[test]
+fn a_mode_scope_a_class_change_leaves_matters_only_if_nothing_as_broad_keeps_its_mode() {
+    let leaves = |scopes: &str| {
+        let org = org_with(
+            "scopes = [{ project = \"payments\", mode = \"fail-closed\" }]",
+            &format!("scopes = [{{ class = \"confidential\", {scopes}]"),
+        );
+        codes(&org, &project(&org, RAISE_DEFAULT)).contains(&"classification-leaves-scope")
+    };
+    let us = "destination = \"anthropic-us\", mode = \"fail-closed\" }";
+    assert!(leaves(us));
+    // A scope for the new class at the same destination, or at every one.
+    assert!(!leaves(&format!("{us}, {{ class = \"restricted\", {us}")));
+    assert!(!leaves(&format!("{us}, {{ class = \"restricted\", mode = \"fail-closed\" }}")));
+    // At another destination, or for one project only, it keeps nothing.
+    assert!(leaves(&format!("{us}, {{ class = \"restricted\", destination = \"openai-eu-gpt\", mode = \"fail-closed\" }}")));
+    assert!(leaves(&format!("{us}, {{ class = \"restricted\", project = \"payments\", {us}")));
+    // A scope that is no stricter than the default mode protects nothing.
+    assert!(!leaves("mode = \"observe\" }"));
+}
+
+/// The org fixture at default class internal, whose flow for public and
+/// internal data does not reach anthropic-us, with `body` appended.
+fn internal_org(body: &str) -> String {
+    org_with("default_class = \"confidential\"", "default_class = \"internal\"").replacen(
+        "match = { class = [\"public\", \"internal\"], destination = [\"*external\"] }",
+        "match = { class = [\"public\", \"internal\"], destination = [\"openai-eu-gpt\"] }",
+        1,
+    ) + "\n[[source]]\nid = \"wiki\"\nmatch = { mcp_server = [\"wiki\"] }\nclass = \"internal\"\ncategories = [\"pii\"]\n"
+        + body
+}
+
+/// A flow to anthropic-us.
+fn us_flow(id: &str, matcher: &str, outcome: &str) -> String {
+    format!("\n[[flow]]\nid = \"{id}\"\nmatch = {{ {matcher}, destination = [\"anthropic-us\"] }}\noutcome = {outcome}\n")
+}
+
+#[test]
+fn a_class_change_that_leaves_a_deny_naming_all_three_dimensions_is_refused() {
+    // The deny needs a category, a source and a detection at once: the
+    // check finds it only by taking a witness from each of its lists.
+    let allow = us_flow("all-to-us", "class = [\"internal\", \"confidential\"]", "\"allow\"");
+    let raise = "default_class = \"confidential\"\n";
+    let org = internal_org(&allow);
+    ok(&org, &project(&org, raise));
+    let deny = us_flow(
+        "wiki-phones-stay",
+        "class = [\"internal\"], categories = [\"phi\"], source = [\"wiki\"], detected = [\"phone\"]",
+        "\"deny\"",
+    );
+    let org = internal_org(&(allow + &deny));
+    let msg = refused_with(&org, &project(&org, raise), "classification-loosens");
+    assert!(msg.contains("internal data with categories [phi] with sources [wiki] with detected [phone] sent to 'anthropic-us'"), "{msg}");
+}
+
+#[test]
+fn a_class_change_is_checked_with_a_detection_no_flow_names() {
+    // Internal data is allowed only with an `email` detection, so any other
+    // detection denies it. Confidential data is allowed by two flows, one of
+    // which covers every detection. Only a request with a detection that no
+    // flow names is decided less restrictively after the change.
+    let org = internal_org(
+        &(us_flow("internal-emails", "class = [\"internal\"], detected = [\"email\"]", "\"allow\"")
+            + &us_flow("conf-pii-emails", "class = [\"confidential\"], categories = [\"pii\"], detected = [\"email\"]", "\"allow\"")
+            + &us_flow("conf-phi", "class = [\"confidential\"], categories = [\"phi\"]", "\"allow\"")),
+    );
+    let child =
+        project(&org, "[[source]]\nid = \"wiki\"\nmatch = { mcp_server = [\"wiki\"] }\nclass = \"confidential\"\ncategories = [\"pii\"]\n");
+    let msg = refused_with(&org, &child, "classification-loosens");
+    assert!(msg.contains("categories [phi, pii] with sources [wiki] with detected [aba-routing, email]"), "{msg}");
+}
+
+#[test]
+fn a_binding_that_only_adds_a_category_is_checked() {
+    // As above at one class: the added category brings in a flow that covers
+    // every detection, so data that was denied would be allowed.
+    let org = internal_org(
+        &(us_flow("pii-emails", "class = [\"internal\"], categories = [\"pii\"], detected = [\"email\"]", "\"allow\"")
+            + &us_flow("phi", "class = [\"internal\"], categories = [\"phi\"]", "\"allow\"")),
+    );
+    let bind = |cats: &str| {
+        project(
+            &org,
+            &format!("[[source]]\nid = \"wiki\"\nmatch = {{ mcp_server = [\"wiki\"] }}\nclass = \"internal\"\ncategories = [{cats}]\n"),
+        )
+    };
+    ok(&org, &bind("\"pii\""));
+    let msg = refused_with(&org, &bind("\"pii\", \"phi\""), "classification-loosens");
+    assert!(msg.contains("source 'wiki'"), "{msg}");
+}
+
+#[test]
+fn a_detector_or_label_the_project_changes_in_one_part_is_checked() {
+    let detector = |class: &str, cats: &str| format!("[[detector]]\nname = \"phone\"\nraises_to = \"{class}\"\nadds = [{cats}]\n");
+    let (pii, both) = ("\"pii\"", "\"pii\", \"phi\"");
+    let base = "\n".to_string() + &detector("internal", pii);
+    // Only the class changes: confidential data may go where internal may not.
+    let org = internal_org(&(base.clone() + &us_flow("conf", "class = [\"confidential\"]", "\"allow\"")));
+    ok(&org, &project(&org, &detector("internal", pii)));
+    let msg = refused_with(&org, &project(&org, &detector("confidential", pii)), "classification-loosens");
+    assert!(msg.contains("detector 'phone'"), "{msg}");
+    // Only the categories change: the added one brings in a flow that covers
+    // every detection.
+    let org = internal_org(
+        &(base
+            + &us_flow("pii-phones", "class = [\"internal\"], categories = [\"pii\"], detected = [\"phone\"]", "\"allow\"")
+            + &us_flow("phi", "class = [\"internal\"], categories = [\"phi\"]", "\"allow\"")),
+    );
+    ok(&org, &project(&org, &detector("internal", pii)));
+    let msg = refused_with(&org, &project(&org, &detector("internal", both)), "classification-loosens");
+    assert!(msg.contains("detector 'phone'"), "{msg}");
+    // A label mapped to a higher class: the fixture denies confidential
+    // data to anthropic-us and reroutes restricted data.
+    let org = self::org();
+    ok(&org, &project(&org, "[labels]\nmap = { \"Corp-Confidential\" = \"confidential\" }\n"));
+    let msg = refused_with(&org, &project(&org, "[labels]\nmap = { \"Corp-Confidential\" = \"restricted\" }\n"), "classification-loosens");
+    assert!(msg.contains("labels.map"), "{msg}");
+}
+
+#[test]
+fn a_project_reroute_that_names_all_three_dimensions_may_not_replace_a_deny() {
+    let org = org();
+    let flow = us_flow(
+        "crm-phones",
+        "class = [\"confidential\"], categories = [\"phi\"], source = [\"crm-customers\"], detected = [\"phone\"]",
+        "\"reroute\"\nreroute_to = \"internal-llm\"",
+    );
+    let msg = refused_with(&org, &project(&org, &flow), "flow-loosens");
+    assert!(msg.contains("the org decides deny but the effective policy decides reroute"), "{msg}");
+}
+
+#[test]
+fn an_unchanged_review_date_is_not_checked_as_if_it_lapsed_early() {
+    // The org allows only once the declaration has lapsed. With the org's
+    // own review dates the project lapses when the org does, so there is no
+    // day on which only the project's declaration has lapsed.
+    let org =
+        org_with("require = { retention = [\"zdr-contracted\"], jurisdictions = [\"eu\"] }", "require = { retention = [\"unknown\"] }");
+    ok(&org, &project(&org, ""));
+}
+
+#[test]
+fn an_org_without_flows_resolves_and_denies() {
+    let o = org();
+    let (start, end) = (o.find("[[flow]]").unwrap(), o.find("[mode]").unwrap());
+    let org = format!("{}{}", &o[..start], &o[end..]);
+    let r = ok(&org, &project(&org, ""));
+    assert!(r.policy.file.flow.is_empty());
+    let allow = us_flow("mine", "class = [\"public\"]", "\"allow\"");
+    refused_with(&org, &project(&org, &allow), "flow-loosens");
+}
+
+#[test]
+fn policies_too_large_to_check_are_not_resolved() {
+    // 1,200 flows spread over every class, destination and operation, and
+    // one that names 56 categories: well inside the format's limits, and
+    // more evaluations than the check allows. It must stop with an error,
+    // never answer from part of the search.
+    let names: Vec<String> = (0..56).map(|i| format!("\"c{i}\"")).collect();
+    let names = names.join(", ");
+    let mut org = org_with("\"customer-content\"]\n\n[labels]", &format!("\"customer-content\", {names}]\n\n[labels]"));
+    org += &format!("\n[[flow]]\nid = \"many\"\nmatch = {{ categories = [{names}] }}\noutcome = \"warn\"\n");
+    let classes = ["public", "internal", "confidential", "restricted"];
+    let dests = ["internal-llm", "openai-eu-gpt", "anthropic-us"];
+    let ops = ["llm.chat", "llm.embed", "mcp.tool_call", "tool.result", "rag.retrieve"];
+    for i in 0..1200 {
+        let (class, dest, op) = (classes[i % 4], dests[i / 4 % 3], ops[i / 12 % 5]);
+        org += &format!(
+            "\n[[flow]]\nid = \"f{i}\"\nmatch = {{ class = [\"{class}\"], destination = [\"{dest}\"], operation = [\"{op}\"] }}\noutcome = \"deny\"\n"
+        );
+    }
+    match resolve::resolve(org.as_bytes(), project(&org, "").as_bytes()) {
+        Err(ResolveError::TooComplex) => {}
+        Err(e) => panic!("{e}"),
+        Ok(_) => panic!("resolved"),
+    }
+}
+
+#[test]
+fn reference_a_reroute_carries_only_the_transform_flows_as_protections() {
+    // The warn matches the request only through two different parts. It is
+    // no protection of the destination, so it does not block the reroute.
+    let flows = "\n[[flow]]\nid = \"conf-stays-internal\"\nmatch = { class = [\"confidential\"], destination = [\"openai-eu-gpt\"] }\n\
+                 outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\
+                 [[flow]]\nid = \"phi-from-crm\"\nmatch = { categories = [\"phi\"], source = [\"crm-customers\"], destination = [\"openai-eu-gpt\"] }\n\
+                 outcome = \"warn\"\n\
+                 [[flow]]\nid = \"conf-internal\"\nmatch = { class = [\"confidential\"], destination = [\"internal-llm\"] }\noutcome = \"allow\"\n";
+    let part =
+        |category, source| resolve::ReferencePart { categories: [category].into(), sources: [source].into(), detections: Vec::new() };
+    let d = resolve::reference_decision_parts(
+        &policy(&(org() + flows)),
+        Class::Confidential,
+        Class::Confidential,
+        &[part("phi", "kb-articles"), part("customer-content", "crm-customers")],
+        "openai-eu-gpt",
+        format::Operation::LlmChat,
+        time::macros::date!(2027 - 02 - 01),
+        None,
+    );
+    assert_eq!((d.outcome, d.reroute_to), (format::Outcome::Reroute, Some("internal-llm".to_string())));
+}
