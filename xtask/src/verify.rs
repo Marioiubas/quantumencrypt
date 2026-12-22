@@ -136,7 +136,7 @@ impl Verify {
         self.run("cargo clippy --locked --all-targets -- -D warnings")?;
 
         step("test: workspace tests (Go interop required)");
-        self.run("AEGISQ_REQUIRE_INTEROP=1 cargo test --locked --workspace")?;
+        self.run("AEGISQ_REQUIRE_INTEROP=1 AEGISQ_REQUIRE_STRACE=1 cargo test --locked --workspace")?;
 
         step("pure-rust: clippy and tests without default features");
         self.run("cargo clippy --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --all-targets --no-default-features -- -D warnings")?;
@@ -168,7 +168,7 @@ impl Verify {
         self.set("experimental_cli", experimental_cli.trim());
         println!("features: {}", experimental_cli.trim());
         self.run("cargo clippy --locked --workspace --all-targets --features {experimental} -- -D warnings")?;
-        self.run("AEGISQ_REQUIRE_INTEROP=1 cargo test --locked --workspace --features {experimental}")?;
+        self.run("AEGISQ_REQUIRE_INTEROP=1 AEGISQ_REQUIRE_STRACE=1 cargo test --locked --workspace --features {experimental}")?;
 
         step("experimental: every experimental feature without default features (clippy, tests, no C dependencies)");
         self.run("cargo clippy --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --all-targets --no-default-features --features {experimental} -- -D warnings")?;
@@ -285,6 +285,9 @@ impl Verify {
         }
         if !is_executable(Path::new("/usr/bin/time")) {
             return fail("GNU time not found at /usr/bin/time (apt-get install time); the performance smoke needs it");
+        }
+        if cfg!(target_os = "linux") && !probe("strace", &["-V"]) {
+            return fail("strace not found (apt-get install strace); the tests that a scan runs nothing and connects nowhere need it");
         }
         Ok(())
     }

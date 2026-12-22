@@ -128,9 +128,16 @@ jobs:
         with:
           go-version-file: tools/interop/go-tls/go.mod
           cache: false
+      # nothing_runs.rs traces a scan's system calls (Linux only).
+      - name: strace, for the tests that a scan runs nothing and connects nowhere
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            command -v strace || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
+          fi
       - run: cargo test --locked --workspace
         env:
           AEGISQ_REQUIRE_INTEROP: "1"
+          AEGISQ_REQUIRE_STRACE: "1"
 
   pure-rust:
     name: Pure-Rust build (no C dependencies)
@@ -254,9 +261,16 @@ jobs:
           echo "EXPERIMENTAL=$experimental" >> "$GITHUB_ENV"
           echo "EXPERIMENTAL_CLI=$experimental_cli" >> "$GITHUB_ENV"
       - run: cargo clippy --locked --workspace --all-targets --features "$EXPERIMENTAL" -- -D warnings
+      # nothing_runs.rs traces a scan's system calls (Linux only).
+      - name: strace, for the tests that a scan runs nothing and connects nowhere
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            command -v strace || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
+          fi
       - run: cargo test --locked --workspace --features "$EXPERIMENTAL"
         env:
           AEGISQ_REQUIRE_INTEROP: "1"
+          AEGISQ_REQUIRE_STRACE: "1"
       - run: cargo clippy --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --all-targets --no-default-features --features "$EXPERIMENTAL" -- -D warnings
       - run: cargo test --locked --workspace --exclude aegisq-probe --exclude aegisq-bench --no-default-features --features "$EXPERIMENTAL"
       - name: No C dependencies with every experimental feature

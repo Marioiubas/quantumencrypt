@@ -72,7 +72,7 @@ The directive of 2026-12-20 adds these requirements. They are not in PLAN_1.0. T
 
 | ID | Requirement | Evidence | State | Next step |
 |---|---|---|---|---|
-| A-1 | Mandatory tests fail, not skip, when a tool or dependency is missing | `AEGISQ_REQUIRE_INTEROP=1` and `AEGISQ_REQUIRE_OPENSSL35=1` in verify and CI. Negative control: with `go` removed from `PATH`, `interop_go` fails with the variable and passes without it (recovery report section 4). Verify fails on a stale fuzz lockfile (CI-9) | Tested locally (Go and OpenSSL 3.5 only) | Survey the other optional tools |
+| A-1 | Mandatory tests fail, not skip, when a tool or dependency is missing | `AEGISQ_REQUIRE_INTEROP=1`, `AEGISQ_REQUIRE_OPENSSL35=1` and, since 2026-12-22, `AEGISQ_REQUIRE_STRACE=1` in verify and CI. Negative control: with `go` removed from `PATH`, `interop_go` fails with the variable and passes without it (recovery report section 4). Verify fails on a stale fuzz lockfile (CI-9) | Tested locally (Go and OpenSSL 3.5 only) | Survey the other optional tools |
 | A-2 | Restored CI | — | **Blocked** | CI-1, CI-2: owner |
 | A-3 | Sustained fuzzing of every target | = R-4 | Not met | = R-4 |
 | A-4 | Sanitizer testing | The OpenSSL 3.5 KAT harness runs under ASan and UBSan in verify `--full` and CI. Fuzz targets build with ASan (cargo-fuzz default). The Rust crates are `forbid(unsafe_code)`; their C dependencies (tree-sitter, AWS-LC) get no sanitizer run of their own | Tested locally (harness, fuzz builds) | Decide whether a sanitizer run over the tree-sitter grammars is required |

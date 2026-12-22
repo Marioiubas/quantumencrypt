@@ -245,6 +245,7 @@ fn verify_mirrors_the_ci_gates() {
         "go vet",
         "--no-default-features",
         "AEGISQ_REQUIRE_INTEROP",
+        "AEGISQ_REQUIRE_STRACE",
         "cargo tree -p aegisq-cli --no-default-features",
         "--features aegisq-cli/experimental-signing",
         "cargo tree -p aegisq-cli --no-default-features --features experimental-signing",
@@ -326,6 +327,112 @@ fn validators_never_fetch() {
     assert!(line.contains("default-features = false"), "jsonschema must not enable its resolvers: {line}");
     let xtask = read("xtask/Cargo.toml");
     assert!(!xtask.contains("features"), "xtask must not turn jsonschema features back on:\n{xtask}");
+}
+
+/// The `.rs` files below `dir`, with their text up to the unit tests and
+/// without comment lines.
+fn product_sources(dir: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![repo_root().join(dir)];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push((p.strip_prefix(repo_root()).unwrap().display().to_string(), without_tests(&fs::read_to_string(&p).unwrap())));
+            }
+        }
+    }
+    out
+}
+
+/// `source` without its comment lines and its trailing unit-test module.
+fn without_tests(source: &str) -> String {
+    let end = source.find("\n#[cfg(test)]\nmod ").or_else(|| source.find("\n#[cfg(all(test")).unwrap_or(source.len());
+    source[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+}
+
+/// The names in `source` that run a program, load code or use the network.
+fn runs_or_connects(source: &str) -> Vec<&'static str> {
+    let banned = [
+        "process::Command",
+        "Command::new",
+        "CommandExt",
+        "posix_spawn",
+        "libc::exec",
+        "libc::fork",
+        "libc::vfork",
+        "libc::system",
+        "libc::popen",
+        "libc::dlopen",
+        "libloading",
+        "std::net",
+        "cap_std::net",
+        "TcpStream",
+        "TcpListener",
+        "UdpSocket",
+        "UnixStream",
+        "UnixDatagram",
+        "ToSocketAddrs",
+        "libc::socket",
+        "libc::connect",
+        "libc::getaddrinfo",
+    ];
+    banned.into_iter().filter(|b| source.contains(b)).collect()
+}
+
+#[test]
+fn the_run_and_connect_detector() {
+    for bad in ["use std::process::Command;", "let s = std::net::TcpStream::connect(a);", "libc::execvp(p, a)", "cap_std::net::Pool::new()"]
+    {
+        assert!(!runs_or_connects(bad).is_empty(), "{bad}");
+    }
+    assert!(runs_or_connects("std::process::exit(2)").is_empty());
+    let source = "// std::net\nfn f() {}\n#[cfg(test)]\nmod tests { use std::process::Command; }\n";
+    assert!(runs_or_connects(&without_tests(source)).is_empty());
+    // A test-only item in the middle does not hide the code after it.
+    let source = "\n#[cfg(test)]\nfn helper() {}\nfn f() { std::net::TcpStream::connect(a); }\n";
+    assert!(!runs_or_connects(&without_tests(source)).is_empty());
+}
+
+/// THREAT_MODEL T7, T8 and T39: the crates and command a scan is built from
+/// name nothing that runs a program, loads code or uses the network. The
+/// behaviour is tested in nothing_runs.rs. Dependencies are outside this
+/// check, except that none of these crates may depend on the probe or on a
+/// network library directly.
+#[test]
+fn what_scans_are_built_from_runs_nothing_and_connects_nowhere() {
+    let crates = ["aegisq-core", "aegisq-discovery", "aegisq-policy", "aegisq-report"];
+    let mut sources: Vec<(String, String)> = crates.iter().flat_map(|c| product_sources(&format!("crates/{c}/src"))).collect();
+    let scan = "crates/aegisq-cli/src/cmd/scan.rs";
+    sources.push((scan.into(), without_tests(&read(scan))));
+    assert!(sources.len() > 40, "expected the scan's sources, found {}", sources.len());
+    for (rel, text) in &sources {
+        // An address is parsed there, not connected to.
+        let text = text.replace("std::net::Ipv6Addr", "").replace("std::net::Ipv4Addr", "").replace("std::net::IpAddr", "");
+        assert_eq!(runs_or_connects(&text), Vec::<&str>::new(), "{rel}: a scan runs nothing and opens no connection (T7, T8)");
+    }
+    for c in crates {
+        for line in normal_dependencies(&read(&format!("crates/{c}/Cargo.toml"))).lines() {
+            let name = line.split(['.', ' ', '=']).next().unwrap();
+            let network = [
+                "aegisq-probe",
+                "rustls",
+                "tokio",
+                "mio",
+                "socket2",
+                "hyper",
+                "reqwest",
+                "ureq",
+                "curl",
+                "native-tls",
+                "openssl",
+                "libloading",
+            ];
+            assert!(!network.contains(&name), "crates/{c} depends on {name}");
+        }
+    }
 }
 
 /// xtask reaches the network in one module, fetch.rs, and only through
