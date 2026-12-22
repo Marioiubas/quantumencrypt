@@ -223,7 +223,8 @@ pub struct ScanStats {
     /// knows to hold code.
     pub not_recognised: usize,
     /// Files that could not be opened or read (permissions, a file swapped
-    /// for a link, I/O errors); each also has a warning.
+    /// for a link, I/O errors), or that are in a format AegisQ reads but did
+    /// not parse or were not read in full (DA-9); each also has a warning.
     pub skipped_unreadable: usize,
     /// Directories that could not be listed or opened; each also has a
     /// warning.
@@ -393,7 +394,7 @@ impl ScanStats {
         }
         for (kind, n, one, many, why) in [
             ("too-large", self.skipped_too_large, "file", "files", "over the size limit"),
-            ("unreadable", self.skipped_unreadable, "file", "files", "could not be read (see warnings)"),
+            ("unreadable", self.skipped_unreadable, "file", "files", "could not be read, or not in full (see warnings)"),
             ("unlistable-directory", self.skipped_unlistable_dirs, "directory", "directories", "could not be listed (see warnings)"),
             (
                 "syntax-fallback",
@@ -672,7 +673,15 @@ fn scan_bytes_xref(
             );
             return out;
         }
-        if let Some(found) = kms::terraform::scan_state(rel_path, &String::from_utf8_lossy(bytes), session) {
+        // State that does not parse, or in another format version, gives a
+        // warning and nothing else: it was not read (DA-9).
+        let warned = session.warnings.len();
+        let found = kms::terraform::scan_state(rel_path, &String::from_utf8_lossy(bytes), session);
+        let warned = session.warnings.len() > warned;
+        if warned {
+            stats.skipped_unreadable += 1;
+        }
+        if let Some(found) = found.filter(|f| !warned || !f.findings.is_empty()) {
             stats.files_scanned += 1;
             *stats.by_kind.entry(found.kind.into()).or_default() += 1;
             out = found.findings;
@@ -681,9 +690,12 @@ fn scan_bytes_xref(
     }
 
     let looks_pem = bytes.starts_with(b"-----") || bytes.windows(11).take(4096).any(|w| w == b"-----BEGIN ");
-    if matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert")) && !looks_pem {
+    if matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert")) && !looks_pem && !bytes.is_empty() {
         let f = material::scan_der(rel_path, bytes, now);
-        if !f.is_empty() {
+        if f.is_empty() {
+            stats.skipped_unreadable += 1;
+            session.warn(rel_path, "not a readable X.509 certificate (DER or PEM): its content was not analysed");
+        } else {
             stats.files_scanned += 1;
             *stats.by_kind.entry("certificate".into()).or_default() += 1;
         }
@@ -712,20 +724,34 @@ fn scan_bytes_xref(
     }
     let text = utf16.map_or_else(|| String::from_utf8_lossy(bytes), std::borrow::Cow::Owned);
 
+    // A file in a format AegisQ reads that did not parse: a coverage
+    // failure, counted once per file (DA-9).
+    let mut unread = false;
     if let Some(f) = deps::scan_manifest(file_name, rel_path, &text) {
-        kinds.push("manifest");
+        if deps::is_unreadable(file_name, &text) {
+            unread = true;
+            session.warn(rel_path, "not a readable dependency manifest: its dependencies were not read");
+        } else {
+            kinds.push("manifest");
+        }
         out.extend(f);
     }
-    if let Some(found) = kms::scan(file_name, ext.as_deref(), rel_path, &text, session) {
-        kinds.push(found.kind);
-        out.extend(found.findings);
+    let warned = session.warnings.len();
+    match kms::scan(file_name, ext.as_deref(), rel_path, &text, session) {
+        Some(found) => {
+            // Past the cap on keys, the rest are not reported.
+            unread |= session.warnings.len() > warned && found.findings.len() >= kms::terraform::MAX_RESOURCES.min(kms::cli_json::MAX_KEYS);
+            kinds.push(found.kind);
+            out.extend(found.findings);
+        }
+        None => unread |= session.warnings.len() > warned,
     }
     // A notebook's code cells get the rules of the kernel's language, with
     // findings at the notebook's own lines (DA-7).
     let nb = if ext.as_deref() == Some("ipynb") {
         let nb = notebook::code(&text);
         if nb.is_none() {
-            stats.skipped_unreadable += 1;
+            unread = true;
             session.warn(rel_path, "not a readable Jupyter notebook: its code was not analysed");
         }
         nb
@@ -814,8 +840,17 @@ fn scan_bytes_xref(
         None => {}
     }
     if text.contains("-----BEGIN ") {
-        kinds.push("pem");
-        out.extend(material::scan_pem_text(rel_path, &text, now));
+        let f = material::scan_pem_text(rel_path, &text, now);
+        // A PEM file whose blocks are of kinds AegisQ reads and gave nothing.
+        // Other files may only quote a header.
+        let is_pem = text.trim_start().starts_with("-----BEGIN ") || matches!(ext.as_deref(), Some("pem" | "der" | "cer" | "crt" | "cert"));
+        if f.is_empty() && is_pem && READ_PEM_LABELS.iter().any(|l| text.contains(&format!("-----BEGIN {l}-----"))) {
+            unread = true;
+            session.warn(rel_path, "no readable certificate or public key in this PEM file: its content was not analysed");
+        } else {
+            kinds.push("pem");
+        }
+        out.extend(f);
     }
     let lname = file_name.to_ascii_lowercase();
     if lname.ends_with(".pub") || lname.starts_with("authorized_keys") || lname.starts_with("known_hosts") {
@@ -828,11 +863,21 @@ fn scan_bytes_xref(
         for k in kinds {
             *stats.by_kind.entry(k.into()).or_default() += 1;
         }
-    } else if !code_ext.as_deref().is_some_and(|e| unsupported_language(e).is_some()) && nb.is_none() && ext.as_deref() != Some("ipynb") {
+    } else if !unread
+        && session.not_analysed == counted
+        && !code_ext.as_deref().is_some_and(|e| unsupported_language(e).is_some())
+        && nb.is_none()
+    {
         stats.not_recognised += 1;
+    }
+    if unread {
+        stats.skipped_unreadable += 1;
     }
     out
 }
+
+/// The PEM blocks [`material::scan_pem_text`] decodes.
+const READ_PEM_LABELS: [&str; 3] = ["CERTIFICATE", "PUBLIC KEY", "RSA PUBLIC KEY"];
 
 fn build_excludes(patterns: &[String]) -> Result<GlobSet, ScanError> {
     let mut b = GlobSetBuilder::new();
@@ -1094,13 +1139,21 @@ fn read_kms_export(
         session.warn(rel, format_args!("KMS export larger than {} bytes; not read", opts.max_file_bytes));
         return Some(Vec::new());
     };
+    let warned = session.warnings.len();
     match kms::cli_json::scan_export(rel, &bytes, session) {
         Some(found) => {
+            if session.warnings.len() > warned && found.findings.len() >= kms::cli_json::MAX_KEYS {
+                stats.skipped_unreadable += 1;
+            }
             stats.files_scanned += 1;
             *stats.by_kind.entry(found.kind.into()).or_default() += 1;
             Some(found.findings)
         }
-        None => None,
+        // The user named it as an export, and it was not read as one (DA-9).
+        None => {
+            stats.skipped_unreadable += 1;
+            None
+        }
     }
 }
 

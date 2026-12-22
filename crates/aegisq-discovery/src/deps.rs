@@ -240,7 +240,7 @@ fn cargo_deps(text: &str) -> Vec<Dependency> {
 }
 
 fn npm_deps(text: &str) -> Vec<Dependency> {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return vec![] };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(without_bom(text)) else { return vec![] };
     let mut out = Vec::new();
     for key in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
         if let Some(obj) = v.get(key).and_then(|d| d.as_object()) {
@@ -332,6 +332,24 @@ pub fn dependencies(file_name: &str, path: &str, text: &str) -> Option<Vec<Depen
     })
 }
 
+/// Whether a manifest does not parse, so that [`dependencies`] reads nothing
+/// from it. The other formats are read by pattern and cannot fail; a blank
+/// file declares nothing.
+pub(crate) fn is_unreadable(file_name: &str, text: &str) -> bool {
+    let blank = without_bom(text).trim().is_empty();
+    !blank
+        && match file_name.to_ascii_lowercase().as_str() {
+            "cargo.toml" | "pyproject.toml" => text.parse::<toml::Table>().is_err(),
+            "package.json" => serde_json::from_str::<serde::de::IgnoredAny>(without_bom(text)).is_err(),
+            _ => false,
+        }
+}
+
+/// npm reads a `package.json` that starts with a byte-order mark.
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// The crypto library finding for one dependency, if the crypto table
 /// knows it. A Go module matches a known module or one below it, and is
 /// reported under the known module's name.
@@ -418,6 +436,21 @@ mod tests {
         assert_eq!(names(&f), ["ethers", "@noble/post-quantum"]);
         assert_eq!(f[0].usage, Usage::TransactionSigning);
         assert!(matches!(&f[1].asset, AssetKind::Library(l) if l.purl.as_deref() == Some("pkg:npm/%40noble/post-quantum@0.2.0")));
+    }
+
+    #[test]
+    fn a_manifest_that_does_not_parse_is_unreadable() {
+        for (name, text) in [("package.json", "{bad"), ("Cargo.toml", "[dependencies\n"), ("pyproject.toml", "= 1\n")] {
+            assert!(is_unreadable(name, text), "{name}");
+            assert!(!is_unreadable(name, " \n"), "{name}");
+        }
+        for (name, text) in
+            [("package.json", "\u{feff}{}"), ("Cargo.toml", "\u{feff}[dependencies]\n"), ("go.mod", "{bad"), ("x.json", "{bad")]
+        {
+            assert!(!is_unreadable(name, text), "{name}");
+        }
+        let f = scan_package_json("package.json", "\u{feff}{\"dependencies\": {\"ethers\": \"6\"}}");
+        assert_eq!(names(&f), ["ethers"]);
     }
 
     #[test]

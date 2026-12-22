@@ -142,6 +142,21 @@ The only trace is the difference between `files_seen` and `files_scanned` in JSO
 
 **DA-8 (found and fixed 2026-12-20). Long lines.** While listing every analysis bound for [SEMANTIC_DISCOVERY_SPEC.md](SEMANTIC_DISCOVERY_SPEC.md), a probe showed that a source line over 2000 bytes was skipped by every rule without a trace: `crypto.createHash("md5")` on a 3257-byte line gave 0 findings and `complete: true`. Minified bundles are such lines. **Fix:** long lines are matched in overlapping 2000-byte windows (400 bytes of overlap) by the line rules and the runtime-selection patterns, comments and strings inert as before, with the match excerpted as evidence (`source.rs`, not a gated path). Training corpus: 14 new findings, all real uses in node-forge's `dist/forge.min.js` and `dist/forge.all.min.js`, outside the scored paths; recall, precision and holdout unchanged. A 2 MB single-line file scans in 0.92 s against 0.89 s before. Residual: imported names are not qualified on long lines, and helper following still skips them.
 
+**DA-9 (found and fixed 2026-12-22). Files AegisQ reads but could not parse.** Writing the coverage conservation test ([FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md) F-5) showed files that no counter held, or that counted as analysed or out of scope although their reader gave up. A clean `a.py` beside a `junk.crt` that is no certificate gave `Gate: passed for the declared scope` and exit 0 under `--fail-on low`.
+
+| File | Before |
+|---|---|
+| `.der`, `.cer`, `.crt`, `.cert` that is not a certificate (a DER private key, for example) | In no counter, no warning |
+| Terraform state that does not parse, with `--include-tfstate` | In no counter, a warning |
+| Terraform state in another format version | Analysed, a warning |
+| `.tf` that does not parse | Out of scope (`not-recognised`), a warning |
+| `package.json`, `Cargo.toml` or `pyproject.toml` that does not parse | Analysed, no warning |
+| PEM file whose certificate or public key does not decode | Analysed, no warning |
+| `--kms-export` file that is not an export | In no counter outside the tree, `not-recognised` in it; a warning |
+| More than 10,000 key resources or keys in one file | Analysed, a warning |
+
+**Fix:** each is now the coverage failure `unreadable`, with a warning, on disk and in archives. A `package.json` that starts with a byte-order mark is now read, as npm does; that can add findings. The changed code is in `lib.rs` and `deps.rs`, neither a gated path. Two gaps found on the way stay open (matrix C29, C30). Corpus figures have not been rerun for this fix.
+
 **Not checked here, and needed before P1 step 5 is closed:** archives and container layers that are skipped or partly read; files over the size cap and binaries (these are counted in `skipped_too_large` and `skipped_binary`, but no text output mentions them); syntax-analysis fallbacks (`syntax_fallbacks`); unreadable files and permission errors; and files excluded by `--exclude`.
 
 **Proposed change (P1 step 5, not built).** Make incompleteness part of every result:

@@ -39,7 +39,7 @@ The check confirms that each cited test exists. It does not confirm that the tes
 
 Paths: `cli/` is `crates/aegisq-cli`, `disc/` is `crates/aegisq-discovery`, `pol/` is `crates/aegisq-policy`, `probe/` is `crates/aegisq-probe`, `rep/` is `crates/aegisq-report`, `bench/` is `crates/aegisq-bench`, `core/` is `crates/aegisq-core`.
 
-**Later changes.** 2026-12-22: T7, T8 and T39 gained tests (section 4 item 5), which the counts above do not include.
+**Later changes.** 2026-12-22: T7, T8 and T39 (section 4 item 5) and T46 (DA-9; its five tests fail on the code before the fix) gained tests, which the counts above do not include.
 
 ## 1. Threat rows
 
@@ -90,7 +90,7 @@ Paths: `cli/` is `crates/aegisq-cli`, `disc/` is `crates/aegisq-discovery`, `pol
 | T43 | AI call-site asset misreports gateway routing or leaks keys/URLs (experimental) | cli/tests/ai_callsites.rs::the_canary_reaches_no_output_format_and_every_call_site_is_reported; disc/src/ai/callsite.rs::gateway_hosts_do_not_match_by_suffix; disc/src/ai/callsite.rs::constants_resolve_and_comments_give_nothing_in_each_language; disc/src/ai/callsite.rs::python_lines_without_analysis (covers `**params`) | example | none recorded | No fuzz target for call-site analysis beyond ast_*; JS spread/options-object coverage not confirmed |
 | T44 | `--ai-user-configs` leaks home paths/values, follows planted links, or over-reads (experimental) | cli/tests/ai_user_configs.rs::the_home_path_user_name_and_values_reach_no_output; cli/tests/ai_user_configs.rs::without_the_flag_nothing_outside_the_tree_is_read; cli/tests/ai_user_configs.rs::a_symlinked_configuration_is_skipped_with_a_warning; disc/src/ai/user_configs.rs::oversized_malformed_and_odd_files_warn_and_the_scan_goes_on | example, fuzz (mcp_config drives the per-user reader) | none recorded | No test swaps a per-user file between check and open; empty inventory read as "no MCP servers" is wording only |
 | T45 | AI in archives/diff: ignore in members, root-label escape, diff misreports or leaks (experimental) | cli/tests/ai_diff_archives.rs::ignore_applies_to_ai_assets_in_archive_members_as_on_disk; cli/tests/ai_diff_archives.rs::scan_ai_image_finds_ai_assets_in_layers_and_keeps_credentials_unsuppressible; rep/src/diff.rs::ai_route_change_suppression_and_resolution; disc/src/lib.rs::archive_root_members_are_named_after_the_last_bang | example, golden (ai_diff_goldens) | none recorded | No fuzz target reads `ai_assets` in `diff` (snapshot_json checks do not mention AI fields) |
-| T46 | Incomplete scan read as clean (unsupported language, unentered dirs, unread files) | cli/tests/incomplete_gate.rs::an_incomplete_scan_without_findings_fails_the_gate; disc/src/lib.rs::every_failure_counter_makes_the_scan_incomplete; disc/src/lib.rs::da_1_files_in_languages_without_rules_make_the_scan_incomplete; cli/tests/incomplete_gate.rs::content_not_analysed_inside_an_archive_fails_the_gate | example, golden | none recorded | COMPLETENESS_MATRIX open rows: unknown extensions/interpreters, other encodings, unentered directories; silent bounds (D-5) |
+| T46 | Incomplete scan read as clean (unsupported language, unentered dirs, unread files) | cli/tests/incomplete_gate.rs::an_incomplete_scan_without_findings_fails_the_gate; disc/src/lib.rs::every_failure_counter_makes_the_scan_incomplete; disc/src/lib.rs::da_1_files_in_languages_without_rules_make_the_scan_incomplete; cli/tests/incomplete_gate.rs::content_not_analysed_inside_an_archive_fails_the_gate; disc/tests/coverage_conservation.rs::every_tree_of_up_to_three_files_is_the_sum_of_its_files; disc/tests/coverage_conservation.rs::each_kind_of_file_is_accounted_for | example, golden, bounded | yes, for DA-9 (the code before the fix) | COMPLETENESS_MATRIX open rows: unknown extensions/interpreters, other encodings, unentered directories; silent bounds (D-5) |
 
 ## 2. The data-policy engine and resolver (T40, T42)
 
@@ -132,7 +132,7 @@ None of these vectors exists. They are G-CRYPTO-gated: they will be written only
      - `diff` over `ai_assets` (T45);
      - call-site analysis outside `ast_*` (T43);
      - rustls or x509-parser on the probe path (T14).
-4. **Few negative controls are recorded for discovery and probe defences.** Of the 46 rows, 18 have one, some for part of the row only.
+4. **Few negative controls are recorded for discovery and probe defences.** Of the 46 rows, 19 have one, some for part of the row only.
    - In discovery, the controls are mostly on the fuzz *checkers* (`disc/src/fuzz.rs`), not on the defence code.
    - Code-review fixes AQ-05 to AQ-16 have tests, but no document records that those tests fail on the code before each fix.
 5. **"Nothing happens" claims: closed for `scan` on 2026-12-22, within limits.** `cli/tests/nothing_runs.rs` scans a tree that names programs to run and addresses to fetch.

@@ -1,0 +1,249 @@
+//! Coverage conservation (docs/FORMAL_VERIFICATION_PLAN.md F-5): every file
+//! under the scan root shows up in the coverage, and one that a reader could
+//! not read never leaves the scan complete.
+//!
+//! * **Each kind alone.** Each file of [`KINDS`] has exactly the coverage
+//!   gaps its row says, and is counted at least once.
+//! * **Every tree of up to three files** of different kinds (bounded
+//!   exhaustive), and random deeper trees with a fixed seed: every counter of
+//!   the tree is the sum of its files' counters, so no file hides another,
+//!   and the tree is complete exactly when no file in it is a failure and
+//!   something was analysed.
+//! * **Archive members** that could not be read make the scan incomplete too.
+//!
+//! What this does not show: that a file counted as analysed was understood,
+//! or that a kind missing from [`KINDS`] is counted.
+
+use aegisq_discovery::{scan, GapClass, ScanOptions, ScanStats};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+/// How the scan accounts for a file.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Class {
+    Analysed,
+    /// Out of the declared scope, with the gap's kind.
+    Excluded(&'static str),
+    /// A coverage failure, with the gap's kind.
+    Failure(&'static str),
+}
+use Class::{Analysed, Excluded, Failure};
+
+const BAD_PEM: &[u8] = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+
+fn zip(name: &str, content: &[u8]) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(content).unwrap();
+    z.finish().unwrap().into_inner()
+}
+
+/// Name, content and class, for the options of [`options`].
+fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
+    let b = |s: &str| s.as_bytes().to_vec();
+    vec![
+        ("a.py", b("import hashlib\nhashlib.md5(b'x')\n"), Analysed),
+        ("empty.py", vec![], Analysed),
+        ("package.json", b("{\"dependencies\": {\"ethers\": \"6\"}}\n"), Analysed),
+        ("nginx.conf", b("ssl_protocols TLSv1.2;\n"), Analysed),
+        ("main.tf", b("resource \"aws_kms_key\" \"k\" {}\n"), Analysed),
+        ("good.tfstate", b("{\"version\": 4, \"resources\": []}\n"), Analysed),
+        ("ok.zip", zip("b.py", b"import hashlib\nhashlib.sha1(b'x')\n"), Analysed),
+        ("notes.txt", b("nothing here\n"), Excluded("not-recognised")),
+        ("empty.crt", vec![], Excluded("not-recognised")),
+        ("blob.bin", vec![0, 1, 2, 0], Excluded("binary")),
+        ("skipped.skip", b("x\n"), Excluded("excluded-path")),
+        ("a.swift", b("let a = 1\n"), Failure("unsupported-language")),
+        ("big.txt", vec![b'x'; 5000], Failure("too-large")),
+        ("junk.crt", b("not a certificate\n"), Failure("unreadable")),
+        ("junk.cer", vec![0x30, 0x82, 0xff, 0xff, 0], Failure("unreadable")),
+        ("key.der", vec![0x30, 0x03, 2, 1, 0], Failure("unreadable")),
+        ("bad.pem", BAD_PEM.to_vec(), Failure("unreadable")),
+        ("bad.tf", b("resource \"x\" {\n"), Failure("unreadable")),
+        ("bad.tfstate", b("not json\n"), Failure("unreadable")),
+        ("old.tfstate", b("{\"version\": 3}\n"), Failure("unreadable")),
+        ("bad.ipynb", b("{bad"), Failure("unreadable")),
+        ("Cargo.toml", b("[dependencies\n"), Failure("unreadable")),
+        ("pyproject.toml", b("= 1\n"), Failure("unreadable")),
+        ("a.tar.xz", b"\xfd7zXZ\0".to_vec(), Failure("unread-archive")),
+        ("bad.jar", b("PK\x03\x04junk"), Failure("artefact-content")),
+    ]
+}
+
+fn options() -> ScanOptions {
+    ScanOptions { include_tfstate: true, max_file_bytes: 4096, exclude: vec!["**/*.skip".into()], ..Default::default() }
+}
+
+/// Every count of the stats, by name. The syntax counters are left out: they
+/// say how a file was analysed, not whether.
+fn counters(s: &ScanStats) -> BTreeMap<String, usize> {
+    let mut m = BTreeMap::new();
+    for (name, n) in [
+        ("files_scanned", s.files_scanned),
+        ("too_large", s.skipped_too_large),
+        ("binary", s.skipped_binary),
+        ("excluded", s.skipped_excluded),
+        ("not_recognised", s.not_recognised),
+        ("unreadable", s.skipped_unreadable),
+        ("artefact_parts", s.artefact_parts_not_analysed),
+        ("syntax_fallbacks", s.syntax_fallbacks),
+    ] {
+        m.insert(name.to_string(), n);
+    }
+    m.extend(s.unsupported_languages.iter().map(|(l, n)| (format!("language {l}"), *n)));
+    m.extend(s.unread_archives.iter().map(|(f, n)| (format!("archive {f}"), *n)));
+    m.retain(|_, n| *n > 0);
+    m
+}
+
+fn stats_of(root: &Path) -> ScanStats {
+    scan(root, &options()).unwrap().stats
+}
+
+fn put(root: &Path, rel: &str, content: &[u8]) {
+    let p = root.join(rel);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, content).unwrap();
+}
+
+/// The counters of each kind of file, scanned alone.
+fn alone() -> Vec<BTreeMap<String, usize>> {
+    kinds()
+        .iter()
+        .map(|(name, content, _)| {
+            let d = tempfile::tempdir().unwrap();
+            put(d.path(), name, content);
+            counters(&stats_of(d.path()))
+        })
+        .collect()
+}
+
+#[test]
+fn each_kind_of_file_is_accounted_for() {
+    let mut wrong = Vec::new();
+    for ((name, content, class), counted) in kinds().iter().zip(alone()) {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), name, content);
+        // A file that is analysed, so that `nothing-analysed` says nothing.
+        put(d.path(), "other.go", b"package x\n");
+        let r = scan(d.path(), &options()).unwrap();
+        let gaps: Vec<(GapClass, &str)> = r.stats.coverage_gaps().iter().map(|g| (g.class, g.kind)).collect();
+        let expected = match class {
+            Analysed => vec![],
+            Excluded(kind) => vec![(GapClass::ScopeExclusion, *kind)],
+            Failure(kind) => vec![(GapClass::Failure, *kind)],
+        };
+        if gaps != expected {
+            wrong.push(format!("{name}: {gaps:?}, expected {expected:?}"));
+        }
+        if counted.is_empty() {
+            wrong.push(format!("{name}: in no counter"));
+        }
+        // What could not be read is named, except where the count says it.
+        if matches!(class, Failure("unreadable")) && !r.warnings.iter().any(|w| w.starts_with(&format!("{name}: "))) {
+            wrong.push(format!("{name}: no warning in {:?}", r.warnings));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Scan a tree of `files` (indices into [`kinds`], with their directories)
+/// and compare it with its files alone.
+fn check(files: &[(usize, String)], alone: &[BTreeMap<String, usize>]) {
+    let kinds = kinds();
+    let d = tempfile::tempdir().unwrap();
+    let mut sum: BTreeMap<String, usize> = BTreeMap::new();
+    for (i, dir) in files {
+        put(d.path(), &format!("{dir}{}", kinds[*i].0), &kinds[*i].1);
+        for (name, n) in &alone[*i] {
+            *sum.entry(name.clone()).or_default() += n;
+        }
+    }
+    let s = stats_of(d.path());
+    let named = || files.iter().map(|(i, dir)| format!("{dir}{}", kinds[*i].0)).collect::<Vec<_>>();
+    assert_eq!(s.files_seen, files.len(), "{:?}", named());
+    assert_eq!(counters(&s), sum, "{:?}", named());
+    let failed = files.iter().any(|(i, _)| matches!(kinds[*i].2, Failure(_)));
+    let analysed = files.iter().any(|(i, _)| kinds[*i].2 == Analysed);
+    assert_eq!(s.incomplete_because().is_empty(), analysed && !failed, "{:?}: {:?}", named(), s.incomplete_because());
+}
+
+#[test]
+fn every_tree_of_up_to_three_files_is_the_sum_of_its_files() {
+    let alone = alone();
+    let n = alone.len();
+    let trees = std::sync::atomic::AtomicUsize::new(0);
+    let first = std::sync::atomic::AtomicUsize::new(0);
+    let next = |x: &std::sync::atomic::AtomicUsize| x.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let a = next(&first);
+                if a >= n {
+                    break;
+                }
+                for b in a + 1..n {
+                    check(&[(a, String::new()), (b, "d/".into())], &alone);
+                    for c in b + 1..n {
+                        check(&[(a, String::new()), (b, "d/".into()), (c, "d/e/".into())], &alone);
+                        next(&trees);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(trees.into_inner(), n * (n - 1) * (n - 2) / 6);
+}
+
+#[test]
+fn random_trees_are_the_sum_of_their_files() {
+    let alone = alone();
+    // splitmix64, fixed seed: the same trees on every run.
+    let mut state = 0x005e_edf5_u64;
+    let mut below = |n: usize| {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % n as u64) as usize
+    };
+    for _ in 0..100 {
+        let files: Vec<(usize, String)> =
+            (0..below(40)).map(|k| (below(alone.len()), format!("{}/f{k}/", ["x", "y/z", "w w"][below(3)]))).collect();
+        check(&files, &alone);
+    }
+}
+
+/// A member that could not be read makes the scan incomplete as the same
+/// file on disk does.
+#[test]
+fn an_unreadable_archive_member_is_a_failure() {
+    let mut checked = 0;
+    // Terraform state and size have their own rules for members.
+    for (name, content, class) in kinds().iter().filter(|(n, _, _)| !n.ends_with(".tfstate") && *n != "big.txt") {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "m.zip", &zip(name, content));
+        let failed = !stats_of(d.path()).incomplete_because().is_empty();
+        assert_eq!(failed, matches!(class, Failure(_)), "{name}");
+        checked += usize::from(failed);
+    }
+    assert!(checked >= 10, "{checked}");
+}
+
+/// A file named with `--kms-export` that is not an export is not analysed,
+/// wherever it is.
+#[test]
+fn a_named_kms_export_that_is_not_one_is_a_failure() {
+    let d = tempfile::tempdir().unwrap();
+    put(d.path(), "tree/a.py", b"x = 1\n");
+    put(d.path(), "tree/in.txt", b"junk\n");
+    put(d.path(), "out.txt", b"junk\n");
+    for named in ["tree/in.txt", "out.txt"] {
+        let opts = ScanOptions { kms_exports: vec![d.path().join(named)], ..Default::default() };
+        let s = scan(&d.path().join("tree"), &opts).unwrap().stats;
+        assert_eq!(s.skipped_unreadable, 1, "{named}: {s:?}");
+        assert!(!s.incomplete_because().is_empty(), "{named}");
+    }
+}
