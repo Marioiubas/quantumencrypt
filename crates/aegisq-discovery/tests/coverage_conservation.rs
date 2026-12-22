@@ -15,6 +15,7 @@
 //! or that a kind missing from [`KINDS`] is counted.
 
 use aegisq_discovery::{scan, GapClass, ScanOptions, ScanStats};
+use base64::engine::{general_purpose::STANDARD, Engine};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -240,6 +241,63 @@ fn an_rsa_key_that_does_not_decode_is_reported_and_not_read() {
         assert_eq!(r.stats.incomplete_because().is_empty(), complete, "{name} {body}: {:?}", r.warnings);
         let noted = r.findings.iter().any(|f| f.notes.iter().any(|n| n == "the key does not decode: its size is not known"));
         assert_eq!(noted, reported == Some("RSA"), "{name} {body}");
+    }
+}
+
+fn pem(label: &str, der: &[u8]) -> String {
+    format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", STANDARD.encode(der))
+}
+
+/// A `SubjectPublicKeyInfo` of at most 255 bytes, with the PKCS #1 algorithm
+/// `arc` (1: rsaEncryption, 10: RSASSA-PSS) without parameters.
+fn rsa_spki(arc: u8, key: &[u8]) -> Vec<u8> {
+    let element = |tag: u8, body: &[u8]| [&[tag, 0x81, u8::try_from(body.len()).unwrap()], body].concat();
+    let algorithm = element(0x30, &[0x06, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, arc]);
+    element(0x30, &[algorithm, element(0x03, &[&[0], key].concat())].concat())
+}
+
+/// RSA and RSA-PSS keys in `PUBLIC KEY` blocks and certificates, PEM and
+/// DER: the size is read, or the key is reported without one and the scan is
+/// incomplete.
+#[test]
+fn an_rsa_key_in_a_public_key_block_or_certificate_is_read_or_reported() {
+    // A 1024-bit test certificate. Its key's algorithm identifier (the
+    // signature has another), and where the `RSAPublicKey` starts.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cert = fs::read(root.join("fuzz/corpus/material_der/seed-legacy-partner-0.der")).unwrap();
+    let oid = [0x06, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1];
+    let at = cert.windows(oid.len()).position(|w| w == oid).unwrap();
+    let key = at + oid.len() + 2 + cert[at + oid.len() + 2..].windows(3).position(|w| w == [0x00, 0x30, 0x81]).unwrap() + 1;
+    let certificate = |arc: u8, damaged: bool| {
+        let mut c = cert.clone();
+        c[at + oid.len() - 1] = arc;
+        // SET where SEQUENCE belongs: the certificate still parses.
+        c[key] = if damaged { 0x31 } else { 0x30 };
+        c
+    };
+    let good = STANDARD.decode(RSA_KEY).unwrap();
+    let negative = STANDARD.decode(RSA_NEGATIVE).unwrap();
+    for arc in [1, 10] {
+        let mut rows = vec![("k.pem", pem("PUBLIC KEY", &rsa_spki(arc, &good)).into_bytes(), true)];
+        for bad in [&good[..50], &negative, b"", b"\x30\x00"] {
+            rows.push(("k.pem", pem("PUBLIC KEY", &rsa_spki(arc, bad)).into_bytes(), false));
+        }
+        for damaged in [false, true] {
+            rows.push(("c.pem", pem("CERTIFICATE", &certificate(arc, damaged)).into_bytes(), !damaged));
+            rows.push(("c.der", certificate(arc, damaged), !damaged));
+        }
+        for (i, (name, content, read)) in rows.iter().enumerate() {
+            let d = tempfile::tempdir().unwrap();
+            put(d.path(), name, content);
+            let r = scan(d.path(), &options()).unwrap();
+            let what = format!("arc {arc}, row {i}, {name}: {:?}", r.warnings);
+            assert_eq!(r.findings.len(), 1, "{what}");
+            let f = &r.findings[0];
+            assert_eq!(f.algorithm.as_ref().unwrap().name, if *read { "RSA-1024" } else { "RSA" }, "{what}");
+            assert_eq!(f.notes.iter().any(|n| n == "the key does not decode: its size is not known"), !read, "{what}");
+            assert_eq!((r.stats.skipped_unreadable, r.warnings.len()), (usize::from(!read), usize::from(!read)), "{what}");
+            assert_eq!(r.stats.incomplete_because().is_empty(), *read, "{what}");
+        }
     }
 }
 

@@ -722,6 +722,10 @@ fn scan_bytes_xref(
         } else {
             stats.files_scanned += 1;
             *stats.by_kind.entry("certificate".into()).or_default() += 1;
+            if f.iter().any(material::is_undecoded_rsa_key) {
+                stats.skipped_unreadable += 1;
+                session.warn(rel_path, "the public key in this certificate is not readable: not analysed");
+            }
         }
         return f;
     }

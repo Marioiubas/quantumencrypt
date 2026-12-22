@@ -22,10 +22,9 @@ fn spki_algorithm(spki: &SubjectPublicKeyInfo) -> (Option<Algorithm>, Option<u32
     let oid = spki.algorithm.algorithm.to_id_string();
     match oid.as_str() {
         "1.2.840.113549.1.1.1" | "1.2.840.113549.1.1.10" => {
-            let bits = match spki.parsed() {
-                Ok(x509_parser::public_key::PublicKey::RSA(rsa)) => Some(rsa.key_size() as u32),
-                _ => None,
-            };
+            // Both hold an `RSAPublicKey` (RFC 3279 and RFC 4055);
+            // `spki.parsed()` reads it for the first only.
+            let bits = rsa_pkcs1_public_bits(&spki.subject_public_key.data);
             (Some(alg::rsa(bits)), bits)
         }
         "1.2.840.10045.2.1" => {
@@ -78,7 +77,7 @@ fn certificate_finding(path: &str, line: usize, cert: &X509Certificate, format: 
     if sig.is_none() {
         f = f.with_note(format!("unrecognised signature algorithm OID {sig_oid}"));
     }
-    f
+    with_undecoded_note(f)
 }
 
 static PEM_PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY-----").unwrap());
@@ -149,7 +148,7 @@ pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding
                 "PUBLIC KEY" => {
                     if let Ok((_, spki)) = SubjectPublicKeyInfo::from_der(&der) {
                         let (a, _) = spki_algorithm(&spki);
-                        out.push(
+                        out.push(with_undecoded_note(
                             Finding::new(
                                 AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: "SPKI (PEM)".into() },
                                 a,
@@ -158,20 +157,20 @@ pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding
                                 "pem.public-key",
                             )
                             .with_evidence(&begin),
-                        );
+                        ));
                     }
                 }
                 _ => {
                     let bits = rsa_pkcs1_public_bits(&der);
                     let f = Finding::new(
-                        AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: PKCS1_PUBLIC.into() },
+                        AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: "PKCS#1 RSA (PEM)".into() },
                         Some(alg::rsa(bits)),
                         Usage::Unknown,
                         loc(path, line),
                         "pem.public-key",
                     )
                     .with_evidence(&begin);
-                    out.push(if bits.is_some() { f } else { f.with_note("the key does not decode: its size is not known") });
+                    out.push(with_undecoded_note(f));
                 }
             }
         }
@@ -186,13 +185,24 @@ fn rsa_pkcs1_public_bits(der: &[u8]) -> Option<u32> {
     Some(rsa.key_size() as u32).filter(|bits| *bits > 0)
 }
 
-const PKCS1_PUBLIC: &str = "PKCS#1 RSA (PEM)";
-
-/// Whether `f` is an `RSA PUBLIC KEY` block that did not decode: the label
-/// says RSA, and nothing else is known.
+/// Whether `f` is a public key or certificate from this module whose RSA key
+/// did not decode: the label or the algorithm identifier says RSA, and
+/// nothing else about the key is known.
 pub(crate) fn is_undecoded_rsa_key(f: &Finding) -> bool {
-    matches!(&f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format } if format == PKCS1_PUBLIC)
-        && f.algorithm.as_ref().is_some_and(|a| a.parameter_set.is_none())
+    let key = match &f.asset {
+        AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, .. } => f.algorithm.as_ref(),
+        AssetKind::Certificate(c) => c.public_key_algorithm.as_ref(),
+        _ => None,
+    };
+    key.is_some_and(|a| a.family == alg::Family::Rsa && a.parameter_set.is_none())
+}
+
+fn with_undecoded_note(f: Finding) -> Finding {
+    if is_undecoded_rsa_key(&f) {
+        f.with_note("the key does not decode: its size is not known")
+    } else {
+        f
+    }
 }
 
 /// Parse a DER-encoded certificate file.
