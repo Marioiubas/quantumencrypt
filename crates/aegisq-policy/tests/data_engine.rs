@@ -2474,3 +2474,131 @@ fn a_reroute_declassifies_only_as_far_as_both_sides_take_it() {
     let d = ask(&parse_policy(&transform_text(&[to_public], reroute)));
     assert_eq!((d.outcome, d.effective_class), (Outcome::Reroute, Class::Internal), "{d:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Waiver order (FORMAL_POLICY_SPEC S-8.7; the owner's decision of 2026-12-22):
+// among equally permissive grants the first applicable waiver in file order
+// is recorded. The order decides attribution, never authorisation.
+
+/// `d` without the two fields that attribute it to waivers.
+fn unattributed(d: &Decision) -> Decision {
+    Decision { waivers: Vec::new(), exercised: Default::default(), ..d.clone() }
+}
+
+/// The reference model's decision for a request the engine also decides.
+fn reference_of(p: &DataPolicy, f: &Facts) -> resolve::ReferenceDecision {
+    let c = engine::classified(p, f);
+    let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: f.scope.env.as_deref() };
+    resolve::reference_decision_parts(p, c.lowest_class, c.class, &reference_parts(&c), &f.destination, f.operation, f.as_of, Some(scope))
+}
+
+#[test]
+fn among_equal_flow_grants_the_first_applicable_waiver_in_the_file_is_recorded() {
+    // engine.rs:1142 and resolve.rs:1336 `<` → `<=` recorded the last one.
+    // The ids sort against the file order, so sorting cannot pass for it.
+    let grant = |o: &str| format!("class = [\"confidential\"], destination = [\"openai-eu-gpt\"], outcome = \"{o}\"");
+    let here = "project = \"payments\"";
+    let facts = case(&format!("{PAYMENTS}{PII}{}", to("openai-eu-gpt"))).facts(AS_OF);
+    let base = parse_policy(&ex("org.policy.toml"));
+    assert_eq!(engine::evaluate(&base, &facts).outcome, Outcome::AllowWithTransform);
+    let ask = |waivers: &[&String]| {
+        let text = waivers.iter().fold(ex("org.policy.toml"), |t, w| t + w);
+        let p = parse_policy(&text);
+        let (d, r) = (engine::evaluate(&p, &facts), reference_of(&p, &facts));
+        assert_eq!((d.outcome, &d.waivers), (r.outcome, &r.waivers), "engine and reference model\n{text}");
+        d
+    };
+    let ids = |d: &Decision| d.waivers.clone();
+    let (z, a) = (waiver("z-warn", "flow", &grant("warn"), here), waiver("a-warn", "flow", &grant("warn"), here));
+    let (za, az) = (ask(&[&z, &a]), ask(&[&a, &z]));
+    assert_eq!((ids(&za), ids(&az)), (vec!["z-warn".to_string()], vec!["a-warn".to_string()]));
+    assert_eq!(za.outcome, Outcome::Warn);
+    assert_eq!(unattributed(&za), unattributed(&az));
+    // Only the recorded one counts as exercised.
+    assert!(za.exercised.contains("z-warn") && !za.exercised.contains("a-warn"), "{:?}", za.exercised);
+    // "First applicable": one out of scope is passed over wherever it is.
+    let elsewhere = waiver("z-elsewhere", "flow", &grant("warn"), "project = \"support\"");
+    for order in [[&elsewhere, &a], [&a, &elsewhere]] {
+        let d = ask(&order);
+        assert_eq!((d.outcome, ids(&d)), (Outcome::Warn, vec!["a-warn".to_string()]));
+    }
+    // A more permissive grant wins from any position: order breaks ties only.
+    let allow = waiver("m-allow", "flow", &grant("allow"), here);
+    for order in [[&allow, &z, &a], [&z, &allow, &a], [&z, &a, &allow]] {
+        let d = ask(&order);
+        assert_eq!((d.outcome, ids(&d)), (Outcome::Allow, vec!["m-allow".to_string()]));
+    }
+}
+
+#[test]
+fn property_the_order_of_waivers_never_changes_an_authorisation() {
+    // Every kind of waiver, with ties, over requests with limits, kill
+    // switches, credentials and lapsed declarations: reversing or rotating
+    // the waivers changes no field of the engine's decision but those that
+    // attribute it, and nothing but `waivers` in the reference model's.
+    let twin = |id: &str, loosens: &str, grant: &str| {
+        waiver(id, loosens, grant, "").replacen("scope = {  }\n", "", 1).replacen("granted_on = 2027-01-15", "granted_on = 2027-01-05", 1)
+    };
+    let extra = [
+        twin("eu-warn-twin", "flow", "class = [\"confidential\"], destination = [\"openai-eu-gpt\"], outcome = \"warn\""),
+        twin(
+            "eu-allow",
+            "flow",
+            "class = [\"confidential\"], destination = [\"openai-eu-gpt\"], operation = [\"llm.embed\"], outcome = \"allow\"",
+        ),
+        twin(
+            "eu-allow-twin",
+            "flow",
+            "class = [\"confidential\"], destination = [\"*external\"], operation = [\"llm.embed\"], outcome = \"allow\"",
+        ),
+        twin("mode-observe", "mode", "class = [\"confidential\"], mode = \"observe\""),
+        twin("mode-observe-twin", "mode", "class = [\"internal\", \"confidential\"], mode = \"observe\""),
+        twin("mode-warn", "mode", "class = [\"public\", \"internal\", \"confidential\"], mode = \"warn\""),
+        twin("pii-limit", "limit", "limit = \"pii-entities-per-hour\""),
+        twin("pii-limit-twin", "limit", "class = [\"confidential\"], limit = \"pii-entities-per-hour\""),
+    ];
+    let generated = generated_waivers();
+    let mut waivers: Vec<String> = generated.split("\n[[waiver]]").skip(1).map(|w| format!("\n[[waiver]]{w}")).collect();
+    waivers.extend(extra);
+    let projects = [Some("support"), Some("payments"), None];
+    let mut recorded = std::collections::BTreeSet::new();
+    let mut g = Lcg(0x5eed_1336);
+    let (mut compared, mut waived, mut reattributed, mut model) = (0, 0, 0, 0);
+    for org in [ex("org.policy.toml"), transform_text(&[TRANSFORMING_TARGET], SOURCE_RULES)] {
+        let build = |ws: &[String]| parse_policy(&(org.clone() + &ws.concat()));
+        let p = build(&waivers);
+        let mut orders = [waivers.clone(), waivers.clone()];
+        orders[0].reverse();
+        orders[1].rotate_left(waivers.len() / 2);
+        let permuted: Vec<_> = orders.iter().map(|o| build(o)).collect();
+        for _ in 0..15_000 {
+            let mut f = gen_facts(&mut g);
+            f.scope = Scope { project: projects[g.below(3)].map(String::from), env: g.chance(2).then(|| "prod".to_string()) };
+            f.counters = zero_counters();
+            f.counters.distinct_entities = Some([0, 201][g.below(2)]);
+            let (d, r) = (engine::evaluate(&p, &f), reference_of(&p, &f));
+            for q in &permuted {
+                let (e, s) = (engine::evaluate(q, &f), reference_of(q, &f));
+                assert_eq!(unattributed(&d), unattributed(&e), "facts {f:?}\nbefore {d:?}\nafter {e:?}");
+                assert_eq!((r.outcome, &r.transforms, &r.reroute_to), (s.outcome, &s.transforms, &s.reroute_to), "facts {f:?}");
+                assert_eq!((d.waivers.is_empty(), r.waivers.is_empty()), (e.waivers.is_empty(), s.waivers.is_empty()), "facts {f:?}");
+                reattributed += usize::from(d.waivers != e.waivers);
+                recorded.extend(e.waivers.iter().cloned());
+                model += usize::from(r.waivers != s.waivers);
+            }
+            compared += 1;
+            recorded.extend(d.waivers.iter().cloned());
+            waived += usize::from(!d.waivers.is_empty());
+        }
+    }
+    // The comparison met decisions waivers lowered, and ties in both.
+    assert!(compared >= 30_000 && waived >= 500, "{compared} {waived}");
+    assert!(reattributed >= 250 && model >= 100, "{reattributed} {model}");
+    // Both of each tied pair were recorded, so each kind that is recorded
+    // by id (flow, mode and limit) met its tie.
+    for id in
+        ["eu-warn-eval", "eu-warn-twin", "eu-allow", "eu-allow-twin", "mode-observe", "mode-observe-twin", "pii-limit", "pii-limit-twin"]
+    {
+        assert!(recorded.contains(id), "{id} was never recorded: {recorded:?}");
+    }
+}

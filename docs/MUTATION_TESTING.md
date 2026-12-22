@@ -11,7 +11,7 @@ What a run does not show:
 
 - **It shows nothing about correctness.** A mutant the tests catch shows only that the tests notice that change, not that the code or the tests are right.
 - **It is not a coverage guarantee.** It tests only the mutations cargo-mutants knows how to make (its operators), in the files in scope.
-- **A mutant marked "equivalent" is a claim.** Each such entry says who made the claim.
+- **A mutant marked "equivalent" is a claim.** Each such entry says who made the claim, and every one is provisional until an independent reviewer confirms it (the owner's direction of 2026-12-22).
 
 ## 1. Configuration
 
@@ -71,11 +71,13 @@ The run took three runs of `cargo xtask mutants` in one `--out` directory, with 
 
 1. **Run 1**, from 18:41 UTC, on the tree of `6951b85…`, ended after 2 h 35 min when the disk filled. cargo-mutants copied the untracked `fuzz/target` directory (6.2 GB) into each build directory. By then: 186 caught, 13 unviable, 5 missed, 1 timed out. `.cargo/mutants.toml` now sets `gitignore = true`, so only what git tracks is copied (100–260 MB a copy).
 2. **Run 2** (`--iterate`), from about 21:22 UTC, on `5b4ea37…`. That commit adds tests for two of run 1's survivors, `Stage::clear_effects` and `flow_covers_detected`. It re-tested the other 140 mutants: 110 caught, 7 unviable, 23 missed, none timed out. Run 1's timeout (`dest_in -> true`) was caught.
-3. **Run 3** (`--iterate --jobs 1`), from 23:05 UTC, on the tree of `c6a32ce…`, re-tested the 23 survivors against new tests: 14 caught, 9 missed. `cargo xtask mutants --check` on its results exits 0.
+3. **Run 3** (`--iterate --jobs 1`), from 23:05 UTC, on the tree of `c6a32ce…`, re-tested the 23 survivors against new tests: 14 caught, 9 missed. `cargo xtask mutants --check` on its results exited 0 with the nine entries listed then.
 
 The runs were paused (SIGSTOP) while `scripts/verify.sh` ran, from 19:37 to 19:50 and from 21:24 to 21:37 UTC. A pause can make a mutant time out falsely. No engine.rs mutant timed out in runs 2 and 3.
 
 `engine.rs` and `resolve.rs` are the same in all three trees: only tests, xtask and documents changed.
+
+The table gives run 3's results. One of its nine survivors, `stage` line 1142, has since been killed by a test (section 4), so `survivors.txt` lists eight. That was confirmed by hand, not yet by a run.
 
 ### resolve.rs: in progress
 
@@ -110,10 +112,20 @@ Sixteen survivors were killed with tests, all in `crates/aegisq-policy/tests/`. 
 
 The two most serious are 1184 and 1487: each turned a deny into something less restrictive. No existing test, the bounded checks E-1 to E-10 included, noticed them. The bounded checks do not generate limit waivers that name another limit, or kill-switch fallbacks for denied requests.
 
-Nine survivors are listed in `survivors.txt`, each with its reason (agent-triaged 2026-12-21, unreviewed):
+Run 3 left nine survivors (agent-triaged 2026-12-21, unreviewed):
 
-- **Eight are claimed equivalent.** Five are guards made redundant by an invariant elsewhere: `declassifies_to` is set only below the class, and only for allow-with-transform or reroute (`declassified`, `combined_class`, and the three mutants of the effective-class guard in `evaluate_at`). The guard in `evaluate_at` is defence in depth, kept on purpose. The other three are a comparison that assigns an equal value (`evaluate`, `merge_equal`) and an alternative computed but never read (`stage`, line 1083).
-- **One is not equivalent:** `stage`, line 1142. Between two flow waivers with the same grant, the mutant records the later one instead of the first. The decision is unchanged, but the waiver reported and counted as exercised differs. The spec does not say which one is recorded, so the owner decides the tie-break before a test pins it.
+- **Eight are provisionally equivalent**, and listed in `survivors.txt` with their reasons. Five are guards made redundant by an invariant elsewhere: `declassifies_to` is set only below the class, and only for allow-with-transform or reroute (`declassified`, `combined_class`, and the three mutants of the effective-class guard in `evaluate_at`). The guard in `evaluate_at` is defence in depth, kept on purpose. The other three are a comparison that assigns an equal value (`evaluate`, `merge_equal`) and an alternative computed but never read (`stage`, line 1083).
+- **One was not equivalent, and is now killed:** `stage`, line 1142. Between two flow waivers with the same grant, the mutant recorded the later one instead of the first. The owner decided on 2026-12-22 that the first applicable waiver in file order is recorded, in the engine and the reference model, and that file order determines attribution only, never authorisation (FORMAL_POLICY_SPEC S-8.7). This is the existing behaviour.
+
+Two tests in `data_engine.rs` pin that decision. Negative controls, run by hand on 2026-12-22 in a throwaway worktree of `a629acb…` with the new tests:
+
+| Change | `among_equal_flow_grants_the_first_applicable_waiver_in_the_file_is_recorded` | `property_the_order_of_waivers_never_changes_an_authorisation` |
+|---|---|---|
+| none | passes | passes |
+| `engine.rs` 1142 `<` → `<=` (a tie records the last) | fails | passes: the authorisation is the same |
+| `resolve.rs` 1336 `<` → `<=` (the same, in the reference model) | fails | passes: the authorisation is the same |
+| `engine.rs` 1142: the last applicable grant wins, whatever it grants | fails | fails |
+| `engine.rs` 1142: the first applicable grant wins, whatever it grants | fails | fails |
 
 The negative controls of FORMAL_VERIFICATION_PLAN 3.2 showed one equivalent mutant by hand: dropping `st.transforms.clear()` in `observe` mode. `evaluate` already gives no transforms unless the outcome is `allow-with-transform` or reroute, so the line is redundant.
 
