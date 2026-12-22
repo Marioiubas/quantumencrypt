@@ -164,6 +164,12 @@ fn clean(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// What the local paths become, in the order of [`local_prefixes`]. A build
+/// can also run at these paths themselves: `aws-lc-sys` compiles some of its
+/// C sources without the flags of the environment, so its paths can be made
+/// neutral only by a cargo home at `/cargo`.
+const NEUTRAL: [&str; 3] = ["/home", "/cargo", "/aegisq"];
+
 /// The local paths a build writes into its binaries (panic locations,
 /// debug information): the checkout, the cargo home and the home
 /// directory, most general first. A worker must not learn them, since they
@@ -188,8 +194,7 @@ fn c_remap_flags(prefixes: &[String]) -> String {
 }
 
 fn prefix_flags(prefixes: &[String], flag: &str) -> String {
-    let neutral = ["/home", "/cargo", "/aegisq"];
-    prefixes.iter().zip(neutral).map(|(p, n)| format!("{flag}={p}={n}")).collect::<Vec<_>>().join(" ")
+    prefixes.iter().zip(NEUTRAL).map(|(p, n)| format!("{flag}={p}={n}")).collect::<Vec<_>>().join(" ")
 }
 
 /// `extra` after the value of `var`, if it is set.
@@ -202,7 +207,7 @@ fn with_env(var: &str, extra: String) -> String {
 
 /// Refuse a binary that still holds a local prefix.
 fn holds_prefix(bin: &[u8], prefixes: &[String]) -> bool {
-    prefixes.iter().any(|p| {
+    prefixes.iter().filter(|p| !NEUTRAL.contains(&p.as_str())).any(|p| {
         let needle = format!("{p}/");
         bin.windows(needle.len()).any(|w| w == needle.as_bytes())
     })
@@ -617,6 +622,20 @@ echo "#99 DONE cov: 10 ft: 2 corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
         // A second pack into the same directory is refused.
         let again = s(&["pack", "--out", &b.display().to_string(), "--seconds", "7", "--prebuilt", "/nonexistent"]);
         assert_eq!(main_in(again, &repo()), 2);
+    }
+
+    /// A build at the neutral paths reveals nothing; any other path is still
+    /// refused, one that only starts like a neutral one included.
+    #[test]
+    fn a_cargo_home_at_the_neutral_path_is_not_a_local_path() {
+        let at = |cargo: &str| ["/h".to_string(), cargo.into(), "/h/src".into()];
+        let bin = |p: &str| format!("\0{p}/registry/src/a.c\0").into_bytes();
+        assert!(!holds_prefix(&bin("/cargo"), &at("/cargo")));
+        assert!(holds_prefix(&bin("/h"), &at("/cargo")));
+        assert!(holds_prefix(&bin("/h/src"), &at("/cargo")));
+        for other in ["/h/.cargo", "/cargo2", "/cargo/x"] {
+            assert!(holds_prefix(&bin(other), &at(other)), "{other}");
+        }
     }
 
     #[test]

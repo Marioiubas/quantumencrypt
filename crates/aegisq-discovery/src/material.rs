@@ -224,7 +224,7 @@ static SSH_PUB: LazyLock<regex::Regex> = LazyLock::new(|| {
 /// with the length of the type's name, so with `AAAA`.
 static SSH_ANY: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\S\s+AAAA[0-9A-Za-z+/=]+").unwrap());
 
-/// Reads the length-prefixed strings of SSH key data (RFC 4251 section 5).
+/// Reads SSH key data: strings with a length before them (RFC 4251 section 5).
 struct SshReader<'a>(&'a [u8]);
 
 impl<'a> SshReader<'a> {
@@ -239,142 +239,252 @@ impl<'a> SshReader<'a> {
         self.bytes(usize::try_from(len).ok()?)
     }
 
-    fn skip_strings(&mut self, n: usize) -> Option<()> {
-        (0..n).try_for_each(|_| self.string().map(|_| ()))
+    fn strings(&mut self, n: usize) -> Option<Vec<&'a [u8]>> {
+        (0..n).map(|_| self.string()).collect()
     }
 }
 
-/// The modulus size of an RSA key from its SSH fields, `e` and `n`. `None` if
-/// they do not decode, or the modulus is zero or negative.
-fn ssh_rsa_bits(fields: &[u8]) -> Option<u32> {
-    let mut r = SshReader(fields);
-    let _e = r.string()?;
-    let n = r.string()?;
-    if n.first().is_some_and(|b| b & 0x80 != 0) {
+/// The digits of an SSH `mpint`. `None` if it is zero or negative.
+fn positive_mpint(b: &[u8]) -> Option<&[u8]> {
+    if b.first().is_some_and(|b| b & 0x80 != 0) {
         return None;
     }
-    let n = &n[n.iter().position(|b| *b != 0)?..];
+    Some(&b[b.iter().position(|b| *b != 0)?..])
+}
+
+/// The size of an RSA modulus. `None` if it is zero or negative.
+fn ssh_modulus_bits(n: &[u8]) -> Option<u32> {
+    let n = positive_mpint(n)?;
     Some((n.len() as u32 - 1) * 8 + (8 - n[0].leading_zeros()))
 }
 
-/// The key of the authority that signed an OpenSSH certificate: its type and
-/// its fields. `fields` are those of the certificate from the key it
-/// certifies on, of type `base`. The order is that of OpenSSH's
-/// PROTOCOL.certkeys. `None` if the certificate does not decode, or that key
-/// is not of a type AegisQ knows. Nothing else of the certificate is kept.
-fn ssh_authority_key<'a>(base: &str, fields: &'a [u8]) -> Option<(&'a str, &'a [u8])> {
-    let mut r = SshReader(fields);
-    r.skip_strings(match base {
-        "ssh-ed25519" => 1,
-        "ssh-dss" => 4,
-        "sk-ecdsa-sha2-nistp256" => 3,
+/// A key's type without what OpenSSH adds to it for a certificate or a
+/// security key.
+fn ssh_base(ty: &str) -> &str {
+    let ty = ty.strip_suffix(SSH_CERT).unwrap_or(ty);
+    ty.strip_suffix("@openssh.com").unwrap_or(ty)
+}
+
+/// The curve and the size of its field in bytes, for an ECDSA type.
+fn ssh_curve(base: &str) -> Option<(&str, usize)> {
+    let curve = base.strip_prefix("sk-").unwrap_or(base).strip_prefix("ecdsa-sha2-")?;
+    Some((curve, [("nistp256", 32), ("nistp384", 48), ("nistp521", 66)].iter().find(|(c, _)| *c == curve)?.1))
+}
+
+/// How many fields follow the type of a key. `None` if AegisQ does not know
+/// the layout.
+fn ssh_field_count(base: &str) -> Option<usize> {
+    Some(match base {
+        "ssh-ed25519" | "ssh-ed448" | "ssh-mldsa-44" | "ssh-mldsa-65" | "ssh-mldsa-87" => 1,
         // e and n; a curve and a point; a point and an application.
-        _ => 2,
-    })?;
-    r.bytes(8 + 4)?; // serial, kind of certificate
-    r.skip_strings(2)?; // key id, principals
-    r.bytes(8 + 8)?; // validity
-    r.skip_strings(3)?; // critical options, extensions, reserved
-    let mut key = SshReader(r.string()?);
-    r.string()?; // signature
-    let ty = std::str::from_utf8(key.string()?).ok()?;
+        "ssh-rsa" | "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" | "sk-ssh-ed25519" => 2,
+        "sk-ecdsa-sha2-nistp256" => 3,
+        "ssh-dss" => 4,
+        _ => return None,
+    })
+}
+
+/// Whether the fields have the form and size that the key's type asks for.
+/// Not whether the key is a good one: a point can be off its curve.
+fn ssh_fields_fit(base: &str, fields: &[&[u8]]) -> bool {
+    match (base, fields) {
+        ("ssh-rsa" | "ssh-dss", all) => all.iter().all(|n| positive_mpint(n).is_some()),
+        ("ssh-ed25519" | "sk-ssh-ed25519", [key, ..]) => key.len() == 32,
+        ("ssh-ed448", [key]) => key.len() == 57,
+        ("ssh-mldsa-44", [key]) => key.len() == 1312,
+        ("ssh-mldsa-65", [key]) => key.len() == 1952,
+        ("ssh-mldsa-87", [key]) => key.len() == 2592,
+        // OpenSSH takes uncompressed points only.
+        (_, [curve, point, ..]) => {
+            ssh_curve(base).is_some_and(|(c, size)| *curve == c.as_bytes() && point.len() == 2 * size + 1 && point[0] == 4)
+        }
+        _ => false,
+    }
+}
+
+/// The algorithm that a signature by a key of type `ty` names, and whether
+/// the signature has the form and size it asks for. An RSA key's type is
+/// `ssh-rsa` whatever it signs with (RFC 8332 section 3), so only the
+/// signature tells SHA-1 (also `ssh-rsa`) from SHA-2. `None` if the algorithm
+/// is not one for such a key. The signature is not verified.
+fn ssh_signature<'a>(ty: &'a str, rsa_bits: Option<u32>, blob: &[u8]) -> Option<(&'a str, bool)> {
+    let mut r = SshReader(blob);
+    let named = r.string()?;
+    let of_key: &[&'a str] = if ty == "ssh-rsa" { &["ssh-rsa", "rsa-sha2-256", "rsa-sha2-512"] } else { &[ty] };
+    let name = *of_key.iter().find(|n| n.as_bytes() == named)?;
+    let base = ssh_base(ty);
+    let fits = |s: &[u8]| match base {
+        "ssh-rsa" => !s.is_empty() && rsa_bits.is_none_or(|bits| s.len() <= bits.div_ceil(8) as usize),
+        "ssh-dss" => s.len() == 40,
+        "ssh-ed25519" | "sk-ssh-ed25519" => s.len() == 64,
+        "ssh-ed448" => s.len() == 114,
+        "ssh-mldsa-44" => s.len() == 2420,
+        "ssh-mldsa-65" => s.len() == 3309,
+        "ssh-mldsa-87" => s.len() == 4627,
+        _ => ssh_curve(base).is_some_and(|(_, size)| {
+            let mut r = SshReader(s);
+            let numbers = r.strings(2).unwrap_or_default();
+            numbers.len() == 2 && r.0.is_empty() && numbers.iter().all(|n| positive_mpint(n).is_some_and(|n| n.len() <= size))
+        }),
+    };
+    let fits = r.string().is_some_and(fits);
+    // A security key adds its flags and counter.
+    let end = !base.starts_with("sk-") || r.bytes(1 + 4).is_some();
+    Some((name, fits && end && r.0.is_empty()))
+}
+
+/// The type of the key of the authority that signed a certificate, if it is
+/// one AegisQ knows. No other text of a certificate is kept.
+fn ssh_authority_type(name: &[u8]) -> Option<&str> {
+    let ty = std::str::from_utf8(name).ok()?;
     let known = ty.len() <= 64
         && ty.bytes().all(|b| b.is_ascii_graphic())
         && !ty.ends_with(SSH_CERT)
         && SSH_PUB.captures(&format!("{ty} AAAAA")).is_some_and(|c| &c["type"] == ty);
-    known.then_some((ty, key.0))
+    known.then_some(ty)
 }
 
-/// The keys in one line of an SSH key file, and whether all of them were
-/// read. `None` if the line has no key of a type AegisQ knows.
-fn ssh_line(line: &str) -> Option<(Vec<SshKey>, bool)> {
-    let c = SSH_PUB.captures(line)?;
-    let ty = &c["type"];
-    let data = base64::engine::general_purpose::STANDARD.decode(&c["blob"]).unwrap_or_default();
-    let mut r = SshReader(&data);
-    let decodes = r.string() == Some(ty.as_bytes());
-    let key = |ty: &str, of: &str, fields: Option<&[u8]>, note| {
-        let algorithm = if of == "ssh-rsa" { Some(alg::rsa(fields.and_then(ssh_rsa_bits))) } else { alg::identify(of) };
-        SshKey { ty: ty.to_string(), algorithm, note }
-    };
-    let Some(base) = ty.strip_suffix(SSH_CERT) else {
-        let key = key(ty, ty, decodes.then_some(r.0), None);
-        let read = !key.is_undecoded_rsa();
-        return Some((vec![key], read));
-    };
-    // A nonce comes before the certified key.
-    let fields = if decodes { r.string().map(|_| r.0) } else { None };
-    let certified = key(ty, base, fields, Some(SSH_CERTIFIED));
-    let mut read = !certified.is_undecoded_rsa();
-    let mut keys = vec![certified];
-    match fields.and_then(|f| ssh_authority_key(base, f)) {
-        Some((ty, fields)) => {
-            let authority = key(ty, ty, Some(fields), Some(SSH_AUTHORITY));
-            read &= !authority.is_undecoded_rsa();
-            keys.push(authority);
+const SSH_DAMAGED: &str = "the key data is damaged, has bytes after its end, or has a layout AegisQ does not know";
+const SSH_SIGNATURE_UNREAD: &str =
+    "the signature on the certificate was not read: it is malformed, or its algorithm is not one for this key";
+
+/// A finding for a key of type `ty`; `fields` are its fields, if they decode,
+/// and `whole` whether nothing is wrong with its data.
+fn ssh_key_finding(ty: &str, fields: Option<&[&[u8]]>, whole: bool, at: &Location, detector: &str) -> Finding {
+    let of = ty.strip_suffix(SSH_CERT).unwrap_or(ty);
+    let algorithm = if of == "ssh-rsa" { Some(alg::rsa(fields.and_then(|f| ssh_modulus_bits(f.get(1)?)))) } else { alg::identify(of) };
+    let f = Finding::new(
+        AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: format!("OpenSSH {ty}") },
+        algorithm,
+        Usage::Authentication,
+        at.clone(),
+        detector,
+    )
+    .with_evidence(ty);
+    let f = with_undecoded_note(f);
+    if whole || is_undecoded_rsa_key(&f) {
+        f
+    } else {
+        f.with_note(SSH_DAMAGED)
+    }
+}
+
+/// The findings for an OpenSSH certificate after the key it certifies: the
+/// key of the authority that signed it and, for RSA, the hash of the
+/// signature. `r` is at the fields after the certified key, in the order of
+/// OpenSSH's PROTOCOL.certkeys. `false` if any of it was not read.
+fn ssh_authority(r: &mut SshReader, at: &Location) -> (Vec<Finding>, bool) {
+    let parts = (|| {
+        r.bytes(8 + 4)?; // serial, kind of certificate
+        r.strings(2)?; // key id, principals
+        r.bytes(8 + 8)?; // validity
+        r.strings(3)?; // critical options, extensions, reserved
+        Some((r.string()?, r.string()?))
+    })();
+    let Some((key, signature)) = parts else { return (vec![], false) };
+    let mut k = SshReader(key);
+    let Some(ty) = k.string().and_then(ssh_authority_type) else { return (vec![], false) };
+    let base = ssh_base(ty);
+    let fields = ssh_field_count(base).and_then(|n| k.strings(n));
+    let whole = k.0.is_empty() && fields.as_ref().is_some_and(|f| ssh_fields_fit(base, f));
+    let mut authority = ssh_key_finding(ty, fields.as_deref(), whole, at, "ssh.certificate-authority-key")
+        .with_note("the key of the authority that signed an OpenSSH certificate");
+    let rsa_bits = fields.as_ref().and_then(|f| ssh_modulus_bits(f.get(1)?));
+    let signed = ssh_signature(ty, rsa_bits, signature);
+    let signature_read = signed.is_some_and(|(_, fits)| fits);
+    if let Some((name, _)) = signed {
+        authority = authority.with_note(format!("signed the certificate with {name}"));
+    }
+    if !signature_read {
+        authority = authority.with_note(SSH_SIGNATURE_UNREAD);
+    }
+    let mut out = vec![authority];
+    if let (Some((name, _)), "ssh-rsa") = (signed, ty) {
+        let hash = match name {
+            "rsa-sha2-256" => alg::sha2(256),
+            "rsa-sha2-512" => alg::sha2(512),
+            _ => alg::sha1(),
+        };
+        let note = format!("the hash of the authority's RSA signature on an OpenSSH certificate: {name} is RSA with {}", hash.name);
+        out.push(
+            Finding::new(AssetKind::Algorithm, Some(hash), Usage::Authentication, at.clone(), "ssh.certificate-signature")
+                .with_evidence(name)
+                .with_note(note),
+        );
+    }
+    (out, whole && signature_read && r.0.is_empty())
+}
+
+/// The findings for the keys in one line of an SSH key file, and whether all
+/// of them were read in full.
+fn ssh_line(line: &str, at: &Location) -> (Vec<Finding>, bool) {
+    let (mut out, mut read) = (Vec::new(), true);
+    // An option can quote a key before the line's own.
+    for c in SSH_PUB.captures_iter(line) {
+        let ty = &c["type"];
+        let certificate = ty.ends_with(SSH_CERT);
+        let base = ssh_base(ty);
+        let blob = c.name("blob").map_or("", |m| m.as_str());
+        let after = c.get(0).and_then(|m| line[m.end()..].chars().next());
+        let data = base64::engine::general_purpose::STANDARD.decode(blob).unwrap_or_default();
+        let mut r = SshReader(&data);
+        let fields = (|| {
+            (r.string()? == ty.as_bytes()).then_some(())?;
+            if certificate {
+                r.string()?; // nonce
+            }
+            r.strings(ssh_field_count(base)?)
+        })();
+        let whole = (certificate || r.0.is_empty())
+            && after.is_none_or(|c| c.is_whitespace() || c == '"' || c == '\'')
+            && fields.as_ref().is_some_and(|f| ssh_fields_fit(base, f));
+        let mut key = ssh_key_finding(ty, fields.as_deref(), whole, at, "ssh.public-key");
+        read &= whole;
+        if certificate {
+            let (authority, authority_read) = if fields.is_some() { ssh_authority(&mut r, at) } else { (vec![], false) };
+            key = key.with_note("an OpenSSH certificate: the key it certifies");
+            if authority.is_empty() {
+                key = key.with_note("the key of the authority that signed the certificate was not read");
+            }
+            read &= authority_read;
+            out.push(key);
+            out.extend(authority);
+        } else {
+            out.push(key);
         }
-        None => read = false,
     }
-    Some((keys, read))
+    (out, read)
 }
 
-const SSH_CERTIFIED: &str = "an OpenSSH certificate: the key it certifies";
-const SSH_AUTHORITY: &str = "the key of the authority that signed an OpenSSH certificate";
-
-/// A key in a line of an SSH key file: its type as written, and what the
-/// finding says of its place in a certificate.
-struct SshKey {
-    ty: String,
-    algorithm: Option<Algorithm>,
-    note: Option<&'static str>,
-}
-
-impl SshKey {
-    fn is_undecoded_rsa(&self) -> bool {
-        self.algorithm.as_ref().is_some_and(|a| a.family == alg::Family::Rsa && a.parameter_set.is_none())
-    }
+/// Whether a line of `text` looks like an SSH key of any type.
+pub(crate) fn has_ssh_key(text: &str) -> bool {
+    SSH_ANY.is_match(text)
 }
 
 /// Scan `authorized_keys`, `known_hosts` and `*.pub` files. A certificate
-/// gives two findings: the key it certifies, and its authority's key.
+/// gives a finding for the key it certifies, one for its authority's key and,
+/// if that is an RSA key, one for the hash of its signature.
 pub fn scan_ssh_public_keys(path: &str, text: &str) -> Vec<Finding> {
-    let mut out = Vec::new();
+    read_ssh_public_keys(path, text).0
+}
+
+/// As [`scan_ssh_public_keys`], with the number of lines for an SSH key that
+/// were not read, or not in full: a key, a certificate or its signature is
+/// damaged or has bytes after its end, a type or a signature's algorithm is
+/// not one AegisQ knows, or an RSA type is named and the key data is missing.
+pub(crate) fn read_ssh_public_keys(path: &str, text: &str) -> (Vec<Finding>, usize) {
+    let rsa = |w: &str| w.strip_suffix(SSH_CERT).unwrap_or(w) == "ssh-rsa";
+    let (mut out, mut unread) = (Vec::new(), 0);
     for (i, line) in text.lines().enumerate() {
         if line.trim_start().starts_with('#') {
             continue;
         }
-        for key in ssh_line(line).into_iter().flat_map(|(keys, _)| keys) {
-            let detector = if key.note == Some(SSH_AUTHORITY) { "ssh.certificate-authority-key" } else { "ssh.public-key" };
-            let mut f = Finding::new(
-                AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: format!("OpenSSH {}", key.ty) },
-                key.algorithm,
-                Usage::Authentication,
-                loc(path, i + 1),
-                detector,
-            )
-            .with_evidence(&key.ty);
-            if let Some(note) = key.note {
-                f = f.with_note(note);
-            }
-            out.push(with_undecoded_note(f));
-        }
+        let (found, read) = ssh_line(line, &loc(path, i + 1));
+        let missed = found.is_empty() && (SSH_ANY.is_match(line) || line.split_whitespace().any(rsa));
+        unread += usize::from(!read || missed);
+        out.extend(found);
     }
-    out
-}
-
-/// Lines for an SSH key that [`scan_ssh_public_keys`] did not read, or not in
-/// full: an RSA key or a certificate does not decode, the key's type (or its
-/// authority's) is not one it knows, or an RSA type is named and the key data
-/// is missing or damaged at its start.
-pub(crate) fn unread_ssh_lines(text: &str) -> usize {
-    let rsa = |w: &str| w.strip_suffix(SSH_CERT).unwrap_or(w) == "ssh-rsa";
-    text.lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .filter(|l| match ssh_line(l) {
-            Some((_, read)) => !read,
-            None => SSH_ANY.is_match(l) || l.split_whitespace().any(rsa),
-        })
-        .count()
+    (out, unread)
 }
 
 #[cfg(test)]
@@ -460,7 +570,7 @@ mod tests {
         n.extend(std::iter::repeat_n(0xAB, 255));
         put(&n);
         let b64 = base64::engine::general_purpose::STANDARD.encode(&blob);
-        assert_eq!(ssh_rsa_bits(&blob["ssh-rsa".len() + 4..]), Some(2048));
+        assert_eq!(ssh_modulus_bits(&n), Some(2048));
         let f = scan_ssh_public_keys("authorized_keys", &format!("ssh-rsa {b64} ops@bank\n"));
         assert_eq!(f[0].algorithm.as_ref().unwrap().name, "RSA-2048");
     }

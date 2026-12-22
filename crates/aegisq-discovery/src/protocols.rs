@@ -57,12 +57,24 @@ struct Directive<'a> {
 /// for key-exchange directives.
 fn emit_list(out: &mut Vec<Finding>, d: &Directive, values: &[String]) {
     let Directive { path, line_no, raw_line, protocol, name: directive, key_exchange, detector } = *d;
+    // These lists name signature algorithms, not key types: `ssh-rsa` is RSA
+    // with SHA-1 (RFC 8332), which it is not as the type of a key.
+    let signature =
+        ["HostKeyAlgorithms", "PubkeyAcceptedAlgorithms", "CASignatureAlgorithms", "HostbasedAcceptedAlgorithms"].contains(&directive);
+    let rsa_signatures = || {
+        let offered = |name: &str| values.iter().any(|v| v.trim_start_matches('+').split("-cert-").next() == Some(name));
+        let names = [("ssh-rsa", "SHA-1"), ("rsa-sha2-256", "SHA-256"), ("rsa-sha2-512", "SHA-512")];
+        names.iter().filter(|(name, _)| offered(name)).map(|(name, hash)| format!("{name} ({hash})")).collect::<Vec<_>>().join(", ")
+    };
     let mut seen_pq = false;
     let mut pq_offered = false;
     let mut classical_offered = false;
     let mut seen = std::collections::HashSet::new();
     for v in values {
-        for a in alg::identify_all(v.trim_start_matches('+')) {
+        let v = v.trim_start_matches('+');
+        // A certificate algorithm names the signature, so this is SHA-1 too.
+        let v = if signature && v.starts_with("ssh-rsa-cert-") { "ssh-rsa" } else { v };
+        for a in alg::identify_all(v) {
             let safe = a.status.is_pq_safe();
             if key_exchange && (a.primitive == Primitive::KeyAgree || a.primitive == Primitive::Kem) {
                 pq_offered |= safe;
@@ -76,6 +88,12 @@ fn emit_list(out: &mut Vec<Finding>, d: &Directive, values: &[String]) {
             let usage = usage_for(&a);
             let mut f = Finding::new(AssetKind::Algorithm, Some(a), usage, loc(path, line_no), detector).with_evidence(raw_line);
             f.fallback = fallback;
+            if signature && f.algorithm.as_ref().is_some_and(|a| a.family == alg::Family::Rsa) {
+                let names = rsa_signatures();
+                if !names.is_empty() {
+                    f = f.with_note(format!("RSA signatures listed: {names}"));
+                }
+            }
             out.push(f);
         }
     }
@@ -123,7 +141,10 @@ pub fn scan_ssh(path: &str, text: &str) -> Vec<Finding> {
             "macs" => ("MACs", false),
             _ => continue,
         };
-        let values: Vec<String> = value
+        // A `-` before the list removes every name in it from the defaults
+        // (sshd_config(5)): none of them is offered here.
+        let list = if value.starts_with('-') { "" } else { value };
+        let values: Vec<String> = list
             .split(',')
             .map(str::trim)
             .filter(|v| !v.is_empty() && !v.starts_with('-'))
@@ -326,6 +347,48 @@ mod tests {
         assert!(!p[0].pq_offered && p[0].classical_offered);
         assert!(f.iter().any(|f| f.algorithm.as_ref().map(|a| a.name == "3DES").unwrap_or(false)));
         assert!(f.iter().any(|f| f.algorithm.as_ref().map(|a| a.name == "SHA-1").unwrap_or(false)));
+    }
+
+    /// In a list of signature algorithms `ssh-rsa` is RSA with SHA-1, in a
+    /// certificate's algorithm too; `rsa-sha2-*` is not (RFC 8332, C34).
+    #[test]
+    fn ssh_signature_lists_tell_sha_1_from_sha_2() {
+        let rows: &[(&str, &[&str], &str)] = &[
+            ("ssh-rsa", &["RSA", "SHA-1"], "ssh-rsa (SHA-1)"),
+            ("+ssh-rsa", &["RSA", "SHA-1"], "ssh-rsa (SHA-1)"),
+            ("^ssh-rsa-cert-v01@openssh.com", &["RSA", "SHA-1"], "ssh-rsa (SHA-1)"),
+            ("rsa-sha2-256", &["RSA"], "rsa-sha2-256 (SHA-256)"),
+            ("rsa-sha2-512-cert-v01@openssh.com", &["RSA"], "rsa-sha2-512 (SHA-512)"),
+            ("rsa-sha2-512,ssh-rsa,rsa-sha2-256", &["RSA", "SHA-1"], "ssh-rsa (SHA-1), rsa-sha2-256 (SHA-256), rsa-sha2-512 (SHA-512)"),
+            ("ssh-ed25519", &["Ed25519"], ""),
+        ];
+        for key in [
+            "HostKeyAlgorithms",
+            "PubkeyAcceptedKeyTypes",
+            "PubkeyAcceptedAlgorithms",
+            "CASignatureAlgorithms",
+            "HostbasedAcceptedAlgorithms",
+        ] {
+            for (list, names, note) in rows {
+                let f = scan_ssh("sshd_config", &format!("{key} {list}\n"));
+                let found: Vec<&str> = f.iter().map(|f| f.algorithm.as_ref().unwrap().name.as_str()).collect();
+                assert_eq!(&found, names, "{key} {list}");
+                let notes: Vec<&String> = f.iter().flat_map(|f| &f.notes).collect();
+                let expected = format!("RSA signatures listed: {note}");
+                assert_eq!(notes, Vec::from_iter((!note.is_empty()).then_some(&expected)), "{key} {list}");
+            }
+        }
+    }
+
+    /// `-` before a list removes all of it from the defaults, not only its
+    /// first name: OpenSSH's `ssh -G` shows the same.
+    #[test]
+    fn a_list_removed_from_the_ssh_defaults_is_not_offered() {
+        for key in ["HostKeyAlgorithms", "CASignatureAlgorithms", "Ciphers", "MACs"] {
+            let list = "-ssh-dss,ssh-rsa,aes128-cbc,hmac-sha1";
+            assert!(scan_ssh("sshd_config", &format!("{key} {list}\n")).is_empty(), "{key}");
+            assert!(!scan_ssh("sshd_config", &format!("{key} {}\n", &list[1..])).is_empty(), "{key}");
+        }
     }
 
     #[test]

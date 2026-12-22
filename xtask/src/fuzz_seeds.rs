@@ -69,6 +69,32 @@ fn ssh_string(b: &[u8]) -> Vec<u8> {
     cat(&[&(b.len() as u32).to_be_bytes(), b])
 }
 
+/// `authorized_keys` lines with an OpenSSH certificate for each way an RSA
+/// authority signs, and one by an ECDSA authority. The keys and signatures
+/// are filler of the right size: they belong to nobody and verify nothing.
+fn ssh_certificates() -> String {
+    let strings = |all: &[&[u8]]| all.iter().flat_map(|s| ssh_string(s)).collect::<Vec<u8>>();
+    let modulus = cat(&[&[0, 0xc1], &[0x41; 127]]);
+    let rsa = strings(&[b"ssh-rsa", &[1, 0, 1], &modulus]);
+    let ecdsa = strings(&[b"ecdsa-sha2-nistp256", b"nistp256", &[4; 65]]);
+    let mut signed: Vec<(&[u8], Vec<u8>)> =
+        ["ssh-rsa", "rsa-sha2-256", "rsa-sha2-512"].map(|name| (&rsa[..], strings(&[name.as_bytes(), &[1; 128]]))).into();
+    signed.push((&ecdsa, strings(&[b"ecdsa-sha2-nistp256", &strings(&[&[1; 32], &[1; 32]])])));
+    let mut text = String::new();
+    for (authority, signature) in signed {
+        let ty = "ssh-ed25519-cert-v01@openssh.com";
+        let data = cat(&[
+            &strings(&[ty.as_bytes(), &[7; 32], &[1; 32]]),
+            &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+            &strings(&[b"seed", b"seed"]),
+            &[0; 16],
+            &strings(&[b"", b"", b"", authority, &signature]),
+        ]);
+        text.push_str(&format!("{ty} {} seed\n", base64::engine::general_purpose::STANDARD.encode(data)));
+    }
+    text
+}
+
 /// An unencrypted SSH binary packet holding a KEXINIT (RFC 4253 7.1).
 fn kexinit_packet(kex: &str, hostkeys: &str, ciphers: &str, macs: &str) -> Vec<u8> {
     let mut payload = vec![0x14];
@@ -253,6 +279,7 @@ fn seed(w: &mut Seeds) -> R<()> {
     }
     let data = w.read("examples/simulated-bank/infra/ssh/authorized_keys")?;
     w.write("material_ssh_keys", "authorized_keys", &data)?;
+    w.write("material_ssh_keys", "certificates", ssh_certificates().as_bytes())?;
 
     // Protocol configuration.
     let data = w.read("examples/simulated-bank/infra/nginx/nginx.conf")?;
@@ -268,6 +295,13 @@ fn seed(w: &mut Seeds) -> R<()> {
     )?;
     let data = w.read("examples/simulated-bank/infra/ssh/sshd_config")?;
     w.write("config_ssh", "sshd_config", &data)?;
+    w.write(
+        "config_ssh",
+        "signatures",
+        b"HostKeyAlgorithms -ssh-dss,ssh-rsa\n\
+          PubkeyAcceptedAlgorithms +ssh-rsa-cert-v01@openssh.com,rsa-sha2-256\n\
+          CASignatureAlgorithms ^rsa-sha2-512,ssh-ed25519\n",
+    )?;
 
     // Dependency manifests: first byte = index into MANIFESTS.
     for (kind, rel) in [

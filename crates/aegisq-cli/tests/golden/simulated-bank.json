@@ -1720,7 +1720,9 @@
       "detector": "config.ssh",
       "confidence": "high",
       "fallback": false,
-      "notes": [],
+      "notes": [
+        "RSA signatures listed: rsa-sha2-512 (SHA-512)"
+      ],
       "assessment": {
         "priority": "low",
         "score": 12,

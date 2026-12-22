@@ -1,0 +1,3 @@
+HostKeyAlgorithms -ssh-dss,ssh-rsa
+PubkeyAcceptedAlgorithms +ssh-rsa-cert-v01@openssh.com,rsa-sha2-256
+CASignatureAlgorithms ^rsa-sha2-512,ssh-ed25519

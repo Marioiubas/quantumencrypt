@@ -533,6 +533,12 @@ fn relative(root: &Path, p: &Path) -> String {
     }
 }
 
+/// Whether a file of this name holds OpenSSH public keys, one a line.
+fn is_ssh_key_file(file_name: &str) -> bool {
+    let name = file_name.to_ascii_lowercase();
+    name.ends_with(".pub") || name.starts_with("authorized_keys") || name.starts_with("known_hosts")
+}
+
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|b| *b == 0)
 }
@@ -746,7 +752,10 @@ fn scan_bytes_xref(
         return out;
     }
     let utf16 = utf16_text(bytes);
-    if utf16.is_none() && is_binary(bytes) {
+    // One NUL byte does not make an SSH key file a binary: OpenSSH reads its
+    // other lines (C34).
+    let ssh_keys = || is_ssh_key_file(file_name) && material::has_ssh_key(&String::from_utf8_lossy(bytes));
+    if utf16.is_none() && is_binary(bytes) && !ssh_keys() {
         stats.skipped_binary += 1;
         return out;
     }
@@ -890,18 +899,18 @@ fn scan_bytes_xref(
         }
         out.extend(f);
     }
-    let lname = file_name.to_ascii_lowercase();
-    if lname.ends_with(".pub") || lname.starts_with("authorized_keys") || lname.starts_with("known_hosts") {
+    if is_ssh_key_file(file_name) {
         kinds.push("ssh-keys");
-        // An RSA key or a certificate that does not decode was not read, as in
-        // a PEM file (C32), nor was a key of an unknown type (C33). Source
-        // code with such a name may only quote a key.
-        let damaged = if lang.is_none() { material::unread_ssh_lines(&text) } else { 0 };
-        if damaged > 0 {
+        let (f, damaged) = material::read_ssh_public_keys(rel_path, &text);
+        // A key or a certificate that does not decode was not read, as in a
+        // PEM file (C32), nor was one of an unknown type (C33) or a signature
+        // that is malformed (C34). Source code with such a name may only
+        // quote a key.
+        if damaged > 0 && lang.is_none() {
             unread = true;
             session.warn(rel_path, format!("{damaged} SSH public key(s) not analysed: of a type AegisQ does not know, or not readable"));
         }
-        out.extend(material::scan_ssh_public_keys(rel_path, &text));
+        out.extend(f);
     }
 
     if !kinds.is_empty() {

@@ -322,7 +322,7 @@ fn an_rsa_key_in_a_public_key_block_or_certificate_is_read_or_reported() {
 /// finding, and makes it incomplete too (C32).
 #[test]
 fn an_ssh_rsa_key_that_does_not_decode_is_reported_and_not_read() {
-    const ED25519: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample user@host\n";
+    const ED25519: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB user@host\n";
     let good = ssh_rsa(&modulus());
     let cut = format!("{}\n", &good[..8 + 100]);
     let broken = good.replacen("AAAAB3NzaC1yc2E", "AAAAB3Nz!C1yc2E", 1);
@@ -383,8 +383,8 @@ fn ssh_strings(all: &[&[u8]]) -> Vec<u8> {
 }
 
 /// The data of an OpenSSH certificate (PROTOCOL.certkeys) for the key of type
-/// `base` with `fields`, signed by `authority`.
-fn ssh_cert_data(base: &str, fields: &[&[u8]], authority: &[u8]) -> Vec<u8> {
+/// `base` with `fields`, with the key of `authority` and its `signature`.
+fn ssh_cert_data(base: &str, fields: &[&[u8]], authority: &[u8], signature: &[u8]) -> Vec<u8> {
     let ty = format!("{base}-cert-v01@openssh.com");
     [
         ssh_strings(&[ty.as_bytes(), &[7; 32]]),
@@ -392,18 +392,22 @@ fn ssh_cert_data(base: &str, fields: &[&[u8]], authority: &[u8]) -> Vec<u8> {
         vec![9; 12], // serial and kind
         ssh_strings(&[b"KEY-ID-TEXT", b"PRINCIPAL-TEXT"]),
         vec![9; 16], // validity
-        ssh_strings(&[b"", b"", b"", authority, b"signature"]),
+        ssh_strings(&[b"", b"", b"", authority, signature]),
     ]
     .concat()
 }
 
-/// The line of an OpenSSH certificate signed by an Ed25519 authority.
-fn ssh_cert(base: &str, fields: &[&[u8]]) -> String {
-    ssh_cert_by(base, fields, &ssh_strings(&[b"ssh-ed25519", &[1; 32]]))
+fn ed25519_signature() -> Vec<u8> {
+    ssh_strings(&[b"ssh-ed25519", &[1; 64]])
 }
 
-fn ssh_cert_by(base: &str, fields: &[&[u8]], authority: &[u8]) -> String {
-    format!("{base}-cert-v01@openssh.com {} user@host\n", STANDARD.encode(ssh_cert_data(base, fields, authority)))
+/// The line of an OpenSSH certificate signed by an Ed25519 authority.
+fn ssh_cert(base: &str, fields: &[&[u8]]) -> String {
+    ssh_cert_by(base, fields, &ssh_strings(&[b"ssh-ed25519", &[1; 32]]), &ed25519_signature())
+}
+
+fn ssh_cert_by(base: &str, fields: &[&[u8]], authority: &[u8], signature: &[u8]) -> String {
+    format!("{base}-cert-v01@openssh.com {} user@host\n", STANDARD.encode(ssh_cert_data(base, fields, authority, signature)))
 }
 
 /// The names of the findings, whether the file was read in full, and the
@@ -411,8 +415,8 @@ fn ssh_cert_by(base: &str, fields: &[&[u8]], authority: &[u8]) -> String {
 fn scan_ssh_file(name: &str, text: &str) -> (Vec<String>, bool, Vec<aegisq_core::Finding>) {
     let d = tempfile::tempdir().unwrap();
     put(d.path(), name, text.as_bytes());
-    let r = scan(d.path(), &options()).unwrap();
-    let what = format!("{name}: {text}{:?}", r.warnings);
+    let r = scan(d.path(), &ScanOptions { max_file_bytes: 1 << 20, ..options() }).unwrap();
+    let what = format!("{name}: {:?} {:?} {text:.300}", r.stats.incomplete_because(), r.warnings);
     let read = r.stats.incomplete_because().is_empty();
     assert_eq!(r.stats.skipped_unreadable, usize::from(!read), "{what}");
     let warning = format!("{name}: 1 SSH public key(s) not analysed");
@@ -430,7 +434,7 @@ fn scan_ssh_file(name: &str, text: &str) -> (Vec<String>, bool, Vec<aegisq_core:
 #[test]
 fn an_openssh_certificate_or_unknown_key_type_is_reported_or_not_read() {
     let rsa = ssh_cert("ssh-rsa", &[&[1, 0, 1], &modulus()]);
-    let mldsa = "ssh-mldsa-44 AAAADHNzaC1tbGRzYS00NA== user@host\n";
+    let mldsa = format!("ssh-mldsa-44 {} user@host\n", STANDARD.encode(ssh_strings(&[b"ssh-mldsa-44", &[1; 1312]])));
     let unknown = "ssh-new@example.org AAAAE3NzaC1uZXdAZXhhbXBsZS5vcmc= user@host\n";
     // Text, the findings by name in order, and whether it was read.
     let rows: Vec<(String, Vec<&str>, bool)> = vec![
@@ -442,7 +446,7 @@ fn an_openssh_certificate_or_unknown_key_type_is_reported_or_not_read() {
         (ssh_cert("ecdsa-sha2-nistp256", &[b"nistp256", &[4; 65]]), vec!["ECDSA-P256", "Ed25519"], true),
         (ssh_cert("ecdsa-sha2-nistp521", &[b"nistp521", &[4; 133]]), vec!["ECDSA-P521", "Ed25519"], true),
         (ssh_cert("sk-ecdsa-sha2-nistp256", &[b"nistp256", &[4; 65], b"ssh:"]), vec!["ECDSA-P256", "Ed25519"], true),
-        (mldsa.into(), vec!["ML-DSA-44"], true),
+        (mldsa, vec!["ML-DSA-44"], true),
         // An RSA certificate that does not decode: with a negative modulus,
         // with the key data of a plain key, or without any.
         (ssh_cert("ssh-rsa", &[&[1, 0, 1], &modulus()[1..]]), vec!["Ed25519", "RSA"], false),
@@ -475,27 +479,28 @@ fn an_openssh_certificate_or_unknown_key_type_is_reported_or_not_read() {
 /// such, or the certificate counts as not read (C33).
 #[test]
 fn the_authority_of_an_openssh_certificate_is_reported_or_not_read() {
+    // The authority's key, its signature, its name, and whether it was read.
+    let mut rows: Vec<AuthorityRow> = Vec::new();
+    for (ty, fields, sig, name) in ssh_kinds() {
+        rows.push((ssh_key_data(ty, &fields), [ssh_string(ty.as_bytes()), sig].concat(), Some(name), true));
+    }
     let key = |ty: &str, fields: &[&[u8]]| [ssh_string(ty.as_bytes()), ssh_strings(fields)].concat();
-    // The authority's key, its name, and whether it was read.
-    let rows: Vec<(Vec<u8>, Option<&str>, bool)> = vec![
-        (key("ssh-rsa", &[&[1, 0, 1], &modulus()]), Some("RSA-1024"), true),
-        (key("ssh-dss", &[&[1], &[1], &[1], &[1]]), Some("DSA"), true),
-        (key("ecdsa-sha2-nistp384", &[b"nistp384", &[4; 97]]), Some("ECDSA-P384"), true),
-        (key("sk-ssh-ed25519@openssh.com", &[&[1; 32], b"ssh:"]), Some("Ed25519"), true),
-        (key("sk-ecdsa-sha2-nistp256@openssh.com", &[b"nistp256", &[4; 65], b"ssh:"]), Some("ECDSA-P256"), true),
-        (key("ssh-mldsa-65", &[&[1; 9]]), Some("ML-DSA-65"), true),
+    let rsa = ssh_strings(&[b"rsa-sha2-256", &[1; 128]]);
+    for (authority, name) in [
         // RSA that does not decode.
-        (key("ssh-rsa", &[&[1, 0, 1], &modulus()[1..]]), Some("RSA"), false),
-        (key("ssh-rsa", &[]), Some("RSA"), false),
+        (key("ssh-rsa", &[&[1, 0, 1], &modulus()[1..]]), Some("RSA")),
+        (key("ssh-rsa", &[]), Some("RSA")),
         // Of an unknown type, a certificate itself, not text, or empty.
-        (key("ssh-new@example.org", &[&[1]]), None, false),
-        (ssh_cert_data("ssh-ed25519", &[&[1; 32]], b""), None, false),
-        (key("ssh-mldsa-\u{1b}[31m", &[&[1]]), None, false),
-        (key("host ssh-rsa", &[&[1, 0, 1], &modulus()]), None, false),
-        (vec![0, 0, 0, 2, 0xff, 0xfe], None, false),
-        (vec![], None, false),
-    ];
-    for (authority, reported, read) in &rows {
+        (key("ssh-new@example.org", &[&[1]]), None),
+        (ssh_cert_data("ssh-ed25519", &[&[1; 32]], b"", b""), None),
+        (key("ssh-mldsa-\u{1b}[31m", &[&[1]]), None),
+        (key("host ssh-rsa", &[&[1, 0, 1], &modulus()]), None),
+        (vec![0, 0, 0, 2, 0xff, 0xfe], None),
+        (vec![], None),
+    ] {
+        rows.push((authority, rsa.clone(), name, false));
+    }
+    for (authority, signature, reported, read) in &rows {
         // The number of fields differs by the type of the certified key.
         for (base, fields, certified) in [
             ("ssh-ed25519", &[&[1; 32][..]][..], "Ed25519"),
@@ -504,11 +509,12 @@ fn the_authority_of_an_openssh_certificate_is_reported_or_not_read() {
             ("sk-ecdsa-sha2-nistp256", &[b"nistp256", &[4; 65], b"ssh:"], "ECDSA-P256"),
             ("ecdsa-sha2-nistp521", &[b"nistp521", &[4; 133]], "ECDSA-P521"),
         ] {
-            let text = ssh_cert_by(base, fields, authority);
+            let text = ssh_cert_by(base, fields, authority, signature);
             let (_, was_read, findings) = scan_ssh_file("authorized_keys", &text);
             assert_eq!(was_read, *read, "{text}");
             let of = |authority: bool| -> Vec<&str> {
-                let f = findings.iter().filter(|f| (f.detector == "ssh.certificate-authority-key") == authority);
+                let f =
+                    findings.iter().filter(|f| f.detector == if authority { "ssh.certificate-authority-key" } else { "ssh.public-key" });
                 f.map(|f| f.algorithm.as_ref().unwrap().name.as_str()).collect()
             };
             assert_eq!((of(false), of(true)), (vec![certified], Vec::from_iter(*reported)), "{text}");
@@ -524,11 +530,234 @@ fn the_authority_of_an_openssh_certificate_is_reported_or_not_read() {
     }
 }
 
+type AuthorityRow = (Vec<u8>, Vec<u8>, Option<&'static str>, bool);
+type SshKind = (&'static str, Vec<Vec<u8>>, Vec<u8>, &'static str);
+
+/// The type, key fields and signature data (what follows the algorithm) of a
+/// key of each kind AegisQ knows, with its name in a report.
+fn ssh_kinds() -> Vec<SshKind> {
+    let point = |size: usize| [vec![4], vec![1; 2 * size]].concat();
+    let ec = |size: usize| ssh_string(&ssh_strings(&[&vec![1; size], &[1]]));
+    let sk = |sig: Vec<u8>| [sig, vec![1, 0, 0, 0, 9]].concat();
+    vec![
+        ("ssh-rsa", vec![vec![1, 0, 1], modulus()], ssh_string(&[1; 128]), "RSA-1024"),
+        ("ssh-dss", vec![vec![1]; 4], ssh_string(&[1; 40]), "DSA"),
+        ("ssh-ed25519", vec![vec![1; 32]], ssh_string(&[1; 64]), "Ed25519"),
+        ("ssh-ed448", vec![vec![1; 57]], ssh_string(&[1; 114]), "Ed448"),
+        ("ecdsa-sha2-nistp256", vec![b"nistp256".to_vec(), point(32)], ec(32), "ECDSA-P256"),
+        ("ecdsa-sha2-nistp384", vec![b"nistp384".to_vec(), point(48)], ec(48), "ECDSA-P384"),
+        ("ecdsa-sha2-nistp521", vec![b"nistp521".to_vec(), point(66)], ec(66), "ECDSA-P521"),
+        ("sk-ssh-ed25519@openssh.com", vec![vec![1; 32], b"ssh:".to_vec()], sk(ssh_string(&[1; 64])), "Ed25519"),
+        ("sk-ecdsa-sha2-nistp256@openssh.com", vec![b"nistp256".to_vec(), point(32), b"ssh:".to_vec()], sk(ec(32)), "ECDSA-P256"),
+        ("ssh-mldsa-44", vec![vec![1; 1312]], ssh_string(&[1; 2420]), "ML-DSA-44"),
+        ("ssh-mldsa-65", vec![vec![1; 1952]], ssh_string(&[1; 3309]), "ML-DSA-65"),
+        ("ssh-mldsa-87", vec![vec![1; 2592]], ssh_string(&[1; 4627]), "ML-DSA-87"),
+    ]
+}
+
+fn ssh_key_data(ty: &str, fields: &[Vec<u8>]) -> Vec<u8> {
+    [ssh_string(ty.as_bytes()), fields.iter().flat_map(|f| ssh_string(f)).collect()].concat()
+}
+
+/// An Ed25519 key's certificate, signed by `authority` with `signature`.
+fn ssh_signed(authority: &[u8], signature: &[u8]) -> String {
+    format!("ssh-ed25519-cert-v01@openssh.com {} u@h\n", STANDARD.encode(ssh_cert_data("ssh-ed25519", &[&[1; 32]], authority, signature)))
+}
+
+/// The detector and name of each finding, in order.
+fn ssh_found(findings: &[aegisq_core::Finding]) -> Vec<(String, String)> {
+    let mut found: Vec<_> = findings.iter().map(|f| (f.detector.clone(), f.algorithm.as_ref().unwrap().name.clone())).collect();
+    found.sort_unstable();
+    found
+}
+
+/// `ssh-rsa` is the type of every RSA key and also the name of RSA signatures
+/// with SHA-1: only a signature, or a list of signature algorithms, says
+/// which hash is used (C34).
+#[test]
+fn sha_1_is_reported_from_an_ssh_signature_and_never_from_an_rsa_key() {
+    let (ty, fields, sig, _) = ssh_kinds().remove(0);
+    let rsa = ssh_key_data(ty, &fields);
+    // An RSA key alone, and one that is certified, say nothing of a hash.
+    for text in [ssh_rsa(&modulus()), ssh_cert("ssh-rsa", &[&[1, 0, 1], &modulus()])] {
+        let (names, read, _) = scan_ssh_file("authorized_keys", &text);
+        assert!(read && names.iter().all(|n| !n.starts_with("SHA")), "{names:?}");
+    }
+    for (name, hash) in [("ssh-rsa", "SHA-1"), ("rsa-sha2-256", "SHA-256"), ("rsa-sha2-512", "SHA-512")] {
+        let signature = [ssh_string(name.as_bytes()), sig.clone()].concat();
+        let (_, read, findings) = scan_ssh_file("id-cert.pub", &ssh_signed(&rsa, &signature));
+        assert!(read, "{name}");
+        let expected = [("ssh.certificate-authority-key", "RSA-1024"), ("ssh.certificate-signature", hash), ("ssh.public-key", "Ed25519")];
+        assert_eq!(ssh_found(&findings), expected.map(|(d, n)| (d.to_string(), n.to_string())), "{name}");
+        let f = findings.iter().find(|f| f.detector == "ssh.certificate-signature").unwrap();
+        assert_eq!(f.evidence, name);
+        assert!(f.notes.iter().any(|n| n.ends_with(&format!("{name} is RSA with {hash}"))), "{:?}", f.notes);
+        // The key of the authority is the same key whatever it signs with.
+        let key = findings.iter().find(|f| f.detector == "ssh.certificate-authority-key").unwrap();
+        assert_eq!(key.evidence, "ssh-rsa");
+        assert!(key.notes.contains(&format!("signed the certificate with {name}")), "{:?}", key.notes);
+    }
+}
+
+/// A certificate whose signature is malformed or of an unknown algorithm is
+/// not read, whatever kind of key signed it; the keys are still reported.
+#[test]
+fn a_malformed_ssh_signature_is_not_read() {
+    for (ty, fields, sig, key_name) in ssh_kinds() {
+        let authority = ssh_key_data(ty, &fields);
+        let named = |name: &str, data: &[u8]| [ssh_string(name.as_bytes()), data.to_vec()].concat();
+        let good = named(ty, &sig);
+        let (_, read, findings) = scan_ssh_file("id-cert.pub", &ssh_signed(&authority, &good));
+        assert!(read, "{ty}");
+        assert_eq!(findings.iter().filter(|f| f.detector == "ssh.certificate-signature").count(), usize::from(ty == "ssh-rsa"));
+
+        let other = if ty == "ssh-ed25519" { "ssh-dss" } else { "ssh-ed25519" };
+        let mut bad: Vec<(String, Vec<u8>)> = vec![
+            ("empty".into(), vec![]),
+            ("no data".into(), ssh_string(ty.as_bytes())),
+            ("empty data".into(), named(ty, &ssh_string(b""))),
+            ("bytes after the end".into(), [good.clone(), vec![0]].concat()),
+            ("a length past the end".into(), named(ty, &[0xff, 0xff, 0xff, 0xff, 1])),
+            ("the algorithm of another key".into(), named(other, &sig)),
+            ("an unknown algorithm".into(), named("sig-new@example.org", &sig)),
+            ("a control character".into(), named("rsa-sha2-256\u{1b}[31m", &sig)),
+            ("another case".into(), named(&ty.to_uppercase(), &sig)),
+            ("one byte too long".into(), named(ty, &ssh_string(&vec![1; sig.len() - 4 + 1]))),
+        ];
+        if ty != "ssh-rsa" {
+            bad.push(("an RSA algorithm".into(), named("rsa-sha2-256", &sig)));
+            bad.push(("RSA with SHA-1".into(), named("ssh-rsa", &sig)));
+        }
+        if ty.starts_with("sk-") {
+            bad.push(("without flags and counter".into(), named(ty, &sig[..sig.len() - 5])));
+        }
+        if ty.contains("ecdsa") {
+            for (what, numbers) in
+                [("a zero", [&[1][..], &[]]), ("a negative number", [&[0x80], &[1]]), ("too large a number", [&[1; 67], &[1]])]
+            {
+                let rest = if ty.starts_with("sk-") { &[1, 0, 0, 0, 9][..] } else { &[] };
+                bad.push((what.into(), named(ty, &[ssh_string(&ssh_strings(&numbers)), rest.to_vec()].concat())));
+            }
+        }
+        bad.extend((0..good.len()).step_by(good.len() / 40 + 1).map(|n| (format!("cut to {n}"), good[..n].to_vec())));
+        for (what, signature) in &bad {
+            let (_, read, findings) = scan_ssh_file("id-cert.pub", &ssh_signed(&authority, signature));
+            assert!(!read, "{ty}: {what}");
+            let mut found = ssh_found(&findings);
+            // An RSA signature that names its algorithm is reported by it.
+            found.retain(|(d, _)| d != "ssh.certificate-signature" || ty != "ssh-rsa");
+            let expected = [("ssh.certificate-authority-key", key_name), ("ssh.public-key", "Ed25519")];
+            assert_eq!(found, expected.map(|(d, n)| (d.to_string(), n.to_string())), "{ty}: {what}");
+            assert!(
+                findings.iter().any(|f| f.notes.iter().any(|n| n.starts_with("the signature on the certificate was not read"))),
+                "{ty}: {what}"
+            );
+            let shown = format!("{findings:?}");
+            assert!(!shown.contains("example.org") && !shown.contains("[31m"), "{ty}: {what}");
+        }
+    }
+}
+
+/// A key of any type that is damaged, or has bytes after its end, is not
+/// read, alone or as the authority of a certificate; its type is reported.
+#[test]
+fn a_damaged_ssh_key_of_any_type_is_not_read() {
+    for (ty, fields, sig, key_name) in ssh_kinds() {
+        let good = ssh_key_data(ty, &fields);
+        let field = |i: usize, value: &[u8]| {
+            let mut f = fields.clone();
+            f[i] = value.to_vec();
+            ssh_key_data(ty, &f)
+        };
+        let last_key = if ty.contains("ecdsa") { 1 } else { fields.len() - 1 };
+        let mut bad: Vec<(String, Vec<u8>)> = vec![
+            ("one byte after the end".into(), [good.clone(), vec![0]].concat()),
+            ("a field after the end".into(), [good.clone(), ssh_string(b"more")].concat()),
+            ("another type".into(), ssh_key_data("ssh-new@example.org", &fields)),
+        ];
+        if !ty.starts_with("sk-ssh") {
+            bad.push(("an empty key field".into(), field(last_key, b"")));
+        }
+        if !matches!(ty, "ssh-rsa" | "ssh-dss") {
+            let i = if ty.contains("ecdsa") { 1 } else { 0 };
+            bad.push(("a byte short".into(), field(i, &fields[i][1..])));
+            bad.push(("a byte long".into(), field(i, &[&fields[i][..], &[1]].concat())));
+        } else {
+            bad.push(("a negative first number".into(), field(0, &[0x80])));
+            bad.push(("a zero first number".into(), field(0, &[0, 0])));
+        }
+        if ty.contains("ecdsa") {
+            bad.push(("another curve".into(), field(0, b"nistp999")));
+            let mut point = fields[1].clone();
+            point[0] = 2;
+            bad.push(("a compressed point of full length".into(), field(1, &point)));
+        }
+        let start = 4 + ty.len();
+        bad.extend((start..good.len()).step_by((good.len() - start) / 40 + 1).map(|n| (format!("cut to {n}"), good[..n].to_vec())));
+        let signature = [ssh_string(ty.as_bytes()), sig].concat();
+        for (what, data) in &bad {
+            let (names, read, findings) = scan_ssh_file("authorized_keys", &format!("{ty} {} u@h\n", STANDARD.encode(data)));
+            assert!(!read, "{ty}: {what}");
+            assert_eq!(names.len(), 1, "{ty}: {what}");
+            assert!(names[0] == key_name || (ty == "ssh-rsa" && names[0] == "RSA"), "{ty}: {what}: {names:?}");
+            assert!(findings[0].notes.iter().any(|n| n.starts_with("the key d")), "{ty}: {what}: {:?}", findings[0].notes);
+            // As an authority. A key of another type has no name to report.
+            let (_, read, findings) = scan_ssh_file("id-cert.pub", &ssh_signed(data, &signature));
+            assert!(!read, "{ty} as authority: {what}");
+            let authority = findings.iter().filter(|f| f.detector == "ssh.certificate-authority-key").count();
+            assert_eq!(authority, usize::from(what != "another type"), "{ty} as authority: {what}");
+        }
+        // Whole, but the base64 is followed by something else.
+        let line = format!("{ty} {}", STANDARD.encode(&good));
+        for (after, whole) in [
+            ("\n", true),
+            (" u@h\n", true),
+            ("\r\n", true),
+            ("\t#\n", true),
+            ("!\n", false),
+            ("\u{0}\n", false),
+            ("-x\n", false),
+            ("====\n", false),
+        ] {
+            assert_eq!(scan_ssh_file("known_hosts", &format!("h {line}{after}")).1, whole, "{ty}: {after:?}");
+        }
+    }
+}
+
+/// Bytes after the signature of a certificate, and a layout AegisQ does not
+/// know, are not read; every key on a line is.
+#[test]
+fn bytes_after_an_ssh_certificate_and_unknown_layouts_are_not_read() {
+    let authority = ssh_strings(&[b"ssh-ed25519", &[1; 32]]);
+    let data = ssh_cert_data("ssh-ed25519", &[&[1; 32]], &authority, &ed25519_signature());
+    for more in [&b"\0"[..], b"\0\0\0\0", b"\0\0\0\x01x"] {
+        let text = format!("ssh-ed25519-cert-v01@openssh.com {}\n", STANDARD.encode([&data[..], more].concat()));
+        let (names, read, _) = scan_ssh_file("id-cert.pub", &text);
+        assert_eq!((names.len(), read), (2, false), "{more:?}");
+    }
+    let hybrid = format!(
+        "ssh-mldsa44-ed25519@openssh.com {} u@h\n",
+        STANDARD.encode(ssh_strings(&[b"ssh-mldsa44-ed25519@openssh.com", &[1; 1344]]))
+    );
+    let (names, read, _) = scan_ssh_file("authorized_keys", &hybrid);
+    assert_eq!((names.len(), read), (1, false), "{names:?}");
+    // Nor does a NUL byte hide the lines around it.
+    let plain = ssh_cert("ssh-dss", &[&[1], &[1], &[1], &[1]]);
+    let (names, read, _) = scan_ssh_file("authorized_keys", &format!("\0\n{plain}"));
+    assert_eq!((names, read), (vec!["DSA".to_string(), "Ed25519".to_string()], true));
+    // An option that quotes a key does not hide the line's own.
+    let key = |ty: &str, fields: &[Vec<u8>]| format!("{ty} {}", STANDARD.encode(ssh_key_data(ty, fields)));
+    let kinds = ssh_kinds();
+    let text = format!("command=\"echo {}\" {} u@h\n", key(kinds[2].0, &kinds[2].1), key(kinds[0].0, &kinds[0].1));
+    let (names, read, _) = scan_ssh_file("authorized_keys", &text);
+    assert_eq!((names, read), (vec!["Ed25519".to_string(), "RSA-1024".to_string()], true));
+}
+
 /// A certificate cut anywhere is not read, and still reported by its type.
 #[test]
 fn an_openssh_certificate_cut_anywhere_is_not_read() {
     let authority = ssh_strings(&[b"ssh-ed25519", &[1; 32]]);
-    let data = ssh_cert_data("ssh-ed25519", &[&[1; 32]], &authority);
+    let data = ssh_cert_data("ssh-ed25519", &[&[1; 32]], &authority, &ed25519_signature());
     for n in 4..=data.len() {
         let (names, read, _) = scan_ssh_file("id-cert.pub", &format!("ssh-ed25519-cert-v01@openssh.com {}\n", STANDARD.encode(&data[..n])));
         assert_eq!(read, n == data.len(), "{n} of {} bytes", data.len());
