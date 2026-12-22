@@ -379,7 +379,8 @@ fn check_string_literal_matches(a: &ast::Analysis, text: &str) {
 /// `grammar` through `ast::analyze` (see `check_analysis` and
 /// `check_resolved`) and a scan with syntax analysis on, whose findings pass
 /// `check_findings`, lie on a line of the file, and come from at most one
-/// analysis or fallback.
+/// analysis or fallback. Input that is a key store gives its one finding,
+/// without a line, whatever the file is called.
 fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
     let text = String::from_utf8_lossy(data);
     let rows = text.split('\n').count();
@@ -390,6 +391,11 @@ fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
     }
     let mut stats = ScanStats::default();
     let findings = crate::scan_bytes_with(name, data, NOW, true, &mut stats);
+    if crate::binary::jar::key_store(name, data).is_some() {
+        check_jar_findings(&findings);
+        assert!(findings.len() == 1 && findings[0].detector == "jar.keystore" && findings[0].location.line.is_none(), "{findings:?}");
+        return;
+    }
     check_findings(&findings);
     for f in &findings {
         assert!(f.location.line.is_some_and(|l| (1..=rows).contains(&l)), "finding outside the file: {:?}", f.location.line);
@@ -882,7 +888,9 @@ mod tests {
 
     #[test]
     fn entry_points_accept_empty_and_arbitrary_input() {
-        for data in [&b""[..], b"\0", b"\xff\xfe", b"-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----"] {
+        for data in
+            [&b""[..], b"\0", b"\xff\xfe", b"-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----", b"\xfe\xed\xfe\xed\0\0\0\x02body"]
+        {
             fuzz_pem(data);
             fuzz_der(data);
             fuzz_ssh_public_keys(data);

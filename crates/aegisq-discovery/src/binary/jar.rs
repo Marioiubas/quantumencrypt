@@ -13,7 +13,7 @@
 //!   only);
 //! - a JKS, JCEKS or PKCS#12 key store, recognised by its magic bytes or DER
 //!   prefix only, reported as possible private key material with the member
-//!   path as evidence and no byte of it (THREAT_MODEL T32);
+//!   path as evidence and no byte of it (THREAT_MODEL T32), as is one on disk;
 //! - anything else: the rules for files on disk (`crate::scan_bytes_in`), so
 //!   properties, XML, Maven manifests, PEM and DER members are scanned like
 //!   files, and nested archives are walked up to the depth cap.
@@ -70,8 +70,8 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
         }
         return;
     }
-    if let Some(store) = KeyStore::sniff(&bytes) {
-        out.push(store.finding(&label));
+    if let Some(f) = key_store(&label, &bytes) {
+        out.push(f);
         return;
     }
     // Everything else gets the rules for files on disk, one level deeper.
@@ -104,6 +104,13 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
 }
 
 // ---------------------------------------------------------------- key stores
+
+/// The finding for `bytes` when they are a key store: a member of an archive
+/// or image layer, or a file on disk (`crate::scan_bytes_in`). Only the
+/// leading bytes are looked at, and none reaches the finding (T32).
+pub(crate) fn key_store(label: &str, bytes: &[u8]) -> Option<Finding> {
+    KeyStore::sniff(bytes).map(|store| store.finding(label))
+}
 
 /// A key store recognised by its leading bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

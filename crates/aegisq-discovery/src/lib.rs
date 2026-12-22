@@ -689,6 +689,15 @@ fn scan_bytes_xref(
         return out;
     }
 
+    // A key store on disk, as in an archive: by its leading bytes, whatever
+    // its name, and never opened (COMPLETENESS_MATRIX C30). Members were
+    // already checked by `binary::jar::scan_member`.
+    if let Some(f) = binary::jar::key_store(rel_path, bytes) {
+        stats.files_scanned += 1;
+        *stats.by_kind.entry("key-store".into()).or_default() += 1;
+        return vec![f];
+    }
+
     let looks_pem = bytes.starts_with(b"-----") || bytes.windows(11).take(4096).any(|w| w == b"-----BEGIN ");
     if matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert")) && !looks_pem && !bytes.is_empty() {
         let f = material::scan_der(rel_path, bytes, now);

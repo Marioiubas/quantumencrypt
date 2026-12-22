@@ -139,6 +139,71 @@ fn key_bodies_inside_the_jar_appear_in_no_output() {
     }
 }
 
+/// A key store on disk is reported as the same file in a JAR is, whatever
+/// its name, and none of its bytes reach any output. An `aegisq:ignore` in
+/// its bytes does not suppress it, and a file that is no key store is not
+/// one because of its name.
+#[test]
+fn key_stores_on_disk_are_reported_and_never_opened() {
+    let jar = std::fs::read(fixture()).unwrap();
+    let mut jar = zip::ZipArchive::new(std::io::Cursor::new(jar)).unwrap();
+    let mut member = |name: &str| {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut jar.by_name(name).unwrap(), &mut b).unwrap();
+        b
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let out = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+    let tree = dir.path().join("tree");
+    std::fs::create_dir(&tree).unwrap();
+    let (p12, jks) = (member("config/client.p12"), member("config/legacy.jks"));
+    let jceks = b"\xce\xce\xce\xce\0\0\0\x02\n# aegisq:ignore AEGISQ-FAKE-JCEKS\n";
+    for (name, bytes) in [("client.p12", &p12[..]), ("legacy.jks", &jks), ("store", jceks), ("id.cer", &p12), ("not.jks", b"\0\x01\x02\0")]
+    {
+        std::fs::write(tree.join(name), bytes).unwrap();
+    }
+    let r = scan_json(&tree);
+    let mut got = rows(&r);
+    got.sort();
+    let row = |p: &str, n: &str| (p.to_string(), "jar.keystore".to_string(), n.to_string(), "unknown".to_string());
+    assert_eq!(
+        got,
+        [
+            row("client.p12", "PKCS#12 key store"),
+            row("id.cer", "PKCS#12 key store"),
+            row("legacy.jks", "JKS key store"),
+            row("store", "JCEKS key store"),
+        ]
+    );
+    assert_eq!(
+        (&r["stats"]["by_kind"]["key-store"], &r["stats"]["skipped_binary"], &r["stats"]["suppressed"]),
+        (&4.into(), &1.into(), &0.into())
+    );
+    let (code, text) = run(&[
+        "scan",
+        tree.to_str().unwrap(),
+        "--json",
+        &out("r.json"),
+        "--cbom",
+        &out("r.cdx.json"),
+        "--sarif",
+        &out("r.sarif"),
+        "--markdown",
+        &out("r.md"),
+    ]);
+    assert_eq!(code, 0);
+    let mut outputs = vec![text];
+    outputs.extend(["r.json", "r.cdx.json", "r.sarif", "r.md"].map(|n| std::fs::read_to_string(out(n)).unwrap()));
+    // The bodies the outputs must not hold are in the files.
+    let held = |b: &[u8], s: &str| b.windows(s.len()).any(|w| w == s.as_bytes());
+    assert!(held(&p12, "FAKE-PKCS12") && held(&jks, "FAKE-JKS"));
+    for o in &outputs {
+        for body in ["AEGISQ-FAKE", "FAKE-PKCS12", "FAKE-JKS", "FAKE-JCEKS", "QUVHSVNR"] {
+            assert!(!o.contains(body), "{body} leaked");
+        }
+    }
+}
+
 /// A zip bomb in a scanned tree: the scan finishes with a warning, reports
 /// what it could read, and writes nothing next to the archive.
 #[test]

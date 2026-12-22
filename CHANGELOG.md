@@ -19,6 +19,7 @@ Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev
 
 ### Fixed
 
+- Key stores on disk (JKS, JCEKS and PKCS#12) are now reported as possible private-key material, as they already were inside archives and image layers: from their leading bytes only, never opened. Before, they were skipped as binary files. This adds findings, so `--fail-on` can fail where it passed (docs/COMPLETENESS_MATRIX.md C30).
 - Files AegisQ reads but could not parse now make the scan incomplete (coverage failure `unreadable`, with a warning), so `--fail-on` exits 1 for them (DA-9, docs/DISCOVERY_ACCURACY_REPORT.md section 4): certificates, PEM certificates and public keys, Terraform files and state, `package.json`, `Cargo.toml`, `pyproject.toml` and named KMS exports. Before, some were in no counter at all and the gate passed. A `package.json` that starts with a byte-order mark is now read.
 - `a_closed_port_is_unknown_not_a_panic` (probe tests) no longer races with other tests for a freed port: it connects to port 0 (CI-4 in docs/CI_FUZZING_RECOVERY_REPORT.md).
 - `fuzz/Cargo.lock` was stale and resolved `ecdsa` and `serde` to versions the workspace does not ship. It is regenerated, and `cargo xtask verify` now fails when it is not current or drifts from `Cargo.lock` (CI-9).

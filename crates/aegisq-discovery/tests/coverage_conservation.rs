@@ -51,6 +51,7 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("main.tf", b("resource \"aws_kms_key\" \"k\" {}\n"), Analysed),
         ("good.tfstate", b("{\"version\": 4, \"resources\": []}\n"), Analysed),
         ("ok.zip", zip("b.py", b"import hashlib\nhashlib.sha1(b'x')\n"), Analysed),
+        ("a.jks", b"\xfe\xed\xfe\xed\0\0\0\x02body".to_vec(), Analysed),
         ("notes.txt", b("nothing here\n"), Excluded("not-recognised")),
         ("empty.crt", vec![], Excluded("not-recognised")),
         ("blob.bin", vec![0, 1, 2, 0], Excluded("binary")),
