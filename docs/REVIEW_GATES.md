@@ -1,14 +1,14 @@
 # Review gates
 
-AegisQ is built largely by agents. Tests, CI and a second agent catch many mistakes, but they cannot replace an independent human who understands the security or the cryptography. This document says which changes need such a person before they are released, and how that review is recorded. [REVIEW_STATUS.md](REVIEW_STATUS.md) lists the current state of every component that uses cryptography.
+AegisQ is built largely by agents. Tests and CI catch many mistakes, but they cannot replace an independent reviewer who reads the code. This document says which changes need such a review before they are released, and how it is recorded. [REVIEW_STATUS.md](REVIEW_STATUS.md) lists the current state of every component that uses cryptography.
 
 ## The three gates
 
 | Gate | Applies to | Needs before release |
 |---|---|---|
 | **G0** | Everything that makes no security claim: documentation, output formatting, CLI plumbing, new detection rules that only *find* names, tests | The normal workflow: tests first, CI green, integration by the lead |
-| **G-SEC** | A new parser of untrusted input (scanned files, probed servers, vector files, reports, CBOMs), new or changed network behaviour (`aegisq probe`, the allow-list), FFI, or C code (in-process or out-of-process) | A fuzz target for the parser, a row in [THREAT_MODEL.md](THREAT_MODEL.md) in the same commit as the feature, and review by a named human security reviewer, recorded in the ledger |
-| **G-CRYPTO** | Anything that signs, encrypts or verifies signatures, or changes what AegisQ calls safe (moving an algorithm into `hybrid-pq` or `quantum-resistant`) | Independent human cryptographic review, recorded in the ledger. Until then the feature stays behind a non-default `experimental-*` feature (or in `examples/`), and its output is labelled `UNREVIEWED` |
+| **G-SEC** | A new parser of untrusted input (scanned files, probed servers, vector files, reports, CBOMs), new or changed network behaviour (`aegisq probe`, the allow-list), FFI, or C code (in-process or out-of-process) | A fuzz target for the parser, a row in [THREAT_MODEL.md](THREAT_MODEL.md) in the same commit as the feature, and an independent security review, recorded in the ledger |
+| **G-CRYPTO** | Anything that signs, encrypts or verifies signatures, or changes what AegisQ calls safe (moving an algorithm into `hybrid-pq` or `quantum-resistant`) | Independent cryptographic review, recorded in the ledger. Until then the feature stays behind a non-default `experimental-*` feature (or in `examples/`), and its output is labelled `UNREVIEWED` |
 
 When a change could fall under two gates, the stricter one applies. A change that makes no security claim but touches a gated path below still changes that path's hash, so it needs the path re-reviewed before release.
 
@@ -18,11 +18,19 @@ The fuzz scaffold arrives in v0.5 (workstream 05-06). Until then the existing G-
 
 A review counts only when:
 
-- it was done by a named human, independent of the change's author;
+- it was done by a named reviewer, human or AI, independent of the change's author;
 - the reviewer looked at the exact content recorded (one SHA-256 per path);
 - the owner recorded it in [`docs/reviews/LEDGER.toml`](reviews/LEDGER.toml).
 
-These never count as a review gate: a review written by an agent, including a second agent's QA before integration; a cargo-vet entry; a passing test suite; a passing known-answer test or interop run. They are useful evidence for the human reviewer, nothing more.
+**AI reviews count since 2026-12-23.** The owner decided that day: "project change ai review is accepted as much as human". Before, only a human review counted, and older documents and the header of the ledger, which only the owner edits, still say so; this page wins. For an AI review:
+
+- the reviewer is another session than the one that wrote the change, and it changes no product code;
+- its report is in the repository, and says what was read, what was not, and what was found;
+- its ledger entry has `reviewer_kind = "ai"` and names the review session, never a person. `cargo xtask review-gates` counts human and AI reviews apart, and no document may call an AI review a human one.
+
+What this does not change: author and reviewer can be the same kind of model and share the same blind spots, so an AI review is weaker evidence of independence than a review by an outside expert. It is not an external security assessment, and nobody outside the project has reviewed AegisQ.
+
+These never count as a review gate: what the author of a change writes about it, including its own QA before integration; a cargo-vet entry; a passing test suite; a passing known-answer test or interop run. They are useful evidence for the reviewer, nothing more.
 
 The ledger, `.github/allowed_signers`, sign-off files (`docs/review/*-signoff.md`) and every `verified_by` field are owner-only files ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 
@@ -89,7 +97,7 @@ and commit the regenerated file with the code change. When the change moves any 
 
 - the commit message carries a line `REVIEW-NEEDED: <algorithm>: <old status> -> <new status>`, one per algorithm or one summarising line;
 - [REVIEW_STATUS.md](REVIEW_STATUS.md) gets an entry under "Pending classification changes";
-- the snapshot's hash no longer matches the ledger, so the advisory check warns until a human reviews it.
+- the snapshot's hash no longer matches the ledger, so the advisory check warns until it is reviewed.
 
 Lowering a status, or any other change, still needs the snapshot updated deliberately, but no `REVIEW-NEEDED` line.
 
@@ -103,6 +111,6 @@ cargo xtask review-gates --release  # every problem is an error, exit 1
 cargo xtask review-gates --list     # gate, SHA-256 and path, for a ledger entry
 ```
 
-CI runs it in normal mode, so it warns but never fails the build. It is a signal for the lead and the owner. The enforcement is the owner's: repository rules that restrict who creates `v*` tags, and a `release` environment that needs the owner's approval. A release candidate is ready for the owner only when `--release` passes, which today it cannot: nothing has had human review.
+CI runs it in normal mode, so it warns but never fails the build. It is a signal for the lead and the owner. The enforcement is the owner's: repository rules that restrict who creates `v*` tags, and a `release` environment that needs the owner's approval. A release candidate is ready for the owner only when `--release` passes, which today it cannot: no gated path has a recorded review at its current content.
 
 The script reads only the gated files and the ledger, caps the ledger at 1 MiB, compares paths named in the ledger as strings without opening them, and never touches the network. A malformed ledger is reported as a problem, not a crash.

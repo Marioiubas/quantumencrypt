@@ -5,6 +5,8 @@ Status: **written 2026-12-21 by an agent, unreviewed.** Directive deliverable 8.
 Revisions examined:
 - **1.0 candidate:** `1.0.0-rc.1` at `f64be8357c25144c88bd377d8e685d4df814c07929c862973ed6bd7103827fd4` ("Set version 1.0.0-rc.1"), the commit the [1.0 review packet](review/1.0-packet.md) names. The head of `release/1.0`, `bb412bc`, adds two commits that change only documentation (`docs/PLAN_1.0.md`, `docs/PLAN_2.0.md`, `docs/ROADMAP.md`, `docs/design/*.md` and the packet). Every gated path has the same content at both.
 - **Development line:** `dev/2.x` at `094a5dff2d909f2e57cef71d1065fab583f7efd2079cb22fcddc54135dc5b7b9` (version `1.1.0-dev`), 124 commits ahead of `release/1.0`.
+- **New candidate:** `dev/2.x` at `6ee797e44922af766a6e32a73dcf3fdc65fa283e26efb9b961a309372ea6df1f` (2026-12-23, [CANDIDATE.md](CANDIDATE.md)).
+- **An AI review counts** as much as a human one since the owner's decision of 2026-12-23 ([REVIEW_GATES.md](REVIEW_GATES.md#what-counts-as-a-review)). Where a row asks for a human reviewer, an independent AI review does it too.
 - **Requalified:** `dev/2.x` at `f8f01a7eace4c9676a6e98ed92f996b123c6c8d8fbe4effc488f8a24b1017f78` (2026-12-22). `scripts/verify.sh --full` passed there. Rows that name this commit were checked again; the others stand as of 2026-12-21.
 
 ## 1. How to read the states
@@ -18,7 +20,7 @@ Each row has exactly one state. A state is claimed only with the evidence the ro
 | Implemented | The code or workflow exists. Nothing shows it works. |
 | Tested locally | Its tests or checks pass on one machine, run by an agent. This is not CI. |
 | Tested in CI | A GitHub Actions run that is green on the named commit. |
-| Independently reviewed | The ledger holds a human review of the path at its current SHA-256. |
+| Independently reviewed | The ledger holds a review of the path at its current SHA-256, by a human or an AI; the entry says which. |
 | Accepted | The owner accepts it for the release. Only the owner can record this. |
 
 Production validation is outside this matrix: no AegisQ component has been operated in production, and none may be until P0b.
@@ -34,7 +36,7 @@ Production validation is outside this matrix: no AegisQ component has been opera
 | Fuzzing, 24 CPU-hours per target | **Not met:** 0 of 33 rc.1 targets | **Not met:** 0 of 37; 0 of 888 CPU-hours at the new candidate, 349.65 recorded; the 4 crashes found are fixed in it |
 | Performance bound on the named machine | Tested locally only | Tested locally only |
 | Release pipeline (dry run, tag, provenance) | Local x86_64 dry run only; **blocked** on GitHub | Not exercised |
-| Review gates (`--release`) | **Fail:** 0 of 33 paths matched at rc.1 (exit 1) | **Fail:** 0 of 41 paths matched (exit 1) |
+| Review gates (`--release`) | **Fail:** 0 of 33 paths matched at rc.1 (exit 1) | **Fail:** 0 of 42 paths matched (exit 1) |
 | Timeline packs (`--release`) | **Fail:** 3 packs, every `verified_by` empty (exit 1) | **Fail:** the same |
 | Signed human sign-off | Not started (owner-only file) | Not applicable yet |
 | Owner acceptance | No | No |
@@ -62,8 +64,8 @@ The criteria are those of [PLAN_1.0.md](PLAN_1.0.md) workstreams 09-01 to 10-02 
 | R-13 | Exit 09: version 1.0.0-rc.1, CHANGELOG "Breaking since 0.x" | `f64be83` | Met | — |
 | R-14 | Exit 09: the owner's rc.1 tag, a draft release, `gh attestation verify` on its files | No tag exists (agents never create tags) | **Blocked** | Owner |
 | R-15 | `1.0-signoff.md` signed by a named human, with scope and date (10-01) | The file does not exist; agents may not create it (packet section 13) | Not started | Named reviewers and owner |
-| R-16 | `review-gates --release` passes (10-01) | Run 2026-12-21 at `release/1.0` (`python3 scripts/check_review_gates.py --release`, the tool at that commit): "0 of 33 gated paths have a matching human review", exit 1. At `094a5df` and again at `f8f01a7` (`cargo xtask review-gates --release`): "0 of 41", exit 1. See section 5 | **Fails** | Reviews and ledger entries: humans and owner |
-| R-17 | `policy-packs --release` passes, or the unverified packs leave the release (10-01) | Run 2026-12-21 at both commits: "3 pack(s) failed (--release requires every verified_by to be filled in by a person)", exit 1; the same at `f8f01a7` | **Fails** | A person fills `verified_by` for 15 entries, or the owner removes the packs |
+| R-16 | `review-gates --release` passes (10-01) | Run 2026-12-21 at `release/1.0` (`python3 scripts/check_review_gates.py --release`, the tool at that commit): "0 of 33 gated paths have a matching human review", exit 1. At `094a5df` and again at `f8f01a7` (`cargo xtask review-gates --release`): "0 of 41", exit 1; at `6ee797e`, 0 of 42. See section 5 | **Fails** | Reviews (an AI review started 2026-12-23), and ledger entries: owner |
+| R-17 | `policy-packs --release` passes, or the unverified packs leave the release (10-01) | Run 2026-12-21 at both commits: "3 pack(s) failed (--release requires every verified_by to be filled in by a person)", exit 1; the same at `f8f01a7` | **Fails** | A reviewer checks 15 entries, and the owner fills `verified_by`; or the owner removes the packs |
 | R-18 | 10-02: the owner's tag; the release workflow green; attestations verify; the published binary matches the golden file | Not started | Not started | Owner, after R-15 to R-17 |
 | R-19 | No component that implements or verifies cryptography is described as production-ready without a ledger entry (exit 10) | Wording test passes; the packet and REVIEW_STATUS say no component is reviewed | Tested locally | — |
 
@@ -83,7 +85,7 @@ The directive of 2026-12-20 adds these requirements. They are not in PLAN_1.0. T
 | A-8 | Dependency auditing | `cargo deny --all-features --locked check` (advisories, licences, bans, sources) in every verify; the libcrux helper has its own `deny.toml` | Tested locally | CI (A-2) |
 | A-9 | Reproducible release builds | `cargo xtask release compare`: two local x86_64 Linux builds were byte-identical (packet section 10). Not gating; other targets never built | Tested locally (one target) | The GitHub dry run (R-7) |
 | A-10 | Coverage, provenance and uncertainty survive every output format | Coverage verdict in JSON, CBOM, SARIF and Markdown since DA-1/DA-2, with tests; CodeProof ingestion is a contract proposal only ([NOETFORM_INTEGRATION_SPEC.md](NOETFORM_INTEGRATION_SPEC.md)) | Tested locally (AegisQ formats) | CodeProof's side: joint contract review |
-| A-11 | Exact-hash reviewer packages | [review/packages/](review/packages/): G-SEC and G-CRYPTO packages pinned at `dev/2.x` `f8f01a7eace4…`, with a `sha256sum` file, and one guide for the RSA and SSH changes C29 to C34; the packages at `3e65cd2` stay as history; `crates/aegisq-cli/tests/review_packages.rs` keeps them consistent (2026-12-22) | Implemented | Named reviewers: owner |
+| A-11 | Exact-hash reviewer packages | [review/packages/](review/packages/): G-SEC and G-CRYPTO packages pinned at `dev/2.x` `6ee797e44922…`, with a `sha256sum` file, and one guide for the RSA and SSH changes C29 to C34; the packages at `f8f01a7` and `3e65cd2` stay as history; `crates/aegisq-cli/tests/review_packages.rs` keeps them consistent (2026-12-22) | Implemented | Named reviewers: owner |
 
 ## 5. What a review is bound to: rc.1 and `dev/2.x` differ
 
@@ -129,7 +131,7 @@ None of these is in the 1.0 contract. Each stays off by default, labelled experi
 
 ## 9. Owner decisions, in order
 
-1. **Which candidate is reviewed:** decided 2026-12-21: `dev/2.x`. The packages of deliverable 9 pin `f8f01a7eace4…` since 2026-12-22 (before, `3e65cd27b3c3…`). A release from that content needs a new rc cut from it; reviews of these hashes do not count for `1.0.0-rc.1`'s 21 differing paths.
+1. **Which candidate is reviewed:** decided 2026-12-21: `dev/2.x`. The packages of deliverable 9 pin `6ee797e44922…` since 2026-12-23 (before, `f8f01a7eace4…` and `3e65cd27b3c3…`). A release from that content needs a new rc cut from it; reviews of these hashes do not count for `1.0.0-rc.1`'s 21 differing paths.
 2. **The 2026-12-13 ledger entry on `release/1.0`:** whether to bring it to the release branch, where it matches.
 3. **CI:** billing (CI-1), the runner (CI-2, CI-3) and the default branch (CI-5), then the rc.1 tag for the rehearsal (R-9, R-14).
 4. **Fuzzing campaign** (R-4), on the workers the owner lists in `fuzz/WORKERS.toml`. ComputeMesh hours do not count (decided 2026-12-22); a campaign there is prepared for bug discovery, not run ([fuzz/COMPUTEMESH_CAMPAIGN.md](../fuzz/COMPUTEMESH_CAMPAIGN.md)).

@@ -103,7 +103,7 @@ For `vX.Y.Z` or `vX.Y.Z-rc.N`:
 
 1. Every job of `ci.yml` is green on the release commit, and the lead has run `scripts/verify.sh --full` on it.
 2. The workspace version in `Cargo.toml` is the release version (no `-dev`), and `CHANGELOG.md` has a `## [X.Y.Z] - <date>` section (it becomes the release notes; the workflow fails without it).
-3. For 1.0.0: `cargo xtask review-gates --release` and `cargo xtask policy-packs --release` pass, and `docs/review/1.0-signoff.md` is signed by the named human reviewer.
+3. For 1.0.0: `cargo xtask review-gates --release` and `cargo xtask policy-packs --release` pass, and `docs/review/1.0-signoff.md` is signed by the owner, with the named reviewers, human or AI, and the scope of each.
 4. A `workflow_dispatch` dry run of `release.yml` on the release commit is green (above).
 5. The owner creates and pushes the tag: `git tag -s vX.Y.Z <commit> && git push origin vX.Y.Z`. Agents never create or push tags.
 6. The tag push starts `release.yml`. When `gate`, the builds and `assemble` are green, the owner reviews the run and approves the `release` environment for `provenance`, then for `draft-release`.

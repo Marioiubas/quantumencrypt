@@ -439,7 +439,7 @@ Every crate is `#![forbid(unsafe_code)]` and `publish = false`, and GitHub Actio
 - [Security assumptions and the risk model](docs/SECURITY_ASSUMPTIONS.md)
 - [Review status](docs/REVIEW_STATUS.md): which components use cryptography, and their human review state (none has had independent human review yet)
 - [Review gates](docs/REVIEW_GATES.md) and [contributing](CONTRIBUTING.md)
-- [1.0 review packet](docs/review/1.0-packet.md): what the named human reviewers of 1.0 review, and where each item stands
+- [1.0 review packet](docs/review/1.0-packet.md): what the named reviewers of 1.0 review, and where each item stands
 - [Roadmap](docs/ROADMAP.md)
 - [Changelog](CHANGELOG.md)
 - [Review of the mathematical foundations in the vision document](docs/research/VISION_REVIEW.md)

@@ -63,7 +63,7 @@ commands (each takes --help):
   openssl-report   check a bench kat report for the OpenSSL 3.5 harness
   policy-packs     check the example regulatory timeline packs
   release          build, package and check the release artefacts (release.yml, local dry run)
-  review-gates     compare the gated paths with the human review ledger (advisory)
+  review-gates     compare the gated paths with the review ledger (advisory)
   synth-repo       generate the synthetic repository and measure a scan of it
   validate-cbom    validate a CBOM or AIBOM against the vendored CycloneDX 1.6 schema
   validate-report  validate AegisQ native JSON against its published schemas

@@ -1,5 +1,5 @@
-//! `cargo xtask review-gates`: compare the gated paths with the human review
-//! ledger (advisory).
+//! `cargo xtask review-gates`: compare the gated paths with the review ledger
+//! (advisory).
 //!
 //!     cargo xtask review-gates [--release] [--repo DIR] [--ledger FILE]
 //!     cargo xtask review-gates --list
@@ -8,7 +8,9 @@
 //! and the files behind the G-SEC gate) is hashed with SHA-256 and looked up
 //! in docs/reviews/LEDGER.toml, which only the repository owner edits. A
 //! gated path counts as reviewed when the ledger has an entry with the same
-//! path, gate and SHA-256. See docs/REVIEW_GATES.md.
+//! path, gate and SHA-256. Since the owner's decision of 2026-12-23 a review by
+//! an AI counts as much as a human one. Its entry says so (`reviewer_kind =
+//! "ai"`), and the two are counted apart. See docs/REVIEW_GATES.md.
 //!
 //! This check is a signal, not the enforcement: the owner's repository rules
 //! and the release environment are. In normal mode it prints a warning for
@@ -174,7 +176,9 @@ pub const GATED: &[Gated] = &[
 
 const GATES: [&str; 2] = ["G-SEC", "G-CRYPTO"];
 const REQUIRED: [&str; 5] = ["path", "sha256", "gate", "reviewer", "date"];
-const OPTIONAL: [&str; 3] = ["scope", "notes", "verified_by"];
+const OPTIONAL: [&str; 4] = ["reviewer_kind", "scope", "notes", "verified_by"];
+/// An entry without `reviewer_kind` is a human's.
+const KINDS: [&str; 2] = ["human", "ai"];
 
 /// A well-formed ledger entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,12 +187,13 @@ pub struct Entry {
     pub sha256: String,
     pub gate: String,
     pub reviewer: String,
+    pub ai: bool,
     pub date: String,
 }
 
 const HELP: &str = "usage: cargo xtask review-gates [--release] [--repo DIR] [--ledger FILE] [--list]
 
-Compare the gated paths with the human review ledger (advisory).
+Compare the gated paths with the review ledger (advisory).
 
 options:
   --release      treat every problem as an error (exit 1)
@@ -268,7 +273,14 @@ pub fn load_ledger(path: &Path, limit: u64) -> (Vec<Entry>, Vec<String>) {
         }
         let reviewer = text("reviewer").map(str::trim).filter(|r| !r.is_empty());
         if reviewer.is_none() {
-            bad.push(format!("{at}: `reviewer` must name a person"));
+            bad.push(format!("{at}: `reviewer` must name the reviewer"));
+        }
+        let kind = match raw.get("reviewer_kind") {
+            None => Some("human"),
+            Some(k) => k.as_str().filter(|k| KINDS.contains(k)),
+        };
+        if kind.is_none() {
+            bad.push(format!("{at}: `reviewer_kind` must be one of {}", KINDS.join(", ")));
         }
         // A local date: no time and no offset.
         let date = match raw.get("date") {
@@ -280,7 +292,14 @@ pub fn load_ledger(path: &Path, limit: u64) -> (Vec<Entry>, Vec<String>) {
         }
         match (path, sha256, gate, reviewer, date) {
             (Some(path), Some(sha256), Some(gate), Some(reviewer), Some(date)) if bad.is_empty() => {
-                entries.push(Entry { path: path.into(), sha256: sha256.into(), gate: gate.into(), reviewer: reviewer.into(), date });
+                entries.push(Entry {
+                    path: path.into(),
+                    sha256: sha256.into(),
+                    gate: gate.into(),
+                    reviewer: reviewer.into(),
+                    ai: kind == Some("ai"),
+                    date,
+                });
             }
             _ => problems.extend(bad),
         }
@@ -294,10 +313,18 @@ fn hash_gated(root: &Path, item: &Gated) -> Result<String, String> {
     Ok(Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// How many gated paths have a matching review. A path that both a human and
+/// an AI reviewed counts as a human's.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Reviewed {
+    pub human: usize,
+    pub ai: usize,
+}
+
 /// Returns (reviewed, problems, notes).
-pub fn check(root: &Path, ledger: &Path, limit: u64) -> (usize, Vec<String>, Vec<String>) {
+pub fn check(root: &Path, ledger: &Path, limit: u64) -> (Reviewed, Vec<String>, Vec<String>) {
     let (entries, mut problems) = load_ledger(ledger, limit);
-    let mut reviewed = 0;
+    let mut reviewed = Reviewed::default();
     for item in GATED {
         let digest = match hash_gated(root, item) {
             Ok(d) => d,
@@ -307,17 +334,20 @@ pub fn check(root: &Path, ledger: &Path, limit: u64) -> (usize, Vec<String>, Vec
             }
         };
         let same: Vec<&Entry> = entries.iter().filter(|e| e.path == item.path && e.gate == item.gate).collect();
-        if same.iter().any(|e| e.sha256 == digest) {
-            reviewed += 1;
+        let now: Vec<&&Entry> = same.iter().filter(|e| e.sha256 == digest).collect();
+        if now.iter().any(|e| !e.ai) {
+            reviewed.human += 1;
+        } else if !now.is_empty() {
+            reviewed.ai += 1;
         } else if let Some(first) = same.first() {
             // The latest review; the first one listed on a tie.
             let last = same.iter().fold(*first, |a, e| if e.date > a.date { e } else { a });
             problems.push(format!(
-                "{} ({}): changed since the review by {} on {}; no human review of sha256 {digest}",
+                "{} ({}): changed since the review by {} on {}; no review of sha256 {digest}",
                 item.path, item.gate, last.reviewer, last.date
             ));
         } else {
-            problems.push(format!("{} ({}, {}): no human review recorded for sha256 {digest}", item.path, item.gate, item.why));
+            problems.push(format!("{} ({}, {}): no review recorded for sha256 {digest}", item.path, item.gate, item.why));
         }
     }
     let notes = entries
@@ -400,8 +430,11 @@ pub fn run(args: Vec<String>, github: bool, limit: u64, out: &mut dyn Write, err
     }
     let _ = writeln!(
         out,
-        "review gates: {reviewed} of {} gated paths have a matching human review in the ledger{}",
+        "review gates: {} of {} gated paths have a matching review in the ledger ({} human, {} AI){}",
+        reviewed.human + reviewed.ai,
         GATED.len(),
+        reviewed.human,
+        reviewed.ai,
         if opts.release { "" } else { " (advisory; --release makes problems fatal)" }
     );
     u8::from(!problems.is_empty() && opts.release)
@@ -519,6 +552,29 @@ mod tests {
         }
     }
 
+    /// The owner's decision of 2026-12-23: an AI review counts, and is never
+    /// shown as a human one.
+    #[test]
+    fn an_ai_review_counts_and_is_counted_apart() {
+        let f = Fixture::new("ai");
+        let ai = ("reviewer_kind", Some("\"ai\""));
+        let human = ("reviewer_kind", Some("\"human\""));
+        let entries: String = GATED.iter().enumerate().map(|(i, g)| if i == 0 { f.entry(g, &[]) } else { f.entry(g, &[ai]) }).collect();
+        // A path that both reviewed counts once.
+        f.write_ledger(entries.clone() + &f.entry(&GATED[1], &[human]));
+        let (code, output) = f.run(&["--release"]);
+        assert_eq!(code, 0, "{output}");
+        let n = GATED.len();
+        assert!(
+            output.contains(&format!("{n} of {n} gated paths have a matching review in the ledger (2 human, {} AI)", n - 2)),
+            "{output}"
+        );
+        // It is bound to the content like any other.
+        f.write_ledger(entries);
+        f.write(GATED[2].path, b"changed after the review\n");
+        assert_eq!(f.run(&["--release"]).0, 1);
+    }
+
     #[test]
     fn changed_file_warns_in_normal_mode_and_fails_with_release() {
         let f = Fixture::new("changed");
@@ -543,7 +599,7 @@ mod tests {
         f.write_ledger(ledger);
         let (code, output) = f.run(&[]);
         assert_eq!(code, 0, "{output}");
-        assert!(output.contains(missing.path) && output.contains("no human review"), "{output}");
+        assert!(output.contains(missing.path) && output.contains("no review recorded"), "{output}");
         assert_eq!(f.run(&["--release"]).0, 1);
     }
 
@@ -676,6 +732,8 @@ mod tests {
             ("date", Some("\"soon\""), "date"),
             ("date", None, "date"),
             ("date", Some("2027-01-15T10:00:00Z"), "date"),
+            ("reviewer_kind", Some("\"robot\""), "reviewer_kind"),
+            ("reviewer_kind", Some("true"), "reviewer_kind"),
             ("approved", Some("true"), "approved"),
         ];
         for (key, value, needle) in cases {

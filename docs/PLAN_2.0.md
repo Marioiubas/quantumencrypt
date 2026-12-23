@@ -51,6 +51,8 @@ Every wave names an MVP and what it explicitly defers. Anything not in an MVP is
 
 The owner's P0 is split into two human gates. Agents can prepare for both; they cannot pass either.
 
+**Changed by the owner on 2026-12-23:** an independent AI review counts as much as a human one ([REVIEW_GATES.md](REVIEW_GATES.md#what-counts-as-a-review)). Where this plan asks for a human reviewer, or says that an agent's review never counts, that decision applies instead. It does not cover what is not a review: the assessment of a deployed test system in P0b, and every approval that is the owner's own.
+
 | Phase | What happens | Who | Gate before |
 |---|---|---|---|
 | **P0a** | Human review of the threat model ([privacy-threat-model.md](design/privacy-threat-model.md)) and the architecture of the five designs: trust boundaries, deployment model, fail-closed semantics, the repository split, and every G-CRYPTO proposal at design level | A named human security reviewer and a named human cryptographer, independent of the authors | Any gateway or vault code. Any code for a G-CRYPTO item |
@@ -61,7 +63,7 @@ Rules:
 - P0a approval is recorded per design and per G-CRYPTO item, in the same way [REVIEW_GATES.md](REVIEW_GATES.md) records reviews (a named human, exact SHA-256 of the reviewed document, an owner entry in `docs/reviews/LEDGER.toml`). Approval of a design does not approve its implementation.
 - Work that needs no new cryptographic construction and only adds to the 1.x CLI can start before P0a (the "buildable now" list below), behind non-default `experimental-*` features, with its own G-SEC reviews.
 - Until P0b passes, the gateway is labelled `UNREVIEWED` in its output and documentation, and its documentation says it must not carry production customer data.
-- A second agent's review, a passing test suite or a fuzz campaign never counts as P0a or P0b.
+- The author's own QA (until 2026-12-23: any agent's review), a passing test suite or a fuzz campaign never counts as P0a or P0b.
 
 ## Dependency on the 1.0 release
 
@@ -673,7 +675,7 @@ Carried over from PLAN_1.0:
 - Probe range or service discovery, wildcards, CIDR ranges, or contacting more than one address per allow-list entry; widening `probe` semantics to serve as the egress canary.
 - AegisQ generating, storing or holding long-lived signing keys.
 - Agents creating or pushing tags or release branches without the owner's written delegation; agents publishing releases or crates; agents editing review ledgers, allowed_signers, sign-off files or `verified_by` fields.
-- Counting agent-written reviews, second-agent QA, passing tests or fuzz hours as P0a, P0b or any human review gate.
+- Counting the author's own QA (until 2026-12-23: any agent-written review), passing tests or fuzz hours as P0a, P0b or any human review gate.
 - Report, README or log wording such as "quantum-safe", "compliant", "FIPS validated", "certified", "audited" or "production-ready".
 - Enabling any G-CRYPTO feature by default without a human ledger entry.
 - Rust FFI (`unsafe`) to C providers, including PKCS#11 libraries; C code runs out of process only.

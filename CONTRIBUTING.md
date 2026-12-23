@@ -19,9 +19,9 @@ To run the gates on a Mac: only 127.0.0.1 answers there by default, and the prob
 
 ## Review gates
 
-Changes are sorted into three gates (G0, G-SEC, G-CRYPTO) by [docs/REVIEW_GATES.md](docs/REVIEW_GATES.md). In short: a new parser of untrusted input, network behaviour, FFI or C code is G-SEC; anything that signs, encrypts, verifies signatures, or changes what AegisQ calls safe is G-CRYPTO. Both need an independent human reviewer before release. [docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md) shows where every component stands.
+Changes are sorted into three gates (G0, G-SEC, G-CRYPTO) by [docs/REVIEW_GATES.md](docs/REVIEW_GATES.md). In short: a new parser of untrusted input, network behaviour, FFI or C code is G-SEC; anything that signs, encrypts, verifies signatures, or changes what AegisQ calls safe is G-CRYPTO. Both need an independent review before release. [docs/REVIEW_STATUS.md](docs/REVIEW_STATUS.md) shows where every component stands.
 
-**Review by a second agent is pre-integration QA. It is never a review gate.** Neither is a cargo-vet entry, a green CI run or a passing known-answer test. Only a named, independent human reviewer, recorded by the owner in the ledger, satisfies a gate.
+**The author of a change never reviews it for a gate.** A cargo-vet entry, a green CI run or a passing known-answer test is no review either. A gate needs a named, independent reviewer, recorded by the owner in the ledger. Since the owner's decision of 2026-12-23 that reviewer may be an AI session other than the author's; it is always recorded as an AI review ([docs/REVIEW_GATES.md](docs/REVIEW_GATES.md#what-counts-as-a-review)).
 
 A change to the classification snapshot (`crates/aegisq-core/tests/snapshots/classification.txt`) that moves an algorithm into `hybrid-pq` or `quantum-resistant` carries a `REVIEW-NEEDED:` line in its commit message and an entry in docs/REVIEW_STATUS.md. The snapshot test tells you when this applies.
 
@@ -29,7 +29,7 @@ A change to the classification snapshot (`crates/aegisq-core/tests/snapshots/cla
 
 Agents must never edit these, and human contributors leave them to the owner:
 
-- entries in `docs/reviews/LEDGER.toml` (the human review ledger);
+- entries in `docs/reviews/LEDGER.toml` (the review ledger);
 - `.github/allowed_signers`;
 - the release environment configuration (the GitHub `release` environment, its required reviewers, and the repository rules for `v*` tags);
 - sign-off files, `docs/review/*-signoff.md`;

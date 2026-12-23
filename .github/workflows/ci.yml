@@ -105,7 +105,7 @@ jobs:
       - name: The implementation is the frozen candidate
         run: cargo xtask candidate
       # The review-gate check only warns when a gated path has no matching
-      # human review in docs/reviews/LEDGER.toml (docs/REVIEW_GATES.md). The
+      # review in docs/reviews/LEDGER.toml (docs/REVIEW_GATES.md). The
       # owner's repository rules are the enforcement.
       - name: Review gates (advisory)
         run: cargo xtask review-gates

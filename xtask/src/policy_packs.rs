@@ -147,9 +147,8 @@ fn check_rule(rule: &toml::Table, today: (u16, u8, u8), release: bool) -> Vec<St
     }
     match rule.get("verified_by") {
         None => problems.push(format!("rule {rid}: no `verified_by` key (write verified_by = \"\" until a person has checked it)")),
-        Some(v) if release && text(Some(v)).trim().is_empty() => {
-            problems.push(format!("rule {rid}: `verified_by` is empty; a person must check the entry against its source before a release"))
-        }
+        Some(v) if release && text(Some(v)).trim().is_empty() => problems
+            .push(format!("rule {rid}: `verified_by` is empty; a reviewer must check the entry against its source before a release")),
         Some(_) => {}
     }
     problems
@@ -300,8 +299,7 @@ pub fn run(args: Vec<String>, today: (u16, u8, u8), out: &mut dyn Write, err: &m
             }
         };
         if problems.is_empty() {
-            let note =
-                if unverified > 0 { format!(", {unverified} not yet verified by a person") } else { ", every entry verified".into() };
+            let note = if unverified > 0 { format!(", {unverified} not yet verified") } else { ", every entry verified".into() };
             let _ = writeln!(out, "OK: {name}{note}");
         } else {
             for p in &problems {
@@ -312,7 +310,7 @@ pub fn run(args: Vec<String>, today: (u16, u8, u8), out: &mut dyn Write, err: &m
         }
     }
     if failed > 0 {
-        let why = if opts.release { " (--release requires every verified_by to be filled in by a person)" } else { "" };
+        let why = if opts.release { " (--release requires every verified_by to be filled in)" } else { "" };
         let _ = writeln!(out, "{failed} pack(s) failed{why}");
     }
     u8::from(failed > 0)
