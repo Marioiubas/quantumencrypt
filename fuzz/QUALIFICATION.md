@@ -44,11 +44,20 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2026-12-22
 
-9.12 hours are recorded and **none qualify**.
+175.10 hours are recorded and **160.48 of 888 qualify**. No target has its 24 hours, and **four targets have an open crash**. The owner listed `github-hosted` in `WORKERS.toml` on 2026-12-23.
 
 - 8.50 hours were spent before the CPU time was measured. They can never qualify.
-- 0.61 hours are the first hosted run with measured CPU time ([run 51193693663](https://github.com/Marioiubas/quantumencrypt/actions/runs/51193693663) at `4615fb2`, 60 s a target). 36 of 37 targets ran, none crashed, and GitHub's record fits each of them. `ast_ts` did not run: its checkout failed with a network error, which the workflow now retries. These hours do not count because `WORKERS.toml` lists no worker.
+- 0.61 hours: the first hosted run with measured CPU time ([run 51193693663](https://github.com/Marioiubas/quantumencrypt/actions/runs/51193693663) at `4615fb2`, 60 s a target, 36 of 37 targets, no crash).
+- 165.99 hours: campaign run 1 ([run 51243936511](https://github.com/Marioiubas/quantumencrypt/actions/runs/51243936511) at `729f98a`, 18,000 s a target). 32 targets ran five hours without a crash. The 5.97 hours of the four below do not count.
 
-The next step is the owner's: to list a worker. If `github-hosted` is listed, these 0.61 hours count too.
+| Target | What campaign run 1 found |
+|---|---|
+| `hcl` | A short, crafted Terraform file keeps the third-party HCL parser busy for longer than any useful limit, and `aegisq scan` with it. Reproduced with the release build of the command |
+| `oci` | A warning about a missing image layer repeats a control character from the image's manifest |
+| `jar` | A very long PEM label is cut at 160 characters, so the evidence of the private-key finding no longer ends in `PRIVATE KEY-----` |
+| `ast_wrappers` | In a damaged source file, a value can be reported as resolved through a name that is empty |
+| `config_ssh` | Nothing: GitHub lost contact with the runner after an hour, so there is no ledger entry. The cause is not known |
+
+The first four reproduce with their saved inputs. They are not fixed: the implementation is frozen, so a fix needs the owner's approval and a new candidate. **Hours count for one candidate only, so a fix starts the count again from zero.** The campaign is stopped until the owner decides.
 
 If a job of a campaign fails for a reason outside the fuzzer, start a new run for it. Re-running it makes a second attempt, whose ledger and job record name another attempt than the first jobs, and what does not match is refused.

@@ -8,50 +8,50 @@ CPU-hours per target with no open crash (docs/PLAN_1.0.md, 09-02).
 counts: CPU time measured from outside the fuzzer, at the frozen candidate, on a worker listed in `fuzz/WORKERS.toml`, and for
 a remote worker covered by an outside record of the job ([QUALIFICATION.md](QUALIFICATION.md)).
 
-- Ledgers: 10 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z, local local-20261222T211024Z, workflow_dispatch 51193693663.1)
-- Total: 9.12 CPU-hours over 37 targets; 0 of 37 have reached 24 hours
-- Qualified: 0.00 of 888 CPU-hours; 0 of 37 targets qualified
-- Runs that crashed or failed: 3 (each must be fixed with a regression input before the target counts)
+- Ledgers: 11 (local local-20261208T075700Z, local local-20261208T090244Z, local local-20261208T091233Z, local local-20261208T104045Z, local local-20261208T171144Z, local local-20261208T181117Z, local local-20261221T154332Z, local local-20261221T155144Z, local local-20261222T211024Z, workflow_dispatch 51193693663.1, workflow_dispatch 51243936511.1)
+- Total: 175.10 CPU-hours over 37 targets; 0 of 37 have reached 24 hours
+- Qualified: 160.48 of 888 CPU-hours; 0 of 37 targets qualified
+- Runs that crashed or failed: 7 (each must be fixed with a regression input before the target counts)
 - Not counted towards qualification, by the first reason that applies:
   - 8.50 hours: CPU time not measured (the fuzzer's own elapsed time only)
-  - 0.61 hours: worker "github-hosted" is not listed in fuzz/WORKERS.toml
+  - 5.97 hours: the run crashed or failed
 
 | Target | Recorded hours | Qualifying CPU-hours | Of the goal | Runs | Crashed runs | Last crash |
 |---|---:|---:|---:|---:|---:|---|
-| `acvp_json` | 0.64 | 0.00 | 0% | 4 | 0 |  |
-| `ai_endpoint_url` | 0.07 | 0.00 | 0% | 3 | 0 |  |
-| `allow_list` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `ast_csharp` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `ast_go` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `ast_java` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `ast_python` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `ast_rust` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `ast_ts` | 0.13 | 0.00 | 0% | 2 | 0 |  |
-| `ast_wrappers` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `attest_allowed_signers` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `attest_verify` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `cbom_in` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `config_ssh` | 0.64 | 0.00 | 0% | 4 | 0 |  |
-| `config_tls` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `data_policy` | 0.63 | 0.00 | 0% | 4 | 0 |  |
-| `deps_manifest` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `dotenv` | 0.07 | 0.00 | 0% | 3 | 0 |  |
-| `elf_pe` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `external_reply` | 0.64 | 0.00 | 0% | 4 | 0 |  |
-| `hcl` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `jar` | 0.67 | 0.00 | 0% | 5 | 1 | local local-20261208T090244Z at 55582dcda067 |
-| `kms_json` | 0.15 | 0.00 | 0% | 4 | 1 | local local-20261208T090244Z at 55582dcda067 |
-| `ldap_ber` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `material_der` | 0.64 | 0.00 | 0% | 4 | 0 |  |
-| `material_pem` | 0.64 | 0.00 | 0% | 4 | 0 |  |
-| `material_ssh_keys` | 0.64 | 0.00 | 0% | 4 | 0 |  |
-| `mcp_config` | 0.07 | 0.00 | 0% | 3 | 0 |  |
-| `oci` | 0.19 | 0.00 | 0% | 4 | 1 | local local-20261208T090244Z at 55582dcda067 |
-| `policy_config` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `policy_rules` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `probe_ssh` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `server_hello` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `smtp_reply` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `snapshot_json` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `socks_reply` | 0.14 | 0.00 | 0% | 3 | 0 |  |
-| `suppress_apply` | 0.14 | 0.00 | 0% | 3 | 0 |  |
+| `acvp_json` | 5.64 | 5.01 | 20% | 5 | 0 |  |
+| `ai_endpoint_url` | 5.07 | 5.02 | 20% | 4 | 0 |  |
+| `allow_list` | 5.14 | 5.00 | 20% | 4 | 0 |  |
+| `ast_csharp` | 5.15 | 5.02 | 20% | 4 | 0 |  |
+| `ast_go` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `ast_java` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `ast_python` | 5.14 | 5.01 | 20% | 4 | 0 |  |
+| `ast_rust` | 5.15 | 5.02 | 20% | 4 | 0 |  |
+| `ast_ts` | 5.13 | 4.99 | 20% | 3 | 0 |  |
+| `ast_wrappers` | 0.92 | 0.02 | 0% (open crash) | 4 | 1 | workflow_dispatch 51243936511.1 at 729f98a2ee16 |
+| `attest_allowed_signers` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `attest_verify` | 5.14 | 5.01 | 20% | 4 | 0 |  |
+| `cbom_in` | 5.14 | 5.01 | 20% | 4 | 0 |  |
+| `config_ssh` | 0.64 | 0.02 | 0% | 4 | 0 |  |
+| `config_tls` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `data_policy` | 5.63 | 5.01 | 20% | 5 | 0 |  |
+| `deps_manifest` | 5.14 | 5.01 | 20% | 4 | 0 |  |
+| `dotenv` | 5.07 | 5.01 | 20% | 4 | 0 |  |
+| `elf_pe` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `external_reply` | 5.64 | 5.01 | 20% | 5 | 0 |  |
+| `hcl` | 2.81 | 0.02 | 0% (open crash) | 4 | 1 | workflow_dispatch 51243936511.1 at 729f98a2ee16 |
+| `jar` | 0.84 | 0.02 | 0% (open crash) | 6 | 2 | workflow_dispatch 51243936511.1 at 729f98a2ee16 |
+| `kms_json` | 5.15 | 5.01 | 20% | 5 | 1 | local local-20261208T090244Z at 55582dcda067 |
+| `ldap_ber` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `material_der` | 5.64 | 5.02 | 20% | 5 | 0 |  |
+| `material_pem` | 5.64 | 5.01 | 20% | 5 | 0 |  |
+| `material_ssh_keys` | 5.64 | 5.01 | 20% | 5 | 0 |  |
+| `mcp_config` | 5.07 | 5.01 | 20% | 4 | 0 |  |
+| `oci` | 2.54 | 0.02 | 0% (open crash) | 5 | 2 | workflow_dispatch 51243936511.1 at 729f98a2ee16 |
+| `policy_config` | 5.14 | 5.01 | 20% | 4 | 0 |  |
+| `policy_rules` | 5.14 | 5.01 | 20% | 4 | 0 |  |
+| `probe_ssh` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `server_hello` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `smtp_reply` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `snapshot_json` | 5.14 | 4.99 | 20% | 4 | 0 |  |
+| `socks_reply` | 5.14 | 5.02 | 20% | 4 | 0 |  |
+| `suppress_apply` | 5.14 | 5.01 | 20% | 4 | 0 |  |

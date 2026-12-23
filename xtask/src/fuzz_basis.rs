@@ -344,7 +344,14 @@ approved_on = 2027-01-01
             let mut l: Value = serde_json::from_slice(&raw).unwrap();
             // Whatever the candidate is by now, the run named its own.
             b.candidate = l["implementation_sha256"].as_str().unwrap().to_string();
-            let names: Vec<String> = l["targets"].as_object().unwrap().keys().cloned().collect();
+            // A run that crashed never counts, whatever GitHub recorded.
+            let (names, crashed): (Vec<String>, Vec<String>) = {
+                let targets = l["targets"].as_object().unwrap();
+                targets.keys().cloned().partition(|t| targets[t]["exit_status"] == json!(0))
+            };
+            for t in &crashed {
+                assert!(b.seconds(&l, t, &l["targets"][t], &mut BTreeSet::new()).is_err(), "{run} {t}");
+            }
             assert!(names.len() >= 30, "{run}");
             for t in &names {
                 let s = b.seconds(&l, t, &l["targets"][t], &mut BTreeSet::new()).unwrap();
