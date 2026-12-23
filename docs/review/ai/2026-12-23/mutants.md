@@ -5,7 +5,7 @@ AI review. Reviewers and author are AI models, possibly of the same family, so t
 | Document | SHA-256 | Verdict |
 |---|---|---|
 | `docs/mutants/survivors.txt` | `3b4d2b3472d83da076e67212da91e5df2f8cb15127d19cdd747a8ff46a6cde11` | **changes requested**: one of 18 entries is labelled wrongly |
-| `docs/MUTATION_TESTING.md` | `6ddefefb66f95cf118b4a80191de2474adf1142cda38f131944d396354e4f23b` | **changes requested**: the count for  is wrong |
+| `docs/MUTATION_TESTING.md` | `6ddefefb66f95cf118b4a80191de2474adf1142cda38f131944d396354e4f23b` | **changes requested**: the count for `resolve.rs` is wrong |
 
 MUT-r1 approved both documents with low findings open. The lead asks for changes because a statement in each is false; both corrections are one line. No entry hides a loosening.
 
