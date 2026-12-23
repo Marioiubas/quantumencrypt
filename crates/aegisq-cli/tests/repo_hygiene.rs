@@ -6,6 +6,8 @@
 //!
 //! These read files only; they never touch the network.
 
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -310,6 +312,7 @@ fn verify_mirrors_the_ci_gates() {
         "cargo test --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml",
         "--config tools/providers/libcrux-pq/deny.toml",
         "cargo test --locked -p xtask",
+        "cargo test --locked --manifest-path vendor/hcl-edit/Cargo.toml",
         "cargo xtask validate-cbom",
         "cargo xtask validate-report",
         "cargo xtask policy-packs",
@@ -334,6 +337,53 @@ fn verify_mirrors_the_ci_gates() {
     }
     for job in ["lint:", "test:", "pure-rust:", "msrv:", "deny:", "cbom:", "acvp-full:", "interop-openssl35:"] {
         assert!(ci.lines().any(|l| l.trim_end() == format!("  {job}")), "ci.yml has no `{job}` job");
+    }
+}
+
+/// Every file below `dir`, as paths relative to `root`.
+fn files_below(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let kind = e.file_type().unwrap();
+        if kind.is_dir() {
+            files_below(root, &e.path(), out);
+        } else {
+            assert!(kind.is_file(), "{} is neither a file nor a directory", e.path().display());
+            out.push(e.path().strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+#[test]
+fn vendored_crates_differ_from_upstream_only_where_the_readme_says() {
+    let vendor = repo_root().join("vendor");
+    let upstream: BTreeMap<String, String> = read("vendor/UPSTREAM.sha256")
+        .lines()
+        .map(|l| {
+            let (hash, name) = l.split_once("  ").expect("`<sha256>  <file>` lines");
+            (name.to_string(), hash.to_string())
+        })
+        .collect();
+    let mut present = Vec::new();
+    files_below(&vendor, &vendor, &mut present);
+    let mut differs: Vec<String> = Vec::new();
+    for f in &present {
+        let hash: String = Sha256::digest(fs::read(vendor.join(f)).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
+        match upstream.get(f) {
+            Some(h) if *h == hash => {}
+            Some(_) => differs.push(format!("changed {f}")),
+            None => differs.push(format!("added {f}")),
+        }
+    }
+    differs.extend(upstream.keys().filter(|f| !present.contains(f)).map(|f| format!("missing {f}")));
+    differs.sort();
+    assert_eq!(
+        differs,
+        ["added README.md", "added UPSTREAM.sha256", "added hcl-edit/rustfmt.toml", "changed hcl-edit/src/parser/expr.rs"],
+        "vendor/ must be the published crate and the changes vendor/README.md names"
+    );
+    // The fuzz targets are built from the same copy.
+    for manifest in ["Cargo.toml", "fuzz/Cargo.toml"] {
+        assert!(read(manifest).contains("vendor/hcl-edit\" }"), "{manifest} does not use vendor/hcl-edit");
     }
 }
 

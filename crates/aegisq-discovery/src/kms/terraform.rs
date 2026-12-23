@@ -842,6 +842,22 @@ module "kms" {
         assert!(scan("deep.tf", "deep.tf", &blocks, &mut session()).is_none());
     }
 
+    /// Regression for an hcl fuzz finding (campaign run 1): two shapes whose
+    /// parse time doubled with every nesting level in the parser as published
+    /// (vendor/README.md). At this depth either would run for years.
+    #[test]
+    fn unclosed_nesting_parses_in_time_proportional_to_its_depth() {
+        for open in ["a+b+f[", "a+b+\"${", "-b.c[", "-b.c[a[", "!a[*][{"] {
+            for end in ["", "\n", "}\n"] {
+                let started = std::time::Instant::now();
+                let mut s = session();
+                assert!(scan("deep.tf", "deep.tf", &format!("n = {}{end}", open.repeat(40)), &mut s).is_none(), "{open:?}");
+                assert_eq!(s.warnings.len(), 1, "{open:?}");
+                assert!(started.elapsed() < std::time::Duration::from_secs(10), "{open:?} {end:?}: {:?}", started.elapsed());
+            }
+        }
+    }
+
     #[test]
     fn many_resources_are_capped_and_located_in_one_pass() {
         let text = "resource \"tls_private_key\" \"k\" {\n  algorithm = \"ED25519\"\n}\n".repeat(MAX_RESOURCES + 5);

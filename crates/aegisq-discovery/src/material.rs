@@ -82,6 +82,11 @@ fn certificate_finding(path: &str, line: usize, cert: &X509Certificate, format: 
 
 static PEM_PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"-----BEGIN ((?:[A-Z0-9]+ )*)PRIVATE KEY-----").unwrap());
 
+/// The longest private key label repeated in a finding. The labels in use are
+/// far shorter; a longer one would not fit in the evidence, which would then
+/// end inside the label instead of with the header's dashes.
+const MAX_LABEL: usize = 64;
+
 fn private_key_format(prefix: &str) -> (String, Option<Algorithm>) {
     match prefix.trim() {
         "RSA" => ("PKCS#1 RSA".into(), Some(alg::rsa(None))),
@@ -101,7 +106,12 @@ pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding
     // Private keys: header only.
     for (i, line) in text.lines().enumerate() {
         if let Some(c) = PEM_PRIVATE.captures(line) {
-            let (format, algo) = private_key_format(c.get(1).map(|m| m.as_str()).unwrap_or(""));
+            let mut header = c.get(0).map(|m| m.as_str()).unwrap_or_default();
+            let (mut format, algo) = private_key_format(c.get(1).map(|m| m.as_str()).unwrap_or(""));
+            if header.len() > "-----BEGIN -----".len() + MAX_LABEL {
+                format = "label too long to show".into();
+                header = "-----BEGIN ... PRIVATE KEY-----";
+            }
             out.push(
                 Finding::new(
                     AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format },
@@ -113,7 +123,7 @@ pub fn scan_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Vec<Finding
                 // Only the header itself: the rest of the line can hold body
                 // text (a one-line PEM, JSON with escaped newlines, a string
                 // constant in a binary), so it is never recorded.
-                .with_evidence(c.get(0).map(|m| m.as_str()).unwrap_or_default())
+                .with_evidence(header)
                 .with_note("contents not read: AegisQ never decodes private key material"),
             );
         }
@@ -552,6 +562,24 @@ mod tests {
             let f = scan_pem_text("k", text, now);
             assert_eq!(f.len(), 1, "{text}");
             assert_eq!(f[0].evidence, header, "{text}");
+        }
+    }
+
+    /// Regression for a jar fuzz finding (campaign run 1): a label longer than
+    /// the evidence limit cut the header off before its closing dashes. The
+    /// key is still reported, without the label.
+    #[test]
+    fn a_private_key_label_too_long_for_the_evidence_is_left_out() {
+        let now = OffsetDateTime::now_utc();
+        let fits = format!("-----BEGIN {} PRIVATE KEY-----", "A".repeat(MAX_LABEL - " PRIVATE KEY".len()));
+        let f = scan_pem_text("k", &fits, now);
+        assert_eq!(f[0].evidence, fits);
+        for n in [MAX_LABEL - " PRIVATE KEY".len() + 1, 200, 100_000] {
+            let f = scan_pem_text("k", &format!("-----BEGIN {} PRIVATE KEY-----", "A".repeat(n)), now);
+            assert_eq!(f.len(), 1, "{n}");
+            assert_eq!(f[0].evidence, "-----BEGIN ... PRIVATE KEY-----", "{n}");
+            assert_eq!(f[0].name(), "private key (label too long to show)", "{n}");
+            assert_eq!(f[0].detector, "pem.private-key");
         }
     }
 

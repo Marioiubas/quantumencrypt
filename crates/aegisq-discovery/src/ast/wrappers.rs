@@ -437,12 +437,17 @@ pub(super) fn resolve<'t>(
             let named = slots
                 .iter()
                 .filter_map(|s| match s {
-                    Slot::Name(n) => Some(*n),
+                    Slot::Name(n) if !n.is_empty() => Some(*n),
                     _ => None,
                 })
                 .collect();
             let positional = slots.iter().position(|s| *s == Slot::Rest).unwrap_or(slots.len());
-            Some(Def { node: *n, name: cx.text(name), slots, named, positional, body, line: n.start_position().row + 1 })
+            let name = cx.text(name);
+            // An identifier the parser filled in for a damaged file.
+            if name.is_empty() {
+                return None;
+            }
+            Some(Def { node: *n, name, slots, named, positional, body, line: n.start_position().row + 1 })
         })
         .collect();
     defs.sort_by_key(|d| d.node.start_byte());
@@ -504,7 +509,7 @@ pub(super) fn resolve<'t>(
         let def = &defs[c.def];
         let b = rebound(cx, def.body, started)?;
         let names = def.slots.iter().filter_map(|s| match s {
-            Slot::Name(n) if !b.mentions(n) => Some(*n),
+            Slot::Name(n) if !n.is_empty() && !b.mentions(n) => Some(*n),
             _ => None,
         });
         usable.insert(c.def, names.collect());

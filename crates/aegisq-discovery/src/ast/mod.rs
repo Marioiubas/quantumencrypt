@@ -429,6 +429,11 @@ mod engine {
 
     impl Bindings {
         fn bind(&mut self, name: &str, value: String, line: usize) {
+            // In a damaged file the parser fills in a missing identifier, with
+            // no text. It names nothing.
+            if name.is_empty() {
+                return;
+            }
             let entry = self.0.entry(name.to_string()).or_insert_with(|| Binding::Value(value.clone(), line));
             if matches!(entry, Binding::Value(v, _) if *v != value) {
                 *entry = Binding::Ambiguous;
@@ -470,6 +475,15 @@ mod engine {
     pub(in crate::ast) trait Lookup {
         /// The literal `name` is bound to and the 1-based line of the binding.
         fn lookup(&self, name: &str) -> Option<(&str, usize)>;
+    }
+
+    #[test]
+    fn an_identifier_without_text_is_never_bound() {
+        let mut b = Bindings::default();
+        b.bind("", "1024".into(), 1);
+        assert_eq!(b.get(""), None);
+        b.bind("BITS", "1024".into(), 1);
+        assert_eq!(b.get("BITS"), Some(("1024", 1)));
     }
 
     impl Lookup for Bindings {

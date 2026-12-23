@@ -949,7 +949,9 @@ fn docker_layers(src: &Source, image: &str, session: &mut Session, warnings: &mu
                 break;
             }
             let path = normalize(raw.as_bytes());
-            if path.is_empty() || path.len() > MAX_INDEXED_NAME || path.split('/').any(|p| p == "..") {
+            // A control character would reach the warnings and finding
+            // locations this path is written to.
+            if path.is_empty() || path.len() > MAX_INDEXED_NAME || path.split('/').any(|p| p == "..") || path.contains(char::is_control) {
                 warnings.skip(session, image, 1, "skipped a layer whose path is not a plain relative name");
                 continue;
             }
@@ -1580,6 +1582,24 @@ pub(crate) mod tests {
         let found = scan_bytes("d.tar", &tar, &mut s).unwrap();
         assert_eq!(paths(&found), ["d.tar!abs/layer.tar!k.pem"], "a leading / is dropped; .. is refused");
         assert_eq!(s.warnings, ["d.tar: skipped a layer whose path is not a plain relative name"]);
+    }
+
+    /// Regression for an oci fuzz finding (campaign run 1): a layer path with
+    /// a control character was repeated in a warning. The layer is refused,
+    /// held or not, and counts as not analysed.
+    #[test]
+    fn a_layer_path_with_a_control_character_is_refused_and_never_repeated() {
+        for bad in ["a\u{c}b/layer.tar", "\u{1b}[2J.tar", "a\nb.tar", "a\u{85}b.tar"] {
+            let layer = tar_of(&[("k.pem", E::File(KEY))]);
+            let manifest = json(serde_json::json!([{"Layers": [bad, "ok.tar", "gone.tar"]}]));
+            let tar = tar_of(&[("manifest.json", E::File(&manifest)), ("ok.tar", E::File(&layer)), (bad, E::File(&layer))]);
+            let mut s = session(Limits::default());
+            let found = scan_bytes("d.tar", &tar, &mut s).unwrap();
+            assert_eq!(paths(&found), ["d.tar!ok.tar!k.pem"], "{bad:?}");
+            assert_eq!(s.warnings[0], "d.tar: skipped a layer whose path is not a plain relative name", "{bad:?}");
+            assert!(s.warnings.iter().all(|w| !w.contains(char::is_control)), "{:?}", s.warnings);
+            assert_eq!(s.not_analysed, 2, "the refused layer and the missing one: {:?}", s.warnings);
+        }
     }
 
     #[test]

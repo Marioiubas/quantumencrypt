@@ -8,7 +8,7 @@
 //! ```
 //!
 //! Frozen is what `aegisq` is built from: everything under `crates/` except
-//! each crate's `tests/`, and the root manifests, lockfile and cargo
+//! each crate's `tests/`, everything under `vendor/`, and the root manifests, lockfile and cargo
 //! configuration. The pin, docs/review/CANDIDATE.sha256, holds one
 //! `<sha256>  <path>` line per frozen file; the implementation digest is the
 //! SHA-256 of those lines, so one value names the whole implementation.
@@ -44,6 +44,11 @@ fn frozen(root: &Path) -> Result<BTreeMap<String, String>, String> {
         add(f.to_string())?;
     }
     let mut dirs = vec!["crates".to_string()];
+    match std::fs::symlink_metadata(root.join("vendor")) {
+        Ok(_) => dirs.push("vendor".to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("vendor: {e}")),
+    }
     while let Some(dir) = dirs.pop() {
         let at = |e: std::io::Error| format!("{dir}: {e}");
         for entry in std::fs::read_dir(root.join(&dir)).map_err(at)? {
@@ -53,7 +58,7 @@ fn frozen(root: &Path) -> Result<BTreeMap<String, String>, String> {
             let kind = entry.file_type().map_err(at)?;
             if kind.is_dir() {
                 // crates/<name>/tests, and nothing deeper that is called so.
-                if !(name == "tests" && dir.split('/').count() == 2) {
+                if !(name == "tests" && dir.starts_with("crates/") && dir.split('/').count() == 2) {
                     dirs.push(rel);
                 }
             } else if kind.is_file() {
@@ -198,6 +203,7 @@ mod tests {
             ("crates/x/src/lib.rs", "e"),
             ("crates/x/src/tests/inner.rs", "f"),
             ("crates/x/tests/it.rs", "g"),
+            ("vendor/y/tests/it.rs", "h"),
             ("docs/review/.keep", ""),
         ] {
             let p = t.0.join(p);
@@ -227,6 +233,8 @@ mod tests {
             ("Cargo.lock", "changed: "),
             ("crates/x/build.rs", "added:   "),
             ("crates/y/Cargo.toml", "added:   "),
+            ("vendor/y/tests/it.rs", "changed: "),
+            ("vendor/z/src/lib.rs", "added:   "),
         ] {
             let p = t.0.join(file);
             let old = std::fs::read(&p).ok();

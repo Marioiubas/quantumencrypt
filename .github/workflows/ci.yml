@@ -96,6 +96,10 @@ jobs:
           cargo fmt --manifest-path tools/providers/libcrux-pq/Cargo.toml --check
           cargo clippy --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --target-dir target/libcrux-pq --all-targets -- -D warnings
           cargo test --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --target-dir target/libcrux-pq
+      # The HCL parser with the change vendor/README.md describes: the tests it
+      # is published with (its unit tests need a helper crate that is not).
+      - name: Tests of the patched HCL parser
+        run: cargo test --locked --manifest-path vendor/hcl-edit/Cargo.toml --target-dir target/vendor --test '*'
       # The implementation is frozen for security qualification: a change to
       # it fails here until the owner approves a new pin (docs/CANDIDATE.md).
       - name: The implementation is the frozen candidate

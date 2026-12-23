@@ -58,6 +58,23 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 | `ast_wrappers` | In a damaged source file, a value can be reported as resolved through a name that is empty |
 | `config_ssh` | Nothing: GitHub lost contact with the runner after an hour, so there is no ledger entry. The cause is not known |
 
-The first four reproduce with their saved inputs. They are not fixed: the implementation is frozen, so a fix needs the owner's approval and a new candidate. **Hours count for one candidate only, so a fix starts the count again from zero.** The campaign is stopped until the owner decides.
+The first four reproduce with their saved inputs. **Hours count for one candidate only, so a fix starts the count again from zero.** The owner approved the fixes on 2026-12-23, with a second run at the old candidate to look for more before the new one is pinned.
+
+## The fixes
+
+| Target | Fix | Regression test |
+|---|---|---|
+| `hcl` | The parser is built from `vendor/` with a change ([vendor/README.md](../vendor/README.md)) | `unclosed_nesting_parses_in_time_proportional_to_its_depth` |
+| `oci` | A layer path with a control character is refused, and the scan is incomplete | `a_layer_path_with_a_control_character_is_refused_and_never_repeated`; corpus input |
+| `jar` | A private key label over 64 characters is left out of the finding; the same for a long section name of an executable | `a_private_key_label_too_long_for_the_evidence_is_left_out`, `the_longest_section_name_and_label_fit_in_the_evidence`; corpus input |
+| `ast_wrappers` | An identifier without text is not a constant, a function or a parameter | `an_identifier_without_text_is_never_bound`; corpus input |
+
+The three corpus inputs failed the replay before the fixes and pass after them.
+
+The parser had two causes, not one. The first fix left shapes whose time still doubled with each level; a search over token combinations showed them. What was checked for the final change, on 2026-12-23, with a throwaway program that is not committed:
+
+- **Same result.** 13.8 million parses (as a body, an expression and a template) of random edits of the HCL seeds and of a grown corpus gave the same tree, or the same error at the same position, as the parser as published. This is testing, not a proof.
+- **Time.** All 2.3 million inputs built from up to three repeated tokens (of a list of 57) at depth 12, compared with depth 15 where one took long: none grew exponentially. The same search finds 63 cases in one quarter of the inputs with the parser as published. 12.9 million random longer shapes gave none either. A shape outside these lists could still be slow.
+- **The parser's own tests.** The 50 tests that are published with it pass, and verify and CI run its integration tests. Its 26 unit tests pass too, run once with the helper crate of its repository and four Terraform files of ours in place of its test data.
 
 If a job of a campaign fails for a reason outside the fuzzer, start a new run for it. Re-running it makes a second attempt, whose ledger and job record name another attempt than the first jobs, and what does not match is refused.

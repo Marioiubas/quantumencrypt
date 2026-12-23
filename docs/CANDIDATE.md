@@ -13,6 +13,7 @@ This is the candidate that qualification evidence is about: fuzzing hours ([fuzz
 ## What is frozen
 
 - Everything under `crates/`, except each crate's `tests/` directory: sources, manifests, embedded vectors and anything else a build could read.
+- Everything under `vendor/`: third-party code that AegisQ builds with a change of its own ([vendor/README.md](../vendor/README.md)).
 - The root `Cargo.toml` and `Cargo.lock`, and `.cargo/config.toml`.
 
 Not frozen, because it is not part of what ships: integration tests, `fuzz/`, `xtask/`, workflows and documents. Work on evidence continues there, and it leaves the implementation digest as it is.

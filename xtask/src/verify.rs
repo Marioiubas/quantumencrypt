@@ -114,6 +114,10 @@ impl Verify {
         self.run("cargo clippy --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --target-dir target/libcrux-pq --all-targets -- -D warnings")?;
         self.run("cargo test --locked --manifest-path tools/providers/libcrux-pq/Cargo.toml --target-dir target/libcrux-pq")?;
 
+        // Its unit tests need a helper crate that is not published with it.
+        step("lint: the published tests of the patched HCL parser (vendor/README.md)");
+        self.run("cargo test --locked --manifest-path vendor/hcl-edit/Cargo.toml --target-dir target/vendor --test *")?;
+
         step("lint: the implementation is the frozen candidate (docs/CANDIDATE.md)");
         self.run("cargo xtask candidate")?;
 

@@ -10,6 +10,12 @@ members = [
     "crates/aegisq-cli",
     "xtask",
 ]
+exclude = ["vendor"]
+
+# hcl-edit 0.10.1 with one change: a crafted `.tf` file no longer takes
+# exponential time (vendor/README.md). fuzz/Cargo.toml has the same entry.
+[patch.crates-io]
+hcl-edit = { path = "vendor/hcl-edit" }
 
 [workspace.package]
 version = "1.1.0-dev"

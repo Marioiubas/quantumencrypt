@@ -14,7 +14,7 @@
 //! its own fuzz_targets/<target>.rs or fuzz/corpus/<target>/, in a file outside
 //! its crate that its entry point embeds (EMBEDS), or anywhere that affects
 //! every target (the root or fuzz Cargo.toml and Cargo.lock,
-//! rust-toolchain.toml, other files under fuzz/ except Markdown and the
+//! rust-toolchain.toml, vendor/, other files under fuzz/ except Markdown and the
 //! run-hours ledgers, NO_TARGET). With --all, or when the changed paths are
 //! unknown (an empty input), every target is picked.
 //!
@@ -132,7 +132,7 @@ fn select(changed: &[String], metadata: &Value, fuzz_dir: &Path, root: &Path) ->
         dirs.extend(EMBEDS.iter().filter(|(e, _)| e == t).map(|(_, d)| d.to_string()));
         let own = [format!("fuzz/fuzz_targets/{t}.rs"), format!("fuzz/corpus/{t}/")];
         for c in &changed {
-            let hit = if EVERY_TARGET.contains(c) {
+            let hit = if EVERY_TARGET.contains(c) || c.starts_with("vendor/") {
                 true
             } else if c.starts_with("fuzz/fuzz_targets/") || c.starts_with("fuzz/corpus/") {
                 own.iter().any(|o| c.starts_with(o.as_str()))
@@ -193,6 +193,8 @@ fn self_test() -> Result<(), String> {
         (&["crates/aegisq-probe/src/ssh.rs"], &["ssh"]),
         (&["crates/aegisq-policy/src/rules.rs"], &["rules"]),
         (&["crates/aegisq-policyx/src/a.rs"], &[]),
+        (&["vendor/hcl-edit/src/lib.rs"], &all),
+        (&["vendored/a.rs"], &[]),
         (&["fuzz/corpus/ssh/seed-x"], &["ssh"]),
         (&["fuzz/fuzz_targets/pem.rs"], &["pem"]),
         (&["fuzz/README.md"], &[]),

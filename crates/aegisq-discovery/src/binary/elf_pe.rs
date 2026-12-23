@@ -136,6 +136,20 @@ fn clean_name(raw: &[u8]) -> Option<&str> {
     ok.then(|| std::str::from_utf8(raw).ok()).flatten()
 }
 
+/// The longest section name repeated in the evidence of a PEM header: with
+/// it, the offset and the longest header, the evidence stays under its limit
+/// and is never cut off inside the header.
+const MAX_SECTION_NAME: usize = 48;
+
+/// What the evidence calls a section.
+fn section_label(raw: Option<&[u8]>) -> String {
+    match raw.and_then(clean_name) {
+        Some(n) if n.len() <= MAX_SECTION_NAME => n.to_string(),
+        Some(_) => "(long name)".to_string(),
+        None => "(unnamed)".to_string(),
+    }
+}
+
 /// A version made of digits and dots (`3`, `1.1`, `1.0.2`).
 fn dotted_version(v: &str) -> Option<String> {
     let ok = !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.') && v.bytes().next().is_some_and(|b| b.is_ascii_digit());
@@ -625,7 +639,7 @@ fn pem_findings(file: &object::File<'_>, rel_path: &str, session: &mut Session, 
             session.not_analysed(rel_path, 1, "a read-only section lies outside the file; not searched for PEM headers");
             continue;
         };
-        let name = section.name_bytes().ok().and_then(clean_name).unwrap_or("(unnamed)").to_string();
+        let name = section_label(section.name_bytes().ok());
         let base = section.file_range().map_or(0, |(offset, _)| offset);
         let mut from = 0usize;
         while let Some(i) = find(&data[from..], BEGIN) {
@@ -718,6 +732,22 @@ mod tests {
 
     fn owned(rows: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
         rows.iter().map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())).collect()
+    }
+
+    /// The same limit as for a long key label (material.rs): a long section
+    /// name must not push the end of the header out of the evidence.
+    #[test]
+    fn the_longest_section_name_and_label_fit_in_the_evidence() {
+        assert_eq!(section_label(Some(b".rodata")), ".rodata");
+        assert_eq!(section_label(Some(&[b'a'; MAX_SECTION_NAME + 1])), "(long name)");
+        assert_eq!(section_label(Some(b"\x1b[2J")), "(unnamed)");
+        assert_eq!(section_label(None), "(unnamed)");
+        let name = section_label(Some(&[b'a'; MAX_SECTION_NAME]));
+        let label = format!("{} PRIVATE KEY", "A".repeat(64 - " PRIVATE KEY".len()));
+        assert_eq!(pem_label(format!("{label}-----").as_bytes()), Some(label.as_str()), "the longest label read");
+        let header = format!("-----BEGIN {label}-----");
+        let evidence = format!("{name} at offset 0x{:x}: {header}", u64::MAX);
+        assert_eq!(aegisq_core::finding::redact(&evidence), evidence);
     }
 
     #[test]

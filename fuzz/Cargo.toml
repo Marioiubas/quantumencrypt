@@ -30,6 +30,10 @@ aegisq-policy = { path = "../crates/aegisq-policy", features = ["ai"] }
 [workspace]
 members = ["."]
 
+# As in the root Cargo.toml: fuzz the parser that ships.
+[patch.crates-io]
+hcl-edit = { path = "../vendor/hcl-edit" }
+
 [profile.release]
 debug = 1
 
