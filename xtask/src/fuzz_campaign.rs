@@ -213,13 +213,20 @@ fn holds_prefix(bin: &[u8], prefixes: &[String]) -> bool {
     })
 }
 
+/// The nightly toolchain's version. Asking must not install it: by default
+/// rustup downloads a missing toolchain for `+nightly`, and several tests that
+/// asked at the same time hung a CI job that way (2026-12-23).
+fn nightly_version_command(root: &Path) -> Command {
+    let mut c = Command::new("rustc");
+    c.args(["+nightly", "-V"]).env("RUSTUP_AUTO_INSTALL", "0").current_dir(root).stdin(Stdio::null()).stderr(Stdio::null());
+    c
+}
+
 fn nightly_version(root: &Path) -> String {
-    Command::new("rustc")
-        .args(["+nightly", "-V"])
-        .current_dir(root)
-        .stderr(Stdio::null())
+    nightly_version_command(root)
         .output()
         .ok()
+        .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|| "unknown".into())
@@ -640,6 +647,17 @@ echo "#99 DONE cov: 10 ft: $n corp: 2/2b"; echo 'Done 99 runs in 7 second(s)'
         // A second pack into the same directory is refused.
         let again = s(&["pack", "--out", &b.display().to_string(), "--seconds", "7", "--prebuilt", "/nonexistent"]);
         assert_eq!(main_in(again, &repo()), 2);
+    }
+
+    /// Asking for the version of a toolchain that is not there fails at once
+    /// and downloads nothing.
+    #[test]
+    fn asking_for_the_nightly_version_never_installs_it() {
+        let tmp = TempDir::new("campaign-nightly");
+        let o = nightly_version_command(&repo()).env("RUSTUP_HOME", &tmp.0).env_remove("RUSTUP_TOOLCHAIN").output();
+        // Without rustup, `+nightly` is an error of rustc itself.
+        assert!(!o.is_ok_and(|o| o.status.success()));
+        assert!(!tmp.0.join("toolchains").join("nightly-x86_64-unknown-linux-gnu").exists());
     }
 
     /// A build at the neutral paths reveals nothing; any other path is still
