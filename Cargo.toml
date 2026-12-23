@@ -25,7 +25,7 @@ aegisq-probe = { path = "crates/aegisq-probe" }
 aegisq-bench = { path = "crates/aegisq-bench" }
 aegisq-report = { path = "crates/aegisq-report" }
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 # Shell completions and man pages from the clap command (`aegisq generate`,
 # hidden). Pure Rust.
