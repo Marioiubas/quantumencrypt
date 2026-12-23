@@ -1,6 +1,6 @@
 # The frozen implementation candidate (docs/CANDIDATE.md). Written by
 # `cargo xtask candidate --write`; a new pin needs the owner's approval.
-# commit: e3a101d42e16b1122e0cd7d959de45ddc05a3463a3039a9619d86e4bc7641c3b
+# commit: 6ee797e44922af766a6e32a73dcf3fdc65fa283e26efb9b961a309372ea6df1f
 # implementation digest: beafe75adfa6105fc088ad8b4e08b84139be43a71725352a199b75c5079325b5
 7173033f35bee94c14ca8251739828f762cebfd323729fc97f1b746880d7cdf4  .cargo/config.toml
 29e7d424a476ddf06bea57a365fa87c379236c28f8351d90a62f2e36f090b784  Cargo.lock

@@ -42,13 +42,14 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 - **Hours measure effort.** They do not show that the code has no bugs.
 - **The nightly compiler and the harnesses are not part of the implementation digest.** The commit in each ledger names the harnesses; the compiler is in the job's log.
 
-## State on 2026-12-22
+## State on 2026-12-23
 
-175.10 hours are recorded and **160.48 of 888 qualify**. No target has its 24 hours, and **four targets have an open crash**. The owner listed `github-hosted` in `WORKERS.toml` on 2026-12-23.
+349.65 hours are recorded and **0 of 888 qualify**: hours count for one candidate only, and the fixes below make a new one. 325.38 of them qualified for the old candidate, `f8f01a7`. The owner listed `github-hosted` in `WORKERS.toml` on 2026-12-23.
 
 - 8.50 hours were spent before the CPU time was measured. They can never qualify.
 - 0.61 hours: the first hosted run with measured CPU time ([run 51193693663](https://github.com/Marioiubas/quantumencrypt/actions/runs/51193693663) at `4615fb2`, 60 s a target, 36 of 37 targets, no crash).
 - 165.99 hours: campaign run 1 ([run 51243936511](https://github.com/Marioiubas/quantumencrypt/actions/runs/51243936511) at `729f98a`, 18,000 s a target). 32 targets ran five hours without a crash. The 5.97 hours of the four below do not count.
+- 174.55 hours: run 2 ([run 51311257874](https://github.com/Marioiubas/quantumencrypt/actions/runs/51311257874) at `55739ef`, the same candidate and time). 33 targets ran five hours without a crash, `config_ssh` among them. The same four stopped, after 0.9 to 4.7 hours.
 
 | Target | What campaign run 1 found |
 |---|---|
@@ -71,7 +72,7 @@ The first four reproduce with their saved inputs. **Hours count for one candidat
 
 The three corpus inputs failed the replay before the fixes and pass after them.
 
-Run 2 ([run 51311257874](https://github.com/Marioiubas/quantumencrypt/actions/runs/51311257874), old candidate, still running when this was written) has stopped on `jar`, `hcl` and `ast_wrappers` so far. Its six saved inputs all pass with the fixes.
+Run 2 found the same four problems again, with other inputs, and no new one. Its seven saved inputs all pass with the fixes, so none was added to the corpus.
 
 `1.0.0-rc.1` has the `hcl` problem too: at `f64be83` files of 147 and 125 bytes took 15 and 12 seconds.
 
