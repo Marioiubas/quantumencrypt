@@ -123,6 +123,9 @@ pub enum ConfigError {
 
 /// Policy files (`aegisq.toml`) larger than this are refused unparsed.
 pub const MAX_POLICY_BYTES: usize = 1024 * 1024;
+/// Longest path pattern of a `[[scope]]`, in characters. The time to build a
+/// pattern can grow with the square of its length.
+pub const MAX_PATTERN_CHARS: usize = 1024;
 
 fn check_years(name: &str, v: f64) -> Result<f64, ConfigError> {
     if v.is_finite() && (0.0..=200.0).contains(&v) {
@@ -181,6 +184,10 @@ impl Policy {
         for s in raw.scope {
             let mut b = GlobSetBuilder::new();
             for pat in &s.paths {
+                if pat.chars().count() > MAX_PATTERN_CHARS {
+                    let what = format!("scope '{}': a path pattern is longer than {MAX_PATTERN_CHARS} characters", s.name);
+                    return Err(ConfigError::Invalid(what));
+                }
                 b.add(Glob::new(pat).map_err(|e| ConfigError::Invalid(format!("scope '{}': {e}", s.name)))?);
             }
             let matcher = b.build().map_err(|e| ConfigError::Invalid(e.to_string()))?;
@@ -211,6 +218,17 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pattern with a long run of the same text takes time that grows with
+    /// the square of its length, and `aegisq.toml` is read from the scanned
+    /// tree.
+    #[test]
+    fn a_scope_pattern_longer_than_the_limit_is_refused_and_not_quoted() {
+        let policy = |n: usize| format!("[[scope]]\nname = \"s\"\npaths = [\"{}/**\"]\n", "0".repeat(n - 3));
+        assert!(Policy::from_toml(&policy(MAX_PATTERN_CHARS)).is_ok());
+        let e = Policy::from_toml(&policy(MAX_PATTERN_CHARS + 1)).unwrap_err().to_string();
+        assert_eq!(e, "invalid policy: scope 's': a path pattern is longer than 1024 characters");
+    }
 
     #[test]
     fn parses_full_config() {

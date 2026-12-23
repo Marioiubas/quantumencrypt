@@ -15,7 +15,7 @@ This document covers **AegisQ itself** (`aegisq scan`, `aegisq probe` and `aegis
 ## Trust boundaries
 
 1. **Scanned files are untrusted input.** A repository may be crafted to attack the tool that reads it.
-2. **Policy files (`aegisq.toml`) are trusted configuration.** They change priorities, not behaviour. However, `aegisq.toml` is auto-loaded from the scan root, so in CI a pull request can change its own scan's priorities. In CI, pin the policy with `--config` to a file outside the pull request's control. An `aegisq.toml` found this way that is a symbolic link is refused (exit 2), never followed, so a tree cannot make AegisQ read a file elsewhere and quote it in a parse error; policy files over 1 MiB are refused unparsed (code review of 2026-12-14, AQ-08).
+2. **Policy files (`aegisq.toml`) are trusted configuration.** They change priorities, not behaviour. However, `aegisq.toml` is auto-loaded from the scan root, so in CI a pull request can change its own scan's priorities. In CI, pin the policy with `--config` to a file outside the pull request's control. An `aegisq.toml` found this way that is a symbolic link is refused (exit 2), never followed, so a tree cannot make AegisQ read a file elsewhere and quote it in a parse error; policy files over 1 MiB are refused unparsed (code review of 2026-12-14, AQ-08), and so is a path pattern over 1024 characters, whose matcher could take hours to build.
 3. **Output files are written to locations the operator chooses.**
 4. **Probed servers are untrusted.** Everything they send (TLS records, certificates, SSH banners and packets) is parsed as hostile input.
 5. **The allow-list is trusted configuration**, like the policy file. It is the only source of probe targets.

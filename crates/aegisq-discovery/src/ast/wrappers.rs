@@ -75,7 +75,7 @@
 //! capped at [`super::MAX_CALL_TEXT`] bytes as everywhere else.
 
 use super::engine::{named_children, Bindings, Ctx, Lookup};
-use super::{Analysis, CallText, Grammar, Resolved, PARSE_BUDGET};
+use super::{Analysis, CallText, Grammar, Resolved, NODES_PER_CHECK, PARSE_BUDGET};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 use tree_sitter::Node;
@@ -340,7 +340,7 @@ fn rebound(cx: &Ctx<'_>, body: Node<'_>, started: Instant) -> Option<Bindings> {
     let mut visited = 0usize;
     while let Some(n) = stack.pop() {
         visited += 1;
-        if visited.is_multiple_of(4096) && started.elapsed() > PARSE_BUDGET {
+        if visited.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
             return None;
         }
         let kind = n.kind();
@@ -466,7 +466,7 @@ pub(super) fn resolve<'t>(
         if candidates.len() >= MAX_CANDIDATES {
             break;
         }
-        if i % 256 == 0 && started.elapsed() > PARSE_BUDGET {
+        if i.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
             return None;
         }
         let at = call.start_byte();
@@ -524,7 +524,7 @@ pub(super) fn resolve<'t>(
     // Call sites.
     let mut narrowed: HashMap<(usize, String), Option<CallText>> = HashMap::new();
     for (i, site) in sorted.iter().enumerate() {
-        if i % 64 == 0 && started.elapsed() > PARSE_BUDGET {
+        if i.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
             return None;
         }
         let Some((name, own)) = callee(g, cx, *site) else { continue };

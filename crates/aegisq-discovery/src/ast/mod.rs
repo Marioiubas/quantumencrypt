@@ -84,6 +84,12 @@ use std::time::Duration;
 /// Maximum wall-clock time for analysing one file (parse and rendering).
 /// Past it the file falls back to line rules.
 pub const PARSE_BUDGET: Duration = Duration::from_millis(750);
+/// How many nodes of the syntax tree are visited between two looks at the
+/// clock. Small, because one node can cost as much as the file is long: its
+/// parent is searched for among all siblings, and every name under it may be
+/// read.
+#[cfg_attr(not(feature = "ast"), allow(dead_code))]
+pub(crate) const NODES_PER_CHECK: usize = 16;
 /// Rendered calls longer than this are not scanned (mirrors the line limit).
 #[cfg_attr(not(feature = "ast"), allow(dead_code))]
 pub(crate) const MAX_CALL_TEXT: usize = 2000;
@@ -634,7 +640,7 @@ mod engine {
             let mut visited = 0usize;
             while let Some(n) = stack.pop() {
                 visited += 1;
-                if visited.is_multiple_of(1024) && started.elapsed() > PARSE_BUDGET {
+                if visited.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
                     return None;
                 }
                 let kind = n.kind();
@@ -755,7 +761,7 @@ mod engine {
         let mut visited = 0usize;
         while let Some(n) = stack.pop() {
             visited += 1;
-            if visited.is_multiple_of(4096) && started.elapsed() > PARSE_BUDGET {
+            if visited.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
                 return None;
             }
             let kind = n.kind();
@@ -789,7 +795,15 @@ mod engine {
         // lines or use a resolvable constant. The option bags of a call that
         // cannot be rendered are rendered on their own.
         let mut queue: Vec<Segment> = calls.iter().filter_map(|c| ctx.call_segment(*c)).collect();
-        let mut standalone: Vec<Node> = bags.into_iter().filter(|b| !ctx.is_call_argument(*b)).collect();
+        let mut standalone: Vec<Node> = Vec::new();
+        for (i, bag) in bags.into_iter().enumerate() {
+            if i.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
+                return None;
+            }
+            if !ctx.is_call_argument(bag) {
+                standalone.push(bag);
+            }
+        }
         let mut rendered: Vec<(usize, usize, CallText)> = Vec::new();
         let mut consumed: Vec<Range<usize>> = Vec::new();
         for round in 0..2 {
@@ -879,6 +893,29 @@ mod tests {
         assert_eq!(c.text, "rsa.generate_private_key( public_exponent=65537, key_size=1024, )");
         assert_eq!(&c.text[..c.callee_end], "rsa.generate_private_key");
         assert_eq!(c.resolved, vec![Resolved { name: "KEY_SIZE".into(), value: "1024".into(), line: 1 }]);
+    }
+
+    /// One step of the analysis can cost as much as the file is long (the
+    /// parent of a node with many siblings, every name under a node). The
+    /// time limit has to hold all the same. Two sizes, because in the larger
+    /// file a slow machine already runs out of time while it parses.
+    #[test]
+    fn the_time_limit_holds_when_every_step_is_slow() {
+        let cases = [
+            (Grammar::TypeScript, "a----------"),
+            (Grammar::JavaScript, "[{a:1},"),
+            (Grammar::Rust, "let _legacy ="),
+            (Grammar::Python, "'''/*?"),
+        ];
+        for (g, unit) in cases {
+            for kib in [32, 128] {
+                let src = unit.repeat(kib * 1024 / unit.len());
+                let started = std::time::Instant::now();
+                let _ = analyze(g, &src);
+                let took = started.elapsed();
+                assert!(took < Duration::from_secs(2), "{g:?} {unit:?} {kib} KiB: {took:?}");
+            }
+        }
     }
 
     #[test]

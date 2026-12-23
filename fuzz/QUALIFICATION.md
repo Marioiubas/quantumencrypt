@@ -71,10 +71,27 @@ The first four reproduce with their saved inputs. **Hours count for one candidat
 
 The three corpus inputs failed the replay before the fixes and pass after them.
 
+Run 2 ([run 51311257874](https://github.com/Marioiubas/quantumencrypt/actions/runs/51311257874), old candidate, still running when this was written) has stopped on `jar`, `hcl` and `ast_wrappers` so far. Its six saved inputs all pass with the fixes.
+
+`1.0.0-rc.1` has the `hcl` problem too: at `f64be83` files of 147 and 125 bytes took 15 and 12 seconds.
+
 The parser had two causes, not one. The first fix left shapes whose time still doubled with each level; a search over token combinations showed them. What was checked for the final change, on 2026-12-23, with a throwaway program that is not committed:
 
 - **Same result.** 13.8 million parses (as a body, an expression and a template) of random edits of the HCL seeds and of a grown corpus gave the same tree, or the same error at the same position, as the parser as published. This is testing, not a proof.
 - **Time.** All 2.3 million inputs built from up to three repeated tokens (of a list of 57) at depth 12, compared with depth 15 where one took long: none grew exponentially. The same search finds 63 cases in one quarter of the inputs with the parser as published. 12.9 million random longer shapes gave none either. A shape outside these lists could still be slow.
 - **The parser's own tests.** The 50 tests that are published with it pass, and verify and CI run its integration tests. Its 26 unit tests pass too, run once with the helper crate of its repository and four Terraform files of ours in place of its test data.
+
+## Two more, found by a search for slow inputs
+
+Fuzzing seldom finds an input that is only slow. On 2026-12-23 a throwaway program, not committed, repeated pieces of each target's seeds and measured how the time grew: 55 seconds for each of the 37 targets. As a control, the same program with the HCL parser as published found its known problem with each of four random seeds. It found two more problems, both in our own code. They are fixed in the same candidate.
+
+| Where | Problem | Fix | Regression test |
+|---|---|---|---|
+| Syntax analysis of source files | The limit of 750 ms was checked too rarely. A TypeScript file of 64 KB took 13 seconds | The clock is read every 16 nodes, and in one loop that did not read it | `the_time_limit_holds_when_every_step_is_slow` |
+| Path patterns in `aegisq.toml` | The time to build a pattern grew with the square of its length: 6 seconds at 32 KB, and the file may have 1 MiB | A pattern over 1024 characters is refused | `a_scope_pattern_longer_than_the_limit_is_refused_and_not_quoted` |
+
+Both tests fail without the fix. With it, no file of the search takes `aegisq scan` longer than 1.2 seconds, and the findings, warnings and counts for 921 published Rust packages (941 MB) are the same as before. The search is random and reaches little inside compressed archives, so a slow input can still exist.
+
+## Starting a job again
 
 If a job of a campaign fails for a reason outside the fuzzer, start a new run for it. Re-running it makes a second attempt, whose ledger and job record name another attempt than the first jobs, and what does not match is refused.
