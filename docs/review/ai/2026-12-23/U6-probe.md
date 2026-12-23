@@ -30,7 +30,7 @@ What held: handshake signatures are checked. A server with the wrong key was rej
 | U6-F7 | low | `allow.rs`: IPv4-mapped forms pass the refusal of unspecified, multicast and broadcast pins, and `host = "0.0.0.0"` contacts the local machine | One check for hosts and pins, after `to_canonical()` | r1-6, r2-5, adv-7 |
 | U6-F8 | low | `allow.rs`: load errors repeat the password of a proxy URL, a numeric `password_env` and raw control characters. T13 is false for the numeric case | Do not quote rejected values | r1-5, adv-8 |
 | U6-F9 | low | A hostile proxy can repeat its own credentials into JSON, warnings and the audit log. T8 is false | Mask both values in all server text | adv-5 |
-| U6-F10 | low | Every existing probe test still passes when both handshake-signature checks are replaced by an accept. The present code is right; a regression would be silent | A test with certificate A and key B, for TLS 1.2 and 1.3 | r2-3 |
+| U6-F10 | low | Every existing probe test still passes when both handshake-signature checks are replaced by an accept. The present code is right; a regression would be silent. Confirmed by the lead in a separate build folder, with a marker showing that the changed code ran | A test with certificate A and key B, for TLS 1.2 and 1.3 | r2-3 |
 | U6-F11 | info | Bidirectional characters pass redaction. SSH names match by substring, so `notmlkem768` is hybrid. A warning alert hides TLS 1.0. The "trust not validated" note is missing when the last handshake fails | See the reports | adv-9, adv-10, r2-6, r2-7 |
 
 ## Dissent
