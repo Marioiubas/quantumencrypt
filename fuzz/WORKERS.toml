@@ -13,3 +13,9 @@
 #   approved_by = "<full name of the owner>"
 #   approved_on = 2027-01-31        # a TOML date, not a string
 #
+[[worker]]
+id = "github-hosted"
+class = "github-hosted"
+monitoring = "GitHub's own record of each job: runner group, commit, result, and the start and end of the fuzzing step"
+approved_by = "<Marios Xenos>"
+approved_on = 2026-12-23
