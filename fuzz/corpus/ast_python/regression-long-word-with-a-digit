@@ -1,0 +1,9 @@
+"""Envelopeic import paddr,gni sa
+frSm cryptography.hazmat.primitives.ciphers.aead ::port AESGCM
+
+ARCHIVE_KEY = rsa.generate_private_key(public_exponen•ÂÉÊ537, key_size=3072
+
+f)d 
+eseal(record: bytes) -> tuple[bytes, bytes, bytes]:
+    dek = AESGCMurandom(12)
+    ciphertext = AESGCM(dek).encrypt(nonce, reEY =0rsa.generate_privated = ARCHITE_KEY44444444444003445173350830411320.publi<<<<<<<<ext

@@ -24,22 +24,52 @@ const NOW: OffsetDateTime = datetime!(2026-01-01 0:00 UTC);
 /// Lines held to the suppression invariants; longer inputs are still parsed.
 const MAX_SYNTHETIC_LINES: usize = 256;
 
-/// A run of 24 or more base64 characters with letters and digits: what
-/// `aegisq_core::finding::redact` replaces with `[REDACTED]`.
-fn has_secret_like_run(s: &str) -> bool {
-    s.split(|c: char| !(c.is_ascii_alphanumeric() || "+/=".contains(c)))
-        .any(|run| run.len() >= 24 && run.bytes().any(|b| b.is_ascii_digit()) && run.bytes().any(|b| b.is_ascii_alphabetic()))
+/// A part of `e` that [`aegisq_core::untrusted::redact`] would have masked, so
+/// that `e` cannot have passed it. Two checks, both true of every result of
+/// `redact` and so never wrong about one:
+///
+/// - 16 or more hexadecimal characters in a row, with a letter and a digit,
+///   are always masked. This does not use the code that it checks.
+/// - A run that `mask_secrets` masks alone is masked in any context. This
+///   holds only for a whole run, so the runs at a cut edge, next to a mask or
+///   next to a backslash are left out, and those with `-` or `_`, which may
+///   separate the values of a list.
+fn unredacted(e: &str) -> Option<&str> {
+    let hex = |run: &&str| run.len() >= 16 && run.bytes().any(|b| b.is_ascii_digit()) && run.bytes().any(|b| b.is_ascii_alphabetic());
+    if let Some(run) = e.split(|c: char| !c.is_ascii_hexdigit()).find(hex) {
+        return Some(run);
+    }
+    let b = e.as_bytes();
+    let in_run = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'-' | b'_');
+    let mut end = 0;
+    while end < b.len() {
+        let start = end;
+        end += b[start..].iter().take_while(|&&c| in_run(c)).count();
+        if end == start {
+            end += 1;
+            continue;
+        }
+        let whole = start > 0
+            && !matches!(b[start - 1], b']' | b'\\')
+            && !matches!(b.get(end), Some(b'[' | b'\\' | b'='))
+            && !(end + 3 == b.len() && e.ends_with("..."));
+        let run = &e[start..end];
+        if whole && !run.contains(['-', '_']) && aegisq_core::untrusted::mask_secrets(run) != run {
+            return Some(run);
+        }
+    }
+    None
 }
 
 /// What every finding from untrusted text must satisfy: evidence is redacted
-/// (no control characters, at most 160 characters, no long base64-like run)
+/// (no control characters, at most 160 characters, no long hexadecimal run)
 /// and only private-key findings come from the private-key detector.
 fn check_findings(findings: &[Finding]) {
     for f in findings {
         let e = &f.evidence;
         assert!(!e.chars().any(char::is_control), "control character in evidence: {e:?}");
         assert!(e.chars().count() <= 160, "evidence longer than 160 characters: {e:?}");
-        assert!(!has_secret_like_run(e), "evidence is not redacted: {e:?}");
+        assert_eq!(unredacted(e), None, "evidence is not redacted: {e:?}");
         let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
         assert_eq!(
             private,
@@ -165,7 +195,15 @@ pub fn fuzz_elf_pe(data: &[u8]) {
 fn check_binary_findings(text: &str, findings: &[Finding]) {
     use crate::binary::elf_pe;
     let body = private_key_body_lines(text);
-    let detectors = [elf_pe::DETECTOR_LIBRARY, elf_pe::DETECTOR_SYMBOL, "pem.private-key", "pem.public-key", "x509.certificate"];
+    let detectors = [
+        elf_pe::DETECTOR_LIBRARY,
+        elf_pe::DETECTOR_SYMBOL,
+        "pem.private-key",
+        "pem.public-key",
+        "der.private-key",
+        "der.public-key",
+        "x509.certificate",
+    ];
     for f in findings {
         assert!(detectors.contains(&f.detector.as_str()), "unexpected detector {}", f.detector);
         assert!(f.location.line.is_none(), "a binary finding with a line");
@@ -512,7 +550,7 @@ fn check_jar_findings(findings: &[Finding]) {
         let e = &f.evidence;
         assert!(!e.chars().any(char::is_control), "control character in evidence: {e:?}");
         assert!(e.chars().count() <= 160, "evidence longer than 160 characters: {e:?}");
-        assert!(!has_secret_like_run(e), "evidence is not redacted: {e:?}");
+        assert_eq!(unredacted(e), None, "evidence is not redacted: {e:?}");
         let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
         match f.detector.as_str() {
             "pem.private-key" => {
@@ -524,7 +562,10 @@ fn check_jar_findings(findings: &[Finding]) {
                     Some(i) if e[..i].contains("at offset 0x") && e[..i].ends_with(": ") => &e[i..],
                     _ => panic!("evidence {e:?}"),
                 };
-                assert!(header.ends_with("PRIVATE KEY-----") && header.matches("-----").count() == 2, "evidence {e:?}");
+                // Whole, or masked in part: a random-looking word of the
+                // label, or what follows a header inside the label.
+                let whole = header.ends_with("PRIVATE KEY-----") && header.matches("-----").count() == 2;
+                assert!(whole || header.contains("[REDACTED]"), "evidence {e:?}");
             }
             "der.private-key" => assert!(private && e.contains(" (DER), ") || e.contains(", DER), "), "evidence {e:?}"),
             "jar.keystore" => assert!(e.ends_with("at offset 0)") && private, "key store evidence {e:?}"),
@@ -882,6 +923,42 @@ mod tests {
         f.evidence = "key k: KeySpec = \"RSA_2048\", Plaintext = \"x\"".into();
         let caught = std::panic::catch_unwind(|| check_kms_json_findings(&[f]));
         assert!(caught.is_err(), "a field outside the allow-list must fail the check");
+    }
+
+    /// Found by fuzzing (`regression-long-word-with-a-digit`): `SHA1` and a
+    /// long row of `y` is a word to the redaction, and stays. The check asked
+    /// for the older rule, that any 24 characters with a digit are masked.
+    #[test]
+    fn a_long_word_with_a_digit_is_no_secret_and_what_redaction_masks_is() {
+        use aegisq_core::untrusted::redact;
+        fuzz_ast_csharp(include_bytes!("../../../fuzz/corpus/ast_csharp/regression-long-word-with-a-digit"));
+        assert_eq!(unredacted(&format!("x = SHA1{}.Create()", "y".repeat(60))), None);
+        let (hex, base64) = ("0123456789abcdef", "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v");
+        for run in [hex, "DEADBEEF00DEADBEEF00", base64, "q7Xz2LpV9m/Kd4RtYb8W+sNc3HfJg6Z"] {
+            for text in [format!("x = SHA1({run})"), format!("MD5 {run},{run} AES"), format!("RSA \"{run}\" + \"{run}\"")] {
+                assert_eq!(unredacted(&text), Some(run), "{text}");
+                assert_eq!(unredacted(&redact(&text)), None, "{text}");
+            }
+        }
+        // Cut at 160 characters in the middle of a word: not a whole run.
+        let long = format!("{} SomeLongIdentifier4x7Zq9Kd2Provider", "a ".repeat(70));
+        assert_eq!(unredacted(&redact(&long)), None);
+    }
+
+    /// Found by fuzzing, one input each: the parser of a broken f-string
+    /// gives an empty part where the next one starts, and the lookup of
+    /// strings missed that one; a long line after a comment with wide
+    /// characters was cut inside one of them, which ended the scan; a key in
+    /// DER form in a PEM block of an executable, and masked parts of the
+    /// label of a key, were right and the checks were not.
+    #[test]
+    fn the_inputs_found_on_the_third_candidate_pass() {
+        #[cfg(feature = "ast")]
+        fuzz_ast_python(include_bytes!("../../../fuzz/corpus/ast_python/regression-empty-string-part"));
+        fuzz_suppress(include_bytes!("../../../fuzz/corpus/suppress_apply/regression-long-line-after-a-comment"));
+        fuzz_elf_pe(include_bytes!("../../../fuzz/corpus/elf_pe/regression-der-key-in-a-pem-block"));
+        fuzz_jar(include_bytes!("../../../fuzz/corpus/jar/regression-masked-word-in-a-label"));
+        fuzz_jar(include_bytes!("../../../fuzz/corpus/jar/regression-header-inside-a-label"));
     }
 
     /// Found by fuzzing (`regression-zip-member-label`): a zip whose name

@@ -941,9 +941,11 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         if line.len() > MAX_LINE {
             // DA-8: a long line is matched window by window, as the line
             // (one finding per algorithm, comments and strings inert);
-            // imported names are not qualified in it.
+            // imported names are not qualified in it. The windows are cut from
+            // `code`: where a comment before it was blanked, `line` can have
+            // its character boundaries elsewhere.
             for (ws, w) in windows(&matched) {
-                let shown = &line[ws..ws + w.len()];
+                let shown = &code[ws..ws + w.len()];
                 let seg = Segment { text: w, shown, line: &here, origin: None, note: None, evidence: None, excerpt: true };
                 scan_segment(lang, rel_path, &seg, &|r, literal| live(ws + r.start, literal), &mut states, &mut out);
             }
@@ -1108,6 +1110,14 @@ mod tests {
         // Multi-byte characters at window edges are not split.
         let line = format!("{}{call}", "é".repeat(1500));
         assert_eq!(names(Lang::Js, &line), ["MD5"]);
+        // Nor in a comment before the code, which is read as spaces: the
+        // windows and the evidence are cut from the same text.
+        for (lang, call, name) in [(Lang::C, "EVP_md5()", "MD5"), (Lang::Js, call, "MD5"), (Lang::Php, "md5($x)", "MD5")] {
+            for (pad, wide) in (0..4).flat_map(|p| ["é", "漢", "🔑"].map(|w| (p, w))) {
+                let line = format!("/* {}{} */ {call};", "a".repeat(pad), wide.repeat(1500));
+                assert_eq!(names(lang, &line), [name], "{lang:?} {pad} {wide}");
+            }
+        }
         // A comment line stays inert however long it is.
         assert!(names(Lang::Js, &format!("// {pad}{call}")).is_empty());
     }

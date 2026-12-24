@@ -1040,9 +1040,12 @@ mod engine {
             stack.extend(n.children(&mut c));
         }
         bindings.finish();
-        inert.sort_by_key(|r| r.start);
-        literals.sort_by_key(|r| r.start);
-        comments.sort_by_key(|r| r.start);
+        // By both ends: a string that does not parse can have an empty part where
+        // the next one starts, and `within` needs the ends in order too.
+        let by_ends = |r: &Range<usize>| (r.start, r.end);
+        inert.sort_by_key(by_ends);
+        literals.sort_by_key(by_ends);
+        comments.sort_by_key(by_ends);
 
         // The file's functions, and where their names mean something else.
         defs.sort_by_key(|n| n.start_byte());
@@ -1113,7 +1116,7 @@ mod engine {
                 queue = std::mem::take(&mut standalone).into_iter().map(|b| Segment { node: b, args: None, bags: vec![b] }).collect();
             }
         }
-        consumed.sort_by_key(|r| r.start);
+        consumed.sort_by_key(by_ends);
         consumed.dedup();
 
         // Pass 3: calls to wrapper functions defined in the file, resolved

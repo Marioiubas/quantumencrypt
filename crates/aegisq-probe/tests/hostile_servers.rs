@@ -309,8 +309,17 @@ fn s_server(dir: &std::path::Path, bits: u32, v1: bool, args: &[&str]) -> Option
     let size = format!("rsa_keygen_bits:{bits}");
     assert!(openssl(&["genpkey", "-algorithm", "RSA", "-pkeyopt", &size, "-out", "key.pem"]).unwrap().success());
     if v1 {
-        assert!(openssl(&["req", "-new", "-key", "key.pem", "-subj", "/CN=v1.test", "-out", "req.pem"]).unwrap().success());
-        assert!(openssl(&["x509", "-req", "-in", "req.pem", "-signkey", "key.pem", "-days", "30", "-out", "cert.pem"]).unwrap().success());
+        // OpenSSL 3.5 makes version 3 unless told otherwise; 3.0 has no such
+        // option, and makes version 1 from a request without extensions.
+        let direct = ["req", "-x509", "-x509v1", "-key", "key.pem", "-subj", "/CN=v1.test", "-days", "30", "-out", "cert.pem"];
+        if !openssl(&direct).unwrap().success() {
+            assert!(openssl(&["req", "-new", "-key", "key.pem", "-subj", "/CN=v1.test", "-out", "req.pem"]).unwrap().success());
+            assert!(openssl(&["x509", "-req", "-in", "req.pem", "-signkey", "key.pem", "-days", "30", "-out", "cert.pem"])
+                .unwrap()
+                .success());
+        }
+        let text = Command::new("openssl").current_dir(dir).args(["x509", "-in", "cert.pem", "-noout", "-text"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&text.stdout).contains("Version: 1 (0x0)"), "the certificate is not version 1");
     } else {
         let req = ["req", "-x509", "-key", "key.pem", "-subj", "/CN=v3.test", "-days", "30", "-out", "cert.pem"];
         assert!(openssl(&req).unwrap().success());
