@@ -37,7 +37,12 @@
 //! accepted" (an alert other than `protocol_version`, a closed or reset
 //! connection, a timeout, a truncated or oversized record, anything that is
 //! not TLS) is [`Verdict::Unknown`] with a reason built from fixed text and
-//! numbers only, never from the server's bytes.
+//! numbers only, never from the server's bytes. One alert is read past: a
+//! warning that the server does not know the server name (RFC 6066 §3), after
+//! which the handshake goes on.
+//!
+//! [`crate::tls12`] sends its own fixed ClientHello and reads the reply with
+//! the same code ([`Offer`]).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, TcpStream};
@@ -103,17 +108,53 @@ impl Version {
     }
 }
 
+/// A fixed ClientHello and what it offers: all that differs between the TLS
+/// 1.0, 1.1 and 1.2 checks.
+pub(crate) struct Offer {
+    /// The client version on the wire.
+    pub(crate) version: u16,
+    /// The version, for text.
+    pub(crate) label: &'static str,
+    pub(crate) random: &'static [u8; 32],
+    pub(crate) suites: &'static [(u16, &'static str)],
+    /// The extensions after the server name, encoded.
+    pub(crate) extensions: &'static [u8],
+}
+
+/// The extensions of the TLS 1.0/1.1 ClientHello after the server name.
+const EXTENSIONS: &[u8] = &[
+    // supported_groups: x25519, secp256r1, secp384r1.
+    0x00, 0x0a, 0x00, 0x08, 0x00, 0x06, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18, //
+    // ec_point_formats: uncompressed.
+    0x00, 0x0b, 0x00, 0x02, 0x01, 0x00, //
+    // signature_algorithms: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256,
+    // rsa_pkcs1_sha256, ecdsa_sha1, rsa_pkcs1_sha1. See the module docs.
+    0x00, 0x0d, 0x00, 0x0c, 0x00, 0x0a, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x02, 0x03, 0x02, 0x01,
+];
+
+impl Version {
+    fn offer(self) -> Offer {
+        Offer { version: self.wire(), label: self.label(), random: RANDOM, suites: OFFERED_SUITES, extensions: EXTENSIONS }
+    }
+}
+
 /// What one ClientHello showed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// The server answered with a ServerHello for the offered version, choosing
-    /// `cipher` (an IANA name from [`OFFERED_SUITES`]).
+    /// `cipher` (the IANA name of an offered suite).
     Accepted { cipher: String },
     /// The server refused the version: a `protocol_version` alert, or a
     /// ServerHello for a lower version.
     NotAccepted(String),
     /// Could not tell; the reason says why.
     Unknown(String),
+}
+
+impl Verdict {
+    pub fn is_accepted(&self) -> bool {
+        matches!(self, Verdict::Accepted { .. })
+    }
 }
 
 /// The verdicts for TLS 1.0 and TLS 1.1, in the order probed.
@@ -144,6 +185,10 @@ fn push_u16(out: &mut Vec<u8>, n: usize) {
 /// server name unless it is an IP address. Allow-list hosts are at most 253
 /// ASCII characters, so every length fits.
 pub fn client_hello(version: Version, host: &str) -> Vec<u8> {
+    hello(&version.offer(), host)
+}
+
+pub(crate) fn hello(offer: &Offer, host: &str) -> Vec<u8> {
     let mut ext = Vec::new();
     if host.parse::<IpAddr>().is_err() && !host.is_empty() {
         let name = host.as_bytes();
@@ -154,19 +199,13 @@ pub fn client_hello(version: Version, host: &str) -> Vec<u8> {
         push_u16(&mut ext, name.len());
         ext.extend(name);
     }
-    // supported_groups: x25519, secp256r1, secp384r1.
-    ext.extend([0x00, 0x0a, 0x00, 0x08, 0x00, 0x06, 0x00, 0x1d, 0x00, 0x17, 0x00, 0x18]);
-    // ec_point_formats: uncompressed.
-    ext.extend([0x00, 0x0b, 0x00, 0x02, 0x01, 0x00]);
-    // signature_algorithms: ecdsa_secp256r1_sha256, rsa_pss_rsae_sha256,
-    // rsa_pkcs1_sha256, ecdsa_sha1, rsa_pkcs1_sha1. See the module docs.
-    ext.extend([0x00, 0x0d, 0x00, 0x0c, 0x00, 0x0a, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x02, 0x03, 0x02, 0x01]);
+    ext.extend(offer.extensions);
 
-    let mut body = version.wire().to_be_bytes().to_vec();
-    body.extend(RANDOM);
+    let mut body = offer.version.to_be_bytes().to_vec();
+    body.extend(offer.random);
     body.push(0); // no session ID
-    push_u16(&mut body, 2 * (OFFERED_SUITES.len() + 1));
-    for (id, _) in OFFERED_SUITES {
+    push_u16(&mut body, 2 * (offer.suites.len() + 1));
+    for (id, _) in offer.suites {
         body.extend(id.to_be_bytes());
     }
     body.extend(RENEGOTIATION_SCSV.to_be_bytes());
@@ -240,9 +279,17 @@ fn read_up_to(r: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
+/// The most bytes of a reply that are read: one warning alert and one record.
+pub const MAX_REPLY: usize = 7 + 5 + MAX_RECORD;
+
 /// Read the server's first record from `r` and judge it, for a ClientHello
-/// that offered `offered`. Reads at most 5 + [`MAX_RECORD`] bytes.
+/// that offered `offered`. Reads at most [`MAX_REPLY`] bytes.
 pub fn read_server_hello(offered: Version, r: &mut dyn Read) -> Verdict {
+    read_reply(&offered.offer(), r, false)
+}
+
+/// `warned`: an unrecognized_name warning was read already; one is enough.
+fn read_reply(offer: &Offer, r: &mut dyn Read, warned: bool) -> Verdict {
     let unknown = |s: String| Verdict::Unknown(s);
     let mut header = [0u8; 5];
     match read_up_to(r, &mut header) {
@@ -275,23 +322,28 @@ pub fn read_server_hello(offered: Version, r: &mut dyn Read) -> Verdict {
         let [_level, description, ..] = body[..] else {
             return unknown("truncated alert".into());
         };
+        if body[..] == [1, 112] && !warned {
+            // The server does not know the name but goes on: its ServerHello
+            // is the next record.
+            return read_reply(offer, r, true);
+        }
         let name = alert_name(description);
         return if description == 70 {
-            Verdict::NotAccepted(format!("the server refused {} with a protocol_version alert", offered.label()))
+            Verdict::NotAccepted(format!("the server refused {} with a protocol_version alert", offer.label))
         } else if description == 40 {
             unknown(format!(
                 "the server sent a {name} ({description}) alert; it may accept {} with cipher suites this probe does not offer",
-                offered.label()
+                offer.label
             ))
         } else {
             unknown(format!("the server sent a {name} ({description}) alert"))
         };
     }
-    server_hello(offered, &body)
+    server_hello(offer, &body)
 }
 
 /// Judge the body of a handshake record that should start with a ServerHello.
-fn server_hello(offered: Version, body: &[u8]) -> Verdict {
+fn server_hello(offer: &Offer, body: &[u8]) -> Verdict {
     let unknown = |s: String| Verdict::Unknown(s);
     let truncated = || unknown("truncated ServerHello".into());
     let Some(&msg_type) = body.first() else { return truncated() };
@@ -315,17 +367,13 @@ fn server_hello(offered: Version, body: &[u8]) -> Verdict {
     if version >> 8 != 3 {
         return unknown(format!("the ServerHello names {}, which is not TLS", version_name(version)));
     }
-    if version > offered.wire() {
-        return unknown(format!(
-            "the server chose {}, above the {} offered (a protocol violation)",
-            version_name(version),
-            offered.label()
-        ));
+    if version > offer.version {
+        return unknown(format!("the server chose {}, above the {} offered (a protocol violation)", version_name(version), offer.label));
     }
-    if version < offered.wire() {
-        return Verdict::NotAccepted(format!("the server chose {} instead of {}", version_name(version), offered.label()));
+    if version < offer.version {
+        return Verdict::NotAccepted(format!("the server chose {} instead of {}", version_name(version), offer.label));
     }
-    match OFFERED_SUITES.iter().find(|(id, _)| *id == suite) {
+    match offer.suites.iter().find(|(id, _)| *id == suite) {
         Some((_, name)) => Verdict::Accepted { cipher: (*name).to_string() },
         None => unknown(format!("the server chose cipher suite 0x{suite:04x}, which was not offered")),
     }
@@ -384,18 +432,22 @@ pub(crate) fn deadline(s: &TcpStream) -> Instant {
 /// reply. Never fails: a connection that cannot be made or used is
 /// [`Verdict::Unknown`].
 pub fn probe_version(version: Version, host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> Verdict {
-    let mut sock = match connect() {
-        Ok(s) => s,
-        Err(e) => return Verdict::Unknown(format!("could not connect: {}", aegisq_core::finding::redact(&e.to_string()))),
-    };
-    if let Err(e) = sock.write_all(&client_hello(version, host)).and_then(|()| sock.flush()) {
+    match connect() {
+        Ok(s) => exchange(&version.offer(), host, s),
+        Err(e) => Verdict::Unknown(format!("could not connect: {}", aegisq_core::finding::redact(&e.to_string()))),
+    }
+}
+
+/// Send the ClientHello of `offer` over `sock`, judge the reply and close.
+pub(crate) fn exchange(offer: &Offer, host: &str, mut sock: TcpStream) -> Verdict {
+    if let Err(e) = sock.write_all(&hello(offer, host)).and_then(|()| sock.flush()) {
         return Verdict::Unknown(format!("could not send the ClientHello: {}", aegisq_core::finding::redact(&e.to_string())));
     }
     // The whole reply must arrive within one timeout, not one timeout per
     // read: a server trickling a byte at a time would otherwise hold the
     // probe for days.
     let until = deadline(&sock);
-    let verdict = read_server_hello(version, &mut ByDeadline { s: &mut sock, until });
+    let verdict = read_reply(offer, &mut ByDeadline { s: &mut sock, until }, false);
     let _ = sock.shutdown(std::net::Shutdown::Both);
     verdict
 }
@@ -510,5 +562,21 @@ mod tests {
         let v = read_server_hello(Version::Tls10, &mut r);
         assert!(matches!(v, Verdict::Unknown(_)), "{v:?}");
         assert!(r.1 <= 5 + MAX_RECORD, "read {} bytes", r.1);
+    }
+
+    /// U6-F11: a server that does not know the name warns and goes on. The
+    /// warning used to be taken for its answer.
+    #[test]
+    fn a_server_name_warning_does_not_hide_the_server_hello() {
+        let warning = [21, 3, 1, 0, 2, 1, 112];
+        let mut hello = vec![22, 3, 1, 0, 42, 2, 0, 0, 38, 3, 1];
+        hello.extend([0u8; 32]);
+        hello.extend([0, 0x00, 0x2f, 0]);
+        assert!(judge(Version::Tls10, &[&warning[..], &hello].concat()).is_accepted());
+        // One warning only, and only this one; a fatal alert is an answer.
+        let unknown = |data: &[u8]| matches!(judge(Version::Tls10, data), Verdict::Unknown(w) if w.contains("alert"));
+        assert!(unknown(&[&warning[..], &warning, &hello].concat()));
+        assert!(unknown(&[&[21, 3, 1, 0, 2, 2, 112][..], &hello].concat()));
+        assert!(unknown(&[&[21, 3, 1, 0, 2, 1, 90][..], &hello].concat()));
     }
 }

@@ -315,6 +315,9 @@ const VOCABULARY: &[(&str, &str)] = &[
     ("scsv", "scsv"),
     ("draft00", "draft"),
     ("draft", "draft"),
+    // `x25519-kyber-512r3-sha256-d00@amazon.com`: Kyber's third round.
+    ("d00", "draft"),
+    ("r3", "r3"),
     // Words that say nothing about the algorithm
     ("none", ""),
     ("aead", ""),
@@ -350,7 +353,6 @@ const VOCABULARY: &[(&str, &str)] = &[
     ("padding", ""),
     ("pad", ""),
     ("nopadding", ""),
-    ("no", ""),
     ("iso10126padding", ""),
     ("iso10126", ""),
     ("ansi", ""),
@@ -639,6 +641,7 @@ fn joined(a: &str, b: &str) -> bool {
         "el" => b == "gamal",
         "triple" => b.starts_with("des"),
         "diffie" => b.starts_with("hellman"),
+        "no" => b.starts_with("padding"),
         "ecka" => b.starts_with("eg"),
         _ => false,
     }
@@ -787,7 +790,7 @@ impl Name<'_> {
         })
     }
     fn unexplained(&self) -> bool {
-        self.words.contains(&Other)
+        self.words.contains(&Other) || (self.has("r3") && !self.has("kyber"))
     }
 }
 
@@ -1292,7 +1295,7 @@ fn post_quantum(s: &str, name: &Name) -> Option<Vec<Algorithm>> {
     // What is not understood may be the classical half, or another scheme.
     let checked = |a: Algorithm| {
         let understood = !name.unexplained() && !name.has("25519");
-        if understood || a.status != QuantumStatus::QuantumResistant {
+        if understood || !a.status.is_pq_safe() {
             a
         } else {
             unrecognised_variant(a)
@@ -1305,6 +1308,10 @@ fn post_quantum(s: &str, name: &Name) -> Option<Vec<Algorithm>> {
             return Some(vec![match (classical.is_empty(), draft) {
                 (true, false) => checked(ml_kem(set.unwrap_or(0))),
                 (true, true) => checked(kyber(set)),
+                // Its other half is understood, so `25519` is explained. A name
+                // that only contains a hybrid's name (`notx25519mlkem768`) is
+                // not that hybrid (U6-F11).
+                (false, _) if name.unexplained() => unrecognised_variant(hybrid_of(set, draft, name, &classical)),
                 (false, _) => hybrid_of(set, draft, name, &classical),
             }]);
         }
@@ -1312,8 +1319,8 @@ fn post_quantum(s: &str, name: &Name) -> Option<Vec<Algorithm>> {
     // tinyssh and OpenSSH 8.0 used sntrup4591761 before sntrup761 (RFC 9941).
     if name.has("sntrup") && name.has("x25519") {
         match name.number_after("sntrup") {
-            Some(761) => return Some(vec![hybrid_kem("sntrup761x25519-sha512", 1)]),
-            Some(4591761) => return Some(vec![hybrid_kem("sntrup4591761x25519-sha512", 1)]),
+            Some(761) => return Some(vec![checked(hybrid_kem("sntrup761x25519-sha512", 1))]),
+            Some(4591761) => return Some(vec![checked(hybrid_kem("sntrup4591761x25519-sha512", 1))]),
             _ => {}
         }
     }
@@ -1345,7 +1352,7 @@ fn post_quantum(s: &str, name: &Name) -> Option<Vec<Algorithm>> {
     };
     if let Some(a) = signature {
         return Some(vec![match classical.first() {
-            Some(c) => composite_signature(a, c),
+            Some(c) => checked(composite_signature(a, c)),
             None => checked(a),
         }]);
     }

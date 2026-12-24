@@ -1,14 +1,16 @@
 //! AegisQ Probe: authorised, allow-listed live probing of TLS and SSH key
-//! exchange.
+//! exchange. For discovery only: it validates no certificate, so nothing of
+//! it may be used to protect a connection.
 //!
 //! Configuration files say what a server *offers*; a probe shows what it
 //! *negotiates*. The probe connects only to targets listed in an allow-list
 //! file ([`allow`]), contacts exactly one IP address per target (the pin,
 //! the host itself, or the first address its name resolves to; never a
 //! second one), sends no application data, never authenticates, and never
-//! completes an SSH key exchange or a TLS 1.0/1.1 handshake ([`legacy`]
-//! reads only the ServerHello). For STARTTLS targets it sends only the
-//! fixed plaintext commands [`starttls`] documents before each handshake.
+//! completes an SSH key exchange or a TLS 1.0/1.1 handshake ([`legacy`] and
+//! the TLS 1.2 check in [`tls12`] read only the ServerHello). For STARTTLS
+//! targets it sends only the fixed plaintext commands [`starttls`] documents
+//! before each handshake.
 //! A target with a `proxy` is reached through that allow-listed SOCKS5
 //! proxy ([`socks`]), contacted at its own one address, and its name is then
 //! resolved by the proxy unless it is pinned.
@@ -27,53 +29,74 @@ pub mod allow;
 #[doc(hidden)]
 pub mod fuzz;
 pub mod legacy;
+mod mask;
 pub mod socks;
 pub mod ssh;
 pub mod starttls;
 pub mod tls;
+pub mod tls12;
 
-use aegisq_core::algorithm::{self as alg, Primitive};
-use aegisq_core::finding::redact;
+use aegisq_core::algorithm::{self as alg, Algorithm, Primitive};
+use aegisq_core::untrusted::{safe_identifier, safe_message};
 use aegisq_core::{AssetKind, Confidence, Finding, Location, ProtocolInfo, Usage};
 use allow::{Protocol, Proxy, Target};
+use legacy::Verdict;
+use mask::Credential;
 use std::cell::Cell;
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
 /// Longest per-connection timeout accepted.
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// A target's whole probe (every connection, SOCKS and STARTTLS exchange
-/// and handshake) must finish within this many timeouts (AQ-07). A TLS
-/// target takes nine connections; a server that answers each just inside
-/// the timeout is stopped here instead of holding the probe for nine or
-/// more timeouts.
+/// A target's whole probe (resolving its name, every connection, SOCKS and
+/// STARTTLS exchange and handshake) must finish within this many timeouts
+/// (AQ-07). A TLS target takes nine connections; a server that answers each
+/// just inside the timeout is stopped here instead of holding the probe for
+/// nine or more timeouts.
 pub const TARGET_BUDGET_TIMEOUTS: u32 = 4;
+
+/// Name lookups that may be left waiting for an answer in one run. The
+/// operating system's resolver cannot be interrupted, so a lookup that
+/// outlives its target's budget keeps its thread until it returns.
+pub const MAX_WAITING_LOOKUPS: usize = 64;
 
 /// The time left for one target's probe ([`TARGET_BUDGET_TIMEOUTS`]).
 struct Clock {
     until: Instant,
     budget: Duration,
-    spent: Cell<bool>,
+    /// A connection to the target itself was opened.
+    reached: Cell<bool>,
 }
 
 impl Clock {
     fn new(timeout: Duration) -> Clock {
         let budget = timeout * TARGET_BUDGET_TIMEOUTS;
-        Clock { until: Instant::now() + budget, budget, spent: Cell::new(false) }
+        Clock { until: Instant::now() + budget, budget, reached: Cell::new(false) }
     }
 
     /// `timeout`, or less if less is left of the target's budget; an error
     /// once it is spent.
     fn limit(&self, timeout: Duration) -> std::io::Result<Duration> {
-        let left = self.until.saturating_duration_since(Instant::now());
+        let left = self.left();
         if left.is_zero() {
-            self.spent.set(true);
             return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, self.why()));
         }
         Ok(timeout.min(left))
+    }
+
+    fn left(&self) -> Duration {
+        self.until.saturating_duration_since(Instant::now())
+    }
+
+    /// Whether the budget is spent. A read that was cut short to end with it
+    /// may return a little early.
+    fn over(&self) -> bool {
+        self.left() < Duration::from_millis(5)
     }
 
     fn why(&self) -> String {
@@ -81,8 +104,42 @@ impl Clock {
     }
 }
 
+/// A connection during the plaintext exchange with a proxy or a STARTTLS
+/// server: each read and write ends with the target's budget at the latest,
+/// however many replies the exchange has (U6-F4).
+struct Bounded<'a> {
+    s: &'a mut TcpStream,
+    clock: &'a Clock,
+    timeout: Duration,
+}
+
+impl Read for Bounded<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.s.read(buf)
+    }
+}
+
+impl Write for Bounded<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.s.set_write_timeout(Some(self.clock.limit(self.timeout)?))?;
+        self.s.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.s.flush()
+    }
+}
+
+impl starttls::Plaintext for Bounded<'_> {
+    fn limit_read(&mut self, d: Duration) -> io::Result<()> {
+        self.s.set_read_timeout(Some(self.clock.limit(d)?))
+    }
+}
+
 /// Resolves a host name and port to socket addresses, in preference order.
-/// The probe contacts only the first address returned, and only its IP.
+/// The probe contacts only the first address returned, and only its IP. Runs
+/// on a thread of its own, so that a lookup without an answer ends with the
+/// target's time budget.
 pub type Resolver = Arc<dyn Fn(&str, u16) -> std::io::Result<Vec<SocketAddr>> + Send + Sync>;
 
 #[derive(Clone)]
@@ -146,12 +203,14 @@ pub enum Outcome {
     Attempt,
     /// At least one TLS handshake or SSH KEXINIT succeeded.
     Ok,
-    /// The address accepted a connection but no handshake succeeded.
+    /// The address accepted a connection but no handshake succeeded. What it
+    /// showed before that (a TLS 1.2 ServerHello, a certificate) is reported.
     Failed,
     /// The TCP connection to the address failed, or the proxy did not
     /// connect to the target.
     Unreachable,
-    /// The host name (the target's, or its proxy's) resolved to no address.
+    /// The host name (the target's, or its proxy's) resolved to no address
+    /// that can be contacted, or not in time.
     Unresolved,
     /// The target was not contacted: its proxy's credentials could not be
     /// read.
@@ -185,7 +244,7 @@ impl Contact {
     /// A command-line request the allow-list refused before anything was contacted.
     pub fn refused(request: &str) -> Self {
         Contact {
-            target: redact(request),
+            target: safe_identifier(request, 256),
             address: None,
             resolved_by: None,
             proxy: None,
@@ -209,27 +268,72 @@ fn location(t: &Target) -> Location {
     Location { path: t.to_string(), line: None }
 }
 
+/// What choosing an address needs: the run's resolver and its lookups still
+/// without an answer, and the target's clock.
+struct Lookup<'a> {
+    resolver: Option<&'a Resolver>,
+    waiting: &'a Arc<AtomicUsize>,
+    clock: &'a Clock,
+}
+
+impl Lookup<'_> {
+    /// Resolve `host`, waiting at most for what is left of the target's
+    /// budget (U6-F3).
+    fn resolve(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+        if self.waiting.load(Ordering::Relaxed) >= MAX_WAITING_LOOKUPS {
+            return Err(format!("the name was not looked up: {MAX_WAITING_LOOKUPS} earlier lookups are still without an answer"));
+        }
+        let left = self.clock.limit(self.clock.budget).map_err(|e| e.to_string())?;
+        let (resolver, name, waiting) = (self.resolver.cloned(), host.to_string(), self.waiting.clone());
+        let (tx, rx) = mpsc::channel();
+        waiting.fetch_add(1, Ordering::Relaxed);
+        let thread = std::thread::Builder::new().name("aegisq-resolve".into()).spawn(move || {
+            /// Counts the lookup as answered, also when the resolver panics.
+            struct Done(Arc<AtomicUsize>);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Ordering::Relaxed);
+                }
+            }
+            let _done = Done(waiting);
+            let found = match resolver {
+                Some(r) => r(&name, port),
+                None => (name.as_str(), port).to_socket_addrs().map(Iterator::collect),
+            };
+            // Nobody waits for a late answer.
+            let _ = tx.send(found);
+        });
+        if let Err(e) = thread {
+            self.waiting.fetch_sub(1, Ordering::Relaxed);
+            return Err(format!("could not start a name lookup: {e}"));
+        }
+        match rx.recv_timeout(left) {
+            Ok(Ok(addrs)) => Ok(addrs),
+            Ok(Err(e)) => Err(format!("could not resolve the name: {e}")),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(format!("could not resolve the name: {}", self.clock.why())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err("could not resolve the name: the resolver failed".into()),
+        }
+    }
+}
+
 /// The one address to contact for an allow-list entry (a direct target or a
 /// proxy): the pin, the host itself when it is an IP address, or the first
 /// address its name resolves to. The name is resolved here, once, and never
-/// again for this target.
-fn route_entry(host: &str, port: u16, pin: Option<IpAddr>, resolver: Option<&Resolver>) -> Result<(SocketAddr, ResolvedBy), String> {
+/// again for this target. An answer that names no single host is refused
+/// like such a pin, and no second address is tried.
+fn route_entry(host: &str, port: u16, pin: Option<IpAddr>, lookup: &Lookup<'_>) -> Result<(SocketAddr, ResolvedBy), String> {
     if let Some(ip) = pin {
         return Ok((SocketAddr::new(ip, port), ResolvedBy::Pin));
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok((SocketAddr::new(ip, port), ResolvedBy::Literal));
     }
-    let resolved = match resolver {
-        Some(r) => r(host, port),
-        None => (host, port).to_socket_addrs().map(Iterator::collect),
-    };
-    match resolved {
-        Ok(addrs) => match addrs.first() {
-            Some(a) => Ok((SocketAddr::new(a.ip(), port), ResolvedBy::Dns)),
-            None => Err("the name resolved to no address".into()),
+    match lookup.resolve(host, port)?.first() {
+        Some(a) => match allow::one_host(a.ip()) {
+            Some(ip) => Ok((SocketAddr::new(ip, port), ResolvedBy::Dns)),
+            None => Err(format!("the name resolved to {}, which does not name one host", a.ip())),
         },
-        Err(e) => Err(format!("could not resolve the name: {e}")),
+        None => Err("the name resolved to no address".into()),
     }
 }
 
@@ -268,9 +372,9 @@ enum NoRoute {
 /// resolves (docs/ALLOWLIST.md). The proxy is always the allow-list's own
 /// entry for this target. Credentials are read from the environment here,
 /// just before the target is contacted.
-fn route<'a>(t: &'a Target, resolver: Option<&Resolver>) -> Result<Route<'a>, NoRoute> {
+fn route<'a>(t: &'a Target, lookup: &Lookup<'_>) -> Result<Route<'a>, NoRoute> {
     let Some(proxy) = &t.proxy else {
-        let (addr, how) = route_entry(&t.host, t.port, t.address, resolver).map_err(NoRoute::Unresolved)?;
+        let (addr, how) = route_entry(&t.host, t.port, t.address, lookup).map_err(NoRoute::Unresolved)?;
         return Ok(Route { connect: addr, target: Some(addr.ip()), resolved_by: how, via: None });
     };
     let (dest, target, resolved_by) = match (t.address, t.host.parse::<IpAddr>()) {
@@ -279,7 +383,7 @@ fn route<'a>(t: &'a Target, resolver: Option<&Resolver>) -> Result<Route<'a>, No
         (None, Err(_)) => (socks::Destination::Domain(t.host.clone()), None, ResolvedBy::Proxy),
     };
     let creds = socks::Credentials::from_env(proxy).map_err(|e| NoRoute::Credentials(e.to_string()))?;
-    let (connect, _) = route_entry(&proxy.host, proxy.port, proxy.address, resolver)
+    let (connect, _) = route_entry(&proxy.host, proxy.port, proxy.address, lookup)
         .map_err(|e| NoRoute::Unresolved(format!("proxy '{}': {e}", proxy.name)))?;
     Ok(Route { connect, target, resolved_by, via: Some(Via { proxy, dest, creds }) })
 }
@@ -295,8 +399,10 @@ impl Route<'_> {
         let mut s = connect_to(self.connect, clock.limit(timeout)?)?;
         if let Some(v) = &self.via {
             let t = clock.limit(timeout)?;
-            socks::connect(&mut s, &v.dest, port, v.creds.as_ref(), t).map_err(|e| std::io::Error::other(e.to_string()))?;
+            let mut b = Bounded { s: &mut s, clock, timeout };
+            socks::connect(&mut b, &v.dest, port, v.creds.as_ref(), t).map_err(|e| std::io::Error::other(e.to_string()))?;
         }
+        clock.reached.set(true);
         rearm(&s, clock.limit(timeout)?)?;
         Ok(s)
     }
@@ -360,8 +466,9 @@ pub fn probe_with(
 ) -> std::io::Result<ProbeResult> {
     let timeout = opts.timeout.min(MAX_TIMEOUT);
     let mut r = ProbeResult { stats: ProbeStats { targets: targets.len(), ..Default::default() }, ..Default::default() };
+    let waiting = Arc::default();
     for t in targets {
-        let c = probe_one(t, opts, timeout, &mut r, on_contact)?;
+        let c = probe_one(t, opts, timeout, &waiting, &mut r, on_contact)?;
         on_contact(&c)?;
         r.contacts.push(c);
     }
@@ -369,10 +476,9 @@ pub fn probe_with(
 }
 
 /// Record a failed contact: a warning naming the target and where it was
-/// reached (`at`: the address, and the proxy if any), and the outcome with a
-/// redacted reason.
-fn fail(r: &mut ProbeResult, c: &mut Contact, t: &Target, at: &str, outcome: Outcome, why: &str) {
-    let why = redact(why);
+/// reached (`at`: the address, and the proxy if any), and the outcome with
+/// the reason (`why`, already cleaned: [`Said`]).
+fn fail(r: &mut ProbeResult, c: &mut Contact, t: &Target, at: &str, outcome: Outcome, why: String) {
     r.warnings.push(match outcome {
         Outcome::Unreachable => format!("{t} ({at}): could not connect: {why}"),
         _ => format!("{t} ({at}): {why}"),
@@ -381,10 +487,41 @@ fn fail(r: &mut ProbeResult, c: &mut Contact, t: &Target, at: &str, outcome: Out
     c.detail = Some(why);
 }
 
+/// Cleans text that a server, a proxy or a library may have had a part in,
+/// for warnings, notes and the audit log: the proxy's credentials masked,
+/// then the shared rules for untrusted text ([`aegisq_core::untrusted`]).
+struct Said(Credential);
+
+impl Said {
+    fn clean(&self, s: &str) -> String {
+        safe_message(&self.0.hide(s))
+    }
+
+    /// Mask the credentials in all the text of a finding. Its algorithm was
+    /// identified before, from the text as sent.
+    fn clean_finding(&self, f: &mut Finding) {
+        if self.0.is_empty() {
+            return;
+        }
+        for text in std::iter::once(&mut f.evidence).chain(&mut f.notes) {
+            *text = self.0.hide(text);
+        }
+        let names: Vec<&mut String> = match &mut f.asset {
+            AssetKind::Protocol(p) => p.offered.iter_mut().collect(),
+            AssetKind::Certificate(c) => vec![&mut c.subject, &mut c.issuer],
+            _ => vec![],
+        };
+        for text in names {
+            *text = self.0.hide(text);
+        }
+    }
+}
+
 fn probe_one(
     t: &Target,
     opts: &ProbeOptions,
     timeout: Duration,
+    waiting: &Arc<AtomicUsize>,
     r: &mut ProbeResult,
     on_contact: &mut dyn FnMut(&Contact) -> std::io::Result<()>,
 ) -> std::io::Result<Contact> {
@@ -397,17 +534,19 @@ fn probe_one(
         outcome: Outcome::Skipped,
         detail: None,
     };
-    let path = match route(t, opts.resolver.as_ref()) {
+    // Before the name is resolved, which takes from the budget, too.
+    let clock = Clock::new(timeout);
+    let path = match route(t, &Lookup { resolver: opts.resolver.as_ref(), waiting, clock: &clock }) {
         Ok(x) => x,
         Err(NoRoute::Unresolved(e)) => {
-            let e = redact(&e);
+            let e = safe_message(&e);
             r.warnings.push(format!("{t}: {e}"));
             c.outcome = Outcome::Unresolved;
             c.detail = Some(e);
             return Ok(c);
         }
         Err(NoRoute::Credentials(e)) => {
-            let e = format!("{}; nothing was sent to the proxy or the target", redact(&e));
+            let e = format!("{}; nothing was sent to the proxy or the target", safe_message(&e));
             r.warnings.push(format!("{t}: not probed: {e}"));
             c.detail = Some(e);
             return Ok(c);
@@ -418,19 +557,34 @@ fn probe_one(
     c.resolved_by = Some(path.resolved_by);
     c.proxy_address = path.via.as_ref().map(|_| path.connect.ip());
     on_contact(&Contact { outcome: Outcome::Attempt, ..c.clone() })?;
-    let clock = Clock::new(timeout);
+    let said = Said(Credential::of(path.via.as_ref().and_then(|v| v.creds.as_ref())));
+    // The reason for a failure: once the budget is spent, that, whatever the
+    // exchange it ended in made of it.
+    let reason = |e: &str| if clock.over() { clock.why() } else { said.clean(e) };
     let mut found = Vec::new();
     match t.protocol {
         Protocol::Tls | Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {
             match probe_tls(t, &path, timeout, &clock) {
+                // The budget ran out during a check: the target answered, but
+                // what it was asked is not complete, so nothing is reported.
+                Ok(obs) if clock.over() && obs.incomplete() => {
+                    r.stats.reachable += 1;
+                    fail(r, &mut c, t, &at, Outcome::Failed, clock.why());
+                }
                 Ok(obs) => {
                     r.stats.reachable += 1;
                     r.stats.tls_handshakes += obs.successes();
                     if obs.successes() == 0 {
                         let why = format!("no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason());
-                        fail(r, &mut c, t, &at, Outcome::Failed, &why);
+                        fail(r, &mut c, t, &at, Outcome::Failed, said.clean(&why));
                     } else {
                         c.outcome = Outcome::Ok;
+                        for (what, why) in obs.undetermined() {
+                            r.warnings.push(format!("{t} ({at}): acceptance of {what} not determined: {}", said.clean(&why)));
+                        }
+                        if let Some(Err(why)) = &obs.modern {
+                            r.warnings.push(format!("{t} ({at}): the handshake as a PQ-capable client failed: {}", said.clean(why)));
+                        }
                     }
                     found = tls_findings(t, &obs, opts.now);
                     // Plain TLS targets only: two more connections by the same
@@ -440,26 +594,25 @@ fn probe_one(
                         let mut conn = || path.open(t.port, timeout, &clock);
                         let old = legacy::probe(&t.host, &mut conn);
                         for (v, verdict) in &old.results {
-                            if let legacy::Verdict::Unknown(why) = verdict {
-                                r.warnings.push(format!("{t} ({at}): {} acceptance not determined: {}", v.label(), redact(why)));
+                            if let Verdict::Unknown(why) = verdict {
+                                r.warnings.push(format!("{t} ({at}): {} acceptance not determined: {}", v.label(), said.clean(why)));
                             }
                         }
-                        if let Some(summary) = found.iter_mut().find(|f| f.detector == "probe.tls") {
-                            summary.notes.push(legacy_note(&old));
+                        if let Some(at) = found.iter().position(|f| f.detector == "probe.tls") {
+                            let f = found.remove(at);
+                            found.insert(at, with_legacy(f, &old));
                         }
                         found.extend(legacy_findings(t, &old));
                     }
                 }
-                // The budget ran out between handshakes: the target answered,
-                // but what it was asked is not complete, so nothing is reported.
-                Err(TlsFailure::Unreachable(_)) if clock.spent.get() => {
+                Err(TlsFailure::Unreachable(_)) if clock.over() && clock.reached.get() => {
                     r.stats.reachable += 1;
-                    fail(r, &mut c, t, &at, Outcome::Failed, &clock.why());
+                    fail(r, &mut c, t, &at, Outcome::Failed, clock.why());
                 }
-                Err(TlsFailure::Unreachable(e)) => fail(r, &mut c, t, &at, Outcome::Unreachable, &e),
+                Err(TlsFailure::Unreachable(e)) => fail(r, &mut c, t, &at, Outcome::Unreachable, reason(&e)),
                 Err(TlsFailure::Starttls(e)) => {
                     r.stats.reachable += 1;
-                    fail(r, &mut c, t, &at, Outcome::Failed, &e);
+                    fail(r, &mut c, t, &at, Outcome::Failed, reason(&e));
                 }
             }
         }
@@ -472,14 +625,15 @@ fn probe_one(
                         c.outcome = Outcome::Ok;
                         found = ssh_findings(t, &k);
                     }
-                    Err(e) => fail(r, &mut c, t, &at, Outcome::Failed, &e.to_string()),
+                    Err(e) => fail(r, &mut c, t, &at, Outcome::Failed, reason(&e.to_string())),
                 }
             }
-            Err(e) => fail(r, &mut c, t, &at, Outcome::Unreachable, &e.to_string()),
+            Err(e) => fail(r, &mut c, t, &at, Outcome::Unreachable, reason(&e.to_string())),
         },
     }
     let note = path.note();
     for mut f in found {
+        said.clean_finding(&mut f);
         f.address = path.target.map(|ip| ip.to_string());
         f.notes.extend(note.clone());
         r.findings.push(f);
@@ -501,11 +655,12 @@ fn probe_tls(t: &Target, path: &Route<'_>, timeout: Duration, clock: &Clock) -> 
     let mut starttls_error = None;
     let result = {
         let mut conn = || {
-            let s = path.open(t.port, timeout, clock)?;
+            let mut s = path.open(t.port, timeout, clock)?;
             if t.protocol == Protocol::Tls {
                 return Ok(s);
             }
-            let s = starttls::upgrade(t.protocol, s, clock.limit(timeout)?).map_err(|e| {
+            let limit = clock.limit(timeout)?;
+            starttls::upgrade(t.protocol, &mut Bounded { s: &mut s, clock, timeout }, limit).map_err(|e| {
                 let why = e.to_string();
                 starttls_error = Some(why.clone());
                 std::io::Error::other(why)
@@ -523,17 +678,35 @@ fn probe_tls(t: &Target, path: &Route<'_>, timeout: Duration, clock: &Clock) -> 
 }
 
 impl tls::TlsObservation {
-    /// Number of handshakes that completed.
+    /// Number of handshakes that completed. The TLS 1.2 check completes none.
     pub fn successes(&self) -> usize {
-        self.groups.iter().filter(|(_, ok)| *ok).count()
-            + usize::from(matches!(self.modern, Some(Ok(_))))
-            + usize::from(self.tls12 == Some(true))
+        self.groups.iter().filter(|(_, v)| v.is_accepted()).count() + usize::from(matches!(self.modern, Some(Ok(_))))
     }
 
-    fn failure_reason(&self) -> String {
+    /// What this observation could not tell, by reason: the names of the
+    /// groups and TLS 1.2, joined, and why.
+    pub fn undetermined(&self) -> Vec<(String, String)> {
+        let checks = self.groups.iter().map(|(g, v)| (g.as_str(), v)).chain(self.tls12.iter().map(|v| ("TLS 1.2", v)));
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (name, verdict) in checks {
+            let Verdict::Unknown(why) = verdict else { continue };
+            match out.iter_mut().find(|(_, w)| w == why) {
+                Some((names, _)) => *names = format!("{names}, {name}"),
+                None => out.push((name.to_string(), why.clone())),
+            }
+        }
+        out
+    }
+
+    /// Whether any handshake or check ended without an answer.
+    fn incomplete(&self) -> bool {
+        matches!(self.modern, Some(Err(_))) || !self.undetermined().is_empty()
+    }
+
+    fn failure_reason(&self) -> &str {
         match &self.modern {
-            Some(Err(e)) => aegisq_core::finding::redact(e),
-            _ => "no reason recorded".into(),
+            Some(Err(e)) => e,
+            _ => "no reason recorded",
         }
     }
 }
@@ -546,7 +719,10 @@ fn is_pq(name: &str) -> bool {
 /// without a network.
 pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> Vec<Finding> {
     let mut out = Vec::new();
-    if obs.successes() == 0 {
+    let tls12 = obs.tls12.as_ref().is_some_and(Verdict::is_accepted);
+    // Without a completed handshake, a TLS 1.2 ServerHello or a certificate
+    // still shows something.
+    if obs.successes() == 0 && !tls12 && obs.presented.is_none() {
         return out;
     }
     let modern = match &obs.modern {
@@ -555,7 +731,6 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
     };
     let negotiated = modern.and_then(|hs| hs.group.clone());
     let negotiated_pq = negotiated.as_deref().map(is_pq).unwrap_or(false);
-    let tls12 = obs.tls12 == Some(true);
 
     // Groups the server accepted: from the single-group TLS 1.3 handshakes,
     // plus whatever the PQ-capable client negotiated (which may be over
@@ -563,7 +738,7 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
     let mut accepted: Vec<(String, String)> = obs
         .groups
         .iter()
-        .filter(|(_, ok)| *ok)
+        .filter(|(_, v)| v.is_accepted())
         .map(|(g, _)| (g.clone(), format!("server completed a TLS 1.3 handshake offering only {g}")))
         .collect();
     if let (Some(g), Some(hs)) = (&negotiated, modern) {
@@ -618,18 +793,35 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
             "a handshake offering {offer_text} together failed ({}) although other handshakes succeeded; \
              a large ClientHello carrying an ML-KEM key share is a known trigger for middlebox and server bugs, \
              and clients that hit it may retry without post-quantum key exchange or fail outright",
-            aegisq_core::finding::redact(e),
+            safe_message(e),
         )),
         _ => {}
     }
-    if tls12 {
-        notes.push(
-            "TLS 1.2 is accepted; TLS 1.2 has no standardised post-quantum key exchange, so clients that cannot do \
-             TLS 1.3 get a quantum-vulnerable exchange"
-                .into(),
-        );
+    if let Some(Verdict::Accepted { cipher }) = &obs.tls12 {
+        notes.push(format!(
+            "TLS 1.2 is accepted (ServerHello choosing {cipher}); TLS 1.2 has no standardised post-quantum key exchange, \
+             so clients that cannot do TLS 1.3 get a quantum-vulnerable exchange",
+        ));
     }
-    let classical_offered = tls12 || accepted.iter().any(|(g, _)| !is_pq(g));
+    for (what, why) in obs.undetermined() {
+        notes.push(format!("acceptance of {what} not determined: {}", safe_message(&why)));
+    }
+    // Unknown is not "no": a classical exchange that could not be ruled out
+    // counts as offered, so the finding never reads as fully migrated.
+    let mut classical_offered = tls12 || accepted.iter().any(|(g, _)| !is_pq(g));
+    if !classical_offered {
+        let open: Vec<&str> = obs
+            .groups
+            .iter()
+            .filter(|(g, v)| matches!(v, Verdict::Unknown(_)) && !is_pq(g))
+            .map(|(g, _)| g.as_str())
+            .chain(matches!(obs.tls12, Some(Verdict::Unknown(_))).then_some("TLS 1.2"))
+            .collect();
+        if !open.is_empty() {
+            classical_offered = true;
+            notes.push(counted_as_classical(&open.join(", ")));
+        }
+    }
     let evidence = match &obs.modern {
         Some(Ok(hs)) => format!(
             "PQ-capable client negotiated {} over {}",
@@ -654,11 +846,14 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
         "probe.tls",
     )
     .with_evidence(&evidence)
-    .with_note("observed live; groups outside the probed set were not tested");
+    .with_note("observed live; groups outside the probed set were not tested")
+    .with_note("the probe does not validate the server's certificate, so this does not show who answered");
     if let Some(how) = starttls::description(t.protocol) {
-        f.notes.push(format!("TLS reached through {how} on every connection; TLS 1.0/1.1 acceptance was not tested"));
+        f = f.with_note(format!("TLS reached through {how} on every connection; TLS 1.0/1.1 acceptance was not tested"));
     }
-    f.notes.extend(notes);
+    for n in &notes {
+        f = f.with_note(n);
+    }
     out.push(f);
 
     if let Some(hs) = modern {
@@ -667,34 +862,92 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
                 if matches!(a.primitive, Primitive::KeyAgree | Primitive::Kem) {
                     continue; // already reported from the group
                 }
-                let usage = match a.primitive {
-                    Primitive::Signature | Primitive::Pke => Usage::Authentication,
-                    Primitive::Hash | Primitive::Mac | Primitive::Xof => Usage::Integrity,
-                    _ => Usage::DataEncryption,
-                };
                 out.push(
-                    Finding::new(AssetKind::Algorithm, Some(a), usage, location(t), "probe.tls.suite")
+                    Finding::new(AssetKind::Algorithm, Some(a.clone()), suite_usage(&a), location(t), "probe.tls.suite")
                         .with_evidence(&format!("negotiated cipher suite {suite}")),
                 );
             }
         }
-        for (i, der) in hs.chain.iter().enumerate() {
+    }
+    if let Some(p) = &obs.presented {
+        for (i, der) in p.chain.iter().enumerate() {
             for mut f in aegisq_discovery::material::scan_der(&t.to_string(), der, now) {
                 f.location = location(t);
                 f.detector = "probe.tls.certificate".into();
-                f.evidence = format!("certificate {i} of {} presented by the server", hs.chain.len());
-                f.notes.push(if i == 0 { "leaf certificate".into() } else { "chain certificate".into() });
-                f.notes.push("recorded as presented; the probe does not validate trust".into());
+                f.evidence = format!("certificate {i} of {} presented by the server", p.chain.len());
+                f = f
+                    .with_note(if i == 0 { "leaf certificate" } else { "chain certificate" })
+                    .with_note("recorded as presented; the probe does not validate trust");
+                if let Some(why) = &p.unverified {
+                    f = f.with_note(format!(
+                        "no handshake with it was completed, so nothing shows that the server holds its private key: {}",
+                        safe_message(why)
+                    ));
+                }
                 out.push(f);
             }
+        }
+    }
+    if let Some(Verdict::Accepted { cipher }) = &obs.tls12 {
+        let static_rsa = cipher.starts_with("TLS_RSA_");
+        for a in alg::identify_all(cipher) {
+            let exchange = matches!(a.primitive, Primitive::KeyAgree | Primitive::Kem) || (static_rsa && a.family == alg::Family::Rsa);
+            let usage = if exchange { Usage::KeyEstablishment } else { suite_usage(&a) };
+            // The groups say which curve, the certificate which key; the
+            // suite says it only when nothing else did.
+            let known = |f: &Finding| {
+                f.algorithm.as_ref().is_some_and(|b| match usage {
+                    Usage::KeyEstablishment => f.usage == usage && b.family == a.family,
+                    Usage::Authentication => f.usage != Usage::KeyEstablishment && b.family == a.family,
+                    _ => b.name == a.name,
+                })
+            };
+            if out.iter().any(known) {
+                continue;
+            }
+            let mut f = Finding::new(AssetKind::Algorithm, Some(a), usage, location(t), "probe.tls.suite")
+                .with_evidence(&format!("TLS 1.2 ServerHello choosing {cipher}"));
+            f.fallback = exchange && !hybrid_accepted.is_empty();
+            out.push(f);
         }
     }
     out
 }
 
+/// What an algorithm of a cipher suite is for, key exchange apart.
+fn suite_usage(a: &Algorithm) -> Usage {
+    match a.primitive {
+        Primitive::Signature | Primitive::Pke => Usage::Authentication,
+        Primitive::Hash | Primitive::Mac | Primitive::Xof => Usage::Integrity,
+        _ => Usage::DataEncryption,
+    }
+}
+
+fn counted_as_classical(what: &str) -> String {
+    format!("a classical key exchange is counted as offered, because acceptance of {what} was not determined")
+}
+
+/// The live key-exchange summary `f` with the TLS 1.0/1.1 result: a note, and
+/// a classical key exchange unless both versions were refused.
+fn with_legacy(mut f: Finding, old: &legacy::LegacyObservation) -> Finding {
+    f = f.with_note(legacy_note(old));
+    let mut open = None;
+    if let AssetKind::Protocol(p) = &mut f.asset {
+        if !p.classical_offered {
+            p.classical_offered = old.results.iter().any(|(_, v)| !matches!(v, Verdict::NotAccepted(_)));
+            if p.classical_offered && old.accepted().next().is_none() {
+                open = Some(counted_as_classical("TLS 1.0 or 1.1"));
+            }
+        }
+    }
+    match open {
+        Some(n) => f.with_note(&n),
+        None => f,
+    }
+}
+
 /// The TLS 1.0/1.1 result, as a note on the live key-exchange summary.
 fn legacy_note(obs: &legacy::LegacyObservation) -> String {
-    use legacy::Verdict;
     if !obs.results.is_empty() && obs.results.iter().all(|(_, v)| matches!(v, Verdict::NotAccepted(_))) {
         let names: Vec<&str> = obs.results.iter().map(|(v, _)| v.label()).collect();
         return format!("{} are not accepted", names.join(" and "));
@@ -704,7 +957,7 @@ fn legacy_note(obs: &legacy::LegacyObservation) -> String {
         .map(|(v, verdict)| match verdict {
             Verdict::Accepted { .. } => format!("{} is accepted (see the probe.tls.version finding)", v.label()),
             Verdict::NotAccepted(_) => format!("{} is not accepted", v.label()),
-            Verdict::Unknown(why) => format!("{} acceptance not determined ({})", v.label(), redact(why)),
+            Verdict::Unknown(why) => format!("{} acceptance not determined ({})", v.label(), safe_message(why)),
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -761,7 +1014,7 @@ pub fn ssh_findings(t: &Target, k: &ssh::KexInit) -> Vec<Finding> {
         ("Ciphers", names(&ciphers)),
         ("MACs", names(&macs)),
     ];
-    let banner = aegisq_core::finding::redact(&k.banner);
+    let from = format!("observed live from the server's KEXINIT ({})", safe_message(&k.banner));
     aegisq_discovery::protocols::scan_ssh_offer(&t.to_string(), &lists)
         .into_iter()
         .map(|mut f| {
@@ -771,8 +1024,7 @@ pub fn ssh_findings(t: &Target, k: &ssh::KexInit) -> Vec<Finding> {
             if let AssetKind::Protocol(p) = &mut f.asset {
                 p.directive = "live KEXINIT".into();
             }
-            f.notes.push(format!("observed live from the server's KEXINIT ({banner})"));
-            f
+            f.with_note(from.as_str())
         })
         .collect()
 }
@@ -795,16 +1047,25 @@ mod tests {
             .expect("a protocol finding")
     }
 
+    fn verdict(ok: bool) -> Verdict {
+        if ok {
+            Verdict::Accepted { cipher: "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384".into() }
+        } else {
+            Verdict::NotAccepted("received fatal alert: HandshakeFailure".into())
+        }
+    }
+
     fn obs(groups: &[(&str, bool)], negotiated: &str, tls12: bool) -> TlsObservation {
         TlsObservation {
-            groups: groups.iter().map(|(g, ok)| (g.to_string(), *ok)).collect(),
+            groups: groups.iter().map(|(g, ok)| (g.to_string(), verdict(*ok))).collect(),
             modern: Some(Ok(Handshake {
                 group: Some(negotiated.into()),
                 version: Some("TLS 1.3".into()),
                 suite: Some("TLS_AES_256_GCM_SHA384".into()),
                 chain: vec![],
             })),
-            tls12: Some(tls12),
+            tls12: Some(verdict(tls12)),
+            presented: None,
         }
     }
 
@@ -836,9 +1097,10 @@ mod tests {
         // client's failed, and the report said "silent downgrade ...
         // negotiated no group".
         let o = TlsObservation {
-            groups: vec![("X25519MLKEM768".into(), true), ("X25519".into(), true)],
+            groups: vec![("X25519MLKEM768".into(), verdict(true)), ("X25519".into(), verdict(true))],
             modern: Some(Err("connection reset by peer".into())),
-            tls12: Some(false),
+            tls12: Some(verdict(false)),
+            presented: None,
         };
         let fs = tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc());
         let p = protocol(&fs);
@@ -851,7 +1113,12 @@ mod tests {
 
     #[test]
     fn unreachable_handshakes_produce_nothing() {
-        let o = TlsObservation { groups: vec![("X25519".into(), false)], modern: Some(Err("alert".into())), tls12: Some(false) };
+        let o = TlsObservation {
+            groups: vec![("X25519".into(), verdict(false))],
+            modern: Some(Err("alert".into())),
+            tls12: Some(verdict(false)),
+            presented: None,
+        };
         assert!(tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc()).is_empty());
     }
 

@@ -117,8 +117,11 @@ opt-level = 3
 # The scanner and its regex engine, so the 2 MB adversarial-input tests of
 # the syntax rules (under 2 s each) measure the scanner close to how it
 # ships: unoptimised, line rules alone take over 3 s on 2 MB of random text.
-# Release builds are unaffected.
+# Release builds are unaffected. aegisq-core reads the names and cleans the
+# text of every finding, so it is part of what is measured.
 [profile.dev.package.aegisq-discovery]
+opt-level = 3
+[profile.dev.package.aegisq-core]
 opt-level = 3
 [profile.dev.package.regex-automata]
 opt-level = 3

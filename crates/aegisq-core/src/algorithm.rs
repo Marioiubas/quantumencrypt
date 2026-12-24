@@ -1111,6 +1111,30 @@ mod tests {
         assert_eq!(names("curveSM2"), ["ECDH-sm2p256v1"]);
     }
 
+    /// U6-F11: a name that only contains the name of a hybrid or a composite
+    /// is not one; every word of it has to be understood.
+    #[test]
+    fn a_look_alike_of_a_hybrid_is_unknown() {
+        let safe = |raw: &str| identify_all(raw).iter().any(|a| a.status.is_pq_safe());
+        for name in ["X25519MLKEM768", "SecP384r1MLKEM1024", "sntrup761x25519-sha512@openssh.com", "MLDSA65-ECDSA-P256-SHA512"] {
+            assert!(safe(name), "{name}");
+        }
+        for name in [
+            "notX25519MLKEM768",
+            "NoMLKEM1024",
+            "X25519MLKEM768-broken",
+            "fake-sntrup761x25519-sha512",
+            "sntrup761x25519-sha512-broken",
+            "notMLDSA65-ECDSA-P256-SHA512",
+            "X25519MLKEM768-r3",
+        ] {
+            assert!(!safe(name), "{name}");
+            assert!(!identify_all(name).is_empty(), "{name} is still reported");
+        }
+        // Kyber's third round, as AWS and Open Quantum Safe shipped it.
+        assert_eq!(names("x25519-kyber-512r3-sha256-d00@amazon.com"), ["Hybrid-X25519-Kyber512"]);
+    }
+
     /// C1-F15: SP 800-56B Rev. 2, Table 4.
     #[test]
     fn classical_strength_of_rsa() {

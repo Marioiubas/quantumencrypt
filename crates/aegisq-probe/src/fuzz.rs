@@ -8,17 +8,19 @@
 //! connection: the SSH, SMTP, LDAP, PostgreSQL, ServerHello and SOCKS5
 //! targets read from the input bytes.
 
-use crate::allow::{AllowList, Protocol, Target};
+use crate::allow::{one_host, AllowList, Protocol, Target};
 use crate::socks::{self, Credentials, Destination, SocksError};
 use crate::ssh;
 use crate::starttls::{self, ldap, postgres, smtp, Plaintext, StarttlsError};
+use aegisq_core::untrusted::is_unsafe_char;
 use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::time::Duration;
 
 /// What a server sends first, as `aegisq probe` reads it: the version banner
 /// (after any pre-banner lines), then the unencrypted KEXINIT packet. Parsed
-/// observations become findings; their text must hold no control characters
+/// observations become findings; their text must hold no control or
+/// bidirectional characters
 /// and every finding is located at the probed endpoint.
 pub fn fuzz_ssh_server(data: &[u8]) {
     let Ok(k) = ssh::read_kexinit(&mut std::io::BufReader::new(data)) else { return };
@@ -28,15 +30,15 @@ pub fn fuzz_ssh_server(data: &[u8]) {
         assert_eq!(f.location.path, "ssh://fuzz.example:22");
         assert_eq!(f.location.line, None);
         for text in std::iter::once(&f.evidence).chain(&f.notes) {
-            assert!(!text.chars().any(char::is_control), "control character in finding text: {text:?}");
+            assert!(!text.chars().any(is_unsafe_char), "control character in finding text: {text:?}");
         }
     }
 }
 
 /// A server's reply to the TLS 1.0/1.1 ClientHello, as `aegisq probe` reads
 /// it (`legacy::read_server_hello`). The first byte picks the version offered
-/// (even: TLS 1.0, odd: TLS 1.1); the rest is the reply. At most the record
-/// header and 16 KiB of record body are read; "accepted" means a cipher suite
+/// (even: TLS 1.0, odd: TLS 1.1); the rest is the reply. At most one warning
+/// alert, a record header and 16 KiB of record body are read; "accepted" means a cipher suite
 /// the probe offered; every reason is printable and bounded; and only an
 /// accepted version reaches a finding, located at the endpoint.
 pub fn fuzz_server_hello(data: &[u8]) {
@@ -46,14 +48,14 @@ pub fn fuzz_server_hello(data: &[u8]) {
     let mut reader = reply;
     let verdict = legacy::read_server_hello(offered, &mut reader);
     let consumed = reply.len() - reader.len();
-    assert!(consumed <= 5 + legacy::MAX_RECORD, "read {consumed} bytes of the reply");
+    assert!(consumed <= legacy::MAX_REPLY, "read {consumed} bytes of the reply");
     match &verdict {
         Verdict::Accepted { cipher } => {
             assert!(legacy::OFFERED_SUITES.iter().any(|(_, n)| n == cipher), "accepted a suite never offered: {cipher}")
         }
         Verdict::NotAccepted(why) | Verdict::Unknown(why) => {
             assert!(!why.is_empty() && why.len() <= 200, "reason {why:?}");
-            assert!(!why.chars().any(char::is_control), "control character in {why:?}");
+            assert!(!why.chars().any(is_unsafe_char), "control character in {why:?}");
         }
     }
     let t = Target::new(Protocol::Tls, "fuzz.example", 443);
@@ -65,17 +67,17 @@ pub fn fuzz_server_hello(data: &[u8]) {
         let aegisq_core::AssetKind::Protocol(p) = &f.asset else { panic!("not a protocol finding") };
         assert_eq!(p.weak_versions, [offered.weak_name()]);
         for text in std::iter::once(&f.evidence).chain(&f.notes) {
-            assert!(!text.chars().any(char::is_control), "control character in finding text: {text:?}");
+            assert!(!text.chars().any(is_unsafe_char), "control character in finding text: {text:?}");
         }
     }
 }
 
-/// A host the allow-list may hold: an IP address, or a host name of 1 to 253
+/// A host the allow-list may hold: the canonical address of one host, or a host name of 1 to 253
 /// characters in labels of letters, digits and inner hyphens. Never a
 /// wildcard, range, URL or path.
 fn exact_host(host: &str) -> bool {
-    if host.parse::<IpAddr>().is_ok() {
-        return true;
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return one_host(ip) == Some(ip);
     }
     (1..=253).contains(&host.len())
         && host.split('.').all(|l| {
@@ -89,8 +91,7 @@ fn exact_host(host: &str) -> bool {
 /// An address pin names one host: not unspecified, multicast or broadcast,
 /// and the same address as the host when the host is itself one.
 fn exact_pin(pin: IpAddr, host: &str) -> bool {
-    let broadcast = matches!(pin, IpAddr::V4(v4) if v4.is_broadcast());
-    !pin.is_unspecified() && !pin.is_multicast() && !broadcast && host.parse::<IpAddr>().map_or(true, |h| h == pin)
+    one_host(pin) == Some(pin) && host.parse::<IpAddr>().map_or(true, |h| h == pin)
 }
 
 /// An environment variable name: letters, digits and `_`, not starting with
@@ -403,7 +404,7 @@ pub fn fuzz_socks_reply(data: &[u8]) {
             assert!(!matches!(e, SocksError::Credentials(_)), "valid credentials refused: {e}");
             let text = e.to_string();
             assert!(text.chars().count() <= 200, "error of {} characters", text.chars().count());
-            assert!(!text.chars().any(char::is_control), "control character in {text:?}");
+            assert!(!text.chars().any(is_unsafe_char), "control character in {text:?}");
             assert!(!text.contains(FUZZ_USER) && !text.contains(FUZZ_PASS), "an error repeats the credentials: {text}");
         }
     }
@@ -445,14 +446,18 @@ mod tests {
         for ok in ["bank.example", "10.0.0.1", "::1", "a-b.c"] {
             assert!(exact_host(ok), "{ok}");
         }
-        for bad in ["", "*.bank.example", "10.0.0.0/24", "https://x", "a..b", "-a.b", "a b"] {
+        for bad in ["", "0.0.0.0", "::ffff:10.0.0.1", "*.bank.example", "10.0.0.0/24", "https://x", "a..b", "-a.b", "a b"] {
             assert!(!exact_host(bad), "{bad}");
         }
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
         assert!(exact_pin(ip("192.0.2.1"), "a.example") && exact_pin(ip("192.0.2.1"), "192.0.2.1"));
-        for (pin, host) in
-            [("0.0.0.0", "a.example"), ("ff02::1", "a.example"), ("255.255.255.255", "a.example"), ("192.0.2.2", "192.0.2.1")]
-        {
+        for (pin, host) in [
+            ("0.0.0.0", "a.example"),
+            ("::ffff:0.0.0.0", "a.example"),
+            ("ff02::1", "a.example"),
+            ("255.255.255.255", "a.example"),
+            ("192.0.2.2", "192.0.2.1"),
+        ] {
             assert!(!exact_pin(ip(pin), host), "{pin} for {host}");
         }
         assert!(env_name("AEGISQ_X") && !env_name("1X") && !env_name("A-B") && !env_name(""));

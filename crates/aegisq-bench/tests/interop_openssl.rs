@@ -466,9 +466,9 @@ fn rustls_and_openssl35_negotiate_hybrid_tls() {
     {
         let server = s_server(&f, Some(SECP256R1MLKEM768_NAME), false);
         let obs = probe("localhost", &mut || TcpStream::connect(("127.0.0.1", server.port))).map_err(|e| e.0).unwrap();
-        let accepted: Vec<&str> = obs.groups.iter().filter(|(_, ok)| *ok).map(|(n, _)| n.as_str()).collect();
+        let accepted: Vec<&str> = obs.groups.iter().filter(|(_, v)| v.is_accepted()).map(|(n, _)| n.as_str()).collect();
         assert!(matches!(obs.modern, Some(Err(_))), "the modern client offers no SecP256r1MLKEM768: {obs:?}");
-        assert_eq!(obs.tls12, Some(false), "no classical group is enabled for TLS 1.2: {obs:?}");
+        assert!(!obs.tls12.as_ref().unwrap().is_accepted(), "no classical group is enabled for TLS 1.2: {obs:?}");
         row(
             "aegisq probe (one group at a time)".into(),
             format!("s_server -groups {SECP256R1MLKEM768_NAME}"),
@@ -479,14 +479,14 @@ fn rustls_and_openssl35_negotiate_hybrid_tls() {
     {
         let server = s_server(&f, None, false);
         let obs = probe("localhost", &mut || TcpStream::connect(("127.0.0.1", server.port))).map_err(|e| e.0).unwrap();
-        let accepted = |g: &str| obs.groups.iter().any(|(n, ok)| n == g && *ok);
+        let accepted = |g: &str| obs.groups.iter().any(|(n, v)| n == g && v.is_accepted());
         for g in [X25519MLKEM768_NAME, "X25519", "secp256r1", "secp384r1"] {
             assert!(accepted(g), "OpenSSL 3.5 accepts {g} by default: {obs:?}");
         }
         // OpenSSL 3.5 implements SecP256r1MLKEM768 but leaves it out of its
         // default group list; it must be enabled with -groups.
         assert!(!accepted(SECP256R1MLKEM768_NAME), "OpenSSL 3.5 does not enable SecP256r1MLKEM768 by default: {obs:?}");
-        assert_eq!(obs.tls12, Some(true), "OpenSSL accepts TLS 1.2 by default: {obs:?}");
+        assert!(obs.tls12.as_ref().unwrap().is_accepted(), "OpenSSL accepts TLS 1.2 by default: {obs:?}");
         let got = match &obs.modern {
             Some(Ok(hs)) => hs.group.clone().ok_or_else(|| "no group".to_string()),
             Some(Err(e)) => Err(e.clone()),
