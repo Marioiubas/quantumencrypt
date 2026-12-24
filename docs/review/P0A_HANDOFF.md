@@ -49,14 +49,14 @@ owner pins it by the commit id.
 | Document | SHA-256 | Role in the review |
 |---|---|---|
 | `docs/design/privacy-architecture.md` | `49e820343a3cd887c821169215fdabbeae471514c3ea31884e82c62e54f16433` | Design: component map, request lifecycle (4.1 intent before egress), rehydration summary (4.3), hybrid TLS (section 11) |
-| `docs/design/data-policy.md` | `0656cd040d10383776faea4c04e549cfbaa0dd9b193ad5b9715796cfe898ca5a` | Design: classes, flows, modes, waivers, per-part coverage, declassification invariant (4.3, 5.3) |
-| `docs/design/pseudonymization-dlp.md` | `ec95329857a1c33bb16976a58d85968fa6757ea71bbe980750509d9c35f6aac9` | Design: surrogates, binding set, restoration pipeline, streaming limits, acceptance tests (section 14) |
+| `docs/design/data-policy.md` | `a53d2785782954aa096448185743407e7d4c231a08423f2263bfcfd7ceaab73c` | Design: classes, flows, modes, waivers, per-part coverage, declassification invariant (4.3, 5.3) |
+| `docs/design/pseudonymization-dlp.md` | `ebe6a1ba0897684529653c3f4b1520e77fd3c468629d370176ec8bdc2230e1c7` | Design: surrogates, binding set, restoration pipeline, streaming limits, acceptance tests (section 14) |
 | `docs/design/vault-and-ledger.md` | `0f74c0892867ed48f573feab9a73391bbd7f26782740c807aa682bb95c2e39e8` | Design: vault (part 1) and audit ledger (part 2), G-CRYPTO items C1 to C14, acceptance tests (1.13, 2.11) |
 | `docs/design/aibom.md` | `2254c42f9bd5e7b9901b28c94f74447c0ad9afee769aaf6178035336e2614949` | Design: AI discovery in `aegisq scan --ai` (no P0a finding; reviewed for completeness of P0a scope) |
-| `docs/design/privacy-threat-model.md` | `00ca96771910ebe1f56183537314b96dd49b1efc9ee956a2cd3dec97d94e6e9c` | Threat model: rows P1 to P131, gaps G1 to G83, owner role and phase |
+| `docs/design/privacy-threat-model.md` | `b0154a5b5b2ca978cf133955575d5a48089029b90d786434ec09014043d38d0e` | Threat model: rows P1 to P131, gaps G1 to G83, owner role and phase |
 | `docs/review/p0a-owner-design-review-2026-12-13.md` | `8e6c1a66e5a5270e4795c3cd8493e5a4989481753cad4dba128b4a3699c54e30` | Review input (changes requested), the 23 findings |
-| `docs/review/P0A_REMEDIATION_MATRIX.md` | `bc45eca28388cf130eeb09d72b893b8f68c62c790218697d31b10a6368a3ea96` | Per-finding evidence, correction, acceptance test, assumptions, status; standards tables |
-| `docs/review/P0A_CRYPTO_SECURITY_REVIEW.md` | `104f004081bed0c4b9e9dfda4b1d0af8e09564c4f06b18750cc04ef4553b0404` | Consolidated status of the 23 findings; opinions of the AI review on C1 to C14 |
+| `docs/review/P0A_REMEDIATION_MATRIX.md` | `ecbd52988af26e5e3bb3ae33579f2f0abad7d23a9ee4c7cb1737187b737820c9` | Per-finding evidence, correction, acceptance test, assumptions, status; standards tables |
+| `docs/review/P0A_CRYPTO_SECURITY_REVIEW.md` | `53d5f9c16f740755c96683ee4c7503fff717ecf1d6989d125e51493ee6386ac5` | Consolidated status of the 23 findings; opinions of the AI review on C1 to C14 |
 | `docs/review/P0A_ADVERSARIAL_TEST_PLAN.md` | `8ec8d5dd9e04dcbe87b9b530b97849eafd85187a2d34cee49b78c75cdefd8e1d` | Planned tests AT-01 to AT-29 for review section 6 and every finding |
 | `docs/review/P0A_TEST_VECTORS.md` | `05dde161f20cb93f45e145d8b1aa8839d866ba49e81b9f692eef6ff872984de5` | Vector and interoperability formats; no vector computed |
 

@@ -17,11 +17,15 @@
 //!   lists; such a mutant counts as a survivor;
 //! - a listed survivor that the tests now catch is reported as stale.
 //!
-//! Mutants are matched by file and description, not by line, so that an
-//! unrelated edit does not unlist one. Several mutants of one function can
-//! share a description (two `&&` in one function): an entry covers one
-//! survivor, so a description listed once does not also cover a second
-//! survivor with that description, which must be listed again.
+//! Mutants are matched by file, line, column and description. Several
+//! mutants of one function can share a description (two `&&` in one
+//! function), and the reason in an entry is about one of them: matched by
+//! description alone, a new survivor could take the place of an accepted
+//! one unseen (MUT-F2 of the review of 2026-12-23). An edit above an entry
+//! therefore moves it, and the entry must be moved too. The list is checked
+//! against the source before every run and by a unit test ([`misplaced`]),
+//! so a forgotten one is found without a run, and a survivor whose
+//! description is listed at another place is reported with that place.
 //!
 //! `--iterate` resumes an interrupted run in the same `--out` directory:
 //! cargo-mutants skips the mutants that run already caught or found
@@ -38,7 +42,7 @@
 //! - 2: a usage error, `cargo-mutants` not installed (a missing tool fails
 //!   rather than skips), or unreadable results.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -51,64 +55,106 @@ const USAGE: &str = "usage: cargo xtask mutants [--jobs N] [--shard K/N] [--excl
 pub const CARGO_MUTANTS: &str = "27.1.0";
 const SURVIVORS: &str = "docs/mutants/survivors.txt";
 
-/// A mutant's name without its line and column, so that an edit elsewhere
-/// in the file does not unlist it: `path: description`.
-pub fn key(line: &str) -> Option<String> {
-    let mut parts = line.splitn(4, ':');
-    let (path, l, c, rest) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    if path.is_empty() || !l.chars().all(|x| x.is_ascii_digit()) || !c.chars().all(|x| x.is_ascii_digit()) {
-        return None;
-    }
-    Some(format!("{path}:{}", rest.trim_end()))
+/// One mutant: `path:line:column: description`, as cargo-mutants prints it
+/// and as the survivors list names it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Mutant {
+    path: String,
+    line: usize,
+    column: usize,
+    what: String,
 }
 
-/// The listed survivors: `path: description  # reason (triaged by ...)`
-/// lines; blank lines and lines starting with `#` are comments. An entry
-/// without a reason is an error. Each name maps to how many times it is
-/// listed: one entry covers one survivor.
-pub fn listed(text: &str) -> Result<BTreeMap<String, usize>, String> {
-    let mut out = BTreeMap::new();
+impl std::fmt::Display for Mutant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}:{}: {}", self.path, self.line, self.column, self.what)
+    }
+}
+
+pub fn mutant(text: &str) -> Option<Mutant> {
+    let mut parts = text.trim_end().splitn(4, ':');
+    let (path, l, c, what) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?.trim());
+    if path.is_empty() || what.is_empty() {
+        return None;
+    }
+    Some(Mutant { path: path.to_string(), line: l.parse().ok()?, column: c.parse().ok()?, what: what.to_string() })
+}
+
+/// What stands at the place of the mutant in the unchanged source: the
+/// operator, match guard or match arm that it changes, when its description
+/// quotes one. (A replaced function body or a deleted field is not quoted.)
+fn original(what: &str) -> Option<&str> {
+    if let Some(r) = what.strip_prefix("replace match guard ") {
+        return r.rsplit_once(" in ").and_then(|(r, _)| r.rsplit_once(" with ")).map(|(guard, _)| guard);
+    }
+    if let Some(r) = what.strip_prefix("delete match arm ") {
+        return r.rsplit_once(" in ").map(|(arm, _)| arm);
+    }
+    if what.starts_with("delete ! ") {
+        return Some("!");
+    }
+    let op = what.strip_prefix("replace ")?.split(' ').next()?;
+    (!op.contains(|c: char| c.is_alphanumeric() || c == '_')).then_some(op)
+}
+
+/// The listed mutants that do not stand in the source under `root` where
+/// their entry says.
+pub fn misplaced<'a>(root: &Path, entries: impl IntoIterator<Item = &'a Mutant>) -> Vec<&'a Mutant> {
+    let stands = |m: &Mutant| {
+        let Ok(text) = std::fs::read_to_string(root.join(&m.path)) else { return false };
+        let Some(line) = m.line.checked_sub(1).and_then(|n| text.lines().nth(n)) else { return false };
+        let at: String = line.chars().skip(m.column.saturating_sub(1)).collect();
+        !at.trim().is_empty() && original(&m.what).is_none_or(|o| at.starts_with(o))
+    };
+    entries.into_iter().filter(|m| !stands(m)).collect()
+}
+
+/// The listed survivors: `path:line:column: description  # reason (triaged
+/// by ...)` lines; blank lines and lines starting with `#` are comments. An
+/// entry without a place or a reason, and one listed twice, are errors.
+pub fn listed(text: &str) -> Result<BTreeSet<Mutant>, String> {
+    let mut out = BTreeSet::new();
     for (n, line) in text.lines().enumerate() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') {
             continue;
         }
-        let Some((name, reason)) = t.split_once("  # ") else {
-            return Err(format!("{SURVIVORS}:{}: no `  # reason`", n + 1));
-        };
+        let err = |what: &str| format!("{SURVIVORS}:{}: {what}", n + 1);
+        let (name, reason) = t.split_once("  # ").ok_or_else(|| err("no `  # reason`"))?;
         if reason.trim().is_empty() {
-            return Err(format!("{SURVIVORS}:{}: an empty reason", n + 1));
+            return Err(err("an empty reason"));
         }
-        *out.entry(name.trim().to_string()).or_insert(0) += 1;
+        let m = mutant(name).ok_or_else(|| err("not `path:line:column: description`"))?;
+        if !out.insert(m) {
+            return Err(err("listed twice"));
+        }
     }
     Ok(out)
 }
 
 /// The mutants in one of cargo-mutants' result lists (`missed.txt`,
-/// `timeout.txt`, `caught.txt`), each with its [`key`].
-fn result_lines(dir: &Path, file: &str) -> Result<Vec<(String, String)>, String> {
+/// `timeout.txt`, `caught.txt`).
+fn result_lines(dir: &Path, file: &str) -> Result<Vec<Mutant>, String> {
     let p = dir.join("mutants.out").join(file);
     if !p.exists() {
         return Ok(Vec::new());
     }
     let text = String::from_utf8(read_capped(&p, 64 << 20)?).map_err(|e| format!("{}: {e}", p.display()))?;
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| key(l).map(|k| (l.to_string(), k)).ok_or_else(|| format!("{}: not a mutant: {l}", p.display())))
-        .collect()
+    text.lines().filter(|l| !l.trim().is_empty()).map(|l| mutant(l).ok_or_else(|| format!("{}: not a mutant: {l}", p.display()))).collect()
 }
 
 /// The mutants of the run that are in none of the result lists.
-fn without_result(dir: &Path, lists: &[&[(String, String)]]) -> Result<Vec<(String, String)>, String> {
+fn without_result(dir: &Path, lists: &[&[Mutant]]) -> Result<Vec<Mutant>, String> {
     let p = dir.join("mutants.out/mutants.json");
     let bad = |e: &dyn std::fmt::Display| format!("{}: {e}", p.display());
     let all: serde_json::Value = serde_json::from_slice(&read_capped(&p, 64 << 20)?).map_err(|e| bad(&e))?;
-    let done: BTreeSet<&str> = lists.iter().flat_map(|l| l.iter().map(|(line, _)| line.trim_end())).collect();
+    let done: BTreeSet<&Mutant> = lists.iter().flat_map(|l| l.iter()).collect();
     let mut out = Vec::new();
     for m in all.as_array().ok_or_else(|| bad(&"not a list"))? {
         let name = m["name"].as_str().ok_or_else(|| bad(&"a mutant without a name"))?;
-        if !done.contains(name) {
-            out.push((name.to_string(), key(name).ok_or_else(|| bad(&format!("not a mutant: {name}")))?));
+        let m = mutant(name).ok_or_else(|| bad(&format!("not a mutant: {name}")))?;
+        if !done.contains(&m) {
+            out.push(m);
         }
     }
     Ok(out)
@@ -131,26 +177,19 @@ pub fn check(dir: &Path, survivors: &str) -> Result<u8, String> {
         unviable.len(),
         none.len()
     );
-    for (line, _) in &none {
-        println!("no result (killed by a signal, or never reached): {line}");
+    for m in &none {
+        println!("no result (killed by a signal, or never reached): {m}");
     }
     let mut status = 0;
-    let mut surviving: BTreeMap<&str, usize> = BTreeMap::new();
-    for (line, k) in missed.iter().chain(&timeout).chain(&none) {
-        let n = surviving.entry(k.as_str()).or_insert(0);
-        *n += 1;
-        if *n > ok.get(k).copied().unwrap_or(0) {
-            println!("UNLISTED SURVIVOR: {line}");
-            status = 1;
+    for m in missed.iter().chain(&timeout).chain(&none).filter(|m| !ok.contains(m)) {
+        println!("UNLISTED SURVIVOR: {m}");
+        for e in ok.iter().filter(|e| e.path == m.path && e.what == m.what) {
+            println!("  the same change is listed at {}:{}; an entry is about one place only", e.line, e.column);
         }
+        status = 1;
     }
-    // Stale: the run caught a mutant of that name, and fewer of that name
-    // survived than are listed.
-    let caught: BTreeSet<&str> = caught.iter().map(|(_, k)| k.as_str()).collect();
-    for (s, n) in &ok {
-        if caught.contains(s.as_str()) && surviving.get(s.as_str()).copied().unwrap_or(0) < *n {
-            println!("stale entry (now caught): {s}");
-        }
+    for m in caught.iter().filter(|m| ok.contains(m)) {
+        println!("stale entry (now caught): {m}");
     }
     Ok(status)
 }
@@ -198,6 +237,20 @@ pub fn main(args: Vec<String>) -> u8 {
     let dir = match check_dir {
         Some(d) => d,
         None => {
+            // Hours before the run would find it out.
+            match listed(&survivors) {
+                Ok(entries) => {
+                    let moved = misplaced(&root, &entries);
+                    if !moved.is_empty() {
+                        moved.iter().for_each(|m| eprintln!("error: {SURVIVORS}: the source has something else at {m}"));
+                        return 2;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    return 2;
+                }
+            }
             let Some(v) = installed() else {
                 eprintln!("error: cargo-mutants is not installed: cargo install --locked cargo-mutants@{CARGO_MUTANTS}");
                 return 2;
@@ -278,29 +331,59 @@ mod tests {
         let tmp = TempDir::new("mutants-gate");
         results(&tmp.0, &[A], &[B]);
         assert_eq!(check(&tmp.0, "").unwrap(), 1);
-        let listed_a = "crates/x/src/a.rs: replace f -> bool with true  # equivalent: f is never read (agent-triaged, unreviewed)\n";
-        assert_eq!(check(&tmp.0, listed_a).unwrap(), 0);
-        // A line number change does not unlist it.
+        let listed_a = format!("{A}  # equivalent: f is never read (agent-triaged, unreviewed)\n");
+        assert_eq!(check(&tmp.0, &listed_a).unwrap(), 0);
+        // An entry is about one place: the same change elsewhere is another
+        // mutant (MUT-F2).
         results(&tmp.0, &["crates/x/src/a.rs:11:5: replace f -> bool with true"], &[B]);
-        assert_eq!(check(&tmp.0, listed_a).unwrap(), 0);
-        assert!(check(&tmp.0, "crates/x/src/a.rs: replace f -> bool with true\n").is_err());
-        assert!(check(&tmp.0, "crates/x/src/a.rs: replace f -> bool with true  # \n").is_err());
+        assert_eq!(check(&tmp.0, &listed_a).unwrap(), 1);
+        assert!(check(&tmp.0, &format!("{A}\n")).is_err(), "no reason");
+        assert!(check(&tmp.0, &format!("{A}  # \n")).is_err(), "an empty reason");
+        assert!(check(&tmp.0, "crates/x/src/a.rs: replace f -> bool with true  # equivalent\n").is_err(), "no place");
+        assert!(check(&tmp.0, &listed_a.repeat(2)).is_err(), "listed twice");
     }
 
     #[test]
-    fn one_entry_covers_one_survivor_of_its_name() {
-        // Two `&&` of one function share a description: listing it once
-        // must not hide the second one surviving.
+    fn an_entry_covers_the_survivor_at_its_place_only() {
+        // Two `&&` of one function share a description. The first is accepted;
+        // when it is caught and the second survives, nothing may hide that.
         let tmp = TempDir::new("mutants-gate-twice");
         let first = "crates/x/src/a.rs:30:9: replace && with || in h";
-        let second = "crates/x/src/a.rs:40:21: replace && with || in h";
-        let once = "crates/x/src/a.rs: replace && with || in h  # equivalent (agent-triaged, unreviewed)\n";
+        let second = "crates/x/src/a.rs:30:21: replace && with || in h";
+        let entry = |m: &str| format!("{m}  # equivalent (agent-triaged, unreviewed)\n");
         results(&tmp.0, &[first, second], &[]);
-        assert_eq!(check(&tmp.0, once).unwrap(), 1);
-        assert_eq!(check(&tmp.0, &once.repeat(2)).unwrap(), 0);
-        // One of the two caught: the one entry still covers the other.
+        assert_eq!(check(&tmp.0, &entry(first)).unwrap(), 1);
+        assert_eq!(check(&tmp.0, &(entry(first) + &entry(second))).unwrap(), 0);
         results(&tmp.0, &[first], &[second]);
-        assert_eq!(check(&tmp.0, once).unwrap(), 0);
+        assert_eq!(check(&tmp.0, &entry(first)).unwrap(), 0);
+        results(&tmp.0, &[second], &[first]);
+        assert_eq!(check(&tmp.0, &entry(first)).unwrap(), 1);
+    }
+
+    #[test]
+    fn an_entry_that_the_source_has_moved_away_from_is_found() {
+        let tmp = TempDir::new("mutants-placed");
+        std::fs::write(
+            tmp.0.join("a.rs"),
+            "fn h(a: bool, b: u8) -> bool {\n    match b {\n        2 if a && b < 3 => !a,\n        _ => a,\n    }\n}\n",
+        )
+        .unwrap();
+        for (m, stands) in [
+            ("a.rs:3:16: replace && with || in h", true),
+            ("a.rs:3:15: replace && with || in h", false),
+            ("a.rs:2:16: replace && with || in h", false),
+            ("a.rs:3:14: replace match guard a && b < 3 with true in h", true),
+            ("a.rs:3:14: replace match guard a || b < 3 with true in h", false),
+            ("a.rs:3:28: delete ! in h", true),
+            ("a.rs:4:9: delete match arm _ in h", true),
+            ("a.rs:3:21: replace < with <= in h", true),
+            ("a.rs:2:5: replace h -> bool with true", true),
+            ("a.rs:99:5: replace h -> bool with true", false),
+            ("b.rs:2:5: replace h -> bool with true", false),
+        ] {
+            let e = mutant(m).unwrap();
+            assert_eq!(misplaced(&tmp.0, [&e]).is_empty(), stands, "{m}");
+        }
     }
 
     #[test]
@@ -311,23 +394,28 @@ mod tests {
         // A was tested, but its test run was killed: it is in no list.
         run_of(&tmp.0, &[A, B]);
         assert_eq!(check(&tmp.0, "").unwrap(), 1);
-        let listed_a = "crates/x/src/a.rs: replace f -> bool with true  # exhausts memory (agent-triaged, unreviewed)\n";
-        assert_eq!(check(&tmp.0, listed_a).unwrap(), 0);
+        let listed_a = format!("{A}  # exhausts memory (agent-triaged, unreviewed)\n");
+        assert_eq!(check(&tmp.0, &listed_a).unwrap(), 0);
         // Without the run's own list nothing shows that it was complete.
         std::fs::remove_file(tmp.0.join("mutants.out/mutants.json")).unwrap();
         assert!(check(&tmp.0, "").is_err());
     }
 
     #[test]
-    fn mutant_names_lose_only_their_position() {
-        assert_eq!(key(A).as_deref(), Some("crates/x/src/a.rs: replace f -> bool with true"));
-        assert_eq!(key("crates/x/src/a.rs:10:5: replace a::b with c"), Some("crates/x/src/a.rs: replace a::b with c".into()));
-        assert_eq!(key("no position here"), None);
+    fn mutants_are_read_with_their_place() {
+        let m = mutant("crates/x/src/a.rs:10:5: replace a::b with c").unwrap();
+        assert_eq!((m.path.as_str(), m.line, m.column, m.what.as_str()), ("crates/x/src/a.rs", 10, 5, "replace a::b with c"));
+        assert_eq!(m.to_string(), "crates/x/src/a.rs:10:5: replace a::b with c");
+        for bad in ["no position here", "crates/x/src/a.rs: replace a::b with c", "a.rs:10:5:", "a.rs:x:5: y"] {
+            assert_eq!(mutant(bad), None, "{bad}");
+        }
     }
 
     #[test]
-    fn the_survivors_list_parses() {
+    fn the_survivors_list_parses_and_every_entry_stands_in_the_source() {
         let text = std::fs::read_to_string(repo().join(SURVIVORS)).unwrap();
-        listed(&text).unwrap();
+        let entries = listed(&text).unwrap();
+        let moved: Vec<String> = misplaced(&repo(), &entries).iter().map(|m| m.to_string()).collect();
+        assert!(moved.is_empty(), "the source moved: check that each reason still holds, and correct the line and column of {moved:#?}");
     }
 }

@@ -370,8 +370,9 @@ still declassify `restricted` in data-policy.md while pseudonymization-dlp.md
 said that no transform does (F43, s1-1). Both documents now state the same rule,
 in force until the owner decides decision 6: no transform declassifies
 `restricted`, `redact` and `drop-field` included. This replaces the first
-sentence of the assumptions above as far as the design goes. The policy engine
-and `policy lint` still accept `redact` with a warning (gap G75). Credentials
+sentence of the assumptions above. The policy engine enforces it since the same
+day; a file may still list `redact`, with a lint warning and no effect (gap G75).
+Credentials
 are denied in every mode, `observe` included (s1-12), which the engine does
 already.
 

@@ -48,13 +48,26 @@ parts = [{ role = "user" }]
 expect = { outcome = "deny", mode = "fail-closed" }
 
 [[case]]
+id = "restricted-content-is-rerouted"
+scope = { project = "payments" }
+operation = "rag.retrieve"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", label = "Corp-Restricted" }]
+expect = { outcome = "reroute", reroute_to = "internal-llm", class = "restricted" }
+
+# An asserted label only adds conditions, like a detector hit: the request is
+# decided at every class from the one its own label gives (internal) to the
+# asserted one. No flow covers confidential content without a category to
+# this destination, so the request is denied; the reroute that restricted
+# content gets cannot lift that.
+[[case]]
 id = "a-listed-asserter-raises-the-class"
 principal = "spiffe://corp/ns/platform/sa/doc-connector"
 scope = { project = "payments" }
 operation = "rag.retrieve"
 destination = "openai-eu-gpt"
 parts = [{ role = "tool", label = "Corp-Internal", asserted_label = "Corp-Restricted" }]
-expect = { outcome = "reroute", reroute_to = "internal-llm", class = "restricted" }
+expect = { outcome = "deny", class = "restricted", rule = "aegisq.default-deny" }
 
 [[case]]
 id = "an-unlisted-principal-cannot-assert-a-label"

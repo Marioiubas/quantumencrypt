@@ -330,8 +330,78 @@ const ORG_POLICY: &[u8] = include_bytes!("../tests/data_policy/org.policy.toml")
 const MINIMAL_PROJECT: &[u8] = b"schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"project\"\nproject = \"fuzz\"\n\
 extends = { sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\" }\n";
 
+/// Requests that a fuzzed org and its effective policy both decide: every
+/// destination either declares and one that none does, with a part of each
+/// source binding, a labelled one and an unbound one, alone and together,
+/// with and without a detection.
+fn floor_requests(org: &crate::data::format::DataPolicy) -> Vec<crate::data::engine::Facts> {
+    use crate::data::engine::{Detection, Facts, Part, SourceFacts};
+    use crate::data::format::Operation;
+    let first = |l: &Option<Vec<String>>| l.as_ref().and_then(|l| l.first()).map(|g| g.replace(['*', '?'], "x"));
+    let mut parts = vec![Part::default()];
+    for b in org.file.source.iter().take(4) {
+        let m = &b.matcher;
+        let source = SourceFacts {
+            mcp_server: first(&m.mcp_server),
+            tool: first(&m.tool),
+            path: first(&m.path),
+            db: first(&m.db),
+            schema: first(&m.schema),
+            table: first(&m.table),
+            column: first(&m.column),
+            bucket: first(&m.bucket),
+            collection: first(&m.collection),
+        };
+        parts.push(Part { source: Some(source), ..Part::default() });
+    }
+    let label = org.file.labels.iter().flat_map(|l| l.map.iter()).flat_map(|m| m.keys()).next();
+    parts.extend(label.map(|l| Part { label: Some(l.clone()), ..Part::default() }));
+    let mut requests: Vec<Vec<Part>> = parts.iter().map(|p| vec![p.clone()]).collect();
+    requests.push(parts);
+    for i in 0..requests.len() {
+        let mut detected = requests[i].clone();
+        detected[0].detections.push(Detection { detector: "email".into(), count: 1 });
+        requests.push(detected);
+    }
+    let dests = org.file.destination.iter().take(4).map(|d| d.id.as_str()).chain(["not-declared"]);
+    dests
+        .flat_map(|d| {
+            requests.iter().map(|parts| Facts {
+                as_of: DATES[1],
+                principal: None,
+                scope: Default::default(),
+                operation: Operation::LlmChat,
+                destination: d.to_string(),
+                parts: parts.clone(),
+                session_taint: None,
+                kill_switch: Vec::new(),
+                drift: Vec::new(),
+                counters: Default::default(),
+                transform_fails: false,
+                unreachable: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+/// S-11.6: whatever the project said, the effective decision is at least as
+/// restrictive as the org's own.
+fn check_floor(org: &crate::data::format::DataPolicy, effective: &crate::data::format::DataPolicy) {
+    use crate::data::engine::evaluate;
+    for f in floor_requests(org) {
+        let (o, e) = (evaluate(org, &f), evaluate(effective, &f));
+        assert!(e.outcome.restrictiveness() >= o.outcome.restrictiveness(), "a project loosened the org's decision");
+        assert!(e.would_be.restrictiveness() >= o.would_be.restrictiveness(), "a project loosened the org's would-be decision");
+        if e.outcome == o.outcome {
+            assert!(e.reroute_to == o.reroute_to, "a project moved a reroute");
+            assert!(o.transforms.iter().all(|t| e.transforms.contains(t)), "a project dropped a transform");
+        }
+    }
+}
+
 /// `data::resolve`: an effective policy is written deterministically, names
-/// the digest of its own bytes and parses back as an effective policy.
+/// the digest of its own bytes, parses back as an effective policy, and
+/// decides no request looser than its org.
 fn check_resolved(parent: &[u8], child: &[u8]) {
     use crate::data::format::{self, Document, Level};
     use crate::data::resolve;
@@ -340,7 +410,10 @@ fn check_resolved(parent: &[u8], child: &[u8]) {
     assert!(r.text.starts_with(resolve::EFFECTIVE_HEADER));
     assert_eq!(r.policy.level(), Level::Effective);
     match format::parse(r.text.as_bytes()) {
-        Ok(Document::Policy(p)) => assert_eq!(p.level(), Level::Effective),
+        Ok(Document::Policy(p)) => {
+            assert_eq!(p.level(), Level::Effective);
+            check_floor(p.org.as_deref().expect("an effective policy carries its org policy"), &p);
+        }
         _ => panic!("the effective policy does not parse back"),
     }
     let again = resolve::resolve_unpinned(parent, child).expect("resolving is deterministic");

@@ -1,29 +1,22 @@
 # Mutants of the data-policy engine that the tests do not catch, each with
 # the reason it is accepted (docs/MUTATION_TESTING.md). One per line:
-#   path: description  # reason (triaged by WHO on DATE; reviewed or not)
+#   path:line:column: description  # reason (triaged by WHO on DATE; reviewed or not)
+# An entry is about the mutant at that place only. When an edit moves it,
+# check that the reason still holds before correcting the place.
 # `cargo xtask mutants` fails on a survivor not listed here. An agent's
 # triage is a claim, not a review: entries say who triaged them.
 # Every "equivalent" here is provisional until an independent reviewer
 # confirms it (the owner's direction of 2026-12-22).
 
-# engine.rs, run of 2026-12-21 (docs/MUTATION_TESTING.md section 4).
-crates/aegisq-policy/src/data/engine.rs: replace < with <= in Ctx<'_>::declassified  # provisionally equivalent: `to == class` makes alternative_outcome need class_require_met(class), which is false wherever that deny arises, and combined_class falls back to the class anyway (agent-triaged 2026-12-21, unreviewed)
-crates/aegisq-policy/src/data/engine.rs: replace < with <= in Ctx<'_>::combined_class  # provisionally equivalent: Some(class) is masked by evaluate_at's `to < class` guard and by take_target's max with a class no higher (agent-triaged 2026-12-21, unreviewed)
-crates/aegisq-policy/src/data/engine.rs: replace && with || in Ctx<'_>::stage  # provisionally equivalent (line 1083): an alternative is computed for a non-replaceable deny too, but it is only ever used when the stage is replaceable, and computing it has no side effect (agent-triaged 2026-12-21, unreviewed)
-crates/aegisq-policy/src/data/engine.rs: replace > with >= in evaluate  # provisionally equivalent: equal restrictiveness means the same outcome, so the assignment changes nothing (agent-triaged 2026-12-21, unreviewed)
-crates/aegisq-policy/src/data/engine.rs: replace > with >= in merge_equal  # provisionally equivalent: assigns an equal effective class (agent-triaged 2026-12-21, unreviewed)
-crates/aegisq-policy/src/data/engine.rs: replace match guard carries && to < class with true in evaluate_at  # provisionally equivalent, defence in depth: declassifies_to is Some only for allow-with-transform or reroute and only below the class; every path to another outcome clears it (clear_effects, the flow-waiver branch, fire, warn and observe) (agent-triaged 2026-12-21, unreviewed)
-crates/aegisq-policy/src/data/engine.rs: replace && with || in evaluate_at  # provisionally equivalent, defence in depth (line 1556 only; line 1487 is killed by a test): as the guard above, `to < class` always holds when declassifies_to is Some (agent-triaged 2026-12-21, unreviewed)
-crates/aegisq-policy/src/data/engine.rs: replace < with <= in evaluate_at  # provisionally equivalent (line 1556): `to == class` gives the class either way (agent-triaged 2026-12-21, unreviewed)
+# engine.rs: the entries of 2026-12-21 were for code that the changes of
+# 2026-12-24 rewrote, and are gone. The file has not been run in full since.
 
 # resolve.rs, run of 2026-12-21 and 2026-12-22 (docs/MUTATION_TESTING.md section 4).
-crates/aegisq-policy/src/data/resolve.rs: replace match guard e.level() == Level::Effective with true in resolve_loaded  # provisionally equivalent, defence in depth: merge always writes level = "effective", so the document parsed back always has it (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: replace Side<'a>::own_met -> bool with true  # provisionally equivalent: its only caller asks it of a matching flow after a deny has returned, and a flow whose own require is unmet ranks deny (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: delete match arm 3 in outcome_of  # provisionally equivalent: rank 3 then reads as deny; the reference decision never passes rank 3, and flow_covers only tells allow-with-transform from the rest (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: replace && with || in reference_decision_parts  # provisionally equivalent (line 1262; line 1259 is killed by a test): the branch before it takes two reroutes to one target, and equal decisions other than reroutes have no target to differ in (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: delete match arm 2 in outcome_label  # provisionally equivalent: its only caller, Dec::label, handles rank 2 before calling it (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: replace == with != in Checker::decide_views  # provisionally equivalent (line 1794): the matching flows already leave out a transform flow that holds on no view, so the rest of the condition is never true; defence in depth (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: replace && with || in flows_enter_waivers  # provisionally equivalent (line 1972 only; line 1990 is killed by a test): the parser requires an outcome of every flow waiver and refuses one in any other (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: replace > with >= in changes  # provisionally equivalent except for the step count: a default_class restated by the project is checked as a change that changes nothing (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: replace > with >= in Checker::step  # NOT equivalent, accepted: the check stops at 100,000,000 steps instead of after them; a pair needing exactly that many is refused, never resolved (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs: replace <= with > in distinct_lists  # provisionally equivalent: it only swaps the names of the two groups, permissive and restrictive; flows of different groups are still kept apart (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:287:36: replace match guard e.level() == Level::Effective with true in resolve_loaded  # provisionally equivalent, defence in depth: merge always writes level = "effective", so the document parsed back always has it (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:1074:9: replace Side<'a>::own_met -> bool with true  # provisionally equivalent: its only caller asks it of a matching flow after a deny has returned, and a flow whose own require is unmet ranks deny (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:1089:9: delete match arm 3 in outcome_of  # provisionally equivalent: rank 3 then reads as deny; the reference decision never passes rank 3, and flow_covers only tells allow-with-transform from the rest (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:1304:60: replace && with || in reference  # provisionally equivalent: the branch before it takes two reroutes to one target, and equal decisions other than reroutes have no target to differ in (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:1524:9: delete match arm 2 in outcome_label  # provisionally equivalent: its only caller, Dec::label, handles rank 2 before calling it (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:1903:17: replace == with != in Checker::decide_views  # provisionally equivalent: the matching flows already leave out a transform flow that holds on no view, so the rest of the condition is never true; defence in depth (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:2081:76: replace && with || in flows_enter_waivers  # provisionally equivalent: the parser requires an outcome of every flow waiver and refuses one in any other (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:1932:29: replace <= with > in distinct_lists  # provisionally equivalent: it only swaps the names of the two groups, permissive and restrictive; flows of different groups are still kept apart (agent-triaged 2026-12-22, unreviewed)

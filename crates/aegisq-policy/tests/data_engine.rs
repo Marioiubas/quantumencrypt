@@ -979,7 +979,13 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
             let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Deny } else { d.would_be };
             let ctx = || format!("policy {n}, case {i}: engine {d:?}\nreference {reference:?}\nfacts {f:?}");
             assert_eq!(flows, reference.outcome, "{}", ctx());
-            assert_eq!(d.waivers, reference.waivers, "{}", ctx());
+            if d.outcome == d.would_be {
+                assert_eq!(d.waivers, reference.waivers, "{}", ctx());
+            } else {
+                // `observe` and `warn` make the classes' outcomes equal, so
+                // the waivers of all of them are named.
+                assert!(reference.waivers.iter().all(|w| d.waivers.contains(w)), "{}", ctx());
+            }
             if d.outcome == d.would_be && d.rule() != engine::REROUTE_FAILED {
                 assert_eq!((&d.transforms, &d.reroute_to), (&reference.transforms, &reference.reroute_to), "{}", ctx());
             }
@@ -992,7 +998,8 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
             }
             let unwaived =
                 resolve::reference_decision_parts(p, c.lowest_class, c.class, &parts, &f.destination, f.operation, f.as_of, None);
-            if reference.waivers.is_empty() && reference.outcome != unwaived.outcome {
+            let keeps = |id: &String| p.file.waiver.iter().any(|w| w.id == *id && w.loosens == format::Loosens::Destination);
+            if reference.outcome != unwaived.outcome && !reference.waivers.is_empty() && reference.waivers.iter().all(keeps) {
                 kept += 1;
             }
             // A flow waiver without categories that matches everything else
@@ -2386,9 +2393,16 @@ fn a_mode_waiver_that_does_not_lower_the_mode_is_not_exercised() {
 #[test]
 fn two_classes_rerouted_to_different_targets_deny_and_keep_both_rules() {
     // engine.rs:1428 `!=` → `==`: the higher class's rules were dropped from
-    // the reroute-failed decision.
-    let extra = "\n[[flow]]\nid = \"t-int-reroute\"\n\
-                 match = { class = [\"internal\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"anthropic-us\"\n\
+    // the reroute-failed decision. Each target accepts the request at both
+    // classes (F1), so that only their difference denies.
+    let extra = "\n[[destination]]\nid = \"internal-llm-2\"\nkind = \"internal-model\"\nprovider = \"self-hosted\"\napi = \"openai-chat\"\n\
+                 deployments = [\"corp-llm-8b\"]\nendpoints = [\"llm2.internal.corp.invalid:8443\"]\n\
+                 tls = { server_names = [\"llm2.internal.corp.invalid\"] }\nregion = \"eu-central\"\njurisdictions = [\"eu\"]\n\
+                 retention = \"days:0\"\ntraining_use = \"excluded-by-contract\"\ndeclared_by = \"Platform team\"\n\
+                 declared_on = 2026-11-30\nreview_by = 2027-11-30\n\
+                 \n[[flow]]\nid = \"t-any-to-2\"\nmatch = { categories = [\"pii\", \"uncategorised\"], destination = [\"internal-llm-2\"] }\noutcome = \"allow\"\n\
+                 \n[[flow]]\nid = \"t-int-reroute\"\n\
+                 match = { class = [\"internal\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm-2\"\n\
                  \n[[flow]]\nid = \"t-conf-reroute\"\n\
                  match = { class = [\"confidential\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\n[mode]";
     let p = org_with("\n[mode]", extra);
@@ -2515,7 +2529,11 @@ fn among_equal_flow_grants_the_first_applicable_waiver_in_the_file_is_recorded()
     assert_eq!(za.outcome, Outcome::Warn);
     assert_eq!(unattributed(&za), unattributed(&az));
     // Only the recorded one counts as exercised.
-    assert!(za.exercised.contains("z-warn") && !za.exercised.contains("a-warn"), "{:?}", za.exercised);
+    assert!(
+        za.exercised.contains(engine::Kind::Waiver, "z-warn") && !za.exercised.contains(engine::Kind::Waiver, "a-warn"),
+        "{:?}",
+        za.exercised
+    );
     // "First applicable": one out of scope is passed over wherever it is.
     let elsewhere = waiver("z-elsewhere", "flow", &grant("warn"), "project = \"support\"");
     for order in [[&elsewhere, &a], [&a, &elsewhere]] {
@@ -2601,4 +2619,228 @@ fn property_the_order_of_waivers_never_changes_an_authorisation() {
     {
         assert!(recorded.contains(id), "{id} was never recorded: {recorded:?}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// The review of 2026-12-23: replay (F10, F16), fixtures (F11, F13), cost (F14)
+
+/// One allow-all rule per outcome text, at one external destination, with
+/// the mode given: a small policy whose every part a test can edit.
+fn small_policy(mode: &str, flows: &str) -> Box<DataPolicy> {
+    let dest = |id: &str, kind: &str| {
+        format!(
+            "[[destination]]\nid = \"{id}\"\nkind = \"{kind}\"\nprovider = \"p\"\napi = \"openai-chat\"\ndeployments = [\"m\"]\n\
+             endpoints = [\"{id}.corp.invalid:443\"]\ntls = {{ server_names = [\"{id}.corp.invalid\"] }}\nregion = \"eu\"\n\
+             jurisdictions = [\"eu\"]\nretention = \"zdr-contracted\"\ntraining_use = \"excluded-by-contract\"\ndeclared_by = \"T\"\n\
+             declared_on = 2026-11-30\nreview_by = 2027-11-30\n"
+        )
+    };
+    parse_policy(&format!(
+        "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"org\"\nname = \"Small\"\ndefault_class = \"confidential\"\n\
+         [class.public]\ndescription = \"p\"\n[class.internal]\ndescription = \"i\"\n[class.confidential]\ndescription = \"c\"\n\
+         [class.restricted]\ndescription = \"r\"\n[categories]\nnames = [\"a\"]\n{}{}{}{flows}[mode]\ndefault = \"{mode}\"\n",
+        dest("ext", "llm"),
+        dest("evil", "llm"),
+        dest("int", "internal-model"),
+    ))
+}
+
+const ANY_CATEGORY: &str = "categories = [\"a\", \"uncategorised\"]";
+
+fn small_flow(id: &str, dest: &str, rest: &str) -> String {
+    format!("[[flow]]\nid = \"{id}\"\nmatch = {{ destination = [\"{dest}\"], {ANY_CATEGORY} }}\n{rest}\n")
+}
+
+/// The changes between two policies for one request to `ext`, and whether
+/// the loosening gate fails.
+fn changes(before: &DataPolicy, after: &DataPolicy) -> (Vec<replay::ChangeKind>, bool) {
+    let text = format!("schema_version = 1\n[[case]]\nid = \"c\"\n{}{COUNTED}expect = {{ outcome = \"deny\" }}\n", to("ext"));
+    let fx = vec![("f.toml".to_string(), fixture::parse(text.as_bytes()).unwrap())];
+    let base = run_with(before, &fx, None, None).unwrap().to_json();
+    let r = run_with(after, &fx, Some(base.as_bytes()), Some(FailOnChange::Loosening)).unwrap();
+    (r.baseline.as_ref().unwrap().changes.iter().map(|c| c.change).collect(), r.change_gate_failed())
+}
+
+#[test]
+fn f10_a_change_that_loses_a_protection_is_not_a_tightening() {
+    let kind = |k: &str| format!("outcome = \"allow-with-transform\"\ntransform = {{ kind = \"{k}\" }}");
+    let redact = small_flow("r", "ext", &kind("redact"));
+    let drop = small_flow("d", "ext", &kind("drop-field"));
+    let deny = small_flow("t", "ext", "outcome = \"deny\"\ntransformable = true");
+    let to_dest = |id: &str| small_flow("go", "ext", &format!("outcome = \"reroute\"\nreroute_to = \"{id}\""));
+    let targets = small_flow("ok-int", "int", "outcome = \"allow\"") + &small_flow("ok-evil", "evil", "outcome = \"allow\"");
+    let allow = small_flow("al", "ext", "outcome = \"allow\"");
+    let p = |mode: &str, flows: &[&str]| small_policy(mode, &(flows.concat() + &targets));
+    let gated = |k: replay::ChangeKind| (vec![k], true);
+    use replay::ChangeKind::{Changed, Tightening};
+
+    // (a) drop-field is lost while would_be rises to deny.
+    assert_eq!(changes(&p("transform", &[&redact, &drop]), &p("transform", &[&redact, &deny])), gated(Changed));
+    // (b) The reroute moves to an external destination in the same way.
+    assert_eq!(changes(&p("transform", &[&to_dest("int")]), &p("transform", &[&to_dest("evil"), &deny])), gated(Changed));
+    // The mode is lowered: enforced as before, but the deny would now stand.
+    assert_eq!(changes(&p("fail-closed", &[&allow]), &p("observe", &[&deny])), gated(Changed));
+    // A redaction becomes a reroute to an external destination without one.
+    let bare = small_flow("go", "ext", "outcome = \"reroute\"\nreroute_to = \"evil\"");
+    assert_eq!(changes(&p("fail-closed", &[&redact]), &p("fail-closed", &[&bare])), gated(Changed));
+    // In observe and warn the target and the transform are not in the
+    // decision: they are compared as what would be done.
+    for mode in ["observe", "warn"] {
+        assert_eq!(changes(&p(mode, &[&to_dest("int")]), &p(mode, &[&to_dest("evil")])), gated(Changed), "{mode}");
+        let other = small_flow("r", "ext", &kind("drop-field"));
+        assert_eq!(changes(&p(mode, &[&redact]), &p(mode, &[&other])), gated(Changed), "{mode}");
+    }
+    // Controls: these only get stricter.
+    let stricter = (vec![Tightening], false);
+    assert_eq!(changes(&p("transform", &[&redact]), &p("transform", &[&redact, &deny])), stricter);
+    assert_eq!(changes(&p("fail-closed", &[&redact]), &p("fail-closed", &[&redact, &deny])), stricter);
+    assert_eq!(changes(&p("warn", &[&allow]), &p("fail-closed", &[&deny])), stricter);
+    assert_eq!(changes(&p("transform", &[&redact]), &p("transform", &[&redact])), (vec![], false));
+}
+
+#[test]
+fn f16_coverage_keeps_a_flow_and_a_limit_of_one_id_apart() {
+    let limit = "[[limit]]\nid = \"a\"\nmatch = {}\nwindow = \"1h\"\nmax_requests = 5\non_exceed = \"deny\"\n";
+    let p = small_policy("fail-closed", &(small_flow("a", "ext", "outcome = \"allow\"") + limit));
+    let covered = |requests: u32| {
+        let text = format!(
+            "schema_version = 1\n[[case]]\nid = \"c\"\n{}counters = {{ requests = {requests}, distinct_entities = 1 }}\nexpect = {{ outcome = \"deny\" }}\n",
+            to("ext")
+        );
+        let fx = vec![("f.toml".to_string(), fixture::parse(text.as_bytes()).unwrap())];
+        let r = run_with(&p, &fx, None, None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&r.to_json()).unwrap();
+        let items = v["coverage"]["items"].as_array().unwrap().clone();
+        let is = |kind: &str| items.iter().find(|i| i["kind"] == kind && i["id"] == "a").unwrap()["exercised"].as_bool().unwrap();
+        (is("flow"), is("limit"))
+    };
+    assert_eq!(covered(1), (true, false));
+    assert_eq!(covered(6), (true, true));
+}
+
+#[test]
+fn r3_9_free_text_in_a_baseline_is_refused_not_copied() {
+    let e = effective();
+    let fx = vec![("f".to_string(), fixture::parse(ex("support.fixtures.toml").as_bytes()).unwrap())];
+    let json = run_with(&e, &fx, None, None).unwrap().to_json();
+    let text = "CANARY <b> free text\n";
+    for (field, value) in [
+        ("rules", serde_json::json!([text])),
+        ("waivers", serde_json::json!([text])),
+        ("categories", serde_json::json!([text])),
+        ("reroute_to", serde_json::json!(text)),
+        ("would_be_effects", serde_json::json!({ "reroute_to": [text], "obligations": [] })),
+    ] {
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        v["cases"][0]["decision"][field] = value;
+        let err = run_with(&e, &fx, Some(v.to_string().as_bytes()), None).unwrap_err();
+        assert!(matches!(err, ReplayError::Baseline(_)) && !err.to_string().contains("CANARY"), "{field}: {err}");
+    }
+}
+
+/// Common forms of real credentials that the review found accepted. Every
+/// value is assembled here, and none is a key of anything.
+fn more_samples() -> Vec<String> {
+    let a = |c: char, n: usize| std::iter::repeat_n(c, n).collect::<String>();
+    let (dash, word) = (a('-', 5), format!("pass{}", "word"));
+    vec![
+        format!("{dash}BEGIN PGP PRIVATE {} BLOCK{dash}", "KEY"),
+        format!("PuTTY-User-{}-File-3: ssh-ed25519", "Key"),
+        format!("AGE-SECRET-{}-1{}", "KEY", a('Q', 58)),
+        format!("npm{}{}", '_', a('n', 36)),
+        format!("sk{}test_{}", '_', a('t', 24)),
+        format!("sk{}or-v1-{}", '-', a('o', 32)),
+        format!("ya{}.{}", 29, a('y', 30)),
+        format!("S{}.{}.{}", 'G', a('s', 22), a('g', 40)),
+        format!("hv{}.{}", 's', a('h', 24)),
+        format!("py{}-AgE{}", "pi", a('p', 24)),
+        format!("dop{}v1_{}", '_', a('d', 64)),
+        format!("xa{}-1-{}", "pp", a('x', 24)),
+        format!("GOC{}-{}", "SPX", a('c', 28)),
+        format!("Account{}={}==", "Key", a('k', 60)),
+        format!("aws_secret_access_{} = {}", "key", a('w', 40)),
+        format!("Authorization: {} {}", "Basic", a('b', 24)),
+        format!("redis://:{}@db.invalid", "pw-sample"),
+        format!("{{\"{word}\": \"{}\"}}", a('j', 12)),
+        format!("{{\"api_{}\":\"{}\"}}", "key", a('j', 12)),
+        format!("db_{word} = {}", a('e', 12)),
+        format!("DB_{}: {}", word.to_uppercase(), a('m', 12)),
+        // A zero-width space inside a known form.
+        format!("{dash}BEGIN EC PRI\u{200b}VATE {}{dash}", "KEY"),
+    ]
+}
+
+#[test]
+fn f13_common_credential_forms_are_refused_in_a_text_and_in_a_comment() {
+    for secret in more_samples() {
+        assert!(!fixture::credential_shapes(&secret).is_empty(), "{secret:?}");
+        let quoted = serde_json::to_string(&secret).unwrap();
+        let text = format!(
+            "schema_version = 1\n[[case]]\nid = \"leaky\"\n{}parts = [{{ text = {quoted} }}]\nexpect = {{ outcome = \"deny\" }}\n",
+            to("x")
+        );
+        for text in [text, format!("schema_version = 1\n# {secret}\n")] {
+            let err = fixture::parse(text.as_bytes()).unwrap_err();
+            assert!(matches!(err, FixtureError::Credential(_)), "{secret:?}: {err}");
+            let run: String = secret.chars().rev().take(10).collect::<Vec<_>>().into_iter().rev().collect();
+            assert!(!err.to_string().contains(&run), "{err}");
+        }
+    }
+    // Policy words, a class in a label map and a digest are not credentials.
+    let digest = "ab".repeat(32);
+    for fine in
+        ["\"Secret\" = \"restricted\"", "secret = \"confidential\"", "https://host.invalid:443/a@b", &format!("sha256 = \"{digest}\"")]
+    {
+        assert!(fixture::credential_shapes(fine).is_empty(), "{fine:?}: {:?}", fixture::credential_shapes(fine));
+    }
+}
+
+#[test]
+fn f11_a_fixture_error_repeats_no_part_of_a_value_with_quotes_in_it() {
+    let marker = "CANARYq9Zs3cr3t";
+    let base = format!("schema_version = 1\n[[case]]\nid = \"a\"\n{}expect = {{ outcome = \"deny\" }}\n", to("x"));
+    for q in ["\\\"", "`", "'", "\\\\", "\\\", expected ", "`, expected `", ", there are no "] {
+        let value = format!("pw{q}{marker}{q}x");
+        for text in [
+            format!("{base}transform_fails = \"{value}\"\n"),
+            format!("{base}drift = [\"{value}\"]\n"),
+            format!("{base}\"k{value}\" = 1\n"),
+            format!("{base}counters = {{ requests = \"{value}\" }}\n"),
+            base.replace("llm.chat", &value),
+        ] {
+            let err = fixture::parse(text.as_bytes()).unwrap_err().to_string();
+            assert!(!err.to_lowercase().contains("canary") && !err.contains("s3cr3t"), "{q}: {err}");
+        }
+    }
+    // A case whose id is itself the match is named by its number.
+    let token = format!("ghp_{}", "Zq7k3m9x2wCanaryTok".repeat(2));
+    let err = fixture::parse(base.replace("\"a\"", &format!("\"{token}\"")).as_bytes()).unwrap_err().to_string();
+    assert!(err.contains("case number 1") && err.contains("provider-api-key"), "{err}");
+    assert_no_substring(&err, &token);
+}
+
+#[test]
+fn f14_many_globs_and_parts_are_decided_in_bounded_time() {
+    // The review's input: 20 bindings of 256 patterns each and 400 parts did
+    // not finish in 50 seconds, since every pattern was compiled again for
+    // every part. (256 parts is the limit of one case.)
+    let mut sources = String::new();
+    for b in 0..15 {
+        let globs: Vec<String> = (0..256).map(|i| format!("\"b{b}-*-{i}\"")).collect();
+        sources += &format!("[[source]]\nid = \"s{b}\"\nmatch = {{ db = [{}] }}\nclass = \"internal\"\n", globs.join(", "));
+    }
+    let p = small_policy("fail-closed", &(sources + &small_flow("a", "ext", "outcome = \"allow\"")));
+    let part = |i: usize| Part {
+        source: Some(SourceFacts { db: Some(format!("b{}-x-{}", i % 15, i % 256)), ..Default::default() }),
+        ..Default::default()
+    };
+    let body = format!("{}{COUNTED}", to("ext"));
+    let mut f = case(&body).facts(AS_OF);
+    f.parts = (0..400).map(part).collect();
+    let start = std::time::Instant::now();
+    let d = engine::evaluate(&p, &f);
+    let took = start.elapsed();
+    assert_eq!((d.outcome, d.class), (Outcome::Allow, Class::Internal), "{d:?}");
+    // About 0.1 s in a debug build; the bound leaves room for a busy runner.
+    assert!(took.as_secs() < 20, "{took:?}");
 }

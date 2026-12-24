@@ -50,6 +50,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
+use std::sync::LazyLock;
 use time::{Date, Month};
 
 /// The `schema_version` of the unified format.
@@ -60,6 +61,14 @@ pub const POLICY_KIND: &str = "aegisq-policy";
 pub const WAIVERS_KIND: &str = "aegisq-policy-waivers";
 /// Files larger than this are refused before they are parsed.
 pub const MAX_POLICY_BYTES: usize = 1024 * 1024;
+/// Effective policies larger than this are refused. They repeat the org
+/// policy they were resolved from (`resolved_from.parent`), so they may be
+/// larger than the files a person writes.
+pub const MAX_EFFECTIVE_BYTES: usize = 4 * MAX_POLICY_BYTES;
+/// At most this many different glob patterns with a wildcard in one
+/// document. Each is compiled once, when the document is read; a value
+/// without a wildcard is compared as it is and does not count.
+pub const MAX_GLOBS: usize = 4096;
 /// At most this many entries in one array of tables (`[[flow]]`, ...).
 pub const MAX_ENTRIES: usize = 4096;
 /// At most this many values in one list.
@@ -320,10 +329,9 @@ impl TransformKind {
         match s {
             "redact" => Ok(TransformKind::Redact),
             "drop-field" => Ok(TransformKind::DropField),
-            "pseudonymize" | "tokenize" => Err(format!(
-                "transform kind '{s}' is deferred until its G-CRYPTO review (docs/design/data-policy.md section 14); \
-                 this version accepts redact and drop-field"
-            )),
+            "pseudonymize" | "tokenize" => Err("transform kinds pseudonymize and tokenize are deferred until their G-CRYPTO review \
+                 (docs/design/data-policy.md section 14); this version accepts redact and drop-field"
+                .into()),
             _ => Err("unknown transform kind; this version accepts redact and drop-field".into()),
         }
     }
@@ -684,7 +692,9 @@ pub struct Extends {
     pub sha256: String,
 }
 
-/// The files an effective policy was resolved from.
+/// The files an effective policy was resolved from. The org policy is
+/// carried whole: the engine decides every request by it too, so that the
+/// effective policy can never be looser, whatever the rest of it says.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "ResolvedFrom")]
@@ -695,6 +705,8 @@ pub struct ResolvedFrom {
     /// SHA-256 of the project policy file, 64 hexadecimal digits.
     #[schemars(regex(pattern = r"^[0-9a-fA-F]{64}$"))]
     pub child_sha256: String,
+    /// The org policy file, byte for byte; its SHA-256 is `parent_sha256`.
+    pub parent: String,
 }
 
 /// The four classes. No other class exists.
@@ -1368,6 +1380,43 @@ pub struct DataPolicy {
     pub crypto_policy: Option<CryptoPolicy>,
     /// `[[crypto.rule]]` as a v1 rule set, when any rule is given.
     pub crypto_rules: Option<RuleSet>,
+    /// The org policy an effective policy was resolved from
+    /// (`resolved_from.parent`): `Some` exactly for `level = "effective"`.
+    /// The engine decides every request by both.
+    pub org: Option<Box<DataPolicy>>,
+    /// The globs of `[[source]]`, compiled.
+    pub(crate) globs: Globs,
+}
+
+/// The wildcard patterns of every source binding of a document, compiled
+/// once when it is read. Before, the engine compiled them for every part of
+/// every request (F14).
+#[derive(Debug, Default)]
+pub(crate) struct Globs(BTreeMap<String, GlobMatcher>);
+
+/// Whether a glob has no special character, so that it matches itself only.
+pub(crate) fn literal(glob: &str) -> bool {
+    !glob.contains(['*', '?', '[', ']', '{', '}', '\\'])
+}
+
+impl Globs {
+    /// Compile `pattern` unless it is a literal or already known.
+    pub(crate) fn add(&mut self, what: &str, pattern: &str) -> Result<(), FormatError> {
+        text(what, pattern, MAX_SHORT, false)?;
+        if literal(pattern) || self.0.contains_key(pattern) {
+            return Ok(());
+        }
+        if self.0.len() >= MAX_GLOBS {
+            return Err(invalid(format!("the source bindings have more than {MAX_GLOBS} different patterns with a wildcard")));
+        }
+        self.0.insert(pattern.to_string(), glob(what, pattern)?);
+        Ok(())
+    }
+
+    /// Whether one of `patterns`, which are of this document, matches `value`.
+    pub(crate) fn matches(&self, patterns: &[String], value: &str) -> bool {
+        patterns.iter().any(|g| if literal(g) { g == value } else { self.0.get(g).is_some_and(|m| m.is_match(value)) })
+    }
 }
 
 impl DataPolicy {
@@ -1433,29 +1482,41 @@ struct Header {
     kind: Option<toml::Value>,
 }
 
-/// Read a document of at most [`MAX_POLICY_BYTES`].
+/// Read a document of at most [`MAX_POLICY_BYTES`], or an effective policy
+/// of at most [`MAX_EFFECTIVE_BYTES`].
 pub fn read_file(path: &Path) -> Result<Document, FormatError> {
     parse(&read_bytes(path)?)
 }
 
-/// Read the bytes of a document, refusing files over [`MAX_POLICY_BYTES`]
-/// without reading past the cap.
+/// Read the bytes of a document, refusing files over the cap without
+/// reading past it.
 pub fn read_bytes(path: &Path) -> Result<Vec<u8>, FormatError> {
     let io = |e| FormatError::Io(path.display().to_string(), e);
     let file = std::fs::File::open(path).map_err(io)?;
     let mut bytes = Vec::new();
-    file.take(MAX_POLICY_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(io)?;
-    if bytes.len() > MAX_POLICY_BYTES {
-        return Err(FormatError::TooLarge { limit: MAX_POLICY_BYTES });
-    }
+    file.take(MAX_EFFECTIVE_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(io)?;
+    check_size(&bytes)?;
     Ok(bytes)
+}
+
+/// The size cap: the larger one only for a file with the line an effective
+/// policy has. [`parse`] applies the smaller one again once the level is
+/// known, so the line alone gains nothing.
+fn check_size(bytes: &[u8]) -> Result<(), FormatError> {
+    if bytes.len() <= MAX_POLICY_BYTES {
+        return Ok(());
+    }
+    let effective = bytes.split(|b| *b == b'\n').any(|l| l.trim_ascii() == b"level = \"effective\"");
+    let limit = if effective { MAX_EFFECTIVE_BYTES } else { MAX_POLICY_BYTES };
+    if bytes.len() > limit {
+        return Err(FormatError::TooLarge { limit });
+    }
+    Ok(())
 }
 
 /// Parse and validate a document's bytes.
 pub fn parse(bytes: &[u8]) -> Result<Document, FormatError> {
-    if bytes.len() > MAX_POLICY_BYTES {
-        return Err(FormatError::TooLarge { limit: MAX_POLICY_BYTES });
-    }
+    check_size(bytes)?;
     let sha256 = sha256_hex(bytes);
     let text = std::str::from_utf8(bytes).map_err(|_| FormatError::Parse("the file is not UTF-8".into()))?;
     refuse_credential_shapes(text)?;
@@ -1473,6 +1534,9 @@ pub fn parse(bytes: &[u8]) -> Result<Document, FormatError> {
     match header.kind {
         Some(toml::Value::String(k)) if k == POLICY_KIND => {
             let file: PolicyFile = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
+            if file.level != Level::Effective && bytes.len() > MAX_POLICY_BYTES {
+                return Err(FormatError::TooLarge { limit: MAX_POLICY_BYTES });
+            }
             validate_policy(sha256, file).map(|p| Document::Policy(Box::new(p)))
         }
         Some(toml::Value::String(k)) if k == WAIVERS_KIND => {
@@ -1493,89 +1557,113 @@ pub fn parse(bytes: &[u8]) -> Result<Document, FormatError> {
 // stderr or a CI log through the error that refuses it (pre-review finding
 // PR-policy-parse-3).
 
-/// Longest error description kept from a nested parser.
+/// Longest error description kept.
 const MAX_ERROR_CHARS: usize = 512;
 
 fn line_of(text: &str, offset: usize) -> usize {
     text.as_bytes()[..offset.min(text.len())].iter().filter(|b| **b == b'\n').count() + 1
 }
 
-/// Keep a quoted piece of a serde or toml message only when it comes from
-/// the schema: a short plain token (or, between backticks, a grammar token
-/// of at most three punctuation characters such as `"`) after "expected" or
-/// "missing field". Anything else may be the input and becomes `(value)`,
-/// and so does a number after "got"; control characters become spaces and
-/// the result is capped.
+/// What a serde or TOML error may say: a text chosen by the kind of the
+/// error, with what the schema expects. The input stands in the middle of
+/// such a message, between quotes it may itself contain, so nothing is kept
+/// by where the quotes are (F11):
+///
+/// * serde's `KIND "INPUT", expected SCHEMA`: the text before the first
+///   quote and after the last `, expected `, both serde's own;
+/// * a missing field, which names a key of the schema and nothing else;
+/// * `toml`'s duplicate and dotted keys, which name keys of the input: the
+///   kind alone;
+/// * a message without any quote, and a syntax error (`invalid ...`,
+///   `expected ...`), which are fixed texts of `toml` or of this crate.
+///
+/// Anything else becomes one fixed text. The work is linear in the message
+/// (F12), and the result is capped.
 pub(crate) fn scrub(message: &str) -> String {
-    let mut msg = String::new();
-    let mut chars = message.chars();
-    while let Some(c) = chars.next() {
-        if !matches!(c, '"' | '`' | '\'') {
-            msg.push(if c.is_control() { ' ' } else { c });
-            continue;
-        }
-        let mut piece = String::new();
-        let mut closed = false;
-        for d in chars.by_ref() {
-            if d == c {
-                closed = true;
-                break;
-            }
-            piece.push(d);
-        }
-        let schema = msg.contains("expected") || msg.ends_with("missing field ");
-        let plain = !piece.is_empty() && piece.len() <= 32 && piece.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
-        let token = c == '`' && !piece.is_empty() && piece.len() <= 3 && piece.bytes().all(|b| b.is_ascii_punctuation());
-        if closed && schema && (plain || token) {
-            msg.push('`');
-            msg.push_str(&piece);
-            msg.push('`');
-        } else {
-            msg.push_str("(value)");
-        }
-    }
-    let words: Vec<&str> = msg.split_whitespace().collect();
-    let mut out: Vec<&str> = Vec::with_capacity(words.len());
-    for w in words {
-        // `..., got -5`: the value read.
-        if out.last().is_some_and(|p| *p == "got") && w.bytes().any(|b| b.is_ascii_digit()) {
-            out.push("(value)");
-        } else {
-            out.push(w);
-        }
-    }
-    out.join(" ").chars().take(MAX_ERROR_CHARS).collect()
+    const QUOTES: [char; 3] = ['"', '`', '\''];
+    let ident = |s: &str| !s.is_empty() && s.len() <= MAX_ID && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
+    let field = |kind: &str| message.strip_prefix(kind).and_then(|r| r.strip_suffix('`')).filter(|k| ident(k));
+    let of_serde = ["unknown field ", "unknown variant ", "invalid type: ", "invalid value: ", "invalid length "];
+    let kept = if of_serde.iter().any(|k| message.starts_with(k)) {
+        // `invalid type: integer `5``, `invalid length 3`: a number is a
+        // value too, quoted or not.
+        let end = message.find(|c: char| QUOTES.contains(&c) || c.is_ascii_digit() || c == ',').unwrap_or(message.len());
+        let tail = [", expected ", ", there are no "].iter().find_map(|m| message.rfind(m).filter(|i| *i >= end).map(|i| &message[i..]));
+        let value = if message[end..].starts_with(',') { "" } else { "(value)" };
+        format!("{}{value}{}", &message[..end], tail.unwrap_or(""))
+    } else if let Some(k) = field("missing field `") {
+        format!("missing field `{k}`")
+    } else if message.starts_with("duplicate ") {
+        "duplicate key".to_string()
+    } else if message.starts_with("dotted key ") {
+        "a dotted key extends a value that is not a table".to_string()
+    } else if !message.contains(QUOTES)
+        || message.starts_with("invalid ")
+        || (message.starts_with("expected ") && !message.contains("but was"))
+    {
+        message.to_string()
+    } else {
+        "it does not have the expected form".to_string()
+    };
+    let words: Vec<&str> = kept.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
+    words.join(" ").chars().take(MAX_ERROR_CHARS).collect()
 }
 
-/// A TOML error by its line and scrubbed message: `toml`'s `Display` would
-/// print the offending source line.
+/// A TOML error by its line and fixed text: `toml`'s `Display` would print
+/// the offending source line.
 fn toml_error(text: &str, e: &toml::de::Error) -> FormatError {
     let at = e.span().map(|s| format!(" (line {})", line_of(text, s.start))).unwrap_or_default();
     FormatError::Parse(format!("{}{at}", scrub(e.message())))
 }
 
-/// The error of a nested loader (`aegisq.toml`, v1 rules) that reads text
-/// re-serialised from this document: drop `toml`'s source excerpt (the
-/// gutter lines `N | ...` and the caret line), then scrub what is left.
-fn nested_error(what: &str, e: &dyn std::fmt::Display) -> FormatError {
+/// The error of the v1 rule loader, which reads text re-serialised from
+/// this document. Its messages are fixed texts that name a rule by a valid
+/// id or by its index; its line numbers are not those of the file.
+fn rules_error(e: &rules::RulesError) -> FormatError {
     let full = e.to_string();
-    // The excerpt's line numbers are those of the re-serialised text, not of
-    // the file: drop them with it.
-    let kept: Vec<&str> = full
-        .lines()
-        .filter(|l| {
-            let t = l.trim_start();
-            !(t.starts_with('|') || t.split_once('|').is_some_and(|(n, _)| n.trim().bytes().all(|b| b.is_ascii_digit())))
-        })
-        .map(|l| l.split("TOML parse error at line").next().unwrap_or_default())
-        .collect();
-    invalid(format!("{what}: {}", scrub(&kept.join(" "))))
+    let end = if matches!(e, rules::RulesError::Parse(_)) { full.rfind(" (line ").unwrap_or(full.len()) } else { full.len() };
+    invalid(format!("crypto.rule: {}", full[..end].chars().take(MAX_ERROR_CHARS).collect::<String>()))
 }
 
-/// A key path segment: a key of plain characters as it is, anything else
-/// (a free key such as a label value) as `(key)`.
+/// The error of the `aegisq.toml` loader for `[crypto]`. Its messages may
+/// quote a scope's name, a pattern or a number, so only one without any of
+/// them is kept, up to the value it read.
+fn crypto_error(e: &crate::config::ConfigError) -> FormatError {
+    match e {
+        crate::config::ConfigError::Invalid(m) if !m.contains(['"', '`', '\'']) => {
+            let fixed = m.split(", got ").next().unwrap_or_default();
+            invalid(format!("crypto: {}", fixed.chars().take(MAX_ERROR_CHARS).collect::<String>()))
+        }
+        _ => invalid("crypto: mosca, thresholds or scope is not valid (check its numbers, dates and path patterns)"),
+    }
+}
+
+/// Every key name the published schema has.
+static SCHEMA_KEYS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+    fn walk(v: &serde_json::Value, out: &mut BTreeSet<String>) {
+        match v {
+            serde_json::Value::Object(o) => {
+                if let Some(serde_json::Value::Object(p)) = o.get("properties") {
+                    out.extend(p.keys().cloned());
+                }
+                o.values().for_each(|v| walk(v, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    if let Ok(v) = serde_json::from_str(&schema()) {
+        walk(&v, &mut out);
+    }
+    out
+});
+
+/// A key path segment: a key of the format as it is, anything else (a label
+/// value, an unknown key) as `(key)`: it is text of the file, which may be a
+/// secret pasted in the wrong place (F11).
 fn path_segment(k: &str) -> &str {
-    if !k.is_empty() && k.len() <= MAX_ID && k.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)) {
+    if SCHEMA_KEYS.contains(k) {
         k
     } else {
         "(key)"
@@ -1747,8 +1835,19 @@ fn principal(what: &str, p: &str) -> Result<(), FormatError> {
 }
 
 /// An exact DNS name (lower-case letters, digits, hyphens and dots), or an
-/// IPv4 address. No wildcard, scheme, port, path or trailing dot.
+/// IPv4 address of four decimal numbers. No wildcard, scheme, port, path or
+/// trailing dot.
 pub fn valid_host(h: &str) -> bool {
+    // A last label that reads as a number makes the whole name an IPv4
+    // address to a URL parser, in forms such as `127.1`, `0x7f.1` or
+    // `2130706433`. Only the usual form is accepted, so that one address has
+    // one spelling (F15).
+    let last = h.rsplit('.').next().unwrap_or_default();
+    let number =
+        last.bytes().all(|b| b.is_ascii_digit()) || last.strip_prefix("0x").is_some_and(|x| x.bytes().all(|b| b.is_ascii_hexdigit()));
+    if number && h.parse::<std::net::Ipv4Addr>().is_err() {
+        return false;
+    }
     if h.is_empty() || h.len() > 253 || h.starts_with('.') || h.ends_with('.') {
         return false;
     }
@@ -1762,7 +1861,10 @@ pub fn valid_host(h: &str) -> bool {
 }
 
 /// `host:port` with an optional path prefix: exact host (or `[IPv6]`), port
-/// 1-65535, a path of printable characters without `*`, `?`, `#` or spaces.
+/// 1-65535 without leading zeros, a path of printable ASCII characters
+/// without `*`, `?`, `#`, `%`, `\` or spaces, and without empty, `.` or
+/// `..` segments (one slash at the end is accepted): each of them has a
+/// second spelling that a server or proxy may read as the same path (F15).
 pub fn valid_endpoint(e: &str) -> bool {
     if e.len() > MAX_SHORT || e.contains("://") || e.contains('@') {
         return false;
@@ -1772,14 +1874,20 @@ pub fn valid_endpoint(e: &str) -> bool {
         None => (e, None),
     };
     if let Some(p) = path {
-        if p.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '*' | '?' | '#' | '%' | '\\')) || p.contains("/../") {
+        if !p.bytes().all(|c| c.is_ascii_graphic() && !matches!(c, b'*' | b'?' | b'#' | b'%' | b'\\')) {
+            return false;
+        }
+        let segments = p[1..].strip_suffix('/').unwrap_or(&p[1..]);
+        if p != "/" && segments.split('/').any(|s| matches!(s, "" | "." | "..")) {
             return false;
         }
     }
     let (host, port) = if let Some(rest) = hostport.strip_prefix('[') {
         let Some(end) = rest.find(']') else { return false };
         let (v6, tail) = (&rest[..end], &rest[end + 1..]);
-        if v6.parse::<std::net::Ipv6Addr>().is_err() {
+        // The canonical text only (RFC 5952), so that an address has one
+        // spelling here as well.
+        if !v6.parse::<std::net::Ipv6Addr>().is_ok_and(|a| a.to_string() == v6) {
             return false;
         }
         match tail.strip_prefix(':') {
@@ -1793,7 +1901,11 @@ pub fn valid_endpoint(e: &str) -> bool {
         }
     };
     let _ = host;
-    !port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p != 0)
+    !port.is_empty()
+        && port.len() <= 5
+        && !port.starts_with('0')
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p != 0)
 }
 
 fn https_link(s: &str) -> bool {
@@ -1804,7 +1916,6 @@ fn https_link(s: &str) -> bool {
 }
 
 fn glob(what: &str, pattern: &str) -> Result<GlobMatcher, FormatError> {
-    text(what, pattern, MAX_SHORT, false)?;
     GlobBuilder::new(pattern)
         .literal_separator(false)
         .build()
@@ -1888,7 +1999,7 @@ fn validate_classes(c: &Classes) -> Result<(), FormatError> {
     Ok(())
 }
 
-fn validate_source(s: &SourceBinding) -> Result<(), FormatError> {
+fn validate_source(s: &SourceBinding, globs: &mut Globs) -> Result<(), FormatError> {
     id("source", &s.id)?;
     let ctx = format!("source '{}'", s.id);
     let mut any = false;
@@ -1896,7 +2007,7 @@ fn validate_source(s: &SourceBinding) -> Result<(), FormatError> {
         let what = format!("{ctx}: match.{key}");
         list(&what, values)?;
         for v in values.iter().flatten() {
-            glob(&what, v)?;
+            globs.add(&what, v)?;
             any = true;
         }
     }
@@ -2151,10 +2262,17 @@ fn validate_waiver(w: &Waiver) -> Result<(), FormatError> {
     Ok(())
 }
 
-fn validate_waivers(ws: &[Waiver]) -> Result<(), FormatError> {
+/// `max_days` is the longest a waiver may run, `granted_on` to `until`: the
+/// org policy's `[waivers] max_days`. A longer one is refused, not only
+/// reported by lint: the engine would honour it (F15).
+fn validate_waivers(ws: &[Waiver], max_days: u32) -> Result<(), FormatError> {
     bounded("waivers", ws, MAX_ENTRIES)?;
     for w in ws {
         validate_waiver(w)?;
+        let days = (w.until.0 - w.granted_on.0).whole_days();
+        if days > i64::from(max_days) {
+            return Err(invalid(format!("waiver '{}': it runs {days} days from granted_on to until, more than {max_days}", w.id)));
+        }
     }
     unique("waiver", ws.iter().map(|w| w.id.as_str()))
 }
@@ -2162,7 +2280,9 @@ fn validate_waivers(ws: &[Waiver]) -> Result<(), FormatError> {
 fn validate_waiver_file(f: &WaiverFile) -> Result<(), FormatError> {
     opt_text("name", &f.name, MAX_SHORT, false)?;
     opt_text("description", &f.description, MAX_TEXT, true)?;
-    validate_waivers(&f.waiver)
+    // The org policy that pins this file may set a shorter limit; lint checks
+    // that with --parent.
+    validate_waivers(&f.waiver, MAX_WAIVER_MAX_DAYS)
 }
 
 /// `[crypto]`: mosca, thresholds and scopes through the `aegisq.toml`
@@ -2180,12 +2300,14 @@ fn validate_crypto(c: &Crypto) -> Result<(Option<CryptoPolicy>, Option<RuleSet>)
         text(&format!("crypto.scope[{i}].name"), &s.name, MAX_SHORT, false)?;
         bounded("paths in a crypto scope", &s.paths, MAX_LIST)?;
         for p in &s.paths {
-            text(&format!("crypto.scope[{i}].paths"), p, MAX_SHORT, false)?;
+            let what = format!("crypto.scope[{i}].paths");
+            text(&what, p, MAX_SHORT, false)?;
+            glob(&what, p)?;
         }
     }
     let policy = if c.mosca.is_some() || c.thresholds.is_some() || c.scope.is_some() {
-        let toml = toml::to_string(c).map_err(|e| nested_error("crypto", &e))?;
-        Some(CryptoPolicy::from_toml(&toml).map_err(|e| nested_error("crypto", &e))?)
+        let toml = toml::to_string(c).map_err(|_| invalid("crypto: it cannot be read as an aegisq.toml policy"))?;
+        Some(CryptoPolicy::from_toml(&toml).map_err(|e| crypto_error(&e))?)
     } else {
         None
     };
@@ -2204,8 +2326,8 @@ fn validate_crypto(c: &Crypto) -> Result<(Option<CryptoPolicy>, Option<RuleSet>)
             let mut root = toml::Table::new();
             root.insert("schema_version".into(), toml::Value::Integer(i64::from(rules::RULES_SCHEMA_VERSION)));
             root.insert("rule".into(), toml::Value::Array(r.iter().cloned().map(toml::Value::Table).collect()));
-            let text = toml::to_string(&root).map_err(|e| nested_error("crypto.rule", &e))?;
-            let set = RuleSet::from_bytes(text.as_bytes()).map_err(|e| nested_error("crypto.rule", &e))?;
+            let text = toml::to_string(&root).map_err(|_| invalid("crypto.rule: it cannot be read as a rule file"))?;
+            let set = RuleSet::from_bytes(text.as_bytes()).map_err(|e| rules_error(&e))?;
             // AI rule keys (feature `ai`) belong to the v1 rule file only;
             // AIBOM rules in a data policy are a later workstream.
             if set.uses_ai() {
@@ -2241,6 +2363,34 @@ fn validate_discovery(d: &Discovery) -> Result<(), FormatError> {
     Ok(())
 }
 
+/// The org policy an effective policy carries, checked against its SHA-256.
+/// It must be an org policy, so nothing nests further.
+fn resolved_parent(r: &ResolvedFrom) -> Result<Box<DataPolicy>, FormatError> {
+    if sha256_hex(r.parent.as_bytes()) != r.parent_sha256.to_ascii_lowercase() {
+        return Err(invalid(
+            "resolved_from.parent does not have the SHA-256 resolved_from.parent_sha256; resolve the org and project files again",
+        ));
+    }
+    if r.parent.len() > MAX_POLICY_BYTES {
+        return Err(invalid("resolved_from.parent is larger than an org policy may be"));
+    }
+    // Looked at before the whole document is parsed: an effective policy
+    // inside an effective policy would nest without end.
+    #[derive(Deserialize)]
+    struct Head {
+        level: Option<toml::Value>,
+    }
+    let head = toml::from_str::<Head>(&r.parent).ok().and_then(|h| h.level);
+    if head.as_ref().and_then(toml::Value::as_str) != Some(Level::Org.label()) {
+        return Err(invalid("resolved_from.parent is not an org policy"));
+    }
+    match parse(r.parent.as_bytes()) {
+        Ok(Document::Policy(p)) => Ok(p),
+        Ok(Document::Waivers(_)) => Err(invalid("resolved_from.parent is not an org policy")),
+        Err(e) => Err(invalid(format!("resolved_from.parent: {e}"))),
+    }
+}
+
 fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatError> {
     if f.schema_version != DATA_POLICY_SCHEMA_VERSION || f.kind != POLICY_KIND {
         return Err(invalid("schema_version must be 2 and kind \"aegisq-policy\""));
@@ -2263,14 +2413,14 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
     if let Some(e) = &f.extends {
         hex64("extends.sha256", &e.sha256)?;
     }
+    let mut org = None;
     match (f.level, &f.resolved_from) {
         (Level::Effective, Some(r)) => {
             hex64("resolved_from.parent_sha256", &r.parent_sha256)?;
             hex64("resolved_from.child_sha256", &r.child_sha256)?;
+            org = Some(resolved_parent(r)?);
         }
-        (Level::Effective, None) => {
-            return Err(invalid("an effective policy needs resolved_from, the SHA-256 of the files aegisq policy resolve read"))
-        }
+        (Level::Effective, None) => return Err(invalid("an effective policy needs resolved_from, the files aegisq policy resolve read")),
         (_, Some(_)) => return Err(invalid("resolved_from belongs to an effective policy, written by aegisq policy resolve")),
         _ => {}
     }
@@ -2324,8 +2474,9 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
         }
     }
     bounded("sources", &f.source, MAX_ENTRIES)?;
+    let mut globs = Globs::default();
     for s in &f.source {
-        validate_source(s)?;
+        validate_source(s, &mut globs)?;
     }
     unique("source", f.source.iter().map(|s| s.id.as_str()))?;
     bounded("detectors", &f.detector, MAX_ENTRIES)?;
@@ -2364,7 +2515,7 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
             hex64("waivers.file_sha256", s)?;
         }
     }
-    validate_waivers(&f.waiver)?;
+    validate_waivers(&f.waiver, f.waivers.as_ref().and_then(|w| w.max_days).unwrap_or(DEFAULT_WAIVER_MAX_DAYS))?;
     let (crypto_policy, crypto_rules) = match &f.crypto {
         Some(c) => validate_crypto(c)?,
         None => (None, None),
@@ -2372,7 +2523,7 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
     if let Some(d) = &f.discovery {
         validate_discovery(d)?;
     }
-    Ok(DataPolicy { sha256, file: f, crypto_policy, crypto_rules })
+    Ok(DataPolicy { sha256, file: f, crypto_policy, crypto_rules, org, globs })
 }
 
 // ---------------------------------------------------------------------------

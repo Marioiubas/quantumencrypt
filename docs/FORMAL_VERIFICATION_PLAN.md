@@ -5,7 +5,7 @@ Status: **plan and first results, written by the implementing agent on 2026-12-2
 This document does three things:
 
 - it records which property of AegisQ is checked, by what method, within what bound and under what assumptions;
-- it gives the bounded results that exist (section 3: E-1 to E-6 in 3.1, E-7 to E-10 in 3.2);
+- it gives the bounded results that exist (section 3: E-1 to E-6 in 3.1, E-7 to E-10 in 3.2, and E-11, the stronger E-7 and the random floor tests in 3.3);
 - it sets out what is planned (section 4).
 
 What it does not claim:
@@ -18,7 +18,7 @@ The rule this follows comes from the directive: "Every formal result must identi
 
 Related documents:
 
-- [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md): the engine's semantics, its invariants I-1 to I-24 and findings FP-1 to FP-5.
+- [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md): the engine's semantics, its invariants I-1 to I-26 and findings FP-1 to FP-16.
 - [SECURITY_INVARIANTS.md](SECURITY_INVARIANTS.md): every invariant and its status.
 - [SEMANTIC_DISCOVERY_SPEC.md](SEMANTIC_DISCOVERY_SPEC.md): discovery's bounds.
 
@@ -37,8 +37,8 @@ Related documents:
 
 | Component | State | Property kind | Method (now → planned) | Notes |
 |---|---|---|---|---|
-| Data-policy decision engine (`aegisq-policy`, `data/engine.rs`) | experimental; decides no real traffic | Safety invariants of a pure function (I-1 to I-24) | example and property tests, reference model, **bounded exhaustive E-1 to E-6, E-8 to E-10**, mutation testing ([MUTATION_TESTING.md](MUTATION_TESTING.md)) → Kani on the merge functions, a wider universe | The engine has no state, clock, I/O or randomness (I-14), so it is a good candidate for exhaustive and symbolic checks |
-| Policy resolver (`data/resolve.rs`) | experimental | The effective policy is at least as restrictive as its org (I-10) | search over facts the flows distinguish, tests with a negative control, **bounded exhaustive E-7** over single-flow orgs and projects of zero or one flow, mutation testing → wider E-7, then an SMT encoding | Multi-part soundness was argued (FORMAL_POLICY_SPEC S-11.5); E-7 checks it for requests of up to two parts in its universe (3.2) |
+| Data-policy decision engine (`aegisq-policy`, `data/engine.rs`) | experimental; decides no real traffic | Safety invariants of a pure function (I-1 to I-26) | example and property tests, two reference models, **bounded exhaustive E-1 to E-6, E-8 to E-11**, mutation testing ([MUTATION_TESTING.md](MUTATION_TESTING.md)) → Kani on the merge functions, a wider universe | The engine has no state, clock, I/O or randomness (I-14), so it is a good candidate for exhaustive and symbolic checks |
+| Policy resolver (`data/resolve.rs`) | experimental | The effective policy is at least as restrictive as its org (I-10) | the engine decides by the org policy as well (S-11.6), checked by **bounded exhaustive E-7 and E-11** and by random policies (3.3); the resolver's own search, mutation testing → wider E-7, then an SMT encoding | The resolver's search alone does not show it: the review of 2026-12-23 found loosenings it accepts (S-11.5) |
 | Discovery (`aegisq-discovery`) | shipped | Coverage accounting; termination within bounds; that no text is read past its bounds | tests, fuzzing, the completeness matrix → Kani on small pure helpers (`source::windows`, `dynamic::argument`), a property check of coverage accounting | Whether a finding is *right* is an accuracy question (corpus), not a formal one |
 | Report formats | shipped | Schemas, determinism | schema drift test, reproducible goldens | — |
 | Signing and attestation (`attest.rs`) | G-CRYPTO gated, awaiting review | — | **none by agents** | Any formal work on these paths is part of their G-CRYPTO review |
@@ -187,7 +187,7 @@ The requests are those of 3.1: 30 at the default bound and 84 at the full bound.
 | E-10 | I-8, S-9.2, S-9.3: limits never loosen and an unknown count is exceeded | One limit of 5 requests per hour added to each policy. It matches everything, a class, a category or a destination, with `on_exceed` `deny`, `kill`, `warn` or a reroute. The request counter is 0, 5, 6 or missing | (a) counts of 0 and 5 decide as the policy without the limit; (b) a missing counter decides as 6; (c) 6 never loosens against 5; (d) a firing `deny` or `kill` limit denies; (e) a limit waiver in force for the limit decides as the policy without the limit |
 | E-7 | I-10, S-11.4: resolver soundness | Org: each single-flow policy (default bound: only the 30 `transform`-mode policies with acceptance variant A2). Project: zero or one flow from the **project flows** (class any, `internal` or `confidential`; destination any, `anthropic-us` or `internal-llm`; the six outcomes; 24 of these 54 at the default bound), with or without raising `default_class` to `confidential` | For each project the resolver accepts, on every request of one or two parts: neither the outcome nor `would_be` of the effective policy is lower than the org's, and at two `allow-with-transform` decisions every transform of the org's is kept |
 
-E-7 checks multi-part requests. FORMAL_POLICY_SPEC S-11.5 had only argued that they are sound. E-7 checks them in this universe, and nothing more.
+E-7 checks multi-part requests. FORMAL_POLICY_SPEC S-11.5 had only argued that they are sound. E-7 checks them in this universe, and nothing more. (The argument was wrong, and this universe too small to show it: see 3.3, which also gives E-7 as it is now.)
 
 **Results.**
 
@@ -241,15 +241,51 @@ The mutation run in [MUTATION_TESTING.md](MUTATION_TESTING.md) is the broader br
   - the resolver by a second implementation: E-7 checks the resolver's acceptance against the engine's decisions, and both are this repository's code, so a misreading they share passes.
 - **Requests:** as in 3.1, so at most two parts, and no kill switch, credential or session taint.
 
+### 3.3 After the review of 2026-12-23: the org floor
+
+**What the review showed about 3.2.** Seven kinds of project that the resolver accepted loosened their org (FORMAL_POLICY_SPEC FP-9), and E-7 passed over all of them. Its projects only added a flow or raised the default class, its comparison did not look at obligations or at where a reroute goes, and its orgs had no waiver, limit or second mode. Since then an effective policy carries its org policy and the engine decides by both (S-11.6), so the claim checked here is about the engine, not about the resolver's search.
+
+**Where:** `data_bounded.rs` (E-7, E-11) and `data_floor.rs` (the named counterexamples and the random tests), both in `crates/aegisq-policy/tests/`. The relation "not looser" is in `tests/floor_relation/mod.rs`: the outcome and `would_be` are not lower; what was denied stays denied; every obligation of the org is held (same part, same transform, at least its categories); and a reroute goes only where the org itself would send the request or allow it directly.
+
+**Revision:** the commit that adds this section.
+
+| Id | Property | What varies |
+|---|---|---|
+| E-7, stronger | I-10: for each project that resolves, no request is decided more loosely than by its org, in the relation above | As in 3.2, and each project also with one of six changes besides its flow: none; `default_class` raised; a destination hidden; the CRM binding raised to `restricted`; a wiki binding raised to `confidential`; that and the category `hr`. At the default bound the last four come without a flow |
+| E-11 | S-11.6: the org layer holds whatever the second policy says | Every ordered pair of an org and an unrelated second policy (default bound: 180 × 30 single-flow policies; full: 1,728 × 288), with no resolver between them, on every request of 3.1 |
+
+**Results of the bounded checks.**
+
+| Bound | Result | Cases checked |
+|---|---|---|
+| default | pass, all of E-1 to E-11 | E-1: 77,220. E-2: 356,400 (333,320 with the outcome kept). E-3: 87,300. E-4: 44,550. E-5: 8,822. E-7: 601 projects resolved (18,030 comparisons; none needs the org layer) and 1,019 refused (120 caught). E-8: 2,700 (2,218). E-9: 243,000 (115,560 at a default deny; a waiver applied in 13,848). E-10: 86,400 (66,876). E-11: 162,000 comparisons, of which 19,240 would be looser without the org layer |
+| full | pass for E-1 to E-6 and E-8 to E-11. **E-7 did not finish** within the two hours the run was given and has no result at the full bound on this code | E-1: 9,525,600. E-2: 64,012,032 (60,470,312 with the outcome kept). E-3: 10,620,288. E-4: 5,334,336. E-5: 782,840. E-8: 72,576 (58,140). E-9: 41,368,320 (28,163,700 at a default deny; a waiver applied in 390,752). E-10: 2,322,432 (the limit fired in 1,682,904). E-11: 41,803,776, of which 2,826,048 would be looser without the org layer. Release mode, two test threads, beside other jobs |
+
+E-9's count of applied waivers differs from 3.2 because a destination waiver that decides is now recorded (FP-15).
+
+**Random policies.** `data_floor.rs` generates orgs with several flows, waivers, limits, mode scopes, bindings, `require` clauses and transformable denies, projects that use every way the format gives to change them, and requests of up to three parts with detections, labels, taint, a kill switch and failed transforms. Three of four pairs come from a small universe aimed at the reviewed shapes. For each decision the engine is also compared with a model written from FORMAL_POLICY_SPEC alone, not from the engine or the resolver.
+
+| Test | Long run (2026-12-24, 30,000 pairs, release mode, 954 s) |
+|---|---|
+| `generated_projects_that_resolve_never_loosen_their_org` | 18,649 projects resolved, 11,351 refused; 745,960 requests, none looser than under the org, and the engine and the model agree on every one, for the org and for the effective policy. The merged rules alone would have been looser in 13,823 of them: 327 of the kind of U10-F2, 1,931 F3, 19 F4, 11,322 F5, 84 F6, 51 F7, 60 F8 and 29 of no named kind |
+| `an_org_layer_holds_under_any_policy` | 1,200,000 requests on unrelated pairs, none looser; 347,370 looser under the second policy alone |
+| `reroutes_and_raises_never_loosen_on_generated_policies` | 10,507 reroutes, each accepted where the target would accept the request directly and with the obligations it has there; 5,549,865 requests with an added taint, asserted label or detection, none looser than without it, 481,650 of them raising the class of a denied request |
+
+`cargo test` runs the same tests on fewer pairs; `AEGISQ_FLOOR_PAIRS` sets the number.
+
+**Negative controls.** They are built in. Each test evaluates the merged rules without the org layer as well, and the default run fails if the generator no longer reaches one of F2 to F8. Each counterexample of the review has a test that shows the loosening without the fix. The mutation run on the changed functions is in [MUTATION_TESTING.md](MUTATION_TESTING.md) section 3.
+
+**Not checked.** What the resolver should refuse: a project that resolves and whose merged rules are looser is now harmless, but its author is not told. A shared misreading: the specification, the model and the engine were written by the same agent. Whether the gateway uses the effective file with the right org policy: the floor is only as good as the org file inside it, and pinning the effective file is the operator's. More than three parts, more than two layers.
+
 ## 4. Plan
 
 Ordered by expected value per effort. **Gated** means the item needs a review or decision before it may start. The tool items need tools this environment does not have: Kani, CBMC, an SMT solver or TLC are not installed, and installing them needs network access the session may not have.
 
 | # | Item | Method | Bound and assumptions | Depends on |
 |---|---|---|---|---|
-| F-0 | Done 2026-12-21: FP-6 decided (option (a)), fixed in `engine.rs` and the reference model, and the full bound passes. Remaining: run the full bound on every engine change, for example as a scheduled CI job, since the default bound cannot see FP-6 | bounded exhaustive (E-1, E-2 at the full bound) as the acceptance test | as in 3.1 | G-SEC review of the `engine.rs` and `resolve.rs` change |
+| F-0 | Done 2026-12-21: FP-6 decided (option (a)), fixed in `engine.rs` and the reference model, and the full bound passes. Remaining: run the full bound on every engine change, for example as a scheduled CI job, since the default bound cannot see FP-6. The random floor tests of 3.3 likewise: the long run on every engine or resolver change | bounded exhaustive (E-1, E-2 at the full bound) as the acceptance test | as in 3.1 | G-SEC review of the `engine.rs` and `resolve.rs` change |
 | F-1 | **Partly done 2026-12-21 (3.2: E-8 to E-10, single-flow policies).** Remaining: three flows, and waivers and limits combined with two flows. Extend E-1 to E-6 to waivers (I-17: a waiver never lifts a default deny), limits (I-8), `warn` and `observe` modes, and three flows at the default bound if the run time allows | bounded exhaustive | as in 3.1, plus one waiver grant shape and one limit | — |
-| F-2 | **Done 2026-12-21 for projects of zero or one flow (3.2).** Remaining: projects of two flows, `require` clauses and project limits. E-7: resolver soundness (I-10), for every org and project pair of the universe, the effective policy decides each request at least as restrictively as the org | bounded exhaustive | org from the universe, a project of zero to two flows | — |
+| F-2 | **Done 2026-12-21 for projects of zero or one flow (3.2), and 2026-12-24 with changed bindings, hidden destinations and the org floor (3.3).** Remaining, exhaustively: projects of two flows, `require` clauses and project limits, which the random tests of 3.3 sample. E-7: resolver soundness (I-10), for every org and project pair of the universe, the effective policy decides each request at least as restrictively as the org | bounded exhaustive | org from the universe, a project of zero to two flows | — |
 | F-3 | Kani harnesses for `combine_transforms`, `merge_obligations`, `obligations_held` and `merge_equal`: for all decisions up to a size, the merge keeps both inputs' transforms and obligations and denies conflicting targets | bounded model check | decisions of at most 2 obligations and 2 rules | Kani installed; G-SEC review of any change to `engine.rs` needed for harnesses placed in it (harnesses in a separate test crate avoid that) |
 | F-4 | Kani harnesses for `source::windows` (every match of up to `WINDOW_OVERLAP` bytes lies wholly inside some window) and `dynamic::argument` (never panics; returns a substring) | bounded model check | strings up to a small length, with the constants reduced by a `cfg(kani)` override | Kani installed |
 | F-5 | **Done 2026-12-22 (`crates/aegisq-discovery/tests/coverage_conservation.rs`), with "at least one counter" instead of "exactly one".** 39 kinds of file: each alone, every set of two or three kinds (9,880 trees, one fixed layout each), and 100 random trees with a fixed seed. Every counter of a tree is the sum of its files' counters, and the tree is complete exactly when no file is a failure and one was analysed. It found DA-9. Not shown: kinds outside the 39, links and pruned directories (tested in `lib.rs`), that a file counted as analysed was understood. A file can be in two counters (a Swift file that holds a PEM block). Coverage conservation: every file under the scan root is analysed, a scope exclusion or a coverage failure, never more than one and never none | property test over generated trees, then bounded exhaustive over trees of up to 3 entries | file kinds from the completeness matrix | — |
@@ -269,4 +305,8 @@ cargo test -p aegisq-policy --test data_bounded -- --nocapture
 AEGISQ_BOUNDED=full cargo test --release -p aegisq-policy --test data_bounded -- --nocapture
 ```
 
-Both print the counts reported in 3.1 and 3.2. When the universe, the engine or these checks change, run the full bound again and add a row to the results table with the new revision. Old rows stay: they describe the revision they name.
+```sh
+AEGISQ_FLOOR_PAIRS=30000 cargo test --release -p aegisq-policy --test data_floor -- --nocapture
+```
+
+These print the counts reported in 3.1 to 3.3. When the universe, the engine or these checks change, run the full bound again and add a row to the results table with the new revision. Old rows stay: they describe the revision they name.

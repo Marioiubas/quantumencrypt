@@ -392,10 +392,10 @@ file, data-policy.md section 5.3). The other cells are defaults of the
 first release; an org changes them only in words in its org file, and
 `policy lint` must warn about every such change (a lint requirement on the
 change that accepts `pseudonymize`; today's lint warns only about
-`restricted` declassification). The policy engine in the command-line tool does
-not enforce the `restricted` rule for `redact` yet: a class that lists `redact`
-is accepted with a lint warning. That is a gap between code and this rule, not
-a permission (data-policy.md section 5.3).
+`restricted` declassification). The policy engine in the command-line tool enforces
+the `restricted` rule for every transform since 2026-12-24; a class that lists
+`redact` is still accepted, with a lint warning and no effect (data-policy.md
+section 5.3).
 
 | Class or category | What may reach a conventional external inference destination (a declared `llm` or `embedding` destination with `tee = "none"`) |
 |---|---|

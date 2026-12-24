@@ -1,6 +1,6 @@
 # Mutation testing of the data-policy engine
 
-Status: **configured, and run on `engine.rs` and `resolve.rs` by the implementing agent on 2026-12-21 and 2026-12-22.** Nobody independent has reviewed this document, the configuration or the triage below. RELEASE_ACCEPTANCE_MATRIX item A-6.
+Status: **configured, and run on `engine.rs` and `resolve.rs` by the implementing agent on 2026-12-21 and 2026-12-22.** Both files changed on 2026-12-24 (the review of 2026-12-23): only the changed functions of `engine.rs` were run again, and the full run has **not** been repeated on the new code (section 3). Nobody independent has reviewed this document, the configuration or the triage below. RELEASE_ACCEPTANCE_MATRIX item A-6.
 
 Mutation testing makes many small, deliberate changes ("mutants") to the code. Each one, for example, replaces `<` with `<=`, makes a function return a default value, or deletes a `!`. The tests are then run against each mutant:
 
@@ -19,10 +19,10 @@ What a run does not show:
 |---|---|
 | Tool | cargo-mutants 27.1.0 (`cargo install --locked cargo-mutants@27.1.0`) |
 | Scope | `crates/aegisq-policy/src/data/engine.rs` (the decision engine) and `crates/aegisq-policy/src/data/resolve.rs` (the resolver), in `.cargo/mutants.toml` |
-| Tests run against each mutant | every test of `aegisq-policy`, including the bounded checks E-1 to E-10 at their default bound ([FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md)). The CLI tests in `aegisq-cli` are not run |
+| Tests run against each mutant | every test of `aegisq-policy`, including the bounded checks E-1 to E-11 at their default bound ([FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md)). The CLI tests in `aegisq-cli` are not run |
 | Build profile | `[profile.mutants]` in `Cargo.toml`: the test profile with `opt-level = 1` and no debug info, to make each mutant's test run shorter |
 | Timeout | 3 × the unmutated test time (cargo-mutants' `timeout_multiplier`) |
-| Mutants | engine.rs 339, resolve.rs 540 (`cargo mutants --list`) |
+| Mutants | engine.rs 337, resolve.rs 551 (`cargo mutants --list`, 2026-12-24; 339 and 540 at the runs of section 3) |
 
 cargo-mutants works on a copy of the tree. No mutant is ever written into the repository, so the G-SEC-gated files `engine.rs` and `resolve.rs` are not changed.
 
@@ -56,7 +56,9 @@ A mutant can also make the code use memory without end. Set a limit in the shell
 ulimit -v 8388608
 ```
 
-Entries are matched by file and mutation, not by line, so an unrelated edit does not unlist one. One entry covers one survivor: two mutants of one function can share a description (`replace && with || in evaluate_at` occurs at two lines of `engine.rs`), and listing the description once does not cover a second survivor with it.
+Entries are matched by file, line, column and mutation. Two mutants of one function can share a description (`replace && with || in evaluate_at` occurred at two lines of `engine.rs`), and an entry's reason is about one of them. Until 2026-12-24 entries had no position, so a new survivor could take the place of an accepted one with the same description, and nothing said so (MUT-F2 of the review of 2026-12-23).
+
+An edit above an entry therefore moves it, and the entry must be corrected. That does not need a run: `cargo xtask mutants` refuses to start, and the xtask unit test `the_survivors_list_parses_and_every_entry_stands_in_the_source` fails, when the operator, guard or match arm that an entry names is not at its position. (For a replaced function body only the position itself is checked.) When a survivor is unlisted but the same mutation is listed at another place, the message names that place. Before correcting a position, check that the reason still holds there.
 
 `--iterate` resumes an interrupted run in the same `--out` directory, or re-tests a run's survivors against new tests: cargo-mutants skips the mutants that directory's last run caught or found unviable. Each run rewrites `mutants.out`, so the results of a resumed run are the sum of its runs (section 3 gives them by run).
 
@@ -134,6 +136,27 @@ Before this full run, only the 55 mutants on the lines the fix changed had been 
 
 Line numbers in the `resolve.rs` table of section 4 are those before the fix; `survivors.txt` has the current ones.
 
+### engine.rs after the review of 2026-12-23: the changed functions only, 2026-12-24
+
+The fixes for the review rewrote much of the decision (every class, both layers, reroute targets judged as direct requests). The 162 mutants in the functions they changed (of 337 in the file) were run with `cargo mutants` directly, on `engine.rs` as of `9c99f53`, with the tests of `1710198`:
+
+| | Mutants |
+|---|---|
+| Caught | 123 |
+| Unviable (do not compile) | 16 |
+| Missed | 0 |
+| Selected, but not run to a result | 23 |
+| Timed out | 0 |
+| **Selected** | **162** |
+
+1. **Run 1** (`mutants` profile), the unit tests, `data_floor.rs` with 60 generated pairs, `data_engine.rs` and `data_per_part.rs`: 16 caught, 2 unviable. It was stopped because the machine was shared and each mutant took minutes.
+2. **Run 2** (`--iterate`, `dev` profile), `data_floor.rs` alone, on what was left. Its misses were no result yet: that file does not check the order of rules, the coverage record or the transform-failure rule, which `data_engine.rs` does.
+3. **Run 3** (`--iterate`, `dev` profile), the unit tests, `data_engine.rs` and `data_per_part.rs`, on what run 2 missed or did not reach.
+
+The bounded checks, `data_resolve.rs` and the other test files were left out for time, so a mutant missed here may be caught by the full test set.
+
+**Not measured:** the other 175 mutants of `engine.rs`, and all 551 of `resolve.rs`, have not been run since the change. The tables above are for earlier code and do not carry over. A full run is needed before this document may claim a result for the current code.
+
 ## 4. Triage of survivors
 
 Each missed or timed-out mutant is either:
@@ -162,6 +185,8 @@ Sixteen survivors were killed with tests, all in `crates/aegisq-policy/tests/`. 
 | `&&` → `\|\|` in the reroute protections (1114); `take_target` match arms deleted (1260, 1261) | a reroute (I-24) declassified wrongly | `a_reroute_declassifies_only_as_far_as_both_sides_take_it` |
 
 The two most serious are 1184 and 1487: each turned a deny into something less restrictive. No existing test, the bounded checks E-1 to E-10 included, noticed them. The bounded checks do not generate limit waivers that name another limit, or kill-switch fallbacks for denied requests.
+
+(This table and the list below are about the code before 2026-12-24. Its eight entries are no longer in `survivors.txt`, because the code they were about is gone.)
 
 Run 3 left nine survivors (agent-triaged 2026-12-21, unreviewed):
 
@@ -203,7 +228,16 @@ Run 4 left twelve survivors (agent-triaged 2026-12-22, unreviewed), with their r
 - **Ten are provisionally equivalent.**
 - **Two are not equivalent, and accepted:** they change by a little when the check gives up on a pair that is too large (`>` → `>=` in `step`; one step fewer for each decision). It still refuses such a pair.
 
-The FP-7 fix removed the line of the second accepted one, and added one provisionally equivalent survivor (`<=` → `>` in `distinct_lists`). The full run after the fix removed two more (section 3). The list has ten entries for `resolve.rs`: nine provisionally equivalent and one accepted. The reason given for the entry in `reference_decision_parts` named line 1259; the survivor is at line 1262, and the reason now says so.
+The FP-7 fix removed the line of the second accepted one, and added one provisionally equivalent survivor (`<=` → `>` in `distinct_lists`). The full run after the fix removed two more (section 3), which left ten entries for `resolve.rs`. This section then counted nine of them as provisionally equivalent and one as accepted. That was wrong (MUT-F1 of the review of 2026-12-23): `>` → `>=` in `changes` was not equivalent either, as its own reason said. It takes an unchanged `default_class` for a raised one and searches every class again, which can push a large policy over the step limit and so refuse it.
+
+Both now have a test in `resolve.rs`, and their entries are gone:
+
+| Mutant | Test |
+|---|---|
+| `>` → `>=` in `Checker::step` | `the_step_limit_is_the_last_number_allowed` |
+| `>` → `>=` in `changes` | `a_default_class_the_project_only_restates_is_no_change` |
+
+Eight entries are left for `resolve.rs`, all provisionally equivalent.
 
 **Two claims of equivalence were wrong.** The implementing agent had first judged the `witness_sets` guard (1760) and the merge of keyed entries (810) equivalent by reasoning. A test written for another mutant killed the first, which loosens the check. Checking the second against the code showed that it can change the effective policy's text. The other claims were then checked against the code again, by the same agent. This is why the list is provisional: an independent reviewer should try to break each entry.
 

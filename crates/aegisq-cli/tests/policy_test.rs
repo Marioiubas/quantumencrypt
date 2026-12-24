@@ -94,10 +94,12 @@ fn w1_19c_uncategorised_content_matched_only_by_a_flow_without_categories_is_den
     let v = json(&out);
     let failed: Vec<&serde_json::Value> = v["cases"].as_array().unwrap().iter().filter(|c| c["passed"] == false).collect();
     // The restricted reroute to the internal model fails as well: the
-    // rerouted request is uncategorised content there too.
+    // rerouted request is uncategorised content there too. So does that
+    // reroute under an asserted label: denied as before, but by the failed
+    // reroute.
     let ids: Vec<&str> = failed.iter().filter_map(|c| c["id"].as_str()).collect();
-    assert_eq!(ids, vec!["a-listed-asserter-raises-the-class", case], "{v:#}");
-    let c = failed[1];
+    assert_eq!(ids, vec!["restricted-content-is-rerouted", "a-listed-asserter-raises-the-class", case], "{v:#}");
+    let c = failed[2];
     let rules: Vec<&str> = c["decision"]["rules"].as_array().unwrap().iter().filter_map(|r| r.as_str()).collect();
     assert_eq!(c["decision"]["outcome"], "deny", "{c:#}");
     // The default deny decides; the flow without categories matched.

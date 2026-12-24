@@ -1649,11 +1649,15 @@
     },
     "ResolvedFrom": {
       "additionalProperties": false,
-      "description": "The files an effective policy was resolved from.",
+      "description": "The files an effective policy was resolved from. The org policy is\ncarried whole: the engine decides every request by it too, so that the\neffective policy can never be looser, whatever the rest of it says.",
       "properties": {
         "child_sha256": {
           "description": "SHA-256 of the project policy file, 64 hexadecimal digits.",
           "pattern": "^[0-9a-fA-F]{64}$",
+          "type": "string"
+        },
+        "parent": {
+          "description": "The org policy file, byte for byte; its SHA-256 is `parent_sha256`.",
           "type": "string"
         },
         "parent_sha256": {
@@ -1664,7 +1668,8 @@
       },
       "required": [
         "parent_sha256",
-        "child_sha256"
+        "child_sha256",
+        "parent"
       ],
       "type": "object"
     },

@@ -66,6 +66,13 @@ fn policy(text: &str) -> Box<DataPolicy> {
     }
 }
 
+/// The effective text without the copy of the org file it carries.
+fn merged(r: &Resolved) -> String {
+    let mut t: toml::Table = toml::from_str(&r.text).unwrap();
+    assert!(t["resolved_from"].as_table_mut().unwrap().remove("parent").is_some());
+    toml::to_string(&t).unwrap()
+}
+
 // ---------------------------------------------------------------------------
 // The effective policy
 
@@ -159,8 +166,48 @@ fn an_effective_policy_needs_its_provenance() {
     // resolved_from and hide_destinations belong to their own levels.
     let o = org_with("default_class = \"confidential\"", "default_class = \"confidential\"\nhide_destinations = [\"anthropic-us\"]");
     assert!(format::parse(o.as_bytes()).unwrap_err().to_string().contains("hide_destinations belongs to a project policy"));
-    let c = project(&org, &format!("[resolved_from]\nparent_sha256 = \"{0}\"\nchild_sha256 = \"{0}\"\n", "0".repeat(64)));
+    let c = project(&org, &format!("[resolved_from]\nparent_sha256 = \"{0}\"\nchild_sha256 = \"{0}\"\nparent = \"\"\n", "0".repeat(64)));
     assert!(format::parse(c.as_bytes()).unwrap_err().to_string().contains("resolved_from belongs to an effective policy"));
+}
+
+#[test]
+fn an_effective_policy_carries_its_org_policy_word_for_word() {
+    // The org's own decision is the floor of the effective one (S-11.6), so
+    // the file carries it, whatever its line ends and quotes.
+    for org in [org(), org().replace('\n', "\r\n"), format!("\n\n{}\n# '\u{27}\u{27} \"\"\" \\ \\u0041 \u{e9}\t.  \n\n", org())] {
+        let r = ok(&org, &project(&org, ""));
+        assert_eq!(r.policy.file.resolved_from.as_ref().unwrap().parent, org);
+        let read = policy(&r.text);
+        let floor = read.org.as_ref().expect("the org policy is read with it");
+        assert_eq!((floor.sha256.as_str(), floor.level()), (sha256_hex(org.as_bytes()).as_str(), Level::Org));
+        assert!(policy(&org).org.is_none());
+    }
+}
+
+#[test]
+fn an_effective_policy_whose_org_policy_is_changed_or_missing_is_refused() {
+    let org = org();
+    let r = ok(&org, &project(&org, ""));
+    let edit = |f: &dyn Fn(&mut toml::Table)| {
+        let mut t: toml::Table = toml::from_str(&r.text).unwrap();
+        f(t["resolved_from"].as_table_mut().unwrap());
+        format::parse(toml::to_string(&t).unwrap().as_bytes()).map(|_| ()).unwrap_err().to_string()
+    };
+    // A file written before the copy was added: resolve it again.
+    let e = edit(&|t| drop(t.remove("parent")));
+    assert!(e.contains("missing field `parent`"), "{e}");
+    // One word changed: the digest no longer matches.
+    let looser = org.replacen("outcome = \"reroute\"\nreroute_to = \"internal-llm\"", "outcome = \"allow\"", 1);
+    let e = edit(&|t| drop(t.insert("parent".into(), looser.clone().into())));
+    assert!(e.contains("parent"), "{e}");
+    // A project or effective policy, or no policy, is no floor.
+    for text in [project(&org, ""), r.text.clone(), "schema_version = 2\n".to_string(), String::new()] {
+        let e = edit(&|t| {
+            t.insert("parent".into(), text.clone().into());
+            t.insert("parent_sha256".into(), sha256_hex(text.as_bytes()).into());
+        });
+        assert!(e.contains("parent"), "{e}");
+    }
 }
 
 #[test]
@@ -324,10 +371,10 @@ fn p24_hiding_a_reroute_or_fallback_target_is_refused() {
         .replacen("outcome = \"reroute\"\nreroute_to = \"internal-llm\"", "outcome = \"deny\"", 1);
     let r = ok(&o, &project(&o, "hide_destinations = [\"internal-llm\"]\n"));
     assert!(r.policy.destination("internal-llm").is_none());
-    assert!(!r.text.contains("internal-llm"), "{}", r.text);
+    assert!(!merged(&r).contains("internal-llm"), "{}", r.text);
     // Hiding an unprotected destination removes it and its references.
     let r = ok(&org, &project(&org, "hide_destinations = [\"anthropic-us\"]\n"));
-    assert!(r.policy.destination("anthropic-us").is_none() && !r.text.contains("anthropic-us"));
+    assert!(r.policy.destination("anthropic-us").is_none() && !merged(&r).contains("anthropic-us"));
     // A project cannot hide what the org does not declare, nor refer to what it hid.
     assert!(refused(&org, &project(&org, "hide_destinations = [\"nowhere\"]\n")).contains(&"unknown-destination"));
     let child = project(
@@ -1501,7 +1548,7 @@ fn reference_a_flow_waiver_does_not_keep_a_lapsed_declaration() {
         (d.outcome, d.waivers)
     };
     assert_eq!(at(""), (format::Outcome::Deny, vec![]));
-    assert_eq!(at(&w("keep-us", "destination", "destination = [\"anthropic-us\"]")), (format::Outcome::Allow, vec![]));
+    assert_eq!(at(&w("keep-us", "destination", "destination = [\"anthropic-us\"]")), (format::Outcome::Allow, vec!["keep-us".to_string()]));
     let warn = w("warn-us", "flow", "class = [\"internal\"], destination = [\"anthropic-us\"], outcome = \"warn\"");
     assert_eq!(at(&warn), (format::Outcome::Warn, vec!["warn-us".to_string()]));
 }
@@ -1537,12 +1584,12 @@ fn a_projects_destination_replaces_the_orgs_entry_as_written() {
     // depends on the project's entry alone.
     let written = "training_use = \"excluded-by-contract\"\ntee = \"none\"\ncredential_ref";
     let org = org_with("training_use = \"excluded-by-contract\"\ncredential_ref", written);
-    assert!(ok(&org, &project(&org, "")).text.contains("tee = \"none\""));
+    assert!(merged(&ok(&org, &project(&org, ""))).contains("tee = \"none\""));
     let start = org.find("[[destination]]\nid = \"openai-eu-gpt\"").unwrap();
     let end = start + org[start..].find("[[destination]]\nid = \"anthropic-us\"").unwrap();
     let entry = org[start..end].replace("tee = \"none\"\n", "").replace("review_by = 2027-11-30", "review_by = 2027-06-30");
     let r = ok(&org, &project(&org, &entry));
-    assert!(r.text.contains("review_by = 2027-06-30") && !r.text.contains("tee ="), "{}", r.text);
+    assert!(merged(&r).contains("review_by = 2027-06-30") && !merged(&r).contains("tee ="), "{}", r.text);
 }
 
 /// A flow waiver for confidential data to anthropic-us, where the fixture's
@@ -1896,4 +1943,40 @@ fn reference_a_reroute_carries_only_the_transform_flows_as_protections() {
         None,
     );
     assert_eq!((d.outcome, d.reroute_to), (format::Outcome::Reroute, Some("internal-llm".to_string())));
+}
+
+#[test]
+fn f14_the_glob_comparisons_of_bindings_are_bounded() {
+    // An org binding with 256 patterns and a project whose bindings list
+    // 15,360 literals: each literal compiled every pattern again, and 105 kB
+    // did not finish in 60 s of a release build.
+    let bind = |id: &str, values: Vec<String>, class: &str| {
+        format!("\n[[source]]\nid = \"{id}\"\nmatch = {{ path = [{}] }}\nclass = \"{class}\"\n", values.join(", "))
+    };
+    let globs = (0..256).map(|i| if i == 255 { "\"m*\"".to_string() } else { format!("\"g{i}-*\"") }).collect();
+    let o = org() + &bind("many-paths", globs, "restricted");
+    let start = std::time::Instant::now();
+    let mut body = String::new();
+    for b in 0..60 {
+        body += &bind(&format!("p{b}"), (0..256).map(|i| format!("\"m{b}-{i}\"")).collect(), "restricted");
+    }
+    // Whether it resolves or is too large to check, it says so soon.
+    let r = resolve::resolve(o.as_bytes(), project(&o, &body).as_bytes());
+    assert!(matches!(r, Ok(_) | Err(ResolveError::TooComplex)), "{:?}", r.err());
+    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
+
+    // 4,000 patterns against 400 bindings of literals: counted as steps, so
+    // refused rather than left running.
+    let mut o = org();
+    for b in 0..15 {
+        o += &bind(&format!("o{b}"), (0..256).map(|i| format!("\"{b}-{i}-*\"")).collect(), "restricted");
+    }
+    let mut body = String::new();
+    for b in 0..200 {
+        body += &bind(&format!("p{b}"), (0..100).map(|i| format!("\"z{b}-{i}\"")).collect(), "restricted");
+    }
+    let start = std::time::Instant::now();
+    let r = resolve::resolve(o.as_bytes(), project(&o, &body).as_bytes());
+    assert!(matches!(r, Ok(_) | Err(ResolveError::TooComplex)), "{:?}", r.err());
+    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
 }

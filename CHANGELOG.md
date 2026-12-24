@@ -38,6 +38,17 @@ The reports are in docs/review/ai/2026-12-23/. The fixes make a new candidate, w
 - **Evidence** of a chained call has no space before the dot, and a match in a chain is reported on its own line.
 - **A scan that was complete can now be incomplete**, and then fails a gate with `--fail-on`: source code with NUL bytes, repositories with `*.tfvars` or `terragrunt.hcl`, images whose manifest does not match its digest, signed JARs (their PKCS#7 signature files are not read), and key files in forms AegisQ does not read.
 
+### Data policy: a project can no longer loosen its org (experimental)
+
+- The review of 2026-12-23 found project files that the resolver accepted and that loosened the org policy. An effective policy now carries its org policy word for word (`resolved_from.parent`), and the engine decides every request by both; the more restrictive decision stands. **Effective policies written before must be resolved again.**
+- A reroute target is judged as a direct request to it would be, at every class and for every part, and the obligations of both destinations apply.
+- No transform lowers `restricted` data (provisional: the owner has decision 6 of the design open).
+- An asserted label or a session taint can no longer lift a deny.
+- `policy test --fail-on-change loosening` also fails when a protection is lost while the outcome gets stricter.
+- Parse errors repeat no input text; more credential shapes are refused in policy and fixture files; `waivers.max_days`, a single spelling of endpoints and a limit of 4,096 distinct wildcard patterns are enforced when a file is read.
+- `cargo xtask mutants` matches accepted survivors by line and column.
+- The P0a designs are revised after the same review. The gateway, the vault and the ledger are not built, and the revision is not approved.
+
 ### Security qualification: a frozen candidate, and which fuzzing hours count
 
 No behaviour of `aegisq` changes here.
