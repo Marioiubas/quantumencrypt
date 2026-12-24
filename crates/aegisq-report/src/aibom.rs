@@ -199,6 +199,13 @@ fn properties(group: &[&AiAsset]) -> Vec<Value> {
     if let Some(pkg) = &first.package {
         p.push(prop("aegisq:mcp.package", pkg));
     }
+    // Where an SDK sends its requests. A service has its `endpoints`; a
+    // component of CycloneDX has no field for it, and occurrences with
+    // several are one component.
+    if matches!(element(first), Element::Component(_)) {
+        let to: std::collections::BTreeSet<String> = group.iter().filter_map(|a| a.endpoint.as_ref()).map(ToString::to_string).collect();
+        p.extend(to.into_iter().map(|e| prop("aegisq:ai.endpoint", e)));
+    }
     p.extend(first.env.iter().map(|n| prop("aegisq:mcp.env", n)));
     p.extend(first.headers.iter().map(|n| prop("aegisq:mcp.header", n)));
     let mut notes: Vec<&String> = group.iter().flat_map(|a| &a.notes).collect();
@@ -372,6 +379,28 @@ mod tests {
             stdio,
             asset(AiKind::AiCredential, "openai-project-key", ".env", 1),
         ]
+    }
+
+    /// Where an SDK sends its requests was only in its `bom-ref`; and of two
+    /// occurrences that are one component, only the first was kept.
+    #[test]
+    fn a_component_says_every_endpoint() {
+        let to = |host: &str, line| {
+            let mut a = asset(AiKind::AiSdk, "openai", "app.py", line);
+            a.version = Some("1.40.0".into());
+            a.endpoint = Some(AiEndpoint { scheme: "https".into(), host: host.into(), port: None });
+            a
+        };
+        let doc = to_aibom_reproducible(&report(vec![to("llm.example", 1), to("api.example", 2), to("llm.example", 3)]));
+        let said: Vec<&str> = doc["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|c| c["properties"].as_array().unwrap())
+            .filter(|p| p["name"] == "aegisq:ai.endpoint")
+            .map(|p| p["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(said, ["https://api.example", "https://llm.example"]);
     }
 
     #[test]

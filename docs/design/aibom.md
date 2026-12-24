@@ -164,7 +164,7 @@ Proposed mapping (each CycloneDX field name below to confirm against the vendore
 
 | AIBOM kind | CycloneDX element | Key fields |
 |---|---|---|
-| `ai-sdk`, `agent-framework`, `vector-db` (client library) | `components[]`, `type: "library"` | `name`, `version`, `purl`, properties `aegisq:ai.kind`, `aegisq:ai.provider` |
+| `ai-sdk`, `agent-framework`, `vector-db` (client library) | `components[]`, `type: "library"` | `name`, `version`, `purl`, properties `aegisq:ai.kind`, `aegisq:ai.provider`, and one `aegisq:ai.endpoint` (`scheme://host[:port]`) for each address the code gives the client (a component has no `endpoints`) |
 | `ai-model` | `components[]`, `type: "machine-learning-model"` | `name` = model identifier only. No `modelCard`: AegisQ knows nothing about training data or evaluation and MUST NOT fill it with guesses |
 | `ai-endpoint` | `services[]` | `name`, `provider.name` (attribution only), `endpoints` = normalised `scheme://host[:port]`, `x-trust-boundary: true` for external hosts (field name to confirm) |
 | `mcp-server` with an endpoint, whatever its declared transport (a URL-only server without `type` included; W1-18a, PR-outputs-1) | `services[]` | As endpoints, plus properties `aegisq:mcp.transport` |
