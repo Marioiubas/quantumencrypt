@@ -228,6 +228,9 @@ fn a_line_after_a_call_or_among_names_stays() {
     for text in [
         "tok = jwt.encode(payload, key)\n>names = [\"tiger-lily\", \"md5\"]",
         "tok = jwt.encode(\n    payload,\n>    key, algorithm=\"HS256\")",
+        "    cookie: Some(PayloadU16::new(vec![1, 2, 3])),\n>    signature_schemes: Some(vec![Scheme::RSA_PKCS1_SHA1]),",
+        "    password: None,\n>    cipher_suites: suites,",
+        "f(password=None,\n>  digest=md5, name=key_name)",
         "c = createCipheriv(\n>  \"aes-128-cbc\", key, iv)",
         "Cipher.getInstance(\n>   \"DES/ECB/PKCS5Padding\", \"SunJCE\")",
         "password = read()\n>log(\"tiger-lily\"); md5(x)",

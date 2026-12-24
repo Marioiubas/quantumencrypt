@@ -1605,7 +1605,8 @@ const KEYED_CAPITALS: &[&str] = &["IDEA", "CAST", "SEED", "ARIA", "MAC", "SM4"];
 /// (`KeyStore.getInstance("JKS").load(in, "...")`). Not `update`: that is the
 /// message.
 const KEYED_METHODS: &[&str] = &["init", "load", "store", "getkey", "setkeyentry", "setentry", "getentry"];
-/// Calls whose first argument names an algorithm.
+/// Calls whose first argument names an algorithm. Not `pbkdf2_hmac`: in Rust
+/// it is the password, in Python the hash, of which the known names stay.
 const SELECTING_CALLS: &[&str] = &[
     "getinstance",
     "createcipheriv",
@@ -1616,7 +1617,6 @@ const SELECTING_CALLS: &[&str] = &[
     "createhash",
     "hash_hmac",
     "hash_pbkdf2",
-    "pbkdf2_hmac",
     "getcipher",
     "getmac",
     "getdigest",
@@ -2152,7 +2152,14 @@ impl<'a> Reader<'a> {
         let (before, literal) = if inside {
             (self.within.1.clone(), Some((self.within.0, self.within.2.clone())))
         } else {
-            (if marked { self.around() } else { String::new() }, None)
+            let mut before = if marked { self.around() } else { String::new() };
+            // After a comma no word is the name's value, only a literal is:
+            // `cookie: None,` and then `signature_schemes: ...`.
+            let last = self.s.as_bytes()[at.saturating_sub(64)..at].iter().rfind(|c| !c.is_ascii_whitespace());
+            if before.ends_with('=') && last == Some(&b',') {
+                before.push_str("0,");
+            }
+            (before, None)
         };
         if let Some(places) = &mut self.places {
             places.push(Place { at, before, literal });
