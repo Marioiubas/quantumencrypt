@@ -273,14 +273,20 @@ fn a_name_that_is_bound_again_in_another_spelling_has_no_value() {
 /// U2b-11: what a wrapper passes on is known only if nothing changes it.
 #[test]
 fn a_wrapper_that_can_change_its_arguments_is_not_followed() {
-    analysed("a.py", "@swap\ndef k(bits, e):\n    return RSA.generate(bits, e)\nk(4096, 1024)\n", &["3 RSA"]);
+    // Helper following names the algorithm at the call, and also no size.
+    let helpers = cfg!(feature = "experimental-helpers");
+    analysed(
+        "a.py",
+        "@swap\ndef k(bits, e):\n    return RSA.generate(bits, e)\nk(4096, 1024)\n",
+        if helpers { &["3 RSA", "4 RSA"] } else { &["3 RSA"] },
+    );
     analysed(
         "a.py",
         "@functools.lru_cache(maxsize=None)\ndef k(bits):\n    return RSA.generate(bits)\nk(1024)\n",
         &["3 RSA", "4 RSA-1024"],
     );
     let js = "function k(bits, e) {\n  arguments[0] = e;\n  return crypto.generateKeyPairSync('rsa', { modulusLength: bits });\n}\nk(4096, 1024);\n";
-    analysed("a.js", js, &["3 RSA"]);
+    analysed("a.js", js, if helpers { &["3 RSA", "5 RSA"] } else { &["3 RSA"] });
 }
 
 /// U2b-11: preprocessor text is not code.
