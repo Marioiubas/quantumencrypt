@@ -1128,11 +1128,19 @@ mod tests {
     #[test]
     #[cfg(feature = "ast")]
     fn a_long_string_full_of_quoted_names_is_read_in_linear_time() {
-        let src = format!("x='{}';\ncrypto.createHash('md5');\n", "\"EdDSA\"".repeat(100_000));
+        // Small enough to be parsed within the budget by a debug build: the
+        // line rules alone never look for the start of a string.
+        let src = format!("x='{}';\ncrypto.createHash('md5');\n", "\"EdDSA\"".repeat(200_000 / 7));
+        let mut stats = crate::ScanStats::default();
         let started = std::time::Instant::now();
-        let f = crate::scan_bytes("a.js", src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, &mut Default::default());
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        let f = crate::scan_bytes_with("a.js", src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, true, &mut stats);
+        assert!(started.elapsed() < std::time::Duration::from_secs(8), "{:?}", started.elapsed());
         assert!(f.iter().any(|f| f.location.line == Some(2)), "{f:?}");
+        if stats.syntax_fallbacks > 0 {
+            eprintln!("the file was not parsed in time; this run says nothing about U2b-2");
+            return;
+        }
+        assert!(f.iter().all(|f| f.location.line == Some(2)), "names inside a longer string: {f:?}");
     }
 
     #[test]
