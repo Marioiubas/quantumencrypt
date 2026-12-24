@@ -2,7 +2,7 @@
 
 use super::Syntax;
 #[cfg(feature = "ast")]
-use super::{engine::named_children, Bindings, Ctx};
+use super::{engine::named_children, Bindings, Ctx, Scope};
 use crate::source::Rule;
 #[cfg(feature = "ast")]
 use tree_sitter::{Language, Node};
@@ -25,6 +25,26 @@ impl Syntax for Go {
 
     fn is_call(&self, kind: &str) -> bool {
         kind == "call_expression"
+    }
+
+    #[cfg(feature = "ast")]
+    fn scope<'t>(&self, _cx: &Ctx<'_>, n: Node<'t>) -> Option<(Node<'t>, Scope)> {
+        matches!(
+            n.kind(),
+            "block"
+                | "function_declaration"
+                | "method_declaration"
+                | "func_literal"
+                | "if_statement"
+                | "for_statement"
+                | "expression_switch_statement"
+                | "type_switch_statement"
+                | "expression_case"
+                | "default_case"
+                | "type_case"
+                | "communication_case"
+        )
+        .then_some((n, Scope::Sequence))
     }
 
     fn is_argument_list(&self, kind: &str) -> bool {
@@ -94,13 +114,13 @@ impl Syntax for Go {
             }
             "function_declaration" => {
                 if let Some(name) = field("name") {
-                    b.define(cx.text(name));
+                    b.define(cx.name(name));
                 }
             }
             "parameter_declaration" | "variadic_parameter_declaration" => {
                 let mut c = n.walk();
                 for name in n.children_by_field_name("name", &mut c) {
-                    b.poison(cx.text(name));
+                    b.poison(cx.name(name));
                 }
             }
             _ => {}

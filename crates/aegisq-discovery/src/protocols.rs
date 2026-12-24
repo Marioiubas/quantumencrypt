@@ -258,7 +258,7 @@ fn weak_versions(tokens: &[&str]) -> Vec<String> {
 
 /// What one entry of an OpenSSL cipher list offers: a suite, or a keyword that
 /// selects suites (openssl-ciphers(1), "CIPHER STRINGS").
-fn cipher_list_entry(entry: &str) -> Vec<Algorithm> {
+pub(crate) fn cipher_list_entry(entry: &str) -> Vec<Algorithm> {
     match entry.to_ascii_lowercase().as_str() {
         // Suites without authentication, which use DH or ECDH.
         "anull" => return vec![alg::dh(None), alg::ecdh(None)],

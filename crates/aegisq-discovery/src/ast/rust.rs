@@ -35,7 +35,7 @@
 
 use super::Syntax;
 #[cfg(feature = "ast")]
-use super::{engine::named_children, Bindings, Ctx};
+use super::{engine::named_children, Bindings, Ctx, Scope};
 use crate::source::{rule, Algo, Lang, Rule};
 use aegisq_core::algorithm::{self as alg, Algorithm};
 use aegisq_core::Confidence::{High as H, Medium as M};
@@ -204,6 +204,32 @@ impl Syntax for Rust {
         kind == "call_expression"
     }
 
+    /// A module sees only what it takes in with `use super::*`.
+    #[cfg(feature = "ast")]
+    fn scope<'t>(&self, cx: &Ctx<'_>, n: Node<'t>) -> Option<(Node<'t>, Scope)> {
+        match n.kind() {
+            "function_item" => Some((n, Scope::Function)),
+            "block" | "closure_expression" | "match_arm" => Some((n, Scope::Sequence)),
+            "impl_item" | "trait_item" => Some((n, Scope::Members)),
+            "mod_item" => {
+                let body = n.child_by_field_name("body")?;
+                let globs: Vec<&str> = named_children(body)
+                    .into_iter()
+                    .filter(|c| c.kind() == "use_declaration")
+                    .map(|c| cx.text(c))
+                    .filter(|u| u.contains('*'))
+                    .collect();
+                let outer = !globs.is_empty() && globs.iter().all(|u| u.trim_end_matches([';', ' ']).ends_with("use super::*"));
+                Some((n, if outer { Scope::Block } else { Scope::Module }))
+            }
+            _ => None,
+        }
+    }
+
+    fn plain_name<'a>(&self, text: &'a str) -> &'a str {
+        text.strip_prefix("r#").unwrap_or(text)
+    }
+
     fn is_argument_list(&self, kind: &str) -> bool {
         kind == "arguments"
     }
@@ -241,13 +267,16 @@ impl Syntax for Rust {
     fn collect_bindings(&self, cx: &Ctx<'_>, n: Node<'_>, b: &mut Bindings) {
         let field = |f: &str| n.child_by_field_name(f);
         match n.kind() {
+            // An item is seen in all of its block, before it as well.
             "const_item" => {
                 if let Some(name) = field("name") {
+                    b.seen_early(name.start_byte());
                     cx.bind_or_poison(b, name, field("value"));
                 }
             }
             "static_item" => {
                 if let Some(name) = field("name") {
+                    b.seen_early(name.start_byte());
                     let value = if has_mut(n) { None } else { field("value") };
                     cx.bind_or_poison(b, name, value);
                 }
@@ -269,14 +298,21 @@ impl Syntax for Rust {
                 }
             }
             "use_declaration" => cx.poison_identifiers(n, b),
+            // What a macro does with a name it is given is not known; a
+            // definition among its tokens (`cfg_if!`) can bind one again.
+            "macro_invocation" if !field("macro").is_some_and(|m| only_reads(cx.text(m))) => {
+                for tokens in named_children(n).into_iter().filter(|c| c.kind() == "token_tree") {
+                    cx.poison_identifiers(tokens, b);
+                }
+            }
             "function_item" => {
                 if let Some(name) = field("name") {
-                    b.define(cx.text(name));
+                    b.define(cx.name(name));
                 }
             }
             "const_parameter" => {
                 if let Some(name) = field("name") {
-                    b.poison(cx.text(name));
+                    b.poison(cx.name(name));
                 }
             }
             // The pattern of a match arm, not its guard.
@@ -294,7 +330,7 @@ impl Syntax for Rust {
             // `Cfg { bits }` in a pattern binds `bits`.
             "field_pattern" => {
                 if let Some(name) = named_children(n).into_iter().find(|c| c.kind() == "shorthand_field_identifier") {
-                    b.poison(cx.text(name));
+                    b.poison(cx.name(name));
                 }
             }
             "reference_expression" if has_mut(n) => {
@@ -310,6 +346,49 @@ impl Syntax for Rust {
     fn rules(&self) -> &'static [Rule] {
         RULES
     }
+}
+
+/// Whether macro `name` is one of the standard library, `log`, `tracing` or
+/// `anyhow` that only read their arguments.
+#[cfg(feature = "ast")]
+fn only_reads(name: &str) -> bool {
+    matches!(
+        name.rsplit("::").next().unwrap_or(name).trim(),
+        "print"
+            | "println"
+            | "eprint"
+            | "eprintln"
+            | "format"
+            | "format_args"
+            | "write"
+            | "writeln"
+            | "panic"
+            | "dbg"
+            | "vec"
+            | "assert"
+            | "assert_eq"
+            | "assert_ne"
+            | "debug_assert"
+            | "debug_assert_eq"
+            | "debug_assert_ne"
+            | "matches"
+            | "todo"
+            | "unimplemented"
+            | "unreachable"
+            | "concat"
+            | "stringify"
+            | "trace"
+            | "debug"
+            | "info"
+            | "warn"
+            | "error"
+            | "log"
+            | "anyhow"
+            | "bail"
+            | "ensure"
+            | "try"
+            | "json"
+    )
 }
 
 /// Whether `n` has a `mut` of its own (`static mut`, `let mut`, `&mut`).

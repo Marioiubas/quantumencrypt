@@ -10,9 +10,11 @@
 //!    replaced by the literal they are bound to in the same file
 //!    (`KEY_SIZE = 1024`, `static final int BITS = 1024;`, `const bits = 1024`).
 //!    The analysis is intra-file and flow-insensitive, and deliberately
-//!    conservative: a name that is bound to two different values, assigned a
-//!    non-literal, reassigned, imported, or used as a parameter, loop or
-//!    pattern variable is never resolved. Arguments of a call nested in a rendered call (the
+//!    conservative: a name that is bound to two different values anywhere in
+//!    the file, assigned a non-literal, reassigned, imported, or used as a
+//!    parameter, loop or pattern variable is never resolved. Nor is a name
+//!    used where the binding is not in scope ([`Scope`]): a local of another
+//!    function, or a constant that a base class may hide. Arguments of a call nested in a rendered call (the
 //!    receiver of a method chain split over lines) are resolved too.
 //! 3. **No matches inside strings or comments.** A rule match that starts in
 //!    a string literal or comment (`print("hashlib.md5(")`, `# rsa.generate…`)
@@ -193,6 +195,30 @@ impl Grammar {
     }
 }
 
+/// A part of a file that names can be bound in, as [`Syntax::scope`] tells
+/// them apart. What is bound outside every scope is seen in the whole file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "ast"), allow(dead_code))]
+pub(crate) enum Scope {
+    /// A function whose names are seen everywhere in it.
+    Function,
+    /// A block whose names are seen everywhere in it.
+    Block,
+    /// A block (or function) whose names are seen after their declaration.
+    Sequence,
+    /// A class body. A name it does not hold may come from what the class is
+    /// based on, if it is based on anything (`inherits`), before it comes from
+    /// around the class.
+    Class { inherits: bool },
+    /// A Python class body: its names are seen in it, not in its methods.
+    Body,
+    /// The body of a Rust `impl` or `trait`: its constants are never named
+    /// alone.
+    Members,
+    /// A Rust module that does not take in the names around it.
+    Module,
+}
+
 /// What one grammar module supplies to the shared analysis.
 ///
 /// Node-kind predicates take tree-sitter node kinds (`"call"`,
@@ -208,10 +234,49 @@ trait Syntax: Sync {
     fn language(&self) -> tree_sitter::Language;
 
     /// Call-node kinds: calls and object creations that are rendered as one
-    /// logical line. Each must have an `arguments` field.
+    /// logical line. Each has an argument list ([`Self::arguments`]).
     fn is_call(&self, kind: &str) -> bool;
 
-    /// Argument-list node kinds (the node in a call's `arguments` field).
+    /// The argument list of call `n`.
+    #[cfg(feature = "ast")]
+    fn arguments<'t>(&self, n: tree_sitter::Node<'t>) -> Option<tree_sitter::Node<'t>> {
+        n.child_by_field_name("arguments")
+    }
+
+    /// For a call that leaves out the class it creates (C#'s `new(1024)`): the
+    /// type it is declared with, if the file says.
+    #[cfg(feature = "ast")]
+    fn created_type<'t>(&self, _n: tree_sitter::Node<'t>) -> Option<tree_sitter::Node<'t>> {
+        None
+    }
+
+    /// The scope `n` opens, if it does, and the node it covers.
+    #[cfg(feature = "ast")]
+    fn scope<'t>(&self, cx: &Ctx<'_>, n: tree_sitter::Node<'t>) -> Option<(tree_sitter::Node<'t>, Scope)>;
+
+    /// `text`, an identifier as written, without what marks it as one
+    /// (`@bits`, `r#bits`): both spellings are one name.
+    fn plain_name<'a>(&self, text: &'a str) -> &'a str {
+        text
+    }
+
+    /// Whether character `c`, in a name, can stand for another character. A
+    /// file with such a name has no constants: any of its names could be meant.
+    fn is_respelled(&self, _c: char) -> bool {
+        false
+    }
+
+    /// Whether a name can be written with `\u0041` escapes.
+    fn has_escaped_names(&self) -> bool {
+        false
+    }
+
+    /// Bindings that the grammar has no node for, read from the text of a file
+    /// or of a function body.
+    #[cfg(feature = "ast")]
+    fn collect_from_text(&self, _text: &str, _b: &mut Bindings) {}
+
+    /// Argument-list node kinds (see [`Self::arguments`]).
     fn is_argument_list(&self, kind: &str) -> bool;
 
     /// String and character literal kinds. They are inert: rule matches that
@@ -348,6 +413,8 @@ pub struct CallText {
     /// in the file), in order. Empty for the body of a wrapper rendered for a
     /// call to it, which belongs to that call's line.
     pub pieces: Vec<(usize, usize)>,
+    /// Whether the call goes on after `text`: it was too long.
+    pub cut: bool,
 }
 
 impl CallText {
@@ -393,6 +460,8 @@ pub struct Analysis {
     /// bound twice to different values, assigned a non-literal, reassigned
     /// or used as a parameter or loop variable is not here.
     constants: BTreeMap<String, (String, usize)>,
+    /// Where each of `constants` is in scope.
+    scopes: Scopes,
     /// The file's function definitions (the same set that wrapper
     /// following reads), in source order: helper following in
     /// [`crate::source`] reads which findings each body holds.
@@ -421,6 +490,68 @@ impl Shadows {
     /// file's function of that name.
     pub(crate) fn hide(&self, name: &str, at: usize) -> bool {
         self.0.get(name).is_some_and(|s| s.iter().any(|s| s.scope.contains(&at) && !s.value.contains(&at)))
+    }
+}
+
+/// The most scopes that are looked through for a name. Deeper in nested code
+/// a name stays unresolved.
+const MAX_SCOPES: usize = 64;
+
+/// The scopes of a file, and in which of them its constants are bound.
+#[derive(Debug, Default)]
+pub(crate) struct Scopes {
+    /// By start, an outer scope before the ones in it.
+    all: Vec<(Range<usize>, Scope)>,
+    /// The scope around each of `all`.
+    around: Vec<Option<usize>>,
+    /// Constant -> the scopes it is bound in (`None` is the file), each with
+    /// the byte it is seen from.
+    bound: BTreeMap<String, BTreeMap<Option<usize>, usize>>,
+    /// Whether what is bound outside every scope is not seen in a class (C#'s
+    /// top-level statements).
+    top_is_local: bool,
+}
+
+impl Scopes {
+    /// The innermost scope around byte `at`.
+    #[cfg_attr(not(feature = "ast"), allow(dead_code))]
+    fn innermost(&self, at: usize) -> Result<Option<usize>, ()> {
+        let mut i = self.all.partition_point(|s| s.0.start <= at).checked_sub(1);
+        for _ in 0..MAX_SCOPES {
+            match i {
+                Some(k) if !self.all[k].0.contains(&at) => i = self.around[k],
+                found => return Ok(found),
+            }
+        }
+        Err(())
+    }
+
+    /// Whether `name`, used at byte `at`, is the constant of that name that
+    /// the file binds.
+    pub(crate) fn sees(&self, name: &str, at: usize) -> bool {
+        let Some(bound) = self.bound.get(name) else { return false };
+        let Ok(mut scope) = self.innermost(at) else { return false };
+        let (mut in_function, mut in_class) = (false, false);
+        for _ in 0..MAX_SCOPES {
+            let kind = scope.map(|i| self.all[i].1);
+            let seen = match kind {
+                Some(Scope::Members) => false,
+                Some(Scope::Body) => !in_function,
+                Some(_) => true,
+                None => !(self.top_is_local && in_class),
+            };
+            if seen && bound.get(&scope).is_some_and(|from| *from <= at) {
+                return true;
+            }
+            match kind {
+                None | Some(Scope::Module | Scope::Class { inherits: true }) => return false,
+                Some(Scope::Function) => in_function = true,
+                Some(Scope::Class { .. }) => in_class = true,
+                Some(_) => {}
+            }
+            scope = scope.and_then(|i| self.around[i]);
+        }
+        false
     }
 }
 
@@ -491,6 +622,12 @@ impl Analysis {
         self.constants.get(name).map(|(v, l)| (v.as_str(), *l))
     }
 
+    /// The same for `name` used at byte `at` of the file: `None` also if the
+    /// binding is not in scope there.
+    pub fn constant_at(&self, name: &str, at: usize) -> Option<(&str, usize)> {
+        self.constant(name).filter(|_| self.scopes.sees(name, at))
+    }
+
     /// The matches of `re` that lie wholly inside one string literal of
     /// `src`, as byte ranges of `src`, in source order. For string-only
     /// rules: a match in a comment, or one that runs past the end of its
@@ -547,6 +684,19 @@ mod engine {
     #[derive(Default)]
     pub(in crate::ast) struct Bindings {
         names: HashMap<String, Binding>,
+        /// Where names are bound to literals: the start of the name, and the
+        /// end of the declaration.
+        places: HashMap<String, Vec<(usize, usize)>>,
+        /// Starts of names that belong to the function around the block they
+        /// are declared in (JavaScript's `var`).
+        hoisted: HashSet<usize>,
+        /// Starts of names that are seen before their declaration as well.
+        early: HashSet<usize>,
+        /// Whether some name of the file may be spelled in a way that is not
+        /// read: any name could be bound again.
+        unreadable: bool,
+        /// Where names are in scope, once every binding is read.
+        scopes: Scopes,
         /// Every binding of a name, up to [`MAX_EVENTS`] and one more.
         events: HashMap<String, Vec<Event>>,
         /// Names of functions and classes.
@@ -597,6 +747,25 @@ mod engine {
             self.event(name, self.at, 0..0);
         }
 
+        /// The name starting at `at` belongs to the function around it.
+        pub(in crate::ast) fn hoist(&mut self, at: usize) {
+            self.hoisted.insert(at);
+        }
+
+        /// The name starting at `at` is seen in all of the block it is in.
+        pub(in crate::ast) fn seen_early(&mut self, at: usize) {
+            self.early.insert(at);
+        }
+
+        /// The file has a name whose spelling is not read.
+        pub(in crate::ast) fn unreadable(&mut self) {
+            self.unreadable = true;
+        }
+
+        pub(in crate::ast) fn is_unreadable(&self) -> bool {
+            self.unreadable
+        }
+
         /// `name` is a function or class of the file.
         pub(in crate::ast) fn define(&mut self, name: &str) {
             self.defined.insert(name.to_string());
@@ -609,13 +778,46 @@ mod engine {
 
         /// Settle what depends on the whole file: a constant that is also a
         /// function or class, or that a later `import *` may replace, has no
-        /// one value.
-        fn finish(&mut self) {
+        /// one value. The others are seen in the scope they are bound in, one
+        /// of `scopes` (in any order).
+        fn finish(&mut self, mut scopes: Vec<(Range<usize>, Scope)>, top_is_local: bool) {
             for (name, b) in &mut self.names {
-                if matches!(b, Binding::Value(_, line) if *line < self.star || self.defined.contains(name)) {
+                if matches!(b, Binding::Value(_, line) if self.unreadable || *line < self.star || self.defined.contains(name)) {
                     *b = Binding::Ambiguous;
                 }
             }
+            scopes.sort_by_key(|(r, _)| (r.start, std::cmp::Reverse(r.end)));
+            let mut around = Vec::with_capacity(scopes.len());
+            let mut open: Vec<usize> = Vec::new();
+            for (i, (r, _)) in scopes.iter().enumerate() {
+                while open.last().is_some_and(|o| scopes[*o].0.end <= r.start) {
+                    open.pop();
+                }
+                around.push(open.last().copied());
+                open.push(i);
+            }
+            let mut out = Scopes { all: scopes, around, bound: BTreeMap::new(), top_is_local };
+            for (name, places) in std::mem::take(&mut self.places) {
+                if self.get(&name).is_none() {
+                    continue;
+                }
+                let mut bound: BTreeMap<Option<usize>, usize> = BTreeMap::new();
+                for (at, end) in places {
+                    let Ok(mut scope) = out.innermost(at) else { continue };
+                    if self.hoisted.contains(&at) {
+                        let mut left = MAX_SCOPES;
+                        while let Some(i) = scope.filter(|i| left > 0 && out.all[*i].1 != Scope::Function) {
+                            scope = out.around[i];
+                            left -= 1;
+                        }
+                    }
+                    let ordered = scope.is_some_and(|i| out.all[i].1 == Scope::Sequence) && !self.early.contains(&at);
+                    let from = if ordered { end } else { 0 };
+                    bound.entry(scope).and_modify(|f| *f = from.min(*f)).or_insert(from);
+                }
+                out.bound.insert(name, bound);
+            }
+            self.scopes = out;
         }
 
         /// Where the names of the functions `defs` are bound to something
@@ -663,16 +865,17 @@ mod engine {
             Shadows(out)
         }
 
-        pub(in crate::ast) fn get(&self, name: &str) -> Option<(&str, usize)> {
+        /// The one literal `name` is bound to, and the line, if it is.
+        fn get(&self, name: &str) -> Option<(&str, usize)> {
             match self.names.get(name) {
                 Some(Binding::Value(v, l)) => Some((v.as_str(), *l)),
                 _ => None,
             }
         }
 
-        /// Whether `name` is bound or poisoned at all.
+        /// Whether `name` is bound or poisoned at all, or may be.
         pub(in crate::ast) fn mentions(&self, name: &str) -> bool {
-            self.names.contains_key(name)
+            self.unreadable || self.names.contains_key(name)
         }
 
         /// Every name bound to exactly one literal.
@@ -691,8 +894,9 @@ mod engine {
     /// file's constants, or (for a wrapper, see `wrappers.rs`) those plus the
     /// values of the wrapper's parameters at one call site.
     pub(in crate::ast) trait Lookup {
-        /// The literal `name` is bound to and the 1-based line of the binding.
-        fn lookup(&self, name: &str) -> Option<(&str, usize)>;
+        /// The literal that `name`, used at byte `at`, is bound to and the
+        /// 1-based line of the binding.
+        fn lookup(&self, name: &str, at: usize) -> Option<(&str, usize)>;
     }
 
     #[test]
@@ -705,8 +909,8 @@ mod engine {
     }
 
     impl Lookup for Bindings {
-        fn lookup(&self, name: &str) -> Option<(&str, usize)> {
-            self.get(name)
+        fn lookup(&self, name: &str, at: usize) -> Option<(&str, usize)> {
+            self.get(name).filter(|_| self.scopes.sees(name, at))
         }
     }
 
@@ -721,6 +925,11 @@ mod engine {
     impl<'a> Ctx<'a> {
         pub(in crate::ast) fn text(&self, n: Node) -> &'a str {
             self.src.get(n.byte_range()).unwrap_or("")
+        }
+
+        /// The name that identifier `n` spells.
+        pub(in crate::ast) fn name(&self, n: Node) -> &'a str {
+            self.spec.plain_name(self.text(n))
         }
 
         /// The literal source text of `n` if it is a plain integer or string
@@ -746,9 +955,16 @@ mod engine {
             if name.kind() != "identifier" {
                 return;
             }
-            let key = self.text(name);
+            let key = self.name(name);
             match value.and_then(|v| self.literal(v)) {
-                Some(v) => b.bind(key, v, name.start_position().row + 1),
+                Some(v) => {
+                    b.bind(key, v, name.start_position().row + 1);
+                    let end = value.map_or(0, |v| v.end_byte()).max(name.end_byte());
+                    match b.places.get_mut(key) {
+                        Some(p) => p.push((name.start_byte(), end)),
+                        None => _ = b.places.insert(key.to_string(), vec![(name.start_byte(), end)]),
+                    }
+                }
                 None => b.ambiguous(key),
             }
             b.event(key, name.start_byte(), value.map_or(0..0, |v| v.byte_range()));
@@ -782,7 +998,7 @@ mod engine {
                     continue;
                 }
                 if matches!(x.kind(), "identifier" | "shorthand_property_identifier_pattern") {
-                    b.poison(self.text(x));
+                    b.poison(self.name(x));
                 }
                 let mut c = x.walk();
                 stack.extend(x.named_children(&mut c));
@@ -810,7 +1026,7 @@ mod engine {
         /// The segment for `call`: its argument list and the option bags
         /// passed directly in it. `None` if it has no argument list.
         pub(in crate::ast) fn call_segment<'t>(&self, call: Node<'t>) -> Option<Segment<'t>> {
-            let args = call.child_by_field_name("arguments")?;
+            let args = self.spec.arguments(call)?;
             let bags = named_children(args).into_iter().filter(|a| self.spec.is_option_bag(a.kind())).collect();
             Some(Segment { node: call, args: Some(args), bags })
         }
@@ -837,7 +1053,7 @@ mod engine {
         /// its option bags, is a resolvable identifier. Cheap: looks only at
         /// the argument list's and the bags' own children.
         fn has_resolvable_argument(&self, seg: &Segment, bindings: &Bindings) -> bool {
-            let bound = |n: Node| bindings.get(self.text(n)).is_some();
+            let bound = |n: Node| bindings.lookup(self.name(n), n.start_byte()).is_some();
             let direct = seg.args.is_some_and(|args| {
                 named_children(args).into_iter().any(|a| {
                     let ident = if a.kind() == "identifier" {
@@ -852,8 +1068,10 @@ mod engine {
         }
 
         /// Render `seg` as one logical line. Also returns the file byte
-        /// ranges of the option-bag keys the rendering is matched at. `None`
-        /// if the text grows past [`MAX_CALL_TEXT`] or the budget runs out.
+        /// ranges of the option-bag keys the rendering is matched at. A call
+        /// that grows past [`MAX_CALL_TEXT`] is cut before the part that does not
+        /// fit, and matched at its callee only. `None` if the budget runs out, or
+        /// an option bag grows as long.
         pub(in crate::ast) fn render(
             &self,
             seg: &Segment,
@@ -862,7 +1080,8 @@ mod engine {
         ) -> Option<(CallText, Vec<Range<usize>>)> {
             let args_start = seg.args.map(|a| a.start_byte());
             let callee_end = if args_start.is_some() { usize::MAX } else { 0 };
-            let mut out = CallText { text: String::new(), callee_end, keys: vec![], strings: vec![], resolved: vec![], pieces: vec![] };
+            let mut out =
+                CallText { text: String::new(), callee_end, keys: vec![], strings: vec![], resolved: vec![], pieces: vec![], cut: false };
             // Keys a match may start at: atomic, unquoted property keys. A key
             // missing from the source (error recovery) has no text to match.
             let keys: Vec<Range<usize>> = self
@@ -893,10 +1112,20 @@ mod engine {
                     continue;
                 }
                 let in_args = args_start.is_some_and(|s| n.start_byte() >= s);
+                let kept = out.text.len();
                 if out.callee_end == usize::MAX && in_args {
                     out.callee_end = out.text.len();
                 }
                 let text = self.text(n);
+                // The rules read the class of a target-typed `new(…)`.
+                if out.callee_end == out.text.len() && in_args && prev_end.is_some_and(|e| e <= args_start.unwrap_or(0)) {
+                    if let Some(class) = self.spec.created_type(seg.node) {
+                        out.pieces.push((out.text.len(), seg.node.start_byte()));
+                        out.text.push(' ');
+                        out.text.push_str(self.text(class));
+                        out.callee_end = out.text.len();
+                    }
+                }
                 // The rules are written for calls in one piece: a receiver
                 // and its member, or a callee and its argument list, that are
                 // on different lines are joined without a space.
@@ -912,13 +1141,14 @@ mod engine {
                 out.pieces.push((out.text.len(), n.start_byte()));
                 let is_key = keys.contains(&n.byte_range());
                 let shorthand = is_key && self.spec.property(n) == Some((n, n));
-                let resolved = match bindings.lookup(text) {
+                let name = self.spec.plain_name(text);
+                let resolved = match bindings.lookup(name, n.start_byte()) {
                     Some((value, line))
                         if shorthand
                             || (kind == "identifier"
                                 && (self.is_bag_value(n, seg) || (seg.args.is_some() && self.is_direct_argument(n)))) =>
                     {
-                        out.resolved.push(Resolved { name: text.to_string(), value: value.to_string(), line });
+                        out.resolved.push(Resolved { name: name.to_string(), value: value.to_string(), line });
                         Some(value)
                     }
                     _ => None,
@@ -949,7 +1179,17 @@ mod engine {
                 }
                 prev_end = Some(n.end_byte());
                 if out.text.len() > MAX_CALL_TEXT {
-                    return None;
+                    // What the call is, and its first arguments, are there.
+                    let whole = |r: &Range<usize>| r.end <= kept;
+                    if args_start.is_none() || out.callee_end > kept {
+                        return None;
+                    }
+                    out.text.truncate(kept);
+                    out.strings.retain(whole);
+                    out.pieces.retain(|p| p.0 < kept);
+                    out.keys.clear();
+                    out.cut = true;
+                    return Some((out, Vec::new()));
                 }
             }
             if out.callee_end == usize::MAX {
@@ -974,6 +1214,23 @@ mod engine {
     pub(in crate::ast) fn named_children(n: Node) -> Vec<Node> {
         let mut c = n.walk();
         n.named_children(&mut c).collect()
+    }
+
+    /// Whether a name in `src`, outside the sorted ranges `inert`, is spelled
+    /// in a way that is not read: with an escape, or with a character that
+    /// stands for another.
+    fn respelled(spec: &dyn Syntax, src: &str, inert: &[Range<usize>]) -> bool {
+        let escaped = |at: usize| {
+            let hex = src[at + 2..].trim_start_matches('u');
+            let hex = match hex.strip_prefix('{') {
+                Some(h) => h.split('}').next(),
+                None => hex.get(..4),
+            };
+            let code = hex.and_then(|h| u32::from_str_radix(h.trim_start_matches('0'), 16).ok()).and_then(char::from_u32);
+            code.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'))
+        };
+        (spec.has_escaped_names() && src.match_indices("\\u").any(|(at, _)| escaped(at) && !within(inert, at)))
+            || (!src.is_ascii() && src.char_indices().any(|(at, c)| spec.is_respelled(c) && !within(inert, at)))
     }
 
     /// Parse `src` within [`PARSE_BUDGET`]. `None` if the language does not
@@ -1012,6 +1269,7 @@ mod engine {
         let mut calls: Vec<Node> = Vec::new();
         let mut bags: Vec<Node> = Vec::new();
         let mut defs: Vec<Node> = Vec::new();
+        let mut scopes: Vec<(Range<usize>, Scope)> = Vec::new();
         let mut stack = vec![tree.root_node()];
         let mut visited = 0usize;
         while let Some(n) = stack.pop() {
@@ -1034,6 +1292,7 @@ mod engine {
             }
             bindings.visit(n.start_byte());
             spec.collect_bindings(&ctx, n, &mut bindings);
+            scopes.extend(spec.scope(&ctx, n).map(|(n, s)| (n.byte_range(), s)));
             if spec.is_call(kind) {
                 calls.push(n);
             }
@@ -1046,13 +1305,17 @@ mod engine {
             let mut c = n.walk();
             stack.extend(n.children(&mut c));
         }
-        bindings.finish();
         // By both ends: a string that does not parse can have an empty part where
         // the next one starts, and `within` needs the ends in order too.
         let by_ends = |r: &Range<usize>| (r.start, r.end);
         inert.sort_by_key(by_ends);
         literals.sort_by_key(by_ends);
         comments.sort_by_key(by_ends);
+        if respelled(spec, src, &inert) {
+            bindings.unreadable();
+        }
+        spec.collect_from_text(src, &mut bindings);
+        bindings.finish(scopes, g == Grammar::CSharp);
 
         // The file's functions, and where their names mean something else.
         defs.sort_by_key(|n| n.start_byte());
@@ -1061,11 +1324,11 @@ mod engine {
         for n in &defs {
             let Some((name, body)) = super::wrappers::name_and_body(g, *n) else { continue };
             functions.push(Function {
-                name: ctx.text(name).to_string(),
+                name: ctx.name(name).to_string(),
                 line: n.start_position().row,
                 body: body.start_position().row..=body.end_position().row,
             });
-            names.push((ctx.text(name), name.start_byte(), n.byte_range()));
+            names.push((ctx.name(name), name.start_byte(), n.byte_range()));
         }
         functions.sort_by_key(|f| (f.line, *f.body.start()));
         // A Java method is never hidden by a variable: they are looked up
@@ -1094,7 +1357,8 @@ mod engine {
                 if i.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
                     return None;
                 }
-                let multiline = seg.node.end_position().row > seg.node.start_position().row;
+                // The class of a target-typed `new(…)` can be on another line.
+                let multiline = seg.node.end_position().row > seg.node.start_position().row || spec.created_type(seg.node).is_some();
                 if !multiline && !ctx.has_resolvable_argument(&seg, &bindings) {
                     continue;
                 }
@@ -1110,6 +1374,10 @@ mod engine {
                     }
                     continue;
                 };
+                // The properties past the cut are matched in their own right.
+                if text.cut {
+                    standalone.extend(seg.bags);
+                }
                 if multiline || !text.resolved.is_empty() {
                     size += text.text.len();
                     if size > most {
@@ -1131,7 +1399,8 @@ mod engine {
         rendered.extend(super::wrappers::resolve(&ctx, g, &defs, &calls, &bindings, &shadows, started, most - size)?);
 
         let constants = bindings.values();
-        let mut out = Analysis { inert, literals, comments, consumed, calls: BTreeMap::new(), constants, functions, shadows };
+        let scopes = std::mem::take(&mut bindings.scopes);
+        let mut out = Analysis { inert, literals, comments, consumed, calls: BTreeMap::new(), constants, scopes, functions, shadows };
         rendered.sort_by_key(|(start, _, _)| *start);
         for (_, row, text) in rendered {
             out.calls.entry(row).or_default().push(text);

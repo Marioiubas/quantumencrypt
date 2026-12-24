@@ -89,6 +89,9 @@ pub struct SourceScan {
     pub helpers: Vec<Helper>,
     /// Bare calls of imported names, for helpers in other files.
     pub calls: Vec<CallSite>,
+    /// Whether part of the file was not matched in full: its imported names
+    /// stand for much longer ones on too many lines (module `imports`).
+    pub incomplete: bool,
 }
 
 fn is_ident(b: u8) -> bool {

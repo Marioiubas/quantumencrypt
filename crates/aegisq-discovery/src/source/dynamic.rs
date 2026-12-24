@@ -17,6 +17,7 @@ use super::{lexical, Lang};
 use regex::Regex;
 use serde::Serialize;
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::sync::LazyLock;
 
 /// One call that selects an algorithm at run time.
@@ -63,7 +64,7 @@ const PATTERNS: &[Pattern] = &[
     p(
         Lang::Js,
         "node:crypto",
-        r"\bcrypto\.(?:createHash|createHmac|createCipheriv|createDecipheriv|createSign|createVerify|generateKeyPairSync|generateKeyPair|generateKeySync|generateKey|hkdfSync|hkdf)\(",
+        r"\bcrypto\.(?:createHash|hash|createHmac|createCipheriv|createDecipheriv|createSign|createVerify|generateKeyPairSync|generateKeyPair|generateKeySync|generateKey|hkdfSync|hkdf)\(",
         0,
     ),
     p(Lang::Js, "WebCrypto", r"\bsubtle\.(?:digest|generateKey|deriveKey|deriveBits|sign|verify|encrypt|decrypt)\(", 0),
@@ -158,7 +159,7 @@ fn is_literal(lang: Lang, arg: &str) -> bool {
 
 /// Whether the match at `start` is a definition of a function of that
 /// name rather than a call (`function createHash(alg)`, `def new(`).
-fn is_definition(line: &str, start: usize) -> bool {
+pub(super) fn is_definition(line: &str, start: usize) -> bool {
     let before = line[..start].trim_end();
     ["function", "function*", "def", "fn", "func", "sub"].iter().any(|k| before.ends_with(k))
 }
@@ -167,16 +168,21 @@ fn is_definition(line: &str, start: usize) -> bool {
 /// of a call whose selecting argument is not a literal, `Some(None)` if every call
 /// found was decided as literal, `None` if none was found or decided.
 /// `accept(s)` says whether a match starting at byte `s` counts.
+///
+/// The text is read with its calls in one piece; offsets are those of `text`.
 fn decide(lang: Lang, text: &str, accept: &dyn Fn(usize) -> bool) -> Option<Option<(&'static str, usize)>> {
     let mut decided = None;
+    let tight = lexical::tight(lang, text);
+    let text: &str = &tight.text;
     for (p, re) in COMPILED.iter().filter(|(p, _)| p.lang == lang) {
         for m in re.find_iter(text) {
             let call = m.start() + m.as_str().len() - m.as_str().trim_start_matches(|c: char| !c.is_alphanumeric()).len();
-            if !accept(call) || is_definition(text, call) {
+            let place = tight.origin(call);
+            if !accept(place) || is_definition(text, call) {
                 continue;
             }
             match argument(text, m.end(), p.arg) {
-                Some(a) if !is_literal(lang, a) => return Some(Some((p.api, call))),
+                Some(a) if !is_literal(lang, a) => return Some(Some((p.api, place))),
                 Some(_) => decided = Some(None),
                 None => {}
             }
@@ -208,13 +214,15 @@ pub fn scan(
         let line = raw.trim_end_matches(['\n', '\r']);
         let trimmed = line.trim_start();
         let code = match syntax {
-            Some(_) => (!trimmed.is_empty()).then_some(Cow::Borrowed(line)),
+            Some(_) => (!trimmed.is_empty() && !lexical::is_label(lang, trimmed)).then_some(Cow::Borrowed(line)),
             None => comments.strip(lang, line),
         };
         let Some(code) = code.filter(|_| !lines_with_findings.contains(&(idx + 1))) else { continue };
+        // Read once for the line, however many calls it holds.
+        let quotes = OnceCell::new();
         let live = |s: usize| match syntax {
             Some(a) => !a.is_inert(line_start + s),
-            None => !lexical::in_quotes(lang, &code[..s]),
+            None => !quotes.get_or_init(|| lexical::Quotes::new(lang, &code)).inside(s),
         };
         let mut found = None;
         // Whether a call that spans lines was found to pass a literal.
@@ -225,6 +233,12 @@ pub fn scan(
             if let Some(d) = decide(lang, &lexical::normalise(lang, &call.text), &|s| call.accepts(s)) {
                 literal |= d.is_none();
                 found = found.or(d);
+            } else if let Some(q) = imports.qualify_call(&call.text) {
+                let accept = |s: usize| q.origin(s).is_some_and(|o| call.accepts(o));
+                if let Some(d) = decide(lang, &lexical::normalise(lang, &q.text), &accept) {
+                    literal |= d.is_none();
+                    found = found.or(d);
+                }
             }
         }
         let matched = lexical::normalise(lang, &code);
@@ -232,10 +246,14 @@ pub fn scan(
         // around the call.
         let mut at = None;
         if found.is_none() {
-            for (ws, w) in super::windows(&matched) {
-                if let Some((api, o)) = decide(lang, w, &|s| live(ws + s)).flatten() {
-                    found = Some((api, ws + o));
-                    at = (line.len() > super::MAX_LINE).then_some(ws + o);
+            // Without what stands between the parts of a call, which could
+            // fill a window.
+            let tight = (line.len() > super::MAX_LINE).then(|| lexical::tight(lang, &matched));
+            let origin = |o: usize| tight.as_ref().map_or(o, |t| t.origin(o));
+            for (ws, w) in super::windows(tight.as_ref().map_or(&matched, |t| &t.text)) {
+                if let Some((api, o)) = decide(lang, w, &|s| live(origin(ws + s))).flatten() {
+                    found = Some((api, origin(ws + o)));
+                    at = tight.is_some().then_some(origin(ws + o));
                     break;
                 }
             }
@@ -245,11 +263,21 @@ pub fn scan(
             // starts on a later one is read there.
             if let Some(j) = lexical::joined(lang, &code, raw.len(), &text[offset..]) {
                 found = decide(lang, &lexical::normalise(lang, &j.text), &|s| j.origin(s).1 == 0 && live(s)).flatten();
+                if let Some(q) = imports.qualify_call(&j.text).filter(|_| found.is_none()) {
+                    let accept = |s: usize| q.origin(s).is_some_and(|o| j.origin(o).1 == 0 && live(o));
+                    found = decide(lang, &lexical::normalise(lang, &q.text), &accept).flatten();
+                }
             }
         }
         if found.is_none() {
             if let Some(q) = imports.qualify(&code, idx) {
-                found = decide(lang, &lexical::normalise(lang, &q.text), &|s| q.origin(s).is_some_and(&live)).flatten();
+                let text = lexical::normalise(lang, &q.text);
+                found = super::windows(&text).find_map(|(ws, w)| {
+                    let (api, o) = decide(lang, w, &|s| q.origin(ws + s).is_some_and(&live)).flatten()?;
+                    let place = q.origin(ws + o)?;
+                    at = (line.len() > super::MAX_LINE).then_some(place);
+                    Some((api, place))
+                });
             }
         }
         if let Some((api, _)) = found {

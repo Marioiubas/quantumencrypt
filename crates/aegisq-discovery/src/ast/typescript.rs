@@ -32,7 +32,7 @@
 
 use super::Syntax;
 #[cfg(feature = "ast")]
-use super::{Bindings, Ctx};
+use super::{Bindings, Ctx, Scope};
 use crate::source::{rule, Algo, Lang, Rule};
 use aegisq_core::{Confidence, Usage};
 #[cfg(feature = "ast")]
@@ -208,6 +208,31 @@ impl Syntax for TsJs {
         matches!(kind, "call_expression" | "new_expression")
     }
 
+    #[cfg(feature = "ast")]
+    fn scope<'t>(&self, _cx: &Ctx<'_>, n: Node<'t>) -> Option<(Node<'t>, Scope)> {
+        match n.kind() {
+            "function_declaration"
+            | "generator_function_declaration"
+            | "function_expression"
+            | "generator_function"
+            | "arrow_function"
+            | "method_definition"
+            | "class_static_block"
+            // TypeScript's `namespace N { … }`.
+            | "internal_module"
+            | "module" => Some((n, Scope::Function)),
+            // `const` is seen in all of its block: a function above it can
+            // use it.
+            "statement_block" | "for_statement" | "for_in_statement" | "switch_body" => Some((n, Scope::Block)),
+            _ => None,
+        }
+    }
+
+    /// A name can hold `\u0041` and `\u{41}` escapes.
+    fn has_escaped_names(&self) -> bool {
+        true
+    }
+
     fn is_argument_list(&self, kind: &str) -> bool {
         kind == "arguments"
     }
@@ -284,6 +309,13 @@ impl Syntax for TsJs {
                 Some(pattern) => cx.poison_targets(pattern, b),
                 None => {}
             },
+            // `var` belongs to the function, not to the block.
+            "variable_declaration" => {
+                let mut c = n.walk();
+                for name in n.named_children(&mut c).filter_map(|d| d.child_by_field_name("name")) {
+                    b.hoist(name.start_byte());
+                }
+            }
             "assignment_expression" | "augmented_assignment_expression" | "for_in_statement" => {
                 if let Some(left) = field("left") {
                     cx.poison_targets(left, b);
@@ -322,7 +354,7 @@ impl Syntax for TsJs {
             // `import B = Q.B`: the first name is bound.
             "import_alias" => {
                 if let Some(name) = n.named_child(0) {
-                    b.poison(cx.text(name));
+                    b.poison(cx.name(name));
                 }
             }
             "function_declaration"
@@ -331,7 +363,7 @@ impl Syntax for TsJs {
             | "abstract_class_declaration"
             | "enum_declaration" => {
                 if let Some(name) = field("name") {
-                    b.define(cx.text(name));
+                    b.define(cx.name(name));
                 }
             }
             _ => {}

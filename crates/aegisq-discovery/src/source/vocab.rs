@@ -109,8 +109,23 @@ pub(super) static RULES: &[Rule] = &[
     ident!("vocab.ssh.ecdsa", STR, r#"['"]ecdsa-sha2-['"]"#, Algo::Fixed(ecdsa_unknown), AUTH, M),
     ident!("vocab.ssh.cipher", STR, r#"['"](?P<alg>aes(?:128|192|256)-(?:cbc|ctr))['"]"#, Algo::Capture, ENC, M),
     // ---------------- TLS cipher-suite names (IANA registry) ----------------
-    rule!("vocab.tls.suite", ALL, r"\b(?P<alg>TLS(?:13)?_[A-Z0-9_]+?_SHA(?:256|384)?)\b", Algo::Capture, UNK, H),
-    ident!("vocab.tls.suite.quoted", STR, r#"['"](?P<alg>TLS(?:13)?_[A-Z0-9_]+?_SHA(?:256|384)?)['"]"#, Algo::Capture, UNK, M),
+    // Java calls the oldest suites `SSL_…`, and some end in `_MD5`.
+    rule!(
+        "vocab.tls.suite",
+        ALL,
+        r"\b(?P<alg>TLS(?:13)?_[A-Z0-9_]+?_SHA(?:256|384)?|(?:TLS|SSL)_[A-Z0-9_]+?_WITH_[A-Z0-9_]+?_(?:SHA|MD5))\b",
+        Algo::Capture,
+        UNK,
+        H
+    ),
+    ident!(
+        "vocab.tls.suite.quoted",
+        STR,
+        r#"['"](?P<alg>TLS(?:13)?_[A-Z0-9_]+?_SHA(?:256|384)?|(?:TLS|SSL)_[A-Z0-9_]+?_WITH_[A-Z0-9_]+?_(?:SHA|MD5))['"]"#,
+        Algo::Capture,
+        UNK,
+        M
+    ),
     // ---------------- Rust signature-algorithm constants ----------------
     rule!(
         "vocab.rs.pkcs",

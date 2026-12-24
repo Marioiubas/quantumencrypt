@@ -914,7 +914,7 @@ impl<'a> Code<'a> {
         if self.rebound.contains(id) {
             return None;
         }
-        let (bound, _) = self.analysis?.constant(id)?;
+        let (bound, _) = self.analysis?.constant_at(id, at)?;
         Some((absolute(literal_at(bound)?)?, at + id.len()))
     }
 }

@@ -2,7 +2,7 @@
 
 use super::Syntax;
 #[cfg(feature = "ast")]
-use super::{engine::named_children, Bindings, Ctx};
+use super::{engine::named_children, Bindings, Ctx, Scope};
 use crate::source::Rule;
 #[cfg(feature = "ast")]
 use tree_sitter::{Language, Node};
@@ -25,6 +25,27 @@ impl Syntax for Python {
 
     fn is_call(&self, kind: &str) -> bool {
         kind == "call"
+    }
+
+    /// A class attribute is seen in the class body, not in the methods.
+    #[cfg(feature = "ast")]
+    fn scope<'t>(&self, _cx: &Ctx<'_>, n: Node<'t>) -> Option<(Node<'t>, Scope)> {
+        match n.kind() {
+            "function_definition" | "lambda" => Some((n, Scope::Function)),
+            "class_definition" => Some((n, Scope::Body)),
+            _ => None,
+        }
+    }
+
+    /// Python reads a name in its NFKC form (language reference, 2.3), in
+    /// which full-width, mathematical, superscript and other variants of a
+    /// letter are that letter.
+    fn is_respelled(&self, c: char) -> bool {
+        matches!(c,
+            '\u{aa}' | '\u{b2}' | '\u{b3}' | '\u{b9}' | '\u{ba}' | '\u{132}'..='\u{133}' | '\u{17f}' | '\u{1c7}'..='\u{1cc}'
+            | '\u{1f1}'..='\u{1f3}' | '\u{2b0}'..='\u{2b8}' | '\u{2e1}'..='\u{2e3}' | '\u{1d2c}'..='\u{1d9c}' | '\u{2070}'..='\u{209c}'
+            | '\u{2100}'..='\u{218b}' | '\u{2460}'..='\u{24ff}' | '\u{2c7c}'..='\u{2c7d}' | '\u{fb00}'..='\u{fb06}'
+            | '\u{ff01}'..='\u{ff5e}' | '\u{1d400}'..='\u{1d7ff}' | '\u{1f100}'..='\u{1f1ff}' | '\u{1fbf0}'..='\u{1fbf9}')
     }
 
     fn is_argument_list(&self, kind: &str) -> bool {
@@ -122,6 +143,13 @@ impl Syntax for Python {
             }
             // `with … as X`, `except … as X`.
             "as_pattern_target" | "delete_statement" => cx.poison_targets(n, b),
+            // Python 2's `except E, X:` binds `X`.
+            "except_clause" => {
+                let mut c = n.walk();
+                for bound in n.children_by_field_name("value", &mut c).skip(1) {
+                    cx.poison_targets(bound, b);
+                }
+            }
             // What a `case` captures, and the names it only compares with:
             // the grammar does not tell `case X` from `case P(…)`.
             "case_pattern" => cx.poison_identifiers(n, b),
@@ -134,14 +162,14 @@ impl Syntax for Python {
                         None => name.named_child(0),
                     };
                     if let Some(bound) = bound {
-                        b.poison(cx.text(bound));
+                        b.poison(cx.name(bound));
                     }
                 }
             }
             "wildcard_import" => b.import_all(n.start_position().row + 1),
             "function_definition" | "class_definition" => {
                 if let Some(name) = field("name") {
-                    b.define(cx.text(name));
+                    b.define(cx.name(name));
                 }
                 if let Some(types) = field("type_parameters") {
                     cx.poison_identifiers(types, b);
