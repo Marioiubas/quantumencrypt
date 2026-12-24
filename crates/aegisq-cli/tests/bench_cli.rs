@@ -67,3 +67,70 @@ fn usage_errors_exit_2() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("holds no ACVP vector sets"));
 }
+
+/// Names and values of a vector file reach the text report on their own line
+/// and without escape codes (review of 2026-12-23, U78-F8 and EXT-F8). The
+/// JSON report keeps the value and escapes it.
+#[test]
+fn text_from_a_vector_file_cannot_forge_report_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = |param: &str| {
+        serde_json::json!({"algorithm": "ML-KEM", "mode": "keyGen", "revision": "FIPS203", "testGroups": [
+        {"tgId": 1, "testType": "AFT", "parameterSet": param, "tests": [{"tcId": 1}]}]})
+    };
+    let forged = "ML-KEM-512\n  999 passed, 0 failed\u{1b}[2J\u{202e}\u{9b}";
+    std::fs::write(dir.path().join("a.json"), set(forged).to_string()).unwrap();
+    let run = |format: &str| aegisq(&["bench", "kat", "--vectors", dir.path().to_str().unwrap(), "--format", format]);
+    let out = run("text");
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.lines().any(|l| l.trim_start().starts_with("999 passed")), "{text}");
+    for out in [text, String::from_utf8(run("json").stdout).unwrap()] {
+        assert!(!out.contains(['\u{1b}', '\u{202e}', '\u{9b}']), "{out:?}");
+    }
+    let doc: Value = serde_json::from_slice(&run("json").stdout).unwrap();
+    assert_eq!(doc["results"][0]["parameter_set"], forged);
+}
+
+/// `--vectors` names a `*.json` file it did not run, and refuses a set the
+/// manifest lists that is gone (U78-F6, EXT-F2).
+#[test]
+fn a_vector_set_never_drops_out_unseen() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["ML-KEM-keyGen-FIPS203.json", "ML-KEM-encapDecap-FIPS203.json"] {
+        std::fs::copy(vectors().join(name), dir.path().join(name)).unwrap();
+    }
+    let run = || aegisq(&["bench", "kat", "--vectors", dir.path().to_str().unwrap()]);
+    std::fs::write(dir.path().join("ML-DSA-sigVer-FIPS204.json"), "").unwrap();
+    let out = run();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ML-DSA-sigVer-FIPS204.json is not an ACVP vector set"));
+    // With the repository's manifest, which lists all eight sets.
+    std::fs::copy(vectors().join("MANIFEST.json"), dir.path().join("MANIFEST.json")).unwrap();
+    assert_eq!(run().status.code(), Some(2), "the emptied set");
+    std::fs::remove_file(dir.path().join("ML-DSA-sigVer-FIPS204.json")).unwrap();
+    let out = run();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("is listed in MANIFEST.json but is not there"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A provider that was asked for and ran nothing was not tested (U78-F10).
+#[test]
+fn a_named_provider_that_ran_nothing_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "SLH-DSA-keyGen-FIPS205.json";
+    std::fs::copy(vectors().join(name), dir.path().join(name)).unwrap();
+    let run = |extra: &[&str]| aegisq(&[&["bench", "kat", "--vectors", dir.path().to_str().unwrap()], extra].concat());
+    // aws-lc-rs has no SLH-DSA. There by default, it is only named.
+    let out = run(&[]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(err.contains("no known-answer test ran for the provider aws-lc-rs"), "{err}");
+    let out = run(&["--provider", "aws-lc-rs", "--provider", "rustcrypto"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no known-answer test ran for the provider aws-lc-rs"));
+}

@@ -121,3 +121,92 @@ fn malformed_values_are_failures_not_crashes() {
     let t = r.totals();
     assert!(t.fail >= 90, "{t:?}");
 }
+
+/// Every hex value keeps its length and gets one byte set to 0xff, at
+/// several places. A signing key with a value out of range used to end the
+/// whole run with a panic and no report (review of 2026-12-23, EXT-F4).
+#[test]
+fn corrupted_values_of_the_right_length_are_results_not_panics() {
+    let clean = aegisq_bench::embedded();
+    let providers = aegisq_bench::providers::all();
+    for (num, den) in [(0, 1), (1, 25), (1, 10), (1, 3), (2, 3), (1, 1)] {
+        let mut sets = clean.clone();
+        // SLH-DSA signs with any bytes and is slow; one place is enough.
+        sets.retain(|(_, s)| s.algorithm != "SLH-DSA" || num == 0);
+        for (_, set) in &mut sets {
+            for g in &mut set.groups {
+                for t in &mut g.tests {
+                    for (k, v) in t.iter_mut() {
+                        if let Value::String(s) = v {
+                            if k != "hashAlg" && s.len() >= 2 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+                                let at = (s.len() / 2 - 1) * num / den * 2;
+                                s.replace_range(at..at + 2, "FF");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let r = run(&sets, &providers);
+        assert_eq!(r.results.len(), sets.iter().map(|(_, s)| s.cases()).sum::<usize>() * providers.len());
+        let panicked: Vec<_> = r.failures().filter(|f| format!("{:?}", f.verdict).contains("panicked")).collect();
+        assert!(panicked.is_empty(), "{num}/{den}: {panicked:?}");
+    }
+}
+
+/// The range check for ML-DSA signing keys: each packed value of s1 and s2
+/// is at most 2*eta. It takes every key the provider makes, and refuses the
+/// first and the last coefficient when they are one too large.
+#[test]
+fn an_ml_dsa_signing_key_with_a_value_out_of_range_is_refused() {
+    use aegisq_bench::provider::{Answer, DsaInterface, DsaParam, Provider, SignInput};
+    let p = aegisq_bench::providers::rustcrypto::RustCrypto;
+    // Bits per value, the largest value allowed, bytes of s1 and s2.
+    for (param, bits, max, len) in
+        [(DsaParam::MlDsa44, 3, 4u8, 8 * 96), (DsaParam::MlDsa65, 4, 8, 11 * 128), (DsaParam::MlDsa87, 3, 4, 15 * 96)]
+    {
+        let sign = |sk: &[u8]| {
+            let i = SignInput { sk, interface: DsaInterface::External, message: b"m", context: b"", rnd: None, pre_hash: None };
+            p.ml_dsa_sign(param, &i)
+        };
+        let Answer::Value((_, sk)) = p.ml_dsa_keygen(param, &[7; 32]) else { panic!("keygen") };
+        assert!(matches!(sign(&sk), Answer::Value(_)), "{param:?}");
+        // The first value is in the low bits of the first byte, the last one
+        // in the high bits of the last byte.
+        let (first, last) = (128, 128 + len - 1);
+        let set = |at: usize, shift: u32, value: u8| {
+            let mut k = sk.clone();
+            k[at] = k[at] & !(((1u8 << bits) - 1) << shift) | value << shift;
+            sign(&k)
+        };
+        for (at, shift) in [(first, 0), (last, 8 - bits)] {
+            assert!(!matches!(set(at, shift, max), Answer::Rejected(_) | Answer::Failed(_)), "{param:?} at {at}: the largest value");
+            assert!(matches!(set(at, shift, max + 1), Answer::Rejected(_)), "{param:?} at {at}: one more");
+        }
+    }
+}
+
+/// A provider that panics fails that case, and the report is still written.
+#[test]
+fn a_panic_in_a_provider_is_a_failed_case() {
+    struct Panics;
+    impl aegisq_bench::provider::Provider for Panics {
+        fn name(&self) -> &str {
+            "panics"
+        }
+        fn about(&self) -> &str {
+            "test"
+        }
+        fn ml_kem_keygen(
+            &self,
+            _: aegisq_bench::provider::KemParam,
+            _: &[u8],
+            _: &[u8],
+        ) -> aegisq_bench::provider::Answer<(Vec<u8>, Vec<u8>)> {
+            panic!("a test panic, expected in the output")
+        }
+    }
+    let sets: Vec<_> = aegisq_bench::embedded().into_iter().filter(|(_, s)| s.label() == "ML-KEM keyGen").collect();
+    let r = run(&sets, &[&Panics]);
+    assert_eq!((r.totals().fail, r.totals().pass, r.totals().skip), (sets[0].1.cases(), 0, 0));
+}

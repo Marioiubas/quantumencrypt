@@ -120,6 +120,23 @@ fn malformed_and_oversized_lines_exit_1() {
     fails_the_run("read -r line\nhead -c 1100000 /dev/zero | tr '\\0' 'a'\necho\nexec sleep 60", &[]);
 }
 
+/// A helper that answers every request `unsupported` was not tested; the
+/// passes of the built-in provider beside it do not count for it (review of
+/// 2026-12-23, U78-F10).
+#[cfg(unix)]
+#[test]
+fn a_helper_that_supports_nothing_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = "i=1\nwhile read -r line; do echo \"{\\\"id\\\":$i,\\\"unsupported\\\":true,\\\"reason\\\":\\\"no\\\"}\"; i=$((i+1)); done";
+    let helper = script(dir.path(), body);
+    let args = ["bench", "kat", "--provider", "rustcrypto", "--provider-cmd", "/bin/sh", "--provider-arg", helper.to_str().unwrap()];
+    let out = aegisq(&args);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(stderr(&out).contains("no known-answer test ran for the provider external:scripted"), "{}", stderr(&out));
+    // The report is written before the error, with every case as a skip.
+    assert!(String::from_utf8_lossy(&out.stdout).contains("0 failed"));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_usage_error_starts_no_helper() {

@@ -67,7 +67,7 @@
           "const": "new"
         },
         {
-          "description": "Present in both, at a more urgent priority now.",
+          "description": "Present in both, at a more urgent priority now, or at the same one\nwith a worse quantum status.",
           "type": "string",
           "const": "worsened"
         },
@@ -82,7 +82,7 @@
           "const": "suppressed"
         },
         {
-          "description": "Present in both, at a less urgent priority now.",
+          "description": "Present in both, at a less urgent priority now, or at the same one\nwith a better quantum status.",
           "type": "string",
           "const": "improved"
         },
@@ -92,7 +92,7 @@
           "const": "resolved"
         },
         {
-          "description": "Present in both at the same priority.",
+          "description": "Present in both at the same priority and status.",
           "type": "string",
           "const": "unchanged"
         }
@@ -137,6 +137,13 @@
         "status": {
           "type": "string"
         },
+        "status_before": {
+          "description": "The quantum status in the older scan, when it was another one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "suppression_reason": {
           "type": [
             "string",
@@ -167,6 +174,13 @@
     "Side": {
       "type": "object",
       "properties": {
+        "coverage_complete": {
+          "description": "Whether the scan analysed everything in its declared scope. Absent\nwhen the report does not say. What is missing from an incomplete one\nproves nothing.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "generated": {
           "type": "string"
         },

@@ -1,0 +1,23 @@
+{
+  "_type": "https://in-toto.io/Statement/v1",
+  "subject": [
+    {
+      "name": "first.json",
+      "digest": {
+        "sha256": "7ddeb91f0690a0d05c025cb41142f7fdace03986f7ac0038385ce1c0cec1f5f8",
+        "sha256": "4bfe7b55dde1e26156fcbf26e0e3fc7dd55e59a6c15eb74b621783e482c18f29"
+      }
+    }
+  ],
+  "predicateType": "https://github.com/marioiubas/quantumencrypt/attestation/report/v0",
+  "predicate": {
+    "tool": "aegisq",
+    "tool_version": "0.5.0-dev",
+    "report_format": "aegisq-json",
+    "report_schema_version": "1",
+    "report_tool_version": "0.5.0-dev",
+    "policy_sha256": null,
+    "reproducible": false,
+    "review": "UNREVIEWED"
+  }
+}

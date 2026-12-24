@@ -35,4 +35,4 @@ The program only calls libcrux's public API; it implements no cryptography. Ever
 - `crates/aegisq-bench/tests/external_provider.rs` builds it and runs every embedded ACVP vector through it: no case may fail, and with altered expected values every case that passed must fail (the negative control).
 - `cargo deny` with `deny.toml` here: the repository's policy plus one ignored advisory, explained in the file.
 
-`about` names the libcrux versions, which `Cargo.toml` pins exactly.
+`about` names the libcrux versions, which `Cargo.toml` pins exactly, and the backend that ran: AVX2 on an x86-64 machine that has it, Neon on AArch64, otherwise the portable code. libcrux chooses it at run time, so a run on one machine says nothing about the other backends. To test the portable code on x86-64, build with `LIBCRUX_DISABLE_SIMD256=1`.

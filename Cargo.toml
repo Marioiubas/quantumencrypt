@@ -55,13 +55,16 @@ schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.11", default-features = false }
+# Only to refuse weak Ed25519 keys as signers of reports (experimental-signing):
+# the version `ssh-key` verifies with.
+ed25519-dalek = { version = "3", default-features = false }
 # SSHSIG verification of reports signed outside AegisQ (experimental-signing,
 # off by default). Verification only: Ed25519 and ECDSA P-256 public keys.
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
 # Layer tarballs of OCI and docker-save images, read from memory: no xattr.
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
-time = { version = "0.3", features = ["formatting", "macros"] }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 toml = "0.8"
 # Repository tooling only (xtask): JSON Schema validation of the CBOM, AIBOM,
 # native reports and policy packs. No HTTP or file resolvers: every schema is

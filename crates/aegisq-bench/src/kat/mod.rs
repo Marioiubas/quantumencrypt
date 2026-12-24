@@ -118,6 +118,13 @@ impl KatReport {
         crate::schema::to_pretty_json(&doc)
     }
 
+    /// The providers that ran no test: not one of their cases passed or
+    /// failed.
+    pub fn idle_providers(&self) -> impl Iterator<Item = &str> {
+        let ran = |name: &str| self.results.iter().any(|r| r.provider == name && !matches!(r.verdict, Verdict::Skip(_)));
+        self.providers.iter().map(|p| p.name.as_str()).filter(move |n| !ran(n))
+    }
+
     pub fn failures(&self) -> impl Iterator<Item = &CaseResult> {
         self.results.iter().filter(|r| matches!(r.verdict, Verdict::Fail(_)))
     }
@@ -236,9 +243,14 @@ pub fn run(sets: &[(String, VectorSet)], providers: &[&dyn Provider]) -> KatRepo
             for g in &set.groups {
                 for t in &g.tests {
                     let c = Case(t);
-                    let (operation, verdict) = match run_case(set, g, &c, *p) {
-                        Ok(x) => x,
-                        Err(e) => (set.mode.clone(), Verdict::Fail(format!("malformed test case: {e}"))),
+                    // A provider that panics on one case has failed that
+                    // case (THREAT_MODEL T19): the others and the report
+                    // still count.
+                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_case(set, g, &c, *p)));
+                    let (operation, verdict) = match answer {
+                        Ok(Ok(x)) => x,
+                        Ok(Err(e)) => (set.mode.clone(), Verdict::Fail(format!("malformed test case: {e}"))),
+                        Err(_) => (set.mode.clone(), Verdict::Fail("the provider panicked".into())),
                     };
                     results.push(CaseResult {
                         provider: p.name().into(),

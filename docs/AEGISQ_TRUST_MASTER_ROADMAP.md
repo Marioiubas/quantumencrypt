@@ -32,8 +32,8 @@ From [the code review of 2026-12-14](review/aegisq-code-review-2026-12-14.md). E
 | AQ-07 | Tested: one deadline per handshake and exchange, and four timeouts per target | Review |
 | AQ-08 | Tested: the walk and OCI layout reads go by directory handle (`cap-std`), so neither a file nor a directory swapped for a link is followed | `--ai-user-configs` still opens by path with a same-file check; review |
 | AQ-09 | Tested: layers, manifests and nested indexes are checked against their digests | The top `index.json` and `docker save` `manifest.json` have no digest to check; registry provenance is out of scope |
-| AQ-11 | Not started | G-CRYPTO: `attest.rs` has "changes requested". A review request went to an outside cryptographer on 2026-12-15; no answer recorded |
-| AQ-12 | Wording fixed | Signer role, freshness, subject and input binding are G-CRYPTO, as above. Revised packet with reproductions and proposed checks: [review/AQ11_AQ12_GCRYPTO_PACKET.md](review/AQ11_AQ12_GCRYPTO_PACKET.md) (2026-12-21, unreviewed) |
+| AQ-11 | Built 2026-12-24 after the AI review, not reviewed since | G-CRYPTO: `attest.rs` has "changes requested". A review request went to an outside cryptographer on 2026-12-15; no answer recorded |
+| AQ-12 | Built 2026-12-24 but for freshness, not reviewed since | Signer role, freshness, subject and input binding are G-CRYPTO, as above. Revised packet with reproductions and proposed checks: [review/AQ11_AQ12_GCRYPTO_PACKET.md](review/AQ11_AQ12_GCRYPTO_PACKET.md) (2026-12-21, unreviewed) |
 
 ### Discovery accuracy
 

@@ -27,7 +27,9 @@ aegisq bench kat --vectors acvp --provider aws-lc-rs --provider-cmd tools/provid
 links with an rpath (DT_RPATH, which `LD_LIBRARY_PATH` does not override) to
 the prefix's `lib/`, and with `--sanitize` builds with
 `-fsanitize=address,undefined -fno-sanitize-recover=all` instead (as
-`openssl35-kat-asan`). The harness refuses to start on a libcrypto older than
+`openssl35-kat-asan`). It refuses a prefix that is not the pinned build
+(`--unpinned` accepts another OpenSSL 3.5), and removes an earlier program
+first, so a failed build leaves none to run by mistake. The harness refuses to start on a libcrypto older than
 3.5, and its `about` line names the exact OpenSSL version it loaded.
 
 The tests in `crates/aegisq-bench/tests/openssl35_kat.rs` build both variants

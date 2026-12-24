@@ -267,8 +267,8 @@ severity = "low"
     );
     for date in ["2027-06-01", "2027-07-01"] {
         let as_of = rules::parse_date(date).unwrap();
-        let a = serde_json::to_value(rules::evaluate(&rules, &json.findings, as_of)).unwrap();
-        let b = serde_json::to_value(rules::evaluate(&rules, &cbom.findings, as_of)).unwrap();
+        let a = serde_json::to_value(rules::evaluate(&rules, &json.findings, as_of).unwrap()).unwrap();
+        let b = serde_json::to_value(rules::evaluate(&rules, &cbom.findings, as_of).unwrap()).unwrap();
         assert_eq!(a, b, "as of {date}");
         assert!(a["summary"]["violations"].as_u64().unwrap() >= 3, "{a:#}");
     }
@@ -503,4 +503,317 @@ fn aq_06_a_cbom_read_only_in_part_is_refused() {
 
     // The unchanged CBOM still reads.
     read_cbom(&serde_json::to_vec(&good).unwrap());
+}
+
+/// A foreign CBOM with these components.
+fn foreign(components: Value) -> Snapshot {
+    read_cbom(&foreign_bytes(components))
+}
+
+fn foreign_bytes(components: Value) -> Vec<u8> {
+    serde_json::to_vec(&json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": components})).unwrap()
+}
+
+fn asset(bom_ref: &str, name: &str, crypto: Value) -> Value {
+    json!({
+        "type": "cryptographic-asset", "bom-ref": bom_ref, "name": name, "cryptoProperties": crypto,
+        "evidence": {"occurrences": [{"location": format!("{bom_ref}.py"), "line": 1}]},
+    })
+}
+
+fn algorithm_asset(name: &str, primitive: Option<&str>, oid: Option<&str>) -> Value {
+    let mut c = json!({"assetType": "algorithm"});
+    if let Some(p) = primitive {
+        c["algorithmProperties"] = json!({"primitive": p, "nistQuantumSecurityLevel": 5});
+    }
+    if let Some(o) = oid {
+        c["oid"] = json!(o);
+    }
+    asset("a", name, c)
+}
+
+fn status_of(s: &Snapshot, bom_ref: &str) -> QuantumStatus {
+    let path = format!("{bom_ref}.py");
+    s.findings.iter().find(|f| f.finding.location.path == path).unwrap_or_else(|| panic!("no finding at {path}")).assessment.status
+}
+
+/// U78-F4: a safe word in a name does not make the algorithm safe, and a
+/// safe name does not outweigh what the OID, the primitive or an
+/// `aegisq:quantumStatus` property says.
+#[test]
+fn the_worst_of_what_a_component_says_is_its_status() {
+    use QuantumStatus::*;
+    const RSA: &str = "1.2.840.113549.1.1.1";
+    for (name, primitive, oid, want) in [
+        ("ElGamal-SHA256", None, None, QuantumVulnerable),
+        ("SM2-with-SHA256", None, None, QuantumVulnerable),
+        ("ECIES-AES256-GCM", None, None, QuantumVulnerable),
+        ("DHE-AES256", None, None, QuantumVulnerable),
+        ("Paillier-SHA256", None, None, Unknown),
+        ("ML-KEM-768", None, Some(RSA), QuantumVulnerable),
+        ("AES-256-GCM", Some("ae"), Some(RSA), QuantumVulnerable),
+        ("SHA-256", Some("hash"), Some("1.3.14.3.2.26"), ClassicallyBroken),
+        ("RSA-2048", Some("signature"), Some("1.2.840.113549.1.1.5"), ClassicallyBroken),
+        ("RSA-2048", Some("pke"), Some("2.16.840.1.101.3.4.4.2"), QuantumVulnerable),
+        // Contradicted, or not understood: unknown at best.
+        ("SHA-256", Some("signature"), None, Unknown),
+        ("AES-256", Some("key-agree"), None, Unknown),
+        ("ML-KEM-768", Some("signature"), None, Unknown),
+        ("ML-KEM-768", Some("kem"), Some("1.2.3.4"), Unknown),
+        (&format!("SHA-256{}RSA", " ".repeat(300)), None, None, Unknown),
+        // Consistent.
+        ("ML-KEM-768", Some("kem"), Some("2.16.840.1.101.3.4.4.2"), QuantumResistant),
+        ("ML-DSA-65", Some("signature"), Some("2.16.840.1.101.3.4.3.18"), QuantumResistant),
+        ("AES-256-GCM", Some("ae"), Some("2.16.840.1.101.3.4.1.46"), QuantumResistant),
+        ("SHA-256", Some("hash"), Some("2.16.840.1.101.3.4.2.1"), QuantumResistant),
+        ("RSA-2048", Some("other"), Some(RSA), QuantumVulnerable),
+        ("MD5", None, None, ClassicallyBroken),
+        ("something", None, None, Unknown),
+    ] {
+        let s = foreign(json!([algorithm_asset(name, primitive, oid)]));
+        assert_eq!(status_of(&s, "a"), want, "{} {primitive:?} {oid:?}", name.trim());
+        let a = s.findings[0].finding.algorithm.clone().unwrap();
+        assert!(want.is_pq_safe() || a.nist_quantum_level == 0 || a.status == ReducedMargin, "{a:?}");
+    }
+    // The family follows what decides, so a rule on it matches.
+    let s = foreign(json!([algorithm_asset("ML-KEM-768", None, Some(RSA))]));
+    assert_eq!(s.findings[0].finding.algorithm.as_ref().unwrap().family, aegisq_core::Family::Rsa);
+    // A property cannot make it better, only worse.
+    let mut c = algorithm_asset("RSA-2048", None, None);
+    c["properties"] = json!([{"name": "aegisq:quantumStatus", "value": "quantum-resistant"}]);
+    assert_eq!(status_of(&foreign(json!([c])), "a"), QuantumVulnerable);
+    let mut c = algorithm_asset("ML-KEM-768", None, None);
+    c["properties"] = json!([{"name": "aegisq:quantumStatus", "value": "classically-broken"}]);
+    assert_eq!(status_of(&foreign(json!([c])), "a"), ClassicallyBroken);
+}
+
+/// U78-F4: certificates and protocols take the worst of what they refer to,
+/// and a reference to nothing is unknown.
+#[test]
+fn references_count_and_a_dangling_one_is_unknown() {
+    use QuantumStatus::*;
+    let alg = |r: &str, name: &str| json!({"type": "cryptographic-asset", "bom-ref": r, "name": name, "cryptoProperties": {"assetType": "algorithm"}});
+    let algorithms =
+        [alg("mldsa", "ML-DSA-65"), alg("mlkem", "ML-KEM-768"), alg("rsa", "RSA-2048"), alg("rc4", "RC4"), alg("odd", "Frobnicate")];
+    let with = |c: Value| foreign(Value::Array(algorithms.iter().cloned().chain([c]).collect()));
+
+    let cert = |sig: Value, key: Value| {
+        asset(
+            "c",
+            "c",
+            json!({"assetType": "certificate", "certificateProperties": {"signatureAlgorithmRef": sig, "subjectPublicKeyRef": key}}),
+        )
+    };
+    for (sig, key, want) in [
+        ("mldsa", "nowhere", Unknown),
+        ("mldsa", "rsa", QuantumVulnerable),
+        ("mldsa", "mldsa", QuantumResistant),
+        ("nowhere", "rsa", QuantumVulnerable),
+        ("odd", "mldsa", Unknown),
+    ] {
+        assert_eq!(status_of(&with(cert(json!(sig), json!(key))), "c"), want, "{sig} {key}");
+    }
+    assert_eq!(status_of(&with(cert(json!("mldsa"), Value::Null)), "c"), Unknown, "no key at all");
+    let s = with(cert(json!("mldsa"), json!("nowhere")));
+    assert!(s.notes.iter().any(|n| n.contains("1 reference(s) of a CBOM name no component")), "{:?}", s.notes);
+
+    let protocol = |p: Value| asset("p", "p", json!({"assetType": "protocol", "protocolProperties": p}));
+    for (p, want) in [
+        (json!({"type": "tls", "cryptoRefArray": ["rc4", "mlkem"]}), ClassicallyBroken),
+        (json!({"type": "tls", "cryptoRefArray": ["mlkem", "nowhere"]}), Unknown),
+        (json!({"type": "tls", "cryptoRefArray": ["mlkem", "odd"]}), Unknown),
+        (json!({"type": "tls", "cryptoRefArray": ["rsa", "nowhere", "mlkem"]}), QuantumVulnerable),
+        (json!({"type": "tls", "cryptoRefArray": ["mlkem", "mldsa"]}), Hybrid),
+        (json!({"type": "tls", "version": "1.0", "cryptoRefArray": ["mlkem"]}), ClassicallyBroken),
+        (json!({"type": "tls", "version": "TLSv1.1"}), ClassicallyBroken),
+        (json!({"type": "tls", "version": "SSL 3.0"}), ClassicallyBroken),
+        (json!({"type": "ssh", "version": "1.99", "cryptoRefArray": ["mlkem"]}), ClassicallyBroken),
+        (json!({"type": "tls", "version": "1.3", "cryptoRefArray": ["mlkem"]}), Hybrid),
+        (
+            json!({"type": "tls", "version": "1.2", "cipherSuites": [{"name": "TLS_RSA_WITH_RC4_128_SHA"}], "cryptoRefArray": ["mlkem"]}),
+            ClassicallyBroken,
+        ),
+        (json!({"type": "tls", "cipherSuites": [{"name": "AES", "algorithms": ["rsa"]}]}), QuantumVulnerable),
+        (json!({"type": "ike", "ikev2TransformTypes": {"ke": ["rsa"]}, "cryptoRefArray": ["mlkem"]}), Unknown),
+    ] {
+        assert_eq!(status_of(&with(protocol(p.clone())), "p"), want, "{p}");
+    }
+}
+
+fn private_key_component() -> Value {
+    json!({
+        "type": "cryptographic-asset", "bom-ref": "key-1", "name": "signing key",
+        "cryptoProperties": {"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "private-key", "format": "PEM"}},
+    })
+}
+
+fn private_keys(s: &Snapshot) -> usize {
+    s.findings.iter().filter(|f| matches!(f.finding.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. })).count()
+}
+
+/// U78-F3: a private key is a finding even when the CBOM does not say where
+/// it is, in both readers, and wherever it stands.
+#[test]
+fn a_private_key_without_an_occurrence_is_a_finding() {
+    let s = foreign(json!([private_key_component()]));
+    assert_eq!(private_keys(&s), 1);
+    assert_eq!(s.findings[0].finding.location, Location { path: "key-1".into(), line: None });
+    assert_eq!(s.findings[0].assessment.priority, aegisq_policy::Priority::Critical);
+
+    // In a CBOM of AegisQ, beside identified findings.
+    let r = report();
+    let before = read_cbom(&cbom_bytes(&r));
+    let mut doc: Value = serde_json::from_slice(&cbom_bytes(&r)).unwrap();
+    doc["components"].as_array_mut().unwrap().push(private_key_component());
+    let after = read_cbom(&serde_json::to_vec(&doc).unwrap());
+    assert_eq!(private_keys(&after), private_keys(&before) + 1);
+    assert_eq!(diff::diff(&before, &after, false).count(Change::New), 1);
+
+    // Under metadata.component, and nested.
+    let doc = json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"component": {
+        "type": "application", "name": "app", "components": [{"type": "application", "name": "part", "components": [private_key_component()]}]}}});
+    let s = read_cbom(&serde_json::to_vec(&doc).unwrap());
+    assert_eq!((s.subject.as_str(), private_keys(&s)), ("app", 1));
+}
+
+/// U78-F3: a kind of asset spelt in another way is an error, not something
+/// AegisQ does not report.
+#[test]
+fn kinds_that_cyclonedx_does_not_define_are_refused() {
+    let material =
+        |kind: &str| asset("m", "m", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": kind}}));
+    for bad in [
+        material("Private-Key"),
+        material("privateKey"),
+        material("private-key "),
+        asset("a", "RSA-2048", json!({"assetType": "Algorithm"})),
+        asset("a", "RSA-2048", json!({"assetType": "algorithm "})),
+        asset("a", "RSA-2048", json!({})),
+    ] {
+        let e = Snapshot::from_bytes(&foreign_bytes(json!([bad]))).expect_err(&bad.to_string()).to_string();
+        assert!(e.contains("does not define"), "{e}");
+    }
+    for good in ["secret-key", "nonce", "seed", "password", "other", "unknown", "key"] {
+        let s = foreign(json!([material(good)]));
+        assert!(s.findings.is_empty() && !s.notes.is_empty(), "{good}");
+    }
+    // What may be a private key without saying so is counted apart.
+    let s = foreign(json!([material("key")]));
+    assert!(s.notes[0].contains("do not say whether they hold a private key"), "{:?}", s.notes);
+}
+
+/// U78-F3: an asset in a CBOM of AegisQ that is neither a finding nor part
+/// of one is named.
+#[test]
+fn an_asset_without_identity_is_named_in_a_cbom_that_has_them() {
+    let r = report();
+    let clean = read_cbom(&cbom_bytes(&r));
+    assert_eq!(clean.notes, Vec::<String>::new(), "what AegisQ writes needs no note");
+    let mut doc: Value = serde_json::from_slice(&cbom_bytes(&r)).unwrap();
+    doc["components"].as_array_mut().unwrap().push(json!({
+        "type": "cryptographic-asset", "bom-ref": "extra-rsa", "name": "RSA-1024", "cryptoProperties": {"assetType": "algorithm"}}));
+    let s = read_cbom(&serde_json::to_vec(&doc).unwrap());
+    assert!(s.notes.iter().any(|n| n.contains("1 cryptographic asset(s)") && n.contains("extra-rsa")), "{:?}", s.notes);
+    assert!(diff::diff(&clean, &s, false).warnings.iter().any(|w| w.contains("extra-rsa")));
+}
+
+/// U78-F5: what a small file would take in memory is counted first.
+#[test]
+fn parts_and_occurrences_are_bounded() {
+    let refused = |bytes: Vec<u8>, why: &str| {
+        let e = Snapshot::from_bytes(&bytes).map(|_| ()).expect_err(why).to_string();
+        assert!(e.contains(why), "expected {why:?}: {e}");
+    };
+    let list = |item: &str, n: usize| vec![item; n].join(",");
+    let doc = |components: &str| format!(r#"{{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{components}]}}"#).into_bytes();
+    refused(doc(&list("{}", cbom_in::MAX_OBJECTS)), "JSON objects");
+    refused(doc(&format!(r#"{{"properties":[],"x":[{}]}}"#, list("1", cbom_in::MAX_VALUES))), "JSON values");
+    let component = |text: usize, n: usize| {
+        let t = "é ".repeat(text / 2);
+        doc(&format!(
+            r#"{{"type":"cryptographic-asset","bom-ref":"c","cryptoProperties":{{"assetType":"certificate","certificateProperties":
+               {{"subjectName":"{t}","issuerName":"{t}"}}}},"evidence":{{"occurrences":[{}]}}}}"#,
+            list("{}", n)
+        ))
+    };
+    refused(component(2, cbom_in::MAX_FINDINGS + 1), "occurrences");
+    refused(component(1000, 100_000), "repeat more than");
+    // Brackets and commas in a string are text.
+    let s = format!(r#"{{"type":"library","name":"{}"}}"#, "{,[\\\"".repeat(cbom_in::MAX_OBJECTS));
+    assert!(Snapshot::from_bytes(&doc(&s)).is_ok());
+    assert_eq!(read_cbom(&component(2, 1000)).findings.len(), 1000);
+}
+
+/// U78-F9: an error names a place in the CBOM and never a value, and an
+/// array is not read as an object.
+#[test]
+fn errors_do_not_quote_what_stands_in_the_wrong_place() {
+    let material = |m: Value| asset("m", "m", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}));
+    for bad in [
+        material(json!(VALUE_MARKER)),
+        material(json!(["private-key", "alg", 128, VALUE_MARKER])),
+        material(json!({"type": "private-key", "size": VALUE_MARKER})),
+        asset("m", "m", json!(VALUE_MARKER)),
+        asset("m", "m", json!(["related-crypto-material", null, null, ["private-key", null, 1, VALUE_MARKER]])),
+        json!({"type": "cryptographic-asset", "evidence": VALUE_MARKER}),
+        json!({"type": "cryptographic-asset", "evidence": {"occurrences": [VALUE_MARKER]}}),
+        json!({"type": "cryptographic-asset", "properties": [VALUE_MARKER]}),
+        json!(VALUE_MARKER),
+    ] {
+        let e = Snapshot::from_bytes(&foreign_bytes(json!([bad]))).expect_err(&bad.to_string()).to_string();
+        assert!(!e.contains(VALUE_MARKER_PART), "{e}");
+        assert!(e.contains("line 1 column"), "{e}");
+    }
+    let e = Snapshot::from_bytes(format!(r#"{{"subject": ["{VALUE_MARKER}"]}}"#).as_bytes()).unwrap_err().to_string();
+    assert!(!e.contains(VALUE_MARKER_PART), "{e}");
+    assert!(Snapshot::from_bytes(br#"["CycloneDX", "1.6"]"#).is_err());
+    let e = Snapshot::from_bytes(b"{\"schema_version\": \"9\\u001b[2J\", \"subject\": \"\", \"generated\": \"\", \"findings\": []}");
+    let e = e.unwrap_err().to_string();
+    assert!(e.contains("unsupported schema_version \"9 [2J\""), "{e}");
+}
+
+/// U78-F11: two components or paths that differ have two identities, however
+/// the fields are cut and whatever is replaced for display.
+#[test]
+fn best_effort_identities_do_not_run_into_each_other() {
+    let one = |bom_ref: &str, name: &str, path: &str| {
+        foreign(json!([{"type": "cryptographic-asset", "bom-ref": bom_ref, "name": name, "cryptoProperties": {"assetType": "algorithm"},
+            "evidence": {"occurrences": [{"location": path}]}}]))
+    };
+    let long = "d/".repeat(600);
+    for (a, b) in [
+        (one("x", "RSA-2048", "rsa-3072|new.py"), one("x|rsa-2048", "RSA-3072", "new.py")),
+        (one("x", "RSA-2048", &format!("{long}a.py")), one("x", "RSA-2048", &format!("{long}b.py"))),
+        (one(&format!("{long}a"), "RSA-2048", "a.py"), one(&format!("{long}b"), "RSA-2048", "a.py")),
+        (one("x", "RSA-2048", "a\tb"), one("x", "RSA-2048", "a\nb")),
+    ] {
+        let d = diff::diff(&a, &b, false);
+        assert_eq!((d.count(Change::New), d.count(Change::Resolved)), (1, 1), "{:?} {:?}", a.findings[0].finding, b.findings[0].finding);
+        assert_eq!(diff::diff(&a, &a, false).count(Change::Unchanged), 1);
+    }
+}
+
+/// U78-F1: a CBOM of AegisQ says whether its scan was complete, as the
+/// native report does.
+#[test]
+fn coverage_travels_in_the_cbom() {
+    use aegisq_report::{Coverage, CoverageItem, Scope};
+    let failure = CoverageItem { kind: "oversized".into(), count: 1, detail: "1 file over the size limit".into(), declared_by: None };
+    for (failures, complete) in [(vec![], true), (vec![failure], false)] {
+        let r = report().with_coverage(Coverage::new(Scope::default(), failures, vec![]));
+        let (json, cbom) = (native(&r), read_cbom(&cbom_bytes(&r)));
+        assert_eq!(json.coverage, cbom.coverage);
+        assert_eq!(cbom.coverage.as_ref().unwrap().complete, complete);
+        let d = diff::diff(&json, &cbom, false);
+        assert_eq!((d.before.coverage_complete, d.is_inconclusive()), (Some(complete), !complete));
+        assert_eq!(d.warnings.len(), if complete { 0 } else { 2 }, "{:?}", d.warnings);
+        if !complete {
+            assert!(d.warnings.iter().all(|w| w.contains("inconclusive: 1 file over the size limit.")), "{:?}", d.warnings);
+        }
+    }
+    assert_eq!(read_cbom(&cbom_bytes(&report())).coverage, None);
+    // Anything but `true` is not complete.
+    let mut doc: Value = serde_json::from_slice(&cbom_bytes(&report())).unwrap();
+    doc["metadata"]["properties"].as_array_mut().unwrap().push(json!({"name": "aegisq:coverage.complete", "value": "yes"}));
+    assert!(!read_cbom(&serde_json::to_vec(&doc).unwrap()).coverage.unwrap().complete);
 }

@@ -30,7 +30,7 @@
       "const": "aegisq-policy-check"
     },
     "passed": {
-      "description": "No violation at or above `fail_on`.",
+      "description": "No violation at or above `fail_on`, in the report of a scan that did\nnot call itself incomplete. An incomplete one never passes, also when\n`--allow-incomplete` keeps the exit status 0.",
       "type": "boolean"
     },
     "policy": {
@@ -51,9 +51,23 @@
       "type": "string",
       "const": "aegisq"
     },
+    "unmatched_rules": {
+      "description": "The rules, waivers included, that selected no finding; absent when\nevery rule did.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UnmatchedRule"
+      }
+    },
     "version": {
       "description": "Version of AegisQ that ran the check.",
       "type": "string"
+    },
+    "warnings": {
+      "description": "What limits the result, for people; absent when nothing does.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [
@@ -143,6 +157,26 @@
         "waived_by",
         "suppression_reason",
         "finding"
+      ]
+    },
+    "EvidenceCoverage": {
+      "description": "Whether the scan behind a report analysed everything in its declared\nscope, as the report says.",
+      "type": "object",
+      "properties": {
+        "complete": {
+          "description": "False when something in the declared scope was not analysed: what is\nmissing from the report proves nothing about it.",
+          "type": "boolean"
+        },
+        "incomplete_because": {
+          "description": "Why not, one line each; empty for a complete scan.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "complete"
       ]
     },
     "Family": {
@@ -304,6 +338,21 @@
         "rules"
       ]
     },
+    "PolicyOrigin": {
+      "description": "Where the `aegisq.toml` of a scan came from. Its scopes name the parts of\nthe tree that a rule's `scope` selects, so whoever writes it decides what\nsuch a rule matches.",
+      "oneOf": [
+        {
+          "description": "A file outside the scanned tree, named with `--config`.",
+          "type": "string",
+          "const": "named-file"
+        },
+        {
+          "description": "A file in the scanned tree: the author of a change under review can\nedit it in the same change.",
+          "type": "string",
+          "const": "scanned-tree"
+        }
+      ]
+    },
     "Priority": {
       "type": "string",
       "enum": [
@@ -353,8 +402,30 @@
       "description": "The report that was evaluated.",
       "type": "object",
       "properties": {
+        "coverage": {
+          "description": "Whether the scan behind the report was complete. Absent when the\nreport does not say (written before AegisQ 1.1, by a live probe or by\nanother tool).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvidenceCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "generated": {
           "type": "string"
+        },
+        "policy_origin": {
+          "description": "Where the `aegisq.toml` that names the scopes came from. Absent when\nthe report does not say, or was written without one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "subject": {
           "type": "string"
@@ -503,6 +574,25 @@
         "pending",
         "waived",
         "suppressed"
+      ]
+    },
+    "UnmatchedRule": {
+      "description": "A rule of the file that selected nothing in the report. For a deny rule\nthat is often the aim; it is also what a rule with a mistake in it does.",
+      "type": "object",
+      "properties": {
+        "hint": {
+          "description": "What is probably wrong with the rule, when it can be told.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ]
     },
     "Usage": {

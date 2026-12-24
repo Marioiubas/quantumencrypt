@@ -115,3 +115,88 @@ fn a_manifest_in_the_directory_is_checked() {
     let e = aegisq_bench::load_dir(dir.path()).unwrap_err();
     assert!(e.contains("not listed in MANIFEST.json"), "{e}");
 }
+
+/// A pre-hash case without its `hashAlg` ran as the pure signature and was
+/// counted as a pre-hash pass, and a key-check group without its `function`
+/// was skipped while the run passed on the others (review of 2026-12-23,
+/// U78-F7, EXT-F1 and EXT-F5).
+#[test]
+fn a_group_that_does_not_say_what_it_tests_is_refused() {
+    for (alg, param) in [("ML-DSA", "ML-DSA-44"), ("SLH-DSA", "SLH-DSA-SHA2-128f")] {
+        for bad in
+            [json!({"tcId": 2}), json!({"tcId": 2, "hashAlg": 5}), json!({"tcId": 2, "hashAlg": "none"}), json!({"tcId": 2, "hashAlg": ""})]
+        {
+            let set = json!({"algorithm": alg, "mode": "sigVer", "revision": "x", "testGroups": [
+                {"tgId": 1, "testType": "AFT", "parameterSet": param, "signatureInterface": "external", "preHash": "preHash",
+                 "externalMu": false, "tests": [{"tcId": 1, "hashAlg": "SHA2-256"}, bad]}]});
+            refused(&set.to_string(), "tcId 2");
+        }
+        // The other way round: a hash named in a group that is not pre-hash
+        // would not be used.
+        let set = json!({"algorithm": alg, "mode": "sigVer", "revision": "x", "testGroups": [
+            {"tgId": 1, "testType": "AFT", "parameterSet": param, "signatureInterface": "external", "preHash": "pure",
+             "externalMu": false, "tests": [{"tcId": 1, "hashAlg": "none"}, {"tcId": 2, "hashAlg": "SHA2-256"}]}]});
+        refused(&set.to_string(), "tcId 2");
+    }
+    let kem = |function: Value| {
+        let mut g = json!({"tgId": 1, "testType": "VAL", "parameterSet": "ML-KEM-512", "tests": [{"tcId": 1}]});
+        if !function.is_null() {
+            g["function"] = function;
+        }
+        json!({"algorithm": "ML-KEM", "mode": "encapDecap", "revision": "FIPS203", "testGroups": [g]}).to_string()
+    };
+    refused(&kem(Value::Null), "function");
+    refused(&kem(json!("decapsulationKeycheck")), "function");
+    for f in ["encapsulation", "decapsulation", "encapsulationKeyCheck", "decapsulationKeyCheck"] {
+        assert!(VectorSet::from_json(&kem(json!(f))).is_ok(), "{f}");
+    }
+}
+
+/// A set named in the manifest that is missing, emptied or no longer looks
+/// like a vector set was skipped in silence, and the run passed without it
+/// (U78-F6, EXT-F2).
+#[test]
+fn every_set_the_manifest_lists_must_be_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let sha = hex(digest(&SHA256, SET.as_bytes()).as_ref());
+    std::fs::write(dir.path().join("a.json"), SET).unwrap();
+    let manifest = json!({"sets": {"a": {"sha256": sha}, "b": {"sha256": sha}}}).to_string();
+    std::fs::write(dir.path().join("MANIFEST.json"), &manifest).unwrap();
+    let load = || aegisq_bench::load_dir(dir.path());
+    let e = load().unwrap_err();
+    assert!(e.contains("b.json") && e.contains("listed in MANIFEST.json"), "missing: {e}");
+    for (what, text) in [("empty", ""), ("object", "{}"), ("escaped", r#"{"\u0074estGroups": []}"#)] {
+        std::fs::write(dir.path().join("b.json"), text).unwrap();
+        let e = load().unwrap_err();
+        assert!(e.contains("b.json") && e.contains("does not match MANIFEST.json"), "{what}: {e}");
+    }
+    std::fs::write(dir.path().join("b.json"), SET).unwrap();
+    assert_eq!(load().unwrap().sets.len(), 2);
+
+    // A listed file that has the right digest but is no vector set.
+    let text = r#"{"vsId": 1}"#;
+    std::fs::write(dir.path().join("b.json"), text).unwrap();
+    let sha_b = hex(digest(&SHA256, text.as_bytes()).as_ref());
+    std::fs::write(dir.path().join("MANIFEST.json"), json!({"sets": {"a": {"sha256": sha}, "b": {"sha256": sha_b}}}).to_string()).unwrap();
+    assert!(load().unwrap_err().contains("b.json"));
+
+    // A manifest that lists nothing vouches for nothing.
+    for m in ["{}", r#"{"sets": {}}"#, r#"{"sets": []}"#, "[]"] {
+        std::fs::write(dir.path().join("MANIFEST.json"), m).unwrap();
+        assert!(load().unwrap_err().contains("MANIFEST.json"), "{m}");
+    }
+}
+
+/// Without a manifest a file that is no vector set is still left out, but it
+/// is named. An emptied set looks the same as an unrelated file.
+#[test]
+fn a_json_file_left_out_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.json"), SET).unwrap();
+    std::fs::write(dir.path().join("b.json"), "").unwrap();
+    std::fs::write(dir.path().join("notes.json"), "{}").unwrap();
+    let loaded = aegisq_bench::load_dir(dir.path()).unwrap();
+    assert_eq!(loaded.sets.len(), 1);
+    let left_out: Vec<String> = loaded.left_out.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert_eq!(left_out, ["b.json", "notes.json"]);
+}

@@ -8,6 +8,12 @@ in `docs/reviews/LEDGER.toml` by its owner (roadmap P0 item 4: "No code before
 approval"). The test vectors in section 6 are planned and will be written only after
 approval.
 
+**Added 2026-12-24.** The AI review of 2026-12-23 examined this packet
+([its report](ai/2026-12-23/C2-attest.md)). The owner then approved fixing everything
+that review found, these two files included, and the checks were built as the review
+answered them. The text below describes the code before that. The new code awaits a
+review, and the ledger records no approval.
+
 ## 1. Scope and pin
 
 | Item | Value |

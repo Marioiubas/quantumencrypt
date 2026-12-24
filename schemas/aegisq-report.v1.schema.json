@@ -32,6 +32,17 @@
       "description": "The findings come from live network probes (`aegisq probe`), not files.",
       "type": "boolean"
     },
+    "policy_origin": {
+      "description": "Where that file came from: `scanned-tree` when it lies in the tree\nthat was scanned, so that a change under review can edit it, else\n`named-file`. Absent without a policy file.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PolicyOrigin"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "policy_source": {
       "description": "Policy file the assumptions came from; null means built-in defaults.",
       "type": [
@@ -831,6 +842,21 @@
       "required": [
         "path",
         "line"
+      ]
+    },
+    "PolicyOrigin": {
+      "description": "Where the `aegisq.toml` of a scan came from. Its scopes name the parts of\nthe tree that a rule's `scope` selects, so whoever writes it decides what\nsuch a rule matches.",
+      "oneOf": [
+        {
+          "description": "A file outside the scanned tree, named with `--config`.",
+          "type": "string",
+          "const": "named-file"
+        },
+        {
+          "description": "A file in the scanned tree: the author of a change under review can\nedit it in the same change.",
+          "type": "string",
+          "const": "scanned-tree"
+        }
       ]
     },
     "Primitive": {

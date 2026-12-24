@@ -96,11 +96,11 @@ fn refused(text: &str) -> String {
 
 fn run(rules: &RuleSet, as_of: Date) -> Vec<Entry> {
     let assets = inventory();
-    evaluate_with_ai(rules, &[], Some(&assets), as_of).entries
+    evaluate_with_ai(rules, &[], Some(&assets), as_of).unwrap().entries
 }
 
 fn of<'a>(entries: &'a [Entry], rule: &str) -> Vec<&'a Entry> {
-    entries.iter().filter(|e| e.rule_id == rule).collect()
+    entries.iter().filter(|e| &*e.rule_id == rule).collect()
 }
 
 fn at(e: &Entry) -> String {
@@ -125,8 +125,8 @@ fn every_credential_is_a_violation_even_when_marked_suppressed() {
 #[test]
 fn no_ai_assets_means_no_credential_rule() {
     let rules = load("schema_version = 1\n");
-    assert!(evaluate_with_ai(&rules, &[], None, AS_OF).entries.is_empty());
-    assert!(evaluate(&rules, &[], AS_OF).entries.is_empty());
+    assert!(evaluate_with_ai(&rules, &[], None, AS_OF).unwrap().entries.is_empty());
+    assert!(evaluate(&rules, &[], AS_OF).unwrap().entries.is_empty());
 }
 
 #[test]
@@ -307,7 +307,7 @@ severity = "medium"
         }),
     ];
     aegisq_core::ai::assign_fingerprints(&mut assets);
-    let entries = evaluate_with_ai(&rules, &[], Some(&assets), AS_OF).entries;
+    let entries = evaluate_with_ai(&rules, &[], Some(&assets), AS_OF).unwrap().entries;
     let hits: Vec<String> = of(&entries, "mcp").iter().map(|e| at(e)).collect();
     assert_eq!(hits, [".mcp.json:2", ".mcp.json:4", ".mcp.json:5", ".mcp.json:6"]);
 }
@@ -378,7 +378,7 @@ severity = "info"
 "#;
     let rules = load(file);
     let assets = inventory();
-    let entries = evaluate_with_ai(&rules, &bank, Some(&assets), AS_OF).entries;
+    let entries = evaluate_with_ai(&rules, &bank, Some(&assets), AS_OF).unwrap().entries;
     assert!(of(&entries, "everything-in-src").iter().all(|e| e.finding.ai.is_none()));
     assert_eq!(of(&entries, "everything-in-src").len(), bank.len());
     assert!(of(&entries, "every-ai-asset").iter().all(|e| e.finding.ai.is_some()));
@@ -397,8 +397,8 @@ fn ai_entries_carry_no_evidence_notes_or_values() {
     }
     let file = "schema_version = 1\n[[rule]]\nid = \"all\"\ndescription = \"d\"\nmatch = { provider = [\"*\"] }\nseverity = \"low\"\n";
     let rules = load(file);
-    let eval = evaluate_with_ai(&rules, &[], Some(&assets), AS_OF);
-    let report = rules::ReportInfo { subject: "s".into(), generated: "g".into(), version: "v".into() };
+    let eval = evaluate_with_ai(&rules, &[], Some(&assets), AS_OF).unwrap();
+    let report = rules::ReportInfo { subject: "s".into(), generated: "g".into(), version: "v".into(), ..Default::default() };
     let json = rules::PolicyCheck::new(&rules, None, report, eval, None).to_json();
     for m in ["EVIDENCE-MARKER", "NOTE-MARKER", "ENV-MARKER", "HEADER-MARKER", "COMMAND-MARKER", "hide me"] {
         assert!(!json.contains(m), "{m} reached the policy check output");
@@ -442,8 +442,8 @@ fn every_compat_rule_file_means_the_same_with_ai_assets() {
         let rules = rules::read_file(&path, None).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert!(!rules.uses_ai(), "{}", path.display());
         for as_of in [date!(2026 - 01 - 01), date!(2031 - 01 - 01), date!(2036 - 01 - 01)] {
-            let plain = serde_json::to_value(evaluate(&rules, &findings, as_of)).unwrap();
-            let with_ai = serde_json::to_value(evaluate_with_ai(&rules, &findings, Some(&assets), as_of)).unwrap();
+            let plain = serde_json::to_value(evaluate(&rules, &findings, as_of).unwrap()).unwrap();
+            let with_ai = serde_json::to_value(evaluate_with_ai(&rules, &findings, Some(&assets), as_of).unwrap()).unwrap();
             assert_eq!(plain, with_ai, "{} on {as_of}", path.display());
         }
     }

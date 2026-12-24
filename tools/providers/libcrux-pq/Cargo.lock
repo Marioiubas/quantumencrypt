@@ -339,6 +339,7 @@ version = "0.1.0"
 dependencies = [
  "libcrux-ml-dsa",
  "libcrux-ml-kem",
+ "libcrux-platform",
  "serde",
  "serde_json",
 ]

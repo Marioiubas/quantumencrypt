@@ -21,8 +21,8 @@ pub mod policy_test;
 pub mod probe;
 pub mod scan;
 
-use aegisq_core::untrusted::{safe_identifier, terminal_document};
-use aegisq_policy::{Policy, Priority};
+use aegisq_core::untrusted::{safe_identifier, safe_name, terminal_document};
+use aegisq_policy::{EvidenceCoverage, Policy, PolicyOrigin, Priority};
 use aegisq_report::{cbom, markdown, pretty_json, sarif, text, Report};
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
@@ -93,7 +93,7 @@ fn load_policy(explicit: Option<&Path>, root: &Path) -> Result<(Policy, Option<P
     }
     let candidate = if root.is_dir() { root.join("aegisq.toml") } else { root.with_file_name("aegisq.toml") };
     match read_found(&candidate, aegisq_policy::config::MAX_POLICY_BYTES as u64)? {
-        Some(bytes) => Ok((Policy::from_bytes(&candidate.display().to_string(), &bytes)?, Some(candidate))),
+        Some(bytes) => Ok((Policy::from_bytes(&shown_path(&candidate), &bytes)?, Some(candidate))),
         None => Ok((Policy::default(), None)),
     }
 }
@@ -105,7 +105,7 @@ fn load_policy(explicit: Option<&Path>, root: &Path) -> Result<(Policy, Option<P
 /// read stops one byte past `cap` (AQ-08). `None`: there is no such file.
 fn read_found(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
     use std::io::Read;
-    let shown = path.display();
+    let shown = shown_path(path);
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("reading {shown}")),
@@ -141,7 +141,7 @@ fn read_found(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
 pub fn write_out(path: &Path, content: &str) -> Result<()> {
     use std::io::Write;
     let is_link = || std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
-    let refuse = || anyhow::anyhow!("refusing to write {}: it is a symbolic link", path.display());
+    let refuse = || anyhow::anyhow!("refusing to write {}: it is a symbolic link", shown_path(path));
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -157,9 +157,9 @@ pub fn write_out(path: &Path, content: &str) -> Result<()> {
     let mut file = match opts.open(path) {
         Ok(f) => f,
         Err(_) if is_link() => return Err(refuse()),
-        Err(e) => return Err(e).with_context(|| format!("writing {}", path.display())),
+        Err(e) => return Err(e).with_context(|| format!("writing {}", shown_path(path))),
     };
-    file.write_all(content.as_bytes()).with_context(|| format!("writing {}", path.display()))
+    file.write_all(content.as_bytes()).with_context(|| format!("writing {}", shown_path(path)))
 }
 
 /// The policy for a run: `--config`, else (with a scan `root`) the
@@ -172,6 +172,11 @@ pub fn resolve_policy(p: &PolicyArgs, root: Option<&Path>) -> Result<(Policy, Op
             None => (Policy::default(), None),
         },
     };
+    for s in &policy.scopes {
+        if let Some(why) = s.patterns.iter().find_map(|p| aegisq_policy::config::unlikely_path(p)) {
+            eprintln!("aegisq: warning: scope '{}': a pattern in paths {why}", safe_name(&s.name));
+        }
+    }
     if let Some(x) = p.data_lifetime {
         if !(0.0..=200.0).contains(&x) {
             bail!("--data-lifetime must be between 0 and 200");
@@ -187,18 +192,49 @@ pub fn resolve_policy(p: &PolicyArgs, root: Option<&Path>) -> Result<(Policy, Op
     Ok((policy, policy_path))
 }
 
+/// Whether the policy file of a scan of `root` came from the scanned tree
+/// itself, whose author can then name the scopes that `policy check` rules
+/// select. `named` is the file given with `--config`; without one the file
+/// was found next to the scanned files. A named file counts as part of the
+/// tree when it, or the file it links to, is inside it. A location that
+/// cannot be resolved counts as inside.
+pub fn policy_origin(named: Option<&Path>, root: &Path) -> PolicyOrigin {
+    let outside = || -> Option<bool> {
+        let named = named?;
+        let mut root = std::fs::canonicalize(root).ok()?;
+        if !root.is_dir() {
+            root.pop();
+        }
+        let dir = named.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let entry = std::fs::canonicalize(dir).ok()?.join(named.file_name()?);
+        let file = std::fs::canonicalize(named).ok()?;
+        Some(!entry.starts_with(&root) && !file.starts_with(&root))
+    };
+    if outside() == Some(true) {
+        PolicyOrigin::NamedFile
+    } else {
+        PolicyOrigin::ScannedTree
+    }
+}
+
 /// Native JSON reports larger than this are refused rather than parsed.
 /// CBOMs have their own, smaller cap ([`aegisq_report::cbom_in::MAX_CBOM_BYTES`]).
 pub const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
 
+/// A path for a message: on one line, so that a file name cannot forge
+/// another one.
+pub fn shown_path(path: &Path) -> String {
+    aegisq_core::untrusted::safe_text(&path.display().to_string(), 4096)
+}
+
 /// Read a whole file, refusing (an error, exit 2) one larger than `cap` bytes.
 pub fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>> {
     use std::io::Read;
-    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let file = std::fs::File::open(path).with_context(|| format!("reading {}", shown_path(path)))?;
     let mut bytes = Vec::new();
-    file.take(cap + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
+    file.take(cap + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", shown_path(path)))?;
     if bytes.len() as u64 > cap {
-        bail!("{} is larger than {cap} bytes", path.display());
+        bail!("{} is larger than {cap} bytes", shown_path(path));
     }
     Ok(bytes)
 }
@@ -206,7 +242,31 @@ pub fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>> {
 /// Parse the input of `diff` or `policy check`, already read from `path`: an
 /// AegisQ JSON report or a CycloneDX 1.6 CBOM, told apart by content.
 pub fn parse_snapshot(path: &Path, bytes: &[u8]) -> Result<aegisq_report::diff::Snapshot> {
-    aegisq_report::diff::Snapshot::from_bytes(bytes).with_context(|| format!("{} cannot be read", path.display()))
+    aegisq_report::diff::Snapshot::from_bytes(bytes).with_context(|| format!("{} cannot be read", shown_path(path)))
+}
+
+/// Whether a gate over a finished report may pass, as far as its coverage
+/// goes: what an incomplete scan did not analyse is not in the report, so
+/// "no violation" would say more than is known. False fails the gate.
+pub fn check_coverage(input: &str, coverage: Option<&EvidenceCoverage>, allow_incomplete: bool, gate: &str) -> bool {
+    match coverage {
+        Some(c) if !c.complete => {
+            eprintln!("aegisq: {input} is from an incomplete scan, the evidence is inconclusive: {}", c.why());
+            if allow_incomplete {
+                eprintln!("aegisq: --allow-incomplete: not failed although the scan was incomplete; this is not a security pass");
+            } else {
+                eprintln!("aegisq: {gate} also fails on an incomplete scan; --allow-incomplete turns that off for advisory runs");
+            }
+            allow_incomplete
+        }
+        Some(_) => true,
+        None => {
+            eprintln!(
+                "aegisq: note: {input} does not say whether its scan was complete (written before AegisQ 1.1, by a live probe or by another tool)"
+            );
+            true
+        }
+    }
 }
 
 pub fn now_utc() -> OffsetDateTime {
@@ -282,7 +342,7 @@ pub fn emit(report: &Report, out: &OutputArgs, reproducible: bool) -> Result<Exi
     {
         if let Some(p) = path {
             write_out(p, &render(fmt))?;
-            eprintln!("wrote {}", p.display());
+            eprintln!("wrote {}", shown_path(p));
         }
     }
 

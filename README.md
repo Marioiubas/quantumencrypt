@@ -288,21 +288,21 @@ aegisq diff before.json after.json --format markdown --output progress.md
   resolved     high                 RSA-3072                           services/archive/archive.py:8
 ```
 
-In a pull request, `aegisq diff main.json pr.json --fail-on-new high` fails only on findings the change introduces or makes worse. *Resolved* means no longer detected by static analysis. It is evidence of progress, not proof that the old cryptography is gone from production. The diff warns when the two scans used different policies or AegisQ versions.
+In a pull request, `aegisq diff main.json pr.json --fail-on-new high` fails on findings the change introduces or makes worse, and when the scan of the pull request was incomplete (`--allow-incomplete` turns that off). *Resolved* means no longer detected by static analysis. It is evidence of progress, not proof that the old cryptography is gone from production. The diff warns when the two scans used different policies or AegisQ versions.
 
 Either side can also be a CycloneDX 1.6 CBOM (detected by content, up to 32 MiB). AegisQ's own CBOMs carry each finding's fingerprint and assessment (`aegisq:fingerprint` and `aegisq:occurrenceIdentity` on every component, one per occurrence), so a CBOM compares exactly like the JSON of the same scan. A CBOM from another tool, or from AegisQ before 0.5, is read *best effort*: each occurrence of a cryptographic asset is identified by the component's `bom-ref`, its algorithm and its location, classified by AegisQ and assessed with the default assumptions, and the diff says so. Key-material `value` fields are never read, so they cannot reach any output. See [examples/cbom/](examples/cbom/).
 
 ### Signed reports (experimental, UNREVIEWED)
 
-Built with `--features experimental-signing` (off by default, outside the stability contract, and not yet reviewed by an independent human, so every output says `UNREVIEWED`), AegisQ can check that a report is exactly the one someone signed. AegisQ never signs and never holds a key: sign with `ssh-keygen` (a file key, a hardware token or an agent), `cosign` or an HSM.
+Built with `--features experimental-signing` (off by default, outside the stability contract, and not yet reviewed by an independent human, so every output says `UNREVIEWED`), AegisQ can check that a report is exactly the one someone signed. AegisQ never signs and never holds a key: sign with `ssh-keygen` (a file key, a PIV token or an agent; FIDO `sk-*` keys are not accepted), `cosign` or an HSM.
 
 ```bash
 ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n aegisq-report after.json     # writes after.json.sig
-aegisq verify after.json --allowed-signers allowed_signers             # exit 0 verified, 1 not
-aegisq diff before.json after.json --require-signed --allowed-signers allowed_signers
+aegisq verify after.json --allowed-signers allowed_signers --signer ci@example.test   # exit 0 verified, 1 not
+aegisq diff before.json after.json --require-signed --allowed-signers allowed_signers --signer ci@example.test
 ```
 
-`--require-signed` refuses (exit 2) an input without a valid SSHSIG signature (Ed25519 or ECDSA P-256, namespace `aegisq-report`) at `<input>.sig` from a key in the OpenSSH allowed-signers file. `aegisq attest report.json` writes an in-toto statement naming the SHA-256 of the report's exact bytes (or an unsigned DSSE envelope, or the predicate alone for `cosign attest-blob`); sign the statement and check it with `aegisq verify report.json --statement report.statement.json --allowed-signers FILE`. Sigstore bundles are checked with `cosign verify-blob`. See [docs/design/signing.md](docs/design/signing.md).
+`--require-signed` refuses (exit 2) an input without a valid SSHSIG signature (Ed25519 or ECDSA P-256, namespace `aegisq-report`) at `<input>.sig` from a key that the OpenSSH allowed-signers file lists for the `--signer` you name, and inputs that do not declare a later time for the later one or that declare different subjects (`--before-signer` with `--after-signer`, `--allow-unordered` and `--allow-subject-change` are the explicit exceptions). Time and subject are what the signer declared, not proof of when a scan ran. `aegisq attest report.json` writes an in-toto statement naming the SHA-256 of the report's exact bytes (or an unsigned DSSE envelope, or the predicate alone for `cosign attest-blob`); sign the statement and check it with `aegisq verify report.json --statement report.statement.json --allowed-signers FILE --signer PRINCIPAL`. AegisQ does not verify DSSE signatures. Sigstore bundles are checked with `cosign verify-blob`. See [docs/design/signing.md](docs/design/signing.md).
 
 ### AI assets (experimental, UNREVIEWED)
 
@@ -332,7 +332,7 @@ severity = "high"
 aegisq policy check --policy rules.toml scan.json --as-of 2027-07-01 --policy-sha256 <sha256 of rules.toml>
 ```
 
-Matches before a rule's deadline are listed as *pending*; after it they are violations and the command exits 1. Waive rules exempt matching findings, optionally until a date, and stay visible in the output. Private-key findings are always a violation: no rule can waive them, and a rule that tries is rejected. Every output (text, JSON, SARIF, Markdown) names the rule file's SHA-256, and `--policy-sha256` refuses a rule file that differs (exit 2). AegisQ ships no rules of its own; see [docs/POLICY.md](docs/POLICY.md).
+Matches before a rule's deadline are listed as *pending*; after it they are violations and the command exits 1. Waive rules exempt matching findings, optionally until a date, and stay visible in the output. Private-key findings are always a violation: no rule can waive them, and a rule that tries is rejected. Every output (text, JSON, SARIF, Markdown) names the rule file's SHA-256, and `--policy-sha256` refuses a rule file that differs (exit 2). The report of an incomplete scan does not pass (exit 1). With a pinned rule file, rules that use `scope`, like the one above, need a scan with `--config` and an `aegisq.toml` from outside the scanned tree, or `--trust-scanned-scopes`: a pull request could otherwise redefine the scopes. AegisQ ships no rules of its own; see [docs/POLICY.md](docs/POLICY.md).
 
 `examples/policies/` holds example timeline packs for NIST IR 8547, CNSA 2.0 and the EU coordinated PQC roadmap. Each is a mapping, not legal advice: every entry quotes its source sentence with a link and the date it was read, and stays UNREVIEWED until a person fills in its `verified_by`. AegisQ never loads them by default; copy one, check it against the source, and edit it to your estate.
 

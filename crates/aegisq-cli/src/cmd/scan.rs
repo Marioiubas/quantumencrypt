@@ -308,6 +308,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| target.display().to_string());
     let assessed = assess_all(result.findings, &policy);
+    let policy_origin = super::policy_origin(a.policy.config.as_deref(), &target);
     let policy_source = policy_path.map(|p| p.display().to_string());
     let coverage = coverage(&a, &result.stats);
     let mut report = Report::new(
@@ -319,7 +320,8 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         serde_json::to_value(&result.stats)?,
         result.warnings,
     )
-    .with_coverage(coverage);
+    .with_coverage(coverage)
+    .with_policy_origin(policy_origin);
     let gate = gate(&a, &report)?;
     report = report.with_gate(gate);
     if let Some(assets) = ai_assets {

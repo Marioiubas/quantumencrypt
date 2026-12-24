@@ -38,6 +38,26 @@ The reports are in docs/review/ai/2026-12-23/. The fixes make a new candidate, w
 - **Evidence** of a chained call has no space before the dot, and a match in a chain is reported on its own line.
 - **A scan that was complete can now be incomplete**, and then fails a gate with `--fail-on`: source code with NUL bytes, repositories with `*.tfvars` or `terragrunt.hcl`, images whose manifest does not match its digest, signed JARs (their PKCS#7 signature files are not read), and key files in forms AegisQ does not read.
 
+### Behaviour change: the other gates after the review
+
+What to do is in [docs/MIGRATING.md](docs/MIGRATING.md); docs/STABILITY.md lists the exceptions to the 1.x contract.
+
+- **`diff --fail-on-new` and `policy check` exit 1 for an incomplete scan.** `--allow-incomplete` restores the exit status.
+- **`policy check --policy-sha256` exits 2 when rules use `scope` and the scopes come from the scanned tree.** Scan with `--config` outside the tree, or accept it with `--trust-scanned-scopes`. This breaks pinned gates with an in-tree `aegisq.toml` and scope rules.
+- `diff` reports a new finding hidden behind a new suppression, and a worse status at the same priority.
+- `aegisq.toml` and rule files: path patterns that are empty or end in `/`, an empty `paths` list, and files over the limits are refused.
+- `bench kat` exits 2 when a listed vector set is missing or altered, a group does not say what it tests, or a named provider ran no test. It no longer panics on a damaged ML-DSA key.
+- CBOMs from other tools: the worst reading counts, undefined asset types are refused, and best-effort fingerprints changed.
+- A certificate with an algorithm AegisQ does not know is `unknown`.
+- Reports, vector files and file names cannot put control characters, links or extra lines into `diff`, `policy check`, `bench` or messages. Crafted CBOMs, `aegisq.toml` and rule files no longer exhaust memory or time, and errors do not quote the input.
+
+### Signed reports after the review (experimental)
+
+- `verify` needs `--signer`, and `diff --require-signed` needs `--signer`, or `--before-signer` with `--after-signer`. Existing calls without them exit 2.
+- A signed diff refuses inputs out of order or about different subjects.
+- Statements with repeated keys, several subjects or digests, or another predicate, and DSSE envelopes, are refused.
+- Allowed-signers files with quotes inside principals, spaces in lists, patterns or weak keys are refused.
+
 ### AI discovery after the review (experimental)
 
 - One file can no longer end an AI scan, and an AI file that is not read, or not in full, makes the scan incomplete (`--fail-on-incomplete`).

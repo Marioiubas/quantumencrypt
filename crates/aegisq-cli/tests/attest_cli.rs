@@ -13,6 +13,10 @@
 //!   SSHSIG from an allowed signer exits 0;
 //! * a signer not in allowed-signers exits 1;
 //! * every output of `verify` is labelled UNREVIEWED.
+//!
+//! Since the review of 2026-12-23 also: a signature counts for the principal
+//! that was asked for and no other, a signed document has one reading, and
+//! the two inputs of a signed diff must be in order and about one subject.
 
 #![cfg(feature = "experimental-signing")]
 
@@ -21,6 +25,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const NAMESPACE: &str = "aegisq-report";
+const ALICE: &str = "alice@example.test";
+const BOB: &str = "bob@example.test";
+const DAVE: &str = "dave@example.test";
+const ERIN: &str = "erin@example.test";
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/signing")
@@ -31,6 +39,16 @@ fn fixture(name: &str) -> String {
 }
 
 fn aegisq(args: &[&str]) -> Output {
+    // Most tests are about one check and accept the fixtures' signer; those
+    // about the signer name it.
+    let mut args: Vec<&str> = args.to_vec();
+    if args[0] == "verify" && !args.contains(&"--help") && !args.iter().any(|a| a.starts_with("--signer")) {
+        args.extend(["--signer", ALICE]);
+    }
+    aegisq_raw(&args)
+}
+
+fn aegisq_raw(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_aegisq")).args(args).env_remove("SOURCE_DATE_EPOCH").output().expect("run aegisq")
 }
 
@@ -63,6 +81,21 @@ fn expect(args: &[&str], want: i32) -> Output {
 fn assert_unreviewed(out: &Output) {
     let all = format!("{}{}", stdout(out), stderr(out));
     assert!(all.contains("UNREVIEWED"), "output not labelled UNREVIEWED:\n{all}");
+}
+
+/// `diff --require-signed` of two fixtures, or of absolute paths, with the
+/// signers of the pair fixtures.
+fn diff_signed(before: &str, after: &str, more: &[&str]) -> Output {
+    let at = |n: &str| if Path::new(n).is_absolute() { n.to_string() } else { fixture(n) };
+    let (b, a, s) = (at(before), at(after), fixture("allowed_signers_pair"));
+    aegisq(&[&["diff", &b, &a, "--require-signed", "--allowed-signers", &s], more].concat())
+}
+
+/// Exit 2, no diff, and a reason with `why`.
+fn assert_refused(out: &Output, why: &str) {
+    assert_eq!(code(out), 2, "stdout: {}\nstderr: {}", stdout(out), stderr(out));
+    assert!(out.stdout.is_empty(), "no diff is printed: {}", stdout(out));
+    assert!(stderr(out).contains(why), "no {why:?} in: {}", stderr(out));
 }
 
 /// Copy fixtures into a temporary directory, so a test can alter them.
@@ -100,7 +133,7 @@ fn a_valid_ed25519_signature_from_an_allowed_signer_verifies() {
 fn a_valid_ecdsa_p256_signature_verifies_and_sig_defaults_to_report_dot_sig() {
     // No --sig: the signature is looked for at <report>.sig, where
     // `ssh-keygen -Y sign` writes it.
-    let out = expect(&["verify", &fixture("after.json"), "--allowed-signers", &fixture("allowed_signers")], 0);
+    let out = expect(&["verify", &fixture("after.json"), "--allowed-signers", &fixture("allowed_signers"), "--signer", BOB], 0);
     assert_unreviewed(&out);
     assert!(stdout(&out).contains("bob@example.test"), "{}", stdout(&out));
 }
@@ -281,6 +314,11 @@ fn private_keys_are_refused_unread() {
     for args in [
         vec!["verify", "REPORT", "--sig", "KEY", "--allowed-signers", "SIGNERS"],
         vec!["verify", "REPORT", "--sig", "SIG", "--allowed-signers", "KEY"],
+        vec!["verify", "KEY", "--sig", "SIG", "--allowed-signers", "SIGNERS"],
+        vec!["verify", "REPORT", "--sig", "SIG", "--statement", "KEY", "--allowed-signers", "SIGNERS"],
+        vec!["attest", "KEY"],
+        vec!["attest", "REPORT", "--policy", "KEY"],
+        vec!["diff", "KEY", "REPORT", "--require-signed", "--allowed-signers", "SIGNERS", "--signer", ALICE],
     ] {
         let report = fixture("before.json");
         let sig = fixture("before.json.sig");
@@ -460,7 +498,19 @@ fn the_committed_statement_matches_what_attest_writes() {
 #[test]
 fn diff_require_signed_accepts_signed_inputs() {
     let out = expect(
-        &["diff", &fixture("before.json"), &fixture("after.json"), "--require-signed", "--allowed-signers", &fixture("allowed_signers")],
+        &[
+            "diff",
+            &fixture("before.json"),
+            &fixture("after.json"),
+            "--require-signed",
+            "--allowed-signers",
+            &fixture("allowed_signers"),
+            "--before-signer",
+            ALICE,
+            "--after-signer",
+            BOB,
+            "--allow-unordered",
+        ],
         0,
     );
     assert!(stderr(&out).contains("UNREVIEWED"), "{}", stderr(&out));
@@ -480,6 +530,11 @@ fn diff_require_signed_refuses_a_stripped_signature() {
             "--require-signed",
             "--allowed-signers",
             &fixture("allowed_signers"),
+            "--before-signer",
+            ALICE,
+            "--after-signer",
+            BOB,
+            "--allow-unordered",
         ],
         2,
     );
@@ -501,6 +556,11 @@ fn diff_require_signed_refuses_an_invalid_signature() {
             "--require-signed",
             "--allowed-signers",
             &fixture("allowed_signers"),
+            "--before-signer",
+            ALICE,
+            "--after-signer",
+            BOB,
+            "--allow-unordered",
         ],
         2,
     );
@@ -518,6 +578,11 @@ fn diff_require_signed_refuses_an_invalid_signature() {
             "--require-signed",
             "--allowed-signers",
             &fixture("allowed_signers"),
+            "--before-signer",
+            ALICE,
+            "--after-signer",
+            BOB,
+            "--allow-unordered",
         ],
         2,
     );
@@ -534,4 +599,140 @@ fn diff_without_require_signed_is_unchanged() {
     let tmp = tempfile::tempdir().unwrap();
     copy(tmp.path(), &["before.json", "after.json"]);
     expect(&["diff", &path(tmp.path(), "before.json"), &path(tmp.path(), "after.json")], 0);
+}
+
+#[test]
+fn verify_accepts_the_named_signer_and_no_other() {
+    let args = |report: &str, signer: &'static str| {
+        ["verify", report, "--allowed-signers", &fixture("allowed_signers"), "--signer", signer].map(str::to_string)
+    };
+    let run = |report: &str, signer: &'static str| {
+        let args = args(&fixture(report), signer);
+        aegisq_raw(&args.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    assert_eq!(code(&run("before.json", ALICE)), 0);
+    assert_eq!(code(&run("after.json", BOB)), 0);
+    // Both keys are allowed, and both signatures valid.
+    for (report, signer) in [("after.json", ALICE), ("before.json", BOB), ("before.json", "ALICE@example.test"), ("before.json", ERIN)] {
+        let out = run(report, signer);
+        assert_eq!(code(&out), 1, "{report} {signer}: {}", stdout(&out));
+        assert_unreviewed(&out);
+        assert!(stderr(&out).contains("not for signer"), "{}", stderr(&out));
+        assert!(!stdout(&out).contains("verified:"), "{}", stdout(&out));
+    }
+    // Not one exact principal: a usage error that does not repeat the value.
+    for signer in ["", "*", "*@example.test", "alice@example.test,bob@example.test", "alice @example.test", "!bob@example.test"] {
+        let out = run("before.json", signer);
+        assert_eq!(code(&out), 2, "{signer:?}: {}", stderr(&out));
+        assert!(stderr(&out).contains("--signer is not one exact principal"), "{}", stderr(&out));
+    }
+    // The signer is not optional.
+    let out = aegisq_raw(&["verify", &fixture("before.json"), "--allowed-signers", &fixture("allowed_signers")]);
+    assert_eq!(code(&out), 2);
+    assert!(stderr(&out).contains("--signer"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_validly_signed_statement_with_two_readings_or_an_envelope_is_refused() {
+    let verify = |report: &str, statement: &str| {
+        aegisq(&[
+            "verify",
+            &fixture(report),
+            "--statement",
+            &fixture(statement),
+            "--allowed-signers",
+            &fixture("allowed_signers_pair"),
+            "--signer",
+            DAVE,
+        ])
+    };
+    for report in ["first.json", "second.json"] {
+        let out = verify(report, "first.two-digests.statement.json");
+        assert_eq!(code(&out), 1, "{report}: {}", stdout(&out));
+        assert!(stderr(&out).contains("repeated"), "{}", stderr(&out));
+    }
+    let out = verify("first.json", "first.statement.dsse.json");
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    assert!(stderr(&out).contains("does not verify DSSE signatures"), "{}", stderr(&out));
+}
+
+#[test]
+fn a_signed_diff_needs_the_right_signers_in_order_about_one_subject() {
+    // The positive control: one signer, a later time (the earlier one sorts
+    // after it as text), one subject. No override, no warning.
+    let out = diff_signed("first.json", "second.json", &["--signer", DAVE]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert!(stdout(&out).contains("MD5") && !stderr(&out).contains("warning"), "{}", stderr(&out));
+    for part in
+        ["before: signed by dave@example.test", "after: signed by dave@example.test", "2027-02-01T09:30:00+01:00", "'payments-service'"]
+    {
+        assert!(stderr(&out).contains(part), "no {part:?} in {}", stderr(&out));
+    }
+
+    // Who signed must be said, and must fit each input.
+    assert_refused(&diff_signed("first.json", "second.json", &[]), "needs --signer");
+    assert_refused(&diff_signed("first.json", "second.json", &["--signer", ERIN]), "not for signer");
+    assert_refused(&diff_signed("first.json", "second.json", &["--signer", "*"]), "not one exact principal");
+    let tmp = tempfile::tempdir().unwrap();
+    copy(tmp.path(), &["second.json"]);
+    std::fs::copy(fixtures().join("second.json.erin.sig"), tmp.path().join("second.json.sig")).unwrap();
+    let erins = path(tmp.path(), "second.json");
+    assert_refused(&diff_signed("first.json", &erins, &["--signer", DAVE]), "not for signer");
+    assert_refused(&diff_signed("first.json", &erins, &["--before-signer", ERIN, "--after-signer", DAVE]), "not for signer");
+    assert_eq!(code(&diff_signed("first.json", &erins, &["--before-signer", DAVE, "--after-signer", ERIN])), 0);
+    for usage in
+        [&["--before-signer", DAVE][..], &["--after-signer", DAVE], &["--signer", DAVE, "--before-signer", DAVE, "--after-signer", DAVE]]
+    {
+        assert_refused(&diff_signed("first.json", "second.json", usage), "--");
+    }
+
+    // The earlier report replayed as the later one, and a report against
+    // itself. The override compares them and says so.
+    for (before, after, why) in [("second.json", "first.json", "an earlier time"), ("first.json", "first.json", "the same time")] {
+        assert_refused(&diff_signed(before, after, &["--signer", DAVE]), why);
+        assert_refused(&diff_signed(before, after, &["--signer", DAVE, "--allow-subject-change"]), why);
+        let out = diff_signed(before, after, &["--signer", DAVE, "--allow-unordered"]);
+        assert_eq!(code(&out), 0);
+        assert!(stderr(&out).contains("warning") && stderr(&out).contains(why), "{}", stderr(&out));
+    }
+
+    // Another system's report.
+    let other = "second-other-subject.json";
+    assert_refused(&diff_signed("first.json", other, &["--signer", DAVE]), "different subjects");
+    assert_refused(&diff_signed("first.json", other, &["--signer", DAVE, "--allow-unordered"]), "different subjects");
+    let out = diff_signed("first.json", other, &["--signer", DAVE, "--allow-subject-change"]);
+    assert_eq!(code(&out), 0);
+    assert!(stderr(&out).contains("warning") && stderr(&out).contains("ledger-service"), "{}", stderr(&out));
+
+    // The overrides mean nothing without --require-signed.
+    for flag in ["--allow-unordered", "--allow-subject-change"] {
+        assert_eq!(code(&aegisq(&["diff", &fixture("first.json"), &fixture("second.json"), flag])), 2);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_cannot_forge_a_result() {
+    let tmp = tempfile::tempdir().unwrap();
+    let name = "r.json\nverified: sha256 0000 \u{202e}x";
+    let report = tmp.path().join(name);
+    std::fs::copy(fixtures().join("before.json"), &report).unwrap();
+    std::fs::copy(fixtures().join("before.json.sig"), tmp.path().join(format!("{name}.sig"))).unwrap();
+    let report = report.to_str().unwrap();
+    let signers = fixture("allowed_signers");
+    let pair = fixture("before.json");
+    let out = expect(&["verify", report, "--allowed-signers", &signers], 0);
+    assert_eq!(stdout(&out).lines().filter(|l| l.starts_with("verified:")).count(), 1, "{}", stdout(&out));
+    assert!(!stdout(&out).contains('\u{202e}'), "{}", stdout(&out));
+    for args in [
+        vec!["verify", report, "--allowed-signers", &signers, "--signer", BOB],
+        vec!["verify", &pair, "--statement", report, "--allowed-signers", &signers],
+        vec!["verify", &pair, "--allowed-signers", report],
+        vec!["diff", report, &pair, "--require-signed", "--allowed-signers", &signers, "--signer", ALICE],
+    ] {
+        let out = aegisq(&args);
+        assert_ne!(code(&out), 0, "{args:?}");
+        let all = format!("{}{}", stdout(&out), stderr(&out));
+        assert!(!all.lines().any(|l| l.starts_with("verified:")) && !all.contains('\u{202e}'), "{args:?}:\n{all}");
+    }
 }

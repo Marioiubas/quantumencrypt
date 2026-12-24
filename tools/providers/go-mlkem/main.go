@@ -12,11 +12,15 @@
 //   - ML-KEM-512: crypto/mlkem implements ML-KEM-768 and ML-KEM-1024 only.
 //   - keyGen: decapsulation keys are held in seed form (d || z), so only the
 //     encapsulation key is compared (ml_kem_keygen_ek).
-//   - encapsulation: Encapsulate draws its own randomness; there is no
-//     deterministic encapsulation API.
+//   - encapsulation: Encapsulate draws its own randomness, and this helper
+//     uses no other package (later Go versions have a deterministic form for
+//     tests in crypto/mlkem/mlkemtest).
 //   - decapsulation and the decapsulation key check: keys are imported only
 //     from the 64-byte seed, while ACVP vectors give the expanded form.
-//   - ML-DSA and SLH-DSA: not in Go's standard library.
+//   - ML-DSA and SLH-DSA: this helper calls crypto/mlkem only. Go 1.24's
+//     standard library has neither; later versions may.
+//
+// The reasons below are limits of this helper, whatever Go version builds it.
 package main
 
 import (
@@ -73,9 +77,9 @@ const (
 	noMLKEM512 = "ML-KEM-512 is not implemented by Go crypto/mlkem (ML-KEM-768 and ML-KEM-1024 only)"
 	seedOnly   = "Go crypto/mlkem imports decapsulation keys only from the 64-byte seed (d || z); ACVP vectors give the expanded form"
 	noExpanded = "Go crypto/mlkem holds decapsulation keys in seed form (d || z) and does not expose the expanded dk; see ml_kem_keygen_ek"
-	noDetEncap = "Encapsulate draws its own randomness; Go 1.24 crypto/mlkem has no deterministic encapsulation API"
-	noMLDSA    = "Go's standard library has no ML-DSA"
-	noSLHDSA   = "Go's standard library has no SLH-DSA"
+	noDetEncap = "Encapsulate draws its own randomness; this helper calls no deterministic encapsulation API"
+	noMLDSA    = "this helper calls Go crypto/mlkem only: no ML-DSA"
+	noSLHDSA   = "this helper calls Go crypto/mlkem only: no SLH-DSA"
 )
 
 // input decodes the hex input key, or explains why it cannot.

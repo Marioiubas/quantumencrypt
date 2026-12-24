@@ -42,6 +42,9 @@ pub const FINGERPRINT_PROPERTY: &str = "aegisq:fingerprint";
 /// compact JSON ([`OccurrenceIdentity`]), one per entry of
 /// `evidence.occurrences` and in the same order.
 pub const OCCURRENCE_PROPERTY: &str = "aegisq:occurrenceIdentity";
+/// Metadata property saying where the scan's `aegisq.toml` came from
+/// ([`aegisq_policy::PolicyOrigin`]); absent when none was used.
+pub const POLICY_ORIGIN_PROPERTY: &str = "aegisq:policy.origin";
 
 /// The value of an [`OCCURRENCE_PROPERTY`]: what `aegisq diff` and `aegisq
 /// policy check` need from a finding beyond its component and location.
@@ -438,6 +441,9 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         prop("summary.pqSafe", s.pq_safe),
         prop("summary.suppressed", s.suppressed),
     ];
+    if let Some(origin) = report.policy_origin {
+        meta_props.push(json!({"name": POLICY_ORIGIN_PROPERTY, "value": origin.label()}));
+    }
     // Whether the inventory is complete (DA-1, DA-2), with one property per
     // reason when it is not.
     if let Some(c) = &report.coverage {

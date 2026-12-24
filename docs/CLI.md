@@ -224,7 +224,8 @@ Options:
   -f, --format <FORMAT>            Output format [default: text] [possible values: text, json, markdown]
   -o, --output <OUTPUT>            Write the output to this file instead of stdout
       --include-unchanged          Also list findings that did not change
-      --fail-on-new <FAIL_ON_NEW>  Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority
+      --fail-on-new <FAIL_ON_NEW>  Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete (see --allow-incomplete)
+      --allow-incomplete           With --fail-on-new, do not fail because the later scan was incomplete: for advisory runs. The output still says that its evidence is inconclusive
       --reproducible               Accepted for symmetry with `scan --reproducible`. Diff output holds no clock or random values, so it is always byte-identical for the same two reports
   -h, --help                       Print help
 ```
@@ -257,8 +258,10 @@ Arguments:
 Options:
       --policy <POLICY>                Policy rule file (TOML, schema_version = 1; see docs/POLICY.md)
       --as-of <AS_OF>                  Evaluate deadlines as of this date (YYYY-MM-DD). Defaults to today (UTC)
-      --fail-on <FAIL_ON>              Exit with status 1 only for violations at or above this severity. Without it, any violation fails
+      --fail-on <FAIL_ON>              Exit with status 1 only for violations at or above this severity. Without it, any violation fails. The report of an incomplete scan always fails (see --allow-incomplete)
+      --allow-incomplete               Do not fail because the report is from an incomplete scan: for advisory runs. The output still says that the result is inconclusive
       --policy-sha256 <POLICY_SHA256>  Refuse to run (exit 2) unless the rule file's SHA-256 is this (64 hex digits)
+      --trust-scanned-scopes           With --policy-sha256, also evaluate rules with a `scope` when the scopes come from an aegisq.toml in the scanned tree. Whoever can change that tree then decides what these rules match
   -f, --format <FORMAT>                Output format [default: text] [possible values: text, json, sarif, markdown]
   -o, --output <OUTPUT>                Write the output to this file instead of stdout
   -h, --help                           Print help
@@ -315,13 +318,25 @@ Options:
       --include-unchanged
           Also list findings that did not change
       --fail-on-new <FAIL_ON_NEW>
-          Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority
+          Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete (see --allow-incomplete)
+      --allow-incomplete
+          With --fail-on-new, do not fail because the later scan was incomplete: for advisory runs. The output still says that its evidence is inconclusive
       --reproducible
           Accepted for symmetry with `scan --reproducible`. Diff output holds no clock or random values, so it is always byte-identical for the same two reports
       --require-signed
-          Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an --allowed-signers key (experimental, UNREVIEWED)
+          Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an --allowed-signers key of the --signer, the later input declares a later time than the earlier one, and both declare the same subject (experimental, UNREVIEWED)
       --allowed-signers <ALLOWED_SIGNERS>
           OpenSSH allowed-signers file for --require-signed
+      --signer <PRINCIPAL>
+          With --require-signed: the principal who must have signed both inputs, exactly as the allowed-signers file lists it
+      --before-signer <PRINCIPAL>
+          With --require-signed, in place of --signer: the principal who must have signed the earlier input
+      --after-signer <PRINCIPAL>
+          With --require-signed, in place of --signer: the principal who must have signed the later input
+      --allow-unordered
+          With --require-signed, compare inputs that do not declare a later time for the later one, such as two --reproducible reports. Prints a warning
+      --allow-subject-change
+          With --require-signed, compare inputs that declare different subjects, or none. Prints a warning
   -h, --help
           Print help
 ```
@@ -349,7 +364,7 @@ Options:
 ```text
 Verify an SSHSIG signature over a report against allowed signers (experimental, UNREVIEWED)
 
-Usage: aegisq verify [OPTIONS] --allowed-signers <ALLOWED_SIGNERS> <REPORT>
+Usage: aegisq verify [OPTIONS] --allowed-signers <ALLOWED_SIGNERS> --signer <PRINCIPAL> <REPORT>
 
 Arguments:
   <REPORT>  Report whose signature to check
@@ -359,8 +374,10 @@ Options:
           SSHSIG signature file (`ssh-keygen -Y sign -n aegisq-report`). Default: <report>.sig, or <statement>.sig with --statement
       --allowed-signers <ALLOWED_SIGNERS>
           OpenSSH allowed-signers file of the keys that may sign reports
+      --signer <PRINCIPAL>
+          Principal whose signature to accept, exactly as the allowed-signers file lists it for the signing key
       --statement <STATEMENT>
-          In-toto statement from `aegisq attest` (or its DSSE envelope): the signature is over the statement, which must name the report's SHA-256
+          In-toto statement from `aegisq attest`: the signature is over the statement, which must name the report's SHA-256. A DSSE envelope is refused
   -h, --help
           Print help
 ```

@@ -23,9 +23,11 @@ defaults and possible values, of:
 
 Builds without the default features (`ast`, `probe`, `bench`) lack the
 `probe` and `bench` subcommands; `--no-syntax` stays accepted. `attest`,
-`verify` and `diff --require-signed`/`--allowed-signers` exist only with the
-non-default `experimental-signing` feature and are outside the contract
-until a human review of the signing design is recorded
+`verify` and `diff --require-signed` with its other flags (`--allowed-signers`,
+`--signer`, `--before-signer`, `--after-signer`, `--allow-unordered`,
+`--allow-subject-change`) exist only with the non-default
+`experimental-signing` feature and are outside the contract until a human
+review of the signing design is recorded
 ([REVIEW_STATUS.md](REVIEW_STATUS.md)).
 
 Enforced by `crates/aegisq-cli/tests/cli_contract.rs`, which pins every
@@ -38,8 +40,8 @@ feature sets is pinned in `help/<command>@<features>.txt` where it differs.
 | Code | Meaning |
 |---|---|
 | 0 | Success: nothing tripped a gate. |
-| 1 | A gate tripped: `--fail-on` (for `scan`, a finding at or above it, or an incomplete scan unless `--allow-incomplete`), `scan --fail-on-incomplete`, `diff --fail-on-new`, a `policy check` violation, a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
-| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, and an unsigned input under `--require-signed`. |
+| 1 | A gate tripped: `--fail-on` (for `scan`, a finding at or above it, or an incomplete scan unless `--allow-incomplete`), `scan --fail-on-incomplete`, `diff --fail-on-new` or a `policy check` violation (for both, also an input from an incomplete scan unless `--allow-incomplete`), a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
+| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an input under `--require-signed` that is unsigned, signed by another signer than the one named, or out of order, and a rule file pinned with `--policy-sha256` whose rules select by scopes from the scanned tree. |
 
 `aegisq --help` prints this table. Enforced by `cli_contract.rs` (one case
 per gate and error class) and by the pinned top-level help.
@@ -56,6 +58,28 @@ restores the exit status for advisory runs without changing what the
 report says. [MIGRATING.md](MIGRATING.md#110-scan---fail-on-also-fails-an-incomplete-scan)
 says what to do; `crates/aegisq-cli/tests/incomplete_gate.rs` pins the
 behaviour.
+
+**Exception: the other gates and incomplete scans (1.1).** For the same
+reason, `aegisq diff --fail-on-new` and `aegisq policy check` exit 1 from 1.1
+on when their input is from an incomplete scan (for `diff`, the later one),
+unless `--allow-incomplete` is given, and `policy check --policy-sha256`
+exits 2 when rules select by `scope` and the scopes come from an
+`aegisq.toml` in the scanned tree, unless `--trust-scanned-scopes` is given.
+1.0 exited 0 in these cases if no finding tripped the gate. Reports that do
+not say whether they are complete, or where their scopes come from, keep the
+1.0 exit status. The independent AI review of 2026-12-23 found both (U78-F1,
+U9-F1, U9-F2), and the owner approved fixing its findings.
+`crates/aegisq-cli/tests/report_gates.rs` pins the behaviour, and
+[MIGRATING.md](MIGRATING.md#110-diff---fail-on-new-and-policy-check-also-fail-on-an-incomplete-scan)
+says what to do.
+
+**Exception: known-answer tests that did not run (1.1).** `aegisq bench kat`
+exits 2 from 1.1 on, instead of 0, when a vector set that the manifest of the
+`--vectors` directory lists is missing or has another digest, when a test
+group does not say which function or hash it tests, and when a provider named
+with `--provider` or `--provider-cmd` ran no test. 1.0 left these out of the
+run without failing it (U78-F6, U78-F7, U78-F10).
+`crates/aegisq-cli/tests/bench_cli.rs` and `bench_external.rs` pin this.
 
 ### Report formats
 
@@ -121,7 +145,11 @@ change.
   `schema_version = 1`.
 
 Files written for 0.4.0 or later keep loading with the same meaning; unknown
-keys stay errors. Enforced by `crates/aegisq-cli/tests/config_compat.rs` over
+keys stay errors. From 1.1, a path pattern that can match no file (empty, or
+ending in `/`) is an error in both `aegisq.toml` and rule files, and so are
+an empty `paths` list and more scopes, patterns or text than the limits in
+[POLICY.md](POLICY.md#limits-and-threats) in `aegisq.toml`: such a file did
+nothing, or stalled the scan of a tree it was planted in. Enforced by `crates/aegisq-cli/tests/config_compat.rs` over
 the files kept in `tests/compat/<version>/` (each release's files, byte for
 byte), and `crates/aegisq-probe/tests/allowlist_v2.rs`.
 

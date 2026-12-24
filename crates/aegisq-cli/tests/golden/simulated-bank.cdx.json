@@ -3568,6 +3568,10 @@
         "value": "0"
       },
       {
+        "name": "aegisq:policy.origin",
+        "value": "scanned-tree"
+      },
+      {
         "name": "aegisq:coverage.complete",
         "value": "true"
       },
