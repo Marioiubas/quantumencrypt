@@ -8,6 +8,7 @@
 //! dealt with in `source/lexical.rs`, with and without a syntax tree.
 
 use aegisq_core::algorithm::{self as alg, Algorithm, Family, Primitive};
+use aegisq_core::untrusted::Context;
 use aegisq_core::{AssetKind, Confidence, Finding, Location, Usage};
 use regex::Regex;
 use std::borrow::Cow;
@@ -670,28 +671,32 @@ struct Reported {
 }
 
 /// Whether the value of a constant can be shown: a size, or a string that
-/// only names algorithms. Any other value can be the key of the call it is
+/// only names algorithms, and the name is not one of a secret. Any other value can be the key of the call it is
 /// an argument of (a call of `hmac.new(SIGNING_KEY, ...)` is a finding).
-fn shown_value(value: &str) -> bool {
+fn shown_value(r: &crate::ast::Resolved) -> bool {
+    let value = r.value.as_str();
     let quote = |c: char| matches!(c, '"' | '\'' | '`');
     let text = value.find(quote).map_or(value, |i| value[i..].trim_matches(quote));
-    aegisq_core::untrusted::is_algorithm_text(text)
+    aegisq_core::untrusted::is_shown_constant(constant_name(r), text)
+}
+
+/// The name without the wrapper it is a parameter of: `make_key(bits)`.
+fn constant_name(r: &crate::ast::Resolved) -> &str {
+    r.name.rsplit('(').next().unwrap_or_default().trim_end_matches(')')
 }
 
 /// The rendered call as evidence, with the name of each constant whose
 /// value is not shown in place of the value.
 fn call_evidence(call: &crate::ast::CallText) -> std::borrow::Cow<'_, str> {
     let mut text = std::borrow::Cow::Borrowed(call.text.as_str());
-    for r in call.resolved.iter().filter(|r| !r.value.is_empty() && !shown_value(&r.value)) {
-        // `make_key(bits)` names a wrapper's parameter.
-        let name = r.name.rsplit('(').next().unwrap_or_default().trim_end_matches(')');
-        text = text.replace(r.value.as_str(), name).into();
+    for r in call.resolved.iter().filter(|r| !r.value.is_empty() && !shown_value(r)) {
+        text = text.replace(r.value.as_str(), constant_name(r)).into();
     }
     text
 }
 
 fn resolved_note(r: &crate::ast::Resolved) -> String {
-    if shown_value(&r.value) {
+    if shown_value(r) {
         format!("{} = {} (line {})", r.name, r.value, r.line)
     } else {
         format!("{} (line {}; its value is not shown)", r.name, r.line)
@@ -716,6 +721,8 @@ struct Segment<'a> {
     /// A window of a long line (DA-8): record as evidence the text from
     /// just before each match, not the window's start.
     excerpt: bool,
+    /// The byte of the file that the evidence starts at.
+    from: usize,
 }
 
 /// Lines longer than this are matched in overlapping windows of this size
@@ -761,13 +768,15 @@ fn excerpt_start(at: usize) -> usize {
 /// Run the language's rules over one segment (a physical line, or a call
 /// rendered as a logical line). `accept` filters matches by their range and
 /// whether the rule is an identifier rule (which may start in a string).
-/// `states` holds what is reported already.
+/// `states` holds what is reported already and `context` what is open around
+/// the segment.
 fn scan_segment(
     lang: Lang,
     rel_path: &str,
     seg: &Segment,
     accept: &dyn Fn(Range<usize>, bool) -> bool,
     states: &mut Reported,
+    context: &Context,
     out: &mut Vec<Finding>,
 ) {
     for c in COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)) {
@@ -807,10 +816,8 @@ fn scan_segment(
                 c.rule.id,
             )
             .with_confidence(c.rule.confidence);
-            f = match seg.evidence {
-                Some(e) => f.with_evidence(e),
-                None => f.with_evidence_from(seg.shown, if seg.excerpt { excerpt_start(at) } else { 0 }),
-            };
+            let start = if seg.excerpt { excerpt_start(at) } else { 0 };
+            f = f.with_evidence_in(context, seg.evidence.unwrap_or(seg.shown), seg.from, start);
             f.fallback = fallback;
             if unrecognised {
                 f = f.with_note(UNRECOGNISED);
@@ -869,6 +876,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
     // The last line of the call wrapped at the dot that was read last.
     let mut chain_end = 0;
     let imports = imports::Imports::read(lang, text);
+    let context = Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         let line_start = offset;
         offset += raw.len();
@@ -903,9 +911,10 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                     note,
                     evidence: Some(&evidence),
                     excerpt: false,
+                    from: call.origin(0).unwrap_or(line_start),
                 };
                 let before = out.len();
-                scan_segment(lang, rel_path, &seg, &|r, _| call.accepts(r.start), &mut states, &mut out);
+                scan_segment(lang, rel_path, &seg, &|r, _| call.accepts(r.start), &mut states, &context, &mut out);
                 let algorithms: Vec<Algorithm> = out[before..].iter().filter_map(|f| f.algorithm.clone()).collect();
                 if !algorithms.is_empty() {
                     if rendered.len() == 64 {
@@ -946,12 +955,14 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             // its character boundaries elsewhere.
             for (ws, w) in windows(&matched) {
                 let shown = &code[ws..ws + w.len()];
-                let seg = Segment { text: w, shown, line: &here, origin: None, note: None, evidence: None, excerpt: true };
-                scan_segment(lang, rel_path, &seg, &|r, literal| live(ws + r.start, literal), &mut states, &mut out);
+                let from = line_start + ws;
+                let seg = Segment { text: w, shown, line: &here, origin: None, note: None, evidence: None, excerpt: true, from };
+                scan_segment(lang, rel_path, &seg, &|r, literal| live(ws + r.start, literal), &mut states, &context, &mut out);
             }
             continue;
         }
-        let seg = Segment { text: &matched, shown: line, line: &here, origin: None, note: None, evidence: None, excerpt: false };
+        let from = line_start;
+        let seg = Segment { text: &matched, shown: line, line: &here, origin: None, note: None, evidence: None, excerpt: false, from };
         // A line whose first token is an option-bag key that a rendered
         // logical line was matched at instead belongs to that bag: what the
         // bag already reported is not reported again from its lines.
@@ -962,16 +973,16 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                 states.lines.entry(idx).or_default().seen.extend(algorithms.iter().cloned());
             }
         }
-        scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, &mut out);
+        scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, &context, &mut out);
         // Names wrapped at the dot: the lines are read as one, once, and
         // what lies on more than one of them counts.
         if let Some(j) = (idx >= chain_end).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..])).flatten() {
             chain_end = idx + j.last();
             let matched = lexical::normalise(lang, &j.text);
             let at = |s: usize| idx + j.origin(s).1;
-            let seg = Segment { text: &matched, shown: &j.text, line: &at, origin: None, note: None, evidence: None, excerpt: false };
+            let seg = Segment { text: &matched, shown: &j.text, line: &at, origin: None, note: None, evidence: None, excerpt: false, from };
             let accept = |r: Range<usize>, literal: bool| j.spans(&r) && live(j.origin(r.start).0, literal);
-            scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
+            scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
         }
         // The same line with its imported names qualified (module
         // `imports`): a match counts only if it starts in or right after an
@@ -987,10 +998,11 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                 note: Some(q.note.clone()),
                 evidence: Some(line),
                 excerpt: false,
+                from,
             };
             let accept =
                 |r: Range<usize>, literal: bool| q.origin(r.start).or_else(|| q.qualified(r.start)).is_some_and(|o| live(o, literal));
-            scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
+            scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
         }
     }
     let mut scan = SourceScan { findings: out, ..SourceScan::default() };
