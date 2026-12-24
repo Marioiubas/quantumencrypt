@@ -25,10 +25,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
+/// Names from lists AegisQ did not write, one per line, `#` for a comment:
+/// the IANA registries, OpenSSL's manual and a review. Their results are in
+/// `tests/snapshots/spellings.txt`.
+const OUTSIDE_LISTS: [(&str, &str); 6] = [
+    ("iana-tls-suites", include_str!("names/iana-tls-suites.txt")),
+    ("iana-tls-groups-and-schemes", include_str!("names/iana-tls-groups-and-schemes.txt")),
+    ("iana-ssh", include_str!("names/iana-ssh.txt")),
+    ("openssl-suites", include_str!("names/openssl-suites.txt")),
+    ("review", include_str!("names/review.txt")),
+    ("review-oids", include_str!("names/review-oids.txt")),
+];
+
+fn entries(list: &'static str) -> impl Iterator<Item = &'static str> {
+    list.lines().map(str::trim_end).filter(|l| !l.is_empty() && !l.starts_with("# "))
+}
+
 const UPDATE_VAR: &str = "AEGISQ_UPDATE_SNAPSHOT";
 
-fn snapshot_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/classification.txt")
+fn snapshot_path(file: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots").join(file)
 }
 
 // ---------------------------------------------------------------------------
@@ -144,6 +160,9 @@ fn constructed() -> Vec<Algorithm> {
     out.push(alg::dsa());
     out.push(alg::ecdsa(None));
     out.push(alg::ecdh(None));
+    out.push(alg::eddsa());
+    out.push(alg::xdh());
+    out.push(alg::sm2());
     for curve in CURVES {
         out.push(alg::ecdsa(Some(curve)));
         out.push(alg::ecdh(Some(curve)));
@@ -162,15 +181,15 @@ fn constructed() -> Vec<Algorithm> {
     for set in SLH_SETS {
         out.push(alg::slh_dsa(Some(set)));
     }
-    out.extend([alg::fn_dsa(512), alg::fn_dsa(1024)]);
+    out.extend([alg::fn_dsa(512), alg::fn_dsa(1024), alg::fn_dsa(999)]);
     for key in [None, Some(128), Some(192), Some(256)] {
         out.push(alg::aes(key, None));
         for mode in AES_MODES {
             out.push(alg::aes(key, Some(mode)));
         }
     }
-    out.extend([alg::chacha20_poly1305(), alg::des(), alg::triple_des(), alg::rc4(), alg::blowfish()]);
-    let mut hashes = vec![alg::md5(), alg::md4(), alg::sha1()];
+    out.extend([alg::chacha20_poly1305(), alg::des(), alg::triple_des(), alg::rc4(), alg::blowfish(), alg::no_encryption()]);
+    let mut hashes = vec![alg::md5(), alg::md4(), alg::md2(), alg::sha1(), alg::sha512_t(224), alg::sha512_t(256)];
     for bits in [224, 256, 384, 512] {
         hashes.push(alg::sha2(bits));
         hashes.push(alg::sha3(bits));
@@ -360,6 +379,46 @@ const NAMES: &[&str] = &[
     "HKDF",
     "scrypt",
     "argon2id",
+    // A name without a key exchange means RSA in OpenSSL (C1-F1).
+    "AES256-GCM-SHA384",
+    "AES256-SHA256",
+    "AES256-CCM",
+    "NULL-SHA256",
+    "ADH-AES256-GCM-SHA384",
+    "DH-DSS-AES256-GCM-SHA384",
+    "SRP-RSA-AES-256-CBC-SHA",
+    "PSK-AES256-GCM-SHA384",
+    "kEDH+AESGCM",
+    // Lists of groups (C1-F2)
+    "DEFAULT:-X25519MLKEM768",
+    "X25519MLKEM768 / X25519",
+    // A digest does not speak for the public-key part (C1-F3).
+    "gss-group14-sha256-",
+    "ECCDHwithSHA384KDF",
+    "SHA256withSM2",
+    "ECIESwithSHA256",
+    "sha256RSA",
+    "DSAWithSHA256",
+    "SHA256withFOO",
+    "ML-KEM-768-foo",
+    // Names added after the review of 2026-12-23
+    "EC",
+    "XDH",
+    "ElGamal",
+    "MD2",
+    "RC2",
+    "SHA",
+    "ML-KEM",
+    "ML-DSA",
+    "SHA-512/224",
+    "SHA-512/256",
+    "PBKDF2WithHmacSHA1",
+    "SHA3-84",
+    "ecdsa-p256-mldsa44",
+    "p521_mlkem1024",
+    "brainpoolP256t1",
+    "P-256K",
+    "sntrup4591761x25519-sha512@tinyssh.org",
     // Not classified
     "banana",
     "",
@@ -369,13 +428,29 @@ const NAMES: &[&str] = &[
 fn oids() -> Vec<String> {
     let mut v: Vec<String> = [
         "1.2.840.113549.1.1.1",
+        "1.2.840.113549.1.1.2",
+        "1.2.840.113549.1.1.3",
         "1.2.840.113549.1.1.4",
         "1.2.840.113549.1.1.5",
+        "1.2.840.113549.1.1.7",
         "1.2.840.113549.1.1.10",
         "1.2.840.113549.1.1.11",
         "1.2.840.113549.1.1.12",
         "1.2.840.113549.1.1.13",
         "1.2.840.113549.1.1.14",
+        "1.2.840.113549.1.1.15",
+        "1.2.840.113549.1.1.16",
+        "1.3.14.3.2.3",
+        "1.3.14.3.2.12",
+        "1.3.14.3.2.13",
+        "1.3.14.3.2.15",
+        "1.3.14.3.2.27",
+        "1.3.14.3.2.29",
+        "1.2.840.113549.1.3.1",
+        "1.2.840.10046.2.1",
+        "1.2.840.10045.2.1",
+        "1.2.156.10197.1.301",
+        "1.2.156.10197.1.501",
         "1.2.840.10045.4.1",
         "1.2.840.10045.4.3.1",
         "1.2.840.10045.4.3.2",
@@ -400,8 +475,8 @@ fn oids() -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    // SLH-DSA arcs .20 to .31, and the arc after them (.19 is ML-DSA-87, above).
-    v.extend((20..=32).map(|n| format!("2.16.840.1.101.3.4.3.{n}")));
+    // The other NIST signature arcs up to .46, and the arc after them.
+    v.extend((3..=16).chain(20..=47).map(|n| format!("2.16.840.1.101.3.4.3.{n}")));
     v
 }
 
@@ -545,6 +620,8 @@ fn newly_safe(before: &str, after: &str) -> Vec<String> {
 /// provider name to a `hybrid-pq` or `quantum-resistant` algorithm: a new
 /// path to a safe classification, even when the algorithm itself is not new.
 fn newly_safe_mappings(before: &str, after: &str) -> Vec<String> {
+    // Results carry their status only in this section. In the others a changed
+    // line is flagged when it names an algorithm the new table rates as safe.
     let section = |snapshot: &str| -> BTreeSet<String> {
         let mut in_section = false;
         let mut out = BTreeSet::new();
@@ -563,6 +640,19 @@ fn newly_safe_mappings(before: &str, after: &str) -> Vec<String> {
     section(after).into_iter().filter(|l| !old.contains(l) && SAFE_LABELS.iter().any(|s| l.ends_with(&format!(" ({s})")))).collect()
 }
 
+/// Lines of the `identify_all` and `from_oid` sections (and of
+/// spellings.txt) that are new in `after` and lead to a safe algorithm.
+fn newly_safe_spellings(before: &str, after: &str) -> Vec<String> {
+    let table = statuses(after);
+    let safe = |line: &str| {
+        let Some((_, to)) = line.rsplit_once(" -> ") else { return false };
+        to.split(", ").any(|name| table.get(name).is_some_and(|s| s.iter().any(|s| SAFE_LABELS.contains(&s.as_str()))))
+    };
+    let old: BTreeSet<&str> = before.lines().collect();
+    let lines = after.lines().skip_while(|l| !l.starts_with("## identify_all")).take_while(|l| !l.starts_with("## kms_names"));
+    lines.filter(|l| !old.contains(l) && safe(l)).map(str::to_string).collect()
+}
+
 fn join(set: &BTreeSet<String>) -> String {
     set.iter().cloned().collect::<Vec<_>>().join("/")
 }
@@ -577,13 +667,14 @@ fn changed_lines(before: &str, after: &str) -> Vec<String> {
 }
 
 fn drift_message(expected: &str, actual: &str) -> String {
-    let mut msg = String::from("the classification table differs from tests/snapshots/classification.txt:\n\n");
+    let mut msg = String::from("the classification differs from the snapshot in tests/snapshots:\n\n");
     for l in changed_lines(expected, actual) {
         msg.push_str(&l);
         msg.push('\n');
     }
     let mut safe = newly_safe(expected, actual);
     safe.extend(newly_safe_mappings(expected, actual));
+    safe.extend(newly_safe_spellings(expected, actual));
     if !safe.is_empty() {
         msg.push_str(
             "\nREVIEW NEEDED: this change makes AegisQ call these algorithms (or KMS key-spec names) hybrid-pq or quantum-resistant.\n\
@@ -607,10 +698,37 @@ fn drift_message(expected: &str, actual: &str) -> String {
 // Tests
 // ---------------------------------------------------------------------------
 
+/// The result of every name of [`OUTSIDE_LISTS`].
+fn render_spellings() -> String {
+    let mut out = String::from(
+        "# What AegisQ makes of names from lists it did not write (generated; do\n\
+         # not edit by hand). The lists are in crates/aegisq-core/tests/names.\n\
+         # Regenerate as classification.txt.\n",
+    );
+    for (list, text) in OUTSIDE_LISTS {
+        out.push_str(&format!("\n## {list}\n\n"));
+        for name in entries(text) {
+            let found = if list == "review-oids" { alg::from_oid(name).unwrap_or_default() } else { alg::identify_all(name) };
+            let found: Vec<String> = found.iter().map(|a| format!("{} ({})", a.name, a.status.label())).collect();
+            let to = if found.is_empty() { "(none)".to_string() } else { found.join(", ") };
+            out.push_str(&format!("{name} -> {to}\n"));
+        }
+    }
+    out
+}
+
 #[test]
 fn classification_matches_the_snapshot() {
-    let actual = render();
-    let path = snapshot_path();
+    check("classification.txt", render());
+}
+
+#[test]
+fn outside_names_match_the_snapshot() {
+    check("spellings.txt", render_spellings());
+}
+
+fn check(file: &str, actual: String) {
+    let path = snapshot_path(file);
     if std::env::var_os(UPDATE_VAR).is_some_and(|v| v == "1") {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, &actual).unwrap_or_else(|e| panic!("write {}: {e}", path.display()));
@@ -623,6 +741,81 @@ fn classification_matches_the_snapshot() {
     // Normalise line endings so a CRLF checkout does not count as drift.
     let expected = expected.replace("\r\n", "\n");
     assert!(expected == actual, "{}", drift_message(&expected, &actual));
+}
+
+/// Exposure for comparing: a higher number is a safer claim. `unknown` claims
+/// nothing.
+fn claim(s: QuantumStatus) -> u8 {
+    match s {
+        QuantumStatus::Unknown | QuantumStatus::ClassicallyBroken => 0,
+        QuantumStatus::QuantumVulnerable => 1,
+        QuantumStatus::ReducedMargin => 2,
+        QuantumStatus::Hybrid => 3,
+        QuantumStatus::QuantumResistant => 4,
+    }
+}
+
+/// A finding is written with `Algorithm::name`, and a CBOM is read back by it:
+/// the way through the name must not end at a safer claim.
+#[test]
+fn a_name_read_back_is_never_safer() {
+    let outside = OUTSIDE_LISTS.iter().flat_map(|(_, l)| entries(l)).flat_map(alg::identify_all);
+    let all = constructed().into_iter().chain(NAMES.iter().flat_map(|n| alg::identify_all(n))).chain(outside);
+    let mut wrong = BTreeSet::new();
+    for a in all {
+        let back = alg::identify_all(&a.name);
+        let worst = back.iter().map(|b| claim(b.status)).min();
+        if worst.is_none_or(|w| w > claim(a.status)) {
+            wrong.insert(format!("{} ({}) -> {}", a.name, a.status.label(), names_of(&back)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// C1-F3: whatever says that it uses classical public-key cryptography never
+/// gets only safe results.
+#[test]
+fn a_name_with_a_public_key_part_is_never_only_safe() {
+    let tokens = [
+        "rsa", "dsa", "ecdh", "ecmqv", "elgamal", "ecies", "sm2", "x25519", "x448", "secp", "ed25519", "ed448", "gost", "dss", "dh-", "srp",
+    ];
+    let post_quantum = ["kem", "kyber", "mldsa", "ml-dsa", "ml_dsa", "slh", "fndsa", "fn-dsa", "sntrup"];
+    for (list, text) in OUTSIDE_LISTS {
+        for name in entries(text) {
+            let lower = name.to_ascii_lowercase();
+            if !tokens.iter().any(|t| lower.contains(t)) || post_quantum.iter().any(|t| lower.contains(t)) {
+                continue;
+            }
+            let found = alg::identify_all(name);
+            assert!(found.is_empty() || found.iter().any(|a| !a.status.is_pq_safe()), "{list}: {name} -> {}", names_of(&found));
+        }
+    }
+}
+
+/// Every suite of TLS 1.2 and below has a key exchange, and only PSK does
+/// without public keys.
+#[test]
+fn every_older_suite_has_its_key_exchange() {
+    for (list, text) in OUTSIDE_LISTS.iter().filter(|(l, _)| l.ends_with("suites")) {
+        for name in entries(text) {
+            let tls13 = *list == "iana-tls-suites" && !name.contains("_WITH_");
+            if tls13 || name.contains("PSK") && !name.contains("DHE") && !name.contains("RSA") {
+                continue;
+            }
+            let found = alg::identify_all(name);
+            let key_exchange = found.iter().any(|a| a.is_shor_breakable() || a.name == "Unrecognised key exchange");
+            assert!(key_exchange, "{list}: {name} -> {}", names_of(&found));
+        }
+    }
+}
+
+#[test]
+fn a_spelling_that_becomes_safe_is_flagged_for_review() {
+    let before = format!("{BEFORE}\"foo\" -> RSA-2048\n");
+    let after = before.replace("\"foo\" -> RSA-2048", "\"foo\" -> RSA-2048, ML-KEM-768");
+    assert_eq!(newly_safe_spellings(&before, &after), ["\"foo\" -> RSA-2048, ML-KEM-768"]);
+    assert!(drift_message(&before, &after).contains("REVIEW NEEDED"));
+    assert!(newly_safe_spellings(&after, &before).is_empty());
 }
 
 #[test]

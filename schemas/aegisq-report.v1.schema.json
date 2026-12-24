@@ -120,7 +120,7 @@
           "type": "string"
         },
         "nist_quantum_level": {
-          "description": "NIST PQC security category 1-5; 0 means no quantum security.",
+          "description": "NIST PQC security category 1-5. 0 means that none is met, or that no\nsource states one; [`Algorithm::nist_category`] tells them apart.",
           "type": "integer",
           "format": "uint8",
           "maximum": 255,
@@ -930,7 +930,7 @@
           "const": "hybrid"
         },
         {
-          "description": "Standardised post-quantum algorithm, or symmetric/hash primitive with\nadequate margin against Grover-type attacks.",
+          "description": "Post-quantum algorithm standardised by NIST (FIPS 203, 204, 205) or\nselected for a standard not yet published (FN-DSA), or symmetric/hash\nprimitive with adequate margin against Grover-type attacks.",
           "type": "string",
           "const": "quantum-resistant"
         },

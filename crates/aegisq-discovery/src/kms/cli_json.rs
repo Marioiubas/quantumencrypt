@@ -665,6 +665,7 @@ fn classify(k: &Key) -> Classified {
             let usage = a.key_usage.name().and_then(|u| kms_names::usage(KmsProvider::Aws, u)).unwrap_or(Usage::Unknown);
             let spec = spec(spec_field.0, spec_field.1, &mut notes);
             let alg = spec.and_then(|s| kms_names::identify(KmsProvider::Aws, s)).map(|a| kms_names::for_usage(a, usage));
+            notes.extend(spec.and_then(|s| kms_names::note(KmsProvider::Aws, s)).map(str::to_string));
             if let Some(state) = a.key_state.name().filter(|s| *s != "Enabled") {
                 notes.push(format!("key state is {state} when the export was taken"));
             }

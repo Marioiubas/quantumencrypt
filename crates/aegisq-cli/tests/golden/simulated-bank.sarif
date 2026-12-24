@@ -109,33 +109,6 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "infra/nginx/nginx.conf"
-                },
-                "region": {
-                  "startLine": 10
-                }
-              }
-            }
-          ],
-          "message": {
-            "text": "SHA-1 (classically-broken, integrity): broken or deprecated under classical attack today; fix regardless of quantum timelines. Replace with SHA-256 or SHA3-256."
-          },
-          "partialFingerprints": {
-            "aegisqFindingHash/v1": "cd51b3180dde9662"
-          },
-          "properties": {
-            "detector": "config.tls.ciphers",
-            "priority": "critical",
-            "score": 100
-          },
-          "ruleId": "AQ001"
-        },
-        {
-          "level": "error",
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
                   "uri": "infra/ssh/sshd_config"
                 },
                 "region": {
@@ -706,6 +679,33 @@
                   "uri": "services/payments/src/main/java/bank/payments/PaymentSigner.java"
                 },
                 "region": {
+                  "startLine": 13
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "EC (quantum-vulnerable, authentication): Shor-breakable; long-lived signature exposure F_Z(Y+S) = 49% over a 16.0-year horizon. Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "ca9c0e9f813b2c2e"
+          },
+          "properties": {
+            "detector": "jvm.keypairgen",
+            "priority": "high",
+            "score": 75
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "services/payments/src/main/java/bank/payments/PaymentSigner.java"
+                },
+                "region": {
                   "startLine": 14
                 }
               }
@@ -1202,6 +1202,33 @@
           },
           "partialFingerprints": {
             "aegisqFindingHash/v1": "ef02b2ecb6a61977"
+          },
+          "properties": {
+            "detector": "config.tls.ciphers",
+            "priority": "low",
+            "score": 10
+          },
+          "ruleId": "AQ003"
+        },
+        {
+          "level": "note",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "infra/nginx/nginx.conf"
+                },
+                "region": {
+                  "startLine": 10
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "HMAC-SHA-1 (reduced-margin, integrity): survives known quantum attacks with reduced margin; review against policy. Use HMAC-SHA-256 or stronger."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "1ade22117fc78652"
           },
           "properties": {
             "detector": "config.tls.ciphers",

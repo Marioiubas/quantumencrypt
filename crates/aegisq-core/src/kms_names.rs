@@ -60,7 +60,7 @@ pub fn identify(provider: KmsProvider, name: &str) -> Option<Algorithm> {
 /// `CustomerMasterKeySpec` uses the same names).
 fn aws(name: &str) -> Option<Algorithm> {
     Some(match name {
-        // A 256-bit AES-GCM key.
+        // A 256-bit AES-GCM key, except in the China Regions: see `note`.
         "SYMMETRIC_DEFAULT" => alg::aes(Some(256), Some("gcm")),
         "RSA_2048" => alg::rsa(Some(2048)),
         "RSA_3072" => alg::rsa(Some(3072)),
@@ -83,6 +83,17 @@ fn aws(name: &str) -> Option<Algorithm> {
         // SM2 (China regions) is not in the taxonomy.
         _ => return None,
     })
+}
+
+/// What a reader has to know about a key-spec name that stands for another
+/// algorithm in some places.
+///
+/// AWS KMS API Reference, CreateKey, `KeySpec`: SYMMETRIC_DEFAULT is a 256-bit
+/// AES-GCM key "except in China Regions, where it creates a 128-bit symmetric
+/// key that uses SM4 encryption". A file does not always name its Region.
+pub fn note(provider: KmsProvider, name: &str) -> Option<&'static str> {
+    (provider == KmsProvider::Aws && name.eq_ignore_ascii_case("SYMMETRIC_DEFAULT"))
+        .then_some("SYMMETRIC_DEFAULT is AES-256-GCM, but a 128-bit SM4 key in the AWS China Regions")
 }
 
 /// Google Cloud KMS `CryptoKeyVersionAlgorithm` names.
@@ -115,12 +126,24 @@ fn gcp(name: &str) -> Option<Algorithm> {
         "PQ_SIGN_ML_DSA_65" | "PQ_SIGN_ML_DSA_65_EXTERNAL_MU" => alg::ml_dsa(65),
         "PQ_SIGN_ML_DSA_87" | "PQ_SIGN_ML_DSA_87_EXTERNAL_MU" => alg::ml_dsa(87),
         "PQ_SIGN_SLH_DSA_SHA2_128S" | "PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256" => alg::slh_dsa(Some("SHA2-128s")),
-        // RSA_SIGN_PSS_*, RSA_SIGN_PKCS1_*, RSA_SIGN_RAW_PKCS1_* and
-        // RSA_DECRYPT_OAEP_*: the modulus size is the first number.
-        n if n.starts_with("RSA_SIGN_") || n.starts_with("RSA_DECRYPT_") => {
-            let bits = n.split('_').find(|p| matches!(*p, "2048" | "3072" | "4096"))?;
-            alg::rsa(bits.parse().ok())
-        }
+        "RSA_SIGN_PSS_2048_SHA256"
+        | "RSA_SIGN_PKCS1_2048_SHA256"
+        | "RSA_SIGN_RAW_PKCS1_2048"
+        | "RSA_DECRYPT_OAEP_2048_SHA256"
+        | "RSA_DECRYPT_OAEP_2048_SHA1" => alg::rsa(Some(2048)),
+        "RSA_SIGN_PSS_3072_SHA256"
+        | "RSA_SIGN_PKCS1_3072_SHA256"
+        | "RSA_SIGN_RAW_PKCS1_3072"
+        | "RSA_DECRYPT_OAEP_3072_SHA256"
+        | "RSA_DECRYPT_OAEP_3072_SHA1" => alg::rsa(Some(3072)),
+        "RSA_SIGN_PSS_4096_SHA256"
+        | "RSA_SIGN_PSS_4096_SHA512"
+        | "RSA_SIGN_PKCS1_4096_SHA256"
+        | "RSA_SIGN_PKCS1_4096_SHA512"
+        | "RSA_SIGN_RAW_PKCS1_4096"
+        | "RSA_DECRYPT_OAEP_4096_SHA256"
+        | "RSA_DECRYPT_OAEP_4096_SHA512"
+        | "RSA_DECRYPT_OAEP_4096_SHA1" => alg::rsa(Some(4096)),
         // KEM_XWING (a hybrid KEM) and EXTERNAL_SYMMETRIC_ENCRYPTION (a key
         // held outside Google) are not classified here.
         _ => return None,
@@ -409,6 +432,13 @@ mod tests {
     }
 
     #[test]
+    fn the_aws_default_says_that_china_regions_use_sm4() {
+        assert!(note(KmsProvider::Aws, "symmetric_default").unwrap().contains("SM4"));
+        assert_eq!(note(KmsProvider::Aws, "RSA_2048"), None);
+        assert_eq!(note(KmsProvider::Gcp, "SYMMETRIC_DEFAULT"), None);
+    }
+
+    #[test]
     fn unknown_names_sizes_and_curves_map_to_none() {
         for (p, n) in [
             (KmsProvider::Aws, "SM2"),
@@ -417,6 +447,10 @@ mod tests {
             (KmsProvider::Aws, "XRSA_2048"),
             (KmsProvider::Gcp, "KEM_XWING"),
             (KmsProvider::Gcp, "RSA_SIGN_PSS_1024_SHA256"),
+            // U4-F11: Google's RSA names are a list, not a prefix.
+            (KmsProvider::Gcp, "RSA_SIGN_PSS_2048_SHA1"),
+            (KmsProvider::Gcp, "RSA_SIGN_BANANA_2048"),
+            (KmsProvider::Gcp, "RSA_DECRYPT_2048"),
             (KmsProvider::Gcp, "EXTERNAL_SYMMETRIC_ENCRYPTION"),
             (KmsProvider::Azure, "banana"),
             (KmsProvider::TerraformTls, "DSA"),

@@ -31,7 +31,7 @@ pub fn run(a: ClassifyArgs) -> Result<ExitCode> {
                 a.status.label(),
                 a.primitive.as_cdx(),
                 a.classical_bits.map(|b| b.to_string()).unwrap_or_else(|| "?".into()),
-                a.nist_quantum_level
+                a.nist_category().map(|c| c.to_string()).unwrap_or_else(|| "?".into())
             );
         }
     }
