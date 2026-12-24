@@ -452,7 +452,9 @@ impl Duties {
     /// One obligation per part and kind, sorted by part, then in application
     /// order.
     fn obligations(&self, layers: &[Layer]) -> Vec<Obligation> {
-        let mut by: BTreeMap<(usize, u8), (TransformKind, Option<BTreeSet<&str>>, BTreeSet<&str>)> = BTreeMap::new();
+        /// The kind, its categories (`None` is all) and the flows' ids.
+        type Sets<'s> = (TransformKind, Option<BTreeSet<&'s str>>, BTreeSet<&'s str>);
+        let mut by: BTreeMap<(usize, u8), Sets> = BTreeMap::new();
         for ((part, l), flows) in &self.0 {
             let index = &layers[*l].index;
             for (kind, of_kind) in [(TransformKind::DropField, &index.drops), (TransformKind::Redact, &index.redacts)] {

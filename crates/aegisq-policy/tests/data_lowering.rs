@@ -371,7 +371,7 @@ fn p0ab_1_the_declaration_is_checked_and_belongs_to_the_org() {
         )
     };
     let own = project("[categories]\nnames = [\"mine\"]\ndetected_by = { mine = [\"email\"] }\n[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\nadds = [\"address\", \"mine\"]\n");
-    let e = format::parse(own.as_bytes()).err().expect("a project may not declare it").to_string();
+    let e = format::parse(own.as_bytes()).expect_err("a project may not declare it").to_string();
     assert!(e.contains("belongs to the org policy"), "{e}");
     // The effective policy carries the org's, also beside a project's categories.
     let r = resolve::resolve(org.as_bytes(), project("[categories]\nnames = [\"mine\"]\n").as_bytes()).unwrap();
@@ -731,7 +731,8 @@ fn property_nothing_added_lifts_a_deny() {
 fn bounded_a_class_is_lowered_only_when_all_of_the_data_is() {
     let full = std::env::var("AEGISQ_BOUNDED").is_ok_and(|v| v == "full");
     // Match on categories and a detection; kind, its categories, and `to`.
-    let mut shapes: Vec<(Option<&str>, bool, &str, Option<&str>, bool)> = Vec::new();
+    type Shape<'s> = (Option<&'s str>, bool, &'s str, Option<&'s str>, bool);
+    let mut shapes: Vec<Shape> = Vec::new();
     let lists: &[Option<&str>] =
         if full { &[Some("pii"), Some("address"), Some("uncategorised"), None] } else { &[Some("pii"), Some("address")] };
     for m in lists {
@@ -745,7 +746,7 @@ fn bounded_a_class_is_lowered_only_when_all_of_the_data_is() {
             }
         }
     }
-    let write = |i: usize, (m, hit, kind, on, lowers): (Option<&str>, bool, &str, Option<&str>, bool)| {
+    let write = |i: usize, (m, hit, kind, on, lowers): Shape| {
         let matcher = [m.map(|c| format!("categories = [\"{c}\"]")), hit.then(|| "detected = [\"email\"]".to_string())];
         let on = on.map(|c| format!(", categories = [\"{c}\"]")).unwrap_or_default();
         lower(

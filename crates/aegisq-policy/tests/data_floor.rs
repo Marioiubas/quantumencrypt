@@ -839,9 +839,9 @@ mod model {
                 && flows.iter().all(|(fl, o, own)| *o != DENY || fl.transformable || (*own && fl.outcome != Outcome::Deny));
             if now.rank != DENY {
                 let t = targets(&said);
-                if !covered(&said, &self.r.parts) || (now.rank == REROUTE && t.len() > 1) {
-                    now = effect(DENY);
-                } else if now.rank >= TRANSFORM && !self.honoured(&transforming(&said), &rerouting(&said)) {
+                let conflict = now.rank == REROUTE && t.len() > 1;
+                let honoured = || now.rank < TRANSFORM || self.honoured(&transforming(&said), &rerouting(&said));
+                if !covered(&said, &self.r.parts) || conflict || !honoured() {
                     now = effect(DENY);
                 } else if now.rank == REROUTE {
                     now.to = t.into_iter().next().flatten();
