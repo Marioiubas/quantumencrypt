@@ -2,11 +2,12 @@
 //!
 //! Safety rule: **what is labelled a private key is never decoded.** Private
 //! keys are recognised from their PEM, OpenSSH or PuTTY header alone, in DER
-//! from the tags of their outer structure, or by another shape ([`shapes`]),
-//! and only the header or the format's name is recorded. Certificates and public keys are parsed fully,
-//! since they are public by design. A private key under a public label
-//! (`BEGIN CERTIFICATE`) has to be decoded to tell; it is then reported as a
-//! private key, and nothing of its content is kept either.
+//! from the tags of their outer structure, or by another shape (`shapes.rs`),
+//! and only the header or the format's name is recorded. Certificates and
+//! public keys are parsed fully, since they are public by design. A private
+//! key under a public label (`BEGIN CERTIFICATE`) has to be decoded to tell;
+//! it is then reported as a private key, and nothing of its content is kept
+//! either.
 
 use ::time::format_description::well_known::Rfc3339;
 use ::time::OffsetDateTime;
