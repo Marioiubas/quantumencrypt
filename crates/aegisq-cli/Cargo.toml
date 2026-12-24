@@ -67,5 +67,5 @@ tempfile.workspace = true
 # Build gzip layers and tarballs for tests/artefacts_oci.rs (already dependencies of aegisq-discovery).
 flate2.workspace = true
 tar.workspace = true
-# Builds zip bombs for tests/artefacts_jar.rs (already a dependency of aegisq-discovery).
+# Builds zip bombs for tests/artefacts_jar.rs (already a test dependency of aegisq-discovery).
 zip.workspace = true
