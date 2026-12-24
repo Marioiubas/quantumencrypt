@@ -20,13 +20,15 @@
 
 use super::{check_coverage, now_utc, parse_priority, read_capped, shown_path, write_out, MAX_REPORT_BYTES};
 use aegisq_core::untrusted::{markdown_code, markdown_text, safe_text, sarif_text, terminal_document, MAX_MESSAGE};
+use aegisq_policy::evidence::{Claims, OriginClaim};
 use aegisq_policy::rules::{self, Entry, PolicyCheck, ReportInfo, State, AI_CREDENTIAL_RULE_ID, PRIVATE_KEY_RULE_ID};
 use aegisq_policy::{PolicyOrigin, Priority};
+use aegisq_report::diff::Snapshot;
 use aegisq_report::pretty_json;
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -111,20 +113,29 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         rules::read_file(&a.policy, a.policy_sha256.as_deref()).with_context(|| format!("policy rule file {}", shown_path(&a.policy)))?;
     let bytes = read_capped(&a.report, MAX_REPORT_BYTES)?;
     let snapshot = super::parse_snapshot(&a.report, &bytes)?;
+    let claims = Claims::read(&bytes, snapshot.findings.len());
+    // What the result does not say of itself goes to stderr and into the
+    // output, whatever its format: a stored result has no stderr (U9b-3).
+    let mut limits: Vec<String> = Vec::new();
     if snapshot.best_effort {
-        eprintln!(
-            "aegisq: note: {} is a CBOM without AegisQ's per-occurrence identity; its findings were read best effort \
-             (classified by this AegisQ, assessed with the default assumptions, usage unknown)",
-            shown_path(&a.report)
+        limits.push(
+            "the report is a CBOM without AegisQ's per-occurrence identity; its findings were read best effort \
+             (classified by this AegisQ, assessed with the default assumptions, usage unknown)"
+                .into(),
         );
     }
     // What the CBOM reader left out, so a gate never passes silently on an
     // input it read only in part (AQ-06).
-    for n in &snapshot.notes {
-        eprintln!("aegisq: note: {}: {n}", shown_path(&a.report));
+    limits.extend(snapshot.notes.iter().cloned());
+    limits.extend(claims.contradictions.iter().cloned());
+    for l in &limits {
+        eprintln!("aegisq: note: {}: {l}", shown_path(&a.report));
     }
 
-    check_scopes(&a, &ruleset, &snapshot)?;
+    for w in check_scopes(&a, &ruleset, &snapshot, &claims)? {
+        eprintln!("aegisq: warning: {w}");
+        limits.push(w);
+    }
 
     #[cfg(feature = "experimental-ai")]
     let ai_assets = ai_assets(&a.report, &bytes, &ruleset)?;
@@ -139,8 +150,8 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         coverage: snapshot.coverage,
         policy_origin: snapshot.policy_origin,
     };
-    #[cfg_attr(not(feature = "experimental-ai"), expect(unused_mut, reason = "set only with experimental-ai"))]
     let mut doc = PolicyCheck::new(&ruleset, Some(a.policy.display().to_string()), report, evaluation, fail_on);
+    doc.warnings.extend(limits);
     #[cfg(feature = "experimental-ai")]
     {
         doc.ai_evaluated = ai_assets.is_some();
@@ -173,33 +184,74 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
 /// to their path. When that file is part of the scanned tree, a change under
 /// review can move its own files into a waived scope, or out of a denied
 /// one, and a pin on the rule file does not notice. So with a pin such rules
-/// are not evaluated unless the user accepts it.
-fn check_scopes(a: &CheckArgs, rules: &rules::RuleSet, report: &aegisq_report::diff::Snapshot) -> Result<()> {
+/// are not evaluated unless the user accepts it, and neither when the report
+/// does not say where its scopes come from (U9b-2).
+///
+/// Deleting the file, or the scope, turns the same rules off without any
+/// scope to distrust, so with a pin a scope that the scan did not have is an
+/// error too, and no flag accepts it (U9b-1). Returns the warnings.
+fn check_scopes(a: &CheckArgs, rules: &rules::RuleSet, report: &Snapshot, claims: &Claims) -> Result<Vec<String>> {
     let scoped = rules.scoped_rules();
-    let (Some(first), pinned) = (scoped.first(), a.policy_sha256.is_some()) else { return Ok(()) };
-    let which = match scoped.len() {
-        1 => format!("rule {first} selects"),
-        n => format!("rule {first} and {} more select", n - 1),
+    let (Some(first), pinned) = (scoped.first(), a.policy_sha256.is_some()) else { return Ok(Vec::new()) };
+    let which = |first: &str, n: usize, one: &str, many: &str| match n {
+        1 => format!("rule {first} {one}"),
+        n => format!("rule {first} and {} more {many}", n - 1),
     };
-    match report.policy_origin {
-        Some(PolicyOrigin::ScannedTree) if pinned && !a.trust_scanned_scopes => bail!(
-            "{which} findings by scope, and the scopes of {} come from an aegisq.toml in the scanned tree, which \
-             --policy-sha256 does not cover: whoever can change that tree decides what these rules match. Scan with \
-             --config and a file from outside the tree, or accept it with --trust-scanned-scopes",
-            shown_path(&a.report)
+    let select = which(first, scoped.len(), "selects", "select");
+    let mut warnings = Vec::new();
+    let used: BTreeSet<&str> = report.findings.iter().filter_map(|f| f.assessment.scope.as_deref()).collect();
+    let listed = claims.scopes.iter().flatten().map(String::as_str);
+    let names: Vec<&str> = used.into_iter().chain(listed).collect::<BTreeSet<_>>().into_iter().collect();
+    let input = shown_path(&a.report);
+    let distrust = pinned && !a.trust_scanned_scopes;
+    let accept = "Scan with --config and a file from outside the tree, or accept it with --trust-scanned-scopes";
+    match claims.origin {
+        OriginClaim::Known(PolicyOrigin::ScannedTree) if distrust => bail!(
+            "{select} findings by scope, and the scopes of {input} come from an aegisq.toml in the scanned tree, which \
+             --policy-sha256 does not cover: whoever can change that tree decides what these rules match. {accept}"
         ),
-        Some(PolicyOrigin::ScannedTree) => eprintln!(
-            "aegisq: warning: {which} findings by scope, and the scopes come from an aegisq.toml in the scanned tree: \
+        // In the output already, by `PolicyCheck::new`.
+        OriginClaim::Known(PolicyOrigin::ScannedTree) => eprintln!(
+            "aegisq: warning: {select} findings by scope, and the scopes come from an aegisq.toml in the scanned tree: \
              whoever can change that tree decides what these rules match"
         ),
-        None if report.findings.iter().any(|f| f.assessment.scope.is_some()) => eprintln!(
-            "aegisq: note: {} does not say where its scopes come from (written before AegisQ 1.1 or by another tool); {which} \
-             findings by scope",
-            shown_path(&a.report)
+        OriginClaim::Known(_) => {}
+        OriginClaim::Unknown if distrust => bail!(
+            "{select} findings by scope, and {input} names an origin of its scopes that this AegisQ does not know, so the \
+             scanned tree may have declared them itself, which --policy-sha256 does not cover. {accept}"
         ),
-        _ => {}
+        OriginClaim::Unknown => warnings.push(format!(
+            "{select} findings by scope, and the report names an origin of its scopes that this AegisQ does not know: the \
+             scanned tree may have declared them itself"
+        )),
+        OriginClaim::Absent if names.is_empty() => {}
+        OriginClaim::Absent if distrust => bail!(
+            "{select} findings by scope, and {input} does not say where its scopes come from (written before AegisQ 1.1 or \
+             by another tool), so the scanned tree may have declared them itself, which --policy-sha256 does not cover. {accept}"
+        ),
+        OriginClaim::Absent => warnings.push(format!(
+            "{select} findings by scope, and the report does not say where its scopes come from (written before AegisQ 1.1 \
+             or by another tool)"
+        )),
     }
-    Ok(())
+
+    let undefined = rules.undefined_scopes(&names)?;
+    let Some(first) = undefined.first() else { return Ok(warnings) };
+    let select = which(first, undefined.len(), "selects findings by a scope", "select findings by scopes");
+    // A CBOM does not list the scopes of its scan, only those with a finding.
+    // One scanned with a file may have had the scope; without a file, not.
+    let known = claims.scopes.is_some() || claims.origin == OriginClaim::Absent;
+    if known && pinned {
+        bail!(
+            "{select} that the scan of {input} did not have, so nothing could match. Was the scope, or the aegisq.toml that \
+             declares it, removed or renamed? Scan with --config and a file that declares it, or leave the rule out of the \
+             pinned rule file"
+        );
+    }
+    let had =
+        if known { "that the scan did not have" } else { "that no finding of the CBOM is in; it does not say whether the scan had it" };
+    warnings.push(format!("{select} {had}, so nothing could match"));
+    Ok(warnings)
 }
 
 /// The AI assets of a native report (`aegisq scan --ai`), or `None` when the

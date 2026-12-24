@@ -27,10 +27,15 @@ pub struct EvidenceCoverage {
     pub incomplete_because: Vec<String>,
 }
 
+/// The `evidence_status` of a report whose scan was complete.
+const COMPLETE_STATUS: &str = "complete-for-declared-scope";
+
 /// The `coverage` of a native report, as far as it is read.
 #[derive(Deserialize)]
 struct RawCoverage {
     complete: bool,
+    #[serde(default)]
+    evidence_status: Option<String>,
     #[serde(default)]
     coverage_failures: Vec<RawFailure>,
 }
@@ -43,7 +48,7 @@ struct RawFailure {
 
 impl From<RawCoverage> for EvidenceCoverage {
     fn from(r: RawCoverage) -> Self {
-        EvidenceCoverage::new(r.complete, r.coverage_failures.into_iter().map(|f| f.detail))
+        EvidenceCoverage::with_status(r.complete, r.evidence_status.as_deref(), r.coverage_failures.into_iter().map(|f| f.detail))
     }
 }
 
@@ -55,7 +60,8 @@ impl EvidenceCoverage {
         let mut more = 0;
         for f in failures {
             if because.len() < MAX_REASONS {
-                because.push(safe_message(&f));
+                let reason = safe_message(&f);
+                because.push(if reason.trim().is_empty() { "a failure the report does not describe".into() } else { reason });
             } else {
                 more += 1;
             }
@@ -64,6 +70,34 @@ impl EvidenceCoverage {
             because.push(format!("and {more} more"));
         }
         EvidenceCoverage { complete: complete && because.is_empty(), incomplete_because: because }
+    }
+
+    /// [`EvidenceCoverage::new`], for a report that also gives its
+    /// `evidence_status`. One that calls its scan complete and its evidence
+    /// anything but complete is read as incomplete (U9b-5).
+    pub fn with_status(complete: bool, status: Option<&str>, failures: impl IntoIterator<Item = String>) -> Self {
+        let contradiction = complete && status.is_some_and(|s| s != COMPLETE_STATUS);
+        let said = contradiction.then(|| "the report calls its scan complete, but not its evidence".to_string());
+        EvidenceCoverage::new(complete, said.into_iter().chain(failures))
+    }
+
+    /// The coverage of a CBOM, from the values of its properties
+    /// `aegisq:coverage.complete`, `.evidenceStatus` and `.failure`; `None`
+    /// when it does not say. Anything but `true` is incomplete, and so is a
+    /// CBOM that gives only a reason, or a status that is not complete.
+    pub fn from_properties<'a>(
+        complete: impl IntoIterator<Item = &'a str>,
+        status: impl IntoIterator<Item = &'a str>,
+        failures: impl IntoIterator<Item = &'a str>,
+    ) -> Option<Self> {
+        let complete: Vec<&str> = complete.into_iter().collect();
+        let odd = status.into_iter().find(|s| *s != COMPLETE_STATUS);
+        let failures: Vec<String> = failures.into_iter().map(str::to_string).collect();
+        if complete.is_empty() && odd.is_none() && failures.is_empty() {
+            return None;
+        }
+        let complete = !complete.is_empty() && complete.iter().all(|v| *v == "true");
+        Some(EvidenceCoverage::with_status(complete, odd, failures))
     }
 
     /// The reasons in one line, for a message.
@@ -101,6 +135,180 @@ impl PolicyOrigin {
     }
 }
 
+/// Where a report says its `aegisq.toml` came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OriginClaim {
+    /// It does not say: it was scanned without a file, or written before
+    /// AegisQ 1.1 or by another tool.
+    #[default]
+    Absent,
+    /// It says something this AegisQ does not know, so nothing it can vouch
+    /// for.
+    Unknown,
+    Known(PolicyOrigin),
+}
+
+/// What a report says about itself beside its findings, for a gate that has
+/// to know how far to trust it. Nothing here comes from the findings.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Claims {
+    pub origin: OriginClaim,
+    /// The names of the scopes the scan had, when the report lists them (a
+    /// native one does, a CBOM does not).
+    pub scopes: Option<Vec<String>>,
+    /// Where the report contradicts itself, for people. Made of fixed text
+    /// and numbers.
+    pub contradictions: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct RawClaims {
+    #[serde(rename = "bomFormat", default)]
+    bom_format: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    policy_origin: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawAssumptions {
+    assumptions: RawScopes,
+}
+
+#[derive(Deserialize)]
+struct RawScopes {
+    scopes: Vec<RawScope>,
+}
+
+#[derive(Deserialize)]
+struct RawScope {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct RawSummary {
+    #[serde(default)]
+    summary: Option<RawTotal>,
+}
+
+#[derive(Deserialize)]
+struct RawTotal {
+    #[serde(default)]
+    total: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct RawBom {
+    #[serde(default)]
+    metadata: Option<RawMetadata>,
+    #[serde(default)]
+    components: Vec<RawComponent>,
+}
+
+#[derive(Deserialize)]
+struct RawMetadata {
+    #[serde(default)]
+    properties: Vec<RawProperty>,
+    #[serde(default)]
+    component: Option<RawComponent>,
+}
+
+#[derive(Deserialize)]
+struct RawComponent {
+    #[serde(rename = "bom-ref", default)]
+    bom_ref: Option<String>,
+    #[serde(default)]
+    properties: Vec<RawProperty>,
+    #[serde(default)]
+    components: Vec<RawComponent>,
+}
+
+#[derive(Deserialize)]
+struct RawProperty {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    value: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawIdentity {
+    #[serde(default)]
+    algorithm: Option<String>,
+}
+
+const OCCURRENCE_IDENTITY: &str = "aegisq:occurrenceIdentity";
+
+impl Claims {
+    /// Read the claims of `bytes`, a report or CBOM that was read already
+    /// and holds `findings` findings. What cannot be read here is said, not
+    /// refused.
+    pub fn read(bytes: &[u8], findings: usize) -> Claims {
+        let mut out = Claims::default();
+        let Ok(raw) = serde_json::from_slice::<RawClaims>(bytes) else {
+            out.contradictions.push("what the report says about itself cannot be read".into());
+            return out;
+        };
+        let origin = |s: Option<String>| match s {
+            None => OriginClaim::Absent,
+            Some(s) => PolicyOrigin::parse(&s).map_or(OriginClaim::Unknown, OriginClaim::Known),
+        };
+        if raw.bom_format.is_some() {
+            out.read_cbom(bytes, findings, origin);
+            return out;
+        }
+        out.origin = origin(raw.policy_origin);
+        out.scopes =
+            serde_json::from_slice::<RawAssumptions>(bytes).ok().map(|a| a.assumptions.scopes.into_iter().map(|s| s.name).collect());
+        match serde_json::from_slice::<RawSummary>(bytes) {
+            Ok(s) => out.counted(s.summary.and_then(|s| s.total), findings),
+            Err(_) => out.contradictions.push("the report's summary cannot be read".into()),
+        }
+        out
+    }
+
+    /// A summary that counts more findings than the report holds: some were
+    /// taken out after the scan. (A CBOM can hold more than it counts: a
+    /// private key without an occurrence is added when it is read.)
+    fn counted(&mut self, total: Option<u64>, findings: usize) {
+        if let Some(n) = total.filter(|n| *n > findings as u64) {
+            self.contradictions.push(format!(
+                "the report's summary counts {n} finding(s) and the report has {findings}: findings may have been taken out of it"
+            ));
+        }
+    }
+
+    fn read_cbom(&mut self, bytes: &[u8], findings: usize, origin: impl Fn(Option<String>) -> OriginClaim) {
+        let Ok(bom) = serde_json::from_slice::<RawBom>(bytes) else {
+            self.contradictions.push("what the CBOM says about itself cannot be read".into());
+            return;
+        };
+        let (properties, described) = bom.metadata.map(|m| (m.properties, m.component)).unwrap_or_default();
+        let values = |name: &str| -> Vec<String> {
+            properties.iter().filter(|p| p.name == name).map(|p| p.value.clone().unwrap_or_default()).collect()
+        };
+        self.origin = origin(values("aegisq:policy.origin").into_iter().next());
+        match values("aegisq:summary.findings").first().map(|v| v.parse::<u64>()) {
+            Some(Err(_)) => self.contradictions.push("the CBOM's count of its findings is not a number".into()),
+            n => self.counted(n.and_then(Result::ok), findings),
+        }
+        let mut todo: Vec<&RawComponent> = bom.components.iter().chain(&described).collect();
+        let mut refs = std::collections::HashSet::new();
+        let mut named = Vec::new();
+        while let Some(c) = todo.pop() {
+            refs.extend(c.bom_ref.as_deref());
+            let ids = c.properties.iter().filter(|p| p.name == OCCURRENCE_IDENTITY).filter_map(|p| p.value.as_deref());
+            named.extend(ids.filter_map(|v| serde_json::from_str::<RawIdentity>(v).ok()?.algorithm));
+            todo.extend(&c.components);
+        }
+        let lost = named.iter().filter(|a| !refs.contains(a.as_str())).count();
+        if lost > 0 {
+            self.contradictions.push(format!(
+                "{lost} finding(s) of the CBOM name an algorithm that is no component of it; rules on algorithms cannot match them"
+            ));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +324,13 @@ mod tests {
         // A failure listed under `complete: true` counts.
         assert!(!read(r#"{"complete": true, "coverage_failures": [{"detail": "x"}]}"#).unwrap().complete);
         assert!(read(r#"{"coverage_failures": []}"#).is_err(), "coverage that does not say");
+        // U9b-5: a status that says otherwise, and a failure without a text.
+        let c = read(r#"{"complete": true, "evidence_status": "inconclusive"}"#).unwrap();
+        assert!(!c.complete && c.why().contains("complete, but not its evidence"), "{c:?}");
+        assert!(read(r#"{"complete": true, "evidence_status": "complete-for-declared-scope"}"#).unwrap().complete);
+        assert!(read(r#"{"complete": true, "evidence_status": null}"#).unwrap().complete);
+        let c = read(r#"{"complete": false, "coverage_failures": [{"detail": " "}, {}]}"#).unwrap();
+        assert_eq!(c.incomplete_because, ["a failure the report does not describe"; 2]);
         let many = EvidenceCoverage::new(false, (0..100).map(|i| i.to_string()));
         assert_eq!(many.incomplete_because.len(), MAX_REASONS + 1);
         assert_eq!(many.incomplete_because.last().unwrap(), "and 84 more");
