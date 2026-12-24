@@ -24,19 +24,26 @@
 //!
 //! `aws kms list-keys` and `az keyvault key list` output name keys without
 //! their specs: such a file gives a warning that says which command reads
-//! them, and no findings.
+//! them, no findings, and counts as not read.
 //!
-//! [`scan`] runs on every `.json` file and answers `None`, silently, for JSON
-//! of any other shape. [`scan_export`] reads a file named with
+//! A file may hold several outputs one after the other (a shell loop over
+//! `describe-key` writes them so), and an output may be wrapped in objects of
+//! any other shape. `gcloud kms keys versions list` output is read as well.
+//!
+//! [`scan`] runs on every `.json` file and is silent on JSON of any other
+//! shape; a file that names one of the shapes' fields and does not parse
+//! counts as not read. [`scan_export`] reads a file named with
 //! `aegisq scan --kms-export` whatever its name or encoding (UTF-8, or UTF-16
 //! with a byte-order mark, as PowerShell writes), and warns when it is not
 //! an export. A parse error is reported by line and column only, never with
 //! the input (serde_json's message can quote it).
 
+use super::Outcome;
 use crate::binary::{Scanned, Session};
+use aegisq_core::finding::redact;
 use aegisq_core::kms_names::{self, KmsProvider};
 use aegisq_core::{AssetKind, Confidence, Finding, Location, Usage};
-use serde::de::{self, value::MapAccessDeserializer, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, value::MapAccessDeserializer, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 use std::fmt;
 use std::marker::PhantomData;
@@ -62,6 +69,8 @@ pub const MAX_KEYS: usize = 10_000;
 const MAX_STRING: usize = 512;
 /// The longest `key_ops` list read; a longer one is dropped.
 const MAX_LIST: usize = 16;
+/// The largest key size kept; no provider has a larger one.
+const MAX_SIZE: u64 = 65_536;
 /// The longest identifier kept.
 const MAX_ID: usize = 64;
 
@@ -113,9 +122,16 @@ impl Scalar {
                 Some(n) => format!("\"{n}\""),
                 None => "(value dropped)".into(),
             },
-            Scalar::Int(n) => n.to_string(),
-            Scalar::Bool(b) => b.to_string(),
-            Scalar::Absent | Scalar::Dropped => "(value dropped)".into(),
+            Scalar::Int(_) | Scalar::Bool(_) | Scalar::Absent | Scalar::Dropped => "(value dropped)".into(),
+        }
+    }
+
+    /// As [`Self::render`], for a field that holds a key size: only there is
+    /// a number a value of the right kind.
+    fn render_size(&self) -> String {
+        match self {
+            Scalar::Int(n) if (1..=MAX_SIZE).contains(n) => n.to_string(),
+            _ => "(value dropped)".into(),
         }
     }
 }
@@ -332,89 +348,154 @@ struct Jwk {
 
 /// One JSON object, read for the fields of every shape at once (the shapes
 /// use different field names), so the file is parsed once.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Default)]
 struct Entry {
     // aws kms describe-key
-    #[serde(rename = "KeyMetadata")]
     key_metadata: Obj<AwsKey>,
     // aws kms list-keys
-    #[serde(rename = "Keys")]
     keys: List<Obj<AwsListed>, MAX_KEYS>,
     // A bare KeyMetadata object (`--query KeyMetadata`).
-    #[serde(rename = "KeyId")]
-    key_id: Scalar,
-    #[serde(rename = "KeySpec")]
-    key_spec: Scalar,
-    #[serde(rename = "CustomerMasterKeySpec")]
-    cmk_spec: Scalar,
-    #[serde(rename = "KeyUsage")]
-    key_usage: Scalar,
-    #[serde(rename = "Origin")]
-    origin: Scalar,
-    #[serde(rename = "KeyState")]
-    key_state: Scalar,
-    // gcloud kms keys list / describe
+    aws: AwsKey,
+    // gcloud kms keys list / describe, and keys versions list
     name: Scalar,
     purpose: Scalar,
-    #[serde(rename = "versionTemplate")]
     version_template: Obj<GcpVersion>,
     primary: Obj<GcpVersion>,
+    version: GcpVersion,
     // az keyvault key show / list, or the JWK itself (`--query key`)
     key: Obj<Jwk>,
-    kid: Scalar,
-    kty: Scalar,
-    crv: Scalar,
-    key_size: Scalar,
-    #[serde(alias = "keyOps")]
-    key_ops: List<Scalar, MAX_LIST>,
+    jwk: Jwk,
+    /// The fields met so far, by [`Field`].
+    seen: u32,
+    /// A field came twice, or `KeyMetadata` is not an object: what was read
+    /// may not be what another reader takes.
+    odd: bool,
 }
 
-/// A whole export, one object or an array of them, read straight into a
-/// [`Read`]: each array item is recognised as it is parsed, so at most one
-/// [`Entry`] is held at a time. A JSON scalar reads as nothing.
+/// The fields of [`Entry`].
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+enum Field {
+    KeyMetadata,
+    Keys,
+    KeyId,
+    KeySpec,
+    CustomerMasterKeySpec,
+    KeyUsage,
+    Origin,
+    KeyState,
+    #[serde(rename = "name")]
+    Name,
+    #[serde(rename = "purpose")]
+    Purpose,
+    #[serde(rename = "versionTemplate")]
+    VersionTemplate,
+    #[serde(rename = "primary")]
+    Primary,
+    #[serde(rename = "algorithm")]
+    Algorithm,
+    #[serde(rename = "protectionLevel")]
+    ProtectionLevel,
+    #[serde(rename = "key")]
+    Key,
+    #[serde(rename = "kid")]
+    Kid,
+    #[serde(rename = "kty")]
+    Kty,
+    #[serde(rename = "crv")]
+    Crv,
+    #[serde(rename = "key_size")]
+    KeySize,
+    #[serde(rename = "key_ops", alias = "keyOps")]
+    KeyOps,
+    #[serde(other)]
+    Other,
+}
+
+/// What a JSON value holds, read straight into a [`Read`]: each object is
+/// recognised as it is parsed, inside whatever arrays and objects it comes,
+/// and only the fields named here are kept. A JSON scalar reads as nothing.
 impl<'de> Deserialize<'de> for Read {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = Read;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a JSON value")
+        let mut read = Read::default();
+        Into(&mut read).deserialize(d)?;
+        Ok(read)
+    }
+}
+
+/// Reads a JSON value into the [`Read`] of the whole file.
+struct Into<'a>(&'a mut Read);
+
+impl<'de> DeserializeSeed<'de> for Into<'_> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Into<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        // On the heap: objects nest, and this one is large.
+        let mut e = Box::new(Entry::default());
+        while let Some(field) = map.next_key::<Field>()? {
+            if field == Field::Other {
+                map.next_value_seed(Into(self.0))?;
+                continue;
             }
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Read, A::Error> {
-                let mut read = Read::default();
-                read.add(Entry::deserialize(MapAccessDeserializer::new(map))?);
-                Ok(read)
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Read, A::Error> {
-                let mut read = Read::default();
-                while let Some(item) = seq.next_element::<Obj<Entry>>()? {
-                    if let Some(e) = item.0 {
-                        read.add(e);
-                    }
-                }
-                Ok(read)
-            }
-            fn visit_str<E: de::Error>(self, _: &str) -> Result<Read, E> {
-                Ok(Read::default())
-            }
-            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Read, E> {
-                Ok(Read::default())
-            }
-            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Read, E> {
-                Ok(Read::default())
-            }
-            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Read, E> {
-                Ok(Read::default())
-            }
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Read, E> {
-                Ok(Read::default())
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Read, E> {
-                Ok(Read::default())
+            let bit = 1 << field as u32;
+            e.odd |= e.seen & bit != 0;
+            e.seen |= bit;
+            match field {
+                Field::KeyMetadata => e.key_metadata = map.next_value()?,
+                Field::Keys => e.keys = map.next_value()?,
+                Field::KeyId => e.aws.key_id = map.next_value()?,
+                Field::KeySpec => e.aws.key_spec = map.next_value()?,
+                Field::CustomerMasterKeySpec => e.aws.cmk_spec = map.next_value()?,
+                Field::KeyUsage => e.aws.key_usage = map.next_value()?,
+                Field::Origin => e.aws.origin = map.next_value()?,
+                Field::KeyState => e.aws.key_state = map.next_value()?,
+                Field::Name => e.name = map.next_value()?,
+                Field::Purpose => e.purpose = map.next_value()?,
+                Field::VersionTemplate => e.version_template = map.next_value()?,
+                Field::Primary => e.primary = map.next_value()?,
+                Field::Algorithm => e.version.algorithm = map.next_value()?,
+                Field::ProtectionLevel => e.version.protection_level = map.next_value()?,
+                Field::Key => e.key = map.next_value()?,
+                Field::Kid => e.jwk.kid = map.next_value()?,
+                Field::Kty => e.jwk.kty = map.next_value()?,
+                Field::Crv => e.jwk.crv = map.next_value()?,
+                Field::KeySize => e.jwk.key_size = map.next_value()?,
+                Field::KeyOps => e.jwk.key_ops = map.next_value()?,
+                Field::Other => {}
             }
         }
-        d.deserialize_any(V)
+        self.0.add(*e);
+        Ok(())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while seq.next_element_seed(Into(self.0))?.is_some() {}
+        Ok(())
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<(), E> {
+        Ok(())
     }
 }
 
@@ -439,34 +520,40 @@ struct Read {
     aws_listed: usize,
     /// Keys named by `az keyvault key list`, without types.
     azure_listed: usize,
+    /// Objects of a known shape that could not be read as one.
+    odd: usize,
+    /// Where the JSON stops being JSON, if it does.
+    error: Option<(usize, usize)>,
 }
 
 impl Read {
     fn recognised(&self) -> bool {
-        !self.keys.is_empty() || self.aws_listed > 0 || self.azure_listed > 0
+        !self.keys.is_empty() || self.aws_listed > 0 || self.azure_listed > 0 || self.odd > 0
+    }
+
+    fn push(&mut self, k: Key) {
+        if self.keys.len() < MAX_KEYS {
+            self.keys.push(k);
+        } else {
+            self.more += 1;
+        }
     }
 
     fn add(&mut self, e: Entry) {
-        let push = |r: &mut Read, k: Key| {
-            if r.keys.len() < MAX_KEYS {
-                r.keys.push(k);
-            } else {
-                r.more += 1;
-            }
-        };
+        let metadata = e.seen & (1 << Field::KeyMetadata as u32) != 0;
+        let (keys, listed) = (self.keys.len() + self.more, self.aws_listed + self.azure_listed);
+        let odd = e.odd || (metadata && e.key_metadata.0.is_none());
+        self.recognise(e);
+        let found = keys < self.keys.len() + self.more || listed < self.aws_listed + self.azure_listed;
+        self.odd += usize::from(odd && (found || metadata));
+    }
+
+    fn recognise(&mut self, e: Entry) {
         if let Some(meta) = e.key_metadata.0 {
-            return push(self, Key::Aws(meta));
+            return self.push(Key::Aws(meta));
         }
-        if e.key_id.present() && (e.key_spec.present() || e.cmk_spec.present()) {
-            let aws = AwsKey {
-                key_id: e.key_id,
-                key_spec: e.key_spec,
-                cmk_spec: e.cmk_spec,
-                key_usage: e.key_usage,
-                origin: e.origin,
-                key_state: e.key_state,
-            };
-            return push(self, Key::Aws(aws));
+        if e.aws.key_id.present() && (e.aws.key_spec.present() || e.aws.cmk_spec.present()) {
+            return self.push(Key::Aws(e.aws));
         }
         if e.keys.is_list {
             let named = e.keys.items.iter().filter(|k| k.0.as_ref().is_some_and(|k| k.key_id.present())).count();
@@ -475,17 +562,24 @@ impl Read {
                 return;
             }
         }
-        let gcp_name = e.name.str().is_some_and(|n| n.contains("/cryptoKeys/") && !n.contains("/cryptoKeyVersions/"));
-        if gcp_name && (e.purpose.present() || e.version_template.0.is_some() || e.primary.0.is_some()) {
-            let version = e.primary.0.filter(|v| v.algorithm.present()).or(e.version_template.0).unwrap_or_default();
-            return push(self, Key::Gcp { name: e.name, purpose: e.purpose, version });
+        if e.name.str().is_some_and(|n| n.contains("/cryptoKeys/")) {
+            if e.name.str().is_some_and(|n| n.contains("/cryptoKeyVersions/")) {
+                if e.version.algorithm.present() {
+                    self.push(Key::Gcp { name: e.name, purpose: e.purpose, version: e.version });
+                }
+                return;
+            }
+            if e.purpose.present() || e.version_template.0.is_some() || e.primary.0.is_some() {
+                let version = e.primary.0.filter(|v| v.algorithm.present()).or(e.version_template.0).unwrap_or_default();
+                return self.push(Key::Gcp { name: e.name, purpose: e.purpose, version });
+            }
         }
         if let Some(jwk) = e.key.0.filter(|k| k.kty.present()) {
-            return push(self, Key::Azure(jwk));
+            return self.push(Key::Azure(jwk));
         }
-        if vault_key_name(&e.kid).is_some() {
-            if e.kty.present() {
-                return push(self, Key::Azure(Jwk { kid: e.kid, kty: e.kty, crv: e.crv, key_size: e.key_size, key_ops: e.key_ops }));
+        if vault_key_name(&e.jwk.kid).is_some() {
+            if e.jwk.kty.present() {
+                return self.push(Key::Azure(e.jwk));
             }
             self.azure_listed += 1;
         }
@@ -502,12 +596,15 @@ fn vault_key_name(kid: &Scalar) -> Option<&str> {
 }
 
 /// The key ring and key of a Google key name
-/// (`projects/<p>/locations/<l>/keyRings/<ring>/cryptoKeys/<key>`).
+/// (`projects/<p>/locations/<l>/keyRings/<ring>/cryptoKeys/<key>`, and
+/// `/cryptoKeyVersions/<version>` after it for one version).
 fn gcp_key_name(name: &Scalar) -> Option<String> {
     let name = name.str()?;
     let (head, key) = name.split_once("/cryptoKeys/")?;
     let ring = head.rsplit_once("/keyRings/")?.1;
-    (identifier(ring) && identifier(key)).then(|| format!("{ring}/{key}"))
+    let (key, version) = key.split_once("/cryptoKeyVersions/").map_or((key, None), |(k, v)| (k, Some(v)));
+    let known = identifier(ring) && identifier(key) && version.is_none_or(identifier);
+    known.then(|| version.map_or_else(|| format!("{ring}/{key}"), |v| format!("{ring}/{key}/{v}")))
 }
 
 fn identifier(s: &str) -> bool {
@@ -532,46 +629,67 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-/// Parse `text` as an export. `Err` carries the JSON error's line and column.
-fn read(text: &str) -> Result<Read, (usize, usize)> {
+/// Parse `text` as one export or several in a row. What comes before a JSON
+/// error is kept.
+fn read(text: &str) -> Read {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    serde_json::from_str(text).map_err(|e| (e.line(), e.column()))
+    let mut read = Read::default();
+    let mut json = serde_json::Deserializer::from_str(text);
+    let mut parse = || -> Result<(), serde_json::Error> {
+        loop {
+            // `end` skips white space, and fails where another value begins.
+            if json.end().is_ok() {
+                return Ok(());
+            }
+            Into(&mut read).deserialize(&mut json)?;
+        }
+    };
+    let error = parse().err().map(|e| (e.line(), e.column()));
+    read.error = error;
+    read
 }
 
-/// Words one of the three shapes must contain; other JSON files are not parsed.
-const MARKERS: [&str; 4] = ["\"KeyMetadata\"", "\"KeyId\"", "/cryptoKeys/", "\"kid\""];
+/// Words one of the three shapes must contain (a `/` may be written `\/`);
+/// other JSON files are not parsed, unless escapes could spell one of them.
+const MARKERS: [&str; 4] = ["\"KeyMetadata\"", "\"KeyId\"", "/cryptoKeys", "\"kid\""];
 
 // ---------------------------------------------------------------------------
 // Entry points
 // ---------------------------------------------------------------------------
 
-/// Scan a `.json` file. `None`: not a recognised export (nothing is
-/// reported, not even a parse error: most JSON files are not exports).
-pub(crate) fn scan(_file_name: &str, rel_path: &str, text: &str, session: &mut Session) -> Option<Scanned> {
-    if !MARKERS.iter().any(|m| text.contains(m)) {
-        return None;
+/// Scan a `.json` file. Nothing is `scanned` when it is not a recognised
+/// export, which is no failure: most JSON files are not exports.
+pub(crate) fn scan(_file_name: &str, rel_path: &str, text: &str, session: &mut Session) -> Outcome {
+    let named = MARKERS.iter().any(|m| text.contains(m));
+    if !named && !text.contains("\\u") {
+        return Outcome::default();
     }
-    let read = read(text).ok().filter(Read::recognised)?;
-    Some(report(rel_path, read, session))
+    let read = read(text);
+    match read.error {
+        _ if read.recognised() => report(rel_path, read, session),
+        Some(at) if named => unreadable(rel_path, at, session),
+        _ => Outcome::default(),
+    }
 }
 
-/// Scan a file named with `--kms-export`, whatever its name. `None`, with a
-/// warning, when it is not a recognised export.
-pub fn scan_export(rel_path: &str, bytes: &[u8], session: &mut Session) -> Option<Scanned> {
-    match read(&decode(bytes)) {
-        Ok(read) if read.recognised() => Some(report(rel_path, read, session)),
-        Ok(_) => {
+/// Scan a file named with `--kms-export`, whatever its name. Nothing is
+/// `scanned`, with a warning, when it is not a recognised export.
+pub fn scan_export(rel_path: &str, bytes: &[u8], session: &mut Session) -> Outcome {
+    let read = read(&decode(bytes));
+    match read.error {
+        _ if read.recognised() => report(rel_path, read, session),
+        Some(at) => unreadable(rel_path, at, session),
+        None => {
             session.warn(rel_path, "not a recognised AWS, Google Cloud or Azure KMS CLI export; key specs not read");
-            None
-        }
-        Err((line, column)) => {
-            session.warn(
-                rel_path,
-                format_args!("not readable as a KMS CLI export (JSON error at line {line}, column {column}); key specs not read"),
-            );
-            None
+            Outcome { scanned: None, unread: true }
         }
     }
+}
+
+fn unreadable(rel_path: &str, (line, column): (usize, usize), session: &mut Session) -> Outcome {
+    session
+        .warn(rel_path, format_args!("not readable as a KMS CLI export (JSON error at line {line}, column {column}); key specs not read"));
+    Outcome { scanned: None, unread: true }
 }
 
 fn keys(n: usize) -> String {
@@ -582,7 +700,17 @@ fn keys(n: usize) -> String {
     }
 }
 
-fn report(rel_path: &str, read: Read, session: &mut Session) -> Scanned {
+fn report(rel_path: &str, read: Read, session: &mut Session) -> Outcome {
+    let unread = read.error.is_some() || read.odd + read.aws_listed + read.azure_listed + read.more > 0;
+    if let Some((line, column)) = read.error {
+        session.warn(rel_path, format_args!("JSON error at line {line}, column {column}: the keys after it were not read"));
+    }
+    if read.odd > 0 {
+        session.warn(
+            rel_path,
+            format_args!("{} with a field that is repeated or not of the expected kind: read in part only", keys(read.odd)),
+        );
+    }
     if read.aws_listed > 0 {
         session.warn(
             rel_path,
@@ -605,7 +733,7 @@ fn report(rel_path: &str, read: Read, session: &mut Session) -> Scanned {
         session.warn(rel_path, format_args!("more than {MAX_KEYS} keys; the rest are not reported"));
     }
     let findings = read.keys.iter().enumerate().map(|(i, k)| finding(rel_path, i + 1, k)).collect();
-    Scanned { kind: KIND, findings }
+    Outcome { scanned: Some(Scanned { kind: KIND, findings }), unread }
 }
 
 // ---------------------------------------------------------------------------
@@ -666,7 +794,7 @@ fn classify(k: &Key) -> Classified {
             let spec = spec(spec_field.0, spec_field.1, &mut notes);
             let alg = spec.and_then(|s| kms_names::identify(KmsProvider::Aws, s)).map(|a| kms_names::for_usage(a, usage));
             if let Some(state) = a.key_state.name().filter(|s| *s != "Enabled") {
-                notes.push(format!("key state is {state} when the export was taken"));
+                notes.push(format!("key state is {} when the export was taken", redact(state)));
             }
             (DETECTOR_AWS, id, spec, alg, usage)
         }
@@ -682,7 +810,9 @@ fn classify(k: &Key) -> Classified {
         Key::Azure(j) => {
             field(&mut fields, "kty", &j.kty);
             field(&mut fields, "crv", &j.crv);
-            field(&mut fields, "key_size", &j.key_size);
+            if j.key_size.present() {
+                fields.push(("key_size", j.key_size.render_size()));
+            }
             let ops: Option<Vec<&str>> = j.key_ops.items.iter().map(Scalar::name).collect();
             match &ops {
                 _ if !j.key_ops.is_list => {}
@@ -719,7 +849,8 @@ fn classify(k: &Key) -> Classified {
         }
     };
     if let (Some(spec), None) = (spec_name, &algorithm) {
-        notes.push(format!("key spec {spec} is not in AegisQ's KMS name table, so it is not classified"));
+        // As in the evidence: a name that looks like a token is redacted.
+        notes.push(format!("key spec {} is not in AegisQ's KMS name table, so it is not classified", redact(spec)));
     }
     Classified { detector, id, fields, algorithm, usage, partial, notes }
 }
@@ -760,13 +891,13 @@ mod tests {
 
     fn auto(text: &str) -> (Option<Vec<Finding>>, Vec<String>) {
         let mut s = session();
-        let found = scan("k.json", "k.json", text, &mut s).map(|f| f.findings);
+        let found = scan("k.json", "k.json", text, &mut s).scanned.map(|f| f.findings);
         (found, s.warnings)
     }
 
     fn forced(bytes: &[u8]) -> (Option<Vec<Finding>>, Vec<String>) {
         let mut s = session();
-        let found = scan_export("k.out", bytes, &mut s).map(|f| f.findings);
+        let found = scan_export("k.out", bytes, &mut s).scanned.map(|f| f.findings);
         (found, s.warnings)
     }
 
@@ -962,7 +1093,7 @@ mod tests {
             "\"KeyMetadata\"",
             r#"{"name": "x", "description": "{\"KeyMetadata\": {\"KeyId\": \"k\", \"KeySpec\": \"RSA_2048\"}}"}"#,
             r#"{"KeyId": "only an id"}"#,
-            r#"{"name": "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", "algorithm": "RSA_SIGN_PSS_2048_SHA256", "purpose": "x"}"#,
+            r#"{"name": "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", "state": "ENABLED"}"#,
             r#"{"name": "docs mention /cryptoKeys/ here"}"#,
             r#"{"dependencies": {"KeyId": "1"}}"#,
         ] {
@@ -975,16 +1106,18 @@ mod tests {
     }
 
     #[test]
-    fn malformed_json_is_silent_when_auto_detected_and_a_warning_when_named() {
+    fn malformed_json_with_an_exports_fields_is_a_warning() {
         for text in ["{\"KeyMetadata\": {\"KeySpec\": \"AEGISQ-FAKE", "[{\"KeyId\": 1,]", "{\"kid\" AEGISQ}", "not json AEGISQ \"KeyId\""] {
-            let (f, w) = auto(text);
-            assert!(f.is_none() && w.is_empty(), "{text}");
-            let (f, w) = forced(text.as_bytes());
-            assert!(f.is_none(), "{text}");
-            assert_eq!(w.len(), 1, "{text}");
-            assert!(w[0].starts_with("k.out: not readable as a KMS CLI export (JSON error at line 1, column "), "{w:?}");
-            assert!(!w[0].contains("AEGISQ"), "{w:?}");
+            for (name, (f, w)) in [("k.json", auto(text)), ("k.out", forced(text.as_bytes()))] {
+                assert!(f.is_none(), "{text}");
+                assert_eq!(w.len(), 1, "{text}");
+                let want = format!("{name}: not readable as a KMS CLI export (JSON error at line 1, column ");
+                assert!(w[0].starts_with(&want), "{w:?}");
+                assert!(!w[0].contains("AEGISQ"), "{w:?}");
+            }
         }
+        // Without one of the fields it is no concern of this module.
+        assert!(auto("{\"a\": ").1.is_empty());
         let (f, w) = forced(b"{\"a\": 1}");
         assert!(f.is_none());
         assert_eq!(w, ["k.out: not a recognised AWS, Google Cloud or Azure KMS CLI export; key specs not read"]);

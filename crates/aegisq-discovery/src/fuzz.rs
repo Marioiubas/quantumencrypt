@@ -540,8 +540,10 @@ pub fn fuzz_hcl(data: &[u8]) {
     use crate::kms::terraform;
     let text = String::from_utf8_lossy(data);
     let mut session = Session::new(NOW, false, Limits::default());
-    let tf = terraform::scan("fuzz.tf", "fuzz.tf", &text, &mut session).map(|s| s.findings).unwrap_or_default();
+    let tf = terraform::scan("fuzz.tf", "fuzz.tf", &text, &mut session).scanned.map(|s| s.findings).unwrap_or_default();
     check_terraform_findings(&tf, false);
+    let json = terraform::scan("fuzz.tf.json", "fuzz.tf.json", &text, &mut session).scanned.map(|s| s.findings).unwrap_or_default();
+    check_terraform_findings(&json, true);
 
     session.include_tfstate = true;
     let mut stats = ScanStats::default();
@@ -570,7 +572,7 @@ pub fn fuzz_kms_json(data: &[u8]) {
     // zip or tar of this name is walked: a member's export is the member's.
     let auto: Vec<Finding> = auto.into_iter().filter(|f| f.detector.starts_with("kms-cli.") && f.location.path == "fuzz.json").collect();
     check_kms_json_findings(&auto);
-    let named = cli_json::scan_export("fuzz.out", data, &mut session).map(|s| s.findings).unwrap_or_default();
+    let named = cli_json::scan_export("fuzz.out", data, &mut session).scanned.map(|s| s.findings).unwrap_or_default();
     check_kms_json_findings(&named);
     if !auto.is_empty() {
         assert_eq!(auto.len(), named.len(), "auto-detected and named reads disagree");
@@ -591,7 +593,7 @@ fn check_kms_json_findings(findings: &[Finding]) {
         // `key <id>: field = value, field = value`, possibly cut at 160 characters.
         let (head, fields) = f.evidence.split_once(": ").unwrap_or((&f.evidence, ""));
         let id = head.strip_prefix("key ").unwrap_or_else(|| panic!("evidence {:?}", f.evidence));
-        let id_ok = id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_/#[]".contains(&b)) && id.len() <= 2 * 64 + 1;
+        let id_ok = id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_/#[]".contains(&b)) && id.len() <= 3 * 64 + 2;
         assert!(id_ok, "identifier {id:?} in {:?}", f.evidence);
         let mut pieces = fields.split(" = ");
         let mut before = pieces.next().unwrap_or_default();

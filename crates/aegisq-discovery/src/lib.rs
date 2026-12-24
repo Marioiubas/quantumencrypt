@@ -686,13 +686,11 @@ fn scan_bytes_xref(
         }
         // State that does not parse, or in another format version, gives a
         // warning and nothing else: it was not read (DA-9).
-        let warned = session.warnings.len();
-        let found = kms::terraform::scan_state(rel_path, &String::from_utf8_lossy(bytes), session);
-        let warned = session.warnings.len() > warned;
-        if warned {
+        let state = kms::terraform::scan_state(rel_path, &String::from_utf8_lossy(bytes), session);
+        if state.unread {
             stats.skipped_unreadable += 1;
         }
-        if let Some(found) = found.filter(|f| !warned || !f.findings.is_empty()) {
+        if let Some(found) = state.scanned {
             stats.files_scanned += 1;
             *stats.by_kind.entry(found.kind.into()).or_default() += 1;
             out = found.findings;
@@ -771,7 +769,8 @@ fn scan_bytes_xref(
     // One NUL byte does not make an SSH key file a binary: OpenSSH reads its
     // other lines (C34).
     let ssh_keys = || is_ssh_key_file(file_name) && material::has_ssh_key(&String::from_utf8_lossy(bytes));
-    if utf16.is_none() && is_binary(bytes) && !ssh_keys() {
+    let terraform = || kms::terraform::is_source(file_name);
+    if utf16.is_none() && is_binary(bytes) && !ssh_keys() && !terraform() {
         stats.skipped_binary += 1;
         // Nothing else is read from it, but a NUL byte must not hide a key
         // that OpenSSL still finds.
@@ -791,15 +790,11 @@ fn scan_bytes_xref(
         }
         out.extend(f);
     }
-    let warned = session.warnings.len();
-    match kms::scan(file_name, ext.as_deref(), rel_path, &text, session) {
-        Some(found) => {
-            // Past the cap on keys, the rest are not reported.
-            unread |= session.warnings.len() > warned && found.findings.len() >= kms::terraform::MAX_RESOURCES.min(kms::cli_json::MAX_KEYS);
-            kinds.push(found.kind);
-            out.extend(found.findings);
-        }
-        None => unread |= session.warnings.len() > warned,
+    let keys = kms::scan(file_name, ext.as_deref(), rel_path, &text, session);
+    unread |= keys.unread;
+    if let Some(found) = keys.scanned {
+        kinds.push(found.kind);
+        out.extend(found.findings);
     }
     // A notebook's code cells get the rules of the kernel's language, with
     // findings at the notebook's own lines (DA-7).
@@ -1215,22 +1210,16 @@ fn read_kms_export(
         session.warn(rel, format_args!("KMS export larger than {} bytes; not read", opts.max_file_bytes));
         return Some(Vec::new());
     };
-    let warned = session.warnings.len();
-    match kms::cli_json::scan_export(rel, &bytes, session) {
-        Some(found) => {
-            if session.warnings.len() > warned && found.findings.len() >= kms::cli_json::MAX_KEYS {
-                stats.skipped_unreadable += 1;
-            }
-            stats.files_scanned += 1;
-            *stats.by_kind.entry(found.kind.into()).or_default() += 1;
-            Some(found.findings)
-        }
-        // The user named it as an export, and it was not read as one (DA-9).
-        None => {
-            stats.skipped_unreadable += 1;
-            None
-        }
+    let export = kms::cli_json::scan_export(rel, &bytes, session);
+    // The user named it as an export: what was not read as one counts (DA-9).
+    if export.unread {
+        stats.skipped_unreadable += 1;
     }
+    export.scanned.map(|found| {
+        stats.files_scanned += 1;
+        *stats.by_kind.entry(found.kind.into()).or_default() += 1;
+        found.findings
+    })
 }
 
 /// Whether a file over the text size cap is still read: an artefact whose
