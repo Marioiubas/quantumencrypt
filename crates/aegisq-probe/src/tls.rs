@@ -7,18 +7,28 @@
 //! |---|---|---|
 //! | one per group | that group only, TLS 1.3 | which groups the server accepts |
 //! | "modern client" | X25519MLKEM768, then X25519, P-256 | what a PQ-capable client actually gets |
-//! | TLS 1.2 | classical groups, TLS 1.2 only | whether clients can still use TLS 1.2 (no PQ key exchange exists there) |
+//!
+//! Whether clients can still use TLS 1.2, where no PQ key exchange exists, is
+//! asked last, with the fixed ClientHello of [`crate::tls12`] and no handshake.
+//!
+//! Each answer is one of three ([`Verdict`]): accepted, refused, or not
+//! determined with the reason. Only an alert that says so before the server
+//! has chosen anything is a refusal; a timeout, a closed connection or any
+//! other error shows nothing about what the server accepts.
 //!
 //! The server's certificate is recorded, not validated: the probe must work
 //! against internal CAs, and it sends nothing that needs protecting. Handshake
-//! signatures are still verified against the presented certificate.
+//! signatures are still verified against the presented certificate. When that
+//! fails, the certificate is kept as evidence, marked as not verified.
 
+use crate::legacy::Verdict;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{aws_lc_rs, CryptoProvider, SupportedKxGroup, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{AlertDescription, PeerIncompatible};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, SupportedProtocolVersion};
 use std::net::TcpStream;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Groups tried one at a time, hybrids first.
 pub fn probe_groups() -> Vec<&'static dyn SupportedKxGroup> {
@@ -54,30 +64,47 @@ pub struct Handshake {
     pub chain: Vec<Vec<u8>>,
 }
 
+/// The certificates the server presented, leaf first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Presented {
+    pub chain: Vec<Vec<u8>>,
+    /// Why no handshake that presented them was completed, if none was: then
+    /// nothing shows that the server holds the leaf's private key.
+    pub unverified: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TlsObservation {
-    /// Each probed group and whether a TLS 1.3 handshake offering only it succeeded.
-    pub groups: Vec<(String, bool)>,
+    /// Each probed group and the answer to a TLS 1.3 handshake offering only it.
+    pub groups: Vec<(String, Verdict)>,
     /// The handshake of a PQ-capable client, or why it failed.
     pub modern: Option<Result<Handshake, String>>,
-    /// Whether a TLS 1.2-only handshake succeeded.
-    pub tls12: Option<bool>,
+    /// The answer to a TLS 1.2 ClientHello ([`crate::tls12`]).
+    pub tls12: Option<Verdict>,
+    /// From the PQ-capable client's handshake, or else from the first
+    /// handshake that showed any.
+    pub presented: Option<Presented>,
 }
+
+/// Where [`RecordOnly`] leaves the certificates, for a handshake that fails.
+type Seen = Arc<Mutex<Vec<Vec<u8>>>>;
 
 /// Records the certificate without validating it; verifies handshake
 /// signatures against it.
 #[derive(Debug)]
-struct RecordOnly(WebPkiSupportedAlgorithms);
+struct RecordOnly(WebPkiSupportedAlgorithms, Seen);
 
 impl ServerCertVerifier for RecordOnly {
     fn verify_server_cert(
         &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
         _server_name: &ServerName<'_>,
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
+        *self.1.lock().unwrap_or_else(PoisonError::into_inner) =
+            std::iter::once(end_entity).chain(intermediates).map(|c| c.as_ref().to_vec()).collect();
         Ok(ServerCertVerified::assertion())
     }
 
@@ -104,9 +131,13 @@ impl ServerCertVerifier for RecordOnly {
     }
 }
 
-fn config(groups: Vec<&'static dyn SupportedKxGroup>, versions: &[&'static SupportedProtocolVersion]) -> Result<Arc<ClientConfig>, String> {
+fn config(
+    groups: Vec<&'static dyn SupportedKxGroup>,
+    versions: &[&'static SupportedProtocolVersion],
+    seen: Seen,
+) -> Result<Arc<ClientConfig>, String> {
     let base = aws_lc_rs::default_provider();
-    let verifier = Arc::new(RecordOnly(base.signature_verification_algorithms));
+    let verifier = Arc::new(RecordOnly(base.signature_verification_algorithms, seen));
     let provider = CryptoProvider { kx_groups: groups, ..base };
     let cfg = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(versions)
@@ -121,25 +152,71 @@ fn config(groups: Vec<&'static dyn SupportedKxGroup>, versions: &[&'static Suppo
 #[derive(Debug)]
 pub struct Unreachable(pub String);
 
+/// Why a handshake was not completed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Failure {
+    pub why: String,
+    /// The server refused what was offered, rather than failing later or for
+    /// another reason.
+    pub refused: bool,
+    /// The certificates it had presented by then.
+    pub chain: Vec<Vec<u8>>,
+}
+
+impl From<String> for Failure {
+    fn from(why: String) -> Self {
+        Failure { why, ..Default::default() }
+    }
+}
+
+/// Whether `e` is the server's refusal of the offered version or groups
+/// (RFC 8446 sections 4.1.1 and 4.2.1), given that it has chosen neither yet.
+fn is_refusal(e: &rustls::Error) -> bool {
+    use rustls::Error::{AlertReceived, PeerIncompatible as Incompatible};
+    matches!(
+        e,
+        AlertReceived(AlertDescription::HandshakeFailure | AlertDescription::ProtocolVersion | AlertDescription::InsufficientSecurity)
+            // It answered a TLS 1.3 ClientHello with an older version.
+            | Incompatible(PeerIncompatible::ServerTlsVersionIsDisabledByOurConfig | PeerIncompatible::ServerDoesNotSupportTls12Or13)
+    )
+}
+
+/// The reason a handshake failed, for text.
+fn reason(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::{TimedOut, UnexpectedEof, WouldBlock};
+    match e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()) {
+        // rustls says "BadSignature" for a key it does not take, too.
+        Some(rustls::Error::InvalidCertificate(why)) => format!(
+            "the handshake signature could not be verified with the presented certificate ({why:?}): the server may not hold its \
+             key, or the certificate is of a kind the probe cannot verify, such as an RSA key below 2048 bits or X.509 version 1"
+        ),
+        Some(e) => e.to_string(),
+        None if matches!(e.kind(), TimedOut | WouldBlock) => "the server did not finish within the probe timeout".into(),
+        None if e.kind() == UnexpectedEof => "the server closed the connection during the handshake".into(),
+        None => e.to_string(),
+    }
+}
+
 /// Complete one handshake over a fresh connection from `connect`.
 pub fn handshake(
     host: &str,
     connect: &mut dyn FnMut() -> std::io::Result<TcpStream>,
     groups: Vec<&'static dyn SupportedKxGroup>,
     versions: &[&'static SupportedProtocolVersion],
-) -> Result<Result<Handshake, String>, Unreachable> {
-    let cfg = match config(groups, versions) {
+) -> Result<Result<Handshake, Failure>, Unreachable> {
+    let seen = Seen::default();
+    let cfg = match config(groups, versions, seen.clone()) {
         Ok(c) => c,
-        Err(e) => return Ok(Err(e)),
+        Err(e) => return Ok(Err(e.into())),
     };
     let name = match ServerName::try_from(host.to_string()) {
         Ok(n) => n,
-        Err(e) => return Ok(Err(format!("invalid server name: {e}"))),
+        Err(e) => return Ok(Err(format!("invalid server name: {e}").into())),
     };
     let mut sock = connect().map_err(|e| Unreachable(e.to_string()))?;
     let mut conn = match ClientConnection::new(cfg, name) {
         Ok(c) => c,
-        Err(e) => return Ok(Err(e.to_string())),
+        Err(e) => return Ok(Err(e.to_string().into())),
     };
     // The whole handshake within one timeout, not one timeout per read
     // (AQ-07).
@@ -147,7 +224,13 @@ pub fn handshake(
     let mut io = crate::legacy::ByDeadline { s: &mut sock, until };
     while conn.is_handshaking() {
         if let Err(e) = conn.complete_io(&mut io) {
-            return Ok(Err(e.to_string()));
+            let refusal = e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()).is_some_and(is_refusal);
+            return Ok(Err(Failure {
+                why: reason(&e),
+                // After its ServerHello an alert is about something else.
+                refused: refusal && conn.protocol_version().is_none(),
+                chain: std::mem::take(&mut seen.lock().unwrap_or_else(PoisonError::into_inner)),
+            }));
         }
     }
     let hs = Handshake {
@@ -165,13 +248,32 @@ pub fn handshake(
 pub fn probe(host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> Result<TlsObservation, Unreachable> {
     use rustls::version::{TLS12, TLS13};
     let mut obs = TlsObservation::default();
+    // Certificates of completed handshakes, and of others.
+    let (mut verified, mut unverified) = (None, None);
+    let mut keep = |r: &Result<Handshake, Failure>| match r {
+        Ok(hs) => verified = verified.take().or_else(|| Some(Presented { chain: hs.chain.clone(), unverified: None })),
+        Err(f) if f.chain.is_empty() => {}
+        Err(f) => unverified = unverified.take().or_else(|| Some(Presented { chain: f.chain.clone(), unverified: Some(f.why.clone()) })),
+    };
     for g in probe_groups() {
-        let ok = handshake(host, connect, vec![g], &[&TLS13])?.is_ok();
-        obs.groups.push((group_name(g), ok));
+        let r = handshake(host, connect, vec![g], &[&TLS13])?;
+        keep(&r);
+        let verdict = match r {
+            Ok(hs) => Verdict::Accepted { cipher: hs.suite.unwrap_or_default() },
+            Err(f) if f.refused => Verdict::NotAccepted(f.why),
+            Err(f) => Verdict::Unknown(f.why),
+        };
+        obs.groups.push((group_name(g), verdict));
     }
-    obs.modern = Some(handshake(host, connect, modern_client_groups(), &[&TLS13, &TLS12])?);
-    use aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519};
-    obs.tls12 = Some(handshake(host, connect, vec![X25519, SECP256R1, SECP384R1], &[&TLS12])?.is_ok());
+    let modern = handshake(host, connect, modern_client_groups(), &[&TLS13, &TLS12])?;
+    keep(&modern);
+    obs.presented = match &modern {
+        Ok(hs) => Some(Presented { chain: hs.chain.clone(), unverified: None }),
+        Err(_) => verified.or(unverified),
+    };
+    obs.modern = Some(modern.map_err(|f| f.why));
+    let sock = connect().map_err(|e| Unreachable(e.to_string()))?;
+    obs.tls12 = Some(crate::tls12::check(host, sock));
     Ok(obs)
 }
 
