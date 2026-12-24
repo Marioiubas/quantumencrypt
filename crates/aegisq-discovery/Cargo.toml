@@ -30,7 +30,6 @@ cap-fs-ext.workspace = true
 # Layer digests of container images are checked against the bytes (AQ-09).
 sha2.workspace = true
 x509-parser.workspace = true
-zip.workspace = true
 tree-sitter = { workspace = true, optional = true }
 tree-sitter-python = { workspace = true, optional = true }
 tree-sitter-java = { workspace = true, optional = true }
@@ -65,4 +64,5 @@ ast = [
 ]
 
 [dev-dependencies]
+zip.workspace = true
 tempfile.workspace = true

@@ -744,9 +744,16 @@ pub(crate) fn scan(_file_name: &str, rel_path: &str, text: &str, session: &mut S
 /// Scan a file named with `--kms-export`, whatever its name. Nothing is
 /// `scanned`, with a warning, when it is not a recognised export.
 pub fn scan_export(rel_path: &str, bytes: &[u8], session: &mut Session) -> Outcome {
-    let read = read(&crate::decoded_text(bytes));
+    let (text, nul) = crate::json_text(bytes);
+    let read = read(&text);
     match read.error {
-        _ if read.recognised() => report(rel_path, read, session),
+        _ if read.recognised() => {
+            if nul {
+                session.warn(rel_path, crate::NUL_IN_JSON);
+            }
+            let outcome = report(rel_path, read, session);
+            Outcome { unread: outcome.unread || nul, ..outcome }
+        }
         Some(at) => unreadable(rel_path, at, session),
         None => {
             session.warn(rel_path, "not a recognised AWS, Google Cloud or Azure KMS CLI export; key specs not read");
@@ -1530,10 +1537,17 @@ mod tests {
             ("f.json", blank.as_slice(), 1, 1),
             ("g.json", pem.as_slice(), 1, 1),
             ("h.json", b"\0\x01\x02", 0, 1),
+            // A NUL byte in the middle, found by fuzzing: the reader for named
+            // exports lost the keys after it.
+            ("i.jsonl", format!("{one}\n{{\"a\": \"b\0\"}}\n{one}").as_bytes(), 2, 1),
         ] {
             let mut stats = crate::ScanStats::default();
             let f = crate::scan_bytes_in(name, bytes, &mut stats, &mut session());
             assert_eq!((f.len(), stats.skipped_unreadable), (keys, unread), "{name}: {f:?}");
+            // Named with `--kms-export`, whatever its encoding.
+            let named = scan_export("keys.out", bytes, &mut session());
+            let exported = f.iter().filter(|f| f.detector.starts_with("kms-cli.")).count();
+            assert_eq!((named.scanned.map_or(0, |s| s.findings.len()), usize::from(named.unread)), (exported, unread), "{name}");
         }
     }
 

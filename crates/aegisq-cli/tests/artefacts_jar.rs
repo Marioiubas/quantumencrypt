@@ -88,7 +88,11 @@ fn fixture_jar_yields_jca_findings_with_member_path_evidence() {
     let p12 = f.iter().find(|f| f["detector"] == "jar.keystore" && f["location"]["path"].as_str().unwrap().ends_with(".p12")).unwrap();
     assert_eq!(p12["evidence"], "PKCS#12 key store (DER prefix at offset 0)");
     assert_eq!(p12["assessment"]["priority"], "critical");
-    assert_eq!(r["warnings"], serde_json::json!([]));
+    // The body of the JKS fixture is a marker, not a store.
+    assert_eq!(
+        r["warnings"],
+        serde_json::json!(["bank-payments.jar!config/legacy.jks: 38 bytes after what was recognised were not analysed"])
+    );
     assert_eq!(r["stats"]["by_kind"]["zip"], 1);
 }
 

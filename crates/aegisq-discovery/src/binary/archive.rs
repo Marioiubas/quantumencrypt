@@ -2,9 +2,9 @@
 //! [`Limits`](super::Limits) (THREAT_MODEL T31).
 //!
 //! The archive's bytes are already in memory. The walker reads the central
-//! directory one entry at a time (`zip`'s `ZipIterable`, so memory does not
-//! grow with the entry count) and inflates each member into a buffer, charging
-//! the scan's [`Budget`](super::Budget) as it goes:
+//! directory one entry at a time (memory does not grow with the entry count,
+//! but for a few words an entry) and inflates each member into a buffer,
+//! charging the scan's [`Budget`](super::Budget) as it goes:
 //! - every entry, directories included, is charged against the entry cap
 //!   before it is looked at; past the cap the walk stops;
 //! - every chunk inflated is charged against the scan's decompressed-byte cap
@@ -20,25 +20,43 @@
 //! Encrypted members are skipped: nothing is decrypted or tried with a
 //! password.
 //!
-//! What Java or a zip program could read from the bytes is read or counted
-//! as not analysed: an entry with data under a directory's name or a symbolic
-//! link's mode is read as a file (the link is not resolved), and local
-//! entries that the central directory does not list, entries that share
-//! their bytes with another (as in a zip bomb of overlapping files) and data
-//! before the first entry or after the end record are counted.
+//! Which entries a zip has is a matter of the reader: Java, Python, Go and
+//! `unzip` choose the end record and the directory in different ways, and
+//! readers of streams (`ZipInputStream`) go by the local headers alone. So the
+//! structure is read here, not by the `zip` crate, which gives one view. Every
+//! directory that one of them follows is read ([`directories`]). An entry
+//! with data under a directory's name or a symbolic link's mode is read as a
+//! file (the link is not resolved). Every byte belongs to an entry, a
+//! directory, an end record or a structure that ordinary writers put between
+//! them, or it is counted as not analysed ([`count_the_rest`]): so are entries
+//! no directory lists, entries whose two headers do not agree, compressed data
+//! with more behind its end, and entries that share their bytes with another
+//! (as in a zip bomb of overlapping files). Names, comments and extra fields
+//! are searched for PEM headers only.
 
-use super::Session;
+use super::{elf_pe, Session};
+use aegisq_core::Finding;
+use flate2::bufread::DeflateDecoder;
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::io::{self, Cursor, Read};
+use std::io::{self, Read};
 use std::ops::Range;
-use zip::unstable::read::ZipIterable;
 
 /// Inflate this many bytes at a time between budget checks.
 const CHUNK: usize = 64 * 1024;
 
-/// An entry name longer than this is cut in labels.
+/// An entry name longer than this is cut in labels, in the middle.
 pub(crate) const MAX_NAME_BYTES: usize = 512;
+
+/// A label is not longer than this, with what stands for the archives around
+/// the member (a path on disk may be): every finding carries one, so that long
+/// names three archives deep made gigabytes of report of a few kilobytes.
+const MAX_LABEL_BYTES: usize = 1024;
+/// What is left to a name in any case.
+const MIN_NAME_BYTES: usize = 300;
+/// How much of the end of a name is kept: the longest file name that a file
+/// system takes.
+const MAX_FILE_NAME_BYTES: usize = 255;
 
 /// Warnings kept per archive, those about its members and nested archives
 /// included; the rest are summarised in one line, so a crafted archive cannot
@@ -114,26 +132,46 @@ pub(crate) fn unprintable(c: char) -> bool {
 }
 
 /// `archive!name`, with [`unprintable`] characters in the name replaced by
-/// `?` and the name cut at [`MAX_NAME_BYTES`]. Of a name that holds a PEM
-/// header (a crafted archive can give a file's content as a long name), only
-/// what comes before the header is kept.
+/// `?`. A name longer than [`MAX_NAME_BYTES`], or than leaves the label within
+/// [`MAX_LABEL_BYTES`], loses its middle: the file name and its extension say
+/// which rules read the member. Of a name that holds a PEM header (a crafted
+/// archive can give a file's content as a long name), only what comes before
+/// the header is kept. See [`keeps_file_name`].
 pub(crate) fn member_label(archive: &str, raw_name: &[u8]) -> String {
     let name = String::from_utf8_lossy(raw_name);
     let name = name.split_once("-----BEGIN ").map_or(name.clone(), |(before, _)| format!("{before}(PEM text)").into());
-    let mut out = String::with_capacity(archive.len() + 1 + name.len().min(MAX_NAME_BYTES));
+    let max = MAX_LABEL_BYTES.saturating_sub(archive.len()).clamp(MIN_NAME_BYTES, MAX_NAME_BYTES);
+    let mut out = String::with_capacity(archive.len() + 4 + name.len().min(max));
     out.push_str(archive);
     out.push('!');
-    let mut used = 0;
-    for c in name.chars() {
-        if used + c.len_utf8() > MAX_NAME_BYTES {
-            out.push_str("...");
-            break;
-        }
-        used += c.len_utf8();
-        out.push(if unprintable(c) { '?' } else { c });
+    let printable = |c: char| if unprintable(c) { '?' } else { c };
+    if name.len() <= max {
+        out.extend(name.chars().map(printable));
+        return out;
     }
+    let (mut head, mut tail) = (max - MAX_FILE_NAME_BYTES, name.len() - MAX_FILE_NAME_BYTES);
+    while !name.is_char_boundary(head) {
+        head -= 1;
+    }
+    while !name.is_char_boundary(tail) {
+        tail += 1;
+    }
+    out.extend(name[..head].chars().map(printable));
+    out.push_str("...");
+    out.extend(name[tail..].chars().map(printable));
     out
 }
+
+/// Whether [`member_label`] keeps the file name of a member, so that the rules
+/// that go by names see it.
+pub(crate) fn keeps_file_name(raw_name: &[u8]) -> bool {
+    let name = String::from_utf8_lossy(raw_name);
+    let file = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    file.len() <= MAX_FILE_NAME_BYTES && !name.contains("-----BEGIN ")
+}
+
+/// The warning for a member whose file name is not kept.
+pub(crate) const NAME_NOT_KEPT: &str = "a name that is not kept in full: rules that go by file names may not have applied";
 
 /// An error of the operating system (opening or reading a file), as one line
 /// of at most 160 bytes without control characters. Never for a parser's
@@ -181,97 +219,433 @@ pub(crate) fn read_error(e: &io::Error) -> &'static str {
     }
 }
 
-/// As [`read_error`], for the zip reader.
-fn zip_error(e: &zip::result::ZipError) -> &'static str {
-    use zip::result::ZipError as E;
-    match e {
-        E::Io(e) => read_error(e),
-        E::InvalidArchive(_) => "invalid zip structure",
-        E::UnsupportedArchive(_) => "a zip feature that is not supported",
-        E::CompressionMethodNotSupported(_) => "a compression method that is not supported",
-        _ => "not readable",
-    }
-}
-
 fn u16_at(b: &[u8], at: usize) -> Option<usize> {
     b.get(at..at.checked_add(2)?).map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
 }
 
-fn u32_at(b: &[u8], at: usize) -> Option<usize> {
-    usize::try_from(u32::from_le_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?)).ok()
+fn u32_at(b: &[u8], at: usize) -> Option<u64> {
+    b.get(at..at.checked_add(4)?).map(|b| u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]])))
 }
 
-/// The end-of-central-directory record nearest the end whose comment fits,
-/// and where the comment ends.
-fn end_record(bytes: &[u8]) -> Option<Range<usize>> {
-    let from = bytes.len().saturating_sub(22 + usize::from(u16::MAX));
-    let at = |i: &usize| bytes[*i..].starts_with(b"PK\x05\x06").then(|| Some(*i..*i + 22 + u16_at(bytes, i + 20)?)).flatten();
-    (from..bytes.len().saturating_sub(21)).rev().filter_map(|i| at(&i)).find(|r| r.end <= bytes.len())
+fn u64_at(b: &[u8], at: usize) -> Option<u64> {
+    b.get(at..at.checked_add(8)?).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)
 }
 
-/// Whether a zip archive ends where `bytes` ends, whatever comes before it: a
-/// JAR behind a start script or an executable, which Java runs as a JAR.
-pub(crate) fn ends_with_zip(bytes: &[u8]) -> bool {
-    let Some(end) = end_record(bytes).filter(|r| r.end == bytes.len()) else { return false };
-    let directory = u32_at(bytes, end.start + 12).and_then(|size| end.start.checked_sub(size));
-    directory.is_some_and(|at| bytes[at..].starts_with(b"PK\x01\x02"))
-        || end.start.checked_sub(20).is_some_and(|at| bytes[at..].starts_with(b"PK\x06\x07"))
+fn starts_at(b: &[u8], at: usize, magic: &[u8; 4]) -> bool {
+    b.get(at..).is_some_and(|b| b.starts_with(magic))
 }
 
-/// The bytes of `bytes` that listed entries take: each from its local header
-/// to the end of its data.
+const LOCAL: &[u8; 4] = b"PK\x03\x04";
+const CENTRAL: &[u8; 4] = b"PK\x01\x02";
+const END: &[u8; 4] = b"PK\x05\x06";
+/// The length of an end record without its comment.
+const END_LEN: usize = 22;
+/// How far before the end of a file an end record is looked for: the longest
+/// comment, and a little more, as `unzip` does (66,000 bytes).
+const END_WINDOW: usize = 66_000 + END_LEN;
+
+/// The data of the extra field `id` in a header's extra fields.
+fn extra_field(mut extra: &[u8], id: usize) -> Option<&[u8]> {
+    while let (Some(this), Some(len)) = (u16_at(extra, 0), u16_at(extra, 2)) {
+        let data = extra.get(4..4 + len)?;
+        if this == id {
+            return Some(data);
+        }
+        extra = &extra[4 + len..];
+    }
+    None
+}
+
+/// An entry as one of its two headers, central or local, describes it.
+struct Header<'a> {
+    flags: usize,
+    method: usize,
+    crc: u64,
+    compressed: u64,
+    size: u64,
+    name: &'a [u8],
+    extra: &'a [u8],
+    /// Of a central header: where the local one is, before the archive's
+    /// own offset in the file is added.
+    offset: u64,
+    /// The end of the header.
+    end: usize,
+}
+
+impl<'a> Header<'a> {
+    fn central(b: &'a [u8], at: usize) -> Option<Header<'a>> {
+        starts_at(b, at, CENTRAL).then_some(())?;
+        let (name, extra, comment) = (u16_at(b, at + 28)?, u16_at(b, at + 30)?, u16_at(b, at + 32)?);
+        // `unzip` takes what there is of a name, an extra field or a comment
+        // that is longer than the directory.
+        let names = b.get(at + 46..)?;
+        let (name, rest) = names.split_at(name.min(names.len()));
+        let end = (at + 46 + name.len() + extra + comment).min(b.len());
+        let mut h = Header::fields(b, at + 8, name, &rest[..extra.min(rest.len())], end)?;
+        h.offset = u32_at(b, at + 42)?;
+        h.zip64(true);
+        Some(h)
+    }
+
+    fn local(b: &'a [u8], at: usize) -> Option<Header<'a>> {
+        starts_at(b, at, LOCAL).then_some(())?;
+        let (name, extra) = (u16_at(b, at + 26)?, u16_at(b, at + 28)?);
+        let names = at + 30;
+        let end = names + name + extra;
+        b.get(..end)?;
+        let mut h = Header::fields(b, at + 6, &b[names..names + name], &b[names + name..end], end)?;
+        h.zip64(false);
+        Some(h)
+    }
+
+    /// The fields from the flags to the sizes, which both headers share.
+    fn fields(b: &'a [u8], at: usize, name: &'a [u8], extra: &'a [u8], end: usize) -> Option<Header<'a>> {
+        Some(Header {
+            flags: u16_at(b, at)?,
+            method: u16_at(b, at + 2)?,
+            crc: u32_at(b, at + 8)?,
+            compressed: u32_at(b, at + 12)?,
+            size: u32_at(b, at + 16)?,
+            name,
+            extra,
+            offset: 0,
+            end,
+        })
+    }
+
+    /// Take from the zip64 extra field what the 32-bit fields leave to it.
+    fn zip64(&mut self, central: bool) {
+        const MAX: u64 = u32::MAX as u64;
+        let mut wide = extra_field(self.extra, 1).unwrap_or_default();
+        let mut take = |field: &mut u64| {
+            if let Some(v) = (*field == MAX).then(|| u64_at(wide, 0)).flatten() {
+                *field = v;
+                wide = &wide[8..];
+            }
+        };
+        take(&mut self.size);
+        take(&mut self.compressed);
+        if central {
+            take(&mut self.offset);
+        }
+    }
+
+    fn encrypted(&self) -> bool {
+        self.flags & 1 != 0
+    }
+
+    /// The name that an Info-ZIP Unicode Path field gives, which some readers
+    /// take in place of the plain one, when it is not the same.
+    fn other_name(&self) -> Option<&'a [u8]> {
+        let field = extra_field(self.extra, 0x7075)?;
+        let (version, crc) = (*field.first()?, u32_at(field, 1)?);
+        (version == 1 && crc == crc32(self.name)).then_some(&field[5..]).filter(|n| *n != self.name)
+    }
+}
+
+fn crc32(bytes: &[u8]) -> u64 {
+    let mut crc = flate2::Crc::new();
+    crc.update(bytes);
+    u64::from(crc.sum())
+}
+
+/// A run of central headers that some reader takes for the archive's
+/// directory.
+struct Directory {
+    /// From the first header to the end of the last one.
+    headers: Range<usize>,
+    /// Where the archive starts in the file, by the offsets it gives.
+    base: i128,
+    /// The first local header the entries point at.
+    first: Option<usize>,
+    /// The end record, without its comment.
+    end: usize,
+    /// The zip64 end record that names this directory.
+    wide_end: Option<usize>,
+    /// Only a comment that fits exactly makes a reader take the end record.
+    by_comment: bool,
+}
+
+impl Directory {
+    fn local(&self, header: &Header) -> Option<usize> {
+        usize::try_from(self.base.checked_add(i128::from(header.offset))?).ok()
+    }
+
+    /// The part of the file that the archive takes, comment aside.
+    fn extent(&self) -> Range<usize> {
+        self.first.unwrap_or(self.headers.start).min(self.headers.start)..self.end + END_LEN
+    }
+}
+
+/// The directories that the end record at `end` can name: the one that ends
+/// where the record starts, by the size it gives (Java, Python, `unzip`), the
+/// one at the very offset it gives (Go), and the same for a zip64 record,
+/// which Python always follows and Java only when both agree.
+fn directories_of(bytes: &[u8], end: usize) -> Vec<Directory> {
+    let mut out: Vec<Directory> = Vec::new();
+    let mut add = |size: u64, offset: u64, limit: usize, wide_end: Option<usize>| {
+        let before = usize::try_from(size).ok().and_then(|size| limit.checked_sub(size));
+        for start in [before, usize::try_from(offset).ok()].into_iter().flatten().filter(|&at| at < limit) {
+            let base = start as i128 - i128::from(offset);
+            if out.iter().any(|d| d.headers.start == start && d.base == base) {
+                continue;
+            }
+            let mut d = Directory { headers: start..start, base, first: None, end, wide_end, by_comment: false };
+            // All the headers there are, whatever number the record gives.
+            while let Some(h) = Header::central(&bytes[..limit], d.headers.end) {
+                d.headers.end = h.end;
+                if let Some(at) = d.local(&h).filter(|&at| starts_at(bytes, at, LOCAL)) {
+                    d.first = Some(d.first.map_or(at, |first| first.min(at)));
+                }
+            }
+            if !d.headers.is_empty() {
+                out.push(d);
+            }
+        }
+    };
+    if let Some(locator) = end.checked_sub(20).filter(|&at| starts_at(bytes, at, b"PK\x06\x07")) {
+        const WIDE_LEN: usize = 56;
+        let given = u64_at(bytes, locator + 8).and_then(|at| usize::try_from(at).ok());
+        let is_record = |at: &usize| at.checked_add(WIDE_LEN).is_some_and(|e| e <= locator) && starts_at(bytes, *at, b"PK\x06\x06");
+        let mut records: Vec<usize> = [given, locator.checked_sub(WIDE_LEN)].into_iter().flatten().filter(is_record).collect();
+        records.dedup();
+        if records.is_empty() {
+            // Behind a prefix and with data of its own, it is at neither place.
+            let from = locator.saturating_sub(1024);
+            records.extend((from..locator).rev().find(is_record));
+        }
+        for at in records {
+            if let (Some(size), Some(offset)) = (u64_at(bytes, at + 40), u64_at(bytes, at + 48)) {
+                add(size, offset, at, Some(at));
+            }
+        }
+    }
+    if let (Some(size), Some(offset)) = (u32_at(bytes, end + 12), u32_at(bytes, end + 16)) {
+        add(size, offset, end, None);
+    }
+    out
+}
+
+/// The directories of `bytes` that some reader follows. They look for the end
+/// record backwards from the end of the file, and take the last signature
+/// (Python, `unzip`), the last one with a directory where it says (Java, for
+/// `ZipFile`), or the last one whose comment ends where the file does (`java
+/// -jar`). In an ordinary archive these are the same record. What a record
+/// says of disks and of the number of entries is not asked: not all look.
+fn directories(bytes: &[u8]) -> Vec<Directory> {
+    let mut out = Vec::new();
+    let Some(last) = bytes.len().checked_sub(END_LEN) else { return out };
+    let mut first = true;
+    for end in (bytes.len().saturating_sub(END_WINDOW)..=last).rev().filter(|&at| starts_at(bytes, at, END)) {
+        let fits = u16_at(bytes, end + 20).is_some_and(|comment| end + END_LEN + comment == bytes.len());
+        let unseen = out.is_empty();
+        if first || unseen || fits {
+            let mut found = directories_of(bytes, end);
+            let valid = !found.is_empty();
+            found.iter_mut().for_each(|d| d.by_comment = !first && !unseen);
+            out.append(&mut found);
+            if fits && valid {
+                break;
+            }
+        }
+        first = false;
+    }
+    out
+}
+
+/// Whether a reader finds a zip archive in `bytes`, whatever they start with:
+/// a JAR behind a start script, an executable, or the magic of any other
+/// format, with or without data after it, which Java, Python and `unzip` read.
+pub(crate) fn holds_zip(bytes: &[u8]) -> bool {
+    !directories(bytes).is_empty()
+}
+
+/// As [`holds_zip`], for a tar whose members at `members` (in order) are read
+/// for themselves: a zip that lies inside one of them does not count.
+pub(crate) fn holds_zip_outside(bytes: &[u8], members: &[Range<usize>]) -> bool {
+    directories(bytes).iter().any(|d| {
+        let extent = d.extent();
+        let holder = members[..members.partition_point(|m| m.start <= extent.start)].last();
+        d.by_comment || holder.is_none_or(|m| m.end < extent.end)
+    })
+}
+
+/// What is known of the bytes of a zip archive: those that its entries take,
+/// each from its local header to the end of its data, and those of its
+/// directories and end records.
 #[derive(Default)]
-struct Taken(BTreeMap<usize, usize>);
+struct Taken(BTreeMap<usize, Part>);
+
+struct Part {
+    end: usize,
+    /// Of an entry: where its data starts, and what its header says of it.
+    entry: Option<Entry>,
+}
+
+struct Entry {
+    data: usize,
+    directory: usize,
+    method: usize,
+    crc: u64,
+    compressed: u64,
+    size: u64,
+}
 
 impl Taken {
-    /// Take the entry whose local header is at `start`. `false`: another
-    /// entry has some of its bytes.
-    fn take(&mut self, bytes: &[u8], start: u64, compressed: u64) -> bool {
-        let Ok(start) = usize::try_from(start) else { return true };
-        // An entry without a local header cannot be read, and says so.
-        let Some(names) = bytes.get(start..).filter(|b| b.starts_with(b"PK\x03\x04")).and_then(|b| Some(u16_at(b, 26)? + u16_at(b, 28)?))
-        else {
-            return true;
-        };
-        let end =
-            usize::try_from(compressed).ok().and_then(|n| n.checked_add(start + 30 + names)).map_or(bytes.len(), |e| e.min(bytes.len()));
-        let before = self.0.range(..end).next_back();
-        if before.is_some_and(|(_, &e)| e > start) {
-            return false;
-        }
-        self.0.insert(start, end);
-        true
+    /// Whether another part has some of `range`.
+    fn overlaps(&self, range: &Range<usize>) -> bool {
+        self.0.range(..range.end).next_back().is_some_and(|(&at, part)| part.end > range.start && at < range.end)
     }
 
-    /// How many local entries lie outside what was taken.
-    fn unlisted(&self, bytes: &[u8]) -> usize {
-        let mut at = 0;
-        let mut n = 0;
-        let ends = std::iter::once((bytes.len(), bytes.len()));
-        for (start, end) in self.0.iter().map(|(&s, &e)| (s, e)).chain(ends) {
-            n += bytes[at..start].windows(4).filter(|w| w == b"PK\x03\x04").count();
-            at = end;
-        }
-        n
+    /// Take the bytes of a directory or an end record; they may be listed
+    /// more than once.
+    fn structure(&mut self, range: Range<usize>) {
+        let part = self.0.entry(range.start).or_insert(Part { end: range.end, entry: None });
+        part.end = part.end.max(range.end);
+    }
+
+    /// Whether the bytes at `range` are a member's data: they are read as the
+    /// member.
+    fn is_data(&self, range: &Range<usize>) -> bool {
+        self.0
+            .range(..=range.start)
+            .next_back()
+            .is_some_and(|(_, part)| part.end >= range.end && part.entry.as_ref().is_some_and(|e| e.data <= range.start))
     }
 }
 
-/// Inflate one member, charging the scan's budget chunk by chunk.
-fn read_member(reader: &mut impl Read, compressed: u64, session: &mut Session) -> Result<Vec<u8>, Unread> {
+/// How many local headers there are in `bytes`: a signature, and after it a
+/// known method and a name that fits, so that a program which only holds the
+/// signature as a constant does not count.
+fn local_headers(bytes: &[u8]) -> usize {
+    let mut n = 0;
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(4).position(|w| w == LOCAL) {
+        rest = &rest[at..];
+        let named = u16_at(rest, 26).is_some_and(|name| name > 0 && 30 + name <= rest.len());
+        n += usize::from(named && u16_at(rest, 8).is_some_and(|method| method < 100));
+        rest = &rest[4..];
+    }
+    n
+}
+
+/// `gap`, which follows the entry `e`, without the entry's data descriptor:
+/// an optional signature, the checksum and both sizes in 4 or 8 bytes each.
+fn after_descriptor<'a>(gap: &'a [u8], e: &Entry) -> &'a [u8] {
+    let body = gap.strip_prefix(b"PK\x07\x08").unwrap_or(gap);
+    if u32_at(body, 0) != Some(e.crc) {
+        return gap;
+    }
+    if u64_at(body, 4) == Some(e.compressed) && u64_at(body, 12) == Some(e.size) {
+        return &body[20..];
+    }
+    if u32_at(body, 4) == Some(e.compressed) && u32_at(body, 8) == Some(e.size) {
+        return &body[12..];
+    }
+    gap
+}
+
+/// `gap` without the entries at its start that have no name and no data:
+/// the Android Gradle plugin fills what a removed entry leaves with them.
+fn after_fillers(mut gap: &[u8]) -> &[u8] {
+    while let Some(h) = Header::local(gap, 0) {
+        if !h.name.is_empty() || (h.compressed, h.size) != (0, 0) || h.extra.iter().any(|&b| b != 0) {
+            break;
+        }
+        gap = &gap[h.end..];
+    }
+    gap
+}
+
+/// The part of `gap`, which ends where the directory starts, before an APK
+/// Signing Block (Android's signature scheme v2 and later): its length at both
+/// ends, a magic, and pairs of a known identifier and a value in between.
+fn before_apk_signature(gap: &[u8]) -> Option<&[u8]> {
+    const KNOWN: [u64; 8] = [
+        0x7109_871a, // v2
+        0xf053_68c0, // v3
+        0x1b93_ad61, // v3.1
+        0x4272_6577, // padding
+        0x2b09_189e, // source stamp
+        0x6dff_800d, // source stamp, v2
+        0x504b_4453, // dependencies, encrypted by the Android Gradle plugin
+        0x2146_444e, // Google Play's metadata
+    ];
+    let end = gap.len().checked_sub(24).filter(|&at| &gap[at + 8..] == b"APK Sig Block 42")?;
+    let size = u64_at(gap, end)?;
+    let start = gap.len().checked_sub(usize::try_from(size).ok()?.checked_add(8)?)?;
+    if u64_at(gap, start) != Some(size) || start + 8 > end {
+        return None;
+    }
+    let mut pairs = &gap[start + 8..end];
+    while !pairs.is_empty() {
+        let len = u64_at(pairs, 0).and_then(|n| usize::try_from(n).ok()).filter(|&n| n >= 4)?;
+        KNOWN.contains(&u32_at(pairs, 8)?).then_some(())?;
+        pairs = pairs.get(8usize.checked_add(len)?..)?;
+    }
+    Some(&gap[..start])
+}
+
+/// Where `central` and the entry's local header do not say the same. Readers
+/// go by one or the other, so that one of them sees something else than what
+/// is read here. Sizes of zero in a local header mean that they follow the
+/// data.
+fn disagreement(central: &Header, local: &Header) -> Option<&'static str> {
+    let same_name =
+        |a: &[u8], b: &[u8]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a == b || (b"/\\".contains(a) && b"/\\".contains(b)));
+    let ascii_rules = |name: &[u8]| {
+        let base = name.rsplit(|b| b"/\\".contains(b)).next().unwrap_or_default().to_ascii_lowercase();
+        base.is_ascii().then_some(base)
+    };
+    let differ = |local: u64, central: u64| local != 0 && local != central;
+    if central.method != local.method {
+        Some("its two headers name different compression methods")
+    } else if differ(local.compressed, central.compressed) || differ(local.size, central.size) {
+        Some("its two headers give different sizes")
+    } else if central.encrypted() != local.encrypted() {
+        Some("only one of its two headers says that it is encrypted")
+    } else if !same_name(central.name, local.name) {
+        Some("its two headers give different names")
+    } else if [central, local].iter().filter_map(|h| Some((h.name, h.other_name()?))).any(|(plain, other)| {
+        // A writer escapes what the plain name cannot hold.
+        ascii_rules(plain).is_some_and(|p| !p.windows(2).any(|w| w == b"#u") && ascii_rules(other).is_none_or(|o| o != p))
+    }) {
+        Some("its Unicode name is another name")
+    } else {
+        None
+    }
+}
+
+/// Inflate or copy one member, charging the scan's budget chunk by chunk.
+/// Returns the member, and how many bytes of `data` its decoder did not use.
+fn read_member(data: &[u8], method: usize, session: &mut Session) -> Result<(Vec<u8>, usize), Unread> {
     let limits = *session.budget.limits();
+    let mut inflate = match method {
+        0 => None,
+        8 => Some(DeflateDecoder::new(data)),
+        _ => return Err(Unread::Member(format!("skipped a member: compression method {method} is not supported"))),
+    };
+    let mut stored = data;
     let mut cap = limits.max_text_member_bytes;
     let mut out = Vec::new();
     let mut chunk = vec![0u8; CHUNK];
     loop {
-        let n = match reader.read(&mut chunk) {
-            Ok(0) => return Ok(out),
+        let read = match &mut inflate {
+            Some(inflate) => inflate.read(&mut chunk),
+            None => stored.read(&mut chunk),
+        };
+        let n = match read {
+            Ok(0) => {
+                let used = inflate.map_or(data.len() as u64, |d| d.total_in());
+                return Ok((out, data.len() - usize::try_from(used).map_or(data.len(), |n| n.min(data.len()))));
+            }
             Ok(n) => n,
             Err(e) => return Err(Unread::Member(format!("skipped a member: {}", read_error(&e)))),
         };
         session.budget.charge_bytes(n as u64).map_err(|e| Unread::Archive(e.to_string()))?;
         out.extend_from_slice(&chunk[..n]);
         let total = out.len() as u64;
-        session.budget.check_ratio(compressed, total).map_err(|e| Unread::Member(e.to_string()))?;
+        session.budget.check_ratio(data.len() as u64, total).map_err(|e| Unread::Member(e.to_string()))?;
         if total > cap && super::sniff(&out).is_some() {
             // A nested archive or an executable is read like one on disk.
             cap = limits.max_artefact_bytes;
@@ -282,112 +656,254 @@ fn read_member(reader: &mut impl Read, compressed: u64, session: &mut Session) -
     }
 }
 
-/// Walk the zip archive `bytes`, labelled `archive`, and hand each member
+/// Whether a stored member that is no archive holds its own data descriptor:
+/// a reader of streams ends the member there, and takes what follows for the
+/// next entry.
+fn ends_early(member: &[u8]) -> bool {
+    let mut from = 0;
+    while let Some(at) = member[from..].windows(4).position(|w| w == b"PK\x07\x08").map(|i| from + i) {
+        if u32_at(member, at + 8) == Some(at as u64) || u64_at(member, at + 8) == Some(at as u64) {
+            return !holds_zip(member);
+        }
+        from = at + 4;
+    }
+    false
+}
+
+/// What the caller has read of a file that holds a zip archive.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Claimed {
+    /// The end of what a reader of another format has read or counted, from
+    /// the start of the file.
+    pub end: usize,
+    /// It searched the whole file for PEM headers.
+    pub searched: bool,
+}
+
+/// What [`walk_zip`] leaves to its caller.
+pub(crate) struct Walked {
+    /// The bytes before the archive that nothing has read.
+    pub prefix: Range<usize>,
+    /// PEM headers outside the members: in comments, extra fields and gaps.
+    pub findings: Vec<Finding>,
+}
+
+/// Walk the zip archive in `bytes`, labelled `archive`, and hand each member
 /// read in full to `visit`. Reaching a cap, a corrupt member or an encrypted
-/// one is a warning. `prefix_read`: the caller scans what comes before the
-/// first entry. `Err` means the bytes are not a readable zip archive (nothing
-/// was visited).
+/// one is a warning. `Err` means the bytes are not a readable zip archive
+/// (nothing was visited).
 pub(crate) fn walk_zip(
     archive: &str,
     bytes: &[u8],
-    prefix_read: bool,
+    claimed: Claimed,
     session: &mut Session,
     visit: &mut dyn FnMut(Member, &mut Session),
-) -> Result<(), String> {
-    let mut zip = ZipIterable::try_new(Cursor::new(bytes), zip::read::Config::default()).map_err(|e| zip_error(&e).to_string())?;
+) -> Result<Walked, String> {
+    let directories = directories(bytes);
+    if directories.is_empty() {
+        return Err("no central directory where an end record says".into());
+    }
     let mut warnings = Warnings::default();
     let mut taken = Taken::default();
+    for d in &directories {
+        taken.structure(d.headers.clone());
+        taken.structure(d.end..d.end + END_LEN);
+        if let Some(at) = d.wide_end {
+            taken.structure(at..at + 56);
+            taken.structure(d.end - 20..d.end);
+        }
+    }
     let mut all = true;
-    let files = zip.files().map_err(|e| zip_error(&e).to_string())?;
-    while let Some(entry) = files.next() {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                warnings.skip(session, archive, 1, format!("stopped: unreadable central directory entry: {}", zip_error(&e)));
+    'directories: for (i, directory) in directories.iter().enumerate() {
+        let mut at = directory.headers.start;
+        while let Some(central) = Header::central(&bytes[..directory.headers.end], at) {
+            at = central.end;
+            if let Err(e) = session.budget.charge_entry() {
+                warnings.skip(session, archive, 1, e);
                 all = false;
-                break;
+                break 'directories;
             }
-        };
-        if let Err(e) = session.budget.charge_entry() {
-            warnings.skip(session, archive, 1, e);
-            all = false;
-            break;
-        }
-        // Java gives the data of an entry under any name and mode. (A
-        // directory's entry may hold an empty deflate stream, two bytes.)
-        let name = entry.name_raw();
-        let name = &name[..name.iter().rposition(|b| !b"/\\".contains(b)).map_or(0, |i| i + 1)];
-        let label = member_label(archive, name);
-        if !taken.take(bytes, entry.header_start(), entry.compressed_size()) {
-            warnings.skip(session, &label, 1, "skipped a member that shares its bytes with another");
-            continue;
-        }
-        if entry.is_dir() && entry.size() == 0 && entry.compressed_size() <= 2 {
-            continue;
-        }
-        if entry.encrypted() {
-            warnings.skip(session, &label, 1, "skipped an encrypted member: AegisQ never decrypts or tries passwords");
-            continue;
-        }
-        let max = session.budget.limits().max_artefact_bytes;
-        if entry.size() > max {
-            warnings.skip(session, &label, 1, super::LimitExceeded::Size { limit: max, size: entry.size() });
-            continue;
-        }
-        let compressed = entry.compressed_size();
-        let mut reader = match entry.with_reader(files.reader_mut(), zip::ZipReadOptions::new()) {
-            Ok(r) => r,
-            Err(e) => {
-                warnings.skip(session, &label, 1, format!("skipped a member: {}", zip_error(&e)));
+            // Java gives the data of an entry under any name and mode. (A
+            // directory's entry may hold an empty deflate stream, two bytes.)
+            let name = central.name;
+            let is_dir = name.last().is_some_and(|b| b"/\\".contains(b));
+            let name = &name[..name.iter().rposition(|b| !b"/\\".contains(b)).map_or(0, |i| i + 1)];
+            let label = member_label(archive, name);
+            if !keeps_file_name(name) {
+                warnings.skip(session, &label, 1, NAME_NOT_KEPT);
+            }
+            let local = directory.local(&central).and_then(|at| Some((at, Header::local(bytes, at)?)));
+            let Some((start, local)) = local else {
+                warnings.skip(session, &label, 1, "skipped a member: invalid zip structure");
+                continue;
+            };
+            let data = usize::try_from(central.compressed).ok().and_then(|n| local.end.checked_add(n)).map(|end| local.end..end);
+            let end = data.as_ref().map_or(bytes.len(), |data| data.end.min(bytes.len()));
+            let entry = Entry {
+                data: local.end,
+                directory: i,
+                method: central.method,
+                crc: central.crc,
+                compressed: central.compressed,
+                size: central.size,
+            };
+            if taken.overlaps(&(start..end)) {
+                let same = |e: &Entry| {
+                    e.directory != i && (e.method, e.compressed, e.size, e.crc) == (entry.method, entry.compressed, entry.size, entry.crc)
+                };
+                // Another directory of the same file lists it as well.
+                if !taken.0.get(&start).and_then(|part| part.entry.as_ref()).is_some_and(same) {
+                    warnings.skip(session, &label, 1, "skipped a member that shares its bytes with another");
+                }
                 continue;
             }
-        };
-        match read_member(&mut reader, compressed, session) {
-            Ok(bytes) => {
-                drop(reader);
-                let warned = session.warnings.len();
-                visit(Member { label, bytes }, session);
-                warnings.absorb(session, warned);
+            taken.0.insert(start, Part { end, entry: Some(entry) });
+            if let Some(why) = disagreement(&central, &local) {
+                warnings.skip(session, &label, 1, format!("read as the directory says, but {why}: other readers see another member"));
             }
-            Err(Unread::Member(why)) => warnings.skip(session, &label, 1, why),
-            Err(Unread::Archive(why)) => {
-                warnings.skip(session, archive, 1, why);
-                all = false;
-                break;
+            if is_dir && central.size == 0 && central.compressed <= 2 {
+                continue;
+            }
+            if central.encrypted() {
+                warnings.skip(session, &label, 1, "skipped an encrypted member: AegisQ never decrypts or tries passwords");
+                continue;
+            }
+            let max = session.budget.limits().max_artefact_bytes;
+            if central.size > max {
+                warnings.skip(session, &label, 1, super::LimitExceeded::Size { limit: max, size: central.size });
+                continue;
+            }
+            let Some(data) = data.and_then(|data| bytes.get(data)) else {
+                warnings.skip(session, &label, 1, "skipped a member: the data ends early");
+                continue;
+            };
+            match read_member(data, central.method, session) {
+                Ok((member, unused)) => {
+                    if unused > 0 {
+                        warnings.skip(
+                            session,
+                            &label,
+                            1,
+                            format!("{unused} bytes behind the end of the compressed data were not analysed"),
+                        );
+                    }
+                    if crc32(&member) != central.crc {
+                        warnings.skip(
+                            session,
+                            &label,
+                            1,
+                            "the data does not have the checksum that the directory gives; read all the same",
+                        );
+                    }
+                    if local.flags & 8 != 0 && central.method == 0 && ends_early(&member) {
+                        warnings.skip(session, &label, 1, "a stored member that holds the end of its data: other readers see more members");
+                    }
+                    let warned = session.warnings.len();
+                    visit(Member { label, bytes: member }, session);
+                    warnings.absorb(session, warned);
+                }
+                Err(Unread::Member(why)) => warnings.skip(session, &label, 1, why),
+                Err(Unread::Archive(why)) => {
+                    warnings.skip(session, archive, 1, why);
+                    all = false;
+                    break 'directories;
+                }
             }
         }
     }
-    if all {
-        count_the_rest(archive, bytes, prefix_read, &taken, &mut warnings, session);
-    }
+    let prefix = if all { count_the_rest(archive, bytes, claimed, &taken, &mut warnings, session) } else { 0..claimed.end };
+    // The caller reads the prefix.
+    let findings = match claimed.searched {
+        true => Vec::new(),
+        false => elf_pe::pem_in_parts(archive, bytes, prefix.end, &|range| taken.is_data(range), session),
+    };
     warnings.finish(session, archive);
-    Ok(())
+    Ok(Walked { prefix: if all { prefix } else { 0..0 }, findings })
 }
 
-/// Count what of `bytes` the listed entries leave out: local entries that are
-/// not listed (deleted ones, or more than the end record says), which other
-/// readers find, and data around the archive.
-fn count_the_rest(archive: &str, bytes: &[u8], prefix_read: bool, taken: &Taken, warnings: &mut Warnings, session: &mut Session) {
-    let unlisted = taken.unlisted(bytes);
+/// Count what of `bytes` is no part of the archive: local entries that no
+/// directory lists (deleted ones, for one), which other readers find, and any
+/// other data between, before and after the parts. Zeros are padding, and data
+/// descriptors and an APK's signature belong where they are. Returns what
+/// comes before the archive, for the caller to read.
+fn count_the_rest(
+    archive: &str,
+    bytes: &[u8],
+    claimed: Claimed,
+    taken: &Taken,
+    warnings: &mut Warnings,
+    session: &mut Session,
+) -> Range<usize> {
+    let some = |bytes: &[u8]| bytes.iter().any(|&b| b != 0);
+    let first = taken.0.iter().find(|(_, part)| part.entry.is_some()).or(taken.0.iter().next()).map_or(0, |(&at, _)| at);
+    let (mut at, mut before): (usize, Option<&Entry>) = (first, None);
+    let (mut unlisted, mut gaps, mut gap_bytes, mut signed) = (0, 0, 0, false);
+    for (&start, part) in taken.0.range(first..) {
+        if start > at {
+            let mut gap = &bytes[at..start];
+            if let Some(e) = before {
+                gap = after_descriptor(gap, e);
+            }
+            gap = after_fillers(gap);
+            if let Some(rest) = before_apk_signature(gap).filter(|_| part.entry.is_none()) {
+                (gap, signed) = (rest, true);
+            }
+            if some(gap) {
+                let entries = local_headers(gap);
+                unlisted += entries;
+                gaps += usize::from(entries == 0);
+                gap_bytes += if entries == 0 { gap.len() } else { 0 };
+            }
+        }
+        if part.end >= at {
+            (at, before) = (part.end, part.entry.as_ref());
+        }
+    }
+    // The last part may be an end record with a comment.
+    let comment = taken
+        .0
+        .range(..at)
+        .next_back()
+        .filter(|(&start, _)| starts_at(bytes, start, END))
+        .and_then(|(&start, _)| u16_at(bytes, start + 20));
+    let after = &bytes[(at + comment.unwrap_or(0)).min(bytes.len()).max(claimed.end.min(bytes.len()))..];
+    let mut prefix = claimed.end.min(first)..first;
+    // An archive in front of this one, or whatever else has a reader, is read
+    // as itself; of the entries that this one no longer lists, it is not.
+    if !holds_zip(&bytes[prefix.clone()]) {
+        let entries = local_headers(&bytes[prefix.clone()]);
+        if entries > 0 {
+            unlisted += entries;
+            let own = bytes[prefix.clone()].windows(4).position(|w| w == LOCAL).unwrap_or(0);
+            prefix.end = prefix.start + own;
+        }
+    }
+    if signed {
+        warnings.warn(session, archive, "an APK signature: its certificates and signatures were not analysed");
+    }
     if unlisted > 0 {
         warnings.skip(session, archive, unlisted, format!("{unlisted} entries that the central directory does not list were not read"));
-        return;
     }
-    let first = taken.0.keys().next().copied().unwrap_or(0);
-    if first > 0 && !prefix_read {
-        warnings.skip(session, archive, 1, format!("{first} bytes before the first entry were not analysed"));
+    if gaps > 0 {
+        warnings.skip(
+            session,
+            archive,
+            gaps,
+            format!("{gap_bytes} bytes between the parts of the archive were searched for PEM headers only"),
+        );
     }
-    let after = end_record(bytes).map_or(&[][..], |r| &bytes[r.end..]);
-    if after.iter().any(|&b| b != 0) {
-        warnings.skip(session, archive, 1, format!("{} bytes after the end of the archive were not analysed", after.len()));
+    if some(after) {
+        let what = if local_headers(after) > 0 { "bytes, with more entries," } else { "bytes" };
+        warnings.skip(session, archive, 1, format!("{} {what} after the end of the archive were not analysed", after.len()));
     }
+    prefix
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::binary::Limits;
-    use std::io::Write;
+    use std::io::{Cursor, Write};
     use time::OffsetDateTime;
     use zip::write::SimpleFileOptions;
     use zip::CompressionMethod;
@@ -424,8 +940,8 @@ pub(crate) mod tests {
 
     fn walk(bytes: &[u8], session: &mut Session) -> (Result<(), String>, Vec<(String, usize)>) {
         let mut seen = Vec::new();
-        let r = walk_zip("a.jar", bytes, false, session, &mut |m, _| seen.push((m.label, m.bytes.len())));
-        (r, seen)
+        let r = walk_zip("a.jar", bytes, Claimed::default(), session, &mut |m, _| seen.push((m.label, m.bytes.len())));
+        (r.map(|_| ()), seen)
     }
 
     #[test]
@@ -478,7 +994,15 @@ pub(crate) mod tests {
         assert_eq!(member_label("a.jar", b"/abs\x1b[2Jx\n"), "a.jar!/abs?[2Jx?");
         let long = member_label("a.jar", &[b'a'; 2000]);
         assert!(long.len() <= "a.jar!".len() + MAX_NAME_BYTES + 3);
-        assert!(long.ends_with("..."));
+        assert!(long.contains("a...a"));
+        // The end says which rules apply, however long the archives' names.
+        for archive in ["a.jar".to_string(), "b".repeat(5000)] {
+            let label = member_label(&archive, format!("{}/{}\u{e9}/sshd_config", "a".repeat(300), "\u{e9}".repeat(300)).as_bytes());
+            assert!(label.ends_with("\u{e9}/sshd_config") && label.contains("..."), "{label}");
+            assert!(label.len() <= archive.len() + 4 + MAX_NAME_BYTES);
+        }
+        assert!(keeps_file_name(format!("{}/{}.py", "a".repeat(3000), "b".repeat(250)).as_bytes()));
+        assert!(!keeps_file_name("b".repeat(256).as_bytes()) && !keeps_file_name(b"-----BEGIN X.py"));
         assert_eq!(member_label("a.jar", b"d/-----BEGIN PRIVATE KEY-----\nAEGISQ-FAKE"), "a.jar!d/(PEM text)");
         assert_eq!(member_label("a.jar", b"\xff\xfe"), "a.jar!\u{fffd}\u{fffd}");
     }

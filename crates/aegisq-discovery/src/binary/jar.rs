@@ -13,17 +13,20 @@
 //!   only);
 //! - a JKS, JCEKS or PKCS#12 key store, recognised by its magic bytes or DER
 //!   prefix only, reported as possible private key material with the member
-//!   path as evidence and no byte of it (THREAT_MODEL T32), as is one on disk;
+//!   path as evidence and no byte of it (THREAT_MODEL T32), as is one on disk.
+//!   The lengths in it are followed to its end, and no further;
 //! - anything else: the rules for files on disk (`crate::scan_bytes_in`), so
 //!   properties, XML, Maven manifests, PEM and DER members are scanned like
 //!   files, and nested archives are walked up to the depth cap.
 //!
-//! A class file on disk, outside an archive, is read the same way.
+//! A class file on disk, outside an archive, is read the same way. What follows
+//! the end of a class file or key store is read if it is a zip archive, and
+//! counted if not; what stands in front of a zip archive is scanned as a file.
 //!
 //! Nothing is decoded beyond the constant pool: no bytecode, no key store
 //! contents, and nothing is decrypted or tried with a password.
 
-use super::archive::{self, Member};
+use super::archive::{self, Claimed, Member};
 use super::{elf_pe, Scanned, Session};
 use crate::ScanStats;
 use aegisq_core::algorithm::{self as alg, Algorithm, Primitive};
@@ -42,16 +45,13 @@ const KIND: &str = "zip";
 /// Scan a zip archive (a file on disk or a member of another archive).
 /// `None`: the bytes are not a readable zip archive (a warning says why).
 pub(crate) fn scan(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
-    scan_zip(rel_path, bytes, false, stats, session)
+    scan_behind(rel_path, bytes, Claimed::default(), stats, session)
 }
 
-/// [`scan`] for a zip appended to an executable, whose own part
-/// `binary::elf_pe` reads.
-pub(crate) fn scan_appended(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
-    scan_zip(rel_path, bytes, true, stats, session)
-}
-
-fn scan_zip(rel_path: &str, bytes: &[u8], prefix_read: bool, stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
+/// [`scan`] for a file of which another reader has read what `claimed` says:
+/// an executable, a class file, a key store or a tar that is a zip archive as
+/// well.
+pub(crate) fn scan_behind(rel_path: &str, bytes: &[u8], claimed: Claimed, stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
     let member_depth = session.depth + 1;
     if let Err(e) = session.budget.check_depth(member_depth) {
         session.not_analysed(rel_path, 1, e);
@@ -59,17 +59,63 @@ fn scan_zip(rel_path: &str, bytes: &[u8], prefix_read: bool, stats: &mut ScanSta
     }
     let mut findings = Vec::new();
     let unreported = session.unreported;
-    let walked = archive::walk_zip(rel_path, bytes, prefix_read, session, &mut |member, session| {
+    let walked = archive::walk_zip(rel_path, bytes, claimed, session, &mut |member, session| {
         scan_member(member, member_depth, stats, session, &mut findings);
     });
-    session.warn_unreported(rel_path, unreported);
-    match walked {
-        Ok(()) => Some(Scanned { kind: KIND, findings }),
+    let scanned = match walked {
+        Ok(walked) => {
+            let mark = session.weighed;
+            session.keep_weighed(&mut findings, walked.findings, mark);
+            scan_prefix(rel_path, &bytes[walked.prefix], stats, session, &mut findings);
+            Some(Scanned { kind: KIND, findings })
+        }
         Err(why) => {
             session.not_analysed(rel_path, 1, format!("not a readable zip archive ({why}); skipped"));
             None
         }
+    };
+    session.warn_unreported(rel_path, unreported);
+    scanned
+}
+
+/// Archives, or other files, one behind the other in front of a zip archive.
+const MAX_PREFIXES: u32 = 4;
+
+/// Scan what comes before the first entry of the zip archive `rel_path` by the
+/// rules for a file of its own: a start script, the stub of a self-extracting
+/// archive, another archive. What no rule reads is counted.
+fn scan_prefix(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
+    if bytes.iter().all(|&b| b == 0) {
+        return;
     }
+    let not_read = format_args!("{} bytes before the first entry were not analysed", bytes.len());
+    if session.prefixes >= MAX_PREFIXES {
+        return session.not_analysed(rel_path, 1, not_read);
+    }
+    let (mark, counted, handled, ai_start) = (session.weighed, session.not_analysed, session.handled, session.ai_assets.len());
+    let mut own = ScanStats::default();
+    session.prefixes += 1;
+    let mut found = crate::scan_bytes_in(rel_path, bytes, &mut own, session);
+    session.prefixes -= 1;
+    if session.honor_suppressions && session.handled == handled {
+        let text = crate::file_text(rel_path, bytes);
+        own.suppressed += crate::suppress::apply(&text, &mut found);
+        crate::suppress::apply_ai(&text, &mut session.ai_assets[ai_start..]);
+    }
+    // One line that names an interpreter (a Python zip application) is all
+    // there is to read.
+    let line = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let interpreter =
+        line.starts_with(b"#!") && line.len() < 1024 && !line.iter().any(|b| b.is_ascii_control() && *b != b'\r' && *b != b'\t');
+    let counts = own.skipped_unreadable + own.skipped_tfstate + own.unsupported_languages.len() + own.unread_archives.len();
+    if own.files_scanned == 0 && counts == 0 && session.not_analysed == counted && !interpreter {
+        session.not_analysed(rel_path, 1, not_read);
+    }
+    // Counted here, or a part of a file that is read.
+    own.skipped_binary = 0;
+    stats.suppressed += own.suppressed;
+    stats.add_member_failures(&own);
+    session.keep_weighed(out, found, mark);
 }
 
 /// Scan one member read from an archive or an image layer (a class file, a
@@ -77,18 +123,20 @@ fn scan_zip(rel_path: &str, bytes: &[u8], prefix_read: bool, stats: &mut ScanSta
 /// `depth` archives around it.
 pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
     let Member { label, bytes } = member;
-    if let Some((found, unread)) = class_file(&label, &bytes, session) {
-        if let Some(why) = unread {
+    let mark = session.weighed;
+    if let Some(claim) = claim(&label, &bytes, session) {
+        let claimed = claim.claimed();
+        if let Some(why) = claim.unread {
             session.not_analysed(&label, 1, why);
         }
-        return session.keep(out, found);
-    }
-    if let Some(f) = key_store(&label, &bytes) {
-        return session.keep(out, vec![f]);
+        let mut found = claim.findings;
+        let saved_depth = std::mem::replace(&mut session.depth, depth);
+        super::scan_behind(&label, &bytes, claimed, stats, session, &mut found);
+        session.depth = saved_depth;
+        return session.keep_weighed(out, found, mark);
     }
     // Everything else gets the rules for files on disk, one level deeper.
     let mut member_stats = ScanStats::default();
-    let stats_before = stats.runtime_selections.len();
     let handled = session.handled;
     let ai_start = session.ai_assets.len();
     let saved_depth = std::mem::replace(&mut session.depth, depth);
@@ -109,17 +157,61 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
         crate::suppress::apply_ai(&crate::file_text(&label, &bytes), &mut session.ai_assets[ai_start..]);
     }
     stats.suppressed += member_stats.suppressed;
+    if !artefact {
+        // The other lists that grow with what members hold; a nested archive
+        // has weighed those of its members.
+        let at = session.weighed;
+        session.weigh(&mut member_stats.runtime_selections, at);
+        let mut assets = session.ai_assets.split_off(ai_start);
+        let at = session.weighed;
+        session.weigh(&mut assets, at);
+        session.ai_assets.append(&mut assets);
+    }
     // What the member (or, for a nested archive, its members) could not
     // analyse makes the scan incomplete as it would for a file on disk
     // (DA-6): before, these counts were dropped with `member_stats`.
+    let stats_before = stats.runtime_selections.len();
     stats.add_member_failures(&member_stats);
-    session.keep(out, found);
-    // The other lists that grow with what members hold.
     let max = session.budget.limits().max_findings_per_artefact;
     session.cap(&mut stats.runtime_selections, session.budget.limits().max_findings.max(stats_before));
     let mut assets = std::mem::take(&mut session.ai_assets);
     session.cap(&mut assets, max);
     session.ai_assets = assets;
+    session.keep_weighed(out, found, mark);
+}
+
+/// What the first bytes of a file say that it is, when they are those of a
+/// key store or a class file.
+pub(crate) struct Claim {
+    /// The `by_kind` label.
+    pub kind: &'static str,
+    pub findings: Vec<Finding>,
+    /// Why its content was not read, if it was not.
+    pub unread: Option<String>,
+    /// Where it ends. What follows is no part of it: ten bytes make a class
+    /// file of anything, and eight a key store.
+    pub end: usize,
+}
+
+impl Claim {
+    pub(crate) fn claimed(&self) -> Claimed {
+        Claimed { end: self.end, searched: true }
+    }
+}
+
+/// Read `bytes` as a key store or a class file, if they start as one does. PEM
+/// headers are searched for in the whole file.
+pub(crate) fn claim(label: &str, bytes: &[u8], session: &mut Session) -> Option<Claim> {
+    if let Some(store) = KeyStore::sniff(bytes) {
+        let mut findings = vec![store.finding(label)];
+        findings.extend(elf_pe::pem_in_binary(label, bytes, session));
+        return Some(Claim { kind: "key-store", findings, unread: None, end: store.end(bytes) });
+    }
+    let (findings, unread) = class_file(label, bytes, session)?;
+    // Of a class that was not read, all is counted.
+    let end =
+        if unread.is_some() { bytes.len() } else { ConstantPool::parse(bytes).map_or(bytes.len(), |pool| class_end(bytes, pool.end)) };
+    Some(Claim { kind: "class-file", findings, unread, end })
 }
 
 // ---------------------------------------------------------------- key stores
@@ -167,6 +259,16 @@ impl KeyStore {
         (oid.starts_with(PKCS7_OID_PREFIX) && matches!(oid[PKCS7_OID_PREFIX.len()], 1 | 2)).then_some(KeyStore::Pkcs12)
     }
 
+    /// Where the key store in `b` ends. Of one that is damaged or cut short
+    /// only the first bytes are known to be its own.
+    fn end(self, b: &[u8]) -> usize {
+        let end = match self {
+            KeyStore::Pkcs12 => ber_end(b),
+            KeyStore::Jks | KeyStore::Jceks => java_store_end(b),
+        };
+        end.filter(|&end| end <= b.len()).unwrap_or(4)
+    }
+
     fn format(self) -> &'static str {
         match self {
             KeyStore::Jks => "JKS key store",
@@ -191,6 +293,95 @@ impl KeyStore {
         .with_confidence(Confidence::Medium)
         .with_note("a key store may hold private keys; contents not read: AegisQ never decodes, decrypts or tries passwords on key stores")
     }
+}
+
+/// The end of the BER element at the start of `b`. Java and Bouncy Castle write
+/// key stores with indefinite lengths, which two zero bytes end.
+fn ber_end(b: &[u8]) -> Option<usize> {
+    let (mut at, mut open) = (0usize, 0usize);
+    loop {
+        let (tag, len) = (*b.get(at)?, *b.get(at + 1)?);
+        // PKCS#12 has no tags of more than one byte.
+        if tag & 0x1f == 0x1f {
+            return None;
+        }
+        at += 2;
+        match len {
+            0x80 => open += 1,
+            0 if tag == 0 && open > 0 => open -= 1,
+            _ => {
+                let long = if len > 0x80 { b.get(at..at + usize::from(len & 0x7f))? } else { &[] };
+                if long.len() > 4 {
+                    return None;
+                }
+                let len = if len > 0x80 { long.iter().fold(0, |n, &x| (n << 8) | usize::from(x)) } else { usize::from(len) };
+                at = at.checked_add(long.len())?.checked_add(len)?;
+            }
+        }
+        if open == 0 {
+            return Some(at);
+        }
+    }
+}
+
+/// The end of the sealed secret key at `at` in a JCEKS store: a Java object
+/// stream (Java Object Serialization Specification, 6.4) with one object, of
+/// `com.sun.crypto.provider.SealedObjectForKeyProtector`. Behind the
+/// descriptions of its classes are two byte arrays (the parameters and the
+/// encrypted key) and two strings (the algorithms).
+fn sealed_key_end(b: &[u8], at: usize) -> Option<usize> {
+    const CLASS: &[u8] = b"\xac\xed\0\x05sr\0\x33com.sun.crypto.provider.SealedObjectForKeyProtector";
+    const CLASSES_MAX: usize = 512;
+    let body = b.get(at..)?.strip_prefix(CLASS)?;
+    let described = body[..body.len().min(CLASSES_MAX)].windows(2).position(|w| w == b"xp")? + 2;
+    let mut rest = &body[described..];
+    for array in [true, true, false, false] {
+        let (&kind, after) = rest.split_first()?;
+        let len = match (kind, array) {
+            // Null, or the same string once more.
+            (b'p', _) => 0,
+            (b'q', false) => 4,
+            (b'u', true) => {
+                // The class, described (17 bytes behind the tag) or by number.
+                let class = if after.first()? == &b'r' { 18 } else { 5 };
+                let n = after.get(class..class + 4)?;
+                (class + 4).checked_add(u32::from_be_bytes([n[0], n[1], n[2], n[3]]) as usize)?
+            }
+            (b't', false) => 2 + usize::from(u16::from_be_bytes([*after.first()?, *after.get(1)?])),
+            _ => return None,
+        };
+        rest = after.get(len..)?;
+    }
+    Some(b.len() - rest.len())
+}
+
+/// The end of a JKS or JCEKS store (`sun.security.provider.JavaKeyStore`): the
+/// entries, by their lengths alone, and a digest of 20 bytes.
+fn java_store_end(b: &[u8]) -> Option<usize> {
+    let u4 = |at: usize| b.get(at..at + 4).map(|v| u32::from_be_bytes([v[0], v[1], v[2], v[3]]) as usize);
+    let text = |at: usize| b.get(at..at + 2).map(|v| at + 2 + usize::from(u16::from_be_bytes([v[0], v[1]])));
+    let data = |at: usize| u4(at)?.checked_add(at + 4);
+    let certificate = |at: usize| data(if u4(4)? == 2 { text(at)? } else { at });
+    let mut at = 12;
+    for _ in 0..u4(8)? {
+        // The tag, the alias and a time.
+        let entry = text(at + 4)? + 8;
+        at = match u4(at)? {
+            1 => {
+                let mut at = data(entry)?;
+                let chain = u4(at)?;
+                at += 4;
+                for _ in 0..chain {
+                    at = certificate(at)?;
+                }
+                at
+            }
+            2 => certificate(entry)?,
+            3 => sealed_key_end(b, entry)?,
+            _ => return None,
+        };
+    }
+    Some(at + 20)
 }
 
 /// The offset of the content of the DER element with `tag` at `at`, after
@@ -262,6 +453,8 @@ impl fmt::Display for ClassError {
 pub(crate) struct ConstantPool<'a> {
     pub strings: Vec<&'a [u8]>,
     pub classes: Vec<&'a [u8]>,
+    /// Where the pool ends.
+    pub end: usize,
 }
 
 impl<'a> ConstantPool<'a> {
@@ -311,8 +504,37 @@ impl<'a> ConstantPool<'a> {
         let resolve = |refs: BTreeSet<u16>| -> Result<Vec<&'a [u8]>, ClassError> {
             refs.into_iter().map(|r| utf8.get(usize::from(r)).copied().flatten().ok_or(ClassError::BadReference { index: r })).collect()
         };
-        Ok(ConstantPool { strings: resolve(string_refs)?, classes: resolve(class_refs)? })
+        Ok(ConstantPool { strings: resolve(string_refs)?, classes: resolve(class_refs)?, end: at })
     }
+}
+
+/// The end of the class file `b`, whose constant pool ends at `pool` (JVMS
+/// 4.1), or `pool` when what follows is not the rest of a class.
+fn class_end(b: &[u8], pool: usize) -> usize {
+    let u2 = |at: usize| b.get(at..at.checked_add(2)?).map(|v| usize::from(u16::from_be_bytes([v[0], v[1]])));
+    let attributes = |mut at: usize| {
+        let count = u2(at)?;
+        at += 2;
+        for _ in 0..count {
+            let len = b.get(at + 2..at + 6)?;
+            at = at.checked_add(6)?.checked_add(u32::from_be_bytes([len[0], len[1], len[2], len[3]]) as usize)?;
+        }
+        Some(at)
+    };
+    let end = || {
+        // Access flags, this class, the superclass and the interfaces.
+        let mut at = pool + 8 + 2 * u2(pool + 6)?;
+        // Fields, then methods.
+        for _ in 0..2 {
+            let count = u2(at)?;
+            at += 2;
+            for _ in 0..count {
+                at = attributes(at + 6)?;
+            }
+        }
+        attributes(at)
+    };
+    end().filter(|&end| end <= b.len()).unwrap_or(pool)
 }
 
 /// A JCA engine class: a class that refers to one takes algorithm names.
@@ -576,6 +798,44 @@ mod tests {
     }
 
     #[test]
+    fn a_key_store_ends_where_its_structure_says() {
+        let long = |n: u32| n.to_be_bytes().to_vec();
+        let text = |s: &[u8]| [&(s.len() as u16).to_be_bytes()[..], s].concat();
+        let certificate = [text(b"X.509"), long(4), b"FAKE".to_vec()].concat();
+        let entry = |tag: u32| [long(tag), text(b"alias"), vec![0; 8]].concat();
+        let key = [entry(1), long(3), b"KEY".to_vec(), long(2), certificate.clone(), certificate.clone()].concat();
+        let trusted = [entry(2), certificate].concat();
+        for magic in [0xfeed_feed, 0xcece_cece] {
+            let store = [long(magic), long(2), long(2), key.clone(), trusted.clone(), vec![7; 20]].concat();
+            let kind = KeyStore::sniff(&store).unwrap();
+            let end = store.len();
+            assert_eq!(kind.end(&store), end);
+            assert_eq!(kind.end(&[&store[..], b"more"].concat()), end);
+            // Cut short, or no entry: only the magic is the store's.
+            assert_eq!(kind.end(&store[..end - 1]), 4);
+            assert_eq!(kind.end(&[long(magic), long(2), long(1), b"password=1".to_vec()].concat()), 4);
+        }
+        // Secret keys, as `keytool -genseckey` writes them.
+        let class = b"\xac\xed\0\x05sr\0\x33com.sun.crypto.provider.SealedObjectForKeyProtector12345678\x02\0\0xr\0\x01S12345678\x02\0\0xp";
+        let bytes = b"ur\0\x02[B12345678\x02\0\0xp";
+        let first = [entry(3), class.to_vec(), bytes.to_vec(), long(3), b"xpx".to_vec()].concat();
+        let sealed = [&first[..], b"uq\0~\0\x05", &long(4), b"FAKE", b"t\0\x03PBEt\0\x03PBE"].concat();
+        let shared = [&first[..], b"pt\0\x03PBEq\0~\0\x07"].concat();
+        let store = [long(0xcece_cece), long(2), long(3), sealed, shared, trusted, vec![7; 20]].concat();
+        assert_eq!(KeyStore::Jceks.end(&store), store.len());
+        assert_eq!(KeyStore::Jceks.end(&[&store[..], b"more"].concat()), store.len());
+        // Another object: what it holds is not known.
+        let other = [long(0xcece_cece), long(2), long(1), entry(3), b"\xac\xed\0\x05sr\0\x01Xmore".to_vec()].concat();
+        assert_eq!(KeyStore::Jceks.end(&other), 4);
+        // PKCS#12, with definite and indefinite lengths.
+        let der = b"\x30\x07\x02\x01\x03\x30\x02\x05\0more";
+        assert_eq!(KeyStore::Pkcs12.end(der), 9);
+        let ber = b"\x30\x80\x02\x01\x03\x30\x80\x24\x80\x04\x01x\0\0\0\0\0\0more";
+        assert_eq!(KeyStore::Pkcs12.end(ber), ber.len() - 4);
+        assert_eq!(KeyStore::Pkcs12.end(b"\x30\x82\x01\0\x02\x01\x03"), 4);
+    }
+
+    #[test]
     fn key_stores_are_recognised_by_magic_or_der_prefix_only() {
         let mut p12 = vec![0x30, 0x82, 0x01, 0x00, 0x02, 0x01, 0x03, 0x30, 0x80];
         p12.extend_from_slice(PKCS7_OID_PREFIX);
@@ -606,7 +866,8 @@ mod tests {
     #[test]
     fn members_of_a_jar_go_to_the_class_keystore_and_text_rules() {
         let cls = class(&["javax/crypto/Cipher"], &["DESede/CBC/PKCS5Padding"]);
-        let jks = b"\xfe\xed\xfe\xed\0\0\0\x02\0\0\0\x01AEGISQ-FAKE".to_vec();
+        // No entries, and a digest.
+        let jks = b"\xfe\xed\xfe\xed\0\0\0\x02\0\0\0\0AEGISQ-FAKE-DIGEST--".to_vec();
         let pem = b"# aegisq:ignore not suppressible\n-----BEGIN RSA PRIVATE KEY-----\nQUVHSVNR\n-----END RSA PRIVATE KEY-----\n";
         let py = b"import hashlib\nh = hashlib.md5(b'x')  # aegisq:ignore cache key\n";
         let bytes = zip_of(&[("a/B.class", &cls, true), ("conf/k.jks", &jks, true), ("conf/k.pem", pem, true), ("tool.py", py, true)]);
