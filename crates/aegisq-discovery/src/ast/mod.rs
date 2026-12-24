@@ -381,6 +381,13 @@ impl Analysis {
         within(&self.comments, offset)
     }
 
+    /// Whether `offset` is in text that is not code: a string, a comment, a
+    /// docstring, a regular expression or JSX text. Unlike
+    /// [`Self::is_inert`], an option-bag key is code here.
+    pub(crate) fn in_text(&self, offset: usize) -> bool {
+        within(&self.inert, offset)
+    }
+
     /// The literal that constant `name` is bound to in the file (its source
     /// text, quotes and prefix included) and the 1-based line of the
     /// binding, if the name is bound to exactly one literal. One level only:
