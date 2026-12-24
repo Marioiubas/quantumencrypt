@@ -12,7 +12,14 @@ shared enforcement state (4.4, 4.5), request limits (5.1), credentials denied
 in every mode (7), the age of kill-switch state (9), one TLS constructor for
 every client library and for the server side (11.2, 11.5), certificate and CRL
 expiry on pooled connections (11.6) and failed connections (11.8). Every change
-is a proposal awaiting human review; nothing here is approved.
+is a proposal awaiting human review; nothing here is approved. Revised again on
+2026-12-24 to answer the second AI review, of 2026-12-24 (findings P0Ab-5, 6, 10,
+14 and 15, with the numbers of its reports, P0A-r1 and P0A-adv), which is not a
+human review either: a classifier that fails or runs out of time denies (4.1, 9,
+10), no latency in the record (4.1), the `initialize` answer of an MCP server is
+pinned and inspected (4.2), principals without a floor record after a restore
+(4.4), the outcome for an unknown response field (5), what makes a user assertion
+single use (6), and the generation of a policy bundle (10).
 
 This document describes how AegisQ could grow from a post-quantum migration
 inventory tool into enforceable privacy infrastructure for AI traffic. It
@@ -185,9 +192,15 @@ Step details:
    fetched itself), the session's current taint, and content detection
    results. The request class is the maximum. Session taint and the
    principal taint floor are read from the shared taint store, not from the
-   replica's memory (section 4.4). Classifier timeout or error
-   counts as "unknown", which policy treats as the scope's configured
-   default (fail-closed scopes treat unknown as `restricted`).
+   replica's memory (section 4.4). **A classifier that fails or does not
+   answer in time denies the request in both enforcing modes (P0Ab-10).** The
+   same holds for a detector that did not run to its end over a part. Nobody
+   knows then what is in the part, and the scope's default class would be a
+   guess that a client can bring about, with a part that takes long to
+   classify. In `observe` and `warn` it is recorded as "would deny", and the
+   part counts as `restricted` for the session's taint. The earlier text treated
+   it as the default class here and denied it in section 9; the stricter one
+   stands.
 4. **Decide.** The evaluator is the same `aegisq-policy` engine used offline
    by `aegisq policy test`, so a decision can be replayed from a fixture.
    The decision names the policy bundle version and rule IDs.
@@ -238,8 +251,12 @@ Step details:
    Together these are the decision records of
    [vault-and-ledger.md](vault-and-ledger.md) section 2.2, which is
    normative for their fields: principal IDs, decision, rule IDs, policy hash,
-   destination ID, model, negotiated TLS group, detection counts by type,
-   latency. The record holds no byte, character or token count and no other
+   destination ID, model, negotiated TLS group, detection counts by type. The
+   record holds no latency, and its times are cut to whole seconds (adv-11): the
+   time between intent and outcome grows with the length of the answer.
+   Latency is measured in metrics that are added up over many requests and
+   carry no request id. A path in the record holds names of the typed model
+   only; a key that a caller chose is written as `*` (P0Ab-14). The record holds no byte, character or token count and no other
    length of a prompt, a response, a tool argument or a detected value: a
    request that carries one value (a pasted key) would otherwise record that
    value's length (PR-arch-3; threat row P64). Whether coarse, owner-approved
@@ -267,8 +284,8 @@ server through an AegisQ wrapper, which is deferred.
 
 | MCP message | Gateway action |
 |---|---|
-| `initialize` | Authenticate the client principal. Record server identity and declared capabilities. Unknown server -> deny in enforcing modes |
-| `tools/list` | Filter to tools allowed for this principal and project. At approval, pin a SHA-256 over a canonical serialisation of the whole tool definition: name, description, `inputSchema` and annotations (an unkeyed hash is fine here: this is integrity of public data, not hiding). On any change, remove the tool until it is re-approved. Refuse a tool name that two of a principal's servers both offer (shadowing). Threat rows P43, P44, G19 |
+| `initialize` | Authenticate the client principal. Record server identity and declared capabilities. Unknown server -> deny in enforcing modes. The free text of the answer (`instructions`, the server's name, title and version) reaches the model or its host just as a tool description does (adv-23). It is therefore pinned at approval in the same way as a tool definition, and a change is drift: the text is removed and the server is not used until it is approved again, in every mode. Like tool results it runs through the detectors. A field the model does not know is dropped and counted |
+| `tools/list` | Filter to tools allowed for this principal and project. At approval, pin a SHA-256 over the stated serialisation ([pseudonymization-dlp.md](pseudonymization-dlp.md) section 8.2, where the choice is open) of the whole tool definition: name, description, `inputSchema` and annotations (an unkeyed hash is fine here: this is integrity of public data, not hiding). On any change, remove the tool until it is re-approved. Refuse a tool name that two of a principal's servers both offer (shadowing). Threat rows P43, P44, G19 |
 | `tools/call` (client to server) | Classify arguments (provenance of the session plus content). Validate arguments against the **pinned** schema, not the one the server currently declares. Check the tool's sink clearance against the session taint. Deny, redact or allow. Inject the tool's credential if brokered. Never forward the client's inbound credential, or a token issued for the gateway, upstream to an MCP server (no token passthrough; the MCP authorization guidance on this is a reference to confirm, threat row P45) |
 | Tool result | Treat as untrusted input. DLP on the result. Raise session taint by the tool's declared output class. Mark the result as a possible indirect prompt injection source |
 | `resources/read` | As tool result: raises taint by the resource's label |
@@ -377,6 +394,25 @@ classified at the scope's `default_class`. So:
   store's own consensus. A session or floor whose last write carries an older
   incarnation is `restricted` until the session ends and the floor period has
   passed. The gateway never guesses that nothing was lost.
+- **A record that is missing after such an event says nothing (P0Ab-5).** A
+  principal whose first floor record was written after the backup has no record
+  at all after the restore, and would start at `default_class`. So for one whole
+  floor period, counted from the start of the new incarnation, every principal
+  without a floor record **written in this incarnation** has the floor
+  `restricted`, new principals included. A record written in this incarnation in
+  that time does not lower it: until the period has passed, the floor is the
+  maximum of the record and `restricted`. Afterwards everything that the floor
+  could have remembered has expired, and an absent record means "no floor" again.
+  The price is stated: after an unclean failover or a restore, principals can
+  reach destinations for `restricted` data only, for a floor period (24 hours
+  proposed), unless a listed person lowers a floor with the operation below.
+- **The incarnation number and its start time are kept outside the store that is
+  restored**, like the freshness value of
+  [vault-and-ledger.md](vault-and-ledger.md) section 1.3.2. A number inside the
+  store would come back with it, and the restore would not be seen. The gateway
+  compares the two at start and at each confirmation; a difference, or a value
+  that can not be read, counts as an unclean failover that has not been handled:
+  deny in enforcing modes.
 - **`declassify` is a compare-and-set (F5).** Every taint record has a version
   that rises with each write. A declassification names the version the person
   reviewed and takes effect only if that is still the current version and no
@@ -384,8 +420,8 @@ classified at the scope's `default_class`. So:
   reviews again. So taint that arrives during the review is never removed
   with it. The operation changes the session it names and nothing else: the
   principal's floor stays, and lowering the floor is a second, separate
-  operation with its own review ([data-policy.md](data-policy.md) section
-  8.2).
+  operation, `declassify-floor`, with its own review
+  ([data-policy.md](data-policy.md) section 8.1).
 - In both enforcing modes, an unreadable taint store is a deny, and a
   gateway-minted session ID with no taint record (lost, expired early, or
   never written) is classified `restricted`. In `observe` and `warn` both
@@ -413,9 +449,10 @@ access rights.
 | State | Rule before the request is sent | Store unreadable or write not confirmed |
 |---|---|---|
 | Velocity counters | Atomic reserve: the counter is raised by the request's own amount before the first write, and the request is decided on the value returned. A request that is then not sent gives its reservation back; one whose fate is unknown does not | The limit counts as exceeded (data-policy.md 9.1), so its `on_exceed` applies in enforcing modes |
-| `jti` replay cache | Insert-if-absent, kept until the assertion's `exp` plus the allowed clock skew | Deny: the assertion counts as already used. This holds in every mode, because it is part of authentication |
+| `jti` replay cache | Insert-if-absent of the single-use value of section 6, kept until the end of its validity plus the allowed clock skew | Deny: the assertion counts as already used. This holds in every mode, because it is part of authentication |
 | Kill-switch state | Read or confirmed within `T_kill` (proposed 10 seconds) and compared again directly before the first write | Deny in every mode once the confirmed state is older than `T_kill` (section 9) |
 | Taint, floor | Section 4.4 | Section 4.4 |
+| Highest accepted generation of the policy bundle (adv-24) | Compared when a bundle is loaded; a lower generation, or the same one with another hash, is refused (data-policy.md 6.1) | No new bundle is loaded; the maximum staleness of the current one runs |
 
 A key in this store names a principal, a destination or a random token id. It
 holds no content. A `jti` value is stored as received only if the issuer
@@ -440,11 +477,18 @@ request and response body into a typed model of a specific API version it
 supports. A request with a field the model does not know MUST be denied in
 every mode, `observe` included, because unknown fields can carry data that
 classification never saw and a request that cannot be parsed cannot even be
-observed ([data-policy.md](data-policy.md) section 7.3; owner decision). The gateway MUST NOT forward raw bytes it has not
+observed ([data-policy.md](data-policy.md) section 7.3; owner decision). A
+**response** member that the model does not know is dropped, never forwarded, and
+counted by its place in the model, in every mode and both for streams and whole
+responses; an event, content block or choice of an unknown type is a parse
+failure (P0Ab-6). Every field that the model does know, numbers, object keys,
+log-probabilities, reasoning and error texts included, is inspected or dropped
+([pseudonymization-dlp.md](pseudonymization-dlp.md) section 4.2). The gateway MUST NOT forward raw bytes it has not
 parsed. It re-serialises from the typed model. Consequences:
 
-- Provider API changes break traffic until the gateway adds the field. This
-  is the intended fail-closed behaviour. Operators need a fast update path
+- Provider API changes that need a new request field, or that send new types of
+  events, break traffic until the gateway adds them; a new response member is
+  missing for the client until then. This is the intended fail-closed behaviour. Operators need a fast update path
   and an explicit per-field allow-list, recorded in the audit log, for urgent cases.
 - Multimodal parts (images, audio, files) are rejected in the MVP. Text DLP
   cannot inspect them.
@@ -494,7 +538,7 @@ same treatment with smaller values (1 MiB and 16 KiB).
 | Service in Kubernetes or a mesh | mTLS with SPIFFE X.509-SVIDs | Trust domain and allowed IDs configured. The gateway validates the SVID chain against the trust bundle. mTLS terminates at the gateway |
 | Service on a cloud platform | OIDC workload identity token (JWT) | Issuer, audience and expiry checked. Short lifetime required |
 | Batch worker or agent runtime | Either of the above, per worker | Agent frameworks get their own workload identity, never a shared key |
-| Human user behind an app | User assertion propagated by the app: the user's OIDC token, or an exchanged token (OAuth 2.0 Token Exchange, RFC 8693) | The gateway validates it and records the subject. It never forwards user tokens to providers |
+| Human user behind an app | User assertion propagated by the app: a token exchanged for this request (OAuth 2.0 Token Exchange, RFC 8693), or the user's OIDC token together with a DPoP proof for this request (RFC 9449). The user's OIDC token alone is not accepted (r1-10; rules below) | The gateway validates it and records the subject. It never forwards user tokens to providers |
 | Developer laptop | Device-bound OIDC login through the gateway's own login flow | Section 8 explains the limits |
 
 Policy evaluates the pair (workload, user). An agent acting for a user gets
@@ -530,8 +574,20 @@ Token validation rules (G-SEC):
   pinned TLS, with a bounded cache and a bounded refresh rate for unknown
   `kid` values.
 - `aud` MUST be the gateway; `exp` short, with bounded clock skew; a `jti`
-  replay cache for user assertions, shared by all replicas (section 4.5). A
-  user assertion without a `jti` is refused.
+  replay cache for user assertions, shared by all replicas (section 4.5).
+- **What is single use (r1-10).** An ordinary OIDC token is made for a session.
+  It is sent with many requests, and OpenID Connect does not require a `jti` in
+  an ID Token. Taken as a single-use assertion it would work once, or, without
+  the check, be replayable by whoever sees it. So a user assertion comes in one of
+  two forms, and the value named here goes into the replay cache: (a) a token
+  exchanged for one request, with the gateway as audience, a lifetime of at most
+  a few minutes and a `jti`; the single-use value is that `jti` with the issuer;
+  (b) a sender-constrained token (its `cnf` claim names a key) together with a
+  DPoP proof of possession made for this request; the single-use value is the
+  `jti` of the **proof** with the thumbprint of the key. The gateway checks the
+  proof as RFC 9449 section 4.3 says, the method, the URI and the hash of the
+  token (`ath`) included. An assertion in any other form, or without such a
+  value, is refused. Every retry needs a new one.
 - Prefer sender-constrained tokens: certificate-bound tokens (RFC 8705) or
   DPoP (RFC 9449). Bind a user assertion to the workload that presents it,
   for example through the RFC 8693 `act` (actor) claim, so one workload
@@ -640,11 +696,15 @@ known as killed: a replica cut off before a switch was set does not know that
 it was set, so only the age of its knowledge can stop it.
 
 In the two enforcing modes, each of these is also a deny: classifier error or
-timeout (treated as the scope default class); a transform or reroute failure;
-policy bundle missing, invalid, or older than its maximum staleness; vault or
+timeout, or a detector that did not run to its end (section 4.1; P0Ab-10); a
+flow whose lowering of the class is not honoured
+([data-policy.md](data-policy.md) section 5.3, P0Ab-1); a transform or reroute failure;
+policy bundle missing, invalid, of a lower generation than one already
+accepted (adv-24), or older than its maximum staleness; vault or
 secret manager unavailable; destination identity drift; audit spool full;
 an unreadable taint store, or a gateway-minted session with no taint record,
-which is classified `restricted` (section 4.4; PR-arch-1); a principal that
+which is classified `restricted` (section 4.4; PR-arch-1); an incarnation of the
+taint store that does not agree with its value outside the store (P0Ab-5); a principal that
 requires a user assertion presenting none (section 6; PR-arch-6); any
 internal error, including a rehydration hold-back that exceeds its bound
 (a bug, since the bound holds by construction).
@@ -667,13 +727,13 @@ features. Targets below are design goals to measure, not measured results.
 | Item | Target (to measure) |
 |---|---|
 | Added latency, non-streaming, text, regex DLP only | p50 under 10 ms, p99 under 50 ms |
-| Added latency with an ML classifier | Bounded by a per-scope timeout (for example 100 ms); timeout -> unknown class |
+| Added latency with an ML classifier | Bounded by a per-scope timeout (for example 100 ms); timeout -> deny in enforcing modes (section 4.1). The timeout is therefore part of the availability of the scope |
 | Time to first token, streaming | Added hold-back no more than the longest suffix that could start a live surrogate (bounded by the longest live surrogate), plus the DLP window of [pseudonymization-dlp.md](pseudonymization-dlp.md) section 7 |
 | Gateway availability | Run at least N+1 replicas per zone; the shared mutable state on the request path is the taint store (section 4.4) and the shared enforcement state (section 4.5); the session table is per replica |
 | Shared enforcement state | Counters, `jti` cache and kill-switch state (section 4.5), replicated like the taint store. Unavailable -> authentication by user assertion fails, limits count as exceeded, and after `T_kill` every request is denied |
 | Taint store | Shared by the replicas, itself replicated; read before classification and written before release. Unavailable -> deny in enforcing modes (section 9). Latency to measure with the other budgets |
 | Session table | In memory, per replica; session affinity required for rehydration. Replica loss drops surrogates, so rehydration fails closed (surrogates stay in output) |
-| Policy bundle | Effective policy pinned by SHA-256 (signatures later, G-CRYPTO), cached locally, maximum staleness configured per scope |
+| Policy bundle | Effective policy pinned by SHA-256 (signatures later, G-CRYPTO), with a generation that only rises (adv-24; [data-policy.md](data-policy.md) section 6.1), cached locally, maximum staleness configured per scope |
 | Audit | Intent records acknowledged by a store that outlives the replica ([vault-and-ledger.md](vault-and-ledger.md) section 2.2.1; F10); shipping to other systems is asynchronous; store full or unreachable -> deny in enforcing modes. Its write latency is part of the budgets above |
 | Vault / secret manager | Cached credentials with a short bounded lifetime so a brief outage does not stop traffic |
 
@@ -711,11 +771,11 @@ version.
 ### 11.2 Two TLS stacks: discovery and authenticated (TLS-01)
 
 `aegisq probe` is a read-only discovery tool. Its verifier `RecordOnly`
-(`crates/aegisq-probe/src/tls.rs` lines 67 to 105) records the server's
+(`crates/aegisq-probe/src/tls.rs`, from line 95) records the server's
 certificate chain without validating it: `verify_server_cert` returns
-`ServerCertVerified::assertion()` (line 81) and is installed through the
-builder's `.dangerous().with_custom_certificate_verifier(..)` (lines 107 to
-118). It still checks the handshake signature against the presented
+`ServerCertVerified::assertion()` (line 108) and is installed through the
+builder's `.dangerous().with_custom_certificate_verifier(..)` (from line 145;
+line numbers of 2026-12-24). It still checks the handshake signature against the presented
 certificate, and the probe writes no application data (it sends
 `close_notify` after the handshake). That is correct for discovery and never
 acceptable for the gateway, which sends credentials, prompts and artifacts.
@@ -775,6 +835,9 @@ runs:
    customer roots for internal legs. There is no "accept any certificate"
    option, in any mode, `observe` included: sending a brokered credential to
    an unauthenticated server is never an observation.
+6. **Authentication before content.** No credential, prompt, tool argument
+   or artifact byte is written before the connection reaches `Verified` in
+   the state machine of 11.8.
 7. **Every client library (F44, s1-2; threat row P128).** The rules above bind
    only code that uses the constructor. SDKs for a KMS, a secret manager or a
    cloud store, HTTP and gRPC clients and database drivers bring their own TLS
@@ -787,9 +850,6 @@ runs:
    library, a behavioural test runs against a server with a wrong name, an
    untrusted root and an expired certificate, and checks that no application
    byte arrives.
-6. **Authentication before content.** No credential, prompt, tool argument
-   or artifact byte is written before the connection reaches `Verified` in
-   the state machine of 11.8.
 
 ### 11.3 Strict TLS 1.3 profiles and group offering (TLS-02, TLS-03)
 
@@ -1147,8 +1207,9 @@ production customer data passes the gateway.
    extensions; separate repository for gateway and vault).
 2. Confirm the W1 MVP scope and that reversible pseudonymization waits for
    review (W1 late or W2), with redaction and deny first.
-3. Confirm that unknown API fields are rejected in enforcing modes, accepting
-   breakage when providers change APIs.
+3. Confirm that unknown API fields in requests are rejected in every mode
+   (sections 5 and 9; decision 9 says the same) and unknown response members are
+   dropped, accepting breakage when providers change APIs.
 4. Choose the default mode for new scopes (`observe` recommended for
    rollout, `fail-closed` for scopes labelled `restricted`).
 5. Choose the supported egress patterns for W1 and accept that developer
@@ -1178,6 +1239,11 @@ production customer data passes the gateway.
     10 seconds: a kill-switch outage longer than that stops all traffic, in
     every mode), and whether lifting a kill switch needs two people
     ([data-policy.md](data-policy.md) section 9.2; proposed: yes).
+16. Confirm that after an unclean failover or a restore of the taint store every
+    principal is `restricted` for one floor period (section 4.4, P0Ab-5).
+17. Confirm the two accepted forms of a user assertion (section 6, r1-10).
+    Applications that can only pass on a user's session token have to add a token
+    exchange first.
 
 ## 16. Review gates
 
@@ -1227,7 +1293,10 @@ G-SEC items:
 - The inbound TLS constructor and the exception list for client libraries that
   bring their own TLS set-up (section 11.2 item 7, 11.5).
 - Taint store: read before classification, write before release, merge by
-  maximum, deny when unreadable, the representation of session IDs in it.
+  maximum, deny when unreadable, the representation of session IDs in it, its
+  incarnation outside the restored store and the floor period after a restore.
+- The generation of the policy bundle and where its highest value is kept.
+- Pinning and inspection of the free text of an MCP server's `initialize` answer.
 - Principal registration of user-assertion requirements and the deny
   before credential selection.
 - Egress canary network behaviour.

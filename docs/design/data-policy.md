@@ -4,7 +4,9 @@ Status: **UNREVIEWED design proposal (P0a)**. No enforcement of it is built: the
 
 Revised 2026-12-24 to answer the AI review of 2026-12-23 (findings F2, F4, F5, F41, F43, s1-1, s1-12), which is not a human review: credentials are denied in every mode (4.4, 7.1), drift of the TLS identity is never relaxed (5.2), no transform declassifies `restricted` until the owner decides decision 6 (5.3), `declassify` acts on the taint version that was reviewed (8.1, 8.2), counters are shared and reserved before sending (9.1), kill-switch state has a maximum age (9.2), and since the findings U10-F1 to F16 on the engine, a project is held to its org by the engine itself (6.2) and a reroute target is judged at every class (5.3). Each change is a proposal awaiting human review.
 
-Related designs in the same round: the component map and gateway ([privacy-architecture.md](privacy-architecture.md)), custody and the audit ledger ([vault-and-ledger.md](vault-and-ledger.md)), transforms and DLP ([pseudonymization-dlp.md](pseudonymization-dlp.md)), AIBOM discovery ([aibom.md](aibom.md)) and the threat model ([privacy-threat-model.md](privacy-threat-model.md), rows P1 to P131 and gaps G1 to G83). This document defines only the *policy*: the data model, the decision function and the files that carry them. Enforcement belongs to the gateway; evidence belongs to aegisq-report.
+Revised again on 2026-12-24 to answer the second AI review, of 2026-12-24 (findings P0Ab-1 to P0Ab-15, with the numbers of its two reports, P0A-r1 and P0A-adv). It is not a human review either, and this revision is not approved. Changed: when a transform lowers the class, and that a request is denied when the condition is not met (4.3, 5.3 step 6, P0Ab-1); how several flows that require the same transform are merged (5.3 step 6, P0Ab-7); a label that no map names is `restricted` and is reported (4.2, P0Ab-11); dates are UTC calendar days (6.3); an unknown provider thread is `restricted`, and lowering the floor is an operation of its own (8.1, 8.2); what a limit counts, over which window and in which units (9.1); the generation of a policy bundle (6.1). In every conflict between two texts the stricter one was kept.
+
+Related designs in the same round: the component map and gateway ([privacy-architecture.md](privacy-architecture.md)), custody and the audit ledger ([vault-and-ledger.md](vault-and-ledger.md)), transforms and DLP ([pseudonymization-dlp.md](pseudonymization-dlp.md)), AIBOM discovery ([aibom.md](aibom.md)) and the threat model ([privacy-threat-model.md](privacy-threat-model.md), rows P1 to P139 and gaps G1 to G94). This document defines only the *policy*: the data model, the decision function and the files that carry them. Enforcement belongs to the gateway; evidence belongs to aegisq-report.
 
 ## 1. Purpose and non-goals
 
@@ -63,10 +65,11 @@ The output:
 |---|---|
 | `outcome` | `allow`, `allow-with-transform`, `reroute`, `warn`, `deny` |
 | `would_be` | The outcome before the enforcement mode was applied (so observe mode still records "would deny") |
-| `effective_class` | The class used for the destination check, after any declassifying transform. Session taint never uses this value (section 5.3) |
+| `effective_class` | The class used for the destination check, after a declassifying transform whose lowering is honoured (5.3, step 6). Session taint never uses this value (section 5.3) |
 | `transform` | `none`, or every transform applied, each kind once, in application order and joined with `+` (for example `drop-field+redact`), with their parameters. For a reroute, the transforms of the target's decision (5.3). *Changed in answer to the pre-review (PR-policy-design-2, -3):* this was a single transform |
 | `reroute_to` | A destination id, when rerouted |
 | `rules` | Every rule id that matched, the deciding one first |
+| `not_lowered`, `unmapped_labels` | Parts and categories on which no transform acted (P0Ab-1), and the parts whose label no map names (P0Ab-11). Indexes and names from the policy only; the text of a label is never written |
 | `waivers` | Waiver ids applied |
 | `mode` | The mode in force for this scope: `observe`, `warn`, `transform` or `fail-closed` (section 7). `transform` is the owner's "redact/reroute" step; every design in this round uses these four identifiers |
 
@@ -86,7 +89,7 @@ Each input part (a message, an attachment, a tool result, a retrieved chunk) get
 
 | Order | Source | Example | Notes |
 |---|---|---|---|
-| 1 | Authoritative label | A document label from a labelling system, a DB column tag, a bucket tag, read by a connector | Connector-specific; the policy names which label values map to which class |
+| 1 | Authoritative label | A document label from a labelling system, a DB column tag, a bucket tag, read by a connector | Connector-specific; the policy names which label values map to which class. A label that the map does not name gives `restricted` (below) |
 | 2 | Source binding in policy | `[[source]] match = { mcp_server = "crm", tool = "get_customer" }`, `class = "restricted"`; path globs, DB schema/table/column, bucket, vector-DB collection | The main mechanism in W1 |
 | 3 | Principal or scope default | Project `support` defaults to `confidential` | Applies when nothing more specific exists |
 | 4 | Session taint | The session already holds restricted data | Section 8 |
@@ -95,6 +98,8 @@ Each input part (a message, an attachment, a tool result, a retrieved chunk) get
 | - | Nothing applies | | `default_class`, which the org MUST set; this design recommends `confidential` |
 
 A part that gets no category from a source binding carries the built-in category `uncategorised` (section 5.3, step 5), whatever a detector or credential detector adds to it: since W1-19e a detection adds its categories beside the part's own and never takes `uncategorised` away.
+
+**A label that the map does not name is `restricted` (normative; P0Ab-11, threat row P133).** A label that is present says that somebody classified the data. If the policy does not know the label, the class is unknown, and unknown is never treated as harmless. So a part whose authoritative label has no entry in `[labels] map` has the class `restricted`. The comparison is exact, code point for code point: no trimming, no case folding, no normalisation. An empty string is a label, and without a map every label is unmapped. The same holds for a label asserted by a listed asserter; from any other principal an asserted label is ignored, as below. The label gives no category. The decision reports `aegisq.unmapped-label` and the index of the part, never the text of the label, which is input. The range of classes at which the request is decided (5.3, step 5) still starts at the class that the part has without the label, so an unknown label can not lift a deny. Before this change such a label counted as no label, and the part fell to `default_class` without a word. A connector that can not read a label at all reports an error, and the request is denied; it does not report "no label".
 
 A request from an ordinary client can never lower its own class. A header like `x-aegisq-class: public` from a workload is ignored unless the workload is a listed label asserter, and even then it cannot lower a class established by rows 1 to 4.
 
@@ -106,11 +111,11 @@ Detectors run on content after provenance. Their results are names and counts. A
 - add a category;
 - trigger a transform (for example, redact matches) in modes that allow transforms.
 
-A detector pass never lowers a class: a part in which no detector fires, or whose matches were all redacted, keeps the class its provenance gives it (P0a review finding PS-01). A detector miss never allows anything a provenance class would deny, and, since W1-19e, a detector hit never allows anything a miss would deny: what a detection adds is covered in a view of its own, and the request is decided at its class before and after the detector's raise (section 5.3, step 5, "Coverage per data part"). Lint warns when a flow rule's only condition is a detector (`match.detected` without a class or source condition) and the rule is an allow, because such a rule makes a detector miss an allow.
+A detector pass never lowers a class, neither by a hit nor by the absence of one: a part in which no detector fires, or in which every match was redacted, keeps the class its provenance gives it (P0a review finding PS-01). The only way down for a destination check is the rule of section 5.3, step 6. That rule does not ask what a detector found. It asks whether a transform acts on every category that the part has, by dropping the fields or through a detector that the org has declared to find all of that category (P0Ab-1). A detector miss never allows anything a provenance class would deny, and, since W1-19e, a detector hit never allows anything a miss would deny: what a detection adds is covered in a view of its own, and the request is decided at its class before and after the detector's raise (section 5.3, step 5, "Coverage per data part"). Lint warns when a flow rule's only condition is a detector (`match.detected` without a class or source condition) and the rule is an allow, because such a rule makes a detector miss an allow.
 
 ### 4.4 Built-in invariant: detected or source-bound credentials are denied
 
-As `aegisq.private-key` is built in for `policy check`, a built-in rule `aegisq.credential-egress` denies any outbound part that carries the `credentials` category (from a source binding or a credential detector) to any destination, in every mode, `observe` included (s1-12; owner decision 3 keeps the choice open, and this is the rule in force until it is taken). A leaked credential cannot be recalled, so observing the leak is not a useful middle way. No transform takes the deny away. No waiver can name it, and no rule can use an `aegisq.*` id. Detection records only the provider or pattern name and the location (message index, field path), never the value, consistent with T1. The decision engine of the command-line tool already decides so.
+As `aegisq.private-key` is built in for `policy check`, a built-in rule `aegisq.credential-egress` denies any outbound part that carries the `credentials` category (from a source binding or a credential detector) to any destination, in every mode, `observe` included (s1-12; owner decision 3 keeps the choice open, and this is the rule in force until it is taken). A leaked credential cannot be recalled, so observing the leak is not a useful middle way. No transform takes the deny away, and removing the detected credential from the request does not either (adv-20). No waiver can name it, and no rule can use an `aegisq.*` id. Detection records only the provider or pattern name and the location (message index, field path), never the value, consistent with T1. The decision engine of the command-line tool already decides so.
 
 Residual risk: the invariant fires only on credentials that a detector recognises or that come from a bound source. A key that is encoded, split across parts or fields, or in a format no detector knows, passes unseen ([pseudonymization-dlp.md](pseudonymization-dlp.md) sections 4.1 and 4.3; threat rows P22 and G8). The primary control is credential brokering: workloads hold no provider keys ([privacy-architecture.md](privacy-architecture.md) section 7).
 
@@ -165,6 +170,8 @@ transform = { kind = "pseudonymize", categories = ["pii"], rehydrate_to = ["prin
 outcome = "allow-with-transform"
 ```
 
+This flow sets no `declassifies_to`: the data leaves as `confidential`, and the org says in words that the destination may have it after this transform.
+
 Evaluation:
 
 1. Collect every flow rule whose `match` holds for the facts.
@@ -189,19 +196,41 @@ Evaluation:
    - *Where the range starts (changed 2026-12-24, U10-F16; replaces "provenance class" in the bullet above).* The lowest class decided is that of the request's lowest part, from source bindings, the label map and `default_class` only. An asserted label and the session taint raise the class and add views; they never take a class out of the range, and they never stand in for a category of the part itself. So a label or a taint cannot lift a deny either. The strict consequence is intended: an asserted `restricted` label on `internal` data is denied where `confidential` data would be, even if the policy reroutes `restricted` data.
 
    So a flow that matches only through another part, or only through a detection, covers nothing of a part's own provenance, and a detection only adds what has to be covered and can only raise the class: adding a detection to any part never turns a deny into an allow (a property test over generated policies and requests checks it). A permissive flow keyed by `match.detected` now covers only what detections add. The W1-19a rule that every detection be covered holds inside each detection view, where a flow that covers the part's provenance also matches and covers the detector's name, so what remains to cover is the categories the detection adds. The e-mail example of the residual risk above is denied: otherwise unclassified confidential text with an e-mail address carries `pii` beside `uncategorised`, and the PII redaction flow covers only the first. The example org adds the binding `directory-people` (staff records, `pii` only) for the redaction cases its fixtures keep. Before this change coverage was by the request's sets: a flow that covered a category through one part covered it in every part, a part with no source binding added no source, a reroute needed no coverage, and a detection could replace `uncategorised` by what it added or make a flow keyed by a higher class apply. Every decision this change alters becomes more restrictive.
-6. **Every required transform is applied (normative; changed in answer to the pre-review, PR-policy-design-2).** When the outcome is `allow-with-transform`, the transforms of every matching transform flow are all applied, each kind once, in a fixed order that does not depend on file order: `drop-field`, then `redact` (fields are removed before what remains is redacted). The decision's `transform` names them all (`drop-field+redact`). A pair of kinds that cannot be applied together denies the request; the two kinds of the first version always combine. The effective class is the highest class any applied flow leaves: its `declassifies_to` when the class's `declassifiable_by` honours it, otherwise the request's class. So the request is declassified only when every applied flow declassifies it. Before this change the first matching transform flow in file order was the only one applied.
+6. **Every required transform is applied (normative; changed in answer to the pre-review, PR-policy-design-2).** When the outcome is `allow-with-transform`, the transforms of every matching transform flow are all applied, each kind once, in a fixed order that does not depend on file order: `drop-field`, then `redact` (fields are removed before what remains is redacted). The decision's `transform` names them all (`drop-field+redact`). A pair of kinds that cannot be applied together denies the request; the two kinds of the first version always combine. Before this change the first matching transform flow in file order was the only one applied.
+
+   **Merging flows that require the same kind (normative; P0Ab-7).** For one part and one kind, over every flow that requires it, under both policies (6.2), at every class judged, and over the origin and the target of a reroute:
+
+   - `transform.categories` is the **union** of the lists. A flow without the list means the whole part, and so does the union with it.
+   - `rehydrate_to` is the **intersection** of the lists. A flow without the list means `["principal"]`. An empty intersection means that nothing is restored; it is no deny.
+   - The order is `drop-field`, `redact`, then `pseudonymize` or `tokenize`, each on what the one before left. `pseudonymize` and `tokenize` for the same category of one part can not be combined, and the request is denied.
+
+   **When the class is lowered (normative; P0Ab-1, threat row P132).** Let `C` be the class at which the request is judged and `T` the highest `declassifies_to` below `C` among the applied flows. Without such a flow nothing is lowered, and the class stays `C`. With one, the lowering is honoured only if all of the following hold:
+
+   1. `C` is not `restricted`.
+   2. The class's `declassifiable_by` lists the kind of every applied flow that lowers.
+   3. For every part whose own class is above `T`, for every view of the part (step 5, "Coverage per data part") and for every category of that view, some applied flow matches the view, has the category in its `transform.categories` (or no such list), and either drops the field, or redacts or pseudonymizes it with a **detector declared for the category**.
+
+   A detector is declared for a category in the org file only: `[categories] detected_by = { contact-email = ["email"] }` is the org's statement that content of this category consists of nothing but values that the listed detectors find. `adds = ["pii"]` at a detector is no such statement: an e-mail address is personal data, but personal data is more than e-mail addresses. `uncategorised` and `credentials` can not be declared. A class that comes from a label, or from a detector or a taint that names no category, counts as `uncategorised` here. So content that nobody categorised is lowered only by dropping it.
+
+   The condition does not ask whether a detector fired. A hit proves nothing about the rest of the part, and a rule "no hit, not lowered" would let one added e-mail address turn a deny into an allow. That each declared detector ran to its end over the whole part is the gateway's duty; where one did not, the transform has failed and the request is denied (`aegisq.transform-failed`).
+
+   **Honoured:** the effective class is the highest class that any applied flow leaves. **Not honoured, for whatever reason:** the class stays `C` and the decision at that class is `deny`, with `aegisq.class-not-lowered`. The deny is final in `transform` mode; `observe` and `warn` record it. Keeping the class alone would not be enough: the flow permits the data *as* the lower class, and where the higher class has no `require` the unchanged names would still leave. An org that accepts `confidential` data at a destination after a redaction, whatever the redaction missed, writes the flow without `declassifies_to`. The decision names the parts and categories on which no transform acted. On the origin side of a reroute the obligations stay and the class is left at `C`.
+
+   Before this change the class was lowered as soon as `declassifiable_by` listed the kind, whatever the transform had done. A list of names labelled `pii` left as `internal` after an e-mail redaction that had found nothing. The declaration can be wrong: what a declared detector misses still leaves, one class lower (residual risk of P132).
 7. Built-in invariants (credential egress, kill switch, unknown destination, TEE-required-but-unavailable) are applied after, and cannot be overridden.
 
-**Declassifying transforms.** `pseudonymize`, `redact` and `tokenize` may lower the *effective* class for the destination check when the policy says so (`declassifies_to`), and only then: a declassification is never implied by a transform, a destination or a detector result. The org decides, per class, whether a transform may declassify it, within the invariant below. Transforms are described in the pseudonymization design.
+**Declassifying transforms.** `pseudonymize`, `redact`, `drop-field` and `tokenize` may lower the *effective* class for the destination check when the policy says so (`declassifies_to`) and the condition of step 6 holds, and only then: a declassification is never implied by a transform, a destination or a detector result. The org decides, per class, whether a transform may declassify it, within the invariant below. Transforms are described in the pseudonymization design.
 
 **Declassification invariant (normative for the first release that accepts `pseudonymize` or `tokenize`; P0a review finding PS-01, proposed, awaiting human review).** Pseudonymization is not anonymization: surrogates leak equality and frequency, and models leak context around them (lead note 3). Therefore:
 
 - No transform, and pseudonymization in particular, declassifies `restricted`. The policy parser refuses a file whose `class.restricted.declassifiable_by` lists `pseudonymize` or `tokenize`, and the engine keeps `restricted` as the effective class even if such a list reached it. **The same holds for `redact` and `drop-field` until the owner decides decision 6 (F43, s1-1):** the safe rule is in force, and it is the same in [pseudonymization-dlp.md](pseudonymization-dlp.md) section 2.3. A redaction removes what a detector found, and what it did not find goes out with the class lowered. By default `restricted` data goes to no conventional external inference destination (a declared `llm` or `embedding` destination with `tee = "none"`), only to `internal-model` destinations, as the example org's `restricted-stays-internal` reroute does; an org that changes that default does so in words in its org file.
-- `credentials` content is denied (`aegisq.credential-egress`, section 4.4) or removed, and is never reversibly pseudonymized or tokenized: a transform flow whose `transform.categories` names `credentials` is refused, and the gateway creates no mapping for it. The parser does not refuse such a flow yet; the engine denies the request all the same (4.4).
-- `confidential` content is declassified only by an explicit transform flow that sets `declassifies_to`, whose destination meets its `require`, and only when the class's `declassifiable_by` lists the transform kind. `internal` content goes only to declared destinations whose flows allow it; `public` content follows the destination policy.
-- A DLP pass alone never lowers a class (section 4.3).
+- `credentials` content in a request is denied (`aegisq.credential-egress`, section 4.4), also when it could be removed, and is never reversibly pseudonymized or tokenized: a transform flow whose `transform.categories` names `credentials` is refused, and the gateway creates no mapping for it. The parser does not refuse such a flow yet; the engine denies the request all the same (4.4).
+- `confidential` content is declassified only by an explicit transform flow that sets `declassifies_to`, whose destination meets its `require`, and only when the condition of step 6 holds: the class's `declassifiable_by` lists the transform kind, and a transform acts on every category of every part (P0Ab-1). `internal` content goes only to declared destinations whose flows allow it; `public` content follows the destination policy.
+- A DLP pass alone never lowers a class (section 4.3), and a flow that lowers it needs a declared detector or a field drop for every category (step 6).
 
 As built, the parser refuses the kinds `pseudonymize` and `tokenize` altogether (W1-04), so for these two kinds the invariant has nothing to enforce yet. For `redact` and `drop-field` the engine enforces it since 2026-12-24: whatever a file lists, no transform lowers `restricted` (U10, P0A-F43; test `f43_no_transform_declassifies_restricted_data`). The parser still accepts such a list, and `policy lint` warns about it (`restricted-declassifiable`, `restricted-declassified`; threat gap G75). For the other two kinds it becomes a parser and engine requirement in the same change that accepts either kind ([pseudonymization-dlp.md](pseudonymization-dlp.md) section 2.3).
+
+The condition of step 6 (P0Ab-1), the unmapped label (4.2, P0Ab-11) and the merging rule (P0Ab-7) are asked of the engine of the command-line tool in the same round of fixes. The engine at the reviewed commit lowered the class on `declassifiable_by` alone and gave an unmapped label `default_class`. Its union of `transform.categories` was right already. `rehydrate_to` is not in the format as long as `pseudonymize` is refused.
 
 Policy-level constraints:
 
@@ -236,6 +265,8 @@ which every flow for that class inherits. Enforcement means pinning traffic to t
 
 `aegisq policy resolve` produces the **effective policy**: a single fully expanded file with its own SHA-256 and the hashes of the files it came from. The gateway loads only effective policies.
 
+**A bundle has a generation (normative; adv-24, threat row P23).** A hash alone does not tell an old bundle from a new one: an effective policy of last month has a good hash, and whoever restores the file and its pin together brings back a looser policy. So the channel that delivers the pin ([privacy-architecture.md](privacy-architecture.md) section 10) delivers a generation with it, a whole number that only rises. A replica refuses a bundle whose generation is lower than the highest one the deployment has accepted, and one with the same generation and another hash. The highest accepted generation is kept in the shared enforcement store and, like the freshness value of [vault-and-ledger.md](vault-and-ledger.md) section 1.3.2, outside whatever is restored with the bundle. If it can not be read, no new bundle is loaded and the maximum staleness runs. Going back to the content of an earlier policy is a new generation, and a reviewed change.
+
 ### 6.2 What a child may do
 
 The rule is: for every set of facts, the child's decision is at least as restrictive as the parent's.
@@ -255,12 +286,13 @@ A purely structural check is not enough (threat rows P24, G9): a child that adds
 | `default_class` | Raise it | Lower it |
 | Source bindings | Add bindings whose class is at least what the parent would assign; raise a bound class | Lower a parent binding's class; add a binding below the parent's effective class for that source (including `default_class`) |
 | Destinations | Remove (hide) parent destinations that no parent flow or fallback uses as a target; narrow `deployments`, `endpoints`; shorten `review_by` | Add a new destination; widen any list; change declared attributes; hide a reroute or fallback target |
-| `[labels]` | Remove entries from `label_asserters`; map a label to a higher class | Add a label asserter; map a label to a lower class |
+| `[labels]` | Map a label to a higher class | Add a label asserter; map a label to a lower class; map a label that the org does not name to anything below `restricted` (P0Ab-11); remove a `label_asserters` entry (it removes a class raise) |
+| `[categories] detected_by` | Nothing | State or change it (org file only, P0Ab-1) |
 | `[[detector]]` | Raise `raises_to`; add categories | Remove a detector; lower `raises_to` |
 | `[kill_switch]` | Set a stricter fallback (`deny` in place of a reroute) | Add, remove or change operators (org file only); change a fallback to a less restrictive one |
 | `[mode].scopes` | Raise the mode of a scope | Lower or remove a scope's mode |
 | Flows | Add `deny` and `reroute` rules; add flows with outcome `warn` or stricter for cells the parent allows; add stricter `require` | Add an `allow` or `allow-with-transform` rule for a cell the parent does not allow |
-| Transforms | Require a stronger transform (`redact` over `pseudonymize`) | Remove a transform the parent requires |
+| Transforms | Require a stronger transform (`redact` over `pseudonymize`); add categories to `transform.categories`; remove sinks from `rehydrate_to` | Remove a transform the parent requires; narrow its `transform.categories`; add a sink to `rehydrate_to` (P0Ab-7); set `declassifies_to` |
 | Modes | Raise the mode for its scope | Lower the mode |
 | Velocity limits | Lower limits | Raise limits |
 | Crypto posture | Longer Mosca data lifetime and migration time; earlier deadlines; fewer allowed TLS groups; more deny rules | The reverse |
@@ -269,7 +301,7 @@ A purely structural check is not enough (threat rows P24, G9): a child that adds
 
 Reroute in a child is tightening only if the reroute target is a destination the parent already allows for that cell; lint checks this.
 
-**As built (W1-05, UNREVIEWED).** `crates/aegisq-policy/src/data/resolve.rs` implements the two-level case. The effective policy is a TOML document with `level = "effective"` and `resolved_from = { parent_sha256, child_sha256, parent }`, where `parent` is the org file word for word (since 2026-12-24; a file without it, or whose text does not have the digest, is refused, so older effective policies must be resolved again); it lints like an org policy and is never accepted as a parent. A project hides parent destinations with `hide_destinations = [...]`. The table above is applied as a closed list, and every merged result is then checked by outcome: the effective flows must decide at least as restrictively as the org's for the same facts (including when a destination's `require` lapses), and each class a child assigns (`default_class`, source bindings, detectors, labels) must not make any decision less restrictive than the org's. Two cells are stricter than the table: removing a `label_asserters` entry is refused, because it removes a class raise, and a child flow may not use `declassifies_to`. Because flows need not be monotone in the class (a rule may allow `confidential` and not `internal`), raising a class can loosen a decision; the resolver refuses such a raise rather than accept it, and names the cell.
+**As built (W1-05, UNREVIEWED).** `crates/aegisq-policy/src/data/resolve.rs` implements the two-level case. The effective policy is a TOML document with `level = "effective"` and `resolved_from = { parent_sha256, child_sha256, parent }`, where `parent` is the org file word for word (since 2026-12-24; a file without it, or whose text does not have the digest, is refused, so older effective policies must be resolved again); it lints like an org policy and is never accepted as a parent. A project hides parent destinations with `hide_destinations = [...]`. The table above is applied as a closed list, and every merged result is then checked by outcome: the effective flows must decide at least as restrictively as the org's for the same facts (including when a destination's `require` lapses), and each class a child assigns (`default_class`, source bindings, detectors, labels) must not make any decision less restrictive than the org's. Removing a `label_asserters` entry is refused, because it removes a class raise, and a child flow may not use `declassifies_to`; the table says so since the second revision of 2026-12-24. Because flows need not be monotone in the class (a rule may allow `confidential` and not `internal`), raising a class can loosen a decision; the resolver refuses such a raise rather than accept it, and names the cell.
 
 **Changes in answer to the pre-review (W1-18c, UNREVIEWED).**
 
@@ -315,6 +347,7 @@ Rules:
 - No waiver can touch built-in invariants or the kill switch.
 - Every decision that a waiver changed names the waiver id; lint and `policy test` list waivers that expire within 14 days.
 - Expired waivers stop applying on `until + 1`; the policy still loads, with a warning.
+- **Dates are UTC calendar days (normative; adv-22).** `until`, `granted_on`, `review_by` and every other date of the file are days of the UTC calendar, never local days. `until` and `review_by` include the whole day: a waiver with `until = 2027-01-31` ends at 2027-02-01T00:00:00Z everywhere. `as_of` is the UTC day of the decision. The gateway takes the time from a clock whose error it can bound, for example a synchronised clock that reports its maximum error. In the span in which the day is uncertain it uses the later day, so a waiver ends early and never late. A gateway that has no bound on its clock, or one above the deployment's limit (proposed 60 seconds), treats every waiver and every declaration with a date as expired. A date in `granted_on` that lies in the future makes the waiver invalid.
 
 ## 7. Progressive enforcement modes
 
@@ -336,7 +369,7 @@ In `transform` mode, a would-be deny with no applicable transform is still denie
 **Explicit flow denies are final in `transform` mode (normative; owner decision of 2026-12-09, W1-06b).** A transform or reroute rule may replace only a deny that no explicit flow rule produced:
 
 - **The default deny** (no flow matches). A matching transform flow already decides such a request by itself, so nothing needs replacing.
-- **A class above the destination's ceiling**: the class's own `require` (5.4) is not met by the destination, so every matching flow denies. Only a matching transform flow whose own `require` holds and whose `declassifies_to` (honoured only when the class's `declassifiable_by` lists the transform kind) brings the class within that ceiling, that is to a class whose `require` the destination meets, may replace it, and only when every matching transform and reroute flow qualifies in the same way (since 2026-12-24, U10-F9). A transform that leaves the class above the ceiling, or does not declassify, does not; neither does a reroute.
+- **A class above the destination's ceiling**: the class's own `require` (5.4) is not met by the destination, so every matching flow denies. Only a matching transform flow whose own `require` holds and whose `declassifies_to` (honoured only under the condition of 5.3, step 6, asked of all candidate flows together) brings the class within that ceiling, that is to a class whose `require` the destination meets, may replace it, and only when every matching transform and reroute flow qualifies in the same way (since 2026-12-24, U10-F9). A transform that leaves the class above the ceiling, or does not declassify, does not; neither does a reroute.
 
 A deny produced by an explicit flow rule, through its `deny` outcome (for example `support-no-source-code-out`) or through its own `require` not being met, is final unless that flow sets `transformable = true` (default `false`), which `policy lint` reports as a warning. A redaction of one kind of data says nothing about another, so letting it lift an unrelated category deny would be a silent loosening. Velocity limits, failed reroutes and transforms, and built-in invariants are never replaced. Session taint still records the pre-transform class (5.3).
 
@@ -377,11 +410,11 @@ A **session** is a gateway-minted id bound to one principal. A client-supplied c
 - Agent principals MUST present a gateway-minted session. A request from an agent principal without one is denied in enforcing modes.
 - A new session for a principal starts at that principal's **taint floor**: the highest class that entered any of the principal's sessions within a configured period (`taint.floor_period`, default 24 hours, an org setting). The floor is a class and category set per principal; it holds no content.
 - Stored session taint applies whatever history the client resends; omitting earlier messages does not lower it.
-- Lowering taint below the floor is the `declassify` operation of section 8.2: logged, policy-permitted, by a listed principal, never a client right.
+- Two operations lower something, and they are separate (r1-13). `declassify` (8.2) lowers the taint of one session. Lowering the floor is an operation of its own, `declassify-floor`, under the same conditions: a listed principal, the version of the floor record that was reviewed, no request of that principal in flight, a ledger record, never for `restricted` unless the org file allows it. Neither implies the other, a session started later begins at the floor again, and neither is ever a client right.
 
 **Taint** is the session's high-water mark: the maximum class and the union of categories of everything that entered the model's context in that session: prompts, attachments, system prompts, retrieved chunks, tool results.
 
-- Taint is monotone within a session. It decreases in two ways only: the session ends, or a person lowers it with `declassify` (8.2). No transform, detector result, time-out or restart lowers it.
+- Taint is monotone within a session. It decreases in one way only: a person lowers it with `declassify` (8.2). When the session ends, the floor keeps the class. No transform, detector result, time-out or restart lowers it.
 - Where the taint is kept, what counts as a confirmed write, and what happens after a failover or restore is [privacy-architecture.md](privacy-architecture.md) section 4.4 (F3): a session or floor that may have lost a write counts as `restricted`.
 - Model output inherits the session's taint.
 - Tool calls the model emits carry the session's taint as their class. A tool call to an external destination is checked as an egress flow with that class.
@@ -390,7 +423,7 @@ A **session** is a gateway-minted id bound to one principal. A client-supplied c
 
 **Stateless APIs.** Most chat APIs resend the whole conversation each request. The gateway classifies every part present, and the request's taint is the maximum over all parts plus the stored session taint. Parts already classified in this session can be recognised from an ephemeral, session-scoped table keyed by a keyed hash of the part (so that, for example, a restricted tool result pasted back by the client keeps its class). The keyed hash is **G-CRYPTO (proposal, not approved)**; a plain hash of a low-entropy part is not hiding. Exact-match recognition depends on canonicalising the text first (whitespace, Unicode normalisation), shared with the DLP normaliser; the canonicalisation is part of the same G-CRYPTO item. If the owner chooses a principal-scoped table (section 15), it keeps keyed hashes of restricted content beyond the session: it counts as restricted derived data, and its key lifetime and destruction follow the vault rules ([vault-and-ledger.md](vault-and-ledger.md) section 1.10).
 
-**Stateful APIs.** Where a provider keeps the thread (assistant threads, server-side conversation state), the gateway keeps taint per provider thread id, and a thread id it has not seen is treated as `default_class` tainted.
+**Stateful APIs.** Where a provider keeps the thread (assistant threads, server-side conversation state), the gateway keeps taint per provider thread id, and a thread id it has not seen, or whose record it lost, is `restricted` (adv-19): the gateway did not see what is in it, and nobody knows whether another client filled it. Only a thread that the gateway created itself in this session starts at the session's own taint. Stateful APIs are outside the W1 endpoints.
 
 ### 8.2 Granularity and over-tainting
 
@@ -401,27 +434,33 @@ Trade-off:
 | Effect | Consequence | Mitigation |
 |---|---|---|
 | Over-tainting | A long agent session that read one restricted record can no longer call any external tool | Split work into short sessions; run restricted lookups in a dedicated sub-session whose output is a minimal, policy-classified result; reroute tainted sessions to an internal model |
-| Explicit declassification | A person decides an output is safe | `declassify` is a separate, logged operation by a principal listed in `declassifiers`, naming the session, the new class and the version of the taint record that the person reviewed; never automatic; never for `restricted` unless the org allows it. It takes effect only if that version is still current and no request of the session is in flight, otherwise it is refused and reviewed again (F5). It lowers the session only; the principal's floor stays, and lowering that is an operation of its own |
+| Explicit declassification | A person decides an output is safe | `declassify` is a separate, logged operation by a principal listed in `declassifiers`, naming the session, the new class and the version of the taint record that the person reviewed; never automatic; never for `restricted` unless the org allows it. It takes effect only if that version is still current and no request of the session is in flight, otherwise it is refused and reviewed again (F5). It lowers the session only; the principal's floor stays, and lowering that is the separate operation `declassify-floor` (8.1) |
 | Under-tainting | A client starts a new session to shed taint, then pastes restricted output into it | The principal taint floor (section 8.1) carries the class into the new session for the floor period. The keyed-hash table additionally catches verbatim reuse after the floor period only if the owner chooses a principal-scoped table. A different principal (another workload or user) and paraphrase are not caught. This is a stated residual risk |
 
 ## 9. Velocity limits and the provider kill switch
 
 ### 9.1 Exfiltration velocity limits
 
-Limits are declared in the policy and counted by the gateway, keyed by (principal, destination, class), without plaintext.
+Limits are declared in the policy and counted by the gateway, without plaintext.
+
+**What one counter covers (normative; adv-15, r1-13).** There is one counter per limit, principal and capped quantity. It counts everything of that principal that the limit's `match` covers, over all destinations, classes, categories, sessions and replicas. It is not split by destination or class: a split would let a client have the limit once per destination. The principal is the identity that authenticated the request ([privacy-architecture.md](privacy-architecture.md) section 6: the workload or the user), not a name inside the request. An effective user whom a workload states does not start a new counter.
+
+**The window slides (normative).** At time `t` the counter holds what was counted after `t - window` up to `t`. An implementation may count in smaller buckets; then the whole oldest bucket still counts. The time is that of the shared store, not of a replica. A window that starts new at the full hour would let twice the limit pass around the hour.
+
+**Units.** `KB`, `MB` and `GB` are powers of 1000; `KiB`, `MiB` and `GiB` are powers of 1024. Bytes are those of the request body after decoding.
 
 ```toml
 [[limit]]
 id = "pii-entities-per-hour"
 match = { categories = ["pii"], destination = ["*external"] }   # "*external": every destination whose kind is not internal-model
 window = "1h"
-max_distinct_entities = 200       # distinct pseudonymized values; counted via the session table
+max_distinct_entities = 200       # pseudonymized values; the same value in two sessions counts twice
 max_requests = 2000
 max_bytes = "50MB"
 on_exceed = "deny"                # deny | warn | reroute | kill
 ```
 
-Counters: requests, request bytes, tool calls, distinct entities pseudonymized, rehydrations, and denied attempts (a burst of denials is itself a signal). Distinct-entity counting across sessions needs a keyed representation of entity values; that is **G-CRYPTO (proposal, not approved)** and the counter is session-scoped until approved. A limit's `on_exceed` follows the mode table: in observe mode it is recorded only; in `transform` mode an exceeded `deny`, `kill` or `reroute` limit is never replaced by a transform (7.1, PR-policy-engine-3). A project may turn an org `reroute` limit into a `deny` limit; the effective limit then has no `reroute_to` (6.2, PR-policy-engine-4). `kill` sets the kill switch for that principal and destination (section 9.2) and is allowed only if the owner approves automatic switches (section 15).
+Counters: requests, request bytes, tool calls, distinct entities pseudonymized, rehydrations, and denied attempts (a burst of denials is itself a signal). To know that two sessions hold the same value needs a keyed representation of entity values; that is **G-CRYPTO (proposal, not approved)**. Until it is approved the counter does without: the first use of a value in a session within the window adds one to the shared counter, in the same atomic step as the other counters, whatever other sessions hold. A value that occurs in two sessions counts twice. So the count may be too high and is never too low, it holds for the whole deployment, and a new session does not reset it. (The earlier text called this counter session-scoped and also said that a limit holds for the deployment; the stricter statement stands.) A limit's `on_exceed` follows the mode table: in observe mode it is recorded only; in `transform` mode an exceeded `deny`, `kill` or `reroute` limit is never replaced by a transform (7.1, PR-policy-engine-3). A project may turn an org `reroute` limit into a `deny` limit; the effective limit then has no `reroute_to` (6.2, PR-policy-engine-4). `kill` sets the kill switch for that principal and destination (section 9.2) and is allowed only if the owner approves automatic switches (section 15).
 
 **Counters are shared and reserved before sending (normative; F4, threat row P124).** A limit holds for the deployment, not per replica. The counters live in the shared enforcement store of [privacy-architecture.md](privacy-architecture.md) section 4.5. A request raises each counter by its own amount in one atomic step before its first byte is written, and is decided on the values that step returns, so that parallel requests cannot pass a limit together. If the store cannot be read or does not confirm, the counter is missing, and the next rule applies. After a restore of the store, the counters of the current windows count as exceeded.
 
@@ -533,6 +572,7 @@ description = "Published material"
 description = "Internal, low harm if disclosed"
 [class.confidential]
 description = "Customer and business data"
+declassifiable_by = ["redact", "pseudonymize"]   # and only under the condition of 5.3, step 6
 [class.restricted]
 description = "Regulated data, secrets of the business"
 waivable = false
@@ -540,11 +580,12 @@ declassifiable_by = []                      # no transform lowers restricted
 require = { jurisdictions = ["eu"], retention = ["zdr-contracted"] }
 
 [categories]
-names = ["pii", "phi", "pci", "source-code", "customer-content"]   # "credentials" is built in
+names = ["pii", "phi", "pci", "source-code", "customer-content", "contact-email"]   # "credentials" is built in
+detected_by = { contact-email = ["email"] }  # org file only: this category is nothing but what this detector finds (5.3, step 6)
 
 [labels]
 label_asserters = ["spiffe://corp/ns/platform/sa/doc-connector"]
-map = { "Corp-Restricted" = "restricted", "Corp-Confidential" = "confidential" }
+map = { "Corp-Restricted" = "restricted", "Corp-Confidential" = "confidential" }   # any other label is restricted
 
 [[source]]
 id = "crm-customers"
@@ -558,10 +599,16 @@ match = { db = ["payments"], table = ["cards*"] }
 class = "restricted"
 categories = ["pci"]
 
+[[source]]
+id = "newsletter-addresses"                 # a table column with e-mail addresses and nothing else
+match = { db = ["newsletter"], table = ["addresses"] }
+class = "confidential"
+categories = ["contact-email"]
+
 [[detector]]
 name = "email"                              # built-in detector names only; no user regex in v1 of the format
 raises_to = "confidential"
-adds = ["pii"]
+adds = ["contact-email"]
 
 [[destination]]
 id = "openai-eu-gpt"
@@ -607,7 +654,14 @@ id = "conf-pii-to-eu-llm-pseudonymized"
 match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"] }
 require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
 transform = { kind = "pseudonymize", categories = ["pii"], rehydrate_to = ["principal"] }
-declassifies_to = "internal"
+outcome = "allow-with-transform"
+# No declassifies_to: names that no detector finds leave with this data, so it leaves as confidential, in words.
+
+[[flow]]
+id = "addresses-to-eu-llm-lowered"
+match = { class = ["confidential"], categories = ["contact-email"], source = ["newsletter-addresses"], destination = ["openai-eu-gpt"] }
+transform = { kind = "pseudonymize", categories = ["contact-email"], rehydrate_to = ["principal"] }
+declassifies_to = "internal"        # honoured: detected_by declares a detector for the only category (5.3, step 6)
 outcome = "allow-with-transform"
 
 [[flow]]
@@ -622,7 +676,7 @@ scopes = [{ project = "payments", mode = "fail-closed" }]
 
 [[limit]]
 id = "pii-entities-per-hour"
-match = { categories = ["pii"], destination = ["*external"] }
+match = { categories = ["pii", "contact-email"], destination = ["*external"] }
 window = "1h"
 max_distinct_entities = 200
 on_exceed = "deny"
@@ -668,7 +722,7 @@ outcome = "deny"                    # final in transform mode; transformable = t
 
 [[limit]]
 id = "pii-entities-per-hour"                # same id: overrides with a lower limit only
-match = { categories = ["pii"], destination = ["*external"] }
+match = { categories = ["pii", "contact-email"], destination = ["*external"] }
 window = "1h"
 max_distinct_entities = 50
 on_exceed = "deny"
@@ -682,7 +736,8 @@ Format rules carried over from rule files: data only; no includes; no fetched UR
 |---|---|---|
 | A flow the policy denies does not reach the destination | Traffic passes through the gateway in `transform` or `fail-closed` mode | The workload has a direct route and provider credentials, or a cloud identity allowed to invoke a cloud-hosted model (bypass). Prevented only by network and IAM controls outside AegisQ (egress NetworkPolicy or egress gateway, cloud egress firewall, DNS policy, deny of model-invocation permissions to every identity but the gateway's) and by credential brokering; detected by AIBOM scans and the gateway's egress canary |
 | A destination's ZDR, retention and region match the policy | Never shown by AegisQ | Always operator-declared; AegisQ pins endpoints and detects drift only |
-| Classes are right | Provenance labels and bindings are right | Unlabelled sources fall to `default_class` and detectors, which miss |
+| Classes are right | Provenance labels and bindings are right | Unlabelled sources fall to `default_class` and detectors, which miss. A label that the map does not name is `restricted`, which is safe and may be wrong |
+| A lowered class fits what leaves | Every category of the part was dropped, or the org's declaration in `detected_by` is right and the detector finds every value | The declared category holds more than its detectors find, or a detector misses a value. AegisQ does not check the declaration |
 | Taint stops leaks via the model | Within a session, verbatim and derived output, conservatively | Paraphrased reuse across sessions; deliberate splitting by a principal |
 | `policy test` passes means the policy is right | The fixtures express the org's intent | Fixtures and policy written by the same mistaken person |
 
@@ -693,7 +748,7 @@ These are additive 1.x features: new subcommands and a new file format accepted 
 | Piece | Command | Gate | Notes |
 |---|---|---|---|
 | Parser and schema for the unified file | (library) | G-SEC: new parser of untrusted input; fuzz target, threat-model row, human review | Published schema `aegisq-policy.v2.schema.json` (name to decide) |
-| Lint | `aegisq policy lint FILE [--parent FILE]` | G0 for messages; G-SEC for the tightening check | Unknown destinations in flows, detector-only allow rules, lapsed declarations, waivers without `until` or past `max_days`, unreachable rules, `restricted` declassification, missing `default_class`, transform flows narrower than their match, allowing flows without categories when no flow names `uncategorised`, waivers without `grant.categories` when no waiver names `uncategorised` |
+| Lint | `aegisq policy lint FILE [--parent FILE]` | G0 for messages; G-SEC for the tightening check | Unknown destinations in flows, detector-only allow rules, lapsed declarations, waivers without `until` or past `max_days`, unreachable rules, `restricted` declassification, missing `default_class`, transform flows narrower than their match, flows with `declassifies_to` whose lowering can never be honoured (`lowering-never-honoured`, P0Ab-1), allowing flows without categories when no flow names `uncategorised`, waivers without `grant.categories` when no waiver names `uncategorised` |
 | Inheritance resolution | `aegisq policy resolve --parent ORG CHILD` | G-SEC | Writes the effective policy and its SHA-256; refuses any loosening not covered by a waiver |
 | Decision engine | (library) | G-SEC | Pure function of section 3 |
 | Policy test | `aegisq policy test` | G-SEC for the fixture parser | Section 11 |
@@ -736,6 +791,9 @@ These are additive 1.x features: new subcommands and a new file format accepted 
 12. **Taint table scope**: session-scoped (privacy-preserving, weaker) or principal-scoped (catches pasting across sessions, keeps more state). The principal taint floor of section 8.1 applies either way; its default period (24 hours proposed) is also an owner decision.
 13. **Lifting a kill switch**: two operators (proposed, 9.2), or one.
 14. **Kill-switch outage**: confirm that traffic stops in every mode when the state has not been confirmed for `T_kill`, and the value (10 seconds proposed, 9.2).
+15. **Lowering by a declared detector** (5.3, step 6, P0Ab-1). Three answers are possible: only a field drop lowers a class; a field drop, or a detector that the org declares for the category (proposed, the text above); or no transform lowers a class in the first release. The second puts the risk of a wrong declaration on the org that writes it.
+16. **Unmapped labels** (4.2, P0Ab-11): confirm `restricted`. Expect denials when a labelling system introduces a new label before the policy names it; that is intended.
+17. **Clock limit** (6.3): the largest clock error at which waivers and declarations with a date still count (60 seconds proposed).
 
 ## 16. Review gates
 
@@ -759,7 +817,10 @@ These are additive 1.x features: new subcommands and a new file format accepted 
 | Parser of the unified policy file, fixture files and decision baseline files (fuzz targets, size caps, unknown keys rejected) | 12, 11 |
 | Inheritance resolver and the tightening check: a bug here silently loosens a project | 6 |
 | Decision engine combination order and built-in invariants | 5.3, 4.4 |
-| Label ingestion from connectors and asserted headers (who may assert, raise-only) | 4.2 |
+| The condition for lowering a class, the merging of flows, and the parsing of `detected_by` | 5.3, 4.2 |
+| Generation of the policy bundle and its freshness outside a restore | 6.1 |
+| Clock source and its error bound for waivers and declarations | 6.3 |
+| Label ingestion from connectors and asserted headers (who may assert, raise-only, a label no map names) | 4.2 |
 | Destination matching: exact host, port, path, TLS identity; optional SPKI pins; drift signals | 5.1, 5.2 |
 | Kill-switch control channel (mTLS, operator SPIFFE ID allow-list), its persistence, its maximum confirmed age and fail-to-active behaviour | 9.2 |
 | Shared counters: atomic reservation, behaviour on failure and after a restore | 9.1 |

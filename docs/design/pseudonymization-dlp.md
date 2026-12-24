@@ -34,6 +34,18 @@ comparison (3.5), the failure transitions of the release machine (3.6) and the
 memory reserved per stream (7.4). Each change is a proposal awaiting human
 review.
 
+Revised again on 2026-12-24 to answer the second AI review, of 2026-12-24
+(findings P0Ab-1, 3, 4, 6, 8, 9, 14 and 15, with the numbers of its reports,
+P0A-r1 and P0A-adv). It is not a human review either, and nothing here is
+approved. Changed: the exact value is the key of a mapping (2.2.2), what a
+resent history reveals (2.2.3), when a transform lowers a class (2.3), the
+final check does not count what was just restored for this sink (3.5, 3.6), one
+table for normalisation (4.1), every field in both directions is inspected or
+dropped (4.2), a secret detector without a declared bound buffers the whole
+response (7.2, 7.4), tool arguments and events in the memory reservation (7.4),
+the serialisation of a pinned tool definition (8.2) and a deletion journal
+(10.3).
+
 Related designs in the same round: the privacy architecture
 ([privacy-architecture.md](privacy-architecture.md), which fixes the request
 lifecycle, wire compatibility, fail-closed semantics and the confused-deputy
@@ -69,7 +81,7 @@ What this design cannot do, stated up front:
 
 | Limit | Consequence |
 |---|---|
-| Detectors are probabilistic | A detector miss never allows anything. Fail-closed decisions rest on provenance labels and taint (data-policy.md section 4.3). Content detection is a second line |
+| Detectors are probabilistic | A detector miss never allows anything that provenance would deny. Where an org has declared a detector for a category, a miss leaves the value in data whose class was lowered (section 2.3); that is the org's stated risk. Fail-closed decisions rest on provenance labels and taint (data-policy.md section 4.3). Content detection is a second line |
 | Pseudonymization is not anonymization | Context around a surrogate ("the CFO of our Lisbon subsidiary") can identify the person. Surrogates leak equality and frequency within a session. So pseudonymization never declassifies `restricted` data and never applies to credentials (section 2.3, PS-01) |
 | The gateway sees plaintext | Local transforms protect against the provider, not against a compromised gateway. The gateway is a high-value target and is hardened as such |
 | Model output is attacker-influenced | Any value the gateway puts back into output can be steered by injected instructions. Rehydration is a confused-deputy risk (section 3) |
@@ -150,8 +162,8 @@ by the mapping's binding set and a fresh authorization (sections 2.2.5 and
 negligible chance of accidental collision with model output, user text or
 another live surrogate. Identifiers are drawn from the operating system's
 CSPRNG (through the `getrandom` crate) with **128 random bits** per
-identifier (the 8-character example above has only about 41 bits and is
-illustrative). The review input preferred 128 bits over the earlier 64-bit
+identifier (the 8-character example above has only 40 bits, 5 per character,
+and is illustrative). The review input preferred 128 bits over the earlier 64-bit
 minimum; a shorter identifier needs measured tokenization results (how
 models copy long identifiers, section 5.3) and is a G-CRYPTO decision, not a
 deployment setting.
@@ -187,7 +199,7 @@ cannot belong to a real entity:
 | Payment card number | Random digits with a deliberately wrong Luhn check digit and an issuer prefix not used by real cards (prefix choice to confirm) | MUST fail Luhn, so it fails standard validation. A model may "correct" the check digit, which causes a silent rehydration miss; fidelity fixtures count this (section 5.3) |
 | IBAN | Correct country and length, deliberately wrong ISO 7064 mod-97 check digits | MUST fail the check |
 | Person name, address, free-text identifiers | Tagged only | Synthetic names collide with real people |
-| Secrets and credentials | Never pseudonymized, never tokenized | Always denied (`aegisq.credential-egress`) or removed; never reversible (section 2.3, PS-01) |
+| Secrets and credentials | Never pseudonymized, never tokenized | Always denied in a request (`aegisq.credential-egress`), also when the value could be removed; redacted in a response or tool result (section 4.1); never reversible (section 2.3, PS-01) |
 
 Format-shaped surrogates have two known risks, which is why they are opt-in:
 they can collide with a real value elsewhere in the conversation, and a
@@ -258,9 +270,21 @@ restored.
 in flight (parallel tool calls, two browser tabs, retries). Operations on a
 namespace are linearizable:
 
-- Minting is insert-if-absent on the canonical form of the original value:
-  two concurrent requests that carry the same value get the same surrogate,
-  and two concurrent draws of the same identifier cannot both be inserted.
+- Minting is insert-if-absent on the **exact original value** (P0Ab-4): the
+  key is the entity type and the sequence of Unicode code points as received,
+  before any normalisation. Two concurrent requests that carry the same value
+  get the same surrogate, and two concurrent draws of the same identifier cannot
+  both be inserted. Two values that differ in any code point get different
+  surrogates, also when they look alike, differ in case only or are equal after
+  the normalisation of section 4.1. The normalised text decides what a detector
+  finds; it never decides which mapping is used. The earlier text used "the
+  canonical form" and did not define it. Under any folding, a lookalike
+  address that an attacker puts into a document would share the surrogate of the
+  genuine one, and one of the two would be restored in place of the other. The
+  price is stated: a model sees two spellings of one address as two entities.
+  With the option "fresh surrogate per occurrence" (section 2.2.3) the key
+  also contains the request and the position of the occurrence, so that a retry
+  of the same request finds its mappings again and nothing else does.
 - A state change of a mapping (suspend, retire, revoke, expire, section
   2.2.6) and the namespace's authorization epoch (section 3.1) are updated
   atomically with respect to rehydration: a restoration reads one consistent
@@ -277,14 +301,21 @@ namespace are linearizable:
 
 Consistent surrogates are needed for coherent answers. They also tell the
 provider that two mentions refer to the same value and how often each value
-occurs. Within one session this is accepted. Across sessions there is no
-linkage, because each session draws fresh random surrogates. Options the
-policy can choose per category:
+occurs. Within one session this is accepted. Across sessions the surrogates
+themselves give no link, because each session draws fresh random ones.
+**The text around them does (adv-21).** Most chat clients send the whole
+conversation again. If one does so in a new session, the provider receives the
+same text with other surrogates, or with the old surrogate strings beside new
+ones, and can match the two. A new session is therefore no protection against a
+provider that wants to link, and this design does not claim it. In scopes where
+the link matters, the client has to start without the old history. Whether the
+gateway should also replace well-formed surrogates that are not in the namespace
+is open (section 12, decision 9). Options the policy can choose per category:
 
 | Option | Equality within session | Coherence |
 |---|---|---|
 | Consistent per session (default) | Leaked | Good |
-| Fresh surrogate per occurrence | Hidden | Poor: the model cannot tell mentions apart or together |
+| Fresh surrogate per occurrence (the minting key contains the occurrence, section 2.2.2) | Hidden | Poor: the model cannot tell mentions apart or together |
 | Redact | Hidden | None |
 
 Because of this leakage, and because context identifies people,
@@ -299,7 +330,7 @@ data-policy.md section 5.3).
 | Location | Process memory of one gateway replica. Never written to disk, the audit log, metrics, traces or crash reports |
 | Key | The namespace (tenant, project or workspace, session ID) of section 2.2.2; every use also checks the rest of the binding set (section 2.2.5). The session ID is minted by the gateway and bound to the authenticated principal: at least 128 bits from the CSPRNG, opaque, always checked against the authenticated principal, never sufficient on its own to authorise anything, and never logged in clear. A client-supplied session ID is accepted only if it is already bound to the same principal |
 | Contents | Original value, its class and categories, the surrogate, the binding set (section 2.2.5), the mapping's state (section 2.2.6), the minting request's ID |
-| Bounds | Maximum entries and bytes per session and per replica (starting values to measure: 10,000 entries and 4 MiB per session). On reaching a bound, further values are redacted, not pseudonymized, or the request is denied in fail-closed scopes. `max_distinct_entities` in data-policy.md section 9 is enforced from the same count |
+| Bounds | Maximum entries and bytes per session and per replica (starting values to measure: 10,000 entries and 4 MiB per session). On reaching a bound, further values are redacted, not pseudonymized, or the request is denied in fail-closed scopes. `max_distinct_entities` in data-policy.md section 9.1 is counted in the shared store, not from this table: the first use of a mapping within the limit's window adds one there |
 | Lifetime | An idle timeout and an absolute maximum (starting values: 30 minutes idle, 24 hours absolute), and explicit end of session. On expiry the table is dropped |
 | Erasure | Values are overwritten on drop (best effort; it does not reach copies made by the allocator, the kernel or swap). Deployments SHOULD disable core dumps and swap for gateway processes |
 | Replication | None. Rehydration needs session affinity. Replica loss or restart loses the table, so surrogates stay as surrogates in later output. That failure is safe for confidentiality and visible to users |
@@ -401,9 +432,9 @@ section 5.3).
 |---|---|
 | `public` | What the destination policy allows |
 | `internal` | Only declared, approved destinations whose flows allow it |
-| `confidential` | Only with an explicit transform flow and a destination policy that allow it. A transform lowers the class for the destination check only where the flow sets `declassifies_to` and the class's `declassifiable_by` lists the transform kind; it is never implied |
+| `confidential` | Only with an explicit transform flow and a destination policy that allow it. A transform lowers the class for the destination check only where the flow sets `declassifies_to`, the class's `declassifiable_by` lists the transform kind, and a transform acts on every category of every part, by dropping the field or through a detector that the org declared for that category (P0Ab-1; data-policy.md section 5.3, step 6). Otherwise the request is denied. It is never implied |
 | `restricted` | Nothing by default: restricted data goes only to `internal-model` destinations (and, after P2, to attested destinations with `tee = "required"`). **No transform, and pseudonymization in particular, declassifies `restricted`.** An org that lifts this default names the destinations in its org file, and even then no transform lowers the class. This includes `redact` and `drop-field`: whether `redact` may ever do so is an open decision of the owner (data-policy.md section 15, decision 6), and until it is taken the answer is no (F43, s1-1) |
-| `credentials` (any class) | Denied (`aegisq.credential-egress`) or removed. **Never reversibly pseudonymized and never tokenized**: no mapping is ever created for a credential, so no credential can be restored into output |
+| `credentials` (any class) | Denied (`aegisq.credential-egress`), also when the value could be removed (adv-20). **Never reversibly pseudonymized and never tokenized**: no mapping is ever created for a credential, so no credential can be restored into output |
 
 Further rules:
 
@@ -411,6 +442,17 @@ Further rules:
   and add categories (data-policy.md section 4.3). A detector that finds
   nothing in a part, or a redaction that removed every match it found,
   leaves the part's class as provenance set it.
+- **What was found does not decide whether a class is lowered (P0Ab-1).** W1 has
+  no detector for names and postal addresses (section 4.1). A list of names
+  labelled `pii` passes every W1 detector without a hit, and one e-mail address
+  in it would change nothing about the names. So the condition asks for a
+  declared detector or a field drop for every category of the part, not for a
+  hit, and unknown means not lowered. If a declared detector did not run to its
+  end over the whole part, the transform failed and the request is denied.
+- **Two flows that require the same transform** act on the union of their
+  categories and restore only into sinks that both allow (P0Ab-7; data-policy.md
+  section 5.3, step 6). The mapping's authorized sinks (section 2.2.5) are that
+  intersection.
 - **The original class travels with the data.** Taint, audit, sink
   clearance at rehydration and later tool calls use the class before the
   transform (data-policy.md section 5.3); only the current request's
@@ -544,8 +586,9 @@ When the model proposes a tool call whose arguments contain surrogates:
 | Not cleared, and a surrogate there is useless or harmful (for example an email-sending tool) | Deny the tool call |
 
 Tool results come back into the model's context. If a result contains an
-original value already in the session table, the gateway replaces it with
-the existing surrogate, so the model sees one consistent token. New values
+original value already in the session table, code point for code point, the
+gateway replaces it with the existing surrogate, so the model sees one
+consistent token. A value that differs in any code point is a new value. New values
 found in tool results are detected and pseudonymized or redacted under the
 same rules as user input.
 
@@ -614,9 +657,26 @@ this order, and nothing reaches the client that has not passed all seven:
 6. **Final sink authorization and output DLP.** The sink is checked once
    more for the highest original class and the categories of every value
    restored into this output, under the current epoch, and output DLP
-   (section 7) runs on the restored output. A detector hit in a restored
-   value counts as in any other output (a restored value is the user's own
-   data, but it can still be a secret that must not reach this sink).
+   (section 7) runs on the restored output. A detector hit that lies in a
+   value restored for this sink is **expected** and does not count, but only
+   if all of the following hold (P0Ab-3):
+
+   - the whole span of the hit lies inside one restored value; a hit that
+     begins or ends in the text around it counts;
+   - every category that the detector adds is recorded in the mapping, and
+     the class it raises to is not above the mapping's original class;
+   - the detector does not belong to the secrets or code-secrets family;
+   - the sink is cleared, under the current epoch, for that class and those
+     categories (the check at the start of this step).
+
+   Every other hit counts as before. A key inside a value that was minted as an
+   e-mail address counts, because the mapping does not record that category and
+   because secrets always count. The rule needs the positions of the restored
+   values in the final text, which step 4 records; if a position is not known
+   after serialisation, the hit counts. The earlier text counted every hit in a
+   restored value. An e-mail address restored for a user who may see it was then
+   redacted again in `transform` mode and stopped the answer in `fail-closed`,
+   so rehydration could never succeed, against test 8 of section 14.
 7. **Release only approved output**, under the release invariant of section
    3.6 and the bounds of section 7.4.
 
@@ -681,7 +741,7 @@ becomes releasable; a `buffer-full` response passes them once.
 | `inspected` | Step 2 has applied guardrails and tool checks | `reauthorized`; `halted` when a guardrail or a tool check denies and the construct cannot be neutralised (F15) |
 | `reauthorized` | Step 3 has chosen the candidates and recorded the epoch | `restored`; a denied candidate keeps its surrogate and is not an error, except where the epoch changed mid-stream in a `fail-closed` scope (section 3.1): `halted` |
 | `restored` | Step 4 has encoded the values into their nodes | `validated`, or back to `restored` once after reverting differing nodes (step 5); `halted` if the second reparse still differs |
-| `validated` | Step 5 found no structural difference | `approved` after step 6; `restored` with the affected occurrences reverted, once, if the sink is no longer authorized; `halted`, or `restored` with the hit redacted, if output DLP reports a hit (see below) |
+| `validated` | Step 5 found no structural difference | `approved` after step 6; `restored` with the affected occurrences reverted, once, if the sink is no longer authorized; `halted`, or `restored` with the hit redacted, if output DLP reports a hit that counts (see below) |
 | `approved` | Step 6 passed; the epoch recorded in step 3 is checked against the current one immediately before release | `released`, or back to `reauthorized` if the epoch changed |
 | `released` | The bytes left the gateway | (final for that segment) |
 | `halted` | The stream stops under section 7.3: held text is not released, the upstream request is cancelled, the protocol's error event or a truncated stream is sent. The upstream connection is closed, not pooled (privacy-architecture.md section 11.8) | (final) |
@@ -689,9 +749,10 @@ becomes releasable; a `buffer-full` response passes them once.
 **The two ways step 6 can fail (F15).** They are different and have different
 ends. *The sink is no longer authorized* for a restored value: the occurrence
 goes back to the surrogate form, which is always safe to show, and steps 5 and 6
-run again on the result. *Output DLP reports a hit*: the text contains something
-that must not leave, whether or not it was restored, so putting surrogates back
-does not remove it. In `transform` mode the hit is redacted and steps 5 and 6
+run again on the result. *Output DLP reports a hit that counts* (section 3.5,
+step 6; an expected hit in a value restored for this sink does not): the text
+contains something that must not leave, whether or not it was restored, so putting
+surrogates back does not remove it. In `transform` mode the hit is redacted and steps 5 and 6
 run again; in `fail-closed` the response halts. If step 6 fails a second time for
 any reason, the response halts in both enforcing modes. The earlier text let a
 hit outside `fail-closed` pass after a revert.
@@ -720,8 +781,9 @@ the default for `confidential` (section 7.4).
 
 All detectors run locally. In W1 they are deterministic: patterns,
 checksums and context words. ML classifiers (named-entity recognition for
-names and addresses) are W2 and are bounded by a per-scope timeout; a timeout
-means "unknown class" (privacy-architecture.md section 4.1).
+names and addresses) are W2 and are bounded by a per-scope timeout; in both
+enforcing modes a timeout or an error of a classifier denies the request (P0Ab-10;
+privacy-architecture.md section 4.1).
 
 | Family | Examples | Technique | Precision aids |
 |---|---|---|---|
@@ -735,15 +797,19 @@ Rules that apply to every detector:
 
 - **Values are never recorded.** A finding is the detector name, the entity
   type, the location (message index, JSON path, character offsets) and a
-  count. The same rule as T1 for private keys ([THREAT_MODEL.md](../THREAT_MODEL.md)).
+  count. A path leaves the gateway's memory only with names of the typed model;
+  a key that a caller chose is written as `*` (P0Ab-14; vault-and-ledger.md
+  section 2.2). The same rule as T1 for private keys ([THREAT_MODEL.md](../THREAT_MODEL.md)).
   The value exists only in request memory and, for pseudonymization, in the
   session table.
-- **Secrets are never transformed into something reversible.** They are
-  denied by the built-in `aegisq.credential-egress` rule or redacted.
-- **Normalisation before matching.** Text is normalised (Unicode NFKC,
-  zero-width characters removed, common homoglyphs folded, whitespace inside
-  digit runs collapsed) with an offset map back to the original, so a
-  redaction removes the original span.
+- **Secrets are never transformed into something reversible.** In a request
+  they are denied by the built-in `aegisq.credential-egress` rule, in every
+  mode; redacting them is no alternative there (adv-20). In a response and in a
+  tool result, which come from outside, they are redacted or stop the stream
+  (sections 7.3 and 8.1).
+- **Normalisation before matching.** Text is normalised by the one table below,
+  with an offset map back to the original, so a redaction removes the original
+  span.
 - **Linear-time matching.** Patterns run on an engine without backtracking
   (the Rust `regex` crate guarantees linear time), so a crafted prompt cannot
   cause catastrophic backtracking. Patterns are compiled once per policy
@@ -753,22 +819,83 @@ Rules that apply to every detector:
   or `.env` files, for the secrets family only. Encoded data is a known miss
   (section 4.3).
 
+**The normalisation table (normative, G-SEC; adv-14).** There is one table for
+detectors, the DLP window (section 7.1) and the recognition of earlier parts
+(data-policy.md section 8.1). It has a version, which is part of the policy
+bundle. "Forwarded" is what leaves the gateway, in either direction.
+
+| Characters | For matching | Forwarded |
+|---|---|---|
+| Compatibility forms (full-width letters, ligatures, styled mathematical letters) | Folded by Unicode NFKC, of a stated Unicode version | Unchanged |
+| Lookalike letters of other scripts | Folded by the confusables data of Unicode Technical Standard 39, of a stated version | Unchanged |
+| U+00AD, U+034F, U+061C, U+180E, U+200B to U+200F, U+2060 to U+2064, U+FEFF | Removed | Unchanged up to the cap of section 7.1 per run, the rest removed; some scripts and emoji need them |
+| Variation selectors U+FE00 to U+FE0F and U+E0100 to U+E01EF | Removed | At most one after a character that is not itself a variation selector; the rest removed |
+| Tag characters U+E0000 to U+E007F | Removed, and a hit of `aegisq.padding` | Removed always. Flags of regions such as Scotland lose their form; that is accepted |
+| Bidirectional embeddings, overrides and isolates U+202A to U+202E and U+2066 to U+2069 | Removed | Unchanged in requests, removed from responses |
+| Whitespace inside runs of digits | Removed | Unchanged |
+
+Tag characters and variation selectors can carry a whole sentence that a person
+does not see and a model reads. A detector that removes them for matching and a
+gateway that forwards them would inspect one text and send another. What is
+removed from the forwarded text is counted (`aegisq.invisible-removed`, a count
+and no content), and the detectors run on what is forwarded, after the removal.
+In both enforcing modes a removal in a tool definition is a refusal, not a
+repair (section 8.2). The surrogate table is not touched by this: a mapping's
+key is the exact value (section 2.2.2), as it is after the removal. The table
+does not close the channel: letters that the confusables data does not list,
+ordinary spaces and punctuation remain (threat rows P22, P99).
+
 ### 4.2 Where detectors run
 
 | Point | What is inspected | Primary purpose |
 |---|---|---|
-| Request to provider | Every text field of the parsed request: system prompt, messages, tool results the client sends back, tool definitions | Stop data leaving; raise class |
-| Response from provider | Text output, proposed tool calls, citations and URLs | Stop secrets and exfiltration URLs reaching sinks; guardrails |
+| Request to provider | Every string, number and object key of the parsed request, wherever the typed model has one: system prompt, messages, tool results the client sends back, tool definitions, user ids, stop sequences, metadata | Stop data leaving; raise class |
+| Response from provider | Every string, number and object key of the parsed response: text output, reasoning, refusals, error messages, ids, model names, token log-probabilities, proposed tool calls, citations and URLs | Stop secrets and exfiltration URLs reaching sinks; guardrails |
 | MCP `tools/call` | Arguments | Stop data reaching a tool not cleared for it |
 | MCP tool result, `resources/read` | Result content | Keep secrets out of the model context; raise taint |
 | RAG ingestion (section 10) | Chunks before embedding | Label chunks; keep restricted text from external embedding APIs |
+
+**Inspected or dropped, nothing else (normative, G-SEC; P0Ab-6).** For every
+field of the typed model, in both directions, the model says one of two things:
+*inspected*, so the detectors run over it, or *dropped*, so it does not leave the
+gateway. A field for which the model says nothing does not exist, and a build
+check fails when a field of the model has no entry. In detail:
+
+- **Numbers and object keys count as text.** A card number can be a JSON number,
+  and an e-mail address can be a key. Both are inspected in their decimal and
+  literal spelling. A hit in a key or number can not be redacted in place; the
+  member is dropped, or the request is denied. Numbers whose range the model
+  fixes to a few values (a temperature, an index) are checked against the range
+  instead.
+- **Text in pieces is joined first.** Token log-probabilities repeat the whole
+  answer, one token per element, together with alternatives that were not
+  chosen. The tokens of the chosen sequence are joined and must be equal to the
+  released text; the byte arrays must decode to the same tokens. Alternatives can
+  not be joined to anything, so they are dropped wherever output DLP is in
+  force. If a value was redacted, restored or neutralised in the text, all
+  log-probabilities of that response are dropped. Default in both enforcing
+  modes: the request field that asks for them is denied.
+- **Reasoning, refusal and error text** is output text. It goes through the same
+  pipeline (section 3.5) and nothing is restored in it. Error messages of a
+  provider often quote the request; the gateway replaces them by its own text and
+  keeps the provider's error code if it is one of the model's values.
+- **Ids and model names** are checked against the character set and length of the
+  model; a value outside is dropped.
+- **An unknown response field is dropped, and counted** by its place in the
+  typed model, never by its name (P0Ab-14). It never reaches the client, in any
+  mode. Streaming and non-streaming responses are treated alike. If the unknown
+  part is not a member of a known object but a whole event, content block or
+  choice of an unknown type, its meaning for the rest is unknown, and the
+  response is a parse failure: deny, or halt under section 7.3. Unknown
+  **request** fields are denied as before (privacy-architecture.md section 5).
 
 ### 4.3 Honest limits
 
 DLP helps against accidents. It does not stop a determined insider, who can
 split, encode, translate or paraphrase data. It does not stop a model from
 describing data it was given. This is why the policy design never lets a
-detector miss allow a flow that provenance or taint would deny, and why
+detector miss allow a flow that provenance or taint would deny, unless the org
+declared that detector complete for the category (section 2.3), and why
 `restricted` scopes rely on labels and deny, not on redaction quality.
 
 ## 5. Precision and recall on a labelled corpus
@@ -791,8 +918,9 @@ the gateway work starts, not in the frozen 1.0 tree):
 - **Realistic carriers.** Chat transcripts, pasted code, stack traces, CSV
   extracts, emails, support tickets, in several languages, with values
   embedded in context.
-- **Adversarial set.** Values split by spaces or newlines, zero-width
-  characters, homoglyphs, base64 and URL encoding, values split across two
+- **Adversarial set.** Values split by spaces or newlines, every row of the
+  normalisation table (section 4.1), values in object keys, numbers and
+  log-probability arrays, base64 and URL encoding, values split across two
   messages, values split across SSE events.
 - **Negative set.** Text full of near-misses: order numbers, UUIDs, git
   hashes, version strings, phone-like product codes, Luhn-valid numbers that
@@ -949,6 +1077,16 @@ Scopes choose one of two delivery modes:
 | `window` | Stream through the sliding window | Default for `public` and `internal` sessions in which nothing is rehydrated |
 | `buffer-full` | Collect the whole response (within the bounds of section 7.4), inspect, then send it (as a single response or replayed as SSE) | **Default for sessions tainted `confidential` or `restricted` and for every response into which a value may be rehydrated** (PS-04), until the streaming path passes the adversarial tests of section 14; scopes that cannot accept partial delivery |
 
+**A secret detector never drops out because of the mode (P0Ab-8).** If an
+enabled detector of the secrets or code-secrets family has no declared maximum
+match length, every response is delivered `buffer-full`, whatever mode the scope
+chose; the decision record says why. For a detector of another family without a
+bound, `window` stays possible, and `policy lint` reports for each scope every
+enabled detector that does not run in it, by name. A detector that does not run
+is never silent. The earlier text ran such detectors "only in `buffer-full`
+responses", so in the default mode for `internal` sessions they did not run and
+nobody was told.
+
 A scope may choose `window` for `confidential` sessions only after those
 tests pass for the gateway release and the renderer in use, and only by a
 written change to its policy; the default does not change by itself.
@@ -999,7 +1137,7 @@ stated):
 | JSON nesting depth in an event or in tool arguments | 64 | Halt |
 | One open markup construct whose meaning depends on its closing delimiter (link, image, raw HTML tag, autolink), held until it closes | 2 KiB normalised characters | Neutralise the construct as inert text if the scope allows (section 9.2), otherwise halt |
 | One URL | 2 KiB (section 9.2) | Neutralise as inert text |
-| A detector's maximum match length | Declared by each detector; W is at least the largest declared length of the enabled detectors | A detector without a declared bound runs only in `buffer-full` responses |
+| A detector's maximum match length | Declared by each detector; W is at least the largest declared length of the enabled detectors | An enabled detector of the secrets or code-secrets family without a declared bound makes every response `buffer-full`; any other one without a bound does not run in `window`, and lint reports it (section 7.2, P0Ab-8) |
 | Hold buffer per text stream | max(W, construct bound, URL bound, longest live surrogate) normalised characters; raw bytes at most 8 times that | Halt |
 | Concurrent streams | 16 per principal, 1,000 per replica | A new stream beyond a limit is refused (deny), never served with smaller bounds |
 | Buffer memory | 32 MiB per principal, 256 MiB per replica, counted by reservation (below) | The response is not started (deny, before the request is sent) |
@@ -1020,7 +1158,9 @@ Behaviour on incomplete or invalid input:
   and is treated as a truncated stream (halt).
 - **JSON.** Each event's `data` must be one complete JSON value of the
   provider's schema, parsed with the depth and size limits above; an
-  incomplete or unknown-field event is a parse failure (halt). Streamed
+  incomplete value, an unknown event type or an unknown block type is a parse
+  failure (halt). An unknown member of a known object is dropped and counted, as
+  in a response that is not streamed (section 4.2, P0Ab-6). Streamed
   tool-call argument fragments are joined and parsed only when the call is
   complete (section 3.3).
 - **Markup.** Constructs are tracked across events with the renderer's
@@ -1036,11 +1176,24 @@ Behaviour on incomplete or invalid input:
 1,000 responses of 8 MiB each need about 8 GB, not 256 MiB. A counter that is
 checked only when a buffer grows therefore ends with a full replica and no rule
 for which stream has to stop. So the gateway reserves the worst case at
-admission, before the intent is written and the request is sent: 8 MiB for a
-`buffer-full` response, and the hold-buffer bound times the 16 permitted text
-streams for a windowed one. The reservation counts against the principal and the
-replica and is given back at the end. With these values one principal can hold 4
-buffered responses at a time, and a replica 32. A principal that uses up its own
+admission, before the intent is written and the request is sent. The worst case
+is the sum of everything the limits allow to be held at the same time (r1-11):
+
+| Buffer | Windowed response | `buffer-full` response |
+|---|---|---|
+| Text | 16 streams of 2,048 held characters, 8 raw bytes each: 256 KiB | 8 MiB |
+| Tool arguments, always buffered whole | 32 calls of 64 KiB: 2 MiB | 2 MiB |
+| One event being received | 256 KiB | 256 KiB |
+| Sum | 2.5 MiB | 10.25 MiB |
+
+The reservation counts against the principal and the replica and is given back at
+the end. With these values one principal can hold 3 buffered or 12 windowed
+responses at a time, and a replica 24 or 102; so the memory, not the count of
+concurrent streams in the table above, is the tighter limit. The earlier numbers
+(4 and 32 buffered responses) left out tool arguments and the event. The working
+copies of the inspection (normalised text, offset map, typed tree, restored text)
+are not in the table. The implementation measures them, adds them as a stated
+factor, and lowers the counts accordingly. A principal that uses up its own
 share stops its own next request and nobody else's. If memory runs short all the
 same, the stream that asks for more than it reserved is the one that halts, never
 another. Requests have their own limits (privacy-architecture.md section 5.1).
@@ -1094,10 +1247,27 @@ treated as `egress = open` tools and are denied by default
 (privacy-architecture.md section 5).
 
 **Tool-definition pinning (threat rows P43, P44, G19).** At approval, the
-gateway pins a SHA-256 over a canonical serialisation of the whole tool
+gateway pins a SHA-256 over a stated serialisation of the whole tool
 definition: name, description, `inputSchema` (including property
-descriptions and titles) and annotations. An unkeyed hash is fine here: this
-is the integrity of public data, not hiding. On `tools/list`, any change is
+descriptions and titles) and annotations. The server's `initialize` answer is
+pinned in the same way (adv-23; privacy-architecture.md section 4.2): its free
+text reaches the model as well. An unkeyed hash is fine here: this
+is the integrity of public data, not hiding.
+
+**Which serialisation (open; r1-12).** The requirement: two gateways, and two
+versions of one, compute the same value for the same definition, and no two
+different definitions have the same serialisation. The restricted form of
+vault-and-ledger.md section 2.4.1 can not be used as it is, because a tool schema
+contains JSON numbers (`minimum`, `maxLength`) and that form forbids them. The
+options, for the reviewer: (a) the exact bytes of the definition as received,
+where the transport gives them; the simplest, and every reordering by the server
+counts as drift; (b) RFC 8785 without the restriction, with every number that is
+not exactly representable as an IEEE 754 double refused; (c) RFC 8785 after
+numbers were turned into strings by a stated rule. Until one is chosen, (a)
+applies, because it can only report too much drift. In every option duplicate
+member names, lone surrogates and characters that section 4.1 removes make the
+definition refused.
+ On `tools/list`, any change is
 drift and removes the tool until it is re-approved, in every mode (injected
 instructions can sit in any of those fields). The pinned schema is the one
 used for argument checks. A tool name offered by two of a principal's
@@ -1228,6 +1398,21 @@ Therefore:
   encrypted under keys that the deletion destroys (section 10.4).
   Crypto-shredding supports deletion only at the granularity of its keys:
   a per-tenant key shreds a tenant, not one document.
+- **A restore must not bring a deleted document back (normative; P0Ab-9, threat
+  row P138).** A retention shorter than the deadline does not help against the
+  restore itself: until the snapshot expires, a restore puts the document into
+  the live store, with nothing that deletes it again. So every deletion is
+  written to a **deletion journal** before the deletion is confirmed to anybody.
+  The journal is kept outside the store and is never restored with it. An entry
+  holds the opaque id of the source document, the time and the tenant; no title,
+  path or text. A restored store answers no query until every entry of the
+  journal that is not older than the oldest snapshot was applied to it, chunks,
+  vectors and caches included, and a scan has found none of the ids. If the
+  journal can not be read or has a gap, the store stays closed. Entries are kept
+  for as long as a snapshot or backup exists that was taken before the deletion.
+  Whether the journal is a stream of the audit ledger or a store of its own is
+  open; in both cases its freshness is checked like that of the version record
+  (vault-and-ledger.md section 1.3.2), so an old copy of the journal is noticed.
 
 ### 10.4 Local vector-store encryption
 
@@ -1287,6 +1472,11 @@ FPE in any form is not scheduled in any wave.
    structured plain-text renderers (section 3.5, PS-03), and that
    rehydration is reauthorized at restoration time with the revocation
    epoch and the maximum authorization age of section 3.1 (PS-02).
+9. Decide whether the gateway replaces well-formed surrogates that are not in
+   the namespace of the request (section 2.2.3, adv-21). It would remove one
+   link between two sessions and would change text that a user typed.
+10. Confirm that the request field for token log-probabilities is denied by
+   default in enforcing modes (section 4.2, P0Ab-6).
 
 ## 13. Review gates
 
@@ -1311,7 +1501,11 @@ FPE in any form is not scheduled in any wave.
 **G-SEC:**
 
 - Detector engine: pattern compilation, linear-time matching, normalisation
-  and offset mapping, bounded base64 decoding.
+  and offset mapping, bounded base64 decoding; the normalisation table of
+  section 4.1 and what is removed from the forwarded text.
+- The entry *inspected* or *dropped* for every field of every wire model, and
+  the check that none is missing (section 4.2).
+- The deletion journal and its replay after a restore (section 10.3).
 - Session table: binding to (session, principal), bounds, expiry, erasure,
   exclusion from logs, metrics and crash reports.
 - Rehydration matcher, the confused-deputy checks and any fuzzy matching.
@@ -1345,7 +1539,9 @@ under test switched off must fail it).
    keeps the effective class `restricted` (defence in depth). The same holds
    for `redact` and `drop-field` while the owner's decision 6 of data-policy.md
    is open (F43). Negative control: an engine without the rule sends a
-   `restricted` part after `redact`. A request
+   `restricted` part after `redact`. A `confidential` part whose category has no
+   declared detector is denied under a flow that lowers the class, with and
+   without a detector hit (P0Ab-1). A request
    carrying a `credentials` part is denied in every enforcing mode whatever
    transform flow matches, and no mapping is created for it. A request in
    which a detector finds nothing keeps its provenance class.
@@ -1397,9 +1593,16 @@ under test switched off must fail it).
    kill switch, a client that disconnects and an upstream error end in `halted`
    with nothing more released. A detector hit in step 6 is not released in
    `transform` mode either (F15). Negative control: a build that only reverts
-   surrogates on a hit releases the detected text.
+   surrogates on a hit releases the detected text. **An e-mail address restored
+   for a principal who is cleared for it reaches that principal unchanged, in
+   `transform` and in `fail-closed` (P0Ab-3)**; a synthetic key hidden in a value
+   that was minted as an e-mail address does not. Negative controls: a build that
+   counts every hit in a restored value never delivers the address, and a build
+   that exempts every restored value delivers the key.
 7. **Concurrent sessions (PS-02, PS-05).** Parallel requests in one session
-   that carry the same value get one surrogate; concurrent draws never
+   that carry the same value get one surrogate; values that differ in one code
+   point (a Cyrillic letter, a zero-width character, upper case) get different
+   ones, and each is restored as itself (P0Ab-4); concurrent draws never
    insert a duplicate identifier; a revocation concurrent with a restoration
    is never lost (the restoration is reauthorized or not released);
    per-session bounds hold under concurrency.
@@ -1415,3 +1618,18 @@ under test switched off must fail it).
    input equal to a live format-shaped surrogate retires the mapping and that
    surrogate is never restored again; a surrogate string presented to another namespace
    is plain text even when the identifier happens to exist there.
+9. **Every field (P0Ab-6, P0Ab-8, adv-14).** A synthetic value is put into every
+   string, number and object key of every request and response model, one at a
+   time, and into token log-probabilities split at every token; each is detected
+   or does not leave. An unknown response member is dropped and counted in
+   streaming and non-streaming form; an unknown event type halts. Each row of the
+   normalisation table is tested for matching and for what is forwarded. With a
+   secret detector without a declared bound, an `internal` session gets
+   `buffer-full`. Negative controls: a build that inspects text fields only
+   passes the number and the key; a build that skips the unbounded detector in
+   `window` releases the synthetic key.
+10. **Restore of the vector store (P0Ab-9).** A document is deleted after a
+   snapshot; the snapshot is restored. No query returns the document, and no
+   query is answered before the journal was applied; with the journal missing or
+   older than the last confirmed entry the store stays closed. Negative control: a
+   store that answers directly after the restore returns the document.
