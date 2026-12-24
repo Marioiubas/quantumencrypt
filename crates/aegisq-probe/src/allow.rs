@@ -27,6 +27,7 @@
 //! specification, including the single-address rule the probe follows, is
 //! docs/ALLOWLIST.md.
 
+use aegisq_core::untrusted::safe_identifier;
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -191,23 +192,41 @@ pub struct AllowList {
     pub proxies: Vec<Proxy>,
 }
 
+/// `ip` in the form the probe connects to, or `None` when it does not name
+/// one host: unspecified, multicast and broadcast addresses, also written as
+/// IPv4-mapped IPv6 (`::ffff:0.0.0.0`), which the system connects to as the
+/// IPv4 address. The one rule for hosts, pins and DNS answers (U6-F7).
+pub(crate) fn one_host(ip: IpAddr) -> Option<IpAddr> {
+    let ip = ip.to_canonical();
+    let broadcast = matches!(ip, IpAddr::V4(v4) if v4.is_broadcast());
+    (!ip.is_unspecified() && !ip.is_multicast() && !broadcast).then_some(ip)
+}
+
+/// Checks a host and gives it in the spelling endpoints are compared in. The
+/// errors here and in [`validate_pin`] do not repeat the value: a credential
+/// written on the wrong line is a likely mistake, and the entry's number says
+/// where to look (U6-F8).
 fn validate_host(host: &str) -> Result<String, String> {
     let h = host.trim();
     let bare = h.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = bare.parse::<IpAddr>() {
         // The canonical spelling (RFC 5952 for IPv6: lower case, shortest
-        // form), so one address written two ways is one endpoint, and
-        // `select` finds it however the request spells it.
-        return Ok(ip.to_string());
+        // form; IPv4 for an IPv4-mapped address), so one address written two
+        // ways is one endpoint, and `select` finds it however the request
+        // spells it.
+        return match one_host(ip) {
+            Some(ip) => Ok(ip.to_string()),
+            None => Err("host is an unspecified, multicast or broadcast address, which does not name one host".into()),
+        };
     }
     if h.is_empty() || h.len() > 253 {
         return Err("host must be 1 to 253 characters".into());
     }
     if h.contains("://") || h.contains('/') {
-        return Err(format!("'{h}' looks like a URL or a CIDR range; give one host name or IP address"));
+        return Err("host looks like a URL or a CIDR range; give one host name or IP address".into());
     }
     if h.contains('*') {
-        return Err(format!("'{h}' contains a wildcard; list each host explicitly"));
+        return Err("host contains a wildcard; list each host explicitly".into());
     }
     // `getaddrinfo` reads numeric shorthand the way `inet_aton` does
     // (`010.0.0.1` is 8.0.0.1, `127.1` and `2130706433` are 127.0.0.1), so
@@ -224,7 +243,7 @@ fn validate_host(host: &str) -> Result<String, String> {
     };
     let last = h.trim_end_matches('.').rsplit('.').next().unwrap_or("");
     if numeric(last) || h.split('.').filter(|l| !l.is_empty()).all(numeric) {
-        return Err(format!("'{h}' is neither a standard IP address nor a host name; write an IPv4 address as four decimal octets"));
+        return Err("host is neither a standard IP address nor a host name; write an IPv4 address as four decimal octets".into());
     }
     let ok = h.split('.').all(|label| {
         !label.is_empty()
@@ -234,7 +253,7 @@ fn validate_host(host: &str) -> Result<String, String> {
             && !label.ends_with('-')
     });
     if !ok {
-        return Err(format!("'{h}' is not a valid host name"));
+        return Err("host is not a valid host name".into());
     }
     Ok(h.to_ascii_lowercase())
 }
@@ -245,14 +264,11 @@ fn validate_host(host: &str) -> Result<String, String> {
 fn validate_pin(addr: &str, host: &str) -> Result<IpAddr, String> {
     let a = addr.trim();
     let bare = a.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(a);
-    let ip: IpAddr = bare.parse().map_err(|_| format!("address '{a}' is not one IPv4 or IPv6 address"))?;
-    let broadcast = matches!(ip, IpAddr::V4(v4) if v4.is_broadcast());
-    if ip.is_unspecified() || ip.is_multicast() || broadcast {
-        return Err(format!("address '{a}' does not name one host"));
-    }
+    let ip: IpAddr = bare.parse().map_err(|_| "address is not one IPv4 or IPv6 address")?;
+    let ip = one_host(ip).ok_or("address does not name one host")?;
     if let Ok(literal) = host.parse::<IpAddr>() {
         if literal != ip {
-            return Err(format!("address '{a}' differs from host '{host}', which is itself an address"));
+            return Err(format!("address {ip} differs from host {literal}, which is itself an address"));
         }
     }
     Ok(ip)
@@ -279,10 +295,7 @@ fn proxy_from(e: ProxyEntry) -> Result<Proxy, String> {
             .into());
     }
     if !valid_proxy_name(&e.name) {
-        return Err(format!(
-            "name {:?} must be 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit",
-            e.name.chars().take(64).collect::<String>()
-        ));
+        return Err("name must be 1 to 64 letters, digits, '.', '_' or '-', starting with a letter or digit".into());
     }
     if e.port == 0 {
         return Err("port 0 is not a valid proxy".into());
@@ -322,9 +335,10 @@ fn proxy_from(e: ProxyEntry) -> Result<Proxy, String> {
 
 /// A TOML error as `line L, column C: message`, without the source excerpt
 /// the toml crate's own rendering quotes (it could hold a credential someone
-/// wrote by mistake).
+/// wrote by mistake), and without any value or unexpected name that the
+/// message itself quotes ([`without_values`]).
 fn parse_error(text: &str, e: &toml::de::Error) -> String {
-    let msg = e.message().trim();
+    let msg = without_values(e.message());
     match e.span() {
         Some(span) => {
             let before = &text.as_bytes()[..span.start.min(text.len())];
@@ -332,8 +346,40 @@ fn parse_error(text: &str, e: &toml::de::Error) -> String {
             let col = before.iter().rev().take_while(|&&b| b != b'\n').count() + 1;
             format!("line {line}, column {col}: {msg}")
         }
-        None => msg.to_string(),
+        None => msg,
     }
+}
+
+/// A message of the toml crate without what it quotes from the file. A syntax
+/// error quotes nothing but a repeated key: it names the kind of token and
+/// what was expected. The others start with one of the words below. An unknown key is shown when
+/// it looks like one, since a misspelt key is the usual cause.
+fn without_values(msg: &str) -> String {
+    let msg = msg.trim();
+    // The part after the value is serde's own text, so the last match is it.
+    let expected = |what: &str| match msg.rsplit_once(", expected ") {
+        Some((_, e)) => format!("{what}, expected {e}"),
+        None => what.to_string(),
+    };
+    for what in ["invalid type", "invalid value", "invalid length", "unknown variant"] {
+        if msg.starts_with(what) {
+            return expected(what);
+        }
+    }
+    if let Some(rest) = msg.strip_prefix("unknown field `") {
+        let key_like = |k: &&str| (1..=24).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_lowercase() || matches!(b, b'_' | b'-'));
+        return match rest.split('`').next().filter(key_like) {
+            Some(key) => expected(&format!("unknown field `{key}`")),
+            None => expected("unknown field"),
+        };
+    }
+    // Two syntax errors end with a key of the file, which may hold anything.
+    let (msg, end) = match (msg.find("duplicate key `"), msg.find("dotted key `")) {
+        (Some(at), _) => (&msg[..at], "duplicate key"),
+        (None, Some(at)) => (&msg[..at], "a dotted key extends something that is not a table"),
+        (None, None) => (msg, ""),
+    };
+    msg.lines().chain((!end.is_empty()).then_some(end)).collect::<Vec<_>>().join("; ")
 }
 
 impl AllowList {
@@ -373,9 +419,10 @@ impl AllowList {
                 Some(name) => match proxy_at.get(&name) {
                     Some(&at) => Some(proxies[at].clone()),
                     None => {
-                        let shown: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+                        // Shown only when it could be a proxy's name.
+                        let shown = if valid_proxy_name(&name) { format!("proxy '{name}'") } else { "its proxy".into() };
                         return Err(invalid(format!(
-                            "proxy '{shown}' is not a [[proxy]] entry of this allow-list; a proxy must itself be allow-listed"
+                            "{shown} is not a [[proxy]] entry of this allow-list; a proxy must itself be allow-listed"
                         )));
                     }
                 },
@@ -423,7 +470,7 @@ impl AllowList {
         for r in requested {
             let matches = index.matching(r);
             if matches.is_empty() {
-                return Err(AllowListError::NotAllowed(r.clone()));
+                return Err(AllowListError::NotAllowed(safe_identifier(r, 256)));
             }
             for &at in matches {
                 if taken.insert(at) {
@@ -467,13 +514,17 @@ impl Index {
 }
 
 /// A request in lower case, with a bracketed IPv6 address in its canonical
-/// spelling, to compare with entries (whose IP hosts are canonical).
+/// spelling (an IPv4-mapped one as IPv4), to compare with entries, whose IP
+/// hosts are canonical.
 fn canonical_request(request: &str) -> String {
     let lower = request.trim().to_ascii_lowercase();
     if let (Some(open), Some(close)) = (lower.find('['), lower.find(']')) {
         if open < close {
             if let Ok(ip) = lower[open + 1..close].parse::<std::net::Ipv6Addr>() {
-                return format!("{}{}{}", &lower[..=open], ip, &lower[close..]);
+                return match ip.to_canonical() {
+                    IpAddr::V4(ip) => format!("{}{ip}{}", &lower[..open], &lower[close + 1..]),
+                    IpAddr::V6(ip) => format!("{}{ip}{}", &lower[..=open], &lower[close..]),
+                };
             }
         }
     }
@@ -582,5 +633,103 @@ mod tests {
         assert!(e.contains("line 6, column 1"), "{e}");
         assert!(e.contains("unknown field `token`"), "{e}");
         assert!(!e.contains("Zm9vYmFyLXNlY3JldA"), "{e}");
+    }
+
+    fn target(host: &str, more: &str) -> String {
+        format!("[[target]]\nhost = \"{host}\"\nport = 443\nprotocol = \"tls\"\n{more}")
+    }
+
+    /// U6-F7: `::ffff:0.0.0.0` passed as a pin and reached the local host,
+    /// and a host was not checked at all.
+    #[test]
+    fn an_address_that_names_no_single_host_is_refused_in_every_spelling() {
+        for ip in [
+            "0.0.0.0",
+            "::",
+            "255.255.255.255",
+            "224.0.0.1",
+            "ff02::1",
+            "::ffff:0.0.0.0",
+            "::ffff:0:0",
+            "::ffff:255.255.255.255",
+            "::ffff:239.1.2.3",
+        ] {
+            for text in [target(ip, ""), target(&format!("[{ip}]"), ""), target("a.example", &format!("address = \"{ip}\"\n"))] {
+                let e = AllowList::from_toml(&text).expect_err(ip).to_string();
+                assert!(e.contains("does not name one host"), "{ip}: {e}");
+            }
+            let proxy = format!("[[proxy]]\nname = \"p\"\nprotocol = \"socks5\"\nhost = \"{ip}\"\nport = 1080\n");
+            assert!(AllowList::from_toml(&(target("a.example", "") + &proxy)).is_err(), "{ip}");
+        }
+    }
+
+    #[test]
+    fn an_ipv4_mapped_address_is_the_ipv4_address() {
+        let a = AllowList::from_toml(&target("::ffff:10.0.0.5", "address = \"10.0.0.5\"\n")).unwrap();
+        assert_eq!(a.targets[0].to_string(), "tls://10.0.0.5:443");
+        assert_eq!(a.targets[0].address, Some("10.0.0.5".parse().unwrap()));
+        for r in ["10.0.0.5:443", "tls://10.0.0.5:443", "tls://[::ffff:10.0.0.5]:443", "[::FFFF:a00:5]:443"] {
+            assert_eq!(a.select(&[r.into()]).unwrap(), a.targets, "{r}");
+        }
+        assert!(a.select(&["[::ffff:10.0.0.6]:443".into()]).is_err());
+        // One endpoint, so a second pin for it is a contradiction.
+        let twice = target("::ffff:10.0.0.5", "proxy = \"p\"\n") + &target("10.0.0.5", "");
+        let proxy = "[[proxy]]\nname = \"p\"\nprotocol = \"socks5\"\nhost = \"10.0.0.1\"\nport = 1080\n";
+        assert!(AllowList::from_toml(&(twice + proxy)).unwrap_err().to_string().contains("twice"));
+    }
+
+    /// U6-F8: whatever is written in the wrong place, the error does not
+    /// repeat it.
+    #[test]
+    fn no_error_repeats_a_value_of_the_file() {
+        let secret = "Hunter2-tr0ub4dor";
+        let odd = "Hunter2 tr0ub4dor*/";
+        let entry = |host: &str, port: &str, protocol: &str| format!("[[target]]\nhost = {host}\nport = {port}\nprotocol = {protocol}\n");
+        let q = |s: &str| format!("\"{s}\"");
+        let proxy = |name: &str, host: &str, more: &str| {
+            format!("[[proxy]]\nname = {name}\nprotocol = \"socks5\"\nhost = {host}\nport = 1080\n{more}")
+        };
+        let good = entry("\"a.example\"", "443", "\"tls\"");
+        let mut files = vec![
+            entry("\"a.example\"", &q(secret), "\"tls\""),
+            entry("\"a.example\"", "443", &q(secret)),
+            entry("\"a.example\"", "443", &q(&format!("{secret}, expected {secret}"))),
+            entry(&q(&format!("{secret}_")), "443", "\"tls\""),
+            entry(&q(odd), "443", "\"tls\""),
+            entry(&q(&format!("https://{secret}")), "443", "\"tls\""),
+            entry(&q(&format!("{secret}.1")), "443", "\"tls\""),
+            entry(secret, "443", "\"tls\""),
+            format!("{good}address = {}\n", q(secret)),
+            format!("{good}proxy = {}\n", q(odd)),
+            format!("{good}{secret} = 1\n"),
+            format!("{good}{secret} = 1\n{secret} = 2\n"),
+            format!("{good}host.{secret} = 1\n"),
+            format!("{good}\"{secret}\n"),
+            format!("[{secret}]\n[{secret}]\n"),
+            format!("[\"a\\n{secret}\"]\n[\"a\\n{secret}\"]\n"),
+            format!("target = {}\n", q(secret)),
+        ];
+        files.push(good.clone() + &proxy(&q(odd), "\"10.0.0.1\"", ""));
+        files.push(good.clone() + &proxy("\"p\"", &q(odd), ""));
+        files.push(good.clone() + &proxy("\"p\"", "\"10.0.0.1\"", &format!("password = {}\n", q(secret))));
+        files.push(good.clone() + &proxy("\"p\"", "\"10.0.0.1\"", &format!("username_env = {}\npassword_env = \"P\"\n", q(secret))));
+        for f in files {
+            let e = AllowList::from_toml(&f).expect_err(&f).to_string();
+            for part in ["Hunter2", "tr0ub4dor", "\n"] {
+                assert!(!e.contains(part), "{f}\n{e}");
+            }
+        }
+        // The kind, the position and what was expected are still there.
+        let e = AllowList::from_toml(&entry("\"a.example\"", "443", &q(secret))).unwrap_err().to_string();
+        assert!(e.contains("line 4, column 12: unknown variant, expected one of `tls`"), "{e}");
+        let e = AllowList::from_toml(&entry("\"a.example\"", "99999", "\"tls\"")).unwrap_err().to_string();
+        assert!(e.contains("invalid value, expected u16"), "{e}");
+    }
+
+    #[test]
+    fn a_refused_request_is_shown_without_control_characters() {
+        let a = AllowList::from_toml(LIST).unwrap();
+        let e = a.select(&["evil\u{1b}[31m\u{202e}.example:443".into()]).unwrap_err().to_string();
+        assert!(e.contains("evil") && !e.contains(aegisq_core::untrusted::is_unsafe_char), "{e:?}");
     }
 }
