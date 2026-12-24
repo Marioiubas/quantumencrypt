@@ -78,6 +78,8 @@ pub fn run(a: ProbeArgs) -> Result<ExitCode> {
         serde_json::to_value(&result.stats)?,
         result.warnings,
     );
+    // `probe` reads only a file named with --config.
+    report = report.with_policy_origin(aegisq_policy::PolicyOrigin::NamedFile);
     report.live_probe = true;
     emit(&report, &a.out, false)
 }

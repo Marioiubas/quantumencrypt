@@ -97,15 +97,33 @@ pub fn assign_fingerprints(findings: &mut [AssessedFinding]) {
     }
 }
 
+/// How bad a status is for something that has several parts, the worst
+/// first. An unknown part comes before every safe one: a whole is not safe
+/// because the parts that were recognised are.
+fn severity(s: QuantumStatus) -> u8 {
+    match s {
+        QuantumStatus::ClassicallyBroken => 0,
+        QuantumStatus::QuantumVulnerable => 1,
+        QuantumStatus::Unknown => 2,
+        QuantumStatus::ReducedMargin => 3,
+        QuantumStatus::Hybrid => 4,
+        QuantumStatus::QuantumResistant => 5,
+    }
+}
+
+/// The worst of the statuses of the parts of one thing; `Unknown` without
+/// any part.
+pub fn worst_status(parts: impl IntoIterator<Item = QuantumStatus>) -> QuantumStatus {
+    parts.into_iter().min_by_key(|s| severity(*s)).unwrap_or(QuantumStatus::Unknown)
+}
+
 /// Effective quantum status of a finding.
 pub fn effective_status(f: &Finding) -> QuantumStatus {
     match &f.asset {
-        AssetKind::Certificate(c) => [c.signature_algorithm.as_ref(), c.public_key_algorithm.as_ref()]
-            .into_iter()
-            .flatten()
-            .map(|a| a.status)
-            .min()
-            .unwrap_or(QuantumStatus::Unknown),
+        // An algorithm that was not recognised is unknown, and it counts.
+        AssetKind::Certificate(c) => {
+            worst_status([&c.signature_algorithm, &c.public_key_algorithm].map(|a| a.as_ref().map_or(QuantumStatus::Unknown, |a| a.status)))
+        }
         AssetKind::Protocol(p) => {
             if !p.weak_versions.is_empty() {
                 QuantumStatus::ClassicallyBroken

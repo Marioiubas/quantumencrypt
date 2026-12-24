@@ -299,6 +299,7 @@ fn diff_flags_are_pinned() {
         "-o, --output <value>",
         "--include-unchanged",
         "--fail-on-new <value>",
+        "--allow-incomplete",
         "--reproducible",
     ];
     // Outside the contract while experimental-signing is off by default.

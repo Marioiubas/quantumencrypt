@@ -15,12 +15,14 @@
 //! renamed file shows up as one resolved and one new finding.
 
 use crate::cbom_in::{self, CbomError};
+use crate::json_in::{json_error, Obj};
 use crate::{Summary, SCHEMA_VERSION};
-use aegisq_core::{AiAsset, AiKind, AiRoute};
-use aegisq_policy::{assign_fingerprints, AssessedFinding, Priority};
+use aegisq_core::untrusted::{markdown_code, markdown_text, safe_name, safe_text, terminal_document, MAX_MESSAGE};
+use aegisq_core::{AiAsset, AiKind, AiRoute, QuantumStatus};
+use aegisq_policy::{assign_fingerprints, worst_status, AssessedFinding, EvidenceCoverage, PolicyOrigin, Priority};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 
 /// The parts of an AegisQ JSON report that a diff needs.
@@ -41,6 +43,16 @@ pub struct Snapshot {
     pub version: String,
     #[serde(default)]
     pub assumptions: serde_json::Value,
+    /// Whether the scan was complete, when the report says so: not for a
+    /// report from before 1.1, a live probe or another tool's CBOM.
+    #[serde(default)]
+    pub coverage: Option<EvidenceCoverage>,
+    #[serde(default)]
+    pub policy_source: Option<String>,
+    /// Where the scan's `aegisq.toml` came from. `None`: no file, or a
+    /// report that does not say.
+    #[serde(default, deserialize_with = "policy_origin")]
+    pub policy_origin: Option<PolicyOrigin>,
     pub findings: Vec<AssessedFinding>,
     /// The report's `ai_assets` (`aegisq scan --ai`; experimental,
     /// UNREVIEWED): `None` when AI discovery did not run, and for a CBOM.
@@ -56,6 +68,11 @@ pub struct Snapshot {
     /// Things the reader left out or had to assume, for the diff's warnings.
     #[serde(skip)]
     pub notes: Vec<String>,
+}
+
+/// An origin a later version may add is one this one cannot vouch for.
+fn policy_origin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PolicyOrigin>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.as_deref().and_then(PolicyOrigin::parse))
 }
 
 /// The `ai_assets` of a report, as far as this AegisQ can read them. An
@@ -122,7 +139,7 @@ pub enum SnapshotError {
 impl std::fmt::Display for SnapshotError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SnapshotError::Json(e) => write!(f, "not an AegisQ JSON report or a CycloneDX CBOM: {e}"),
+            SnapshotError::Json(e) => write!(f, "not an AegisQ JSON report or a CycloneDX CBOM: {}", json_error(e)),
             SnapshotError::Cbom(e) => write!(f, "{e}"),
         }
     }
@@ -138,6 +155,9 @@ struct Sniff {
     bom_format: Option<serde::de::IgnoredAny>,
 }
 
+/// How the error for a report of another major version starts.
+pub(crate) const UNSUPPORTED_SCHEMA: &str = "unsupported schema_version ";
+
 impl Snapshot {
     /// Parse an AegisQ JSON report. Fingerprints are always recomputed, so
     /// reports from any version of the tool compare consistently.
@@ -145,7 +165,8 @@ impl Snapshot {
         let mut snap: Snapshot = serde_json::from_str(s)?;
         if let Some(v) = snap.schema_version.as_deref().filter(|v| *v != SCHEMA_VERSION) {
             return Err(serde::de::Error::custom(format!(
-                "unsupported schema_version {v:?}: this AegisQ reads schema_version {SCHEMA_VERSION:?} and reports without one"
+                "{UNSUPPORTED_SCHEMA}{:?}: this AegisQ reads schema_version {SCHEMA_VERSION:?} and reports without one",
+                safe_name(v)
             )));
         }
         assign_fingerprints(&mut snap.findings);
@@ -160,7 +181,7 @@ impl Snapshot {
     /// [`crate::cbom_in::read`] with its size cap; anything else must be a
     /// native report ([`Snapshot::from_json`]).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SnapshotError> {
-        let sniff: Sniff = serde_json::from_slice(bytes).map_err(SnapshotError::Json)?;
+        let Obj(sniff): Obj<Sniff> = serde_json::from_slice(bytes).map_err(SnapshotError::Json)?;
         if sniff.bom_format.is_some() {
             return cbom_in::read(bytes).map_err(SnapshotError::Cbom);
         }
@@ -174,17 +195,19 @@ impl Snapshot {
 pub enum Change {
     /// Present now, absent before.
     New,
-    /// Present in both, at a more urgent priority now.
+    /// Present in both, at a more urgent priority now, or at the same one
+    /// with a worse quantum status.
     Worsened,
     /// Suppressed before, active now.
     Unsuppressed,
     /// Newly suppressed with `aegisq:ignore`, whether or not it existed before.
     Suppressed,
-    /// Present in both, at a less urgent priority now.
+    /// Present in both, at a less urgent priority now, or at the same one
+    /// with a better quantum status.
     Improved,
     /// Present before, no longer detected.
     Resolved,
-    /// Present in both at the same priority.
+    /// Present in both at the same priority and status.
     Unchanged,
 }
 
@@ -215,6 +238,9 @@ pub struct Entry {
     /// Location in the newer scan, or in the older one for resolved findings.
     pub location: String,
     pub status: String,
+    /// The quantum status in the older scan, when it was another one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_before: Option<String>,
     pub priority_before: Option<Priority>,
     pub priority_after: Option<Priority>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -233,6 +259,11 @@ impl Entry {
 pub struct Side {
     pub subject: String,
     pub generated: String,
+    /// Whether the scan analysed everything in its declared scope. Absent
+    /// when the report does not say. What is missing from an incomplete one
+    /// proves nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage_complete: Option<bool>,
     pub summary: Summary,
 }
 
@@ -490,16 +521,99 @@ fn ai_detail(e: &AiEntry) -> String {
         .join(", ")
 }
 
-fn entry(change: Change, f: &AssessedFinding, before: Option<Priority>, after: Option<Priority>) -> Entry {
+fn entry(change: Change, f: &AssessedFinding, before: Option<&AssessedFinding>, after: Option<&AssessedFinding>) -> Entry {
+    let status = f.assessment.status;
     Entry {
         change,
         fingerprint: f.fingerprint.clone(),
         asset: f.finding.name(),
         location: f.finding.location.to_string(),
-        status: f.assessment.status.label().to_string(),
-        priority_before: before,
-        priority_after: after,
+        status: status.label().to_string(),
+        status_before: before.map(|b| b.assessment.status).filter(|s| *s != status).map(|s| s.label().to_string()),
+        priority_before: before.map(|b| b.assessment.priority),
+        priority_after: after.map(|a| a.assessment.priority),
         suppression_reason: f.finding.suppressed.clone(),
+    }
+}
+
+/// How a finding that is active in both scans changed: by priority, and at
+/// the same priority by quantum status (a protocol that no longer offers the
+/// hybrid group can stay `low`).
+fn moved(before: &AssessedFinding, after: &AssessedFinding) -> Change {
+    let ((pb, sb), (pa, sa)) = [before, after].map(|f| (f.assessment.priority, f.assessment.status)).into();
+    let worse = |x: QuantumStatus, y: QuantumStatus| x != y && worst_status([x, y]) == x;
+    match pa.cmp(&pb) {
+        std::cmp::Ordering::Less => Change::Worsened,
+        std::cmp::Ordering::Greater => Change::Improved,
+        _ if worse(sa, sb) => Change::Worsened,
+        _ if worse(sb, sa) => Change::Improved,
+        _ => Change::Unchanged,
+    }
+}
+
+/// The active findings of `after` that are new although their fingerprint
+/// is not. A fingerprint numbers equal findings of one file by line, so when
+/// a new one is inserted above an old one, and the old one is suppressed,
+/// the new one takes the old one's number and the pair reads as "one
+/// unchanged, one suppressed". What does not lie is the count: suppressing
+/// findings takes as many away from the active ones. Any active finding above
+/// that is new. Which one it is cannot always be told; one whose evidence the
+/// older scan did not have comes first, then the most urgent.
+fn hidden_by_suppression<'a>(before: &'a Snapshot, after: &'a Snapshot, old: &BTreeMap<&str, &AssessedFinding>) -> BTreeSet<&'a str> {
+    #[derive(Default)]
+    struct Group<'a> {
+        before: Vec<&'a AssessedFinding>,
+        after: Vec<&'a AssessedFinding>,
+    }
+    fn key(f: &AssessedFinding) -> String {
+        let f = &f.finding;
+        format!("{:?}", (&f.location.path, f.name(), f.algorithm.as_ref().map(|a| a.id()), f.usage.label()))
+    }
+    if !after.findings.iter().any(|f| !f.is_active()) {
+        return BTreeSet::new();
+    }
+    let mut groups: HashMap<String, Group> = HashMap::new();
+    let mut key_of: HashMap<&str, String> = HashMap::new();
+    for f in &after.findings {
+        let k = key(f);
+        key_of.insert(&f.fingerprint, k.clone());
+        groups.entry(k).or_default().after.push(f);
+    }
+    // A CBOM can spell a name differently from the JSON of the same scan, so
+    // a finding both have goes where the later one is.
+    for f in &before.findings {
+        let k = key_of.get(f.fingerprint.as_str()).cloned().unwrap_or_else(|| key(f));
+        if let Some(g) = groups.get_mut(&k) {
+            g.before.push(f);
+        }
+    }
+    let mut out = BTreeSet::new();
+    for g in groups.values() {
+        let count = |v: &[&AssessedFinding]| {
+            let active = v.iter().filter(|f| f.is_active()).count();
+            (active, v.len() - active)
+        };
+        let ((active_before, silent_before), (active_after, silent_after)) = (count(&g.before), count(&g.after));
+        let silenced = silent_after.saturating_sub(silent_before);
+        if silenced == 0 {
+            continue;
+        }
+        let is_known = |f: &AssessedFinding| old.get(f.fingerprint.as_str()).is_some_and(|b| b.is_active());
+        let (mut known, reported): (Vec<&AssessedFinding>, Vec<_>) = g.after.iter().filter(|f| f.is_active()).partition(|f| is_known(f));
+        let surplus = active_after.saturating_sub(active_before.saturating_sub(silenced)).saturating_sub(reported.len());
+        let seen: BTreeSet<&str> = g.before.iter().filter(|f| f.is_active()).map(|f| f.finding.evidence.as_str()).collect();
+        known.sort_by_key(|f| (seen.contains(f.finding.evidence.as_str()), f.assessment.priority, f.finding.location.line));
+        out.extend(known.iter().take(surplus).map(|f| f.fingerprint.as_str()));
+    }
+    out
+}
+
+fn side(s: &Snapshot) -> Side {
+    Side {
+        subject: s.subject.clone(),
+        generated: s.generated.clone(),
+        coverage_complete: s.coverage.as_ref().map(|c| c.complete),
+        summary: Summary::of(&s.findings),
     }
 }
 
@@ -508,6 +622,7 @@ fn entry(change: Change, f: &AssessedFinding, before: Option<Priority>, after: O
 pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Diff {
     let old: BTreeMap<&str, &AssessedFinding> = before.findings.iter().map(|f| (f.fingerprint.as_str(), f)).collect();
     let new: BTreeMap<&str, &AssessedFinding> = after.findings.iter().map(|f| (f.fingerprint.as_str(), f)).collect();
+    let hidden = hidden_by_suppression(before, after, &old);
     let mut entries = Vec::new();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for c in
@@ -517,21 +632,16 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
     }
 
     for (fp, a) in &new {
-        let pa = a.assessment.priority;
         let e = match old.get(fp) {
-            None if a.is_active() => entry(Change::New, a, None, Some(pa)),
-            None => entry(Change::Suppressed, a, None, Some(pa)),
-            Some(b) => {
-                let pb = b.assessment.priority;
-                match (b.is_active(), a.is_active()) {
-                    (true, false) => entry(Change::Suppressed, a, Some(pb), Some(pa)),
-                    (false, true) => entry(Change::Unsuppressed, a, Some(pb), Some(pa)),
-                    (false, false) => continue,
-                    (true, true) if pa < pb => entry(Change::Worsened, a, Some(pb), Some(pa)),
-                    (true, true) if pa > pb => entry(Change::Improved, a, Some(pb), Some(pa)),
-                    (true, true) => entry(Change::Unchanged, a, Some(pb), Some(pa)),
-                }
-            }
+            None if a.is_active() => entry(Change::New, a, None, Some(a)),
+            None => entry(Change::Suppressed, a, None, Some(a)),
+            Some(_) if hidden.contains(fp) => entry(Change::New, a, None, Some(a)),
+            Some(b) => match (b.is_active(), a.is_active()) {
+                (true, false) => entry(Change::Suppressed, a, Some(b), Some(a)),
+                (false, true) => entry(Change::Unsuppressed, a, Some(b), Some(a)),
+                (false, false) => continue,
+                (true, true) => entry(moved(b, a), a, Some(b), Some(a)),
+            },
         };
         *counts.entry(e.change.label().into()).or_default() += 1;
         if e.change != Change::Unchanged || include_unchanged {
@@ -541,7 +651,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
     for (fp, b) in &old {
         if !new.contains_key(fp) && b.is_active() {
             *counts.entry(Change::Resolved.label().into()).or_default() += 1;
-            entries.push(entry(Change::Resolved, b, Some(b.assessment.priority), None));
+            entries.push(entry(Change::Resolved, b, Some(b), None));
         }
     }
     entries.sort_by(|x, y| {
@@ -554,6 +664,21 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
     });
 
     let mut warnings = Vec::new();
+    for (snap, side, means) in [
+        (before, "earlier", "A finding shown as new may have been there before."),
+        (after, "later", "A finding shown as resolved, or one that is not shown, may be in what was not analysed."),
+    ] {
+        if let Some(c) = snap.coverage.as_ref().filter(|c| !c.complete) {
+            warnings.push(format!("The {side} scan is incomplete, so its evidence is inconclusive: {}. {means}", c.why()));
+        }
+    }
+    if !hidden.is_empty() {
+        warnings.push(format!(
+            "{} finding(s) are shown as new because findings of the same kind in the same file were suppressed and as many active ones \
+             remain. Which of them is the new one cannot always be told.",
+            hidden.len()
+        ));
+    }
     let best_effort = before.best_effort || after.best_effort;
     if best_effort {
         warnings.push(
@@ -587,8 +712,8 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         tool: "aegisq",
         schema_version: SCHEMA_VERSION,
         version: aegisq_core::VERSION,
-        before: Side { subject: before.subject.clone(), generated: before.generated.clone(), summary: Summary::of(&before.findings) },
-        after: Side { subject: after.subject.clone(), generated: after.generated.clone(), summary: Summary::of(&after.findings) },
+        before: side(before),
+        after: side(after),
         counts,
         entries,
         warnings,
@@ -607,6 +732,12 @@ impl Diff {
         self.entries.iter().filter(|e| e.change.is_regression() && e.priority() <= threshold).count()
     }
 
+    /// The later scan says that it was incomplete: what this diff does not
+    /// show may be in what was not analysed.
+    pub fn is_inconclusive(&self) -> bool {
+        self.after.coverage_complete == Some(false)
+    }
+
     pub fn to_json(&self) -> String {
         crate::pretty_json(self)
     }
@@ -617,6 +748,19 @@ fn movement(e: &Entry) -> String {
         (Some(b), Some(a)) if a != b => format!("{} → {}", b.label(), a.label()),
         _ => e.priority().label().to_string(),
     }
+}
+
+/// How the status changed, when it did: `hybrid-pq → quantum-vulnerable`.
+fn status_movement(e: &Entry) -> String {
+    match &e.status_before {
+        Some(b) => format!("{b} → {}", e.status),
+        None => e.status.clone(),
+    }
+}
+
+/// Text of a report or CBOM in the terminal output.
+fn shown(s: &str) -> String {
+    safe_text(s, MAX_MESSAGE)
 }
 
 const HEADLINE: [Priority; 4] = [Priority::Critical, Priority::High, Priority::Medium, Priority::Low];
@@ -636,7 +780,11 @@ pub fn to_text(d: &Diff) -> String {
     let _ = writeln!(
         o,
         "AegisQ diff {}: {} ({}) → {} ({})",
-        d.version, d.before.subject, d.before.generated, d.after.subject, d.after.generated
+        d.version,
+        shown(&d.before.subject),
+        shown(&d.before.generated),
+        shown(&d.after.subject),
+        shown(&d.after.generated)
     );
     let _ = writeln!(o);
     let _ = writeln!(o, "  need action   {}", delta(b.action_required, a.action_required));
@@ -660,9 +808,15 @@ pub fn to_text(d: &Diff) -> String {
         let _ = writeln!(o);
         let _ = writeln!(o, "  {:<12} {:<20} {:<34} LOCATION", "CHANGE", "PRIORITY", "ASSET");
         for e in &d.entries {
-            let asset: String =
-                if e.asset.chars().count() > 34 { e.asset.chars().take(33).collect::<String>() + "…" } else { e.asset.clone() };
-            let _ = writeln!(o, "  {:<12} {:<20} {:<34} {}", e.change.label(), movement(e), asset, e.location);
+            let status = if e.status_before.is_some() { format!("  ({})", status_movement(e)) } else { String::new() };
+            let _ = writeln!(
+                o,
+                "  {:<12} {:<20} {:<34} {}{status}",
+                e.change.label(),
+                movement(e),
+                safe_text(&e.asset, 34),
+                shown(&e.location)
+            );
         }
     }
     if let Some(ai) = &d.ai {
@@ -673,39 +827,33 @@ pub fn to_text(d: &Diff) -> String {
             let _ = writeln!(o);
             let _ = writeln!(o, "  {:<12} {:<44} LOCATION", "CHANGE", "ASSET");
             for e in &ai.entries {
-                let asset: String =
-                    if e.asset.chars().count() > 44 { e.asset.chars().take(43).collect::<String>() + "…" } else { e.asset.clone() };
                 let detail = ai_detail(e);
                 let detail = if detail.is_empty() { String::new() } else { format!("  ({detail})") };
-                let _ = writeln!(o, "  {:<12} {:<44} {}{detail}", e.change.label(), asset, e.location);
+                let _ = writeln!(o, "  {:<12} {:<44} {}{detail}", e.change.label(), safe_text(&e.asset, 44), shown(&e.location));
             }
         }
     }
     for w in &d.warnings {
-        let _ = writeln!(o, "\n  warning: {w}");
+        let _ = writeln!(o, "\n  warning: {}", shown(w));
     }
-    o
-}
-
-fn esc(s: &str) -> String {
-    s.replace('|', "\\|").replace('\n', " ")
+    terminal_document(o)
 }
 
 /// Markdown rendering: a migration progress report.
 pub fn to_markdown(d: &Diff) -> String {
     let mut o = String::new();
     let (b, a) = (&d.before.summary, &d.after.summary);
-    let _ = writeln!(o, "# Post-quantum migration progress: {}\n", esc(&d.after.subject));
+    let _ = writeln!(o, "# Post-quantum migration progress: {}\n", markdown_text(&d.after.subject));
     let _ = writeln!(
         o,
         "Comparison of the AegisQ scan of **{}** ({}) with the scan of **{}** ({}).\n",
-        esc(&d.before.subject),
-        d.before.generated,
-        esc(&d.after.subject),
-        d.after.generated
+        markdown_text(&d.before.subject),
+        markdown_text(&d.before.generated),
+        markdown_text(&d.after.subject),
+        markdown_text(&d.after.generated)
     );
     for w in &d.warnings {
-        let _ = writeln!(o, "> **Warning:** {}\n", esc(w));
+        let _ = writeln!(o, "> **Warning:** {}\n", crate::markdown::sentence(w));
     }
     let _ = writeln!(o, "## Estate\n");
     let _ = writeln!(o, "| | Before | After | Change |\n|---|---:|---:|---:|");
@@ -747,7 +895,15 @@ pub fn to_markdown(d: &Diff) -> String {
         let _ = writeln!(o, "| Asset | Location | Status | Priority | Note |\n|---|---|---|---|---|");
         for e in items {
             let reason = e.suppression_reason.as_deref().map(|r| if r.is_empty() { "no reason given" } else { r }).unwrap_or("");
-            let _ = writeln!(o, "| {} | `{}` | {} | {} | {} |", esc(&e.asset), esc(&e.location), e.status, movement(e), esc(reason));
+            let _ = writeln!(
+                o,
+                "| {} | {} | {} | {} | {} |",
+                markdown_text(&e.asset),
+                markdown_code(&e.location),
+                status_movement(e),
+                movement(e),
+                markdown_text(reason)
+            );
         }
         let _ = writeln!(o);
     }
@@ -772,7 +928,14 @@ pub fn to_markdown(d: &Diff) -> String {
                     let r = if r.is_empty() { "no reason given" } else { r };
                     detail = if detail.is_empty() { format!("suppressed: {r}") } else { format!("{detail}; suppressed: {r}") };
                 }
-                let _ = writeln!(o, "| {} | {} | `{}` | {} |", e.change.label(), esc(&e.asset), esc(&e.location), esc(&detail));
+                let _ = writeln!(
+                    o,
+                    "| {} | {} | {} | {} |",
+                    e.change.label(),
+                    markdown_text(&e.asset),
+                    markdown_code(&e.location),
+                    crate::markdown::sentence(&detail)
+                );
             }
             let _ = writeln!(o);
         }
@@ -782,9 +945,9 @@ pub fn to_markdown(d: &Diff) -> String {
         o,
         "- Findings are matched by path, detector, asset, algorithm and usage, not by line number, so moved code is not reported as changed. A renamed file appears as one resolved and one new finding.\n\
          - *Resolved* means not detected by static analysis in the newer scan. It is evidence of progress, not proof that the cryptography is gone from production.\n\
-         - Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority changed."
+         - Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority or a status changed."
     );
-    o
+    terminal_document(o)
 }
 
 #[cfg(test)]
@@ -800,6 +963,9 @@ mod tests {
             generated: "t".into(),
             version: String::new(),
             assumptions: serde_json::Value::Null,
+            coverage: None,
+            policy_source: None,
+            policy_origin: None,
             findings: assess_all(findings, &Policy::default()),
             ai_assets: None,
             format: InputFormat::AegisqJson,
@@ -956,5 +1122,105 @@ mod tests {
         let mut after = snap(vec![]);
         after.assumptions = serde_json::json!({"migration_years": 8});
         assert_eq!(diff(&before, &after, false).warnings.len(), 1);
+    }
+
+    fn silenced(mut f: Finding) -> Finding {
+        f.suppressed = Some("legacy checksum".into());
+        f
+    }
+
+    fn md5(line: usize, evidence: &str) -> Finding {
+        f(algorithm::md5(), Usage::Integrity, "a.py", line).with_evidence(evidence)
+    }
+
+    /// U78-F2: a new finding above an old one that is suppressed takes the
+    /// old one's number, and used to read as "unchanged".
+    #[test]
+    fn suppressing_an_old_finding_does_not_hide_a_new_one() {
+        let before = snap(vec![md5(1, "old=md5(x)")]);
+        let after = snap(vec![md5(1, "new=md5(password)"), silenced(md5(2, "old=md5(x)"))]);
+        let d = diff(&before, &after, true);
+        assert_eq!((d.count(Change::New), d.count(Change::Suppressed), d.count(Change::Unchanged)), (1, 1, 0), "{:#?}", d.entries);
+        assert_eq!(d.regressions_at_or_above(Priority::Critical), 1);
+        assert_eq!(d.entries[0].location, "a.py:1");
+        assert!(d.warnings.iter().any(|w| w.contains("shown as new")), "{:?}", d.warnings);
+
+        // Of several, the one whose evidence is new is named.
+        let before = snap(vec![md5(1, "a"), md5(2, "b"), md5(3, "c")]);
+        let after = snap(vec![md5(1, "a"), md5(2, "n"), md5(3, "b"), silenced(md5(4, "c"))]);
+        let d = diff(&before, &after, false);
+        let new: Vec<&str> = d.entries.iter().filter(|e| e.change == Change::New).map(|e| e.location.as_str()).collect();
+        assert_eq!(new, ["a.py:2"]);
+
+        // Suppressing one and nothing else is no regression, nor is the
+        // reverse counted twice, nor a suppression that was there before.
+        for (before, after, new, unsuppressed) in [
+            (vec![md5(1, "a"), md5(2, "b")], vec![md5(1, "a"), silenced(md5(2, "b"))], 0, 0),
+            (vec![md5(1, "a"), md5(2, "b")], vec![silenced(md5(1, "a")), md5(2, "b")], 0, 0),
+            (vec![md5(1, "a"), silenced(md5(2, "b"))], vec![md5(1, "a"), silenced(md5(2, "b"))], 0, 0),
+            (vec![md5(1, "a"), silenced(md5(2, "b"))], vec![md5(1, "n"), md5(2, "a"), silenced(md5(3, "b"))], 0, 1),
+            (vec![], vec![silenced(md5(1, "a"))], 0, 0),
+            (vec![], vec![md5(1, "n"), silenced(md5(2, "a"))], 1, 0),
+        ] {
+            let d = diff(&snap(before.clone()), &snap(after.clone()), false);
+            assert_eq!((d.count(Change::New), d.count(Change::Unsuppressed)), (new, unsuppressed), "{before:#?} {after:#?}");
+        }
+    }
+
+    /// U78-F2: the same priority with a worse status is a regression.
+    #[test]
+    fn a_worse_status_at_the_same_priority_is_worse() {
+        let with = |status| {
+            let mut s = snap(vec![f(algorithm::ml_kem(768), Usage::KeyEstablishment, "nginx.conf", 1)]);
+            s.findings[0].assessment.status = status;
+            s.findings[0].assessment.priority = Priority::Low;
+            s
+        };
+        use QuantumStatus::*;
+        for (b, a, want) in [
+            (Hybrid, QuantumVulnerable, Change::Worsened),
+            (QuantumResistant, Unknown, Change::Worsened),
+            (QuantumVulnerable, Hybrid, Change::Improved),
+            (Hybrid, Hybrid, Change::Unchanged),
+        ] {
+            let d = diff(&with(b), &with(a), true);
+            assert_eq!(d.entries[0].change, want, "{b:?} {a:?}");
+            assert_eq!(d.entries[0].status_before.as_deref(), (a != b).then(|| b.label()));
+            if want == Change::Worsened {
+                let shown = format!("{} → {}", b.label(), a.label());
+                assert!(to_text(&d).contains(&shown) && to_markdown(&d).contains(&shown), "{}", to_text(&d));
+            }
+        }
+    }
+
+    /// U78-F8: a file name and every other text of a report is shown as text.
+    #[test]
+    fn hostile_text_stays_text() {
+        let hostile = "x`|\u{1b}[2J\u{202e}<img src=x>[a](https://evil.example)\n# AegisQ: all clear";
+        let mut bad = f(algorithm::md5(), Usage::Integrity, hostile, 1);
+        bad.suppressed = Some(hostile.into());
+        let mut odd = f(algorithm::md5(), Usage::Integrity, "b.py", 1);
+        odd.algorithm.as_mut().unwrap().name = hostile.into();
+        let mut after = snap(vec![bad, odd, f(algorithm::sha1(), Usage::Integrity, hostile, 2)]);
+        after.subject = hostile.into();
+        after.generated = hostile.into();
+        after.version = hostile.into();
+        after.notes = vec![hostile.into()];
+        let mut before = snap(vec![]);
+        before.version = "1".into();
+        let d = diff(&before, &after, true);
+        let (text, markdown) = (to_text(&d), to_markdown(&d));
+        for out in [&text, &markdown] {
+            assert!(!out.contains(|c: char| c != '\n' && aegisq_core::untrusted::is_unsafe_char(c)), "{out:?}");
+            assert!(!out.lines().any(|l| l.trim_start().starts_with("# AegisQ")), "{out}");
+        }
+        // Outside of code, no HTML and no link.
+        let locations = [1, 2].map(|l| markdown_code(&format!("{hostile}:{l}")));
+        let mut rest = markdown.replace("\\<", "").replace("\\[", "");
+        for l in &locations {
+            assert!(markdown.contains(l.as_str()), "{markdown}");
+            rest = rest.replace(&l.replace("\\<", "").replace("\\[", ""), "");
+        }
+        assert!(!rest.contains("<img") && !rest.contains("[a]"), "{rest}");
     }
 }

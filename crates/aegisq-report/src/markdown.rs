@@ -12,7 +12,7 @@ const SHOWN_SELECTIONS: usize = 20;
 
 /// `markdown_text` for a sentence of AegisQ that can quote a name: with every
 /// `]` escaped, round brackets cannot make a link, and stay as written.
-fn sentence(s: &str) -> String {
+pub(crate) fn sentence(s: &str) -> String {
     markdown_text(s).replace("\\(", "(").replace("\\)", ")")
 }
 

@@ -1,7 +1,7 @@
 //! `aegisq diff`: compare two AegisQ JSON reports or CycloneDX CBOMs.
 
-use super::{parse_priority, parse_snapshot, read_capped, write_out, MAX_REPORT_BYTES};
-use aegisq_report::diff;
+use super::{check_coverage, parse_priority, parse_snapshot, read_capped, write_out, MAX_REPORT_BYTES};
+use aegisq_report::diff::{self, InputFormat};
 use anyhow::Result;
 use clap::ValueEnum;
 use std::path::PathBuf;
@@ -29,9 +29,14 @@ pub struct DiffArgs {
     /// Also list findings that did not change.
     #[arg(long)]
     include_unchanged: bool,
-    /// Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority.
+    /// Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority,
+    /// or if the later scan was incomplete (see --allow-incomplete).
     #[arg(long)]
     fail_on_new: Option<String>,
+    /// With --fail-on-new, do not fail because the later scan was incomplete: for advisory runs. The
+    /// output still says that its evidence is inconclusive.
+    #[arg(long, requires = "fail_on_new")]
+    allow_incomplete: bool,
     /// Accepted for symmetry with `scan --reproducible`. Diff output holds no
     /// clock or random values, so it is always byte-identical for the same
     /// two reports.
@@ -89,6 +94,10 @@ pub fn run(a: DiffArgs) -> Result<ExitCode> {
         let hits = d.regressions_at_or_above(threshold);
         if hits > 0 {
             eprintln!("aegisq: {hits} new or worsened finding(s) at or above '{}'", threshold.label());
+            return Ok(ExitCode::from(1));
+        }
+        let input = format!("the later {}", if after.format == InputFormat::Cbom { "CBOM" } else { "report" });
+        if !check_coverage(&input, after.coverage.as_ref(), a.allow_incomplete, "--fail-on-new") {
             return Ok(ExitCode::from(1));
         }
     }

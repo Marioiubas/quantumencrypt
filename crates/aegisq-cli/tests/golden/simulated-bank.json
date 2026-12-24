@@ -5,6 +5,7 @@
   "generated": "2026-01-01T00:00:00Z",
   "subject": "simulated-bank",
   "policy_source": "examples/simulated-bank/aegisq.toml",
+  "policy_origin": "scanned-tree",
   "assumptions": {
     "data_lifetime_years": 10.0,
     "migration_years": 5.0,

@@ -32,6 +32,7 @@ pub mod diff;
 pub mod feed;
 #[doc(hidden)]
 pub mod fuzz;
+mod json_in;
 pub mod markdown;
 pub mod sarif;
 pub mod schema;
@@ -39,7 +40,7 @@ pub mod text;
 
 use aegisq_core::untrusted::{json_document, safe_message, safe_text, safe_warning, MAX_MESSAGE};
 use aegisq_core::{AiAsset, QuantumStatus};
-use aegisq_policy::{AssessedFinding, Policy, Priority};
+use aegisq_policy::{AssessedFinding, Policy, PolicyOrigin, Priority};
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -213,6 +214,11 @@ pub struct Report {
     pub subject: String,
     /// Policy file the assumptions came from; null means built-in defaults.
     pub policy_source: Option<String>,
+    /// Where that file came from: `scanned-tree` when it lies in the tree
+    /// that was scanned, so that a change under review can edit it, else
+    /// `named-file`. Absent without a policy file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_origin: Option<PolicyOrigin>,
     pub assumptions: Assumptions,
     pub summary: Summary,
     pub findings: Vec<AssessedFinding>,
@@ -433,6 +439,7 @@ impl Report {
             generated,
             subject: safe_text(&subject, MAX_MESSAGE),
             policy_source: policy_source.map(|p| safe_text(&p, MAX_MESSAGE)),
+            policy_origin: None,
             assumptions: Assumptions::from_policy(policy),
             summary: Summary::of(&findings),
             findings,
@@ -443,6 +450,12 @@ impl Report {
             ai_assets: None,
             ai_summary: None,
         }
+    }
+
+    /// Say where the policy file came from; nothing without one.
+    pub fn with_policy_origin(mut self, origin: PolicyOrigin) -> Self {
+        self.policy_origin = self.policy_source.is_some().then_some(origin);
+        self
     }
 
     /// Attach what the scan analysed and left out.
