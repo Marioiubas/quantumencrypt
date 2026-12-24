@@ -64,6 +64,11 @@ fn diff_ai_schema_is_current() {
 }
 
 #[test]
+fn diff_signed_schema_is_current() {
+    check("experimental/aegisq-diff-signed.v1.schema.json", &aegisq_report::schema::diff_signed());
+}
+
+#[test]
 fn diff_schema_is_current() {
     check("aegisq-diff.v1.schema.json", &aegisq_report::schema::diff());
 }

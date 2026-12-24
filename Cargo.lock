@@ -51,6 +51,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "clap_mangen",
+ "ed25519-dalek",
  "flate2",
  "libc",
  "serde",

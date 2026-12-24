@@ -49,7 +49,20 @@ Other stricter readings of the same release:
 - **`diff`** reports a new finding as new when an older one like it was suppressed in the same change, and a finding whose quantum status got worse at the same priority as *worsened*.
 - **Rule files and `aegisq.toml`** with a path pattern that can match nothing (empty, or ending in `/`), an `aegisq.toml` scope with an empty `paths` list, or an `aegisq.toml` over the limits in [POLICY.md](POLICY.md#limits-and-threats) are refused (exit 2) instead of silently doing nothing or stalling the scan.
 - **CBOMs from other tools**: a component takes the worst of what its name, object identifier and other properties say, never the first one recognised; asset types that CycloneDX 1.6 does not define are refused. Fingerprints of findings read *best effort* changed, so compare two such CBOMs with the same AegisQ version.
-- **`bench kat --vectors DIR`** exits 2 when a set that the directory's manifest lists is missing or altered, when a test group does not say what it tests, and when a provider you named ran no test at all.
+- **`bench kat --vectors DIR`** exits 2 when a set that the directory's manifest lists is missing or altered, when a test group does not say what it tests, and when a provider you named ran no test at all. A vector set in a subdirectory, or one named `.JSON`, is refused when there is a manifest and named otherwise; a repeated key in a set, or in an answer of a `--provider-cmd` program, is refused.
+
+## 1.1.0: `diff --fail-on-new` also fails when the later scan covered less
+
+**Behaviour change, proposed: the owner has not yet approved it** ([STABILITY.md](STABILITY.md#exit-codes)). A finding in a directory that only the later scan excludes was *resolved* or not shown, and the gate passed. From 1.1, `aegisq diff --fail-on-new X` exits 1 when the later input declares a smaller scope than the earlier one, and the diff names what is missing (in JSON under `scope_reduced`). An equal or larger scope changes nothing.
+
+What to do: scan both sides with the same flags. When a new `--exclude` is meant, make a new baseline with it, after a look at what it leaves out. For an advisory run, add `--allow-incomplete`. Patterns are compared as text, so a pattern that you only write in another way counts as a new one. Inputs that do not say what their scope was (reports and CBOMs from before 1.1, or from other tools) give a warning, not a failure.
+
+Also changed by the review of 2026-12-24:
+
+- **`diff` matches findings by path, detector, asset, algorithm, usage and number**, no longer by the fingerprint alone. For honest inputs the result is the same, and older reports and CBOMs are read as before. When a finding has the fingerprint of a different earlier one, it is new, and a warning says so.
+- **CBOMs** written by 1.1 carry two more values, a digest of each finding's evidence line (in `aegisq:occurrenceIdentity`) and one of the policy assumptions, so that a diff of CBOMs notices what a diff of JSON reports notices. Findings without a recognised algorithm, which earlier CBOMs left out, are in them as the component `unknown`, so against an older CBOM they can appear as *new*.
+- **Exit status 101 is gone.** A command whose output cannot be written, for example `aegisq scan . | head -1`, exits 2 with a message.
+- **`scan --subject NAME`** sets the name of what was scanned; without it, the report has the name of the directory, as before.
 
 ## In short
 
@@ -81,7 +94,7 @@ Since 0.4, every file AegisQ writes (`--output`, `--json`, `--cbom`, `--sarif`, 
 | Code | Meaning |
 |---|---|
 | 0 | Success: nothing tripped a gate |
-| 1 | A gate tripped: `--fail-on` (since 1.1, also an incomplete scan or probe; above), `--fail-on-incomplete` (`scan`, `probe`), `diff --fail-on-new`, a `policy check` violation (for both since 1.1, also an incomplete scan; above), a failed known-answer test or size check, or a `verify` failure |
+| 1 | A gate tripped: `--fail-on` (since 1.1, also an incomplete scan or probe; above), `--fail-on-incomplete` (`scan`, `probe`), `diff --fail-on-new`, a `policy check` violation (for both since 1.1, also an incomplete scan, and for `diff` a smaller one; above), a failed known-answer test or size check, or a `verify` failure |
 | 2 | A usage, configuration or allow-list error, including a refused probe target, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an output path that is a symbolic link, and an unsigned input under `--require-signed` |
 
 From 1.0 this table is part of the contract and printed by `aegisq --help`. A CI job that treats any non-zero exit as a finding should tell 1 (findings) from 2 (the job is misconfigured).

@@ -33,6 +33,13 @@
       "type": "string",
       "const": "1"
     },
+    "scope_reduced": {
+      "description": "What the earlier scan covered and the later one, by what it declares,\ndid not; one line each. What is missing from the later scan may be\nthere: `--fail-on-new` fails as on an incomplete scan.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "tool": {
       "type": "string",
       "const": "aegisq"

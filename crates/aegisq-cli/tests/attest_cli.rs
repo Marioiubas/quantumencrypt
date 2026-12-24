@@ -687,13 +687,18 @@ fn a_signed_diff_needs_the_right_signers_in_order_about_one_subject() {
     }
 
     // The earlier report replayed as the later one, and a report against
-    // itself. The override compares them and says so.
+    // itself. The override compares a report with itself and says so; two
+    // reports in the wrong order it never compares (C2b-3).
     for (before, after, why) in [("second.json", "first.json", "an earlier time"), ("first.json", "first.json", "the same time")] {
         assert_refused(&diff_signed(before, after, &["--signer", DAVE]), why);
         assert_refused(&diff_signed(before, after, &["--signer", DAVE, "--allow-subject-change"]), why);
         let out = diff_signed(before, after, &["--signer", DAVE, "--allow-unordered"]);
-        assert_eq!(code(&out), 0);
-        assert!(stderr(&out).contains("warning") && stderr(&out).contains(why), "{}", stderr(&out));
+        if before == after {
+            assert_eq!(code(&out), 0);
+            assert!(stderr(&out).contains("warning") && stderr(&out).contains(why), "{}", stderr(&out));
+        } else {
+            assert_refused(&out, why);
+        }
     }
 
     // Another system's report.

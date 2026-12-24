@@ -30,6 +30,8 @@ Options:
           Override the default data confidentiality lifetime X (years)
       --migration-years <MIGRATION_YEARS>
           Override the default migration time Y (years)
+      --subject <NAME>
+          The name of what is scanned, for the report (for example the repository). Without it, the report has the name of the scanned directory, file or image, which another system can share
       --exclude <EXCLUDE>
           Exclude paths matching this glob (relative to the scan root). Repeatable
       --include-vendored

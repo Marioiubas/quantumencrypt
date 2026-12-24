@@ -16,7 +16,7 @@ Comparison of the AegisQ scan of **ai-service** (2026-01-01T00:00:00Z) with the 
 
 ## AI assets (experimental, UNREVIEWED)
 
-AI assets are compared by fingerprint (path, rule, kind, provider and name), apart from the cryptographic findings, and never count towards `--fail-on-new`. *Resolved* means not detected by static analysis in the newer scan, not that the AI use is gone. Approval against a policy's approved lists is not recorded in a report, so it is not compared here.
+AI assets are compared by path, rule, kind, provider and name, apart from the cryptographic findings, and never count towards `--fail-on-new`. *Resolved* means not detected by static analysis in the newer scan, not that the AI use is gone. Approval against a policy's approved lists is not recorded in a report, so it is not compared here.
 
 | Change | Count |
 |---|---:|

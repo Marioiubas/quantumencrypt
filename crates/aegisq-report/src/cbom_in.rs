@@ -51,8 +51,8 @@
 //! **Messages name a place** in the CBOM (`components[3]`) and never quote
 //! what stands there.
 
-use crate::cbom::{OccurrenceIdentity, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY};
-use crate::diff::{InputFormat, Snapshot};
+use crate::cbom::{OccurrenceIdentity, ASSUMPTIONS_PROPERTY, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY};
+use crate::diff::{FromCbom, InputFormat, Snapshot};
 use crate::json_in::{json_error, Obj};
 use aegisq_core::recognised::{oid_algorithms, recognised};
 use aegisq_core::untrusted::{is_unsafe_char, safe_name, MAX_NAME};
@@ -60,7 +60,7 @@ use aegisq_core::{
     fingerprint, identify_all, Algorithm, AssetKind, CertificateInfo, Confidence, Family, Finding, KeyMaterialKind, LibraryInfo, Location,
     Primitive, ProtocolInfo, QuantumStatus, Usage,
 };
-use aegisq_policy::{assess, worst_status, AssessedFinding, Assessment, EvidenceCoverage, Policy, PolicyOrigin, Priority};
+use aegisq_policy::{assess, worst_status, AssessedFinding, Assessment, DeclaredScope, EvidenceCoverage, Policy, PolicyOrigin, Priority};
 use serde::de::{IgnoredAny, IntoDeserializer};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -1229,7 +1229,13 @@ fn is_fingerprint(s: &str) -> bool {
 }
 
 /// Findings of a CBOM with AegisQ's per-occurrence identities.
-fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<Vec<AssessedFinding>, CbomError> {
+/// `digests` gets those of their evidence, as far as it has them.
+fn exact(
+    all: &[&Component],
+    index: &Index,
+    notes: &mut Vec<String>,
+    digests: &mut Vec<Option<String>>,
+) -> Result<Vec<AssessedFinding>, CbomError> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     let mut unidentified = 0;
@@ -1281,7 +1287,8 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<V
             // Each of these is a finding of its own in a report of AegisQ.
             p.offered.clear();
         }
-        let own = primary_algorithm(c, &asset, index).filter(|_| matches!(asset, AssetKind::Algorithm));
+        // AegisQ calls the uses it could not classify "unknown": no name.
+        let own = primary_algorithm(c, &asset, index).filter(|a| matches!(asset, AssetKind::Algorithm) && a.name != "unknown");
         let base = Finding::new(asset.clone(), own, Usage::Unknown, Location { path: String::new(), line: None }, DETECTOR);
         budget.take(occurrences.len(), &base)?;
         for (o, raw) in occurrences.iter().zip(ids) {
@@ -1319,6 +1326,7 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<V
                 // when compared (AQ-06).
                 return Err(CbomError::Invalid(format!("a fingerprint appears more than once, the second time in {}", index.place(c))));
             }
+            digests.push(id.evidence.filter(|e| is_fingerprint(e)));
             out.push(AssessedFinding { finding: f, assessment, fingerprint });
         }
     }
@@ -1425,11 +1433,38 @@ fn coverage_of(properties: &[Obj<Property>], bom: &Bom) -> Result<Option<Evidenc
     }
     let said = (incomplete > 0).then(|| format!("{incomplete} of the CBOM's compositions are incomplete"));
     let values = |name: &'static str| properties.iter().filter(move |p| p.name == name).map(|p| p.value.as_deref().unwrap_or_default());
-    Ok(EvidenceCoverage::from_properties(
+    let coverage = EvidenceCoverage::from_properties(
         values("aegisq:coverage.complete"),
         values("aegisq:coverage.evidenceStatus"),
         values("aegisq:coverage.failure").chain(said.as_deref()),
-    ))
+    );
+    let mut scopes = values("aegisq:coverage.scope");
+    let scope = scopes.next().filter(|_| scopes.next().is_none()).and_then(DeclaredScope::from_statement);
+    Ok(coverage.map(|c| EvidenceCoverage { scope, ..c }))
+}
+
+/// The assumptions AegisQ writes into a CBOM, under their names in the
+/// native report; `Null` when there are none. The scopes are not among them.
+fn assumptions_of(properties: &[Obj<Property>]) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    for (name, key) in [
+        ("aegisq:mosca.dataLifetimeYears", "data_lifetime_years"),
+        ("aegisq:mosca.migrationYears", "migration_years"),
+        ("aegisq:mosca.signatureValidityYears", "signature_validity_years"),
+        ("aegisq:mosca.crqcCdf", "crqc_cdf"),
+        ("aegisq:mosca.crqcCdfIsIllustrativeDefault", "crqc_cdf_is_illustrative_default"),
+    ] {
+        // One that is not JSON is kept as `null`, which equals no assumption.
+        for p in properties.iter().filter(|p| p.name == name) {
+            let v = serde_json::from_str(p.value.as_deref().unwrap_or_default()).unwrap_or_default();
+            out.insert(key.into(), v);
+        }
+    }
+    if out.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::Value::Object(out)
+    }
 }
 
 /// Read a CycloneDX 1.6 CBOM (JSON) into a [`Snapshot`].
@@ -1469,7 +1504,8 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     let index = Index::new(&bom, &all)?;
     let identified = all.iter().any(|c| c.properties.iter().any(|p| p.name == OCCURRENCE_PROPERTY));
     let mut notes = Vec::new();
-    let findings = if identified { exact(&all, &index, &mut notes)? } else { best_effort(&all, &index, &mut notes)? };
+    let mut evidence = Vec::new();
+    let findings = if identified { exact(&all, &index, &mut notes, &mut evidence)? } else { best_effort(&all, &index, &mut notes)? };
     let dangling = all.iter().flat_map(|c| references(c)).filter(|r| !index.components.contains_key(r)).count();
     if dangling > 0 {
         notes.push(format!("{dangling} reference(s) of a CBOM name no component of it; what they stand for is unknown."));
@@ -1479,12 +1515,19 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     let origin = properties.iter().find(|p| p.name == POLICY_ORIGIN_PROPERTY).and_then(|p| p.value.as_deref());
     let tools = metadata.and_then(|m| m.tools.as_ref()).map(Tools::list).unwrap_or_default();
     let version = tools.iter().find(|t| t.name == "aegisq").and_then(|t| clean_opt(&t.version)).unwrap_or_default();
-    Ok(Snapshot {
+    let mut digests = properties.iter().filter(|p| p.name == ASSUMPTIONS_PROPERTY).map(|p| p.value.as_deref());
+    let subject = described.map(|c| clean(&c.name)).unwrap_or_default();
+    let from_cbom = FromCbom {
+        evidence,
+        subject_altered: described.is_some_and(|c| c.name != subject),
+        assumptions_sha256: digests.next().flatten().filter(|d| is_fingerprint(d) && digests.next().is_none()).map(str::to_string),
+    };
+    let mut snapshot = Snapshot {
         schema_version: None,
-        subject: described.map(|c| clean(&c.name)).unwrap_or_default(),
+        subject,
         generated: metadata.and_then(|m| clean_opt(&m.timestamp)).unwrap_or_default(),
         version,
-        assumptions: serde_json::Value::Null,
+        assumptions: assumptions_of(properties),
         coverage: coverage_of(properties, &bom)?,
         policy_source: None,
         policy_origin: origin.and_then(PolicyOrigin::parse),
@@ -1493,7 +1536,10 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
         format: InputFormat::Cbom,
         best_effort: !identified,
         notes,
-    })
+        from_cbom,
+    };
+    snapshot.settle();
+    Ok(snapshot)
 }
 
 #[cfg(test)]

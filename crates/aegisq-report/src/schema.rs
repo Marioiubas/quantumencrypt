@@ -77,6 +77,18 @@ pub fn diff_ai() -> String {
     )
 }
 
+/// The schema of the `signed` field that `aegisq diff --require-signed`
+/// adds (experimental, UNREVIEWED), published apart as [`diff_ai`] is.
+pub fn diff_signed() -> String {
+    render::<crate::diff::DiffSignedFields>(
+        "AegisQ diff report signed field, schema_version 1 (experimental, UNREVIEWED)",
+        "The `signed` object that `aegisq diff --require-signed --format json` adds: who signed each input, what was accepted \
+         by an exception and what the signatures do not show. Experimental and outside the stability contract until reviewed. \
+         Generated from the Rust types; a diff with this field is also valid against aegisq-diff.v1.schema.json, which does \
+         not forbid unknown properties.",
+    )
+}
+
 /// The schema of the diff report (`aegisq diff --format json`).
 pub fn diff() -> String {
     render::<Diff>(

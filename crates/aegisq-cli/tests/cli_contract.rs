@@ -234,6 +234,7 @@ fn scan_flags_are_pinned() {
     let mut expected = vec!["arg [PATH]", "--image <value>"];
     expected.extend_from_slice(OUTPUT_AND_POLICY);
     expected.extend([
+        "--subject <value>",
         "--exclude <value>",
         "--include-vendored",
         "--no-suppressions",
@@ -311,6 +312,9 @@ fn diff_flags_are_pinned() {
             "--signer <value>",
             "--before-signer <value>",
             "--after-signer <value>",
+            "--after-sha256 <value>",
+            "--after-not-before <value>",
+            "--subject <value>",
             "--allow-unordered",
             "--allow-subject-change",
         ]);

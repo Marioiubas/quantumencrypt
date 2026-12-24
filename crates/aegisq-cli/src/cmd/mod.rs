@@ -227,6 +227,17 @@ pub fn shown_path(path: &Path) -> String {
     aegisq_core::untrusted::safe_text(&path.display().to_string(), 4096)
 }
 
+/// Check a `--subject`: one line of text that looks like what it is, so that
+/// equal names are equal. The value is not repeated.
+pub fn check_subject(name: &str) -> Result<()> {
+    const MAX: usize = 256;
+    if name.trim().is_empty() || name.trim() != name || name.chars().count() > MAX || name.contains(aegisq_core::untrusted::is_unsafe_char)
+    {
+        bail!("--subject needs 1 to {MAX} visible characters, without a space at either end");
+    }
+    Ok(())
+}
+
 /// Read a whole file, refusing (an error, exit 2) one larger than `cap` bytes.
 pub fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>> {
     use std::io::Read;
@@ -279,6 +290,27 @@ pub fn deprecation_warning(flag: &str, since: &str, instead: Option<&str>) -> St
         w.push_str(&format!("; use {new} instead"));
     }
     w
+}
+
+/// Write `text` to standard output. When that fails, say so and end the
+/// process with exit status 2: a result nobody got is not a result.
+pub fn to_stdout(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        to_stderr(&format!("aegisq: writing to standard output: {e}"));
+        std::process::exit(2);
+    }
+}
+
+/// Write `line` to standard error, and end the process with exit status 2
+/// when that fails: a warning that is lost would make a result look better
+/// than it is.
+pub fn to_stderr(line: &str) {
+    use std::io::Write;
+    if std::io::stderr().lock().write_all(format!("{line}\n").as_bytes()).is_err() {
+        std::process::exit(2);
+    }
 }
 
 /// `message` as it is written to stderr, line by line.

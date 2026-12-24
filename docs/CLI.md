@@ -97,6 +97,8 @@ Options:
           Override the default data confidentiality lifetime X (years)
       --migration-years <MIGRATION_YEARS>
           Override the default migration time Y (years)
+      --subject <NAME>
+          The name of what is scanned, for the report (for example the repository). Without it, the report has the name of the scanned directory, file or image, which another system can share
       --exclude <EXCLUDE>
           Exclude paths matching this glob (relative to the scan root). Repeatable
       --include-vendored
@@ -228,8 +230,8 @@ Options:
   -f, --format <FORMAT>            Output format [default: text] [possible values: text, json, markdown]
   -o, --output <OUTPUT>            Write the output to this file instead of stdout
       --include-unchanged          Also list findings that did not change
-      --fail-on-new <FAIL_ON_NEW>  Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete (see --allow-incomplete)
-      --allow-incomplete           With --fail-on-new, do not fail because the later scan was incomplete: for advisory runs. The output still says that its evidence is inconclusive
+      --fail-on-new <FAIL_ON_NEW>  Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete or covered less than the earlier one (see --allow-incomplete)
+      --allow-incomplete           With --fail-on-new, do not fail because the later scan was incomplete or had a smaller scope (a new --exclude, for example): for advisory runs. The output still says that its evidence is inconclusive
       --reproducible               Accepted for symmetry with `scan --reproducible`. Diff output holds no clock or random values, so it is always byte-identical for the same two reports
   -h, --help                       Print help
 ```
@@ -322,13 +324,13 @@ Options:
       --include-unchanged
           Also list findings that did not change
       --fail-on-new <FAIL_ON_NEW>
-          Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete (see --allow-incomplete)
+          Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete or covered less than the earlier one (see --allow-incomplete)
       --allow-incomplete
-          With --fail-on-new, do not fail because the later scan was incomplete: for advisory runs. The output still says that its evidence is inconclusive
+          With --fail-on-new, do not fail because the later scan was incomplete or had a smaller scope (a new --exclude, for example): for advisory runs. The output still says that its evidence is inconclusive
       --reproducible
           Accepted for symmetry with `scan --reproducible`. Diff output holds no clock or random values, so it is always byte-identical for the same two reports
       --require-signed
-          Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an --allowed-signers key of the --signer, the later input declares a later time than the earlier one, and both declare the same subject (experimental, UNREVIEWED)
+          Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an --allowed-signers key of the --signer, the later input declares a later time than the earlier one, and both declare the same subject (experimental, UNREVIEWED). This does not show that the later input is the latest report: see --after-sha256 and --after-not-before
       --allowed-signers <ALLOWED_SIGNERS>
           OpenSSH allowed-signers file for --require-signed
       --signer <PRINCIPAL>
@@ -337,8 +339,14 @@ Options:
           With --require-signed, in place of --signer: the principal who must have signed the earlier input
       --after-signer <PRINCIPAL>
           With --require-signed, in place of --signer: the principal who must have signed the later input
+      --after-sha256 <HEX>
+          With --require-signed: the SHA-256 of the later input, from a source you trust (such as the job that wrote it). Any other report is refused
+      --after-not-before <TIME>
+          With --require-signed: refuse a later input that declares an earlier time than this one, in RFC 3339 form (such as the start of the pipeline)
+      --subject <NAME>
+          With --require-signed: the subject both inputs must declare, as given to `scan --subject`
       --allow-unordered
-          With --require-signed, compare inputs that do not declare a later time for the later one, such as two --reproducible reports. Prints a warning
+          With --require-signed, compare inputs whose times do not show which is later: equal ones, such as those of two --reproducible reports, or none. Prints a warning. Inputs in the wrong order are always refused
       --allow-subject-change
           With --require-signed, compare inputs that declare different subjects, or none. Prints a warning
   -h, --help
@@ -371,7 +379,7 @@ Verify an SSHSIG signature over a report against allowed signers (experimental, 
 Usage: aegisq verify [OPTIONS] --allowed-signers <ALLOWED_SIGNERS> --signer <PRINCIPAL> <REPORT>
 
 Arguments:
-  <REPORT>  Report whose signature to check
+  <REPORT>  Report whose signature to check. A valid signature shows who vouched for these bytes, not when, and not that no newer report exists
 
 Options:
       --sig <SIG>
@@ -425,6 +433,8 @@ Options:
           Override the default data confidentiality lifetime X (years)
       --migration-years <MIGRATION_YEARS>
           Override the default migration time Y (years)
+      --subject <NAME>
+          The name of what is scanned, for the report (for example the repository). Without it, the report has the name of the scanned directory, file or image, which another system can share
       --exclude <EXCLUDE>
           Exclude paths matching this glob (relative to the scan root). Repeatable
       --include-vendored

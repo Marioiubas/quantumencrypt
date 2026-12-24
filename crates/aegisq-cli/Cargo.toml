@@ -61,6 +61,8 @@ experimental-helpers = ["aegisq-discovery/experimental-helpers"]
 
 [dev-dependencies]
 base64.workspace = true
+# Signs reports in tests/signed_diff.rs (already a dependency of aegisq-report).
+ed25519-dalek.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true

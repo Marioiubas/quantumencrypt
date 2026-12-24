@@ -10,7 +10,7 @@ Options:
   -f, --format <FORMAT>            Output format [default: text] [possible values: text, json, markdown]
   -o, --output <OUTPUT>            Write the output to this file instead of stdout
       --include-unchanged          Also list findings that did not change
-      --fail-on-new <FAIL_ON_NEW>  Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete (see --allow-incomplete)
-      --allow-incomplete           With --fail-on-new, do not fail because the later scan was incomplete: for advisory runs. The output still says that its evidence is inconclusive
+      --fail-on-new <FAIL_ON_NEW>  Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete or covered less than the earlier one (see --allow-incomplete)
+      --allow-incomplete           With --fail-on-new, do not fail because the later scan was incomplete or had a smaller scope (a new --exclude, for example): for advisory runs. The output still says that its evidence is inconclusive
       --reproducible               Accepted for symmetry with `scan --reproducible`. Diff output holds no clock or random values, so it is always byte-identical for the same two reports
   -h, --help                       Print help

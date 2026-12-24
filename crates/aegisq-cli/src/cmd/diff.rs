@@ -1,7 +1,8 @@
 //! `aegisq diff`: compare two AegisQ JSON reports or CycloneDX CBOMs.
 
 use super::{check_coverage, parse_priority, parse_snapshot, read_capped, shown_path, write_out, MAX_REPORT_BYTES};
-use aegisq_report::diff::{self, InputFormat};
+use aegisq_policy::evidence::{Claims, OriginClaim};
+use aegisq_report::diff::{self, InputFormat, Snapshot};
 use anyhow::Result;
 use clap::ValueEnum;
 use std::path::PathBuf;
@@ -30,11 +31,12 @@ pub struct DiffArgs {
     #[arg(long)]
     include_unchanged: bool,
     /// Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority,
-    /// or if the later scan was incomplete (see --allow-incomplete).
+    /// or if the later scan was incomplete or covered less than the earlier one (see --allow-incomplete).
     #[arg(long)]
     fail_on_new: Option<String>,
-    /// With --fail-on-new, do not fail because the later scan was incomplete: for advisory runs. The
-    /// output still says that its evidence is inconclusive.
+    /// With --fail-on-new, do not fail because the later scan was incomplete or had a smaller scope (a
+    /// new --exclude, for example): for advisory runs. The output still says that its evidence is
+    /// inconclusive.
     #[arg(long, requires = "fail_on_new")]
     allow_incomplete: bool,
     /// Accepted for symmetry with `scan --reproducible`. Diff output holds no
@@ -44,7 +46,8 @@ pub struct DiffArgs {
     reproducible: bool,
     /// Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an
     /// --allowed-signers key of the --signer, the later input declares a later time than the earlier
-    /// one, and both declare the same subject (experimental, UNREVIEWED).
+    /// one, and both declare the same subject (experimental, UNREVIEWED). This does not show that the
+    /// later input is the latest report: see --after-sha256 and --after-not-before.
     #[cfg(feature = "experimental-signing")]
     #[arg(long, requires = "allowed_signers")]
     require_signed: bool,
@@ -65,8 +68,23 @@ pub struct DiffArgs {
     #[cfg(feature = "experimental-signing")]
     #[arg(long, value_name = "PRINCIPAL", requires_all = ["require_signed", "before_signer"])]
     after_signer: Option<String>,
-    /// With --require-signed, compare inputs that do not declare a later time for the later one, such as
-    /// two --reproducible reports. Prints a warning.
+    /// With --require-signed: the SHA-256 of the later input, from a source you trust (such as the job
+    /// that wrote it). Any other report is refused.
+    #[cfg(feature = "experimental-signing")]
+    #[arg(long, value_name = "HEX", requires = "require_signed")]
+    after_sha256: Option<String>,
+    /// With --require-signed: refuse a later input that declares an earlier time than this one, in RFC 3339
+    /// form (such as the start of the pipeline).
+    #[cfg(feature = "experimental-signing")]
+    #[arg(long, value_name = "TIME", requires = "require_signed")]
+    after_not_before: Option<String>,
+    /// With --require-signed: the subject both inputs must declare, as given to `scan --subject`.
+    #[cfg(feature = "experimental-signing")]
+    #[arg(long, value_name = "NAME", requires = "require_signed", conflicts_with = "allow_subject_change")]
+    subject: Option<String>,
+    /// With --require-signed, compare inputs whose times do not show which is later: equal ones, such as
+    /// those of two --reproducible reports, or none. Prints a warning. Inputs in the wrong order are
+    /// always refused.
     #[cfg(feature = "experimental-signing")]
     #[arg(long, requires = "require_signed")]
     allow_unordered: bool,
@@ -80,6 +98,16 @@ pub fn run(a: DiffArgs) -> Result<ExitCode> {
     // Nothing to fix for --reproducible: see its help text.
     let _ = a.reproducible;
     let fail_on = a.fail_on_new.as_deref().map(parse_priority).transpose()?;
+    #[cfg(feature = "experimental-signing")]
+    let expected = super::attest::Expected {
+        after_sha256: a.after_sha256.as_deref(),
+        after_not_before: a.after_not_before.as_deref(),
+        subject: a.subject.as_deref(),
+        unordered: a.allow_unordered,
+        subject_change: a.allow_subject_change,
+    };
+    #[cfg(feature = "experimental-signing")]
+    super::attest::check_expected(&expected)?;
     // Each input is read once; with --require-signed the signature is checked
     // over the same bytes that are then compared.
     let before_bytes = read_capped(&a.before, MAX_REPORT_BYTES)?;
@@ -93,13 +121,13 @@ pub fn run(a: DiffArgs) -> Result<ExitCode> {
         }
         _ => None,
     };
-    let mut before = parse_snapshot(&a.before, &before_bytes)?;
-    let mut after = parse_snapshot(&a.after, &after_bytes)?;
+    let mut before = read_input(&a.before, before_bytes, "earlier")?;
+    let mut after = read_input(&a.after, after_bytes, "later")?;
     #[cfg(feature = "experimental-signing")]
-    if let Some(signed) = &signed {
-        let allow = super::attest::AllowPair { unordered: a.allow_unordered, subject_change: a.allow_subject_change };
-        super::attest::check_signed_pair(signed, &before, &after, allow)?;
-    }
+    let mut signed = match &signed {
+        Some(signed) => Some(super::attest::check_signed_pair(signed, &before, &after, &expected)?),
+        None => None,
+    };
     // The AI comparison (PLAN_2.0 W1-08b) is experimental: without the
     // feature, `ai_assets` are ignored and the output is as in 1.0.
     if !cfg!(feature = "experimental-ai") {
@@ -111,7 +139,15 @@ pub fn run(a: DiffArgs) -> Result<ExitCode> {
             ai.check().map_err(|e| anyhow::anyhow!("{} cannot be read: {e}", shown_path(path)))?;
         }
     }
-    let d = diff::diff(&before, &after, a.include_unchanged);
+    #[cfg_attr(not(feature = "experimental-signing"), expect(unused_mut))]
+    let mut d = diff::diff(&before, &after, a.include_unchanged);
+    #[cfg(feature = "experimental-signing")]
+    {
+        if let Some(pair) = signed.as_mut().filter(|_| a.allow_incomplete && d.is_inconclusive()) {
+            pair.exceptions.push("--allow-incomplete: the later scan was incomplete or had a smaller scope".into());
+        }
+        d.signed = signed;
+    }
     let out = match a.format {
         DiffFormat::Text => diff::to_text(&d),
         DiffFormat::Json => d.to_json(),
@@ -131,6 +167,28 @@ pub fn run(a: DiffArgs) -> Result<ExitCode> {
         if !check_coverage(&input, after.coverage.as_ref(), a.allow_incomplete, "--fail-on-new") {
             return Ok(ExitCode::from(1));
         }
+        // The same rule for a complete scan of less than before: what was
+        // left out is no evidence either (U78b-4).
+        if !d.scope_reduced.is_empty() {
+            eprintln!("aegisq: {input} covers less than the earlier one, the evidence is inconclusive: {}", d.scope_reduced.join("; "));
+            if !a.allow_incomplete {
+                eprintln!("aegisq: --fail-on-new also fails on a smaller scope; --allow-incomplete turns that off for advisory runs");
+                return Ok(ExitCode::from(1));
+            }
+            eprintln!("aegisq: --allow-incomplete: not failed although the scope is smaller; this is not a security pass");
+        }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Parse an input that was read already, and note where it contradicts
+/// itself: findings may have been taken out of it after the scan (U78b-10).
+/// The bytes are not kept: they can be as large as what was made of them.
+fn read_input(path: &std::path::Path, bytes: Vec<u8>, which: &str) -> Result<Snapshot> {
+    let mut snapshot = parse_snapshot(path, &bytes)?;
+    let claims = Claims::read(&bytes, snapshot.findings.len());
+    let origin = (claims.origin == OriginClaim::Unknown)
+        .then(|| "the report names an origin of its aegisq.toml that this AegisQ does not know".to_string());
+    snapshot.notes.extend(claims.contradictions.into_iter().chain(origin).map(|c| format!("The {which} input: {c}.")));
+    Ok(snapshot)
 }

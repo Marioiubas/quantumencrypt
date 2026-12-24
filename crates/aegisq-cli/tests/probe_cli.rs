@@ -453,8 +453,12 @@ fn diff_does_not_call_an_unchecked_target_resolved() {
                 "not counted as resolved, because it does not show that their probe targets were checked in full: ssh://127.0.0.1:{b}."
             );
             assert!(d["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(&said)), "{kind} {after}: {d}");
+            // Fewer targets are a smaller scope (U78b-4).
+            assert!(d["scope_reduced"].as_array().unwrap().len() == 1, "{kind} {after}: {d}");
             let gated = aegisq(&[&args[..], &["--fail-on-new", "low"]].concat());
-            assert_eq!(gated.status.code(), Some(if after == "down" { 1 } else { 0 }), "{kind} {after}");
+            assert_eq!(gated.status.code(), Some(1), "{kind} {after}");
+            let accepted = aegisq(&[&args[..], &["--fail-on-new", "low", "--allow-incomplete"]].concat());
+            assert_eq!(accepted.status.code(), Some(0), "{kind} {after}");
         }
     }
     // The control: b was checked, and its classical key exchange is gone.

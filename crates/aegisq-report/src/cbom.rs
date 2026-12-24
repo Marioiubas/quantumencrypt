@@ -67,6 +67,29 @@ pub struct OccurrenceIdentity {
     /// The `aegisq:ignore` reason (possibly empty) of a suppressed finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suppressed: Option<String>,
+    /// [`evidence_digest`] of the finding's evidence, which `aegisq diff`
+    /// uses to tell equal findings of one file apart. Absent in a CBOM from
+    /// before 1.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+}
+
+/// The first 128 bits of the SHA-256, in hex, of a finding's evidence
+/// without its `aegisq:ignore` comment, so that suppressing a line does not
+/// change it. The evidence itself is not read back from a CBOM.
+pub(crate) fn evidence_digest(evidence: &str) -> String {
+    let code = evidence.split("aegisq:ignore").next().unwrap_or_default();
+    let code = code.trim_end_matches(|c: char| c.is_whitespace() || "#/*-<!;%".contains(c));
+    Sha256::digest(code.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Metadata property with the [`assumptions_digest`] of the scan.
+pub(crate) const ASSUMPTIONS_PROPERTY: &str = "aegisq:mosca.assumptionsSha256";
+
+/// The SHA-256 of the `assumptions` of a native report. A CBOM has only a
+/// part of them, so this is how `aegisq diff` sees that two scans had others.
+pub(crate) fn assumptions_digest(assumptions: &Value) -> String {
+    Sha256::digest(assumptions.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl OccurrenceIdentity {
@@ -81,6 +104,7 @@ impl OccurrenceIdentity {
             scope: a.scope.clone(),
             algorithm: f.finding.algorithm.as_ref().map(algo_ref),
             suppressed: f.finding.suppressed.clone(),
+            evidence: Some(evidence_digest(&f.finding.evidence)),
         }
     }
 }
@@ -231,6 +255,8 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
     // Every algorithm referenced anywhere becomes a component.
     let mut algorithms: BTreeMap<String, Algorithm> = BTreeMap::new();
     let mut algo_occ: BTreeMap<String, Vec<&AssessedFinding>> = BTreeMap::new();
+    // Uses of cryptography whose algorithm the evidence does not say.
+    let mut unclassified: Vec<&AssessedFinding> = Vec::new();
     for f in &report.findings {
         let mut add = |a: &Algorithm| {
             algorithms.entry(algo_ref(a)).or_insert_with(|| a.clone());
@@ -242,8 +268,9 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
             c.signature_algorithm.iter().chain(c.public_key_algorithm.iter()).for_each(&mut add);
         }
         if matches!(f.finding.asset, AssetKind::Algorithm) {
-            if let Some(a) = &f.finding.algorithm {
-                algo_occ.entry(algo_ref(a)).or_default().push(f);
+            match &f.finding.algorithm {
+                Some(a) => algo_occ.entry(algo_ref(a)).or_default().push(f),
+                None => unclassified.push(f),
             }
         }
     }
@@ -252,7 +279,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
     let mut dependencies = Vec::new();
     // One component per library, with an occurrence for each manifest entry
     // that names it.
-    let mut libraries: BTreeMap<String, Vec<&AssessedFinding>> = BTreeMap::new();
+    let mut libraries: BTreeMap<(String, &str, &str), Vec<&AssessedFinding>> = BTreeMap::new();
 
     for (r, a) in &algorithms {
         let occ = algo_occ.get(r).cloned().unwrap_or_default();
@@ -278,6 +305,29 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         components.push(c);
     }
 
+    if !unclassified.is_empty() {
+        components.push(json!({
+            "type": "cryptographic-asset",
+            "bom-ref": "crypto/algorithm/unclassified",
+            "name": "unknown",
+            "description": "Uses of cryptography whose algorithm the scan could not tell.",
+            "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"primitive": "unknown"}},
+            "evidence": {"occurrences": unclassified.iter().map(|f| occurrence(f)).collect::<Vec<_>>()},
+            "properties": component_props(&unclassified),
+        }));
+    }
+
+    // Two assets on one line (two keys, two server blocks) have one id.
+    let mut taken: BTreeMap<String, usize> = BTreeMap::new();
+    let mut unique = |r: String| {
+        let n = taken.entry(r.clone()).or_default();
+        *n += 1;
+        if *n == 1 {
+            r
+        } else {
+            format!("{r}-{n}")
+        }
+    };
     for f in &report.findings {
         let loc = &f.finding.location;
         let id = sanitize(&format!("{}#{}", loc.path, loc.line.unwrap_or(0)));
@@ -285,8 +335,8 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         match &f.finding.asset {
             AssetKind::Algorithm => {}
             AssetKind::Certificate(c) => {
-                let cert_ref = format!("crypto/certificate/{id}");
-                let key_ref = format!("crypto/key/{id}/public");
+                let cert_ref = unique(format!("crypto/certificate/{id}"));
+                let key_ref = unique(format!("crypto/key/{id}/public"));
                 let mut cp = json!({
                     "subjectName": c.subject,
                     "issuerName": c.issuer,
@@ -328,7 +378,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
                 dependencies.push(json!({"ref": cert_ref, "dependsOn": depends}));
             }
             AssetKind::Protocol(p) => {
-                let r = format!("crypto/protocol/{id}");
+                let r = unique(format!("crypto/protocol/{id}"));
                 let refs: Vec<String> = {
                     let mut v: Vec<String> = p
                         .offered
@@ -358,7 +408,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
                 }
             }
             AssetKind::KeyMaterial { kind, format } => {
-                let r = format!("crypto/key/{id}");
+                let r = unique(format!("crypto/key/{id}"));
                 let ty = match kind {
                     KeyMaterialKind::PrivateKey => "private-key",
                     KeyMaterialKind::PublicKey => "public-key",
@@ -384,12 +434,14 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
                 }
             }
             AssetKind::Library(l) => {
-                libraries.entry(format!("library/{}/{}", sanitize(&l.ecosystem), sanitize(&l.name))).or_default().push(f);
+                let r = format!("library/{}/{}", sanitize(&l.ecosystem), sanitize(&l.name));
+                libraries.entry((r, &l.ecosystem, &l.name)).or_default().push(f);
             }
         }
     }
 
-    for (r, fs) in &libraries {
+    for ((r, ..), fs) in libraries {
+        let r = unique(r);
         // The first occurrence names the library; every one is evidence.
         let AssetKind::Library(l) = &fs[0].finding.asset else { unreachable!("only libraries are collected") };
         let mut c = json!({
@@ -398,7 +450,7 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
             "name": l.name,
             "description": l.description,
             "evidence": {"occurrences": fs.iter().map(|f| occurrence(f)).collect::<Vec<_>>()},
-            "properties": component_props(fs),
+            "properties": component_props(&fs),
         });
         if let Some(v) = &l.version {
             c["version"] = json!(v);
@@ -413,8 +465,8 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
         }
     }
 
-    // Canonical order. Both sorts are stable, and every component already has
-    // a distinct bom-ref except where the input itself repeats one.
+    // Canonical order: both sorts are stable, and every component has a
+    // bom-ref of its own.
     components.sort_by(|x, y| x["bom-ref"].as_str().cmp(&y["bom-ref"].as_str()));
     for d in &mut dependencies {
         if let Some(on) = d["dependsOn"].as_array_mut() {
@@ -426,12 +478,15 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
 
     let a = &report.assumptions;
     let s = &report.summary;
+    // Read back as `aegisq diff` reads them, so that both have the same text.
+    let all = serde_json::from_str(&serde_json::to_string(a).expect("assumptions serialise")).unwrap_or_default();
     let mut meta_props = vec![
         prop("mosca.dataLifetimeYears", a.data_lifetime_years),
         prop("mosca.migrationYears", a.migration_years),
         prop("mosca.signatureValidityYears", a.signature_validity_years),
         prop("mosca.crqcCdf", serde_json::to_string(&a.crqc_cdf).unwrap()),
         prop("mosca.crqcCdfIsIllustrativeDefault", a.crqc_cdf_is_illustrative_default),
+        json!({"name": ASSUMPTIONS_PROPERTY, "value": assumptions_digest(&all)}),
         prop("summary.findings", s.total),
         prop("summary.critical", s.count(Priority::Critical)),
         prop("summary.high", s.count(Priority::High)),

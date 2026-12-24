@@ -24,7 +24,8 @@ defaults and possible values, of:
 Builds without the default features (`ast`, `probe`, `bench`) lack the
 `probe` and `bench` subcommands; `--no-syntax` stays accepted. `attest`,
 `verify` and `diff --require-signed` with its other flags (`--allowed-signers`,
-`--signer`, `--before-signer`, `--after-signer`, `--allow-unordered`,
+`--signer`, `--before-signer`, `--after-signer`, `--after-sha256`,
+`--after-not-before`, `--subject`, `--allow-unordered`,
 `--allow-subject-change`) exist only with the non-default
 `experimental-signing` feature and are outside the contract until a human
 review of the signing design is recorded
@@ -40,8 +41,8 @@ feature sets is pinned in `help/<command>@<features>.txt` where it differs.
 | Code | Meaning |
 |---|---|
 | 0 | Success: nothing tripped a gate. |
-| 1 | A gate tripped: `--fail-on` (a finding at or above it, or an incomplete scan or probe unless `--allow-incomplete`), `--fail-on-incomplete` (`scan`, `probe`), `diff --fail-on-new` or a `policy check` violation (for both, also an input from an incomplete scan unless `--allow-incomplete`), a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
-| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an input under `--require-signed` that is unsigned, signed by another signer than the one named, or out of order, and a rule file pinned with `--policy-sha256` whose rules select by scopes from the scanned tree. |
+| 1 | A gate tripped: `--fail-on` (a finding at or above it, or an incomplete scan or probe unless `--allow-incomplete`), `--fail-on-incomplete` (`scan`, `probe`), `diff --fail-on-new` or a `policy check` violation (for both, also an input from an incomplete scan, and for `diff` a later scan that covered less than the earlier one, unless `--allow-incomplete`), a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
+| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, a result or message that cannot be written, an input under `--require-signed` that is unsigned, signed by another signer than the one named, or out of order, and a rule file pinned with `--policy-sha256` whose rules select by scopes from the scanned tree. |
 
 `aegisq --help` prints this table. Enforced by `cli_contract.rs` (one case
 per gate and error class) and by the pinned top-level help.
@@ -98,6 +99,33 @@ with `--provider` or `--provider-cmd` ran no test. 1.0 left these out of the
 run without failing it (U78-F6, U78-F7, U78-F10).
 `crates/aegisq-cli/tests/bench_cli.rs` and `bench_external.rs` pin this.
 
+**Exception: smaller scopes, altered reports and lost output (1.1).** The
+second AI review (2026-12-24) found cases in which a gate passed, or ended
+in a status outside the table. From 1.1 on:
+
+- `aegisq diff --fail-on-new` exits 1, unless `--allow-incomplete` is given,
+  when the later scan declares a smaller scope than the earlier one: an
+  `--exclude` pattern more, no `--include-vendored` or `--include-tfstate`
+  where the earlier one had it, `--no-syntax`, no rules for a language, or
+  probe targets of the earlier run that were not checked in full (U78b-4).
+  1.0 exited 0 and said nothing. A report that does not say what its scope
+  was gives a warning only.
+- It exits 1 for a new finding whose fingerprint equals that of another
+  earlier finding, and for a new finding behind a suppression that moved
+  (U78b-1, U78b-5). A report in which a private key is marked as suppressed,
+  which no scan writes, counts the key as active.
+- A CBOM whose private key stands under an asset type that has none is
+  refused (exit 2), or read as a private key (U78b-8), and `policy check`
+  finds more in CBOMs of other tools, because a name counts with every
+  algorithm in it (U78b-2, U78b-7).
+- Every command exits 2 when its output, or a message on standard error,
+  cannot be written (a full disk, a closed pipe). 1.0 exited 101 (C2b-8).
+
+`crates/aegisq-cli/tests/diff_scope.rs` and `probe_cli.rs`,
+`crates/aegisq-report/tests/diff_identity.rs` and `cbom_in.rs` pin them, and
+[MIGRATING.md](MIGRATING.md#110-diff---fail-on-new-also-fails-when-the-later-scan-covered-less)
+says what to do. **The owner has not yet approved these exceptions.**
+
 ### Report formats
 
 - **Native JSON**: the `scan` and `probe` report, the `diff` JSON, the
@@ -136,10 +164,14 @@ run without failing it (U78-F6, U78-F7, U78-F10).
 Each finding's fingerprint is fp1: 64-bit FNV-1a over its identity key
 (path, detector, asset name, algorithm and usage; never the line number),
 `#`, and its occurrence index among findings with the same key in the same
-file, written as 16 lower-case hex digits. `diff`, SARIF
-`partialFingerprints` and the CBOM's `aegisq:fingerprint` all use it, so a
-finding keeps its fingerprint across 1.x releases and suppressions, waivers
-and baselines keyed on it keep working. Enforced by
+file, written as 16 lower-case hex digits. SARIF `partialFingerprints`, the
+CBOM's `aegisq:fingerprint` and the `diff` output carry it, so a finding
+keeps its fingerprint across 1.x releases and baselines keyed on it keep
+working. It is an identifier, not a protection: FNV-1a can be calculated
+backwards, and whoever chooses a file name can choose the fingerprint of a
+finding in it. So `diff` matches findings by the identity itself, and nothing
+in AegisQ suppresses or waives a finding by its fingerprint; do not build a
+gate on it alone. Enforced by
 `golden_help/main.rs` (known answers of the function, computed
 independently of the Rust code) and `golden_help/fp1-simulated-bank.txt`
 (the fingerprint of every finding in `examples/simulated-bank`; a new

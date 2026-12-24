@@ -770,7 +770,8 @@ fn errors_do_not_quote_what_stands_in_the_wrong_place() {
     assert!(Snapshot::from_bytes(br#"["CycloneDX", "1.6"]"#).is_err());
     let e = Snapshot::from_bytes(b"{\"schema_version\": \"9\\u001b[2J\", \"subject\": \"\", \"generated\": \"\", \"findings\": []}");
     let e = e.unwrap_err().to_string();
-    assert!(e.contains("unsupported schema_version \"9 [2J\""), "{e}");
+    assert!(e.contains("unsupported schema_version: this AegisQ reads"), "{e}");
+    assert!(!e.contains('9'), "{e}");
 }
 
 /// U78-F11: two components or paths that differ have two identities, however
@@ -799,9 +800,16 @@ fn best_effort_identities_do_not_run_into_each_other() {
 #[test]
 fn coverage_travels_in_the_cbom() {
     use aegisq_report::{Coverage, CoverageItem, Scope};
+    // As `aegisq scan` writes it.
+    let statement = "every file under the scan target, dependency and build directories included (not entered without \
+                     --include-vendored), except: Terraform state (without --include-tfstate); version-control and tool-cache \
+                     directories; links. Analysed with the rules for source in Go, Python and the configuration, manifest formats \
+                     AegisQ reads.";
+    let languages_with_rules = vec!["Go".into(), "Python".into()];
+    let scope = Scope { statement: statement.into(), syntax_analysis: true, languages_with_rules, ..Scope::default() };
     let failure = CoverageItem { kind: "oversized".into(), count: 1, detail: "1 file over the size limit".into(), declared_by: None };
     for (failures, complete) in [(vec![], true), (vec![failure], false)] {
-        let r = report().with_coverage(Coverage::new(Scope::default(), failures, vec![]));
+        let r = report().with_coverage(Coverage::new(scope.clone(), failures, vec![]));
         let (json, cbom) = (native(&r), read_cbom(&cbom_bytes(&r)));
         assert_eq!(json.coverage, cbom.coverage);
         assert_eq!(cbom.coverage.as_ref().unwrap().complete, complete);

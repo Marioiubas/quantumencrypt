@@ -3,7 +3,7 @@ Verify an SSHSIG signature over a report against allowed signers (experimental, 
 Usage: aegisq verify [OPTIONS] --allowed-signers <ALLOWED_SIGNERS> --signer <PRINCIPAL> <REPORT>
 
 Arguments:
-  <REPORT>  Report whose signature to check
+  <REPORT>  Report whose signature to check. A valid signature shows who vouched for these bytes, not when, and not that no newer report exists
 
 Options:
       --sig <SIG>

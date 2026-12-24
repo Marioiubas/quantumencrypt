@@ -9,7 +9,17 @@
 /// or a line of an input file, and nothing in it may reach the terminal as an
 /// escape sequence or as a known kind of token.
 macro_rules! eprintln {
-    ($($arg:tt)*) => { std::eprintln!("{}", $crate::cmd::terminal_message(&format!($($arg)*))) };
+    ($($arg:tt)*) => { $crate::cmd::to_stderr(&$crate::cmd::terminal_message(&format!($($arg)*))) };
+}
+
+/// `print!` and `println!` for the whole crate: those of the standard library
+/// panic when standard output cannot be written (a full disk, a closed pipe),
+/// which ends in exit status 101. These end in 2, as every other error.
+macro_rules! print {
+    ($($arg:tt)*) => { $crate::cmd::to_stdout(&format!($($arg)*)) };
+}
+macro_rules! println {
+    ($($arg:tt)*) => { $crate::cmd::to_stdout(&(format!($($arg)*) + "\n")) };
 }
 
 mod cmd;

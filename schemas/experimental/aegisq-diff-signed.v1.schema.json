@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AegisQ diff report signed field, schema_version 1 (experimental, UNREVIEWED)",
+  "description": "The `signed` object that `aegisq diff --require-signed --format json` adds: who signed each input, what was accepted by an exception and what the signatures do not show. Experimental and outside the stability contract until reviewed. Generated from the Rust types; a diff with this field is also valid against aegisq-diff.v1.schema.json, which does not forbid unknown properties.",
+  "type": "object",
+  "properties": {
+    "signed": {
+      "$ref": "#/$defs/SignedPair"
+    }
+  },
+  "required": [
+    "signed"
+  ],
+  "$defs": {
+    "SignedInput": {
+      "description": "One signed input of a diff.",
+      "type": "object",
+      "properties": {
+        "declared_time": {
+          "description": "When the signer says that the scan was made; absent when the input\nhas no time in RFC 3339 form. Nothing vouches for it but the signer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key_fingerprint": {
+          "description": "OpenSSH's `SHA256:` fingerprint of the key.",
+          "type": "string"
+        },
+        "key_type": {
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The SHA-256 of the bytes that were signed and compared.",
+          "type": "string"
+        },
+        "signer": {
+          "description": "The principal, as the user named it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "signer",
+        "key_type",
+        "key_fingerprint",
+        "sha256"
+      ]
+    },
+    "SignedPair": {
+      "description": "What `aegisq diff --require-signed` checked, and what it did not.",
+      "type": "object",
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/SignedInput"
+        },
+        "before": {
+          "$ref": "#/$defs/SignedInput"
+        },
+        "exceptions": {
+          "description": "The flags that accepted what would have been refused, each with what\nit accepted.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limits": {
+          "description": "What the signatures and the checks do not show.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "review": {
+          "description": "Always `UNREVIEWED`.",
+          "type": "string",
+          "const": "UNREVIEWED"
+        }
+      },
+      "required": [
+        "review",
+        "before",
+        "after",
+        "exceptions",
+        "limits"
+      ]
+    }
+  }
+}

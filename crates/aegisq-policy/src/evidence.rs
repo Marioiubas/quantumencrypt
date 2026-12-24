@@ -9,6 +9,7 @@
 use aegisq_core::untrusted::safe_message;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Reasons kept of an incomplete scan; the rest is counted.
 const MAX_REASONS: usize = 16;
@@ -25,6 +26,99 @@ pub struct EvidenceCoverage {
     /// Why not, one line each; empty for a complete scan.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub incomplete_because: Vec<String>,
+    /// What the scan was asked to cover, when the report says so in a form
+    /// this AegisQ knows. For [`DeclaredScope::missing`] only.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub scope: Option<DeclaredScope>,
+}
+
+/// The scope a scan declared: the flags that decide what it looks at. A
+/// complete scan of a smaller scope finds less.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct DeclaredScope {
+    include_vendored: bool,
+    exclude: Vec<String>,
+    include_tfstate: bool,
+    syntax_analysis: bool,
+    languages_with_rules: Vec<String>,
+}
+
+impl DeclaredScope {
+    /// From the statement of the scope, which is all a CBOM of AegisQ has.
+    /// `None` for a statement in other words.
+    pub fn from_statement(s: &str) -> Option<Self> {
+        const STATE: &str = "Terraform state (without --include-tfstate); ";
+        // A probe has targets and none of the flags; the diff looks at what
+        // was found at each target.
+        let targets = s.split_once(" allow-listed endpoint(s), ").is_some_and(|(n, _)| n.parse::<usize>().is_ok());
+        if targets {
+            return Some(DeclaredScope::default());
+        }
+        let (head, rest) = s.split_once(", except: ")?;
+        // The patterns can hold anything, so what follows them is looked for
+        // from the end.
+        let (left_out, rules) = rest.rsplit_once("version-control and tool-cache directories; ")?;
+        let (_, rules) = rules.split_once("Analysed with the rules for source in ")?;
+        let (languages, rest) = rules.split_once(" and the configuration, ")?;
+        let before_state = left_out.strip_suffix(STATE);
+        let excluded = before_state.unwrap_or(left_out);
+        let exclude = match excluded {
+            "" => Vec::new(),
+            e => vec![e.strip_prefix("paths matching --exclude (")?.strip_suffix("); ")?.to_string()],
+        };
+        Some(DeclaredScope {
+            include_vendored: head.ends_with("(--include-vendored)"),
+            exclude,
+            include_tfstate: before_state.is_none(),
+            syntax_analysis: !rest.ends_with("line rules only (--no-syntax)."),
+            languages_with_rules: languages.split(", ").map(str::to_string).collect(),
+        })
+    }
+
+    /// The patterns, each part between commas on its own: a statement joins
+    /// them with commas.
+    fn patterns(&self) -> BTreeSet<&str> {
+        self.exclude.iter().flat_map(|p| p.split(", ")).collect()
+    }
+
+    /// Whether the scan left out what a flag named, or used line rules only.
+    pub fn is_reduced(&self) -> bool {
+        !self.exclude.is_empty() || !self.syntax_analysis
+    }
+
+    /// What is in the scope `earlier` and not in this one, one line each;
+    /// empty when this one is as large or larger. A pattern is compared as
+    /// text: one the earlier scan did not have may leave out more. Made of
+    /// fixed text and numbers.
+    pub fn missing(&self, earlier: &DeclaredScope) -> Vec<String> {
+        let mut out = Vec::new();
+        let (now, then) = (self.patterns(), earlier.patterns());
+        let new = now.difference(&then).count();
+        if new > 0 {
+            out.push(format!("it has {new} --exclude pattern(s) that the earlier scan did not have"));
+        }
+        if earlier.include_vendored && !self.include_vendored {
+            out.push("it was made without --include-vendored".into());
+        }
+        if earlier.include_tfstate && !self.include_tfstate {
+            out.push("it was made without --include-tfstate".into());
+        }
+        if earlier.syntax_analysis && !self.syntax_analysis {
+            out.push("it used line rules only (--no-syntax)".into());
+        }
+        let known: BTreeSet<&String> = self.languages_with_rules.iter().collect();
+        let lost = earlier.languages_with_rules.iter().filter(|l| !known.contains(l)).count();
+        if lost > 0 {
+            out.push(format!("it had no rules for {lost} source language(s) that the earlier scan had rules for"));
+        }
+        out
+    }
+}
+
+/// A scope of another form is one that is not known, not an error.
+fn declared<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<DeclaredScope>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
 }
 
 /// The `evidence_status` of a report whose scan was complete.
@@ -38,6 +132,8 @@ struct RawCoverage {
     evidence_status: Option<String>,
     #[serde(default)]
     coverage_failures: Vec<RawFailure>,
+    #[serde(default, deserialize_with = "declared")]
+    scope: Option<DeclaredScope>,
 }
 
 #[derive(Deserialize)]
@@ -48,7 +144,8 @@ struct RawFailure {
 
 impl From<RawCoverage> for EvidenceCoverage {
     fn from(r: RawCoverage) -> Self {
-        EvidenceCoverage::with_status(r.complete, r.evidence_status.as_deref(), r.coverage_failures.into_iter().map(|f| f.detail))
+        let failures = r.coverage_failures.into_iter().map(|f| f.detail);
+        EvidenceCoverage { scope: r.scope, ..EvidenceCoverage::with_status(r.complete, r.evidence_status.as_deref(), failures) }
     }
 }
 
@@ -69,7 +166,7 @@ impl EvidenceCoverage {
         if more > 0 {
             because.push(format!("and {more} more"));
         }
-        EvidenceCoverage { complete: complete && because.is_empty(), incomplete_because: because }
+        EvidenceCoverage { complete: complete && because.is_empty(), incomplete_because: because, scope: None }
     }
 
     /// [`EvidenceCoverage::new`], for a report that also gives its
@@ -312,6 +409,34 @@ impl Claims {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// U78b-4: what a smaller scope left out. That the statement is the one
+    /// `aegisq scan` writes is tested in aegisq-cli.
+    #[test]
+    fn a_smaller_scope_says_what_is_missing() {
+        let of = |exclude: &[&str], vendored: bool, tfstate: bool, syntax: bool, languages: &[&str]| DeclaredScope {
+            include_vendored: vendored,
+            exclude: exclude.iter().map(|s| s.to_string()).collect(),
+            include_tfstate: tfstate,
+            syntax_analysis: syntax,
+            languages_with_rules: languages.iter().map(|s| s.to_string()).collect(),
+        };
+        let all = of(&[], true, true, true, &["Go", "Python"]);
+        let some = of(&["gen/**", "a, b"], false, false, false, &["Go"]);
+        assert_eq!(some.missing(&all).len(), 5, "{:?}", some.missing(&all));
+        assert!(some.missing(&all)[0].contains("3 --exclude"), "{:?}", some.missing(&all));
+        assert!(all.missing(&some).is_empty() && all.missing(&all).is_empty() && some.missing(&some).is_empty());
+        // The same patterns in another order, and joined as a CBOM has them.
+        assert!(of(&["a, b, gen/**"], false, false, false, &["Go"]).missing(&some).is_empty());
+        for odd in ["", "all of it", "every file, except: paths matching --exclude (x"] {
+            assert_eq!(DeclaredScope::from_statement(odd), None, "{odd}");
+        }
+        // A scope that cannot be read is not known; the report still is.
+        for scope in ["3", "{}", r#"{"exclude": 1}"#, "null"] {
+            let c: EvidenceCoverage = serde_json::from_str(&format!(r#"{{"complete": true, "scope": {scope}}}"#)).unwrap();
+            assert!(c.complete && c.scope.is_none(), "{scope}");
+        }
+    }
 
     #[test]
     fn coverage_is_read_from_a_report_and_fails_closed() {

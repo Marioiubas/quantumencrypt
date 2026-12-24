@@ -150,6 +150,8 @@
     }
   ],
   "warnings": [
+    "The earlier input: the report's summary counts 61 finding(s) and the report has 57: findings may have been taken out of it.",
+    "The later input: the report's summary counts 61 finding(s) and the report has 58: findings may have been taken out of it.",
     "The scans were made with different AegisQ versions (0.4.0 and 0.8.0). New or resolved findings may come from changed detection rules."
   ]
 }

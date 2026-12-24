@@ -27,6 +27,10 @@ pub struct ScanArgs {
     out: OutputArgs,
     #[command(flatten)]
     policy: PolicyArgs,
+    /// The name of what is scanned, for the report (for example the repository). Without it, the
+    /// report has the name of the scanned directory, file or image, which another system can share.
+    #[arg(long, value_name = "NAME")]
+    subject: Option<String>,
     /// Exclude paths matching this glob (relative to the scan root). Repeatable.
     #[arg(long)]
     exclude: Vec<String>,
@@ -259,6 +263,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     // Validate output flags before doing any work.
     parse_priority(&a.out.min_priority)?;
     a.out.fail_on.as_deref().map(parse_priority).transpose()?;
+    a.subject.as_deref().map(super::check_subject).transpose()?;
     // A registry reference or URL is refused before anything is read.
     let image = a.image.as_deref().map(oci::check_local).transpose()?;
     let target = match (&image, &a.path, a.kms_export.first()) {
@@ -303,10 +308,8 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         (None, Some(path)) => (scan(path, &opts)?, None),
         (None, None) => (scan_kms_exports(&opts)?, None),
     };
-    let subject = std::fs::canonicalize(&target)
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| target.display().to_string());
+    let own_name = || std::fs::canonicalize(&target).ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+    let subject = a.subject.clone().or_else(own_name).unwrap_or_else(|| target.display().to_string());
     let assessed = assess_all(result.findings, &policy);
     let policy_origin = super::policy_origin(a.policy.config.as_deref(), &target);
     let policy_source = policy_path.map(|p| p.display().to_string());
