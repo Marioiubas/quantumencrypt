@@ -648,12 +648,16 @@ fn is_transport_stream(bytes: &[u8]) -> bool {
 }
 
 fn utf16_text(bytes: &[u8]) -> Option<String> {
-    let little = match bytes.get(..2)? {
-        [0xFF, 0xFE] => true,
-        [0xFE, 0xFF] => false,
+    let (little, bytes) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (true, rest),
+        [0xFE, 0xFF, rest @ ..] => (false, rest),
+        // A JSON object or list without the mark: its first two characters
+        // are ASCII, which tells the encoding (RFC 4627, section 3).
+        [b'{' | b'[', 0, 1..=0x7f, 0, ..] => (true, bytes),
+        [0, b'{' | b'[', 0, 1..=0x7f, ..] => (false, bytes),
         _ => return None,
     };
-    let units = bytes[2..].as_chunks::<2>().0.iter().map(|&c| if little { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) });
+    let units = bytes.as_chunks::<2>().0.iter().map(|&c| if little { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) });
     Some(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
 }
 
@@ -884,7 +888,10 @@ fn scan_bytes_xref(
     // in a comment. Its lines are matched, and the file is counted as not
     // read, as it may be text in an encoding AegisQ does not know.
     let nul_in_source = nul && source_language(rel_path, bytes).is_some() && !is_transport_stream(bytes);
-    if nul && !nul_in_source {
+    // Nor a JSON file. It is read without them, as UTF-16 that starts with
+    // something else than an object is ASCII then, and counted as well.
+    let nul_in_json = nul && matches!(ext.as_deref(), Some("json" | "jsonc" | "jsonl" | "ndjson"));
+    if nul && !nul_in_source && !nul_in_json {
         // Nor does it hide a PEM block: OpenSSL reads a private key with a
         // NUL byte after it. Without the NUL bytes, UTF-16 text that has no
         // byte-order mark is ASCII too.
@@ -914,13 +921,19 @@ fn scan_bytes_xref(
         // could not read must not hide a key that OpenSSL still finds.
         return binary::elf_pe::pem_in_binary(rel_path, bytes, session);
     }
-    let text = file_text(rel_path, bytes);
+    let text = match file_text(rel_path, bytes) {
+        text if nul_in_json => text.replace('\0', "").into(),
+        text => text,
+    };
 
     // A file in a format AegisQ reads that did not parse: a coverage
     // failure, counted once per file (DA-9).
-    let mut unread = nul_in_source;
+    let mut unread = nul_in_source || nul_in_json;
     if nul_in_source {
         session.warn(rel_path, "source code with NUL bytes, or in an encoding AegisQ does not know: line rules only");
+    }
+    if nul_in_json {
+        session.warn(rel_path, "JSON with NUL bytes, or in an encoding AegisQ does not know: read without them");
     }
     if let Some(f) = deps::scan_manifest(file_name, rel_path, &text) {
         if deps::is_unreadable(file_name, &text) {
@@ -1017,13 +1030,19 @@ fn scan_bytes_xref(
     }
     if session.ai {
         let mut w = Vec::new();
-        // A notebook's AI assets are read from the file as written, so that
-        // their lines are the file's.
+        // A notebook's credentials are read from the file as written (its
+        // outputs too), the rest from the code of its cells.
         let (ai_lang, ai_analysis) = if nb.is_some() { (None, None) } else { (lang, analysis.as_ref()) };
         // One file's text must never end the scan of all the others (U5-F1).
         match guarded_quietly(|| ai::scan_text(file_name, rel_path, &text, ai_lang, ai_analysis, &mut w)) {
             Some(found) => session.ai_assets.extend(found),
             None => w.push(format!("{rel_path}: the AI rules failed on this file (a fault in AegisQ); no AI asset of it is reported")),
+        }
+        if let (Some(n), Some(l)) = (&nb, lang) {
+            match guarded_quietly(|| ai::scan_notebook(rel_path, l, code, analysis.as_ref(), &n.lines, &mut w)) {
+                Some(found) => session.ai_assets.extend(found),
+                None => w.push(format!("{rel_path}: the AI rules failed on this notebook's code (a fault in AegisQ)")),
+            }
         }
         // Every warning of the AI rules says that something was not read.
         unread |= !w.is_empty();

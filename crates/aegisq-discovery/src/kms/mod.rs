@@ -4,7 +4,7 @@
 //! | Module | Files | Workstream |
 //! |---|---|---|
 //! | [`terraform`] | Terraform and OpenTofu `.tf`, `.tofu`, `.tf.json` and `.tofu.json` files (`*.tfstate` only with `--include-tfstate`, dispatched by `crate::scan_bytes_in`) | 07-04 |
-//! | [`cli_json`] | AWS, GCP and Azure CLI JSON exports: `.json` files recognised by shape, and files named with `--kms-export` (dispatched by `crate::scan`) | 07-05 |
+//! | [`cli_json`] | AWS, GCP and Azure CLI JSON exports: `.json` files (`.jsonl`, `.ndjson`) recognised by shape, and files named with `--kms-export` (dispatched by `crate::scan`) | 07-05 |
 //!
 //! [`scan`] runs on the text of every file the scan reads, after the
 //! dependency manifests. A module answers `None` when the file is not one it
@@ -35,6 +35,15 @@ pub struct Outcome {
     pub unread: bool,
 }
 
+/// The note on a key spec that stands for no known algorithm. It names the
+/// spec only where the finding's evidence does: the evidence has been through
+/// the rules that mask secrets with everything around the value, such as the
+/// attribute's name, that those rules look at (U4b-6).
+fn not_in_table(spec: &str, evidence: &str) -> String {
+    let shown = if evidence.contains(&format!("\"{spec}\"")) { format!("{spec} ") } else { "(value not shown) ".to_string() };
+    format!("key spec {shown}is not in AegisQ's KMS name table, so it is not classified")
+}
+
 /// Hand a text file to the KMS module for its type. `ext` is the lowercase
 /// extension.
 pub fn scan(file_name: &str, ext: Option<&str>, rel_path: &str, text: &str, session: &mut Session) -> Outcome {
@@ -45,8 +54,23 @@ pub fn scan(file_name: &str, ext: Option<&str>, rel_path: &str, text: &str, sess
         session.warn(rel_path, why);
         return Outcome { scanned: None, unread: true };
     }
+    if terraform::is_state_text(text) {
+        if session.include_tfstate {
+            return terraform::scan_state(rel_path, text, session);
+        }
+        session.warn(
+            rel_path,
+            "Terraform state under another name: its key specs are not read (--include-tfstate reads them through an allow-list)",
+        );
+        return Outcome { scanned: None, unread: true };
+    }
+    if let Some(why) = terraform::unread_text(ext, text) {
+        session.warn(rel_path, why);
+        return Outcome { scanned: None, unread: true };
+    }
     match ext {
-        Some("json") => cli_json::scan(file_name, rel_path, text, session),
+        // JSON Lines: several outputs in a row, as a shell loop writes them.
+        Some("json" | "jsonl" | "ndjson") => cli_json::scan(file_name, rel_path, text, session),
         _ => Outcome::default(),
     }
 }
