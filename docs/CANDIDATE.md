@@ -4,8 +4,8 @@ Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze
 
 | | |
 |---|---|
-| Implementation commit | `4f165e2febd5487547ccb210dce6f5a5a7df99cb00f73e6bff7be29bc5de2505` (`dev/2.x`) |
-| Implementation digest | `62e8f89f2a6d29f3af807b58f74ad348367d346b5a2c36432f577f0e890ebbc2` |
+| Implementation commit | `fac40d1c7a2488d38068a5436a3166043ab80e3103c9fce6f934f717dea1168f` (`dev/2.x`) |
+| Implementation digest | `696c98d03050743d499ac043ef9b9f90050b1325c434742788f4f6fd0edf81ae` |
 | Files | 200 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
 
 This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin the same commit. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
@@ -26,7 +26,7 @@ cargo xtask candidate
 
 It compares every frozen file with the list, and exits 1 on a changed, added or missing one. `scripts/verify.sh` and the CI lint job run it, so a change to the implementation fails both.
 
-The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-24 without the tool, from the files as committed at `4f165e2`, with `git show` and `sha256sum` only, and is the same.
+The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-24 without the tool, from the files as committed at `fac40d1`, with `git show` and `sha256sum` only, and is the same.
 
 ## Changing the implementation
 
@@ -47,7 +47,7 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `6ee797e`, 2026-12-23 | `beafe75a…` | The AI review of 2026-12-23 ([its summary](review/ai/2026-12-23/SUMMARY.md)). Its 179.84 qualifying hours no longer count |
 | `4cfb921`, 2026-12-24 | `f81f5077…` | Fuzzing found that a long line after a comment with non-ASCII characters ended the scan ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). No hours were lost: none had qualified |
 | `00ebf5f`, 2026-12-24 | `259cd8f5…` | An interim one. The second AI review ([its summary](review/ai/2026-12-24/SUMMARY.md)). No hours were lost: none had qualified |
-| `4f165e2`, 2026-12-24 | `62e8f89f…` | Current |
+| `fac40d1`, 2026-12-24 | `696c98d0…` | Current |
 
 ## What is open in this candidate
 

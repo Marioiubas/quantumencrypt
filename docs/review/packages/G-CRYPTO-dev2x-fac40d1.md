@@ -1,4 +1,4 @@
-# G-CRYPTO reviewer package: `dev/2.x` at `4f165e2febd5`
+# G-CRYPTO reviewer package: `dev/2.x` at `fac40d1c7a24`
 
 Prepared 2026-12-24 by an agent, unreviewed. It replaces the package pinned at `4cfb921` (2026-12-24), which stays here as history. **That package had an AI review on 2026-12-24** ([its summary](../ai/2026-12-24/SUMMARY.md)): 20 of its 48 paths approved, changes asked for in 28. This pin holds the fixes. An approval of the old content still holds for the paths marked "same as `4cfb921`", and only for those. What the author says about each finding is in [RESPONSE.md](../ai/2026-12-24/RESPONSE.md): read it after forming your own view. **This package is not a review.** It pins exactly what a reviewer reads, human or AI, and lists what each path must be checked for. A test run, a fuzzing campaign, a bounded check or the author's own text does not count as review ([REVIEW_GATES.md](../../REVIEW_GATES.md#what-counts-as-a-review)). When this was written, no gated path at this content had a recorded review.
 
@@ -9,17 +9,17 @@ The reviewer is a cryptographer ([PLAN_1.0.md](../../PLAN_1.0.md) 10-01). Five g
 | | |
 |---|---|
 | Branch | `dev/2.x` |
-| Commit | `4f165e2febd5487547ccb210dce6f5a5a7df99cb00f73e6bff7be29bc5de2505` |
+| Commit | `fac40d1c7a2488d38068a5436a3166043ab80e3103c9fce6f934f717dea1168f` |
 | Version | `1.1.0-dev` |
 | Verify at that commit | See [CANDIDATE.md](../../CANDIDATE.md) |
-| Hash list | [`dev2x-4f165e2.sha256`](dev2x-4f165e2.sha256): every gated path, `sha256sum` format |
+| Hash list | [`dev2x-fac40d1.sha256`](dev2x-fac40d1.sha256): every gated path, `sha256sum` format |
 
 Check the pin yourself before you start. In a clone of the repository:
 
 ```bash
 git fetch origin dev/2.x
-git checkout --detach 4f165e2febd5487547ccb210dce6f5a5a7df99cb00f73e6bff7be29bc5de2505
-git show FETCH_HEAD:docs/review/packages/dev2x-4f165e2.sha256 | sha256sum -c
+git checkout --detach fac40d1c7a2488d38068a5436a3166043ab80e3103c9fce6f934f717dea1168f
+git show FETCH_HEAD:docs/review/packages/dev2x-fac40d1.sha256 | sha256sum -c
 cargo xtask review-gates --list
 ```
 
@@ -46,7 +46,7 @@ A review is bound to a path's SHA-256. When the file changes, the ledger entry s
 **What changed since the last review.** In the table of algorithms 33 rows changed, 261 were added and 0 removed; most new rows are results that the snapshot did not show in full before. [REVIEW_STATUS.md](../../REVIEW_STATUS.md#pending-classification-changes) lists the changes by kind, with those that raise a status. See them all with:
 
 ```bash
-git diff 4cfb9218338a 4f165e2febd5 -- crates/aegisq-core/tests/snapshots/
+git diff 4cfb9218338a fac40d1c7a24 -- crates/aegisq-core/tests/snapshots/
 ```
 
 **Questions for the reviewer.**

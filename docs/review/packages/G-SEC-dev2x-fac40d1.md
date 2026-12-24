@@ -1,4 +1,4 @@
-# G-SEC reviewer package: `dev/2.x` at `4f165e2febd5`
+# G-SEC reviewer package: `dev/2.x` at `fac40d1c7a24`
 
 Prepared 2026-12-24 by an agent, unreviewed. It replaces the package pinned at `4cfb921` (2026-12-24), which stays here as history. **That package had an AI review on 2026-12-24** ([its summary](../ai/2026-12-24/SUMMARY.md)): 20 of its 48 paths approved, changes asked for in 28. This pin holds the fixes. An approval of the old content still holds for the paths marked "same as `4cfb921`", and only for those. What the author says about each finding is in [RESPONSE.md](../ai/2026-12-24/RESPONSE.md): read it after forming your own view. **This package is not a review.** It pins exactly what a reviewer reads, human or AI, and lists what each path must be checked for. A test run, a fuzzing campaign, a bounded check or the author's own text does not count as review ([REVIEW_GATES.md](../../REVIEW_GATES.md#what-counts-as-a-review)). When this was written, no gated path at this content had a recorded review.
 
@@ -9,17 +9,17 @@ The reviewer is a security reviewer of untrusted-input parsers and network behav
 | | |
 |---|---|
 | Branch | `dev/2.x` |
-| Commit | `4f165e2febd5487547ccb210dce6f5a5a7df99cb00f73e6bff7be29bc5de2505` |
+| Commit | `fac40d1c7a2488d38068a5436a3166043ab80e3103c9fce6f934f717dea1168f` |
 | Version | `1.1.0-dev` |
 | Verify at that commit | See [CANDIDATE.md](../../CANDIDATE.md) |
-| Hash list | [`dev2x-4f165e2.sha256`](dev2x-4f165e2.sha256): every gated path, `sha256sum` format |
+| Hash list | [`dev2x-fac40d1.sha256`](dev2x-fac40d1.sha256): every gated path, `sha256sum` format |
 
 Check the pin yourself before you start. In a clone of the repository:
 
 ```bash
 git fetch origin dev/2.x
-git checkout --detach 4f165e2febd5487547ccb210dce6f5a5a7df99cb00f73e6bff7be29bc5de2505
-git show FETCH_HEAD:docs/review/packages/dev2x-4f165e2.sha256 | sha256sum -c
+git checkout --detach fac40d1c7a2488d38068a5436a3166043ab80e3103c9fce6f934f717dea1168f
+git show FETCH_HEAD:docs/review/packages/dev2x-fac40d1.sha256 | sha256sum -c
 cargo xtask review-gates --list
 ```
 
@@ -68,7 +68,7 @@ Entry, decompressed-byte and ratio limits; encrypted members skipped; entry name
 |---|---|---:|---|---|
 | `crates/aegisq-discovery/src/binary/elf_pe.rs` | `300de045fefeb78d99c163f325301fe9dd507b756b66e07fb1aba72bf0d6c628` | 1377 | changed since rc.1 (4 commits); **changed since** `4cfb921` | elf_pe |
 | `crates/aegisq-discovery/src/binary/archive.rs` | `abf89a37cfa281e1a5b3290c664e44bbf3589ecdd6b524f0f1ff14325ba8cfed` | 1107 | changed since rc.1 (4 commits); **changed since** `4cfb921` | jar |
-| `crates/aegisq-discovery/src/binary/jar.rs` | `190cec7748ee0bb1660a662545044f4f8fb017affe27b2ade719edad694c56ba` | 967 | changed since rc.1 (7 commits); **changed since** `4cfb921` | jar |
+| `crates/aegisq-discovery/src/binary/jar.rs` | `c40053eec227a3479a0b88c7fe895a47c3450035f98e141462b6fc8a6ffc3722` | 968 | changed since rc.1 (8 commits); **changed since** `4cfb921` | jar |
 | `crates/aegisq-discovery/src/binary/oci.rs` | `dce20cb2b5c27c1d734def59196bb131c6fc7bcb6fa7be6b961c422d9b832304` | 2484 | changed since rc.1 (9 commits); **changed since** `4cfb921` | oci |
 
 ### U4. Cloud KMS exports and Terraform
@@ -274,6 +274,7 @@ For a reviewer who already knows rc.1 (`f64be83`). The ledger binds the review t
   - `92b45fe` 2026-12-24: Fix the kms_json fuzz check for a zip named as an export
   - `b88f3f6` 2026-12-20: DA-6: content not analysed inside archives makes a scan incomplete
 - `crates/aegisq-discovery/src/binary/jar.rs`:
+  - `fac40d1` 2026-12-24: Compile the archive prefix scan on Rust 1.90
   - `ff0b8f1` 2026-12-24: discovery: read or count every byte of an archive, within bounds
   - `13ac4de` 2026-12-24: Source analysis: read calls as the languages write them
   - `22ac0e0` 2026-12-24: Read or count everything an archive, an image or an executable holds
