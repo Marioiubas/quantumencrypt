@@ -1,0 +1,3 @@
+{"KeyMetadata": {"KeyId": "a", "KeySpec": "RSA_2048", "KeyUsage": "SIGN_VERIFY"}}
+{"wrapped": [{"name": "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", "algorithm": "RSA_SIGN_PSS_2048_SHA256"}]}
+{"KeyMetadata": {"KeySpec": "RSA_

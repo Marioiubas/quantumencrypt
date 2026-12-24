@@ -18,21 +18,31 @@
 //! warnings (`app.jar!BOOT-INF/lib/x.jar!a/B.class`), with control characters
 //! replaced and its length capped; it is never joined to a file-system path.
 //! Encrypted members are skipped: nothing is decrypted or tried with a
-//! password. Symbolic-link entries are skipped, never resolved.
+//! password.
+//!
+//! What Java or a zip program could read from the bytes is read or counted
+//! as not analysed: an entry with data under a directory's name or a symbolic
+//! link's mode is read as a file (the link is not resolved), and local
+//! entries that the central directory does not list, entries that share
+//! their bytes with another (as in a zip bomb of overlapping files) and data
+//! before the first entry or after the end record are counted.
 
 use super::Session;
+use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::io::{Cursor, Read};
+use std::io::{self, Cursor, Read};
+use std::ops::Range;
 use zip::unstable::read::ZipIterable;
 
 /// Inflate this many bytes at a time between budget checks.
 const CHUNK: usize = 64 * 1024;
 
 /// An entry name longer than this is cut in labels.
-const MAX_NAME_BYTES: usize = 512;
+pub(crate) const MAX_NAME_BYTES: usize = 512;
 
-/// Warnings kept per archive (nested archives count their own); the rest are
-/// summarised in one line, so a crafted archive cannot flood the report.
+/// Warnings kept per archive, those about its members and nested archives
+/// included; the rest are summarised in one line, so a crafted archive cannot
+/// flood the report.
 pub(crate) const MAX_WARNINGS_PER_ARCHIVE: usize = 16;
 
 /// A member read into memory.
@@ -67,6 +77,16 @@ impl Warnings {
         self.warn(session, label, message);
     }
 
+    /// Put the warnings given since there were `from` of them (a member's
+    /// scan gives its own) under this archive's cap.
+    pub(crate) fn absorb(&mut self, session: &mut Session, from: usize) {
+        let new = session.warnings.len().saturating_sub(from);
+        let kept = new.min(MAX_WARNINGS_PER_ARCHIVE - self.emitted);
+        session.warnings.truncate(from + kept);
+        self.emitted += kept;
+        self.dropped += new - kept;
+    }
+
     pub(crate) fn finish(self, session: &mut Session, archive: &str) {
         if self.dropped > 0 {
             session.warn(archive, format!("{} more warnings about this archive not shown", self.dropped));
@@ -82,10 +102,24 @@ enum Unread {
     Archive(String),
 }
 
-/// `archive!name`, with control characters in the name replaced by `?` and
-/// the name cut at [`MAX_NAME_BYTES`].
+/// Characters a member's name may not bring into a label: control characters,
+/// the invisible and bidirectional format characters that reorder or hide
+/// text, the `!` that separates an archive from its member (so that a name
+/// cannot pass for a member of another archive or layer), and the backtick
+/// that ends a code span in a Markdown report.
+pub(crate) fn unprintable(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '!' | '`' | '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{feff}')
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// `archive!name`, with [`unprintable`] characters in the name replaced by
+/// `?` and the name cut at [`MAX_NAME_BYTES`]. Of a name that holds a PEM
+/// header (a crafted archive can give a file's content as a long name), only
+/// what comes before the header is kept.
 pub(crate) fn member_label(archive: &str, raw_name: &[u8]) -> String {
     let name = String::from_utf8_lossy(raw_name);
+    let name = name.split_once("-----BEGIN ").map_or(name.clone(), |(before, _)| format!("{before}(PEM text)").into());
     let mut out = String::with_capacity(archive.len() + 1 + name.len().min(MAX_NAME_BYTES));
     out.push_str(archive);
     out.push('!');
@@ -96,14 +130,15 @@ pub(crate) fn member_label(archive: &str, raw_name: &[u8]) -> String {
             break;
         }
         used += c.len_utf8();
-        out.push(if c.is_control() { '?' } else { c });
+        out.push(if unprintable(c) { '?' } else { c });
     }
     out
 }
 
-/// Error text from the zip, tar or gzip reader, as one line of at most 160
-/// bytes without control characters. The tar reader quotes header bytes, so
-/// the bound is in bytes, not characters (a replacement character is three).
+/// An error of the operating system (opening or reading a file), as one line
+/// of at most 160 bytes without control characters. Never for a parser's
+/// error, which may quote the bytes it read: those are private keys where an
+/// archive's header lies about a size. See [`read_error`].
 pub(crate) fn clean(e: impl Display) -> String {
     const MAX: usize = 160;
     let s: String = e.to_string().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -117,6 +152,110 @@ pub(crate) fn clean(e: impl Display) -> String {
     s[..cut].to_string() + "..."
 }
 
+/// An error whose text is known here, for [`read_error`].
+#[derive(Debug)]
+struct Fixed(&'static str);
+
+impl std::fmt::Display for Fixed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Fixed {}
+
+/// An I/O error with the text `why`, which [`read_error`] gives back.
+pub(crate) fn fixed(why: &'static str) -> io::Error {
+    io::Error::other(Fixed(why))
+}
+
+/// What to say of an error from reading compressed or archived data: one of
+/// a few fixed texts, never the decoder's own.
+pub(crate) fn read_error(e: &io::Error) -> &'static str {
+    if let Some(Fixed(why)) = e.get_ref().and_then(|e| e.downcast_ref()) {
+        return why;
+    }
+    match e.kind() {
+        io::ErrorKind::UnexpectedEof => "the data ends early",
+        _ => "the compressed data is corrupt",
+    }
+}
+
+/// As [`read_error`], for the zip reader.
+fn zip_error(e: &zip::result::ZipError) -> &'static str {
+    use zip::result::ZipError as E;
+    match e {
+        E::Io(e) => read_error(e),
+        E::InvalidArchive(_) => "invalid zip structure",
+        E::UnsupportedArchive(_) => "a zip feature that is not supported",
+        E::CompressionMethodNotSupported(_) => "a compression method that is not supported",
+        _ => "not readable",
+    }
+}
+
+fn u16_at(b: &[u8], at: usize) -> Option<usize> {
+    b.get(at..at.checked_add(2)?).map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<usize> {
+    usize::try_from(u32::from_le_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?)).ok()
+}
+
+/// The end-of-central-directory record nearest the end whose comment fits,
+/// and where the comment ends.
+fn end_record(bytes: &[u8]) -> Option<Range<usize>> {
+    let from = bytes.len().saturating_sub(22 + usize::from(u16::MAX));
+    let at = |i: &usize| bytes[*i..].starts_with(b"PK\x05\x06").then(|| Some(*i..*i + 22 + u16_at(bytes, i + 20)?)).flatten();
+    (from..bytes.len().saturating_sub(21)).rev().filter_map(|i| at(&i)).find(|r| r.end <= bytes.len())
+}
+
+/// Whether a zip archive ends where `bytes` ends, whatever comes before it: a
+/// JAR behind a start script or an executable, which Java runs as a JAR.
+pub(crate) fn ends_with_zip(bytes: &[u8]) -> bool {
+    let Some(end) = end_record(bytes).filter(|r| r.end == bytes.len()) else { return false };
+    let directory = u32_at(bytes, end.start + 12).and_then(|size| end.start.checked_sub(size));
+    directory.is_some_and(|at| bytes[at..].starts_with(b"PK\x01\x02"))
+        || end.start.checked_sub(20).is_some_and(|at| bytes[at..].starts_with(b"PK\x06\x07"))
+}
+
+/// The bytes of `bytes` that listed entries take: each from its local header
+/// to the end of its data.
+#[derive(Default)]
+struct Taken(BTreeMap<usize, usize>);
+
+impl Taken {
+    /// Take the entry whose local header is at `start`. `false`: another
+    /// entry has some of its bytes.
+    fn take(&mut self, bytes: &[u8], start: u64, compressed: u64) -> bool {
+        let Ok(start) = usize::try_from(start) else { return true };
+        // An entry without a local header cannot be read, and says so.
+        let Some(names) = bytes.get(start..).filter(|b| b.starts_with(b"PK\x03\x04")).and_then(|b| Some(u16_at(b, 26)? + u16_at(b, 28)?))
+        else {
+            return true;
+        };
+        let end =
+            usize::try_from(compressed).ok().and_then(|n| n.checked_add(start + 30 + names)).map_or(bytes.len(), |e| e.min(bytes.len()));
+        let before = self.0.range(..end).next_back();
+        if before.is_some_and(|(_, &e)| e > start) {
+            return false;
+        }
+        self.0.insert(start, end);
+        true
+    }
+
+    /// How many local entries lie outside what was taken.
+    fn unlisted(&self, bytes: &[u8]) -> usize {
+        let mut at = 0;
+        let mut n = 0;
+        let ends = std::iter::once((bytes.len(), bytes.len()));
+        for (start, end) in self.0.iter().map(|(&s, &e)| (s, e)).chain(ends) {
+            n += bytes[at..start].windows(4).filter(|w| w == b"PK\x03\x04").count();
+            at = end;
+        }
+        n
+    }
+}
+
 /// Inflate one member, charging the scan's budget chunk by chunk.
 fn read_member(reader: &mut impl Read, compressed: u64, session: &mut Session) -> Result<Vec<u8>, Unread> {
     let limits = *session.budget.limits();
@@ -127,51 +266,65 @@ fn read_member(reader: &mut impl Read, compressed: u64, session: &mut Session) -
         let n = match reader.read(&mut chunk) {
             Ok(0) => return Ok(out),
             Ok(n) => n,
-            Err(e) => return Err(Unread::Member(format!("skipped a member: {}", clean(e)))),
+            Err(e) => return Err(Unread::Member(format!("skipped a member: {}", read_error(&e)))),
         };
         session.budget.charge_bytes(n as u64).map_err(|e| Unread::Archive(e.to_string()))?;
-        let total = (out.len() + n) as u64;
+        out.extend_from_slice(&chunk[..n]);
+        let total = out.len() as u64;
         session.budget.check_ratio(compressed, total).map_err(|e| Unread::Member(e.to_string()))?;
-        if out.is_empty() && chunk[..n].starts_with(b"PK\x03\x04") {
-            // A nested archive is read like an artefact on disk.
+        if total > cap && super::sniff(&out).is_some() {
+            // A nested archive or an executable is read like one on disk.
             cap = limits.max_artefact_bytes;
         }
         if total > cap {
             return Err(Unread::Member(super::LimitExceeded::Size { limit: cap, size: total }.to_string()));
         }
-        out.extend_from_slice(&chunk[..n]);
     }
 }
 
 /// Walk the zip archive `bytes`, labelled `archive`, and hand each member
 /// read in full to `visit`. Reaching a cap, a corrupt member or an encrypted
-/// one is a warning. `Err` means the bytes are not a readable zip archive
-/// (nothing was visited).
+/// one is a warning. `prefix_read`: the caller scans what comes before the
+/// first entry. `Err` means the bytes are not a readable zip archive (nothing
+/// was visited).
 pub(crate) fn walk_zip(
     archive: &str,
     bytes: &[u8],
+    prefix_read: bool,
     session: &mut Session,
     visit: &mut dyn FnMut(Member, &mut Session),
 ) -> Result<(), String> {
-    let mut zip = ZipIterable::try_new(Cursor::new(bytes), zip::read::Config::default()).map_err(clean)?;
+    let mut zip = ZipIterable::try_new(Cursor::new(bytes), zip::read::Config::default()).map_err(|e| zip_error(&e).to_string())?;
     let mut warnings = Warnings::default();
-    let files = zip.files().map_err(clean)?;
+    let mut taken = Taken::default();
+    let mut all = true;
+    let files = zip.files().map_err(|e| zip_error(&e).to_string())?;
     while let Some(entry) = files.next() {
         let entry = match entry {
             Ok(entry) => entry,
             Err(e) => {
-                warnings.skip(session, archive, 1, format!("stopped: unreadable central directory entry: {}", clean(e)));
+                warnings.skip(session, archive, 1, format!("stopped: unreadable central directory entry: {}", zip_error(&e)));
+                all = false;
                 break;
             }
         };
         if let Err(e) = session.budget.charge_entry() {
             warnings.skip(session, archive, 1, e);
+            all = false;
             break;
         }
-        if entry.is_dir() || entry.is_symlink() {
+        // Java gives the data of an entry under any name and mode. (A
+        // directory's entry may hold an empty deflate stream, two bytes.)
+        let name = entry.name_raw();
+        let name = &name[..name.iter().rposition(|b| !b"/\\".contains(b)).map_or(0, |i| i + 1)];
+        let label = member_label(archive, name);
+        if !taken.take(bytes, entry.header_start(), entry.compressed_size()) {
+            warnings.skip(session, &label, 1, "skipped a member that shares its bytes with another");
             continue;
         }
-        let label = member_label(archive, entry.name_raw());
+        if entry.is_dir() && entry.size() == 0 && entry.compressed_size() <= 2 {
+            continue;
+        }
         if entry.encrypted() {
             warnings.skip(session, &label, 1, "skipped an encrypted member: AegisQ never decrypts or tries passwords");
             continue;
@@ -185,24 +338,49 @@ pub(crate) fn walk_zip(
         let mut reader = match entry.with_reader(files.reader_mut(), zip::ZipReadOptions::new()) {
             Ok(r) => r,
             Err(e) => {
-                warnings.skip(session, &label, 1, format!("skipped a member: {}", clean(e)));
+                warnings.skip(session, &label, 1, format!("skipped a member: {}", zip_error(&e)));
                 continue;
             }
         };
         match read_member(&mut reader, compressed, session) {
             Ok(bytes) => {
                 drop(reader);
+                let warned = session.warnings.len();
                 visit(Member { label, bytes }, session);
+                warnings.absorb(session, warned);
             }
             Err(Unread::Member(why)) => warnings.skip(session, &label, 1, why),
             Err(Unread::Archive(why)) => {
                 warnings.skip(session, archive, 1, why);
+                all = false;
                 break;
             }
         }
     }
+    if all {
+        count_the_rest(archive, bytes, prefix_read, &taken, &mut warnings, session);
+    }
     warnings.finish(session, archive);
     Ok(())
+}
+
+/// Count what of `bytes` the listed entries leave out: local entries that are
+/// not listed (deleted ones, or more than the end record says), which other
+/// readers find, and data around the archive.
+fn count_the_rest(archive: &str, bytes: &[u8], prefix_read: bool, taken: &Taken, warnings: &mut Warnings, session: &mut Session) {
+    let unlisted = taken.unlisted(bytes);
+    if unlisted > 0 {
+        warnings.skip(session, archive, unlisted, format!("{unlisted} entries that the central directory does not list were not read"));
+        return;
+    }
+    let first = taken.0.keys().next().copied().unwrap_or(0);
+    if first > 0 && !prefix_read {
+        warnings.skip(session, archive, 1, format!("{first} bytes before the first entry were not analysed"));
+    }
+    let after = end_record(bytes).map_or(&[][..], |r| &bytes[r.end..]);
+    if after.iter().any(|&b| b != 0) {
+        warnings.skip(session, archive, 1, format!("{} bytes after the end of the archive were not analysed", after.len()));
+    }
 }
 
 #[cfg(test)]
@@ -246,7 +424,7 @@ pub(crate) mod tests {
 
     fn walk(bytes: &[u8], session: &mut Session) -> (Result<(), String>, Vec<(String, usize)>) {
         let mut seen = Vec::new();
-        let r = walk_zip("a.jar", bytes, session, &mut |m, _| seen.push((m.label, m.bytes.len())));
+        let r = walk_zip("a.jar", bytes, false, session, &mut |m, _| seen.push((m.label, m.bytes.len())));
         (r, seen)
     }
 
@@ -301,6 +479,7 @@ pub(crate) mod tests {
         let long = member_label("a.jar", &[b'a'; 2000]);
         assert!(long.len() <= "a.jar!".len() + MAX_NAME_BYTES + 3);
         assert!(long.ends_with("..."));
+        assert_eq!(member_label("a.jar", b"d/-----BEGIN PRIVATE KEY-----\nAEGISQ-FAKE"), "a.jar!d/(PEM text)");
         assert_eq!(member_label("a.jar", b"\xff\xfe"), "a.jar!\u{fffd}\u{fffd}");
     }
 

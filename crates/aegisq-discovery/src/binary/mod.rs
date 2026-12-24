@@ -43,7 +43,8 @@ pub enum ArtefactKind {
     Elf,
     /// A PE image: an `MZ` header whose `e_lfanew` points at `PE\0\0`.
     Pe,
-    /// A POSIX or GNU tar archive (`ustar` at offset 257).
+    /// A tar archive: `ustar` at offset 257 (POSIX, GNU), or a first header
+    /// that holds its own checksum (v7).
     Tar,
     /// A gzip stream (`\x1f\x8b` and method 8, deflate).
     Gzip,
@@ -86,7 +87,7 @@ pub const SNIFF_BYTES: usize = 4096;
 /// Recognise an artefact from its leading bytes (at most [`SNIFF_BYTES`] are
 /// read). Text rarely matches: the zip, ELF and gzip magics start with a byte
 /// that is not printable text, a PE needs its header structure, and a tar
-/// needs `ustar` at offset 257. A module still checks its format before it
+/// needs `ustar` at offset 257 or the checksum of a header. A module still checks its format before it
 /// handles the bytes, and answers `None` otherwise.
 pub fn sniff(bytes: &[u8]) -> Option<ArtefactKind> {
     let head = &bytes[..bytes.len().min(SNIFF_BYTES)];
@@ -105,7 +106,7 @@ pub fn sniff(bytes: &[u8]) -> Option<ArtefactKind> {
             return Some(ArtefactKind::Pe);
         }
     }
-    if head.get(257..262) == Some(b"ustar".as_slice()) {
+    if head.get(257..262) == Some(b"ustar".as_slice()) || oci::is_tar_header(head) {
         return Some(ArtefactKind::Tar);
     }
     None
@@ -142,6 +143,13 @@ pub struct Session {
     /// an archive's warning cap. A scan with any is incomplete
     /// ([`crate::ScanStats::artefact_parts_not_analysed`]).
     pub not_analysed: usize,
+    /// Findings past a cap ([`Limits::max_findings_per_artefact`],
+    /// [`Limits::max_findings`]), which were dropped; counted in
+    /// `not_analysed` too.
+    pub unreported: usize,
+    /// A file on disk larger than this is not read as text (an artefact is
+    /// read past it, and may turn out not to be one).
+    pub max_text_bytes: u64,
     /// Run the AI rules ([`crate::ai`], `aegisq scan --ai`): off unless set.
     pub ai: bool,
     /// AI assets found so far, files and archive members alike; the caller
@@ -164,6 +172,8 @@ impl Session {
             handled: 0,
             warnings: Vec::new(),
             not_analysed: 0,
+            unreported: 0,
+            max_text_bytes: limits.max_text_member_bytes,
             ai: false,
             ai_assets: Vec::new(),
         }
@@ -182,6 +192,54 @@ impl Session {
         self.not_analysed += count;
         self.warn(rel_path, message);
     }
+
+    /// Cut `list` at `max` items; what is dropped is counted as not analysed.
+    /// The caller warns once, with [`Self::warn_unreported`].
+    pub(crate) fn cap<T>(&mut self, list: &mut Vec<T>, max: usize) {
+        let over = list.len().saturating_sub(max);
+        if over > 0 {
+            list.truncate(max);
+            self.not_analysed += over;
+            self.unreported += over;
+        }
+    }
+
+    /// Append what was found in one part of an artefact to what was found in
+    /// the others, up to [`Limits::max_findings_per_artefact`].
+    pub(crate) fn keep<T>(&mut self, out: &mut Vec<T>, mut found: Vec<T>) {
+        let max = self.budget.limits().max_findings_per_artefact;
+        self.cap(&mut found, max.saturating_sub(out.len()));
+        out.append(&mut found);
+    }
+
+    /// Append the findings of the file `rel_path` to those of the scan, up to
+    /// [`Limits::max_findings_per_artefact`] for the file and
+    /// [`Limits::max_findings`] for the scan: every source of findings comes
+    /// through here.
+    pub(crate) fn report<T>(&mut self, rel_path: &str, out: &mut Vec<T>, mut found: Vec<T>) {
+        let (file, scan) = (self.budget.limits().max_findings_per_artefact, self.budget.limits().max_findings);
+        let before = self.unreported;
+        self.cap(&mut found, file);
+        self.warn_unreported(rel_path, before);
+        let (before, full) = (self.unreported, out.len() >= scan);
+        self.cap(&mut found, scan.saturating_sub(out.len()));
+        if self.unreported > before && !full {
+            self.warn(
+                rel_path,
+                format_args!("stopped: more than {scan} findings in this scan; those past the cap are counted, not reported"),
+            );
+        }
+        out.append(&mut found);
+    }
+
+    /// Warn about findings dropped since `before` ([`Self::unreported`]).
+    pub(crate) fn warn_unreported(&mut self, rel_path: &str, before: usize) {
+        let dropped = self.unreported - before;
+        if dropped > 0 {
+            let max = self.budget.limits().max_findings_per_artefact;
+            self.warn(rel_path, format_args!("stopped: more than {max} findings; {dropped} are not reported"));
+        }
+    }
 }
 
 /// Findings from an artefact or KMS module, with the `by_kind` label the
@@ -196,7 +254,7 @@ pub struct Scanned {
 /// artefact, or their module does not handle them: the caller goes on as for
 /// any other file. A file on disk (depth 0) starts a new entry count.
 pub fn dispatch(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
-    let kind = sniff(bytes)?;
+    let kind = sniff(bytes).or_else(|| archive::ends_with_zip(bytes).then_some(ArtefactKind::Zip))?;
     session.recognised += 1;
     if session.depth == 0 {
         session.budget.start_artefact();

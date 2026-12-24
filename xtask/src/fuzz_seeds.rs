@@ -1009,7 +1009,7 @@ mod tests {
     fn the_committed_seeds_are_what_the_command_writes() {
         // Every seed the command writes is committed, byte for byte (so a
         // change to an example that feeds a seed fails here until the corpus
-        // is regenerated), and every committed seed but two is one it writes.
+        // is regenerated), and every committed seed but those of `by_hand` is one it writes.
         let t = TempDir::new("fuzz-seeds");
         let mut w = Seeds { root: repo(), out: t.0.clone(), written: 0 };
         seed(&mut w).unwrap();
@@ -1017,9 +1017,15 @@ mod tests {
         assert_eq!(fresh.len(), w.written, "a seed name is written twice");
         let committed = seeds_in(&repo().join("fuzz/corpus"));
         let names = |m: &BTreeMap<String, Vec<u8>>| m.keys().cloned().collect::<Vec<_>>();
-        // Two seeds were committed by hand, not by the seeder; they are named
+        // These seeds were committed by hand, not by the seeder; they are named
         // here so that any other committed seed it does not write fails.
-        let by_hand = ["allow_list/seed-allow-list-v2.toml", "policy_rules/seed-ai-gate.toml"];
+        let by_hand = [
+            "allow_list/seed-allow-list-v2.toml",
+            "policy_rules/seed-ai-gate.toml",
+            "hcl/seed-keys.tf.json",
+            "hcl/seed-flat.tfstate",
+            "kms_json/seed-two-outputs.json",
+        ];
         let mut expected = names(&fresh);
         expected.extend(by_hand.iter().map(|s| s.to_string()));
         expected.sort();

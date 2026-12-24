@@ -80,6 +80,8 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("nginx.conf", b("ssl_protocols TLSv1.2;\n"), Analysed),
         ("main.tf", b("resource \"aws_kms_key\" \"k\" {}\n"), Analysed),
         ("good.tfstate", b("{\"version\": 4, \"resources\": []}\n"), Analysed),
+        ("good.tf.json", b("{\"resource\": {}}\n"), Analysed),
+        ("good.tofu", b("locals {}\n"), Analysed),
         ("ok.zip", zip("b.py", b"import hashlib\nhashlib.sha1(b'x')\n"), Analysed),
         ("a.jks", b"\xfe\xed\xfe\xed\0\0\0\x02body".to_vec(), Analysed),
         // Version 52 and an empty constant pool.
@@ -108,6 +110,11 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("bad.tf", b("resource \"x\" {\n"), Failure("unreadable")),
         ("bad.tfstate", b("not json\n"), Failure("unreadable")),
         ("old.tfstate", b("{\"version\": 3}\n"), Failure("unreadable")),
+        ("encrypted.tfstate.bak", b("{\"encrypted_data\": \"AAAA\"}\n"), Failure("unreadable")),
+        ("bad.tf.json", b("{\"resource\": \n"), Failure("unreadable")),
+        ("prod.tfvars", b("spec = \"RSA_2048\"\n"), Failure("unreadable")),
+        ("terragrunt.hcl", b("inputs = {}\n"), Failure("unreadable")),
+        ("half.json", b("{\"KeyMetadata\": {\n"), Failure("unreadable")),
         // Says two constants, holds none.
         ("Bad.class", b"\xca\xfe\xba\xbe\0\0\0\x34\0\x03".to_vec(), Failure("unreadable")),
         ("bad.ipynb", b("{bad"), Failure("unreadable")),

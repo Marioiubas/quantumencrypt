@@ -24,8 +24,8 @@
 //! contents, and nothing is decrypted or tried with a password.
 
 use super::archive::{self, Member};
-use super::{Scanned, Session};
-use crate::{material, ScanStats};
+use super::{elf_pe, Scanned, Session};
+use crate::ScanStats;
 use aegisq_core::algorithm::{self as alg, Algorithm, Primitive};
 use aegisq_core::{AssetKind, Confidence, Finding, KeyMaterialKind, Location, Usage};
 use std::collections::BTreeSet;
@@ -42,15 +42,27 @@ const KIND: &str = "zip";
 /// Scan a zip archive (a file on disk or a member of another archive).
 /// `None`: the bytes are not a readable zip archive (a warning says why).
 pub(crate) fn scan(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
+    scan_zip(rel_path, bytes, false, stats, session)
+}
+
+/// [`scan`] for a zip appended to an executable, whose own part
+/// `binary::elf_pe` reads.
+pub(crate) fn scan_appended(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
+    scan_zip(rel_path, bytes, true, stats, session)
+}
+
+fn scan_zip(rel_path: &str, bytes: &[u8], prefix_read: bool, stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
     let member_depth = session.depth + 1;
     if let Err(e) = session.budget.check_depth(member_depth) {
         session.not_analysed(rel_path, 1, e);
         return Some(Scanned { kind: KIND, findings: Vec::new() });
     }
     let mut findings = Vec::new();
-    let walked = archive::walk_zip(rel_path, bytes, session, &mut |member, session| {
+    let unreported = session.unreported;
+    let walked = archive::walk_zip(rel_path, bytes, prefix_read, session, &mut |member, session| {
         scan_member(member, member_depth, stats, session, &mut findings);
     });
+    session.warn_unreported(rel_path, unreported);
     match walked {
         Ok(()) => Some(Scanned { kind: KIND, findings }),
         Err(why) => {
@@ -65,17 +77,18 @@ pub(crate) fn scan(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session:
 /// `depth` archives around it.
 pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
     let Member { label, bytes } = member;
-    match class_file(&label, &bytes, session) {
-        Some(Ok(found)) => return out.extend(found),
-        Some(Err(why)) => return session.not_analysed(&label, 1, why),
-        None => {}
+    if let Some((found, unread)) = class_file(&label, &bytes, session) {
+        if let Some(why) = unread {
+            session.not_analysed(&label, 1, why);
+        }
+        return session.keep(out, found);
     }
     if let Some(f) = key_store(&label, &bytes) {
-        out.push(f);
-        return;
+        return session.keep(out, vec![f]);
     }
     // Everything else gets the rules for files on disk, one level deeper.
     let mut member_stats = ScanStats::default();
+    let stats_before = stats.runtime_selections.len();
     let handled = session.handled;
     let ai_start = session.ai_assets.len();
     let saved_depth = std::mem::replace(&mut session.depth, depth);
@@ -100,7 +113,13 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
     // analyse makes the scan incomplete as it would for a file on disk
     // (DA-6): before, these counts were dropped with `member_stats`.
     stats.add_member_failures(&member_stats);
-    out.extend(found);
+    session.keep(out, found);
+    // The other lists that grow with what members hold.
+    let max = session.budget.limits().max_findings_per_artefact;
+    session.cap(&mut stats.runtime_selections, session.budget.limits().max_findings.max(stats_before));
+    let mut assets = std::mem::take(&mut session.ai_assets);
+    session.cap(&mut assets, max);
+    session.ai_assets = assets;
 }
 
 // ---------------------------------------------------------------- key stores
@@ -194,13 +213,19 @@ fn der_content(b: &[u8], at: usize, tag: u8) -> Option<usize> {
 
 // --------------------------------------------------------------- class files
 
-/// The findings of `bytes` when they are a class file, or why it could not
-/// be read: a member of an archive or image layer, or a file on disk
-/// (`crate::scan_bytes_in`). The caller counts what was not read.
-pub(crate) fn class_file(label: &str, bytes: &[u8], session: &Session) -> Option<Result<Vec<Finding>, String>> {
-    is_class_file(bytes).then(|| match ConstantPool::parse(bytes) {
-        Ok(pool) => Ok(class_findings(label, &pool, session)),
-        Err(e) => Err(format!("not a readable class file: {e}")),
+/// The findings of `bytes` when they are a class file, and why its constants
+/// were not read, if they were not: a member of an archive or image layer, or
+/// a file on disk (`crate::scan_bytes_in`). The caller counts what was not
+/// read. PEM headers are searched for in the whole file: ten bytes make a
+/// class file of any key, and OpenSSL skips what comes before the header.
+pub(crate) fn class_file(label: &str, bytes: &[u8], session: &mut Session) -> Option<(Vec<Finding>, Option<String>)> {
+    is_class_file(bytes).then(|| {
+        let (mut found, unread) = match ConstantPool::parse(bytes) {
+            Ok(pool) => (class_findings(label, &pool), None),
+            Err(e) => (Vec::new(), Some(format!("not a readable class file: {e}"))),
+        };
+        found.extend(elf_pe::pem_in_binary(label, bytes, session).into_iter().map(|f| f.with_note("in a class file")));
+        (found, unread)
     })
 }
 
@@ -249,7 +274,7 @@ impl<'a> ConstantPool<'a> {
         }
         let count = u16::from_be_bytes([b[8], b[9]]);
         let mut utf8: Vec<Option<&[u8]>> = vec![None; usize::from(count)];
-        let (mut string_refs, mut class_refs) = (Vec::new(), Vec::new());
+        let (mut string_refs, mut class_refs) = (BTreeSet::new(), BTreeSet::new());
         let mut at = 10usize;
         let mut index: u16 = 1;
         while index < count {
@@ -263,11 +288,11 @@ impl<'a> ConstantPool<'a> {
                     (3 + len, 1)
                 }
                 7 => {
-                    class_refs.push(u2(1)?);
+                    class_refs.insert(u2(1)?);
                     (3, 1)
                 }
                 8 => {
-                    string_refs.push(u2(1)?);
+                    string_refs.insert(u2(1)?);
                     (3, 1)
                 }
                 3 | 4 => (5, 1),
@@ -281,7 +306,9 @@ impl<'a> ConstantPool<'a> {
             at += size;
             index = index.saturating_add(slots);
         }
-        let resolve = |refs: Vec<u16>| -> Result<Vec<&'a [u8]>, ClassError> {
+        // Each entry once: 65,000 references to one long literal are cheap to
+        // write, and comparing that many copies of it is not.
+        let resolve = |refs: BTreeSet<u16>| -> Result<Vec<&'a [u8]>, ClassError> {
             refs.into_iter().map(|r| utf8.get(usize::from(r)).copied().flatten().ok_or(ClassError::BadReference { index: r })).collect()
         };
         Ok(ConstantPool { strings: resolve(string_refs)?, classes: resolve(class_refs)? })
@@ -350,10 +377,13 @@ static STANDARD_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// No JCA name or transformation is longer.
+const MAX_NAME: usize = 64;
+
 /// The shape of `s` when it names a JCA algorithm. Short, no spaces, and one
 /// of the shapes above; prose and identifiers do not qualify.
 fn shape(s: &str) -> Option<Shape> {
-    if !(2..=64).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-/_".contains(&b)) {
+    if !(2..=MAX_NAME).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-/_".contains(&b)) {
         return None;
     }
     let parts: Vec<&str> = s.split('/').collect();
@@ -387,21 +417,12 @@ fn algorithms(s: &str) -> Vec<Algorithm> {
 }
 
 /// Findings for one class file's literals.
-pub(crate) fn class_findings(label: &str, pool: &ConstantPool, session: &Session) -> Vec<Finding> {
+pub(crate) fn class_findings(label: &str, pool: &ConstantPool) -> Vec<Finding> {
     let engines: BTreeSet<Engine> = pool.classes.iter().filter_map(|c| engine(c)).collect();
-    let literals: BTreeSet<&[u8]> = pool.strings.iter().copied().collect();
+    let literals: BTreeSet<&[u8]> = pool.strings.iter().copied().filter(|s| s.len() <= MAX_NAME).collect();
     let mut out = Vec::new();
     for raw in literals {
         let text = String::from_utf8_lossy(raw);
-        if text.contains("-----BEGIN ") {
-            // A PEM block hard-coded in the class: the PEM rules, which read a
-            // private key's header line only.
-            for mut f in material::scan_pem_text(label, &text, session.now) {
-                f.location.line = None;
-                out.push(f.with_note("in a class-file string constant"));
-            }
-            continue;
-        }
         let Some(shape) = shape(&text) else { continue };
         let confidence = match shape {
             Shape::Name if engines.is_empty() => continue,
@@ -474,8 +495,9 @@ mod tests {
     }
 
     fn scan_class(bytes: &[u8]) -> Vec<Finding> {
-        let pool = ConstantPool::parse(bytes).unwrap();
-        class_findings("a.jar!A.class", &pool, &session(Limits::default()))
+        let (found, unread) = class_file("a.jar!A.class", bytes, &mut session(Limits::default())).unwrap();
+        assert_eq!(unread, None);
+        found
     }
 
     #[test]
@@ -529,7 +551,7 @@ mod tests {
         let f = scan_class(&class(&[], &[&pem]));
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].detector, "pem.private-key");
-        assert_eq!(f[0].evidence, "-----BEGIN PRIVATE KEY-----");
+        assert!(f[0].evidence.starts_with("at offset 0x") && f[0].evidence.ends_with(": -----BEGIN PRIVATE KEY-----"), "{}", f[0].evidence);
         assert_eq!(f[0].location.line, None);
         let json = serde_json::to_string(&f).unwrap();
         assert!(!json.contains(body) && !json.contains("QUVHSVNR"), "{json}");

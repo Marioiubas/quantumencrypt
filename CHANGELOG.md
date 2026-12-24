@@ -22,6 +22,12 @@ The reports are in docs/review/ai/2026-12-23/. The fixes make a new candidate, w
 
 - **Algorithm names**: a name is classified only when every part of it is understood; anything else is `unknown`. OpenSSL suite names without a key-exchange prefix report their RSA key exchange, OpenSSL 3.5 group lists are read with `-`, `?`, `*`, `/` and `DEFAULT`, pre-standard Kyber, Dilithium, SPHINCS+ and Falcon keep their names, SHAKE128 and UMAC-128 are `reduced-margin`, and the digest of RSASSA-PSS certificate signatures is read. The CBOM leaves `nistQuantumSecurityLevel` out where no category is stated, instead of writing 0. **Findings with a changed name have new fingerprints**: renew the suppressions and baselines tied to them.
 - **Example policy packs**: they also flag keys and protocols that are already weak, which used to pass where a stronger key failed. The CNSA pack flags SHA-3, other ciphers and other post-quantum schemes. No entry has been checked by a person.
+- **Secrets in reports (security)**: excerpts, notes and names no longer carry base64url keys, separated hexadecimal, API keys, split literals or values given to secret names into any report. Reports written by earlier versions can hold such values: treat them as sensitive.
+- **Hostile text (security)**: control, bidirectional and invisible characters, and Markdown or SARIF links, from scanned files or servers no longer reach the output.
+- **Keys and certificates**: PEM blocks behind a NUL byte, after a mentioned header, with escaped line ends or under other labels, and DER keys under any name are reported, or counted as not analysed.
+- **Archives and images**: content that `tar`, Java, Python or a container runtime reads but AegisQ skipped is now read, or counted: further gzip members, entries behind odd headers or end markers, files no manifest names, JARs behind a start script, tars from before POSIX. Warnings no longer quote parser messages, which could hold key text. Findings are capped at 50,000 per file and 200,000 per scan.
+- **Terraform**: `.tofu` and `.tf.json` are read, state backups under any name need `--include-tfstate`, and nothing is assumed about attributes missing from state.
+- **A scan that was complete can now be incomplete**, and then fails a gate with `--fail-on`: repositories with `*.tfvars` or `terragrunt.hcl`, images whose manifest does not match its digest, signed JARs (their PKCS#7 signature files are not read), and key files in forms AegisQ does not read.
 
 ### Security qualification: a frozen candidate, and which fuzzing hours count
 
