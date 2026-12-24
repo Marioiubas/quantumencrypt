@@ -73,18 +73,16 @@ impl Plaintext for TcpStream {
     }
 }
 
-/// Run the plaintext exchange of `protocol` on `s` and return it ready for the
-/// TLS handshake, with its read timeout set back to `timeout`. Protocols with
-/// no plaintext phase return `s` unchanged.
-pub fn upgrade(protocol: Protocol, mut s: TcpStream, timeout: Duration) -> Result<TcpStream, StarttlsError> {
+/// Run the plaintext exchange of `protocol` on `s`, which is then ready for
+/// the TLS handshake but for its timeouts. Nothing is sent for protocols with
+/// no plaintext phase.
+pub fn upgrade<P: Plaintext>(protocol: Protocol, s: &mut P, timeout: Duration) -> Result<(), StarttlsError> {
     match protocol {
-        Protocol::SmtpStarttls => smtp::starttls(&mut s, timeout)?,
-        Protocol::LdapStarttls => ldap::starttls(&mut s, timeout)?,
-        Protocol::PostgresStarttls => postgres::starttls(&mut s, timeout)?,
-        Protocol::Tls | Protocol::Ssh => return Ok(s),
+        Protocol::SmtpStarttls => smtp::starttls(s, timeout),
+        Protocol::LdapStarttls => ldap::starttls(s, timeout),
+        Protocol::PostgresStarttls => postgres::starttls(s, timeout),
+        Protocol::Tls | Protocol::Ssh => Ok(()),
     }
-    s.set_read_timeout(Some(timeout))?;
-    Ok(s)
 }
 
 /// How TLS is reached for a STARTTLS protocol, for the note on the probe's

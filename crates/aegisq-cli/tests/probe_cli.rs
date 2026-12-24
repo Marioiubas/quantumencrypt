@@ -297,3 +297,75 @@ fn a_refused_smtp_starttls_is_a_warning_and_exit_0() {
     assert_eq!(lines[1]["outcome"], "failed");
     assert_eq!(lines[1]["address"], "127.0.0.1");
 }
+
+/// Servers that send terminal escapes, a line break and a bidirectional
+/// override: none of it reaches a report, the terminal or the audit log
+/// (U6-F2), and neither does a `USER` made of the same.
+#[test]
+fn hostile_server_text_is_clean_in_every_output() {
+    use aegisq_core::untrusted::is_unsafe_char;
+    let hostile = "x\u{1b}[31m\u{9b}2J\u{2028}\u{202e}<script>y";
+    let talk = |first: Vec<u8>| {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+                let _ = s.write_all(&first);
+                let _ = s.read(&mut [0u8; 256]);
+            }
+        });
+        port
+    };
+    let ssh = talk(
+        [format!("SSH-2.0-{hostile}\r\n").into_bytes(), kexinit("curve25519-sha256", "ssh-ed25519", "aes128-ctr", "hmac-sha1")].concat(),
+    );
+    let smtp = talk(format!("554 {hostile}\r\n").into_bytes());
+
+    let dir = tempfile::tempdir().unwrap();
+    let list = allow_list(dir.path(), &[(ssh, "ssh"), (smtp, "smtp-starttls")]);
+    let names = ["json", "cbom", "sarif", "markdown", "audit-log"];
+    let mut c = Command::new(env!("CARGO_BIN_EXE_aegisq"));
+    c.env("USER", hostile).args(["probe", "--allow-list", &list, "--format", "text", "--min-priority", "info"]);
+    for n in names {
+        c.arg(format!("--{n}")).arg(dir.path().join(n));
+    }
+    let out = c.output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let mut all = vec![("stdout", String::from_utf8(out.stdout).unwrap()), ("stderr", String::from_utf8(out.stderr).unwrap())];
+    all.extend(names.map(|n| (n, std::fs::read_to_string(dir.path().join(n)).unwrap())));
+    for (name, text) in &all {
+        assert!(!text.contains(|c| c != '\n' && is_unsafe_char(c)), "{name}: {text:?}");
+    }
+    let of = |name: &str| &all.iter().find(|(n, _)| *n == name).unwrap().1;
+    for name in ["stderr", "json", "audit-log"] {
+        assert!(of(name).contains("<script>"), "{name} shows what the server said: {}", of(name));
+    }
+    assert!(!of("markdown").contains("<script>"), "markup is escaped: {}", of("markdown"));
+    // Parsed, too: an escape sequence written as \\u001b would come back.
+    for line in audit_lines(&dir.path().join("audit-log")) {
+        for v in line.as_object().unwrap().values().filter_map(Value::as_str) {
+            assert!(!v.contains(is_unsafe_char), "{v:?}");
+        }
+    }
+}
+
+/// A credential written where a host, port or proxy name belongs is not
+/// repeated in the error (U6-F8).
+#[test]
+fn an_error_in_the_allow_list_does_not_repeat_its_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = dir.path().join("allow.toml");
+    for entry in [
+        "host = \"tr0ub4dor hunter\"\nport = 443\nprotocol = \"tls\"",
+        "host = \"a.example\"\nport = \"tr0ub4dor hunter\"\nprotocol = \"tls\"",
+        "host = \"a.example\"\nport = 443\nprotocol = \"tr0ub4dor hunter\"",
+        "host = \"a.example\"\nport = 443\nprotocol = \"tls\"\nproxy = \"tr0ub4dor hunter\"",
+    ] {
+        std::fs::write(&list, format!("[[target]]\n{entry}\n")).unwrap();
+        let out = aegisq(&["probe", "--allow-list", list.to_str().unwrap()]);
+        assert_eq!(out.status.code(), Some(2));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("allow-list") && !err.contains("tr0ub4dor"), "{err}");
+    }
+}

@@ -249,11 +249,11 @@ fn rustls_and_go_negotiate_hybrid_tls() {
     {
         let server = go_server(&f, "", godebug);
         let obs = probe("localhost", &mut || TcpStream::connect(("127.0.0.1", server.port))).map_err(|e| e.0).unwrap();
-        let accepted = |g: &str| obs.groups.iter().any(|(n, ok)| n == g && *ok);
+        let accepted = |g: &str| obs.groups.iter().any(|(n, v)| n == g && v.is_accepted());
         assert_eq!(accepted(HYBRID), hybrid_accepted, "{label}: {obs:?}");
         assert!(!accepted("SecP256r1MLKEM768"), "Go 1.24 has no SecP256r1MLKEM768: {obs:?}");
         assert!(accepted("X25519") && accepted("secp256r1"), "{obs:?}");
-        assert_eq!(obs.tls12, Some(true), "Go accepts TLS 1.2 by default");
+        assert!(obs.tls12.as_ref().unwrap().is_accepted(), "Go accepts TLS 1.2 by default");
         let got = match &obs.modern {
             Some(Ok(hs)) => hs.group.clone().ok_or_else(|| "no group".to_string()),
             Some(Err(e)) => Err(e.clone()),

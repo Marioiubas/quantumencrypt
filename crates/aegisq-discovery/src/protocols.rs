@@ -433,6 +433,29 @@ mod tests {
             .collect()
     }
 
+    /// U6-F11: a name that merely contains a hybrid's name was that hybrid.
+    #[test]
+    fn a_look_alike_of_a_hybrid_kex_name_is_unknown() {
+        let pq = |name: &str| ssh_name("KexAlgorithms")(name).iter().any(|a| a.status.is_pq_safe());
+        for name in [
+            "sntrup761x25519-sha512",
+            "sntrup761x25519-sha512@openssh.com",
+            "sntrup4591761x25519-sha512@tinyssh.org",
+            "mlkem768x25519-sha256",
+            "MLKEM768x25519-SHA256",
+            "mlkem768nistp256-sha256",
+            "mlkem1024nistp384-sha384",
+        ] {
+            assert!(pq(name), "{name}");
+        }
+        for name in
+            ["notmlkem768x25519-sha256", "x-kyber-sidh-broken", "mlkem768x25519-sha256-broken", "no-mlkem768x25519-sha256@x.example"]
+        {
+            assert!(!pq(name), "{name}");
+            assert!(!ssh_name("KexAlgorithms")(name).is_empty(), "{name} is still reported");
+        }
+    }
+
     #[test]
     fn dialects() {
         assert_eq!(dialect_for("sshd_config", None), Some(Dialect::Ssh));

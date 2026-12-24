@@ -652,19 +652,33 @@ fn normal_dependencies(manifest: &str) -> String {
 /// validating it.
 #[test]
 fn the_probes_record_only_verifier_stays_in_the_probe() {
-    for member in workspace_members() {
-        let manifest = read(&format!("{member}/Cargo.toml"));
-        let deps = normal_dependencies(&manifest);
-        let Some(line) = deps.lines().find(|l| l.starts_with("aegisq-probe")) else { continue };
-        assert!(
-            member == "crates/aegisq-cli" && line.contains("optional = true"),
-            "{member} depends on aegisq-probe ({line}): only the CLI's optional probe feature may (SECURITY_INVARIANTS H-3)"
-        );
+    // Every line of a manifest that names the probe's crate or its folder,
+    // whatever the dependency is called and whichever table it is in.
+    let mut manifests: Vec<String> = workspace_members().iter().map(|m| format!("{m}/Cargo.toml")).collect();
+    manifests.push("Cargo.toml".into());
+    manifests.sort();
+    let mut naming = Vec::new();
+    for path in &manifests {
+        let manifest = read(path);
+        let named = |l: &&str| !l.starts_with('#') && l.contains("aegisq-probe");
+        naming.extend(manifest.lines().map(str::trim).filter(named).map(|l| format!("{path}: {l}")));
+        if path == "crates/aegisq-bench/Cargo.toml" {
+            assert!(!normal_dependencies(&manifest).contains("aegisq-probe"), "aegisq-bench uses the probe in its tests only");
+        }
     }
+    let expected = [
+        "Cargo.toml: \"crates/aegisq-probe\",",
+        "Cargo.toml: aegisq-probe = { path = \"crates/aegisq-probe\" }",
+        "crates/aegisq-bench/Cargo.toml: aegisq-probe.workspace = true",
+        "crates/aegisq-cli/Cargo.toml: aegisq-probe = { workspace = true, optional = true }",
+        "crates/aegisq-cli/Cargo.toml: probe = [\"dep:aegisq-probe\"]",
+        "crates/aegisq-probe/Cargo.toml: name = \"aegisq-probe\"",
+    ];
+    assert_eq!(naming, expected, "only the CLI's optional probe feature may depend on aegisq-probe (SECURITY_INVARIANTS H-3)");
     let tls = read("crates/aegisq-probe/src/tls.rs");
     assert!(tls.contains("struct RecordOnly(") && !tls.contains("pub struct RecordOnly") && !tls.contains("pub(crate) struct RecordOnly"));
     // Built at run time, so that this file does not match itself.
-    let needle = ["ServerCertVerified", "::assertion"].concat();
+    let needles = [["ServerCertVerified", "::assertion"].concat(), ["HandshakeSignatureValid", "::assertion"].concat()];
     let mut accepting = Vec::new();
     let mut stack = vec![repo_root().join("crates"), repo_root().join("xtask")];
     while let Some(dir) = stack.pop() {
@@ -674,7 +688,9 @@ fn the_probes_record_only_verifier_stays_in_the_probe() {
                 if p.file_name().is_some_and(|n| n != "target" && n != "fixtures" && n != "golden") {
                     stack.push(p);
                 }
-            } else if p.extension().is_some_and(|e| e == "rs") && fs::read_to_string(&p).is_ok_and(|s| s.contains(&needle)) {
+            } else if p.extension().is_some_and(|e| e == "rs")
+                && fs::read_to_string(&p).is_ok_and(|s| needles.iter().any(|n| s.contains(n)))
+            {
                 accepting.push(p.strip_prefix(repo_root()).unwrap().display().to_string());
             }
         }
