@@ -226,32 +226,39 @@ fn every_compat_rule_file_loads() {
 
 #[test]
 fn every_compat_rule_file_evaluates_against_its_release_report() {
+    let mut scoped = 0;
     for path in rule_files() {
         let dir = path.parent().unwrap().parent().unwrap();
-        let report = dir.join("simulated-bank.json");
+        let report = rel(&dir.join("simulated-bank.json"));
         let digest = rules::sha256_hex(&std::fs::read(&path).unwrap());
+        let file = rel(&path);
+        // The reports of these releases do not say where their scopes come
+        // from, and some files name a scope that the bank does not have.
+        // With a pin that is an error since 1.1 (docs/POLICY.md, "Scopes and
+        // the scanned tree"); without one it is a warning, as every other
+        // rule file is evaluated in both ways.
+        let by_scope = std::fs::read_to_string(&path).unwrap().lines().any(|l| l.starts_with("scope = "));
+        scoped += usize::from(by_scope);
         for as_of in ["2026-01-01", "2036-01-01"] {
-            let out = aegisq(&[
-                "policy",
-                "check",
-                "--policy",
-                &rel(&path),
-                "--policy-sha256",
-                &digest,
-                &rel(&report),
-                "--as-of",
-                as_of,
-                "--format",
-                "json",
-            ]);
-            // 0 or 1 (the bank's private key is always a violation), never 2.
-            let c = code(&out);
-            assert!(c == 0 || c == 1, "policy check {} at {as_of}: exit {c}: {}", rel(&path), String::from_utf8_lossy(&out.stderr));
-            let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(doc["format"], "aegisq-policy-check");
-            assert_eq!(doc["policy"]["sha256"], digest.as_str());
+            for pin in [None, Some(digest.as_str())] {
+                let mut args = vec!["policy", "check", "--policy", &file, &report, "--as-of", as_of, "--format", "json"];
+                args.extend(pin.iter().flat_map(|p| ["--policy-sha256", p]));
+                let out = aegisq(&args);
+                let (c, err) = (code(&out), String::from_utf8_lossy(&out.stderr).into_owned());
+                if by_scope && pin.is_some() {
+                    assert!(c == 2 && err.contains("does not say where its scopes come from"), "{file} at {as_of}: exit {c}: {err}");
+                    continue;
+                }
+                // 0 or 1 (the bank's private key is always a violation), never 2.
+                assert!(c == 0 || c == 1, "policy check {file} at {as_of}: exit {c}: {err}");
+                let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(doc["format"], "aegisq-policy-check");
+                assert_eq!(doc["policy"]["sha256"], digest.as_str());
+                assert_eq!(by_scope, err.contains("aegisq: warning: rule"), "{file}: {err}");
+            }
         }
     }
+    assert!(scoped >= 2, "{scoped}");
 }
 
 #[test]

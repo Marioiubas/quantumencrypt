@@ -75,13 +75,13 @@ use crate::evidence::{EvidenceCoverage, PolicyOrigin};
 use crate::risk::{AssessedFinding, Priority};
 use aegisq_core::untrusted::{json_document, safe_field};
 use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, McpTransport, QuantumStatus, Usage};
-use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -104,6 +104,10 @@ pub const MAX_ENTRIES: usize = 500_000;
 /// At most this many bytes of text in all entries together: each is written
 /// out with its rule's description and its finding.
 pub const MAX_ENTRY_BYTES: usize = 256 * 1024 * 1024;
+/// At most this many steps of matching in one evaluation (see [`Looks`]):
+/// under a minute at the slowest patterns found, on a busy machine (U9b-4). It is a count,
+/// not a time, so what is refused does not depend on the machine.
+pub const MAX_STEPS: u64 = 10_000_000_000;
 /// The built-in rule that makes every private-key finding a violation.
 pub const PRIVATE_KEY_RULE_ID: &str = "aegisq.private-key";
 const PRIVATE_KEY_DESCRIPTION: &str =
@@ -433,6 +437,11 @@ pub enum RulesError {
          nothing was decided (narrow the rules, or check parts of the tree on their own)"
     )]
     TooManyEntries,
+    #[error(
+        "matching the rules against the findings takes more than {MAX_STEPS} steps; nothing was decided \
+         (use fewer or simpler patterns, or check parts of the tree on their own)"
+    )]
+    TooMuchWork,
 }
 
 /// A validated rule.
@@ -453,25 +462,137 @@ pub struct Rule {
     pub retrieved: Option<Date>,
     pub quote: Option<String>,
     pub verified_by: Option<String>,
+    /// The patterns of `match.algorithm`.
+    algorithm: Vec<String>,
     criteria: Criteria,
 }
 
 #[derive(Debug, Clone, Default)]
 struct Criteria {
-    scope: Option<GlobMatcher>,
-    paths: Option<GlobSet>,
+    scope: Option<Patterns>,
+    paths: Option<Patterns>,
     asset: Vec<AssetSelector>,
     family: Vec<Family>,
-    algorithm: Option<GlobSet>,
+    algorithm: Option<Patterns>,
     status: Vec<QuantumStatus>,
     usage: Vec<Usage>,
     /// The rule matches AI assets (and never cryptographic findings).
     targets_ai: bool,
     ai_kinds: Vec<AiKind>,
-    provider: Option<GlobSet>,
-    host: Option<GlobSet>,
+    provider: Option<Patterns>,
+    host: Option<Patterns>,
     route: Vec<AiRoute>,
     approved: Option<bool>,
+}
+
+/// The patterns of one key of a rule.
+#[derive(Debug, Clone)]
+struct Patterns {
+    /// Those that `globset` looks up in a table.
+    plain: GlobSet,
+    /// Those it runs as regular expressions, which takes time in the product
+    /// of the patterns and the text.
+    open: GlobSet,
+    /// The characters of the patterns in `open`.
+    expression: u64,
+    /// What a text starts with that one of `open` matches: `src/a/` for
+    /// `src/a/*.py`. A rule file for a large tree has a rule or more for each
+    /// directory, and most paths are in another one.
+    heads: Vec<String>,
+}
+
+impl Patterns {
+    /// Whether one of `open` can match `text`. A backslash is a separator to
+    /// `globset` on some systems.
+    fn may_match(&self, text: &str) -> bool {
+        self.heads.iter().any(|h| text.starts_with(h.as_str())) || (!self.heads.is_empty() && text.contains('\\'))
+    }
+}
+
+/// Whether `globset` looks `pattern` up in a table: exact text with at most
+/// one `*` or `**`, at one end.
+fn is_plain(pattern: &str) -> bool {
+    let open = |s: &str| s.contains(['*', '?', '[', ']', '{', '}', '\\']);
+    let front = pattern.strip_prefix("**/").or_else(|| pattern.strip_prefix('*'));
+    let back = pattern.strip_suffix("/**").or_else(|| pattern.strip_suffix('*'));
+    [Some(pattern), front, back].into_iter().flatten().any(|rest| !open(rest))
+}
+
+/// Which key of a rule a pattern belongs to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Key {
+    Scope,
+    Algorithm,
+    Provider,
+    Host,
+}
+
+/// The patterns looked at in one evaluation, so that a text is matched once
+/// against a rule however many findings share it, and the steps this took.
+/// Past [`MAX_STEPS`] nothing matches any more and `over` is set; the
+/// evaluation is then an error, never a result.
+struct Looks<'a> {
+    rules: usize,
+    limit: u64,
+    steps: u64,
+    /// The path matched last, with each rule's answer: the findings are
+    /// evaluated in the order of their paths.
+    path: (&'a str, Vec<Option<bool>>),
+    /// The answers for names, of which there are few. Those after the first
+    /// [`MAX_REMEMBERED`] are matched, and counted, each time.
+    names: HashMap<(Key, &'a str), Vec<Option<bool>>>,
+}
+
+const MAX_REMEMBERED: usize = 4096;
+/// The steps of a rule that looks at a finding, patterns aside.
+const RULE_STEPS: u64 = 10;
+
+impl<'a> Looks<'a> {
+    fn new(rules: usize) -> Self {
+        Looks { rules, limit: MAX_STEPS, steps: 0, path: ("", vec![None; rules]), names: HashMap::new() }
+    }
+
+    fn over(&self) -> bool {
+        self.steps > self.limit
+    }
+
+    /// Count `n` steps; whether the evaluation may go on.
+    fn step(&mut self, n: u64) -> bool {
+        self.steps = self.steps.saturating_add(n);
+        !self.over()
+    }
+
+    fn look(&mut self, p: &Patterns, text: &str) -> bool {
+        let n = text.len() as u64 + 1;
+        if !self.step(n + p.heads.len() as u64) {
+            return false;
+        }
+        p.plain.is_match(text) || (p.may_match(text) && self.step(n.saturating_mul(p.expression)) && p.open.is_match(text))
+    }
+
+    fn path(&mut self, rule: usize, p: &Patterns, path: &'a str) -> bool {
+        if self.path.0 != path {
+            self.path.0 = path;
+            self.path.1.fill(None);
+        }
+        if let Some(known) = self.path.1[rule] {
+            return known;
+        }
+        let answer = self.look(p, path);
+        self.path.1[rule] = Some(answer);
+        answer
+    }
+
+    fn name(&mut self, rule: usize, key: Key, p: &Patterns, name: &'a str) -> bool {
+        if let Some(known) = self.names.get(&(key, name)).and_then(|answers| answers[rule]) {
+            return known;
+        }
+        let answer = self.look(p, name);
+        if self.names.len() < MAX_REMEMBERED || self.names.contains_key(&(key, name)) {
+            self.names.entry((key, name)).or_insert_with(|| vec![None; self.rules])[rule] = Some(answer);
+        }
+        answer
+    }
 }
 
 /// The approved lists of a rule file's `[ai]` table: exact, lower-case
@@ -527,17 +648,22 @@ impl Rule {
     /// Whether the rule's criteria select `f` (dates aside). A rule that
     /// matches AI assets never matches a cryptographic finding.
     pub fn matches(&self, f: &AssessedFinding) -> bool {
+        self.selects(0, f, &mut Looks::new(1))
+    }
+
+    /// [`Rule::matches`] for the rule at `index` of its file.
+    fn selects<'a>(&self, index: usize, f: &'a AssessedFinding, looks: &mut Looks<'a>) -> bool {
         let c = &self.criteria;
-        if c.targets_ai {
+        if c.targets_ai || !looks.step(RULE_STEPS) {
             return false;
         }
         if let Some(scope) = &c.scope {
             match &f.assessment.scope {
-                Some(name) if scope.is_match(name) => {}
+                Some(name) if looks.name(index, Key::Scope, scope, name) => {}
                 _ => return false,
             }
         }
-        if c.paths.as_ref().is_some_and(|p| !p.is_match(&f.finding.location.path)) {
+        if c.paths.as_ref().is_some_and(|p| !looks.path(index, p, &f.finding.location.path)) {
             return false;
         }
         if !c.asset.is_empty() && !c.asset.iter().any(|a| a.matches(&f.finding.asset)) {
@@ -552,9 +678,10 @@ impl Rule {
         if c.family.is_empty() && c.algorithm.is_none() {
             return true;
         }
-        algorithms(f)
-            .into_iter()
-            .any(|a| (c.family.is_empty() || c.family.contains(&a.family)) && c.algorithm.as_ref().is_none_or(|g| g.is_match(&a.name)))
+        algorithms(f).into_iter().any(|a| {
+            (c.family.is_empty() || c.family.contains(&a.family))
+                && c.algorithm.as_ref().is_none_or(|g| looks.name(index, Key::Algorithm, g, &a.name))
+        })
     }
 
     /// Whether the rule matches AI assets (and so no cryptographic finding).
@@ -565,24 +692,24 @@ impl Rule {
     /// Whether the rule selects the AI asset `a` (dates aside), with the
     /// approved lists of its file. A rule that matches cryptographic
     /// findings never matches an AI asset.
-    fn matches_ai(&self, a: &AiAsset, approvals: &Approvals) -> bool {
+    fn matches_ai<'a>(&self, index: usize, a: &'a AiAsset, approvals: &Approvals, looks: &mut Looks<'a>) -> bool {
         let c = &self.criteria;
-        if !c.targets_ai {
+        if !c.targets_ai || !looks.step(RULE_STEPS) {
             return false;
         }
-        if c.paths.as_ref().is_some_and(|p| !p.is_match(&a.location.path)) {
+        if c.paths.as_ref().is_some_and(|p| !looks.path(index, p, &a.location.path)) {
             return false;
         }
         if !c.ai_kinds.is_empty() && !c.ai_kinds.contains(&a.kind) {
             return false;
         }
         if let Some(g) = &c.provider {
-            if !a.provider.as_deref().is_some_and(|p| g.is_match(p)) {
+            if !a.provider.as_deref().is_some_and(|p| looks.name(index, Key::Provider, g, p)) {
                 return false;
             }
         }
         if let Some(g) = &c.host {
-            if !a.endpoint.as_ref().is_some_and(|e| g.is_match(&e.host)) {
+            if !a.endpoint.as_ref().is_some_and(|e| looks.name(index, Key::Host, g, &e.host)) {
                 return false;
             }
         }
@@ -600,11 +727,34 @@ impl Rule {
     /// Whether this waive rule exempts `a`. A credential is exempt only by a
     /// rule that names `ai-credential` explicitly (such a rule also has
     /// `paths` and `until`, checked when the file is loaded).
-    fn waives_ai(&self, a: &AiAsset, approvals: &Approvals) -> bool {
+    fn waives_ai<'a>(&self, index: usize, a: &'a AiAsset, approvals: &Approvals, looks: &mut Looks<'a>) -> bool {
         if a.kind == AiKind::AiCredential && !self.criteria.ai_kinds.contains(&AiKind::AiCredential) {
             return false;
         }
-        self.matches_ai(a, approvals)
+        self.matches_ai(index, a, approvals, looks)
+    }
+
+    /// What is probably wrong with a rule that matched nothing.
+    fn hint(&self) -> Option<String> {
+        if let Some(why) = self.paths.iter().find_map(|p| unlikely_path(p)) {
+            return Some(format!("a pattern in paths {why}"));
+        }
+        if self.scope.as_ref().is_some_and(|s| s.trim() != s) {
+            return Some("its scope starts or ends with a space".into());
+        }
+        if self.algorithm.iter().any(|a| a.trim() != a) {
+            return Some("a name in match.algorithm starts or ends with a space".into());
+        }
+        // Both keys hold for one algorithm, or the rule does not match.
+        let family = |name: &str| {
+            let exact = name.split(['*', '?', '[', '{', '\\']).next().unwrap_or_default();
+            aegisq_core::algorithm::identify(exact.trim_end_matches(['-', ' ', '_', '/'])).map(|a| a.family)
+        };
+        let excluded = |a: &String| family(a).is_some_and(|f| !self.criteria.family.contains(&f));
+        if !self.criteria.family.is_empty() && !self.algorithm.is_empty() && self.algorithm.iter().all(excluded) {
+            return Some("no algorithm named in match.algorithm is of a family in match.family, and a match needs both".into());
+        }
+        None
     }
 }
 
@@ -678,14 +828,27 @@ fn check_list<T>(what: &str, list: Option<Vec<T>>) -> Result<Vec<T>, RulesError>
     }
 }
 
-fn glob_set(what: &str, patterns: &[String], case_insensitive: bool) -> Result<GlobSet, RulesError> {
-    let mut b = GlobSetBuilder::new();
+fn glob_set(what: &str, patterns: &[String], case_insensitive: bool) -> Result<Patterns, RulesError> {
+    let (mut plain, mut open) = (GlobSetBuilder::new(), GlobSetBuilder::new());
+    let (mut expression, mut heads) = (0, Vec::new());
     for p in patterns {
         check_text(what, p, MAX_SHORT, false)?;
+        if p.trim().is_empty() {
+            return Err(invalid(format!("{what}: an empty pattern can match nothing")));
+        }
         let g = GlobBuilder::new(p).case_insensitive(case_insensitive).build().map_err(|_| bad_glob(what))?;
-        b.add(g);
+        // Without regard to case, `globset` has no tables.
+        if !case_insensitive && is_plain(p) {
+            plain.add(g);
+            continue;
+        }
+        expression += p.len() as u64;
+        open.add(g);
+        let head = p.split(['*', '?', '[', ']', '{', '}', '\\']).next().unwrap_or_default();
+        heads.push(if case_insensitive { String::new() } else { head.to_string() });
     }
-    b.build().map_err(|_| bad_glob(what))
+    let build = |b: GlobSetBuilder| b.build().map_err(|_| bad_glob(what));
+    Ok(Patterns { plain: build(plain)?, open: build(open)?, expression, heads })
 }
 
 /// An invalid glob, by key path only: `globset`'s message quotes the glob.
@@ -722,8 +885,8 @@ fn valid_source(s: &str) -> bool {
 /// The AI keys of a rule's `match`, checked.
 #[derive(Default)]
 struct AiCriteria {
-    provider: Option<GlobSet>,
-    host: Option<GlobSet>,
+    provider: Option<Patterns>,
+    host: Option<Patterns>,
     route: Vec<AiRoute>,
     approved: Option<bool>,
 }
@@ -816,11 +979,7 @@ fn validate(index: usize, raw: RawRule) -> Result<Rule, RulesError> {
         return Err(invalid(ctx(&format!("a pattern in paths {why}, so it can match nothing"))));
     }
     let scope = match &raw.scope {
-        Some(s) => {
-            check_text(&ctx("scope"), s, MAX_SHORT, false)?;
-            let g = GlobBuilder::new(s).case_insensitive(true).build().map_err(|_| bad_glob(&ctx("scope")))?;
-            Some(g.compile_matcher())
-        }
+        Some(s) => Some(glob_set(&ctx("scope"), std::slice::from_ref(s), true)?),
         None => None,
     };
     let criteria = Criteria {
@@ -927,6 +1086,7 @@ fn validate(index: usize, raw: RawRule) -> Result<Rule, RulesError> {
         retrieved: raw.retrieved.map(|d| d.0),
         quote: raw.quote,
         verified_by: raw.verified_by,
+        algorithm,
         criteria,
     })
 }
@@ -984,6 +1144,23 @@ impl RuleSet {
     /// The ids of the rules that select findings by policy scope.
     pub fn scoped_rules(&self) -> Vec<&str> {
         self.rules.iter().filter(|r| r.scope.is_some()).map(|r| r.id.as_str()).collect()
+    }
+
+    /// The ids of the rules whose `scope` matches none of `names`. An error
+    /// when that takes too long to find out ([`MAX_STEPS`]): a report can
+    /// list any number of scopes.
+    pub fn undefined_scopes(&self, names: &[&str]) -> Result<Vec<&str>, RulesError> {
+        let mut looks = Looks::new(0);
+        let mut undefined = Vec::new();
+        for r in &self.rules {
+            if r.criteria.scope.as_ref().is_some_and(|s| !names.iter().any(|n| looks.look(s, n))) {
+                undefined.push(r.id.as_str());
+            }
+            if looks.over() {
+                return Err(RulesError::TooMuchWork);
+            }
+        }
+        Ok(undefined)
     }
 
     /// Lower-case hex SHA-256 of the exact bytes the rules were read from.
@@ -1244,7 +1421,8 @@ impl<'a> Shared<'a> {
 }
 
 /// Evaluate `rules` over `findings` as of `as_of`. An error means that the
-/// rules match too often to hold the result, never a partial one.
+/// rules match too often to hold the result, or take too long to match
+/// ([`MAX_STEPS`]), never a partial one.
 pub fn evaluate(rules: &RuleSet, findings: &[AssessedFinding], as_of: Date) -> Result<Evaluation, RulesError> {
     evaluate_all(rules, findings, None, as_of)
 }
@@ -1281,6 +1459,12 @@ fn evaluate_all(
     let ai_credential = built_in(AI_CREDENTIAL_RULE_ID, AI_CREDENTIAL_DESCRIPTION);
     let mut matched = vec![false; rules.rules.len()];
     let mut entries = Entries::default();
+    let mut looks = Looks::new(rules.rules.len());
+    // By path, each of which is then matched once per rule. The entries are
+    // sorted below; those that compare equal are of one path and keep the
+    // order of the report.
+    let mut findings: Vec<&AssessedFinding> = findings.iter().collect();
+    findings.sort_by_key(|f| f.finding.location.path.as_str());
     for f in findings {
         let private = is_private_key(f);
         // Built once, when something matches.
@@ -1301,12 +1485,12 @@ fn evaluate_all(
         } else {
             for w in &waive {
                 if !matched[w.index] {
-                    matched[w.index] = w.rule.matches(f);
+                    matched[w.index] = w.rule.selects(w.index, f, &mut looks);
                 }
             }
         }
         for rule in &deny {
-            if !rule.rule.matches(f) {
+            if !rule.rule.selects(rule.index, f, &mut looks) {
                 continue;
             }
             matched[rule.index] = true;
@@ -1321,7 +1505,7 @@ fn evaluate_all(
             } else if let Some(reason) = &f.finding.suppressed {
                 suppression_reason = Some(safe_field(reason, MAX_REASON).into());
                 State::Suppressed
-            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.matches(f)) {
+            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.selects(w.index, f, &mut looks)) {
                 waived_by = Some(w.id.clone());
                 State::Waived
             } else {
@@ -1329,19 +1513,25 @@ fn evaluate_all(
             };
             entries.push(rule.entry(state, waived_by, suppression_reason, &finding()))?;
         }
+        if looks.over() {
+            return Err(RulesError::TooMuchWork);
+        }
     }
     let approvals = &rules.approvals;
-    for a in ai_assets.unwrap_or_default() {
+    let mut ai_assets: Vec<&AiAsset> = ai_assets.unwrap_or_default().iter().collect();
+    ai_assets.sort_by_key(|a| a.location.path.as_str());
+    for a in ai_assets {
         let credential = a.kind == AiKind::AiCredential;
         let finding = Arc::new(ai_finding_ref(a, approvals));
         for w in &waive {
             if !matched[w.index] {
-                matched[w.index] = w.rule.waives_ai(a, approvals);
+                matched[w.index] = w.rule.waives_ai(w.index, a, approvals, &mut looks);
             }
         }
         // A credential is exempt only by an explicit ai-credential path
         // waiver, never by `aegisq:ignore`.
-        let credential_waiver = if credential { waive.iter().filter(in_force).find(|w| w.rule.waives_ai(a, approvals)) } else { None };
+        let credential_waiver =
+            if credential { waive.iter().filter(in_force).find(|w| w.rule.waives_ai(w.index, a, approvals, &mut looks)) } else { None };
         if credential {
             entries.push(Entry {
                 state: if credential_waiver.is_some() { State::Waived } else { State::Violation },
@@ -1356,7 +1546,7 @@ fn evaluate_all(
             })?;
         }
         for rule in &deny {
-            if !rule.rule.matches_ai(a, approvals) {
+            if !rule.rule.matches_ai(rule.index, a, approvals, &mut looks) {
                 continue;
             }
             matched[rule.index] = true;
@@ -1376,7 +1566,7 @@ fn evaluate_all(
             } else if let Some(reason) = &a.suppressed {
                 suppression_reason = Some(safe_field(reason, MAX_REASON).into());
                 State::Suppressed
-            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.waives_ai(a, approvals)) {
+            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.waives_ai(w.index, a, approvals, &mut looks)) {
                 waived_by = Some(w.id.clone());
                 State::Waived
             } else {
@@ -1384,17 +1574,12 @@ fn evaluate_all(
             };
             entries.push(rule.entry(state, waived_by, suppression_reason, &finding))?;
         }
+        if looks.over() {
+            return Err(RulesError::TooMuchWork);
+        }
     }
-    let unmatched = rules
-        .rules
-        .iter()
-        .zip(&matched)
-        .filter(|(_, m)| !**m)
-        .map(|(r, _)| UnmatchedRule {
-            id: r.id.clone(),
-            hint: r.paths.iter().find_map(|p| unlikely_path(p)).map(|why| format!("a pattern in paths {why}")),
-        })
-        .collect();
+    let unmatched =
+        rules.rules.iter().zip(&matched).filter(|(_, m)| !**m).map(|(r, _)| UnmatchedRule { id: r.id.clone(), hint: r.hint() }).collect();
     let mut entries = entries.list;
     entries.sort_by(|a, b| {
         (a.state, a.severity, &a.rule_id, &a.finding.path, a.finding.line, &a.finding.fingerprint, &a.finding.asset).cmp(&(
@@ -1528,6 +1713,12 @@ impl PolicyCheck {
         let incomplete = report.coverage.as_ref().filter(|c| !c.complete);
         if let Some(c) = incomplete {
             warnings.push(format!("the report is from an incomplete scan, so the result is inconclusive: {}", c.why()));
+        }
+        if report.coverage.is_none() {
+            warnings.push(
+                "the report does not say whether its scan was complete (written before AegisQ 1.1, by a live probe or by another tool)"
+                    .into(),
+            );
         }
         let scoped = rules.scoped_rules().len();
         if scoped > 0 && report.policy_origin == Some(PolicyOrigin::ScannedTree) {

@@ -184,6 +184,7 @@ None. Its gates (G1, G2) concern GPU rendering feasibility and are unrelated to 
   - AegisQ's answers in the fixtures are copied unchanged from `examples/noetform/aegisq-answers.json` at commit `ed487e4950aeb5876611abb8b0e8586057a4542787835b3bfde186adb0f6aeeb`. That file is the output of `aegisq policy test` over `examples/noetform/aegisq-answers.fixtures.toml` against the example org policy (sha256 `953b5e08…`).
   - `crates/aegisq-cli/tests/noetform_contract.rs` keeps the file equal to the engine's output, byte for byte. It also checks the contract's lattice mapping, with negative controls.
   - An engine change that changes an answer fails that test until the file and the contract fixtures are regenerated together.
+  - **The file changed on 2026-12-24, and the contract's fixtures have not been regenerated yet.** A redaction no longer lowers the class of a staff record (P0Ab-1), so the cases with a transform are about a list of e-mail addresses now, and each answer has a new policy digest. Until they are, the fixtures in IntelligenceOS hold the answers of the commit above.
 - **What it does not show:**
   - The Sandbox, router, CodeProof and deployment answers are hand-written in the shape the contract assumes. No component emits the contract today.
   - Agreement between the two repositories is checked by the pinned commit and SHA-256, not by a test that reads both.

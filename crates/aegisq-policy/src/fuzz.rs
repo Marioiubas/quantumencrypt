@@ -387,6 +387,7 @@ fn floor_requests(org: &crate::data::format::DataPolicy) -> Vec<crate::data::eng
                 kill_switch: Vec::new(),
                 drift: Vec::new(),
                 counters: Default::default(),
+                limit_counters: None,
                 transform_fails: false,
                 unreachable: Vec::new(),
             })
@@ -398,7 +399,10 @@ fn floor_requests(org: &crate::data::format::DataPolicy) -> Vec<crate::data::eng
 /// restrictive as the org's own.
 fn check_floor(org: &crate::data::format::DataPolicy, effective: &crate::data::format::DataPolicy) {
     use crate::data::engine::evaluate;
-    for f in floor_requests(org) {
+    for mut f in floor_requests(org) {
+        // The project the effective policy is for: the org policy alone
+        // takes a request without one to be in every project (U10b-8).
+        f.scope.project = effective.file.project.clone();
         let (o, e) = (evaluate(org, &f), evaluate(effective, &f));
         assert!(e.outcome.restrictiveness() >= o.outcome.restrictiveness(), "a project loosened the org's decision");
         assert!(e.would_be.restrictiveness() >= o.would_be.restrictiveness(), "a project loosened the org's would-be decision");

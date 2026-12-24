@@ -19,14 +19,22 @@ use std::path::{Path, PathBuf};
 use time::macros::date;
 use time::Date;
 
+mod waivers_named;
+
 const AS_OF: Date = date!(2027 - 02 - 01);
+
+/// The policies most tests here use; [`examples`] are those of the
+/// documentation.
+fn engine() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data_policy/engine")
+}
 
 fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/data-policy")
 }
 
 fn ex(name: &str) -> String {
-    std::fs::read_to_string(examples().join(name)).unwrap()
+    std::fs::read_to_string(engine().join(name)).unwrap()
 }
 
 fn parse_policy(text: &str) -> Box<DataPolicy> {
@@ -210,8 +218,10 @@ fn effective_class_drops_only_for_a_listed_declassifying_transform() {
         "description = \"Customer and business data\"\ndeclassifiable_by = [\"redact\", \"drop-field\"]",
         "description = \"Customer and business data\"\ndeclassifiable_by = []",
     );
+    // P0Ab-1: the flows permit this data as `internal`. Before, it left as
+    // `confidential` by the same flows.
     let d = decide(&p, &format!("{PAYMENTS}{CRM}{}", to("openai-eu-gpt")));
-    assert_eq!((d.outcome, d.effective_class), (Outcome::AllowWithTransform, Class::Confidential));
+    assert_eq!((d.outcome, d.rule(), d.effective_class), (Outcome::Deny, engine::CLASS_NOT_LOWERED, Class::Confidential));
 }
 
 // ---------------------------------------------------------------------------
@@ -675,6 +685,7 @@ fn gen_facts(g: &mut Lcg) -> Facts {
         },
         drift: if g.chance(8) { vec![Drift::Redirect] } else { Vec::new() },
         counters: Counters { distinct_entities: g.chance(3).then(|| [10, 51, 201][g.below(3)]), ..Default::default() },
+        limit_counters: None,
         transform_fails: g.chance(6),
         unreachable: if g.chance(8) { vec!["internal-llm".to_string()] } else { Vec::new() },
     }
@@ -943,7 +954,7 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
     let reroute = "\n[[flow]]\nid = \"conf-pii-to-eu-rerouted\"\n\
                    match = { class = [\"confidential\"], categories = [\"pii\"], destination = [\"openai-eu-gpt\"] }\n\
                    outcome = \"reroute\"\nreroute_to = \"internal-llm\"\n";
-    let policies = [
+    let mut policies = [
         parse_policy(&(ex("org.policy.toml") + &waivers)),
         transform_org(&[TRANSFORMING_TARGET], &(SOURCE_RULES.to_string() + reroute + &waivers)),
         transform_org(
@@ -954,9 +965,9 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
     ];
     let projects = [Some("support"), Some("payments"), None];
     let mut g = Lcg(0x5eed_019d);
-    let (mut compared, mut waived, mut at_target, mut kept, mut strict) = (0, 0, 0, 0, 0);
-    for (n, p) in policies.iter().enumerate() {
-        for i in 0..5_000 {
+    let (mut compared, mut waived, mut at_target, mut kept, mut strict, mut more) = (0, 0, 0, 0, 0, 0);
+    for (n, p) in policies.iter_mut().enumerate() {
+        for i in 0..8_000 {
             let mut f = gen_facts(&mut g);
             f.scope = Scope { project: projects[g.below(3)].map(String::from), env: g.chance(2).then(|| "prod".to_string()) };
             f.kill_switch.clear();
@@ -980,7 +991,9 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
             let ctx = || format!("policy {n}, case {i}: engine {d:?}\nreference {reference:?}\nfacts {f:?}");
             assert_eq!(flows, reference.outcome, "{}", ctx());
             if d.outcome == d.would_be {
-                assert_eq!(d.waivers, reference.waivers, "{}", ctx());
+                // U10b-2: the engine names a waiver of another class too,
+                // when the decision depends on it.
+                more += usize::from(waivers_named::check(p, &f, &d, &reference.waivers));
             } else {
                 // `observe` and `warn` make the classes' outcomes equal, so
                 // the waivers of all of them are named.
@@ -1027,6 +1040,7 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
     }
     assert!(compared >= 14_000, "{compared}");
     assert!(waived >= 300, "decisions a flow waiver lowered: {waived}");
+    assert!(more >= 3, "waivers named beyond the model's: {more}");
     assert!(at_target >= 20, "reroutes whose target a flow waiver lowered: {at_target}");
     // Fewer since the example's explicit evaluation deny (FP-2) decides
     // confidential requests to anthropic-us whatever its declaration.
@@ -1040,14 +1054,7 @@ fn permissive(o: Outcome) -> bool {
 
 /// The engine's parts, for the resolver's reference model (W1-19e).
 fn reference_parts(c: &engine::Classified) -> Vec<resolve::ReferencePart<'_>> {
-    c.parts
-        .iter()
-        .map(|p| resolve::ReferencePart {
-            categories: p.categories.iter().map(String::as_str).collect(),
-            sources: p.sources.iter().map(String::as_str).collect(),
-            detections: p.detections.iter().map(|(d, adds)| (d.as_str(), adds.iter().map(String::as_str).collect())).collect(),
-        })
-        .collect()
+    c.parts.iter().map(Into::into).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1540,8 +1547,16 @@ fn w1_19a_pii_beside_uncategorised_content_is_denied_unless_a_flow_names_uncateg
     // A flow that matches uncategorised content but transforms only PII does not cover it.
     let p = org_with("[mode]", &uncategorised_flow("[\"uncategorised\"]", "[\"pii\"]"));
     assert_eq!(decide(&p, &format!("{PAYMENTS}{PII_AND_UNCATEGORISED}{}", to("openai-eu-gpt"))).outcome, Outcome::Deny);
-    // A flow that names it, in its match and its transform, covers it.
-    let p = org_with("[mode]", &uncategorised_flow("[\"uncategorised\"]", "[\"uncategorised\"]"));
+    // A flow that names it, in its match and its transform, covers it. The
+    // data leaves as `confidential`: a redaction lowers nothing that has no
+    // category (P0Ab-1).
+    let p = org_edits(&[
+        ("[mode]", &uncategorised_flow("[\"uncategorised\"]", "[\"uncategorised\"]")),
+        (
+            "transform = { kind = \"redact\", categories = [\"pii\"] }\ndeclassifies_to = \"internal\"\n",
+            "transform = { kind = \"redact\", categories = [\"pii\"] }\n",
+        ),
+    ]);
     let d = decide(&p, &format!("{PAYMENTS}{PII_AND_UNCATEGORISED}{}", to("openai-eu-gpt")));
     assert_eq!((d.outcome, d.rule(), tl(&d).as_str()), (Outcome::AllowWithTransform, "conf-pii-to-eu-llm-redacted", "redact"));
     // A waiver grant that lists categories must list it too.
@@ -1640,7 +1655,8 @@ fn w1_19a_uncategorised_is_reserved_in_declarations_bindings_and_detectors() {
         ("adds = [\"pii\"]", "adds = [\"uncategorised\"]"),
     ] {
         assert!(o.contains(from), "{from}");
-        let Err(err) = format::parse(o.replacen(from, to, 1).as_bytes()) else { panic!("{from} accepted") };
+        let text = o.replacen(from, to, 1).replacen("detected_by = { pii = [\"email\"] }\n", "", 1);
+        let Err(err) = format::parse(text.as_bytes()) else { panic!("{from} accepted") };
         let err = err.to_string();
         assert!(err.contains("uncategorised is built in"), "{err}");
     }
@@ -1766,6 +1782,10 @@ fn w1_19d_mode_and_destination_waivers_follow_the_strict_reading_too() {
 /// `customer-content`.
 const FROM_CRM_EXAMPLE: &str = "{ role = \"user\", source = { mcp_server = \"crm\", tool = \"get_customer\" } }";
 
+/// The example's PII redaction, and the same without lowering the class.
+const PII_LOWERED: &str = "transform = { kind = \"redact\", categories = [\"pii\"] }\ndeclassifies_to = \"internal\"\n";
+const PII_REDACTED: &str = "transform = { kind = \"redact\", categories = [\"pii\"] }\n";
+
 #[test]
 fn aq_02_a_detection_keeps_the_lower_class_transform() {
     // AQ-02: with a detection that raises the class, the request is decided
@@ -1779,7 +1799,9 @@ fn aq_02_a_detection_keeps_the_lower_class_transform() {
                  \n[[flow]]\nid = \"t-conf-uncat-redact\"\n\
                  match = { class = [\"confidential\"], categories = [\"uncategorised\"], destination = [\"openai-eu-gpt\"] }\n\
                  transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"\n\n[mode]";
-    let p = org_with("\n[mode]", extra);
+    // Without `declassifies_to` at the example's own flow, which would need
+    // the uncategorised text lowered too (P0Ab-1).
+    let p = org_edits(&[("\n[mode]", extra), (PII_LOWERED, PII_REDACTED)]);
     let counters = "counters = { distinct_entities = 1 }\n";
     let plain = "parts = [{ label = \"Corp-Internal\" }]\n";
     let email = "parts = [{ label = \"Corp-Internal\", detections = [{ detector = \"email\", count = 1 }] }]\n";
@@ -2418,26 +2440,26 @@ fn two_classes_rerouted_to_different_targets_deny_and_keep_both_rules() {
 fn two_classes_transformed_keep_the_higher_class_left() {
     // engine.rs:1434 `>` → `==` / `<`: the merged decision must keep the
     // higher of the two classes' effective classes.
-    let flows = |conf_declassify: &str| {
+    let flows = |kind: &str, conf_declassify: &str| {
         format!(
             "\n[[flow]]\nid = \"t-internal-dropfield\"\n\
              match = {{ class = [\"internal\"], categories = [\"uncategorised\", \"pii\"], destination = [\"openai-eu-gpt\"] }}\n\
              transform = {{ kind = \"drop-field\" }}\noutcome = \"allow-with-transform\"\n\
              \n[[flow]]\nid = \"t-conf-uncat-redact\"\n\
              match = {{ class = [\"confidential\"], categories = [\"uncategorised\"], destination = [\"openai-eu-gpt\"] }}\n\
-             transform = {{ kind = \"redact\" }}\n{conf_declassify}outcome = \"allow-with-transform\"\n\n[mode]"
+             transform = {{ kind = \"{kind}\" }}\n{conf_declassify}outcome = \"allow-with-transform\"\n\n[mode]"
         )
     };
     let email = "parts = [{ label = \"Corp-Internal\", detections = [{ detector = \"email\", count = 1 }] }]\n";
     let ask = |p: &DataPolicy| decide(p, &format!("{PAYMENTS}{}{email}", to("openai-eu-gpt")));
     // The confidential decision stays confidential: it is left.
-    let d = ask(&org_with("\n[mode]", &flows("")));
+    let d = ask(&org_edits(&[("\n[mode]", &flows("redact", "")), (PII_LOWERED, PII_REDACTED)]));
     assert_eq!((d.outcome, d.class, d.effective_class), (Outcome::AllowWithTransform, Class::Confidential, Class::Confidential));
     // The confidential decision declassifies to public, the internal one
     // does not declassify: internal is left.
     let text = ex("org.policy.toml").replacen("declassifies_to = \"internal\"", "declassifies_to = \"public\"", 1).replacen(
         "\n[mode]",
-        &flows("declassifies_to = \"public\"\n"),
+        &flows("drop-field", "declassifies_to = \"public\"\n"),
         1,
     );
     let d = ask(&parse_policy(&text));
@@ -2482,7 +2504,7 @@ fn a_reroute_declassifies_only_as_far_as_both_sides_take_it() {
     // left, internal, stands.
     let to_public = (
         TRANSFORMING_TARGET.0,
-        "match = { destination = [\"internal-llm\"] }\ntransform = { kind = \"redact\" }\n\
+        "match = { destination = [\"internal-llm\"] }\ntransform = { kind = \"drop-field\" }\n\
                      declassifies_to = \"public\"\noutcome = \"allow-with-transform\"",
     );
     let d = ask(&parse_policy(&transform_text(&[to_public], reroute)));
@@ -2792,6 +2814,92 @@ fn f13_common_credential_forms_are_refused_in_a_text_and_in_a_comment() {
         ["\"Secret\" = \"restricted\"", "secret = \"confidential\"", "https://host.invalid:443/a@b", &format!("sha256 = \"{digest}\"")]
     {
         assert!(fixture::credential_shapes(fine).is_empty(), "{fine:?}: {:?}", fixture::credential_shapes(fine));
+    }
+}
+
+/// Forms the second review found accepted, each assembled from repeated
+/// letters or digits.
+fn missed_samples() -> Vec<String> {
+    let a = |c: char, n: usize| std::iter::repeat_n(c, n).collect::<String>();
+    let ghp = format!("p_{}", a('b', 36));
+    let mut out = vec![
+        format!("AB{}{}", "IA", a('Q', 16)),
+        format!("gl{}-{}", "dt", a('c', 20)),
+        format!("gl{}-{}", "rt", a('c', 20)),
+        format!("wh{}_{}", "sec", a('d', 32)),
+        format!("S{}{}", "K", a('0', 32)),
+        format!("shp{}_{}", "at", a('e', 32)),
+        format!("da{}{}", "pi", a('a', 32)),
+        format!("dckr_{}_{}", "pat", a('f', 27)),
+        format!("xox{}-1-{}", "e", a('g', 20)),
+        format!("ATA{}{}", "TT3x", a('h', 40)),
+        format!("x{}-{}", "ai", a('i', 80)),
+        format!("https://store.invalid/c?sv=2026&si{}={}%3D", "g", a('j', 43)),
+        format!("{}:A{}{}", a('1', 10), "A", a('k', 33)),
+        format!("ey{}.{}.{}.{}.{}", a('J', 12), "", a('l', 16), a('m', 24), a('n', 22)),
+        format!("---- {} SSH2 ENCRYPTED PRIVATE {} ----", "BEGIN", "KEY"),
+        format!("postgres://{}:{}@db.invalid/x", "u", "ab/cdef"),
+        // The first bytes of an OpenSSH and of four DER private keys.
+        format!("b3BlbnNzaC1r{}AAAA", "ZXktdjEA"),
+        format!("MIIEvQIBADAN{}{}", "BgkqhkiG9w0BAQEFAASC", a('A', 20)),
+        format!("MIGHAgEAMBMG{}{}", "ByqGSM49AgEG", a('A', 20)),
+        format!("MC4CAQAwBQYD{}{}", "K2VwBCIEI", a('A', 20)),
+        format!("MHcCAQEE{}{}", "I", a('A', 30)),
+    ];
+    let v = a('s', 12);
+    for name in ["secret_key", "token", "passphrase", "encryption_key", "refresh_token", "aws_session_token", "dbPassword", "accessToken"] {
+        out.push(format!("{name}={v}"));
+    }
+    out.push(format!("'pass{}' => '{v}'", "word"));
+    out.push(format!("<{0}>{v}</{0}>", "password"));
+    out.push(format!("pass{} := \"{v}\"", "word"));
+    // Characters that show as nothing, and a letter in full width.
+    for hidden in "\u{180e}\u{61c}\u{202e}\u{2066}\u{fe0f}\u{fe00}\u{34f}\u{e0041}\u{200b}".chars() {
+        out.push(format!("gh{}{hidden}{}", &ghp[..12], &ghp[12..]));
+    }
+    out.push(format!("\u{ff47}h{ghp}"));
+    out
+}
+
+#[test]
+fn u10b_10_the_forms_the_second_review_missed_are_refused() {
+    for secret in missed_samples() {
+        assert!(!fixture::credential_shapes(&secret).is_empty(), "{secret:?}");
+        let quoted = serde_json::to_string(&secret).unwrap();
+        let text = format!(
+            "schema_version = 1\n[[case]]\nid = \"leaky\"\n{}parts = [{{ text = {quoted} }}]\nexpect = {{ outcome = \"deny\" }}\n",
+            to("x")
+        );
+        let err = fixture::parse(text.as_bytes()).unwrap_err();
+        assert!(matches!(err, FixtureError::Credential(_)), "{secret:?}: {err}");
+        assert_no_substring(&err.to_string(), &secret.replace("ssssssss", ""));
+    }
+    for fine in [
+        "https://host.invalid:443/a@b",
+        "https://host.invalid:443/@scope/name",
+        "max_tokens = 100000000",
+        "tokens: 100000000",
+        "credential_ref = \"openai-eu-prod\"",
+        "MII is how many DER files start",
+        "label = \"Caf\u{e9} \u{2764}\u{fe0f}\"",
+        "the token is refused",
+        "x-ai: noindex",
+        "12345678:AA short",
+    ] {
+        assert!(fixture::credential_shapes(fine).is_empty(), "{fine:?}: {:?}", fixture::credential_shapes(fine));
+    }
+}
+
+#[test]
+fn u10b_10_looking_for_credentials_is_linear_in_the_text() {
+    // One pattern after another, each repeated over the largest fixture.
+    let size = fixture::MAX_FIXTURE_BYTES;
+    for unit in ["eyJaaaaaaaaaaaa.", "x://a:b/", "password", "MII", "\u{fe0f}a", "a:", "[?&]sig=", "1234567890:AA", "token => "] {
+        let text = unit.repeat(size / unit.len());
+        let start = std::time::Instant::now();
+        let _ = fixture::credential_shapes(&text);
+        // About a tenth of a second each in a debug build.
+        assert!(start.elapsed().as_secs() < 20, "{unit:?}: {:?}", start.elapsed());
     }
 }
 

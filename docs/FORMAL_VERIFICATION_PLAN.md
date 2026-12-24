@@ -5,7 +5,7 @@ Status: **plan and first results, written by the implementing agent on 2026-12-2
 This document does three things:
 
 - it records which property of AegisQ is checked, by what method, within what bound and under what assumptions;
-- it gives the bounded results that exist (section 3: E-1 to E-6 in 3.1, E-7 to E-10 in 3.2, and E-11, the stronger E-7 and the random floor tests in 3.3);
+- it gives the bounded results that exist (section 3: E-1 to E-6 in 3.1, E-7 to E-10 in 3.2, E-11, the stronger E-7 and the random floor tests in 3.3, and E-12 in 3.4);
 - it sets out what is planned (section 4).
 
 What it does not claim:
@@ -18,7 +18,7 @@ The rule this follows comes from the directive: "Every formal result must identi
 
 Related documents:
 
-- [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md): the engine's semantics, its invariants I-1 to I-26 and findings FP-1 to FP-16.
+- [FORMAL_POLICY_SPEC.md](FORMAL_POLICY_SPEC.md): the engine's semantics, its invariants I-1 to I-29 and findings FP-1 to FP-16.
 - [SECURITY_INVARIANTS.md](SECURITY_INVARIANTS.md): every invariant and its status.
 - [SEMANTIC_DISCOVERY_SPEC.md](SEMANTIC_DISCOVERY_SPEC.md): discovery's bounds.
 
@@ -37,7 +37,7 @@ Related documents:
 
 | Component | State | Property kind | Method (now → planned) | Notes |
 |---|---|---|---|---|
-| Data-policy decision engine (`aegisq-policy`, `data/engine.rs`) | experimental; decides no real traffic | Safety invariants of a pure function (I-1 to I-26) | example and property tests, two reference models, **bounded exhaustive E-1 to E-6, E-8 to E-11**, mutation testing ([MUTATION_TESTING.md](MUTATION_TESTING.md)) → Kani on the merge functions, a wider universe | The engine has no state, clock, I/O or randomness (I-14), so it is a good candidate for exhaustive and symbolic checks |
+| Data-policy decision engine (`aegisq-policy`, `data/engine.rs`) | experimental; decides no real traffic | Safety invariants of a pure function (I-1 to I-29) | example and property tests, two reference models, **bounded exhaustive E-1 to E-6, E-8 to E-12**, mutation testing ([MUTATION_TESTING.md](MUTATION_TESTING.md)) → Kani on the merge functions, a wider universe | The engine has no state, clock, I/O or randomness (I-14), so it is a good candidate for exhaustive and symbolic checks |
 | Policy resolver (`data/resolve.rs`) | experimental | The effective policy is at least as restrictive as its org (I-10) | the engine decides by the org policy as well (S-11.6), checked by **bounded exhaustive E-7 and E-11** and by random policies (3.3); the resolver's own search, mutation testing → wider E-7, then an SMT encoding | The resolver's search alone does not show it: the review of 2026-12-23 found loosenings it accepts (S-11.5) |
 | Discovery (`aegisq-discovery`) | shipped | Coverage accounting; termination within bounds; that no text is read past its bounds | tests, fuzzing, the completeness matrix → Kani on small pure helpers (`source::windows`, `dynamic::argument`), a property check of coverage accounting | Whether a finding is *right* is an accuracy question (corpus), not a formal one |
 | Report formats | shipped | Schemas, determinism | schema drift test, reproducible goldens | — |
@@ -277,6 +277,23 @@ E-9's count of applied waivers differs from 3.2 because a destination waiver tha
 
 **Not checked.** What the resolver should refuse: a project that resolves and whose merged rules are looser is now harmless, but its author is not told. A shared misreading: the specification, the model and the engine were written by the same agent. Whether the gateway uses the effective file with the right org policy: the floor is only as good as the org file inside it, and pinning the effective file is the operator's. More than three parts, more than two layers.
 
+### 3.4 After the second review of 2026-12-24: when a class is lowered
+
+**Where:** `crates/aegisq-policy/tests/data_lowering.rs`. The rule is S-7.3 of FORMAL_POLICY_SPEC.
+
+| Id | Property | What varies |
+|---|---|---|
+| E-12 | I-27: a transform lowers the class only when it acts on each category that brings the class, and otherwise the request is denied; adding a part or a detection turns no deny into anything else (I-3) | Every set of one or two transform flows from a small set of shapes (redact or drop a field; its `categories` absent, `pii` or `address`; with and without `declassifies_to`; a matcher on `pii` or `address`, and at the full bound also on `uncategorised`, on every category, and with or without a detection), each set alone, beside a flow that allows and beside one that reroutes; every request of one or two parts from six kinds. The rule is written in the test apart from the engine, and the resolver's model is compared too |
+
+| Bound | Result | Cases checked |
+|---|---|---|
+| default | pass | 900 policies, 24,300 decisions (526 lower the class, 3,625 are denied because it could not be), 30,281 pairs of a request and the same with one part or detection more |
+| full | pass | 13,968 policies, 377,136 decisions (5,038 lowered, 53,509 denied), 503,200 pairs |
+
+**Old engine against new.** Both engines, the one before these changes and the one after, decided the same generated requests in a program that is not part of the repository: 1,089,560 requests on 7,000 pairs of policies, from the generators of `data_floor.rs` and `data_per_part.rs`. **None was decided more loosely.** 41,347 were decided more strictly: because the class was not lowered, because a label had no entry in the map, because a request without a project or environment now gets the strictest mode it may have, or because two reroutes conflict.
+
+**Not checked.** Whether a detector finds all of a category: the org declares it (`detected_by`), and nothing in AegisQ can test the declaration. More than two parts and more than two transform flows, except in the random test `property_nothing_added_lifts_a_deny`.
+
 ## 4. Plan
 
 Ordered by expected value per effort. **Gated** means the item needs a review or decision before it may start. The tool items need tools this environment does not have: Kani, CBMC, an SMT solver or TLC are not installed, and installing them needs network access the session may not have.
@@ -286,7 +303,7 @@ Ordered by expected value per effort. **Gated** means the item needs a review or
 | F-0 | Done 2026-12-21: FP-6 decided (option (a)), fixed in `engine.rs` and the reference model, and the full bound passes. Remaining: run the full bound on every engine change, for example as a scheduled CI job, since the default bound cannot see FP-6. The random floor tests of 3.3 likewise: the long run on every engine or resolver change | bounded exhaustive (E-1, E-2 at the full bound) as the acceptance test | as in 3.1 | G-SEC review of the `engine.rs` and `resolve.rs` change |
 | F-1 | **Partly done 2026-12-21 (3.2: E-8 to E-10, single-flow policies).** Remaining: three flows, and waivers and limits combined with two flows. Extend E-1 to E-6 to waivers (I-17: a waiver never lifts a default deny), limits (I-8), `warn` and `observe` modes, and three flows at the default bound if the run time allows | bounded exhaustive | as in 3.1, plus one waiver grant shape and one limit | — |
 | F-2 | **Done 2026-12-21 for projects of zero or one flow (3.2), and 2026-12-24 with changed bindings, hidden destinations and the org floor (3.3).** Remaining, exhaustively: projects of two flows, `require` clauses and project limits, which the random tests of 3.3 sample. E-7: resolver soundness (I-10), for every org and project pair of the universe, the effective policy decides each request at least as restrictively as the org | bounded exhaustive | org from the universe, a project of zero to two flows | — |
-| F-3 | Kani harnesses for `combine_transforms`, `merge_obligations`, `obligations_held` and `merge_equal`: for all decisions up to a size, the merge keeps both inputs' transforms and obligations and denies conflicting targets | bounded model check | decisions of at most 2 obligations and 2 rules | Kani installed; G-SEC review of any change to `engine.rs` needed for harnesses placed in it (harnesses in a separate test crate avoid that) |
+| F-3 | Kani harnesses for `combine_transforms`, `Duties`, `obligations_held` and `combine` (as they are called since 2026-12-24): for all decisions up to a size, the merge keeps both inputs' transforms and obligations and denies conflicting targets | bounded model check | decisions of at most 2 obligations and 2 rules | Kani installed; G-SEC review of any change to `engine.rs` needed for harnesses placed in it (harnesses in a separate test crate avoid that) |
 | F-4 | Kani harnesses for `source::windows` (every match of up to `WINDOW_OVERLAP` bytes lies wholly inside some window) and `dynamic::argument` (never panics; returns a substring) | bounded model check | strings up to a small length, with the constants reduced by a `cfg(kani)` override | Kani installed |
 | F-5 | **Done 2026-12-22 (`crates/aegisq-discovery/tests/coverage_conservation.rs`), with "at least one counter" instead of "exactly one".** 39 kinds of file: each alone, every set of two or three kinds (9,880 trees, one fixed layout each), and 100 random trees with a fixed seed. Every counter of a tree is the sum of its files' counters, and the tree is complete exactly when no file is a failure and one was analysed. It found DA-9. Not shown: kinds outside the 39, links and pruned directories (tested in `lib.rs`), that a file counted as analysed was understood. A file can be in two counters (a Swift file that holds a PEM block). Coverage conservation: every file under the scan root is analysed, a scope exclusion or a coverage failure, never more than one and never none | property test over generated trees, then bounded exhaustive over trees of up to 3 entries | file kinds from the completeness matrix | — |
 | F-6 | SMT encoding of FORMAL_POLICY_SPEC S-5.4 and S-11.4 for one part: search for facts where the effective policy is less restrictive than the org | SMT (z3) | one part, the flow language without limits | an SMT solver; F-2 first, so the two can be compared |
@@ -298,15 +315,15 @@ Every result added under section 3 follows the format of 3.1: universe, revision
 ## 5. Running the checks
 
 ```sh
-cargo test -p aegisq-policy --test data_bounded -- --nocapture
+cargo test -p aegisq-policy --test data_bounded --test data_lowering -- --nocapture
 ```
 
 ```sh
-AEGISQ_BOUNDED=full cargo test --release -p aegisq-policy --test data_bounded -- --nocapture
+AEGISQ_BOUNDED=full cargo test --release -p aegisq-policy --test data_bounded --test data_lowering -- --nocapture
 ```
 
 ```sh
 AEGISQ_FLOOR_PAIRS=30000 cargo test --release -p aegisq-policy --test data_floor -- --nocapture
 ```
 
-These print the counts reported in 3.1 to 3.3. When the universe, the engine or these checks change, run the full bound again and add a row to the results table with the new revision. Old rows stay: they describe the revision they name.
+These print the counts reported in 3.1 to 3.4. When the universe, the engine or these checks change, run the full bound again and add a row to the results table with the new revision. Old rows stay: they describe the revision they name.

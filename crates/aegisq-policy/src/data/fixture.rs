@@ -43,7 +43,7 @@ use super::format::{
 use crate::rules::sha256_hex;
 use regex::Regex;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -98,26 +98,46 @@ fn invalid(msg: impl Into<String>) -> FixtureError {
 /// Where a pattern has a group `v` it is the value assigned: one that is a
 /// class name is not a secret (a label map may say `"Secret" = "restricted"`).
 pub static CREDENTIAL_SHAPES: &[(&str, &str)] = &[
-    ("openssh-private-key", r"-----BEGIN OPENSSH PRIVATE KEY-----"),
+    ("openssh-private-key", r"-----BEGIN OPENSSH PRIVATE KEY-----|b3BlbnNzaC1rZXktdjEA"),
     (
         "private-key-pem",
-        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-[0-9]+\s*:|(?i:AGE-SECRET-KEY-1[A-Z0-9]{20,})",
+        // The base64 alternatives are how the DER of a PKCS#8, PKCS#1 or
+        // SEC 1 private key starts, for a key without its PEM lines.
+        concat!(
+            r"---- ?BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)? ?----|PuTTY-User-Key-File-[0-9]+\s*:|(?i:AGE-SECRET-KEY-1[A-Z0-9]{20,})",
+            r"|MII[A-Za-z0-9+/]{3}IBADANBgkqhkiG9w0BAQ|MII[A-Za-z0-9+/]{3}IBAAKC|MII[A-Za-z0-9+/]{5}BgkqhkiG9w0BBQ",
+            r"|MI[GH][A-Za-z0-9+/]AgEAM[A-Za-z0-9+/]{2}GByqGSM49|MC4CAQAwBQYDK2V[uw]BCIEI|M[A-Za-z0-9+/]{2}CAQEE[A-Za-z0-9+/]{20,}",
+        ),
     ),
-    ("aws-access-key-id", r"(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?:[^A-Za-z0-9]|$)"),
-    ("jwt", r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    ("aws-access-key-id", r"(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?:[^A-Za-z0-9]|$)"),
+    // The second form is an encrypted token (JWE): five parts, of which only
+    // the header is JSON, and the key may be empty.
+    (
+        "jwt",
+        concat!(
+            r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+            r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{16,}",
+        ),
+    ),
     (
         "provider-api-key",
         concat!(
             r"(?:^|[^A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-or-v[0-9]-[A-Za-z0-9]{20,}",
             r"|sk-[A-Za-z0-9]{32,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|r8_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{35}",
-            r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[0-9]-[A-Za-z0-9-]{10,}",
-            r"|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|pypi-AgE[A-Za-z0-9_-]{16,}",
+            r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|xox[abeprs](?:\.xox[bp])?-[A-Za-z0-9-]{10,}|xapp-[0-9]-[A-Za-z0-9-]{10,}",
+            r"|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gl(?:pat|dt|rt|ptt|cbt|ft|soat|agent)-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|pypi-AgE[A-Za-z0-9_-]{16,}",
             r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|ya29\.[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|dop_v1_[A-Za-z0-9]{40,}",
-            r"|hv[sbr]\.[A-Za-z0-9_-]{20,})",
+            r"|hv[sbr]\.[A-Za-z0-9_-]{20,}|xai-[A-Za-z0-9]{40,}|whsec_[A-Za-z0-9+/]{20,}|dckr_pat_[A-Za-z0-9_-]{20,}|ATATT3x[A-Za-z0-9_=-]{20,}",
+            r"|(?:SK|dapi|shp(?:at|ca|pa|ss)_)[0-9a-f]{32}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33})",
+            // An Azure shared access signature.
+            r"|(?i:[?&]sig=[A-Za-z0-9%+/_-]{30,})",
         ),
     ),
     ("bearer-token", r#"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}|\bauthorization["']?\s*[:=]\s*["']?basic\s+[A-Za-z0-9+/_-]{8,}"#),
-    ("connection-string-password", r"[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]*:[^\s@/]+@"),
+    (
+        "connection-string-password", // A password may hold a slash; `host:443/a@b` is a port and a path.
+        r"[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]*:(?:[^\s@/]+|[^\s@/]*[^\s@/0-9][^\s@/]*/[^\s@]*)@",
+    ),
     (
         "webhook-token",
         r"hooks\.slack\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+|discord(?:app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+",
@@ -125,8 +145,11 @@ pub static CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     (
         "code-secret-assignment",
         concat!(
-            r"(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret",
-            r#"|private[_-]?key|account[_-]?key|(?:secret|shared)[_-]?access[_-]?key)\\?["']?\s*[:=]\s*\\?["']?(?P<v>[^\s"',;\\]{8,})"#,
+            // A name may stand in front: `dbPassword`, `aws_session_token`.
+            r"(?i)(?:password|passwd|passphrase|(?:^|[^A-Za-z0-9])(?:pwd|secret|token)|(?:access|auth|refresh|session|id|bearer)token",
+            r"|(?:client|app|shared)[_-]?secret|(?:api|secret|encryption|signing|private|account|access)[_-]?key)",
+            // `=`, `:`, `:=`, `=>`, or the end of an XML tag.
+            r#"\\?["']?\s*(?:=>|:?=|:|>)\s*\\?["']?(?P<v>[^\s"',;<\\]{8,})"#,
         ),
     ),
     ("dotenv", r"(?m)^\s*(?:export\s+)?[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\s*[:=]\s*(?P<v>\S{8,})"),
@@ -143,12 +166,21 @@ fn shape_at<'t>(re: &'t Regex, text: &'t str) -> impl Iterator<Item = usize> + '
     })
 }
 
-/// `text` without the characters that show as nothing, which would
-/// otherwise break a key up for the patterns but not for a reader.
+/// `text` without the characters that show as nothing, and with full-width
+/// letters as plain ones: either would otherwise break a key up for the
+/// patterns but not for a reader.
 fn visible(text: &str) -> std::borrow::Cow<'_, str> {
-    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}');
-    if text.contains(hidden) {
-        text.replace(hidden, "").into()
+    // Soft hyphen, joiners, fillers, direction marks, invisible operators,
+    // variation selectors and tags.
+    let hidden = |c: char| {
+        matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    let wide = |c: char| ('\u{ff01}'..='\u{ff5e}').contains(&c);
+    if text.contains(|c| hidden(c) || wide(c)) {
+        let plain = |c: char| if wide(c) { char::from_u32(c as u32 - 0xfee0).unwrap_or(c) } else { c };
+        text.chars().filter(|c| !hidden(*c)).map(plain).collect::<String>().into()
     } else {
         text.into()
     }
@@ -215,7 +247,7 @@ struct RawCase {
     #[serde(default)]
     drift: Vec<Drift>,
     #[serde(default)]
-    counters: Option<RawCounters>,
+    counters: Option<RawCaseCounters>,
     #[serde(default)]
     transform_fails: bool,
     #[serde(default)]
@@ -295,6 +327,22 @@ struct RawTaint {
     class: Class,
     #[serde(default)]
     categories: Vec<String>,
+}
+
+/// One count for every limit, or one for each (`limits`), never both.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCaseCounters {
+    #[serde(default)]
+    requests: Option<u64>,
+    #[serde(default)]
+    bytes: Option<u64>,
+    #[serde(default)]
+    distinct_entities: Option<u64>,
+    #[serde(default)]
+    tool_calls: Option<u64>,
+    #[serde(default)]
+    limits: Option<BTreeMap<String, RawCounters>>,
 }
 
 #[derive(Deserialize)]
@@ -547,6 +595,19 @@ fn cases_with_shapes(t: &toml::Table) -> Vec<(String, &'static str)> {
     out
 }
 
+/// `counters.limits`: the count of each limit, by its id.
+fn limit_counters(ctx: &str, limits: BTreeMap<String, RawCounters>) -> Result<BTreeMap<String, Counters>, FixtureError> {
+    if limits.len() > MAX_LIST {
+        return Err(invalid(format!("{ctx}: counters.limits has more than {MAX_LIST} entries")));
+    }
+    let mut out = BTreeMap::new();
+    for (id, k) in limits {
+        token(&format!("{ctx}: counters.limits"), &id)?;
+        out.insert(id, Counters { requests: k.requests, bytes: k.bytes, distinct_entities: k.distinct_entities, tool_calls: k.tool_calls });
+    }
+    Ok(out)
+}
+
 fn case(c: RawCase) -> Result<Case, FixtureError> {
     let ctx = format!("case '{}'", c.id);
     if let Some(d) = &c.description {
@@ -582,7 +643,8 @@ fn case(c: RawCase) -> Result<Case, FixtureError> {
             }
         }
         for (k, v) in [("label", &p.label), ("asserted_label", &p.asserted_label)] {
-            if let Some(v) = v {
+            // An empty label is a label (P0Ab-11).
+            if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
                 short(&format!("{pctx}: {k}"), v)?;
             }
         }
@@ -665,10 +727,17 @@ fn case(c: RawCase) -> Result<Case, FixtureError> {
     if c.drift.len() > MAX_LIST {
         return Err(invalid(format!("{ctx}: drift has more than {MAX_LIST} entries")));
     }
-    let counters = c
-        .counters
-        .map(|k| Counters { requests: k.requests, bytes: k.bytes, distinct_entities: k.distinct_entities, tool_calls: k.tool_calls })
-        .unwrap_or_default();
+    let (counters, limit_counters) = match c.counters {
+        Some(k) => {
+            let shared =
+                Counters { requests: k.requests, bytes: k.bytes, distinct_entities: k.distinct_entities, tool_calls: k.tool_calls };
+            if k.limits.is_some() && shared != Counters::default() {
+                return Err(invalid(format!("{ctx}: counters gives one count for all limits and counters.limits; give one of the two")));
+            }
+            (shared, k.limits.map(|l| limit_counters(&ctx, l)).transpose()?)
+        }
+        None => (Counters::default(), None),
+    };
 
     let e = c.expect;
     if let Some(r) = &e.rule {
@@ -734,6 +803,7 @@ fn case(c: RawCase) -> Result<Case, FixtureError> {
         kill_switch: c.kill_switch,
         drift: c.drift,
         counters,
+        limit_counters,
         transform_fails: c.transform_fails,
         unreachable: c.unreachable,
     };

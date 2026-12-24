@@ -1,6 +1,6 @@
 # Formal policy specification: the data-policy decision engine as built
 
-Status: **proposed, unreviewed.** This is an agent-written description of the code. It is not a proof, and it is not an independent review. It describes `crates/aegisq-policy/src/data/{format,engine,resolve,replay}.rs` as of commit `3a58c9c`, plus the FP-1 fix committed with this document, updated on 2026-12-20 for the owner's decisions of that day: FP-2 and FP-4 fixed, AQ-02(b) built as Option B, and FP-5, found while building it, fixed; on 2026-12-22 for the owner's waiver tie-break (S-8.7), and on 2026-12-24 for the findings of the review of 2026-12-23 (section 15, FP-8 to FP-16), of which the largest change is the org floor (S-11.6). Where it says "the code does X", that was read from the code and, where a test is named, checked by that test. Where the code and [design/data-policy.md](design/data-policy.md) (the design, pinned) differ, section 12 lists the difference; the design is not edited here.
+Status: **proposed, unreviewed.** This is an agent-written description of the code. It is not a proof, and it is not an independent review. It describes `crates/aegisq-policy/src/data/{format,engine,resolve,replay}.rs` as of commit `3a58c9c`, plus the FP-1 fix committed with this document, updated on 2026-12-20 for the owner's decisions of that day: FP-2 and FP-4 fixed, AQ-02(b) built as Option B, and FP-5, found while building it, fixed; on 2026-12-22 for the owner's waiver tie-break (S-8.7), and on 2026-12-24 for the findings of the review of 2026-12-23 (section 15, FP-8 to FP-16), of which the largest change is the org floor (S-11.6), and on the same day for the findings of the review of 2026-12-24 (FP-17 to FP-22), of which the largest is the condition for lowering a class (S-7.3). Where it says "the code does X", that was read from the code and, where a test is named, checked by that test. Where the code and [design/data-policy.md](design/data-policy.md) (the design, pinned) differ, section 12 lists the difference; the design is not edited here.
 
 The engine is behind the non-default `experimental-data-policy` feature. It is outside the stability contract and is a G-SEC gated path. Nothing here approves it for deciding real traffic, and nothing here claims that a policy which passes the engine makes a system secure: the engine decides on the facts it is given, and every fact comes from a gateway that does not exist yet (section 2).
 
@@ -59,13 +59,13 @@ S-3.4 **Transform kinds** accepted: `drop-field` and `redact`. Their application
 
 S-3.5 **Built-in binding level** (`Builtin`): `None < Enforcing < Always`. `Enforcing` built-ins are enforced in `warn`, `transform` and `fail-closed`; `Always` built-ins in every mode.
 
-S-3.6 **Reserved names.** `uncategorised` is a built-in category; `(unbound)` (`UNBOUND_SOURCE`) is a built-in source that no flow can name, since it is not a valid id. Rule ids under `aegisq.` are reserved: `default-deny`, `credential-egress`, `kill-switch`, `unknown-destination`, `tee-unavailable`, `destination-drift`, `reroute-failed`, `transform-failed`.
+S-3.6 **Reserved names.** `uncategorised` is a built-in category; `(unbound)` (`UNBOUND_SOURCE`) is a built-in source that no flow can name, since it is not a valid id. Rule ids under `aegisq.` are reserved: `class-not-lowered`, `unmapped-label`, `default-deny`, `credential-egress`, `kill-switch`, `unknown-destination`, `tee-unavailable`, `destination-drift`, `reroute-failed`, `transform-failed`.
 
 ## 4. Classification (`classify`)
 
 For each data part (a request with no parts is treated as one empty part):
 
-S-4.1 **Provenance class** = the maximum of the classes of every matching source binding and of the label map entry for the part's label. When neither applies, it is `default_class` (`restricted` if the policy sets none; `policy test` refuses such a policy). Only these three set the *lowest class* of S-11.1: an asserted label, a detector and the session taint raise the request's class, and never take a lower class out of the range that is decided (FP-15).
+S-4.1 **Provenance class** = the maximum of the classes of every matching source binding and of the class of the part's label: its label map entry, or `restricted` when no entry names it (S-4.7). When neither applies, it is `default_class` (`restricted` if the policy sets none; `policy test` refuses such a policy). Only a binding, a mapped label and `default_class` set the *lowest class* of S-11.1: an unmapped label, an asserted label, a detector and the session taint raise the request's class, and never take a lower class out of the range that is decided (FP-15).
 
 S-4.2 An `asserted_label` counts only when the request's principal is listed in `label_asserters`, and only when it raises the class.
 
@@ -76,6 +76,8 @@ S-4.4 **Sources** are the ids of the matching bindings, or `(unbound)` when none
 S-4.5 **Detections.** Each detection with `count > 0` names its detector. A credential detector adds the category `credentials`. A configured detector raises the part's class to at least its `raises_to` and adds its `adds`. A detection never removes a category, so it never takes `uncategorised` away.
 
 S-4.6 **Request.** The request class is the maximum over its parts and the session taint's class. The *provenance class* is the same maximum without detector raises. Categories, sources and detections are unions over the parts.
+
+S-4.7 **Unmapped labels (P0Ab-11).** A label that `[labels] map` does not name says that somebody classified the data, and not how, so the part is `restricted`. The comparison is code point for code point; the empty string is a label; a policy without a map maps none. The same holds for an `asserted_label` of a listed asserter. The lowest class stays what it is without the label, so the label takes no class out of the range that is decided and cannot lift a deny. `unmapped_labels` lists the parts by index, and `aegisq.unmapped-label` stands last among the rules; it decides nothing itself. A project may map a label that its org does not, but only to `restricted` (`label-lowered`).
 
 ## 5. Flow matching and coverage
 
@@ -99,17 +101,27 @@ S-6.2 **Default deny.** No matching flow: `deny` with `aegisq.default-deny`. A w
 
 S-6.3 **Final and replaceable denies.** A winning deny is *replaceable* in `transform` mode when no matched flow is a *final deny*. A flow is a final deny when its outcome at the request is `deny`, it is not `transformable`, and the deny came from its own `outcome = "deny"` or from its own `require`. A deny that comes only from the class's own `require` (a class above the destination's ceiling) is not final.
 
-S-6.4 **The alternative** for a replaceable deny. Candidates are matching flows whose own `require` holds. *Every* matching transform and reroute flow must be a candidate that qualifies, or nothing stands in: a rule that would have steered the data and cannot is not passed over (FP-9). When the deny came from the class `require`, a transform candidate qualifies only if its honoured `declassifies_to` brings the class to one whose `require` the destination meets, and a reroute candidate does not qualify. The candidates together must cover the request. A reroute among them stands in, unless they name different targets, when nothing stands in (FP-4); otherwise every `allow-with-transform` candidate together does.
+S-6.4 **The alternative** for a replaceable deny. Candidates are matching flows whose own `require` holds. The transform flows among them must lower the class as S-7.3 asks, or the deny stands. *Every* matching transform and reroute flow must be a candidate that qualifies, or nothing stands in: a rule that would have steered the data and cannot is not passed over (FP-9). When the deny came from the class `require`, a transform candidate qualifies only if its honoured `declassifies_to` brings the class to one whose `require` the destination meets, and a reroute candidate does not qualify. The candidates together must cover the request. A reroute among them stands in, unless they name different targets, when nothing stands in (FP-4); otherwise every `allow-with-transform` candidate together does.
 
 S-6.5 **Order inside the stage:** flows, then flow waivers (S-8.2), then velocity limits (S-9). A limit applies after a waiver, so a waiver never removes a limit's effect; only a limit waiver does (S-9.3).
 
 ## 7. Transforms and declassification
 
-S-7.1 **Combination** (`combine_transforms`). When the stage outcome is `allow-with-transform`, the kinds of every matching `allow-with-transform` flow are applied, each kind once, in application order (`drop-field+redact`). The two kinds always combine; a kind that could not would have to deny, and the exhaustive match in `application_rank` makes adding a kind without an order a compile error.
+S-7.1 **Combination** (`combine_transforms`). When the stage outcome is `allow-with-transform`, the kinds of every matching `allow-with-transform` flow are applied, each kind once, in application order (`drop-field+redact`). Where several flows require one kind on one part, the categories are united, and a flow without a list, which is about all of the part, absorbs them (P0Ab-7). A deferred `rehydrate_to` would be the other way round, an intersection: it is a permission. The two kinds always combine; a kind that could not would have to deny, and the exhaustive match in `application_rank` makes adding a kind without an order a compile error.
 
 S-7.2 **What a decision records** (AQ-02(b), Option B; section 13). `Decision.transforms` is the combined list of kinds. `Decision.obligations` says what each applies to: one entry per part and kind, `(part, kind, categories, flows)`. A transform flow contributes its kind to every part with a view (provenance, or one detection) its match holds on, for the categories its `transform.categories` names, or all of the part when absent; entries of one part and kind unite their categories (all absorbs) and flows. The kinds of the obligations are exactly `transforms`, and both are set or empty together.
 
-S-7.3 **Declassification.** A flow declassifies only when it sets `declassifies_to` below the request class and that class's `declassifiable_by` lists the flow's transform kind. The combined class of several flows is the highest class any of them leaves, where a flow that does not declassify leaves the request class. So a request is declassified only when every applied flow declassifies it. **`restricted` data is never declassified**, by any transform, `redact` included, whatever `class.restricted.declassifiable_by` lists (the safe direction until the owner decides decision 6 of the design; P0A-F43). `policy lint` warns about such a list and about a flow that would use it.
+S-7.3 **Declassification (P0Ab-1).** A flow with `declassifies_to` below the request class `C` permits the data *as* the lower class. So the transforms must bring all of it there. Let `N` be the applied transform flows with a `declassifies_to` below `C`, and `to` the lowest of these. When `N` is empty, nothing is lowered and nothing is asked. Otherwise the lowering is honoured when all of this holds:
+
+1. `C` is not `restricted`. **`restricted` data is never declassified**, by any transform, `redact` included, whatever `class.restricted.declassifiable_by` lists (the safe direction until the owner decides decision 6 of the design; P0A-F43).
+2. The `declassifiable_by` of `C` lists the transform kind of every flow of `N`.
+3. For every part whose own class is above `to`, on each of its views (S-5.4), and for every category that brings a class above `to` there: some applied flow whose match holds on that view reaches the category, and drops it, or redacts it and the org's `[categories] detected_by` has an entry for the category. A binding, a label, `default_class` or a detector that gives such a class without a category counts as `uncategorised`, which only a transform of all the part, or one that names it, reaches, and only `drop-field` removes. The view does not get that category for the match: a flow that holds only through it has no obligation on the part (S-7.2), so it removes nothing there.
+
+`detected_by = { c = ["d"] }` is the org's statement that content of category `c` consists of values that these detectors find. The engine does not check it. A detector's `adds` is no such statement: until the review of 2026-12-24 a redaction of `pii`, which changes the values a detector finds, made a record `internal` with the names and addresses that no detector finds.
+
+When it is honoured, the effective class of the part of the decision is the highest class that any applied flow leaves, where a flow without a `declassifies_to` leaves `C`. When it is not, the request is denied with `aegisq.class-not-lowered` first. The deny is an ordinary one of the rules: it is not replaceable, a flow waiver may lift it (S-8.2), and `warn` and `observe` record it. `not_lowered` names the parts and the categories. `policy lint` warns (`lowering-never-honoured`) about a flow that can never lower the class it names.
+
+`to` is the *lowest* `declassifies_to` of `N`. The design says the highest (design 5.3, step 6); then one more matching flow with a higher `declassifies_to`, which a detection can bring, would ask for less and lift a deny, against I-3.
 
 S-7.4 `effective_class` is the declassified class only when the enforced outcome is `allow-with-transform` or `reroute`; otherwise it is the request class. It is the highest class that the rules leave the data at, over every class and layer that decided (S-11.1, S-11.6), also where that class's own decision was less restrictive than the one that stands (FP-15). Session taint is not computed by the engine; the design requires it to record the pre-transform class (design 5.3), which the engine's `class` field reports.
 
@@ -133,11 +145,13 @@ File order determines audit attribution only, never authorisation. It decides wh
 
 The decision was already the code's behaviour; it was not specified until now. As built, mode waivers (S-8.4) and limit waivers (S-8.6) break ties the same way. Of several destination waivers that would do, the first is recorded. When decisions of equal rank are merged (S-11.2), `waivers` is the union of theirs.
 
+**Which waivers a decision names (U10b-2).** `waivers` holds every waiver without which the decision would be another. Those are the waivers of the cells (a class under a layer, S-11) whose decision stands, and those of a cell that would have changed the whole if it had been decided without waivers. Until the review of 2026-12-24 only the first were named: a deny at one class that a waiver lifted, beside a stricter flow at another class, left no trace. A waiver that changed nothing is not named. A mode waiver is named when the mode would be stricter without it.
+
 Tested by `among_equal_flow_grants_the_first_applicable_waiver_in_the_file_is_recorded` (both orders, engine and reference model) and `property_the_order_of_waivers_never_changes_an_authorisation` (reversed and rotated waiver orders on generated requests, all four kinds).
 
 ## 9. Velocity limits and counters
 
-S-9.1 A limit matches on class, destination, operation and any-of categories.
+S-9.1 A limit matches on class, destination, operation and any-of categories. Its counters are its own (design 9: one for each limit, principal and capped quantity, over a sliding window): the facts give one set for each limit (`limit_counters`), or one that stands for all of them (`counters`). When the first is given, a limit without an entry is exceeded (S-9.2).
 
 S-9.2 **A missing counter counts as exceeded** (AQ-03). A limit is exceeded when any counter it caps is missing from the facts or above its maximum.
 
@@ -149,7 +163,7 @@ S-9.4 A firing `deny`, `kill` or `reroute` limit removes replaceability and the 
 
 S-10.1 **One hop, judged as a direct request** (`take_target`). The target must accept the request as it would accept it directly: its stage is taken for the same facts **at every class of the range (S-11.1) and under every layer (S-11.6)**, not only at the class whose flow rerouted. The reroute fails, as a deny with `aegisq.reroute-failed`, when the target is undeclared, killed, unreachable or TEE-required, or when any of those stages is itself a deny or a reroute. Until the review of 2026-12-23 only the stage of the rerouting class was taken, so data could be rerouted to a destination that denies it directly (FP-8).
 
-S-10.2 **Full target decision.** A successful reroute carries, from every one of those stages, the target's transforms and obligations, declassification, rules and waivers (PR-policy-design-3). It also carries the protections of the original destination (I-24, owner's invariant, built 2026-12-20): the obligations of every matching `allow-with-transform` flow there whose own `require` the original destination meets go with the request and are merged with the target's. When the original destination's flows carry transforms, the request declassifies only to the highest of those flows' and, when the target transforms, the target's `declassifies_to`. A protecting flow whose transform applies to no part fails the reroute (`aegisq.reroute-failed`), as an unplaced transform denies (S-7.2). This only adds transforms. The kill-switch fallback carries them in the same way. A reroute that carries transforms, or an `allow-with-transform`, with `transform_fails` set is a deny with `aegisq.transform-failed`.
+S-10.2 **Full target decision.** A successful reroute carries, from every one of those stages, the target's transforms and obligations, declassification, rules and waivers (PR-policy-design-3). It also carries the protections of the original destination (I-24, owner's invariant, built 2026-12-20): the obligations of every matching `allow-with-transform` flow there whose own `require` the original destination meets go with the request and are merged with the target's. When the original destination's flows carry transforms, the request declassifies only to the highest of those flows' and, when the target transforms, the target's `declassifies_to`. The condition of S-7.3 is asked at the target, as for a direct request. At the original destination it is asked for the views on which none of the reroute flows holds; those that a reroute flow takes away are the target's matter. When it is not met there, the request is denied with `aegisq.class-not-lowered`. (The design says that the origin never denies for this. Then a detection that brings a reroute would lift the deny of the rest of the request, against I-3.) A protecting flow whose transform applies to no part fails the reroute (`aegisq.reroute-failed`), as an unplaced transform denies (S-7.2). This only adds transforms. The kill-switch fallback carries them in the same way. A reroute that carries transforms, or an `allow-with-transform`, with `transform_fails` set is a deny with `aegisq.transform-failed`.
 
 S-10.3 **Built-ins** apply after the stage and settle, and clear every effect, replaceability included:
 
@@ -161,7 +175,11 @@ S-10.3 **Built-ins** apply after the stage and settle, and clear every effect, r
 | `aegisq.kill-switch` | The destination is killed; a non-deny outcome with a fallback destination takes that destination's full decision instead (S-10.2), else deny | Always |
 | `aegisq.credential-egress` | The request carries `credentials` | Always |
 
-S-10.4 **Modes** (`mode_in_force`). The mode is the strictest of the default (`observe` when none) and every matching scope (project, env, class, destination), then possibly lowered by a mode waiver (S-8.4). Then:
+S-10.4 **Modes** (`mode_in_force`). At one class, the mode is the strictest of the default (`observe` when none) and every matching scope (project, env, class, destination), then possibly lowered by a mode waiver (S-8.4). **The mode of the request is the strictest over its classes and layers,** and every one of them is decided in it (U10b-9). Before, each class kept its own, and one decision could say `allow`, `would_be: deny` and `fail-closed` at once.
+
+A scope with a `project` or `env` matches a request that does not say which one it has (U10b-8): what is unknown may be the stricter one. For the project, the effective policy knows its own and that is used; under an org policy alone every project scope matches. A waiver is the other way round: one with a scope does not apply to a request that does not say.
+
+Then:
 
 | Mode | What is enforced |
 |---|---|
@@ -172,13 +190,15 @@ S-10.4 **Modes** (`mode_in_force`). The mode is the strictest of the default (`o
 
 `would_be` is always the outcome before the mode was applied. Where the mode dropped the effects of `would_be` (`warn`, `observe`), `would_be_effects` records the reroute targets and obligations it would have had, so that replay can compare them (FP-13).
 
-The mode under the effective policy is never below the org's own mode for the same request (S-11.6).
+The mode under the effective policy is never below the org's own mode for the same request (S-11.6), and the recorded `mode` is that one, also when the project hides the destination that an org mode scope names (U10-adv-6).
+
+**Work (U10b-1).** `Engine::evaluate_within` takes a number of steps and refuses a request that would need more, before it does the work. The number is an upper bound that depends on the policy and the facts alone. `policy test` gives a run 10,000,000,000 steps and lets its decisions name at most 1,000,000 ids; more is an error (exit 2), and nothing is reported. A gateway needs a limit of its own, far below that.
 
 ## 11. Deciding across classes; inheritance
 
 S-11.1 **Every class from the lowest part up** (`evaluate`). The request is decided at each class from the lowest provenance class of a part (bindings, label map and `default_class` only, S-4.1) to its class, each time with the mode, waivers, limits and flows judged at that class, under every layer of S-11.6. The most restrictive outcome stands. Until FP-5 (fixed 2026-12-20) the range started at the request's provenance class, the highest of the parts', so one more part of a higher class could move the decision past flows keyed to the other parts' class.
 
-S-11.2 **Equal outcomes** (`merge_equal`). The decision at the higher class stands, with the rules of both. For `allow-with-transform`, and for two reroutes to the same target, the transforms and the obligations of both are combined (S-7.1, S-7.2) and the effective class is the higher of the two. Two reroutes to different targets deny with `aegisq.reroute-failed`. The reroute case is new with FP-1 (section 15): before it, the higher class's reroute kept only its own transforms.
+S-11.2 **Equal outcomes** (`merge_equal`). The decision at the higher class stands, with the rules of both. For `allow-with-transform`, and for two reroutes to the same target, the transforms and the obligations of both are combined (S-7.1, S-7.2) and the effective class is the higher of the two. Two reroutes to different targets deny with `aegisq.reroute-failed`, in `would_be` as well, in every mode (U10b-3). The reroute case is new with FP-1 (section 15): before it, the higher class's reroute kept only its own transforms.
 
 S-11.3 `would_be` is the most restrictive over the classes, and `class` is the request class.
 
@@ -189,11 +209,11 @@ S-11.5 **What the resolver's search is, and is not.** The outcome check searches
 - requests of several parts (a classification change can take out of the range the one class that denied another part);
 - the alternative of `transform` mode, reroute targets, and the obligations of a reroute;
 - a deny that comes from two conflicting reroutes, which needs two witnesses;
-- everything a class raise does to waivers and limits beyond the checks of S-11.4.
+- everything a class raise does to waivers and limits beyond the checks of S-11.4: for example data that no flow names, which no waiver reaches, raised to a class where a transform flow does not lower it (S-7.3), a deny that a flow waiver may lift.
 
 The search still refuses most loosening changes, and says where they are. It is a diagnosis for the author of the project file. **The guarantee is S-11.6**, which does not depend on it. A pair too large to check is refused, never answered from part of the search; since FP-7 the limit counts all of the search's work, and since the review also the comparison of source patterns.
 
-S-11.6 **The org floor** (`evaluate`, layers). An effective policy carries the org file it was resolved from, word for word, in `resolved_from.parent`. The parser refuses an effective policy without it, and one whose text does not have the digest `resolved_from.parent_sha256`. The engine decides every request under two layers, the org policy and the effective policy, each classifying the request by its own rules, at every class of its own range. The decisions are merged as those of several classes are (S-11.2): the most restrictive outcome stands, equal outcomes unite their obligations and rules, and reroutes to different targets deny. A reroute target is judged under both layers (S-10.1). In the effective layer the mode is at least the org's.
+S-11.6 **The org floor** (`evaluate`, layers). An effective policy carries the org file it was resolved from, word for word, in `resolved_from.parent`. The parser refuses an effective policy without it, and one whose text does not have the digest `resolved_from.parent_sha256`. The engine decides every request under two layers, the org policy and the effective policy, each classifying the request by its own rules, at every class of its own range. The decisions are merged as those of several classes are (S-11.2): the most restrictive outcome stands, equal outcomes unite their obligations and rules, and reroutes to different targets deny. A reroute target is judged under both layers (S-10.1). In the effective layer the mode is at least the org's. What an effective policy says of the org's own entries is compared with the org it carries when it is read (`beyond_org`, U10b-9): a file whose merged endpoints, deployments, regions or attributes of an org destination are not those of the org, or a permitted change of them, is refused.
 
 It follows, for **every** request and whatever the project file contains:
 
@@ -225,6 +245,9 @@ What the floor does not do: it does not make the effective policy mean what the 
 | D-12 | 6.2: the resolver proves that a project is at least as restrictive | The engine decides by the org policy as well (S-11.6); the resolver's check is a diagnosis | Stricter. The design text must state the floor, the `parent` key and what the check does not see |
 | D-13 | 5.3 step 5 and 7.4: a reroute takes the target's decision | The target is judged at every class of the request (S-10.1) | Stricter: it only adds denies and obligations |
 | D-14 | 5.4 and decision 6 (open): an org may list `redact` for `restricted` | No transform declassifies `restricted` (S-7.3) | Stricter, until the owner decides |
+| D-15 | 5.3 step 6: `to` is the highest `declassifies_to` of the flows that lower the class | The lowest (S-7.3) | Stricter; with the highest, one more matching flow could lift a deny (I-3) |
+| D-16 | 5.3 step 6: a reroute keeps the origin's obligations, and the origin does not deny for a class that is not lowered | It does, for the views that no reroute flow takes away (S-10.2) | Stricter, for the same reason |
+| D-17 | 4.2 and 5.3: a binding without categories beside one with categories | Counts as `uncategorised` in S-7.3 when its class is above `to` | Stricter |
 
 ## 13. AQ-02(b): what a transform obligation is (owner decision: Option B)
 
@@ -290,6 +313,9 @@ The proposal asked the owner (1) A, B or C; (2) whether an obligation with scope
 | I-24 [I-22] | Rerouting keeps every applicable mandatory protection | Tested (2026-12-20): a reroute, the kill-switch fallback included, carries the target's whole decision and the transform obligations of the original destination's flows (S-10.2, D-11); built-ins and limits apply to it. `i_24_a_reroute_carries_the_protections_of_the_original_destination` and `pr_policy_design_3_a_reroute_takes_the_targets_full_decision`, and the reference model agrees on generated facts; all three fail on the earlier engine. "Applicable" is read as: flows that match the request at the original destination and whose own `require` that destination meets. A flow whose own `require` is unmet is a final deny (S-6.2) and so carries nothing to a reroute |
 | I-25 | A request is rerouted only where the same request, sent there directly, is neither denied nor rerouted, and it carries the obligations it would have there | Tested: `f1_*` and `reroutes_and_raises_never_loosen_on_generated_policies` in `data_floor.rs`. New with FP-8 |
 | I-26 | No transform lowers `restricted` data | Tested: `f43_no_transform_declassifies_restricted_data` |
+| I-27 | A class is lowered only when every category that brings a higher class is dropped, or redacted and declared in `detected_by`, on every view | Tested: `p0ab_1_*` and `property_nothing_added_lifts_a_deny` in `data_lowering.rs`, the model of `data_floor.rs`, and exhaustively for one and two flows and one and two parts: E-12 (`bounded_a_class_is_lowered_only_when_all_of_the_data_is`) |
+| I-28 | A part with a label that no map names is `restricted`, and the label lifts no deny | Tested: `p0ab_11_*` and the property above |
+| I-29 | Every waiver without which the decision would be another is named, and no other | Tested: `u10b_2_*`, and `waivers_named` on generated policies, which decides each request again without the waivers |
 
 ## 15. Findings
 
@@ -347,7 +373,18 @@ Evidence (measured with a throwaway harness, not committed): 6,000 generated org
 
 What this costs: a reroute whose target denies any class of the request is a deny; an effective file written before 2026-12-24 has no `parent` and is refused (resolve again); an effective file is larger by its org file.
 
-**FP-3: modes are judged per class (observation).** In S-11.1, a class-keyed mode scope applies only at that class. A request raised into a `fail-closed` class is enforced there, and the most restrictive decision stands, so this does not loosen. But the reported `mode` is that of the decision that stood, which may not be the strictest mode the request touched. Reported here so that readers of decisions do not read `mode` as "the strictest mode of the request".
+**FP-17 to FP-22: the review of 2026-12-24** (its ids are P0Ab-1, P0Ab-7, P0Ab-11 and U10b-1 to U10b-10; all fixed the same day; tests in `data_lowering.rs`, `data_replay.rs`, `data_policy_errors.rs` and `data_resolve.rs`).
+
+- **FP-17 (P0Ab-1): a redaction lowered the class of data it did not touch.** Now S-7.3. This makes decisions stricter that existing policies rest on: a flow that redacts `pii` and says `declassifies_to = "internal"` now denies. Leave `declassifies_to` out to send the data redacted at its own class, use `drop-field`, or declare the category.
+- **FP-18 (P0Ab-11): a label that no map names was ignored.** Now S-4.7.
+- **FP-19 (U10b-1, U10b-6): the work and the report of `policy test` were not bounded.** 350 KB of policy and one request had given no decision after 100 s. The merge of obligations is now linear in the flows, and both have a limit (S-10.4).
+- **FP-20 (U10b-2, U10b-3): the record of a decision could leave out a waiver it rests on, and call a deny a reroute.** Now S-8.7 and S-11.2.
+- **FP-21 (U10b-8, U10b-9): the mode of a request.** Now S-10.4. A request without a project or environment got the default mode although a stricter scope might be its own.
+- **FP-22 (U10b-5, U10b-7, U10b-10): what replay did not compare or say.** A lower request class is a loosening. A baseline without cases, or of another `schema_version`, is refused, as is one whose ids have the shape of a credential. The report says how many cases it compared, lists a flow that another rule overrides in every case, and has a note for a case in `observe` or `warn` that passes whatever the rules say, for a baseline made with other fixture files, and for a waiver file that is not read. An endpoint has one spelling: `host:443/` is refused beside `host:443`, as are IPv4 addresses written as IPv6.
+
+**FP-14, corrected.** "Errors are now fixed texts by kind" was not true for a table header given twice, whose error still named a key of the input (U10b-4), nor of a control character, whose error was empty (U10b-10). Both are fixed. The patterns for credentials know more forms, and stay a heuristic.
+
+**FP-3: modes are judged per class (observation; settled 2026-12-24, S-10.4: one request has one mode).** The text as it was: in S-11.1, a class-keyed mode scope applies only at that class. A request raised into a `fail-closed` class is enforced there, and the most restrictive decision stands, so this does not loosen. But the reported `mode` is that of the decision that stood, which may not be the strictest mode the request touched. Reported here so that readers of decisions do not read `mode` as "the strictest mode of the request".
 
 ## 16. Bounded checks to add, and their assumptions
 

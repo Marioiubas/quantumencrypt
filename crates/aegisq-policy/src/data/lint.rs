@@ -11,7 +11,9 @@
 //!   class does not allow, and an org policy without `default_class`;
 //! * warnings: lapsed destination declarations (their `retention` and
 //!   `training_use` read as `unknown`), allow rules that rest on a detector
-//!   alone, unreachable rules, `restricted` declassification, flows marked
+//!   alone, unreachable rules, `restricted` declassification, redactions
+//!   that lower the class of data no detector is declared to find whole
+//!   (`categories.detected_by`; such data is denied), flows marked
 //!   `transformable` (their deny may be replaced in `transform` mode),
 //!   transform flows whose `transform.categories` is narrower than their
 //!   `match.categories` (they cover less than they match), allowing flows
@@ -31,8 +33,8 @@
 //! text; no other text of the documents reaches the output.
 
 use super::format::{
-    Class, DataPolicy, Destination, Document, Flow, FlowMatch, Level, Outcome, Retention, TrainingUse, Waiver, WaiverDocument,
-    CREDENTIALS_CATEGORY, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
+    Class, DataPolicy, Destination, Document, Flow, FlowMatch, Level, Outcome, Retention, TrainingUse, TransformKind, Waiver,
+    WaiverDocument, CREDENTIALS_CATEGORY, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
 use crate::rules::format_date;
 use serde::Serialize;
@@ -643,7 +645,33 @@ fn declassification(cx: &mut Ctx, p: &DataPolicy) {
                     Severity::Warning,
                     "restricted-declassified",
                     loc,
-                    "declassifies_to has no effect on restricted data: no transform lowers it".to_string(),
+                    "no transform lowers restricted data, so restricted data that this rule matches is denied (aegisq.class-not-lowered)"
+                        .to_string(),
+                ));
+            }
+        }
+        // A redaction acts on what a detector finds. It lowers only a
+        // category that the org declares to be found whole (P0Ab-1).
+        if fl.outcome == Outcome::AllowWithTransform && t.kind.0 == TransformKind::Redact {
+            let not_found = |c: &&String| !org.detects_all_of(c);
+            let what = match &fl.matcher.categories {
+                None => Some("it matches data of every category".to_string()),
+                Some(l) => {
+                    let l: Vec<&str> = l.iter().filter(not_found).map(String::as_str).collect();
+                    (!l.is_empty()).then(|| format!("it matches {}, which categories.detected_by does not declare", l.join(", ")))
+                }
+            };
+            if let Some(what) = what {
+                out.push((
+                    Severity::Warning,
+                    "lowering-never-honoured",
+                    format!("flow '{}'", fl.id),
+                    format!(
+                        "it redacts and lowers the class to {}, but {what}: a redaction changes only what a detector finds, so such data is \
+                         denied (aegisq.class-not-lowered) unless a drop-field rule drops it. Leave declassifies_to out to let the data go \
+                         redacted at its own class",
+                        to.label()
+                    ),
                 ));
             }
         }

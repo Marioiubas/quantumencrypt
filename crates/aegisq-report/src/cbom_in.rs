@@ -1007,13 +1007,14 @@ fn best_effort(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Re
     Ok(with_fingerprints(out))
 }
 
-/// The coverage AegisQ wrote into a CBOM's metadata, if it did. Anything but
-/// `true` is incomplete.
+/// The coverage AegisQ wrote into a CBOM's metadata, if it did.
 fn coverage_of(properties: &[Obj<Property>]) -> Option<EvidenceCoverage> {
     let values = |name: &'static str| properties.iter().filter(move |p| p.name == name).map(|p| p.value.as_deref().unwrap_or_default());
-    values("aegisq:coverage.complete").next()?;
-    let complete = values("aegisq:coverage.complete").all(|v| v == "true");
-    Some(EvidenceCoverage::new(complete, values("aegisq:coverage.failure").map(str::to_string)))
+    EvidenceCoverage::from_properties(
+        values("aegisq:coverage.complete"),
+        values("aegisq:coverage.evidenceStatus"),
+        values("aegisq:coverage.failure"),
+    )
 }
 
 /// Read a CycloneDX 1.6 CBOM (JSON) into a [`Snapshot`].

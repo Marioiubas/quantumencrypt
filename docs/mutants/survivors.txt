@@ -11,12 +11,14 @@
 # engine.rs: the entries of 2026-12-21 were for code that the changes of
 # 2026-12-24 rewrote, and are gone. The file has not been run in full since.
 
-# resolve.rs, run of 2026-12-21 and 2026-12-22 (docs/MUTATION_TESTING.md section 4).
-crates/aegisq-policy/src/data/resolve.rs:287:36: replace match guard e.level() == Level::Effective with true in resolve_loaded  # provisionally equivalent, defence in depth: merge always writes level = "effective", so the document parsed back always has it (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs:1074:9: replace Side<'a>::own_met -> bool with true  # provisionally equivalent: its only caller asks it of a matching flow after a deny has returned, and a flow whose own require is unmet ranks deny (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs:1089:9: delete match arm 3 in outcome_of  # provisionally equivalent: rank 3 then reads as deny; the reference decision never passes rank 3, and flow_covers only tells allow-with-transform from the rest (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs:1304:60: replace && with || in reference  # provisionally equivalent: the branch before it takes two reroutes to one target, and equal decisions other than reroutes have no target to differ in (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs:1524:9: delete match arm 2 in outcome_label  # provisionally equivalent: its only caller, Dec::label, handles rank 2 before calling it (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs:1903:17: replace == with != in Checker::decide_views  # provisionally equivalent: the matching flows already leave out a transform flow that holds on no view, so the rest of the condition is never true; defence in depth (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs:2081:76: replace && with || in flows_enter_waivers  # provisionally equivalent: the parser requires an outcome of every flow waiver and refuses one in any other (agent-triaged 2026-12-22, unreviewed)
-crates/aegisq-policy/src/data/resolve.rs:1932:29: replace <= with > in distinct_lists  # provisionally equivalent: it only swaps the names of the two groups, permissive and restrictive; flows of different groups are still kept apart (agent-triaged 2026-12-22, unreviewed)
+# resolve.rs, run of 2026-12-21 and 2026-12-22 (docs/MUTATION_TESTING.md
+# section 4). The lines and columns are those of the file since the fixes for
+# the review of 2026-12-24, which changed it a lot; it has not been run in
+# full since. The six mutants below are in code that these fixes left as it
+# was, and the reasons were read again beside it.
+crates/aegisq-policy/src/data/resolve.rs:290:36: replace match guard e.level() == Level::Effective with true in resolve_loaded  # provisionally equivalent, defence in depth: merge always writes level = "effective", so the document parsed back always has it (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:1173:9: delete match arm 3 in outcome_of  # provisionally equivalent: rank 3 then reads as deny; the reference decision never passes rank 3, and flow_covers only tells allow-with-transform from the rest (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:1667:9: delete match arm 2 in outcome_label  # provisionally equivalent: its only caller, Dec::label, handles rank 2 before calling it (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:2046:17: replace == with != in Checker::decide_views  # provisionally equivalent: the matching flows already leave out a transform flow that holds on no view, so the rest of the condition is never true; defence in depth (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:2264:76: replace && with || in flows_enter_waivers  # provisionally equivalent: the parser requires an outcome of every flow waiver and refuses one in any other (agent-triaged 2026-12-22, unreviewed)
+crates/aegisq-policy/src/data/resolve.rs:2115:29: replace <= with > in distinct_lists  # provisionally equivalent: it only swaps the names of the two groups, permissive and restrictive; flows of different groups are still kept apart (agent-triaged 2026-12-22, unreviewed)

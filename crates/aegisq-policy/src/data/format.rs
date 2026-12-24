@@ -710,7 +710,7 @@ pub struct ResolvedFrom {
 }
 
 /// The four classes. No other class exists.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Classes")]
 pub struct Classes {
@@ -736,7 +736,7 @@ impl Classes {
 }
 
 /// Settings of one class.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "ClassSettings")]
 pub struct ClassSettings {
@@ -763,6 +763,11 @@ pub struct Categories {
     /// Category names: 1-64 of `a-z 0-9 -`, starting with a letter or digit.
     #[schemars(length(max = 64))]
     pub names: Vec<String>,
+    /// Org policies only: for a category, the detectors that find all of it. The entry says that content of this category
+    /// consists of nothing but values that these detectors find, so that a redaction of what they find may lower its class.
+    /// Each detector must have a `[[detector]]` entry that adds the category. `uncategorised` and `credentials` cannot be declared.
+    #[serde(default)]
+    pub detected_by: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// Label asserters and the label map.
@@ -955,7 +960,7 @@ pub struct DestinationTls {
 }
 
 /// Destination attributes a flow or class requires.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Require")]
 pub struct Require {
@@ -1130,7 +1135,7 @@ pub struct LimitMatch {
 }
 
 /// The kill-switch declaration. Its state lives outside the policy.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "KillSwitch")]
 pub struct KillSwitch {
@@ -1225,7 +1230,7 @@ pub struct WaiverScope {
 
 /// Crypto posture, with the keys and meaning of `aegisq.toml` and the v1
 /// rule file.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Crypto")]
 pub struct Crypto {
@@ -1266,7 +1271,7 @@ pub struct CryptoMosca {
 }
 
 /// `[crypto.thresholds]`.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "CryptoThresholds")]
 pub struct CryptoThresholds {
@@ -1277,7 +1282,7 @@ pub struct CryptoThresholds {
 }
 
 /// `[[crypto.scope]]`.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "CryptoScope")]
 pub struct CryptoScope {
@@ -1307,7 +1312,7 @@ pub struct CryptoTls {
 }
 
 /// `[discovery]`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Discovery")]
 pub struct Discovery {
@@ -1317,7 +1322,7 @@ pub struct Discovery {
 
 /// `[discovery.ai]`: exact approved hosts and MCP servers. No wildcard or
 /// pattern of any kind.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "DiscoveryAi")]
 pub struct DiscoveryAi {
@@ -1441,6 +1446,12 @@ impl DataPolicy {
 
     pub fn destination(&self, id: &str) -> Option<&Destination> {
         self.file.destination.iter().find(|d| d.id == id)
+    }
+
+    /// Whether the org declares detectors that find all content of category
+    /// `c` (`categories.detected_by`).
+    pub fn detects_all_of(&self, c: &str) -> bool {
+        self.file.categories.as_ref().and_then(|x| x.detected_by.as_ref()).is_some_and(|m| m.contains_key(c))
     }
 
     /// The org categories (without the built-in `credentials`).
@@ -1607,6 +1618,10 @@ pub(crate) fn scrub(message: &str) -> String {
         "it does not have the expected form".to_string()
     };
     let words: Vec<&str> = kept.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        // The parser has no message for some characters that TOML forbids.
+        return "it is not valid TOML (a control character, or a character out of place)".to_string();
+    }
     words.join(" ").chars().take(MAX_ERROR_CHARS).collect()
 }
 
@@ -1858,14 +1873,63 @@ pub fn valid_host(h: &str) -> bool {
             && !label.starts_with('-')
             && !label.ends_with('-')
             && label.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+            && label.strip_prefix("xn--").is_none_or(encodes_a_name)
     })
+}
+
+/// Whether `s`, a label after `xn--`, is Punycode (RFC 3492) for text that
+/// needs it. A label that is not has no name behind it, and readers differ
+/// in what they make of it.
+fn encodes_a_name(s: &str) -> bool {
+    const BASE: u32 = 36;
+    const T_MIN: u32 = 1;
+    const T_MAX: u32 = 26;
+    const SKEW: u32 = 38;
+    const DAMP: u32 = 700;
+    let (plain, coded) = s.rsplit_once('-').unwrap_or(("", s));
+    let (mut n, mut i, mut bias, mut count) = (128u32, 0u32, 72u32, plain.len() as u32);
+    let mut digits = coded.bytes().map(|b| if b.is_ascii_digit() { u32::from(b - b'0') + 26 } else { u32::from(b.wrapping_sub(b'a')) });
+    let mut any = false;
+    while digits.len() > 0 {
+        let (before, mut weight, mut k) = (i, 1u32, BASE);
+        loop {
+            let Some(d) = digits.next().filter(|d| *d < BASE) else { return false };
+            let Some(next) = d.checked_mul(weight).and_then(|x| i.checked_add(x)) else { return false };
+            i = next;
+            let t = k.saturating_sub(bias).clamp(T_MIN, T_MAX);
+            if d < t {
+                break;
+            }
+            let Some(w) = weight.checked_mul(BASE - t) else { return false };
+            weight = w;
+            k += BASE;
+        }
+        count += 1;
+        let mut delta = (i - before) / if any { 2 } else { DAMP };
+        delta += delta / count;
+        let mut k = 0;
+        while delta > (BASE - T_MIN) * T_MAX / 2 {
+            delta /= BASE - T_MIN;
+            k += BASE;
+        }
+        bias = k + (BASE - T_MIN + 1) * delta / (delta + SKEW);
+        let Some(c) = n.checked_add(i / count).filter(|c| char::from_u32(*c).is_some_and(|c| !c.is_control() && !c.is_whitespace())) else {
+            return false;
+        };
+        n = c;
+        i = i % count + 1;
+        any = true;
+    }
+    any
 }
 
 /// `host:port` with an optional path prefix: exact host (or `[IPv6]`), port
 /// 1-65535 without leading zeros, a path of printable ASCII characters
 /// without `*`, `?`, `#`, `%`, `\` or spaces, and without empty, `.` or
-/// `..` segments (one slash at the end is accepted): each of them has a
-/// second spelling that a server or proxy may read as the same path (F15).
+/// `..` segments (one slash at the end is accepted, but not a path that is
+/// one slash alone): each of them has a second spelling that a server or
+/// proxy may read as the same path (F15). An IPv4 address is not written as
+/// an IPv6 one.
 pub fn valid_endpoint(e: &str) -> bool {
     if e.len() > MAX_SHORT || e.contains("://") || e.contains('@') {
         return false;
@@ -1879,7 +1943,7 @@ pub fn valid_endpoint(e: &str) -> bool {
             return false;
         }
         let segments = p[1..].strip_suffix('/').unwrap_or(&p[1..]);
-        if p != "/" && segments.split('/').any(|s| matches!(s, "" | "." | "..")) {
+        if segments.split('/').any(|s| matches!(s, "" | "." | "..")) {
             return false;
         }
     }
@@ -1888,7 +1952,7 @@ pub fn valid_endpoint(e: &str) -> bool {
         let (v6, tail) = (&rest[..end], &rest[end + 1..]);
         // The canonical text only (RFC 5952), so that an address has one
         // spelling here as well.
-        if !v6.parse::<std::net::Ipv6Addr>().is_ok_and(|a| a.to_string() == v6) {
+        if !v6.parse::<std::net::Ipv6Addr>().is_ok_and(|a| a.to_string() == v6 && a.to_ipv4_mapped().is_none()) {
             return false;
         }
         match tail.strip_prefix(':') {
@@ -2038,6 +2102,40 @@ fn validate_detector(d: &DetectorConfig) -> Result<(), FormatError> {
     implicit(&format!("detector '{}': adds", d.name), &d.adds)
 }
 
+/// `categories.detected_by` (P0Ab-1): the org's statement that detectors find
+/// everything of a category. A wrong entry lowers classes, so whatever does
+/// not fit together is refused rather than ignored.
+fn validate_detected_by(c: &Categories, level: Level, detectors: &[DetectorConfig]) -> Result<(), FormatError> {
+    let Some(map) = &c.detected_by else { return Ok(()) };
+    if level == Level::Project {
+        return Err(invalid("categories.detected_by belongs to the org policy: it lets a transform lower a class"));
+    }
+    for (c_name, by) in map {
+        if !c.names.contains(c_name) {
+            return Err(invalid(
+                "categories.detected_by names a category that categories.names does not (built-in ones cannot be declared)",
+            ));
+        }
+        let what = format!("categories.detected_by.{c_name}");
+        if by.is_empty() {
+            return Err(invalid(format!("{what} is an empty list; name the detectors that find all of the category, or leave it out")));
+        }
+        for (i, d) in by.iter().enumerate() {
+            if !DATA_DETECTORS.contains(&d.as_str()) {
+                return Err(invalid(format!("{what}[{i}] is not a built-in data detector")));
+            }
+            if by[..i].contains(d) {
+                return Err(invalid(format!("{what} lists detector '{d}' twice")));
+            }
+            let adds = detectors.iter().any(|x| x.name == *d && x.adds.iter().flatten().any(|a| a == c_name));
+            if !adds {
+                return Err(invalid(format!("{what} lists detector '{d}', but no [[detector]] entry of that name adds '{c_name}'")));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn validate_destination(d: &Destination) -> Result<(), FormatError> {
     if !valid_destination_id(&d.id) {
         return Err(invalid(format!("destination id must be 1-{MAX_ID} of a-z 0-9 -")));
@@ -2058,7 +2156,8 @@ fn validate_destination(d: &Destination) -> Result<(), FormatError> {
     for (i, e) in d.endpoints.iter().enumerate() {
         if !valid_endpoint(e) {
             return Err(invalid(format!(
-                "{ctx}: endpoints[{i}] must be an exact host:port with an optional path prefix (no scheme, userinfo or wildcard)"
+                "{ctx}: endpoints[{i}] must be an exact host:port with an optional path prefix (no scheme, userinfo or wildcard, \
+                 no \"/\" alone as the path, and no IPv4 address in IPv6 form)"
             )));
         }
     }
@@ -2457,6 +2556,7 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
             }
         }
         unique("category", c.names.iter().map(String::as_str))?;
+        validate_detected_by(c, f.level, &f.detector)?;
     }
     if let Some(l) = &f.labels {
         for a in l.label_asserters.iter().flatten() {
@@ -2521,6 +2621,16 @@ fn validate_policy(sha256: String, f: PolicyFile) -> Result<DataPolicy, FormatEr
         Some(c) => validate_crypto(c)?,
         None => (None, None),
     };
+    if let Some(org) = &org {
+        // The engine decides by the org's part as well, but where a
+        // destination leads, its server names, the crypto settings and who
+        // may use the kill switch have no second reading (U10b-9).
+        if let Some(r) = super::resolve::beyond_org(org, &f).first() {
+            return Err(invalid(format!(
+                "the policy goes beyond the org policy in resolved_from: {r}; resolve the org and project files again"
+            )));
+        }
+    }
     if let Some(d) = &f.discovery {
         validate_discovery(d)?;
     }

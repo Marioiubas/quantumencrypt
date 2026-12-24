@@ -137,9 +137,10 @@ fn unknown_keys_are_refused_at_every_level() {
             at(&mut copy, &path).insert("unknown_key_x".into(), toml::Value::Integer(1));
             let text = toml::to_string(&copy).unwrap();
             let err = refused(&text);
-            // Two tables have free keys (label values, destination ids); there
-            // the entry fails as a value instead.
-            let free = path.last().is_some_and(|k| k == "map" || k == "fallback");
+            // Three tables have free keys (label values, destination ids and
+            // the categories of detected_by); there the entry fails as a value
+            // instead.
+            let free = path.last().is_some_and(|k| k == "map" || k == "fallback" || k == "detected_by");
             assert!(free || err.contains("unknown field"), "{path:?}: {err}");
         }
     }
@@ -225,7 +226,8 @@ fn deferred_features_are_refused() {
         let to = format!("tls = {{ server_names = [\"api.example-provider.invalid\"], {tls} }}");
         assert!(refused(&org_with("tls = { server_names = [\"api.example-provider.invalid\"] }", &to)).contains("unknown field"));
     }
-    assert!(refused(&org_with("name = \"email\"", "name = \"my-regex\"")).contains("built-in"));
+    let renamed = org_with("name = \"email\"", "name = \"my-regex\"").replace("detected_by = { pii = [\"email\"] }\n", "");
+    assert!(refused(&renamed).contains("built-in"));
 }
 
 #[test]
@@ -276,6 +278,38 @@ fn transformable_defaults_to_false_and_lint_reports_it() {
     // The explicit false is accepted and not reported.
     let r = lint_text(&(org() + &deny.replace("transformable = true", "transformable = false")), "2027-01-01");
     assert!(r.findings.iter().all(|f| f.code != "transformable-flow"));
+}
+
+#[test]
+fn p0ab_1_lint_reports_a_redaction_that_never_lowers() {
+    const CODE: &str = "lowering-never-honoured";
+    let codes = |text: &str| {
+        lint_text(text, "2027-01-01").findings.iter().filter(|f| f.code == CODE).map(|f| f.message.clone()).collect::<Vec<_>>()
+    };
+    // The fixture declares that `email` finds all pii, which its redaction
+    // matches.
+    let o = org();
+    assert!(codes(&o).is_empty(), "{:?}", codes(&o));
+    let declared = "detected_by = { pii = [\"email\"] }\n";
+    assert!(o.contains(declared) && o.contains("categories = [\"pii\"], destination = [\"openai-eu-gpt\"]"));
+    let not_declared = codes(&o.replacen(declared, "", 1));
+    assert_eq!(not_declared.len(), 1);
+    assert!(not_declared[0].contains("matches pii"), "{not_declared:?}");
+    for (to, says) in [
+        ("categories = [\"pii\", \"phi\"], destination", "matches phi,"),
+        ("categories = [\"pii\", \"uncategorised\"], destination", "matches uncategorised,"),
+        ("destination", "data of every category"),
+    ] {
+        let found = codes(&o.replacen("categories = [\"pii\"], destination", to, 1));
+        assert!(found.len() == 1 && found[0].contains(says), "{to}: {found:?}");
+    }
+    // A dropped field lowers without a detector, and a redaction that does
+    // not lower needs none.
+    for (from, to) in [("kind = \"redact\"", "kind = \"drop-field\""), ("declassifies_to = \"internal\"\n", "")] {
+        let text = o.replacen(declared, "", 1).replacen(from, to, 1).replace("[\"redact\"]", "[\"redact\", \"drop-field\"]");
+        assert_ne!(text, o.replacen(declared, "", 1));
+        assert!(codes(&text).is_empty(), "{to}: {:?}", codes(&text));
+    }
 }
 
 #[test]

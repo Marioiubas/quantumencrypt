@@ -53,6 +53,20 @@
       "additionalProperties": false,
       "description": "Org categories.",
       "properties": {
+        "detected_by": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "default": null,
+          "description": "Org policies only: for a category, the detectors that find all of it. The entry says that content of this category\nconsists of nothing but values that these detectors find, so that a redaction of what they find may lower its class.\nEach detector must have a `[[detector]]` entry that adds the category. `uncategorised` and `credentials` cannot be declared.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "names": {
           "description": "Category names: 1-64 of `a-z 0-9 -`, starting with a letter or digit.",
           "items": {

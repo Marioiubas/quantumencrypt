@@ -80,10 +80,9 @@ expect = { outcome = "allow", class = "internal", rule = "public-internal-anywhe
 
 # A detector hit only adds conditions (section 5.3; the owner's choice,
 # docs/PLAN_2.0.md W1-19e). The e-mail detector raises internal text to
-# confidential and adds `pii` beside the part's own `uncategorised`; no flow
-# covers confidential content that gets no category to this destination, so
-# the request is denied, where before W1-19e the PII redaction carried the
-# whole text out. Staff records, whose binding gives `pii`, are redacted.
+# confidential and adds `contact-email` beside the part's own
+# `uncategorised`; no flow covers confidential content that gets no category
+# to this destination, so the request is denied.
 [[case]]
 id = "the-email-detector-raises-internal-data"
 scope = { project = "payments" }
@@ -92,14 +91,46 @@ destination = "openai-eu-gpt"
 parts = [{ role = "user", label = "Corp-Internal", detections = [{ detector = "email", count = 2 }] }]
 expect = { outcome = "deny", class = "confidential", rule = "aegisq.default-deny" }
 
+# A flow that lowers the class needs transforms that act on all of the data
+# (section 5.3, step 6). No detector finds everything in a staff record, so
+# redacting it does not make it internal, whether or not it holds an e-mail
+# address; a column of e-mail addresses is redacted whole.
 [[case]]
-id = "staff-records-are-redacted"
+id = "staff-records-are-not-lowered"
 scope = { project = "payments" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
+parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" } }]
+expect = { outcome = "deny", class = "confidential", effective_class = "confidential", rule = "aegisq.class-not-lowered" }
+
+[[case]]
+id = "an-e-mail-address-does-not-lower-a-staff-record"
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+counters = { distinct_entities = 1 }
 parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] }]
+expect = { outcome = "deny", class = "confidential", effective_class = "confidential", rule = "aegisq.class-not-lowered" }
+
+[[case]]
+id = "addresses-are-redacted"
+scope = { project = "payments" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+counters = { limits = { "pii-entities-per-hour" = { distinct_entities = 40 } } }
+parts = [{ role = "tool", source = { db = "newsletter", table = "addresses" }, detections = [{ detector = "email", count = 40 }] }]
 expect = { outcome = "allow-with-transform", class = "confidential", effective_class = "internal", transform = "redact" }
+
+# A label that the map does not name says that somebody classified the data
+# and not how: restricted (section 4.2).
+[[case]]
+id = "an-unmapped-label-is-restricted"
+scope = { project = "payments" }
+operation = "rag.retrieve"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", label = "Partner-Secret" }]
+expect = { outcome = "deny", class = "restricted", rule = "aegisq.default-deny" }
 
 # Content that gets no category carries `uncategorised`, which only a flow
 # whose match.categories names it covers (section 5.3; the owner's strict

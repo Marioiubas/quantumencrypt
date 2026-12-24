@@ -22,9 +22,14 @@ declassifiable_by = []
 require = { jurisdictions = ["eu"] }
 
 [categories]
-names = ["pii", "pci", "source-code", "customer-content"]
+names = ["pii", "pci", "source-code", "customer-content", "contact-email"]
+# The org's statement that all content of a category is what these detectors
+# find, so that a redaction of it may lower the class (section 5.3, step 6).
+# `pii` is not declared: personal data is more than e-mail addresses.
+detected_by = { contact-email = ["email"] }
 
 [labels]
+# Data with a label that is not in the map is restricted.
 label_asserters = ["spiffe://corp/ns/platform/sa/doc-connector"]
 map = { "Corp-Restricted" = "restricted", "Corp-Confidential" = "confidential", "Corp-Internal" = "internal" }
 
@@ -34,14 +39,22 @@ match = { mcp_server = ["crm"], tool = ["get_customer", "search_customers"] }
 class = "confidential"
 categories = ["pii", "customer-content"]
 
-# Staff records from the directory: personal data only. A flow covers a
-# part by what its provenance gives it (W1-19e): this binding's `pii` is
-# what lets the PII redaction flow carry such a part out.
+# Staff records from the directory: personal data, names included. A flow
+# covers a part by what its provenance gives it (W1-19e), here `pii`. The
+# e-mail detector does not find the names, so `conf-pii-to-eu-llm-redacted`
+# below does not bring such a record down to internal, and it is denied.
 [[source]]
 id = "directory-people"
 match = { mcp_server = ["directory"], tool = ["get_person"] }
 class = "confidential"
 categories = ["pii"]
+
+# A table column with e-mail addresses and nothing else.
+[[source]]
+id = "newsletter-addresses"
+match = { db = ["newsletter"], table = ["addresses"] }
+class = "confidential"
+categories = ["contact-email"]
 
 [[source]]
 id = "payments-db"
@@ -52,7 +65,7 @@ categories = ["pci"]
 [[detector]]
 name = "email"
 raises_to = "confidential"
-adds = ["pii"]
+adds = ["contact-email"]
 
 [[destination]]
 id = "openai-eu-gpt"
@@ -117,11 +130,27 @@ id = "public-internal-uncategorised-anywhere-declared"
 match = { class = ["public", "internal"], categories = ["uncategorised"], destination = ["*external"] }
 outcome = "allow"
 
+# A flow with `declassifies_to` permits the data as the lower class, so the
+# transforms have to bring all of it there. `redact` changes what a detector
+# finds and leaves the rest, so this flow lowers no `pii`: the request is
+# denied (aegisq.class-not-lowered), and `policy lint` warns. It is kept to
+# show that. To let such records leave redacted but still confidential, leave
+# `declassifies_to` out; to leave the fields out, use drop-field.
 [[flow]]
 id = "conf-pii-to-eu-llm-redacted"
 match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"] }
 require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
 transform = { kind = "redact", categories = ["pii"] }
+declassifies_to = "internal"
+outcome = "allow-with-transform"
+
+# All of `contact-email` is what the e-mail detector finds (`detected_by`),
+# so redacting it lowers the class.
+[[flow]]
+id = "addresses-to-eu-llm-redacted"
+match = { class = ["confidential"], categories = ["contact-email"], destination = ["openai-eu-gpt"] }
+require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
+transform = { kind = "redact", categories = ["contact-email"] }
 declassifies_to = "internal"
 outcome = "allow-with-transform"
 
@@ -162,7 +191,7 @@ outcome = "allow"
 # mode a transform or reroute rule may still replace it.
 [[flow]]
 id = "conf-to-anthropic-us-denied"
-match = { class = ["confidential"], categories = ["pii", "pci", "source-code", "customer-content", "uncategorised"], destination = ["anthropic-us"] }
+match = { class = ["confidential"], categories = ["pii", "pci", "source-code", "customer-content", "contact-email", "uncategorised"], destination = ["anthropic-us"] }
 transformable = true
 outcome = "deny"
 
@@ -172,7 +201,7 @@ scopes = [{ project = "payments", mode = "fail-closed" }]
 
 [[limit]]
 id = "pii-entities-per-hour"
-match = { categories = ["pii"], destination = ["*external"] }
+match = { categories = ["pii", "contact-email"], destination = ["*external"] }
 window = "1h"
 max_distinct_entities = 200
 on_exceed = "deny"

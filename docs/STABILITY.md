@@ -66,12 +66,19 @@ unless `--allow-incomplete` is given, and `policy check --policy-sha256`
 exits 2 when rules select by `scope` and the scopes come from an
 `aegisq.toml` in the scanned tree, unless `--trust-scanned-scopes` is given.
 1.0 exited 0 in these cases if no finding tripped the gate. Reports that do
-not say whether they are complete, or where their scopes come from, keep the
-1.0 exit status. The independent AI review of 2026-12-23 found both (U78-F1,
+not say whether they are complete keep the 1.0 exit status. The independent AI review of 2026-12-23 found both (U78-F1,
 U9-F1, U9-F2), and the owner approved fixing its findings.
 `crates/aegisq-cli/tests/report_gates.rs` pins the behaviour, and
 [MIGRATING.md](MIGRATING.md#110-diff---fail-on-new-and-policy-check-also-fail-on-an-incomplete-scan)
 says what to do.
+
+The review of 2026-12-24 found two ways around the pin (U9b-1, U9b-2), so with
+`--policy-sha256` two more cases exit 2 from 1.1 on: a report that does not
+say where its scopes come from (unless `--trust-scanned-scopes` is given), and
+a rule whose `scope` the scan did not have. A check that would take more than
+the limit of work in [POLICY.md](POLICY.md#limits-and-threats) exits 2 as well
+(U9b-4). Without a pin, the first two only warn. **The owner has not yet
+approved these three exceptions.**
 
 **Exception: known-answer tests that did not run (1.1).** `aegisq bench kat`
 exits 2 from 1.1 on, instead of 0, when a vector set that the manifest of the

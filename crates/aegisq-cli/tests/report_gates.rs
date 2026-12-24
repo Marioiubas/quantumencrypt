@@ -273,3 +273,157 @@ fn a_planted_aegisq_toml_is_bounded_and_not_quoted() {
     let (_, err) = expect(&["scan", s(&tree)], 2);
     assert!(!err.contains('\u{1b}') && !err.lines().any(|l| l.starts_with("::error")), "{err:?}");
 }
+
+/// A rule file with a deny rule for one scope, and its pin.
+const SCOPED: &str = "schema_version = 1\n[[rule]]\nid = 'pay-no-md5'\ndescription = 'No MD5 in payments'\nscope = 'Payments'\n\
+    match = { family = ['md5'] }\nseverity = 'high'\n";
+const MD5: (&str, &str) = ("pay/a.py", "import hashlib\nh = hashlib.md5(b'x')\n");
+
+/// U9b-1, U9b-2. Deleting the `aegisq.toml`, or renaming the scope in it,
+/// turns a pinned rule off as surely as widening a waived scope does.
+#[test]
+fn a_pinned_rule_whose_scope_the_scan_did_not_have_is_an_error() {
+    let d = Dir::new(&[MD5]);
+    d.write("rules.toml", SCOPED);
+    let rules = d.path("rules.toml");
+    let pin = aegisq_policy::rules::sha256_hex(SCOPED.as_bytes());
+    let check = |report: &str, extra: &[&str], want: i32| {
+        let mut args = vec!["policy", "check", report, "--policy", s(&rules)];
+        args.extend(extra);
+        expect(&args, want)
+    };
+    let pinned = ["--policy-sha256", pin.as_str()];
+    let trusted = ["--policy-sha256", pin.as_str(), "--trust-scanned-scopes"];
+    let config = d.path("org.toml");
+    d.write("org.toml", "[[scope]]\nname = 'Payments'\npaths = ['pay/**']\n");
+    let (json, cbom) = d.scan("named", &["--config", s(&config)]);
+    check(&json, &pinned, 1);
+    check(&cbom, &pinned, 1);
+
+    // The scope is in the tree's own file, and then the file is gone.
+    let (json, cbom) = d.scan("deleted", &[]);
+    for report in [&json, &cbom] {
+        for args in [&pinned[..], &trusted[..]] {
+            let (out, err) = check(report, args, 2);
+            assert!(out.is_empty() && err.contains("rule pay-no-md5 selects findings by a scope that the scan of"), "{err}");
+        }
+        // Without a pin it is a warning, in every output.
+        for f in ["text", "json", "markdown", "sarif"] {
+            let (out, err) = check(report, &["-f", f], 0);
+            assert!(out.contains("that the scan did not have"), "{f}: {out}");
+            assert!(err.contains("warning: rule pay-no-md5"), "{err}");
+        }
+    }
+    // The scope is renamed. A CBOM names only the scopes of its findings.
+    d.write("org.toml", "[[scope]]\nname = 'Payment'\npaths = ['pay/**']\n");
+    let (json, cbom) = d.scan("renamed", &["--config", s(&config)]);
+    check(&json, &pinned, 2);
+    let (out, _) = check(&cbom, &pinned, 0);
+    assert!(out.contains("does not say whether the scan had it"), "{out}");
+    // A scope that exists and has no finding is no error.
+    d.write("org.toml", "[[scope]]\nname = 'payments'\npaths = ['other/**']\n");
+    let (json, _) = d.scan("empty", &["--config", s(&config)]);
+    check(&json, &pinned, 0);
+}
+
+/// U9b-2. An origin that is missing, or that this version does not know, is
+/// not an origin outside the scanned tree.
+#[test]
+fn a_scope_of_unknown_origin_is_not_trusted_under_a_pin() {
+    let d = Dir::new(&[MD5]);
+    d.write("rules.toml", SCOPED);
+    d.write("org.toml", "[[scope]]\nname = 'Payments'\npaths = ['pay/**']\n");
+    let (rules, config) = (d.path("rules.toml"), d.path("org.toml"));
+    let pin = aegisq_policy::rules::sha256_hex(SCOPED.as_bytes());
+    let (json, cbom) = d.scan("named", &["--config", s(&config)]);
+    let edited = |report: &str, origin: Option<&str>| {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(report).unwrap()).unwrap();
+        if let Some(p) = v["metadata"]["properties"].as_array_mut() {
+            let i = p.iter().position(|p| p["name"] == "aegisq:policy.origin").unwrap();
+            match origin {
+                Some(o) => p[i]["value"] = o.into(),
+                None => drop(p.remove(i)),
+            }
+        } else {
+            match origin {
+                Some(o) => v["policy_origin"] = o.into(),
+                None => drop(v.as_object_mut().unwrap().remove("policy_origin").unwrap()),
+            }
+        }
+        d.write("edited", &v.to_string());
+        d.path("edited")
+    };
+    for report in [&json, &cbom] {
+        for (origin, want) in [(Some("from-the-moon"), "does not know"), (None, "does not say where its scopes come from")] {
+            let file = edited(report, origin);
+            let base = ["policy", "check", s(&file), "--policy", s(&rules)];
+            let with = |extra: &[&'static str]| [&base[..], extra].concat();
+            let mut args = with(&[]);
+            args.extend(["--policy-sha256", &pin]);
+            let (_, err) = expect(&args, 2);
+            assert!(err.contains(want) && err.contains("--trust-scanned-scopes"), "{err}");
+            args.push("--trust-scanned-scopes");
+            expect(&args, 1);
+            let (out, _) = expect(&with(&["-f", "json"]), 1);
+            let v: Value = serde_json::from_str(&out).unwrap();
+            assert!(v["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(want)), "{out}");
+        }
+    }
+}
+
+/// U9b-3, U9b-5. What a report does not say, or says against itself, is in
+/// every output, not only on stderr.
+#[test]
+fn a_report_that_contradicts_itself_is_not_passed_in_silence() {
+    let d = Dir::new(&[SHA256]);
+    d.write("rules.toml", NO_SHA1);
+    let rules = d.path("rules.toml");
+    let (json, cbom) = d.scan("r", &[]);
+    let read = |p: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
+    let check = |v: &Value, want: i32, text: &str| {
+        d.write("edited", &v.to_string());
+        let file = d.path("edited");
+        for f in ["text", "json", "markdown", "sarif"] {
+            let (out, err) = expect(&["policy", "check", s(&file), "--policy", s(&rules), "-f", f], want);
+            assert!(out.contains(text) && err.contains(text), "{f}: {text}\n{out}\n{err}");
+        }
+    };
+    let clean = expect(&["policy", "check", &json, "--policy", s(&rules)], 0);
+    assert!(!clean.0.contains("WARNING"), "{}", clean.0);
+
+    let mut v = read(&json);
+    v["findings"] = Vec::<Value>::new().into();
+    check(&v, 0, "findings may have been taken out");
+    let mut v = read(&json);
+    v["coverage"]["evidence_status"] = "inconclusive".into();
+    check(&v, 1, "calls its scan complete, but not its evidence");
+    let mut v = read(&json);
+    v.as_object_mut().unwrap().remove("coverage");
+    check(&v, 0, "does not say whether its scan was complete");
+
+    let edit = |change: &dyn Fn(&mut Vec<Value>)| {
+        let mut v = read(&cbom);
+        change(v["metadata"]["properties"].as_array_mut().unwrap());
+        v
+    };
+    let set = |name: &'static str, value: &'static str| {
+        move |p: &mut Vec<Value>| p.iter_mut().find(|p| p["name"] == name).unwrap()["value"] = value.into()
+    };
+    check(&edit(&set("aegisq:summary.findings", "7")), 0, "counts 7 finding");
+    check(&edit(&set("aegisq:coverage.evidenceStatus", "inconclusive")), 1, "calls its scan complete, but not its evidence");
+    // A reason without `complete`.
+    let reason = |p: &mut Vec<Value>| {
+        p.retain(|p| p["name"] != "aegisq:coverage.complete");
+        p.push(serde_json::json!({ "name": "aegisq:coverage.failure", "value": "1 file could not be read" }));
+    };
+    check(&edit(&reason), 1, "1 file could not be read");
+    // The occurrence names an algorithm that the CBOM does not have.
+    let text = std::fs::read_to_string(&cbom).unwrap();
+    let mut v: Value = serde_json::from_str(&text).unwrap();
+    for c in v["components"].as_array_mut().unwrap() {
+        if c["cryptoProperties"]["assetType"] == "algorithm" {
+            c["bom-ref"] = "another".into();
+        }
+    }
+    check(&v, 0, "that is no component of it");
+}

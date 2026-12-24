@@ -531,10 +531,10 @@ fn a_class_require_is_part_of_the_outcome_check() {
     // same data confidential meets the redaction rule there, which loosens;
     // without that class require the same label is a tightening.
     let label = "[labels]\nmap = { \"Corp-Internal\" = \"confidential\" }\n";
-    let us_only = org_with(
-        "description = \"Internal, low harm if disclosed\"",
-        "description = \"Internal, low harm if disclosed\"\nrequire = { jurisdictions = [\"us\"] }",
-    );
+    let org = self::org().replace("map = { ", "map = { \"Corp-Internal\" = \"internal\", ");
+    let harm = "description = \"Internal, low harm if disclosed\"";
+    assert!(org.contains(harm));
+    let us_only = org.replacen(harm, &format!("{harm}\nrequire = {{ jurisdictions = [\"us\"] }}"), 1);
     let msg = refused_with(&us_only, &project(&us_only, label), "classification-loosens");
     assert!(msg.contains("labels.map") && msg.contains("deny before the change and allow-with-transform (redact) after"), "{msg}");
     ok(&org, &project(&org, label));
@@ -576,7 +576,7 @@ fn p24_labels_detectors_modes_limits_and_fallbacks_only_tighten() {
     let cases: &[(&str, &str)] = &[
         ("default_class = \"internal\"\n", "default-class-lowered"),
         ("[labels]\nmap = { \"Corp-Restricted\" = \"confidential\" }\n", "label-lowered"),
-        ("[labels]\nmap = { \"Corp-Public\" = \"public\" }\n", "label-below-default"),
+        ("[labels]\nmap = { \"Corp-Public\" = \"public\" }\n", "label-lowered"),
         ("[[detector]]\nname = \"email\"\nraises_to = \"internal\"\nadds = [\"pii\"]\n", "detector-lowered"),
         ("[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\n", "detector-categories-removed"),
         ("[mode]\nscopes = [{ project = \"payments\", mode = \"warn\" }]\n", "mode-lowered"),
@@ -1818,13 +1818,13 @@ fn policies_too_large_to_check_are_not_resolved() {
     // more evaluations than the check allows. It must stop with an error,
     // never answer from part of the search.
     //
-    // Two sizes, because the count goes up by more than one at a time: with
-    // 1,200 flows it reaches exactly MAX_CHECK_STEPS, and with 1,199 it
-    // passes over that number. A limit that stops only at the exact number
-    // would resolve the second.
+    // Two sizes, because the count goes up by more than one at a time, and
+    // which counts it takes changes with the code: a limit that stops only at
+    // exactly MAX_CHECK_STEPS would resolve a size whose count passes over
+    // that number, as both do since 2026-12-24.
     let names: Vec<String> = (0..56).map(|i| format!("\"c{i}\"")).collect();
     let names = names.join(", ");
-    let mut org = org_with("\"customer-content\"]\n\n[labels]", &format!("\"customer-content\", {names}]\n\n[labels]"));
+    let mut org = org_with("\"customer-content\"]\n", &format!("\"customer-content\", {names}]\n"));
     org += &format!("\n[[flow]]\nid = \"many\"\nmatch = {{ categories = [{names}] }}\noutcome = \"warn\"\n");
     let classes = ["public", "internal", "confidential", "restricted"];
     let dests = ["internal-llm", "openai-eu-gpt", "anthropic-us"];
@@ -1930,8 +1930,14 @@ fn reference_a_reroute_carries_only_the_transform_flows_as_protections() {
                  [[flow]]\nid = \"phi-from-crm\"\nmatch = { categories = [\"phi\"], source = [\"crm-customers\"], destination = [\"openai-eu-gpt\"] }\n\
                  outcome = \"warn\"\n\
                  [[flow]]\nid = \"conf-internal\"\nmatch = { class = [\"confidential\"], destination = [\"internal-llm\"] }\noutcome = \"allow\"\n";
-    let part =
-        |category, source| resolve::ReferencePart { categories: [category].into(), sources: [source].into(), detections: Vec::new() };
+    let part = |category, source| resolve::ReferencePart {
+        categories: [category].into(),
+        sources: [source].into(),
+        detections: Vec::new(),
+        class: Class::Confidential,
+        bare: None,
+        bare_detections: Vec::new(),
+    };
     let d = resolve::reference_decision_parts(
         &policy(&(org() + flows)),
         Class::Confidential,
@@ -1979,4 +1985,101 @@ fn f14_the_glob_comparisons_of_bindings_are_bounded() {
     let r = resolve::resolve(o.as_bytes(), project(&o, &body).as_bytes());
     assert!(matches!(r, Ok(_) | Err(ResolveError::TooComplex)), "{:?}", r.err());
     assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
+}
+
+#[test]
+fn u10b_9_a_merged_half_beyond_the_org_part_is_refused() {
+    // The org file inside an effective policy is pinned by its digest. What
+    // the merged half says about where a destination leads is not: an edit
+    // there passed `lint` and `test` with the org digest unchanged.
+    let org = org();
+    let r = ok(
+        &org,
+        &project(
+            &org,
+            "default_class = \"restricted\"\n[[flow]]\nid = \"none\"\nmatch = { class = [\"restricted\"] }\noutcome = \"deny\"\n",
+        ),
+    );
+    let table: toml::Table = toml::from_str(&r.text).unwrap();
+    let load = |t: &toml::Table| format::parse(toml::to_string(t).unwrap().as_bytes());
+    assert!(load(&table).is_ok());
+    let text = |s: &str| toml::Value::String(s.into());
+    let list = |s: &str| toml::Value::Array(vec![text(s)]);
+    let dest = |t: &mut toml::Table, key: &str, v: toml::Value| {
+        t["destination"].as_array_mut().unwrap()[0].as_table_mut().unwrap().insert(key.into(), v);
+    };
+    type Edit<'a> = Box<dyn Fn(&mut toml::Table) + 'a>;
+    let edits: Vec<(&str, Edit)> = vec![
+        ("destination-widened", Box::new(|t| dest(t, "endpoints", list("evil.invalid:443")))),
+        ("destination-widened", Box::new(|t| dest(t, "deployments", list("other-model")))),
+        (
+            "destination-widened",
+            Box::new(|t| dest(t, "tls", toml::Value::Table([("server_names".into(), list("evil.invalid"))].into_iter().collect()))),
+        ),
+        ("destination-changed", Box::new(|t| dest(t, "region", text("us-east")))),
+        ("destination-changed", Box::new(|t| dest(t, "credential_ref", text("another")))),
+        ("new-destination", Box::new(|t| dest(t, "id", text("another")))),
+        (
+            "kill_switch.operators",
+            Box::new(|t| {
+                t["kill_switch"].as_table_mut().unwrap().insert("operators".into(), list("oidc:somebody"));
+            }),
+        ),
+        (
+            "crypto",
+            Box::new(|t| {
+                t["crypto"].as_table_mut().unwrap().remove("rule");
+            }),
+        ),
+        (
+            "class",
+            Box::new(|t| {
+                t["class"].as_table_mut().unwrap().remove("restricted");
+            }),
+        ),
+        (
+            "detected_by",
+            Box::new(|t| {
+                t["categories"].as_table_mut().unwrap().remove("detected_by");
+            }),
+        ),
+        (
+            "label_asserters",
+            Box::new(|t| {
+                t["labels"].as_table_mut().unwrap().remove("label_asserters");
+            }),
+        ),
+        (
+            "default_class",
+            Box::new(|t| {
+                t.insert("default_class".into(), text("public"));
+            }),
+        ),
+    ];
+    for (what, edit) in edits {
+        let mut t = table.clone();
+        edit(&mut t);
+        assert_ne!(t, table, "{what}");
+        let err = load(&t).err().unwrap_or_else(|| panic!("accepted: {what}")).to_string();
+        assert!(err.contains("goes beyond the org policy") && err.contains(what), "{what}: {err}");
+        assert!(!err.contains("evil"), "{err}");
+    }
+    // Less than the org gives is what a project may write.
+    let mut t = table.clone();
+    dest(&mut t, "review_by", toml::Value::Datetime("2027-01-02".parse().unwrap()));
+    assert!(load(&t).is_ok());
+}
+
+#[test]
+fn u10b_10_two_policies_that_are_too_large_together_are_refused_with_the_reason() {
+    let many = |prefix: &str, n: usize| {
+        (0..n)
+            .map(|i| format!("[[flow]]\nid = \"{prefix}{i}\"\nmatch = {{ categories = [\"pii\"] }}\noutcome = \"deny\"\n"))
+            .collect::<String>()
+    };
+    let org = org() + &many("o", 2_100);
+    let e = resolve::resolve(org.as_bytes(), project(&org, &many("p", 2_100)).as_bytes()).unwrap_err();
+    let msg = e.to_string();
+    assert!(matches!(e, ResolveError::Merged(_)), "{msg}");
+    assert!(msg.contains("more than 4096 flows") && !msg.contains("internal error"), "{msg}");
 }

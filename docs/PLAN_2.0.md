@@ -554,7 +554,7 @@ Acceptance:
 - A key-shaped value in a query string is rejected and only its pattern name is recorded.
 - After a restart with unreadable kill-switch state, last-known active switches stay active.
 - Canary tests show no prompt text, response text or credential in any log, metric, trace or record.
-- Adversarial tests AT-01, AT-03 (pools), AT-07 (credential cache), AT-08 (intents), AT-12, AT-15, AT-24, AT-25 and AT-29 of [P0A_ADVERSARIAL_TEST_PLAN.md](review/P0A_ADVERSARIAL_TEST_PLAN.md).
+- Adversarial tests AT-01, AT-03 (pools), AT-07 (credential cache), AT-08 (intents), AT-12, AT-15, AT-24, AT-25, AT-29, AT-37, AT-38, AT-43 and AT-44 of [P0A_ADVERSARIAL_TEST_PLAN.md](review/P0A_ADVERSARIAL_TEST_PLAN.md).
 - Request limits (privacy-architecture.md 5.1) and the shared enforcement state (4.5) are part of this item.
 - No real traffic flows before W1-14 is done: the `Verified` state that must be reached before the first application byte is built there (F33). Until then the gateway reaches only test servers.
 
@@ -576,7 +576,7 @@ Findings: PS-01, PS-03, PS-04
 Depends on: W1-10; P0a approval of pseudonymization-dlp.md  
 Gate: G-SEC
 
-Acceptance: adversarial tests AT-05, AT-06 (guardrails) and AT-25 (parser) of the P0a test plan; the corpus gate fails on a removed detector; a stream halted mid-way ends with a protocol error event and a record of partial delivery; a markdown image to a non-allow-listed host is neutralised.
+Acceptance: adversarial tests AT-05, AT-06 (guardrails), AT-25 (parser), AT-33 and AT-35 of the P0a test plan; the corpus gate fails on a removed detector; a stream halted mid-way ends with a protocol error event and a record of partial delivery; a markdown image to a non-allow-listed host is neutralised.
 
 #### W1-13-egress: Egress deployment patterns and the egress canary
 
@@ -596,7 +596,7 @@ Findings: PS-01 (a DLP pass on tool results never lowers a class), PS-03 (no reh
 Depends on: W1-10  
 Gate: G-SEC
 
-Acceptance: a changed `inputSchema` property description removes the tool in every mode; a duplicate tool name across two servers is refused; the inbound client credential never reaches an MCP server (test).
+Acceptance: a changed `inputSchema` property description removes the tool in every mode; a duplicate tool name across two servers is refused; the inbound client credential never reaches an MCP server (test); adversarial test AT-42 of the P0a test plan.
 
 ### W1-late: blocked on G-CRYPTO approval
 
@@ -608,7 +608,7 @@ Findings: LD-01, LD-02, LD-03, LD-04, LD-05, LD-06, LD-07
 Depends on: W1-10; G-CRYPTO approval of C10 to C13 in vault-and-ledger.md; owner decision on "AegisQ requests signatures from a customer KMS"; an answer to who creates the KMS-held MAC keys, since the vault comes only in W2  
 Gate: G-CRYPTO (proposal, not approved) and G-SEC (`ledger verify` parser, fuzz target)
 
-Acceptance: adversarial tests AT-08 (checkpoint counts), AT-09, AT-10, AT-14 (epochs), AT-16, AT-20, AT-21, AT-26 and AT-27 of the P0a test plan; flipping one byte in a record, removing a middle interval or reordering records makes `ledger verify` exit 1; output labelled `UNREVIEWED`; the no-plaintext canary passes over every record.
+Acceptance: adversarial tests AT-08 (checkpoint counts), AT-09, AT-10, AT-14 (epochs), AT-16, AT-20, AT-21, AT-26, AT-27 and AT-39 to AT-41 of the P0a test plan; flipping one byte in a record, removing a middle interval or reordering records makes `ledger verify` exit 1; output labelled `UNREVIEWED`; the no-plaintext canary passes over every record.
 
 #### W1-20-pseudonymization: Reversible session-scoped pseudonymization
 
@@ -618,7 +618,7 @@ Findings: PS-01, PS-02, PS-03, PS-04, PS-05
 Depends on: W1-12; G-CRYPTO approval of surrogate generation; P0a approval of pseudonymization-dlp.md  
 Gate: G-CRYPTO (proposal, not approved) and G-SEC
 
-Acceptance: adversarial tests AT-04 to AT-07, AT-18 and AT-19 of the P0a test plan; a surrogate from another session or principal is never rehydrated; a surrogate inside a link target is never rehydrated; a format-shaped surrogate is never rehydrated; table exhaustion redacts or denies, never forwards originals.
+Acceptance: adversarial tests AT-04 to AT-07, AT-18, AT-19, AT-30 to AT-32 and AT-34 of the P0a test plan; a surrogate from another session or principal is never rehydrated; a surrogate inside a link target is never rehydrated; a format-shaped surrogate is never rehydrated; table exhaustion redacts or denies, never forwards originals.
 
 ## W2: deep data control and unified crypto (P1)
 
@@ -630,9 +630,9 @@ Acceptance: adversarial tests AT-04 to AT-07, AT-18 and AT-19 of the P0a test pl
 |---|---|---|---|---|---|---|---|
 | W2-01 | Vault CMK (AWS KMS, then Google Cloud KMS, Azure Key Vault) and the built-in store | Gateway repo `aegisq-vault` | W1-10 | No value-disclosure path in the admin API; rollback refused by the current-version check; KMS outage denies unwraps; AT-28 | G-CRYPTO (C1, C2), G-SEC (S1 to S4, S10) | Blocked on P0a and G-CRYPTO | VK-01, VK-02, VK-03, VK-06 |
 | W2-02 | Envelope encryption: AuthEnvelopedData, ML-KEM recipient per RFC 9629 and RFC 9936, KMS recipient profile, split-object manifest | `aegisq-vault` | W2-01 | Objects open with the reviewed profile; an object with a second recipient is reported as not shreddable by CMK destruction alone; CMS parser fuzzed; AT-28 | G-CRYPTO (C3 to C5), G-SEC (S5) | Blocked on G-CRYPTO | VK-01, VK-04, VK-05 |
-| W2-03 | Rotation and crypto-shredding | `aegisq-vault` | W2-02 | Shred procedure destroys every recipient's key; shred events recorded; backups listed | G-CRYPTO (C6, C7) | Blocked on G-CRYPTO | VK-03 |
+| W2-03 | Rotation and crypto-shredding | `aegisq-vault` | W2-02 | Shred procedure destroys every recipient's key; shred events recorded; backups listed; AT-36 | G-CRYPTO (C6, C7) | Blocked on G-CRYPTO | VK-03 |
 | W2-04 | More wire APIs: Gemini, OpenAI Responses and Embeddings | Gateway repo | W1-10 | Unknown fields denied per API version; provider-executed features listed and denied by default | G-SEC | Blocked on P0a | none |
-| W2-05 | Attachments and ML detectors | Gateway repo | W1-12 | Bounds per format; C or C++ parsers out of process; ML detector timeouts yield the scope default class | G-SEC | Blocked on P0a | none |
+| W2-05 | Attachments and ML detectors | Gateway repo | W1-12 | Bounds per format; C or C++ parsers out of process; a detector or classifier that fails, runs out of time or is stopped before the end of a part denies the request in both enforcing modes, and in `observe` and `warn` counts as `restricted` for the session's taint, never as the scope's default class ([privacy-architecture.md](design/privacy-architecture.md) sections 4.1 and 9) | G-SEC | Blocked on P0a | none |
 | W2-06 | RAG controls and embeddings | Gateway repo | W1-11, W2-05 | Filtering inside the vector query; no confidential or restricted text to external embedding APIs by default | G-SEC | Blocked on P0a | none |
 | W2-07 | `tokenize` (vault-backed, persistent) | `aegisq-vault`, gateway | W2-01 | No keyed or deterministic surrogate ships without approval | G-CRYPTO | Blocked on G-CRYPTO | PS-01, PS-05 |
 | W2-08 | Ledger erasure keys, recoverable blocks, export interface | Gateway repo, `aegisq-report` | W1-21, W2-01 | Subject erasure covers tagged principal fields; export schema published; AT-28 | G-CRYPTO (C7, C10) | Blocked on G-CRYPTO | LD-05, VK-03 |
@@ -688,7 +688,7 @@ Added for the gateway and vault:
 
 - Logging, storing or exporting prompt or response plaintext, tool arguments or results, surrogate tables or secret values by default; any content-capture or request-mirroring feature.
 - Passing through unknown request fields or bytes the gateway has not parsed to a known schema, in any mode.
-- Failing open: forwarding the original request when a transform, reroute, classifier, policy load, ledger write or kill-switch read fails in an enforcing mode; lowering a mode automatically.
+- Failing open: forwarding the original request when a transform, reroute, classifier, policy load, ledger write or kill-switch read fails, or a classifier or detector does not finish in time, in an enforcing mode; lowering a mode automatically.
 - Accepting unauthenticated AI traffic in any mode, or injecting a brokered credential into an unauthenticated request.
 - Provider or tool credentials in workloads, agents, model context, tool definitions or tool arguments; forwarding a client's inbound credential upstream.
 - Recording a detected credential's value, any part of it, its length or any hash of it.

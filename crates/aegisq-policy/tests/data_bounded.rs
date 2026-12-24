@@ -124,7 +124,7 @@ const ACCEPT: [&str; 3] = [
 /// The fixed part of every policy: the example org's destinations, two
 /// sources, one detector, and a mode.
 fn base(mode: &str, raises_to: &str) -> String {
-    let o = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/data-policy/org.policy.toml")).unwrap();
+    let o = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data_policy/engine/org.policy.toml")).unwrap();
     let destinations = &o[o.find("[[destination]]").unwrap()..o.find("[[flow]]").unwrap()];
     format!(
         "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"org\"\nname = \"Bounded\"\ndefault_class = \"internal\"\n\
@@ -212,6 +212,7 @@ fn requests() -> Vec<Facts> {
                 kill_switch: Vec::new(),
                 drift: Vec::new(),
                 counters: Counters { requests: Some(0), bytes: Some(0), distinct_entities: Some(0), tool_calls: Some(0) },
+                limit_counters: None,
                 transform_fails: false,
                 unreachable: Vec::new(),
             });
@@ -358,15 +359,7 @@ fn bounded_reference_model_and_obligations() {
             let c = engine::classified(&p, f);
             let ctx = || format!("policy:\n{text}\ndecision {d:?}\nfacts {f:?}");
             if fail_closed {
-                let parts: Vec<resolve::ReferencePart> = c
-                    .parts
-                    .iter()
-                    .map(|cp| resolve::ReferencePart {
-                        categories: cp.categories.iter().map(String::as_str).collect(),
-                        sources: cp.sources.iter().map(String::as_str).collect(),
-                        detections: cp.detections.iter().map(|(d, adds)| (d.as_str(), adds.iter().map(String::as_str).collect())).collect(),
-                    })
-                    .collect();
+                let parts: Vec<resolve::ReferencePart> = c.parts.iter().map(Into::into).collect();
                 let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: f.scope.env.as_deref() };
                 let r = resolve::reference_decision_parts(
                     &p,

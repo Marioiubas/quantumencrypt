@@ -4,7 +4,7 @@
   "status": "experimental, UNREVIEWED",
   "policy": {
     "file": "examples/data-policy/org.policy.toml",
-    "sha256": "953b5e08992ab97d528c455c3993b85a5247219c35c05f40cc5eec2948639470",
+    "sha256": "548307c681f9f1153c69e39708066262114b4c37293ce98c19c5807d1be139cf",
     "level": "org",
     "name": "Example Corp data policy"
   },
@@ -12,7 +12,7 @@
   "fixtures": [
     {
       "file": "examples/noetform/aegisq-answers.fixtures.toml",
-      "sha256": "acf80ff3001fd8864be053cf63a40044a1b1f86b58b400eb37b510be4e6b2afa",
+      "sha256": "e2b2c702ba3f0deb84596162b228ffa065cc18a2f77f3d31da2ec0320b8ada79",
       "cases": 7
     }
   ],
@@ -64,7 +64,7 @@
         "class": "confidential",
         "effective_class": "internal",
         "categories": [
-          "pii"
+          "contact-email"
         ],
         "transform": "redact",
         "obligations": [
@@ -72,16 +72,16 @@
             "part": 0,
             "kind": "redact",
             "categories": [
-              "pii"
+              "contact-email"
             ],
             "flows": [
-              "conf-pii-to-eu-llm-redacted"
+              "addresses-to-eu-llm-redacted"
             ]
           }
         ],
         "reroute_to": null,
         "rules": [
-          "conf-pii-to-eu-llm-redacted"
+          "addresses-to-eu-llm-redacted"
         ],
         "waivers": []
       },
@@ -104,7 +104,7 @@
         "class": "confidential",
         "effective_class": "confidential",
         "categories": [
-          "pii"
+          "contact-email"
         ],
         "transform": "none",
         "obligations": [],
@@ -133,7 +133,7 @@
         "class": "confidential",
         "effective_class": "internal",
         "categories": [
-          "pii"
+          "contact-email"
         ],
         "transform": "redact",
         "obligations": [
@@ -141,26 +141,26 @@
             "part": 0,
             "kind": "redact",
             "categories": [
-              "pii"
+              "contact-email"
             ],
             "flows": [
-              "conf-pii-to-eu-llm-redacted"
+              "addresses-to-eu-llm-redacted"
             ]
           },
           {
             "part": 1,
             "kind": "redact",
             "categories": [
-              "pii"
+              "contact-email"
             ],
             "flows": [
-              "conf-pii-to-eu-llm-redacted"
+              "addresses-to-eu-llm-redacted"
             ]
           }
         ],
         "reroute_to": null,
         "rules": [
-          "conf-pii-to-eu-llm-redacted"
+          "addresses-to-eu-llm-redacted"
         ],
         "waivers": []
       },
@@ -277,6 +277,11 @@
       {
         "kind": "flow",
         "id": "conf-pii-to-eu-llm-redacted",
+        "exercised": false
+      },
+      {
+        "kind": "flow",
+        "id": "addresses-to-eu-llm-redacted",
         "exercised": true
       },
       {
@@ -297,7 +302,8 @@
       {
         "kind": "flow",
         "id": "uncategorised-to-internal-model",
-        "exercised": true
+        "exercised": true,
+        "always_overridden": true
       },
       {
         "kind": "flow",
@@ -340,14 +346,14 @@
         "exercised": false
       }
     ],
-    "uncovered": 9
+    "uncovered": 10
   },
   "baseline": null,
   "summary": {
     "cases": 7,
     "passed": 7,
     "failed": 0,
-    "uncovered": 9,
+    "uncovered": 10,
     "loosening": 0,
     "tightening": 0
   },
@@ -356,6 +362,7 @@
     "Experimental and UNREVIEWED: the decision engine and the fixture parser have no recorded human review (G-SEC).",
     "A passing run shows that the policy decides these fixtures as expected; it does not show that the policy or the fixtures express the organisation's intent.",
     "Decisions are computed from the facts in the fixtures. Fixture text is checked for credential shapes and then dropped; content detectors are not run.",
-    "Destination attributes (retention, training use, region) are the operator's declarations, never verified by AegisQ."
+    "Destination attributes (retention, training use, region) are the operator's declarations, never verified by AegisQ.",
+    "Coverage counts a flow as exercised when a case matches it. One that a more restrictive rule overrides in every case is listed: no case shows what it decides."
   ]
 }

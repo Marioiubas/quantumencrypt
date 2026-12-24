@@ -9,7 +9,9 @@
 //!
 //! The bank is scanned with `--exclude 'secrets/**'` so that the exit codes
 //! show the packs' deadlines; the private-key fixture would make every check
-//! of the whole bank exit 1 (05-02-policy).
+//! of the whole bank exit 1 (05-02-policy). The partner certificate signed with
+//! SHA-1 is left out for the same reason: the NIST pack disallows it today
+//! (PACKb-3), which has a test of its own.
 
 use aegisq_policy::rules::{Action, RuleSet};
 use serde_json::Value;
@@ -22,6 +24,8 @@ const PACKS: [&str; 3] =
 const NIST: &str = "examples/policies/nist-ir-8547.toml";
 const CNSA: &str = "examples/policies/cnsa-2.0.toml";
 const EU: &str = "examples/policies/eu-pqc-roadmap.toml";
+
+const LEGACY: &str = "pki/legacy-partner.pem";
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -43,7 +47,8 @@ fn expect(args: &[&str], want: i32) -> Output {
     out
 }
 
-/// The simulated bank's report without its private-key fixture.
+/// The simulated bank's report without its private-key fixture and its
+/// certificate signed with SHA-1.
 fn bank() -> &'static str {
     static BANK: OnceLock<(tempfile::TempDir, String)> = OnceLock::new();
     &BANK
@@ -52,7 +57,19 @@ fn bank() -> &'static str {
             let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
             let path = dir.path().join("bank.json").to_str().unwrap().to_string();
             expect(
-                &["scan", "examples/simulated-bank", "--reproducible", "--exclude", "secrets/**", "--format", "json", "--output", &path],
+                &[
+                    "scan",
+                    "examples/simulated-bank",
+                    "--reproducible",
+                    "--exclude",
+                    "secrets/**",
+                    "--exclude",
+                    LEGACY,
+                    "--format",
+                    "json",
+                    "--output",
+                    &path,
+                ],
                 0,
             );
             (dir, path)
@@ -254,6 +271,117 @@ fn a_weaker_key_does_not_pass_where_a_stronger_one_fails() {
     }
 }
 
+/// PACKb-3: NIST disallows these today, whatever the pack says of 2030 and
+/// 2035, and `--fail-on high` is the gate its header recommends.
+#[test]
+fn the_nist_pack_does_not_call_a_key_pending_that_is_disallowed_today() {
+    let states = |path: &str, text: &str| check_project(NIST, "2026-12-24", &[(path, text)]);
+    for (path, text, rule) in [
+        ("k.py", "k = rsa.generate_private_key(public_exponent=65537, key_size=1024)\n", "nist-sp800-131a-weak-signature-key"),
+        ("cert.pem", include_str!("fixtures/rsa2048-sha1-cert.pem"), "nist-sp800-131a-weak-signature-key"),
+        ("sshd_config", "KexAlgorithms diffie-hellman-group1-sha1\n", "nist-sp800-131a-weak-key-establishment"),
+    ] {
+        assert!(states(path, text).iter().any(|(r, s)| r == rule && s == "violation"), "{path}: {:?}", states(path, text));
+    }
+    // RSA-2048 is allowed until its date.
+    let found = states("k.py", "k = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n");
+    assert!(!found.is_empty() && found.iter().all(|(_, s)| s == "pending"), "{found:?}");
+    // The whole bank fails the gate, for its old partner certificate alone.
+    let dir = tempfile::tempdir().unwrap();
+    let report = dir.path().join("bank.json");
+    let report = report.to_str().unwrap();
+    expect(&["scan", "examples/simulated-bank", "--exclude", "secrets/**", "--format", "json", "--output", report], 0);
+    let out = expect(&["policy", "check", "--policy", NIST, report, "--as-of", "2026-12-24", "--fail-on", "high", "--format", "json"], 1);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let hits: Vec<&Value> = doc["entries"].as_array().unwrap().iter().filter(|e| e["state"] == "violation").collect();
+    assert!(!hits.is_empty() && hits.iter().all(|e| e["finding"]["path"] == LEGACY), "{hits:#?}");
+}
+
+/// PACKb-3, PACKb-4: what the reader of an output or a header has to know.
+#[test]
+fn every_pack_says_that_pending_is_not_allowed_and_that_tls_1_2_passes() {
+    for pack in PACKS {
+        assert!(load(pack).description().unwrap().contains("Pending does not mean allowed"), "{pack}");
+        let header =
+            std::fs::read_to_string(repo().join(pack)).unwrap().replace("\n#", "").split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(header.contains("only TLS 1.2") && header.contains("PASSES this pack at any date"), "{pack}");
+        // When a scan does report it, the header has to change.
+        let found = check_project(pack, "2040-01-01", &[("nginx.conf", "ssl_protocols TLSv1.2;\n")]);
+        assert!(found.is_empty(), "{pack}: {found:?}");
+    }
+}
+
+/// PACKb-2: every name AegisQ knows, against the pack that lists names. The
+/// names come from the source of the recogniser, so a new one is tested the
+/// day it is added: it is in the suite, or named under "Left out", or a rule
+/// of the pack has to match it.
+#[test]
+fn the_cnsa_pack_matches_every_known_name_it_does_not_name_as_passing() {
+    use aegisq_core::{algorithm, AssetKind, Finding, Location, Usage};
+    const PASSES: [&str; 30] = [
+        // The suite, and hybrids and composites built on it.
+        "AES-256*",
+        "ML-KEM-1024*",
+        "ML-DSA-87*",
+        "SHA-384",
+        "SHA-512",
+        "LMS",
+        "XMSS",
+        "SecP384r1MLKEM1024",
+        "Hybrid-EC-MLKEM1024",
+        // Of a size or variant the scan did not see.
+        "AES",
+        "AES-GCM",
+        "AES-ECB",
+        "ML-KEM",
+        "ML-KEM (*",
+        "ML-DSA",
+        "ML-DSA (*",
+        "SHA-2 (*",
+        "Signature (key-dependent)",
+        "Unrecognised *",
+        // Message authentication and key derivation.
+        "HMAC*",
+        "CMAC",
+        "GMAC",
+        "KMAC",
+        "UMAC*",
+        "Poly1305",
+        "SipHash",
+        "HKDF*",
+        "PBKDF2*",
+        "PBE",
+        "KDF",
+    ];
+    const HASHES: [&str; 2] = ["ARGON2*", "SCRYPT"];
+    let mut known = std::collections::BTreeMap::new();
+    for source in [include_str!("../../aegisq-core/src/algorithm/names.rs"), include_str!("../../aegisq-core/src/algorithm.rs")] {
+        for literal in source.split('"').filter(|l| l.len() < 60 && !l.contains('\n')) {
+            for a in algorithm::identify_all(literal).into_iter().chain(algorithm::identify_suite(literal)) {
+                known.insert(a.name.clone(), a);
+            }
+        }
+    }
+    assert!(known.len() > 200, "{}", known.len());
+    let rules = load(CNSA);
+    let at = || Location { path: "a.py".into(), line: Some(1) };
+    let list = known.into_values().map(|a| Finding::new(AssetKind::Algorithm, Some(a), Usage::Unknown, at(), "test.rule")).collect();
+    let named = |name: &str| {
+        PASSES.iter().chain(&HASHES).any(|p| match p.strip_suffix('*') {
+            Some(start) => name.starts_with(start),
+            None => name == *p,
+        })
+    };
+    let mut wrong = Vec::new();
+    for f in aegisq_policy::assess_all(list, &aegisq_policy::Policy::default()) {
+        let name = f.finding.algorithm.as_ref().unwrap().name.clone();
+        if rules.rules().iter().any(|r| r.matches(&f)) == named(&name) {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "matched and named as passing, or neither: {wrong:?}");
+}
+
 /// PP-F2: the rule asked for a usage that no detector reports.
 #[test]
 fn the_software_upgrade_rule_matches_signatures_in_a_firmware_scope() {
@@ -282,6 +410,9 @@ fn the_cnsa_pack_flags_what_the_suite_does_not_hold() {
         ("H.java", hash("SHA3-384"), "cnsa2-no-sha-3"),
         ("C.java", cipher("ChaCha20-Poly1305"), "cnsa2-other-ciphers"),
         ("C.java", cipher("DESede/CBC/PKCS5Padding"), "cnsa2-other-ciphers"),
+        ("H.java", hash("RIPEMD128"), "cnsa2-sha-384-or-512"),
+        ("H.java", hash("Whirlpool"), "cnsa2-sha-384-or-512"),
+        ("C.java", cipher("Skipjack"), "cnsa2-other-ciphers"),
         ("k.py", oqs("Signature", "SLH-DSA-SHA2-256s"), "cnsa2-other-post-quantum"),
         ("k.py", oqs("Signature", "Falcon-1024"), "cnsa2-other-post-quantum"),
         ("k.py", oqs("Signature", "Dilithium5"), "cnsa2-other-post-quantum"),
@@ -319,4 +450,13 @@ fn algorithms(doc: &Value, rule: &str) -> Vec<String> {
 
 fn sha256(pack: &str) -> String {
     aegisq_policy::rules::sha256_hex(&std::fs::read(repo().join(pack)).unwrap())
+}
+
+/// PACKb-6: RSA encryption is key establishment or encryption, and falls under
+/// the earlier date.
+#[test]
+fn the_cnsa_pack_dates_rsa_encryption_with_key_establishment() {
+    let oaep = "class C { void c() { Cipher.getInstance(\"RSA/ECB/OAEPWithSHA-384AndMGF1Padding\"); } }\n";
+    let found = check_project(CNSA, "2031-01-01", &[("C.java", oaep)]);
+    assert!(found.contains(&("cnsa2-quantum-vulnerable-key-establishment".into(), "violation".into())), "{found:?}");
 }

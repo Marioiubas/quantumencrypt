@@ -19,6 +19,7 @@
 
 pub mod engine;
 pub mod fixture;
+mod flowset;
 pub mod format;
 pub mod lint;
 pub mod replay;

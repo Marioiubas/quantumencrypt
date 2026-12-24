@@ -1,0 +1,240 @@
+# Cases for support.policy.toml beside this file.
+schema_version = 1
+kind = "aegisq-policy-fixtures"
+
+# The three examples of section 11.1 (with redact in place of pseudonymize,
+# which is deferred until its G-CRYPTO review).
+
+[[case]]
+id = "crm-pii-to-eu-llm-is-redacted"
+as_of = 2027-02-01
+principal = "spiffe://corp/ns/support/sa/triage-agent"
+scope = { project = "support", env = "prod" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
+parts = [
+  { role = "user", source = { mcp_server = "crm", tool = "get_customer" } },
+  { role = "tool", source = { mcp_server = "directory", tool = "get_person" }, text = "Account manager: jane@example.invalid", detections = [{ detector = "email", count = 1 }] },
+]
+expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "drop-field+redact", effective_class = "internal" }
+
+[[case]]
+id = "restricted-session-cannot-call-web-tool"
+scope = { project = "support" }
+operation = "mcp.tool_call"
+destination = "web-search"
+session_taint = { class = "restricted" }
+expect = { outcome = "deny", rule = "aegisq.unknown-destination" }
+
+[[case]]
+id = "credential-never-leaves"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", detections = [{ detector = "aws-access-key-id", count = 1 }] }]
+expect = { outcome = "deny", rule = "aegisq.credential-egress" }
+
+# Every category must be covered, and every required transform is applied
+# (docs/design/data-policy.md section 5.3, answering PR-policy-design-1 and -2
+# of the W1 pre-review).
+
+[[case]]
+id = "pii-alone-is-only-redacted"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
+parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" } }]
+expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "redact", effective_class = "internal" }
+
+[[case]]
+id = "a-category-no-flow-covers-is-denied"
+description = "Card data in the session is covered by no flow to this destination, so the PII redaction cannot carry it out."
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" } }]
+session_taint = { class = "confidential", categories = ["pci"] }
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
+
+# Content that gets no category carries `uncategorised`, which a flow that
+# lists categories covers only by naming it (section 5.3, docs/PLAN_2.0.md
+# W1-19a). Coverage is decided for each part, and a detection only adds
+# conditions (W1-19e): an e-mail address in otherwise unclassified text adds
+# `pii` beside the part's `uncategorised`, so the PII redaction does not
+# carry that text out.
+
+[[case]]
+id = "uncategorised-content-beside-pii-is-denied"
+description = "The second part gets no category; the PII redaction does not cover it, so the request falls to the default deny."
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [
+  { role = "tool", source = { mcp_server = "directory", tool = "get_person" } },
+  { role = "user", label = "Corp-Confidential" },
+]
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
+
+[[case]]
+id = "an-e-mail-address-does-not-carry-unclassified-text"
+description = "The e-mail example of section 5.3: the detection adds pii beside uncategorised, which no flow to this destination covers."
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Confidential", detections = [{ detector = "email", count = 1 }] }]
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
+
+# Transform and reroute failures deny in `transform` mode (section 7.1, P27).
+
+[[case]]
+id = "transform-failure-denies"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
+parts = [{ role = "tool", source = { mcp_server = "crm", tool = "search_customers" } }]
+transform_fails = true
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.transform-failed", mode = "transform" }
+
+[[case]]
+id = "restricted-card-data-is-rerouted"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { db = "payments", table = "cards_2027" } }]
+expect = { outcome = "reroute", reroute_to = "internal-llm", rule = "restricted-stays-internal", class = "restricted" }
+
+[[case]]
+id = "reroute-to-a-killed-target-denies"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { db = "payments", table = "cards_2027" } }]
+kill_switch = ["internal-llm"]
+expect = { outcome = "deny", rule = "aegisq.reroute-failed" }
+
+[[case]]
+id = "unreachable-reroute-target-denies"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "tool", source = { db = "payments", table = "cards_2027" } }]
+unreachable = ["internal-llm"]
+expect = { outcome = "deny", rule = "aegisq.reroute-failed" }
+
+# Built-in invariants and the default deny.
+
+[[case]]
+id = "kill-switch-falls-back-to-internal-model"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Internal" }]
+kill_switch = ["openai-eu-gpt"]
+expect = { outcome = "reroute", reroute_to = "internal-llm", rule = "aegisq.kill-switch" }
+
+[[case]]
+id = "drift-denies"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", label = "Corp-Internal" }]
+drift = ["redirect"]
+expect = { outcome = "deny", rule = "aegisq.destination-drift" }
+
+[[case]]
+id = "confidential-without-a-rule-is-denied"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user" }]
+expect = { outcome = "deny", rule = "aegisq.default-deny", class = "confidential" }
+
+[[case]]
+id = "lapsed-declaration-denies"
+as_of = 2027-12-15
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+expect = { outcome = "deny", rule = "conf-pii-to-eu-llm-redacted" }
+
+# The project's own rules.
+
+[[case]]
+id = "too-many-pii-entities-in-the-window"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+counters = { distinct_entities = 60 }
+expect = { outcome = "deny", rule = "pii-entities-per-hour" }
+
+[[case]]
+id = "source-code-deny-is-final-in-transform-mode"
+description = "Section 7.1: an explicit flow deny is final in transform mode; redacting PII does not lift the source-code deny."
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+session_taint = { class = "confidential", categories = ["source-code"] }
+expect = { outcome = "deny", would_be = "deny", rule = "support-no-source-code-out", mode = "transform" }
+
+[[case]]
+id = "source-code-to-an-external-model-is-denied"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user", label = "Corp-Internal" }]
+session_taint = { class = "internal", categories = ["source-code"] }
+expect = { outcome = "deny", rule = "support-no-source-code-out" }
+
+# The org's waivers for the support project. A grant without `categories`
+# reaches every category but `uncategorised`; content that gets no category
+# needs a grant that names it (docs/design/data-policy.md 6.3; the owner's
+# choice, docs/PLAN_2.0.md W1-19d). Without
+# `support-eval-anthropic-uncategorised-2027q1` the first case is denied.
+# The waivers lift the org's explicit `conf-to-anthropic-us-denied`: a
+# waiver loosens what a rule decides, never data no rule names
+# (FORMAL_POLICY_SPEC FP-2), so a request it does not reach is denied by
+# that rule.
+
+[[case]]
+id = "evaluation-waiver-warns"
+as_of = 2027-02-01
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user" }]
+expect = { outcome = "warn", would_be = "warn" }
+
+[[case]]
+id = "evaluation-waiver-warns-for-customer-records"
+as_of = 2027-02-01
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+expect = { outcome = "warn", would_be = "warn" }
+
+[[case]]
+id = "evaluation-waivers-do-not-reach-a-mix"
+description = "Customer records beside uncategorised content: each grant's list is all-of, and neither names both."
+as_of = 2027-02-01
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }, { role = "user" }]
+expect = { outcome = "deny", rule = "conf-to-anthropic-us-denied" }
+
+[[case]]
+id = "evaluation-waiver-has-expired"
+as_of = 2027-04-01
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "anthropic-us"
+parts = [{ role = "user" }]
+expect = { outcome = "deny", rule = "conf-to-anthropic-us-denied" }

@@ -26,34 +26,34 @@ expect = { outcome = "allow", mode = "fail-closed", transform = "none" }
 
 [[case]]
 id = "aegisq-allow-with-transform"
-description = "A staff record with an e-mail address, to the EU provider: allow with a redaction obligation on part 0."
+description = "An e-mail address from the address list, to the EU provider: allow with a redaction obligation on part 0."
 scope = { project = "payments" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 counters = { distinct_entities = 1 }
-parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] }]
+parts = [{ role = "tool", source = { db = "newsletter", table = "addresses" }, detections = [{ detector = "email", count = 1 }] }]
 expect = { outcome = "allow-with-transform", mode = "fail-closed", transform = "redact" }
 
 [[case]]
 id = "aegisq-allow-with-transform-at-internal-llm"
-description = "The same staff record, to the internal model (a reroute target chosen by the orchestrator): allow, no obligation of its own."
+description = "The same address, to the internal model (a reroute target chosen by the orchestrator): allow, no obligation of its own."
 scope = { project = "payments" }
 operation = "llm.chat"
 destination = "internal-llm"
 counters = { distinct_entities = 1 }
-parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] }]
+parts = [{ role = "tool", source = { db = "newsletter", table = "addresses" }, detections = [{ detector = "email", count = 1 }] }]
 expect = { outcome = "allow", mode = "fail-closed", transform = "none" }
 
 [[case]]
 id = "aegisq-two-parts-redacted"
-description = "Two staff records with e-mail addresses, to the EU provider: a redaction obligation on each part."
+description = "Two addresses from the address list, to the EU provider: a redaction obligation on each part."
 scope = { project = "payments" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 counters = { distinct_entities = 2 }
 parts = [
-    { role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] },
-    { role = "tool", source = { mcp_server = "directory", tool = "get_person" }, detections = [{ detector = "email", count = 1 }] },
+    { role = "tool", source = { db = "newsletter", table = "addresses" }, detections = [{ detector = "email", count = 1 }] },
+    { role = "tool", source = { db = "newsletter", table = "addresses" }, detections = [{ detector = "email", count = 1 }] },
 ]
 expect = { outcome = "allow-with-transform", mode = "fail-closed", transform = "redact" }
 

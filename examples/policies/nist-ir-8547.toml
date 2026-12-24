@@ -11,7 +11,24 @@
 # `verified_by` is empty.
 #
 # Text read: NIST.IR.8547.pdf, 34 pages, SHA-256
-# 3049cdfdd7c20417cf588a3d55ace6e8813982d1499502b7ef69e9593b2dc280.
+# 3049cdfdd7c20417cf588a3d55ace6e8813982d1499502b7ef69e9593b2dc280. The two
+# rules named `nist-sp800-131a` rest on NIST SP 800-131A Revision 2 (March
+# 2019), which the report refers to (p. 14) for what is acceptable or
+# disallowed today: 33 pages, SHA-256
+# 5c81a1095e0eee35ce0e627b8cc672c1c2239367b0de9bb53d7271c9ab9d7d27.
+#
+# These dates are likely to move forward. NIST wrote on December 3, 2026 that
+# it "is assessing the adequacy of current quantum-vulnerable encryption
+# standards and will soon release a revised and more aggressive deprecation
+# timeline that emphasizes PQC deployment"
+# (https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security,
+# read on 2026-12-24, when no new timeline was found). Look for it before you
+# rely on this pack.
+#
+# "Pending" does not mean allowed: SP 800-131A already disallows keys below
+# 112 bits of security, and the rules for these are in force. Nor does
+# "deprecated" mean forbidden: a deprecated algorithm "may be used, but there
+# is some security risk" (p. 14), which the data owner has to accept.
 #
 # This file is an example for `aegisq policy check --policy` (docs/POLICY.md).
 # AegisQ never loads it by default. Copy it, edit it to your estate and your
@@ -34,15 +51,29 @@
 #     stronger one fails. Tables 2 and 4 start at 112 bits of security and do
 #     not name such keys: this is an interpretation. The `old-protocol` rules
 #     do the same for SSL and TLS before 1.2.
+#   - The `nist-sp800-131a` rules are violations today, so that `--fail-on
+#     high` does not pass RSA-1024 until 2036. That document gives no date for
+#     them: these keys were disallowed when it was published, in March 2019,
+#     so the end of that month stands under `after`. DSA is not in them: that
+#     document still accepts DSA with 2048-bit parameters. A scan cannot tell
+#     signing from verifying, which is "legacy use" for these keys: waive
+#     such findings by path, with a date.
 #
 # Left out on purpose (see docs/research/VISION_REVIEW.md):
-#   - The earlier federal deadlines for high value assets and high impact
-#     systems (key establishment by December 31, 2030, signatures by
-#     December 31, 2031) and TLS 1.3 support by January 2, 2030. The report
-#     cites them from Executive Order 14412 and OMB M-26-15, which were not
-#     read for this pack, and AegisQ cannot tell which systems they cover.
+#   - The earlier federal deadlines: key establishment by December 31, 2030
+#     for "high value assets, high impact systems, and other systems with
+#     highly sensitive data" (p. 17), and signatures by December 31, 2031. The
+#     report cites them from Executive Order 14412 and OMB M-26-15, which were
+#     not read for this pack, and AegisQ cannot tell which systems they cover.
 #     Add them with a `scope` naming those systems after reading the
 #     memorandum.
+#   - TLS 1.3 support by January 2, 2030, which the report cites from
+#     Executive Order 14306 and OMB M-26-15 (p. 13, also p. 20). AegisQ
+#     reports a protocol version only below TLS 1.2, so a server that offers
+#     only TLS 1.2 PASSES this pack at any date, although it cannot use the
+#     "practical near-term path to quantum-resistant key establishment" that
+#     the report sees in TLS 1.3 (p. 20). Look for `ssl_protocols` without
+#     TLSv1.3 yourself.
 #   - The 112-bit symmetric standards that "will be disallowed in 2030": the
 #     sentence does not say whether that is the start or the end of 2030.
 #   - SHA-1 (disallowed in validated modules after 2030): not a post-quantum
@@ -52,7 +83,32 @@ name = "NIST IR 8547 transition timeline (example, UNREVIEWED)"
 description = """Example timeline pack: mapping, not legal advice; verify against source. \
 Maps the deprecation (after 2030) and disallowance (after 2035) of quantum-vulnerable \
 public-key cryptography in NIST IR 8547 (final, October 2026) to rules. \
+Pending does not mean allowed, and NIST has announced an earlier timeline. \
 No entry has been verified by a person yet."""
+
+[[rule]]
+id = "nist-sp800-131a-weak-signature-key"
+description = "NIST SP 800-131A Rev. 2, Sec. 3: a signature key below 112 bits of security, such as RSA-1024, or a signature with SHA-1, is disallowed today for signing (interpretation: also where AegisQ could not tell the use; verifying old signatures is legacy use)"
+match = { status = ["classically-broken"], family = ["rsa", "ecdsa", "ed-dsa"], usage = ["authentication", "transaction-signing", "code-or-document-signing", "integrity", "unknown"] }
+after = 2019-03-31
+severity = "high"
+source = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-131Ar2.pdf"
+retrieved = 2026-12-24
+# SP 800-131A Rev. 2 p. 9, then p. 19.
+quote = "Private-key lengths providing less than 112 bits of security shall not be used to generate digital signatures. [...] SHA-1 may only be used for digital signature generation where specifically allowed by NIST protocol-specific guidance."
+verified_by = ""
+
+[[rule]]
+id = "nist-sp800-131a-weak-key-establishment"
+description = "NIST SP 800-131A Rev. 2, Sec. 5 and 6: key establishment below 112 bits of security, such as a 1024-bit DH group or RSA-1024, is disallowed today"
+match = { status = ["classically-broken"], family = ["rsa", "dh", "ecdh", "xdh"], usage = ["key-establishment", "data-encryption"] }
+after = 2019-03-31
+severity = "high"
+source = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-131Ar2.pdf"
+retrieved = 2026-12-24
+# SP 800-131A Rev. 2 p. 14, then p. 15.
+quote = "The use of schemes that support a security strength less than 112 bits is disallowed [...] The use of these schemes is disallowed if len(n) < 2048."
+verified_by = ""
 
 [[rule]]
 id = "nist-ir8547-signatures-deprecated"
@@ -62,6 +118,7 @@ after = 2030-12-31
 severity = "medium"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-07
+# IR 8547 p. 15.
 quote = "However, based on the need to migrate to quantum-resistant algorithms during this time frame, NIST will instead deprecate all quantum-vulnerable digital signature algorithms after 2030 and disallow their use under NIST standards and guidelines after 2035."
 verified_by = ""
 
@@ -73,6 +130,7 @@ after = 2035-12-31
 severity = "high"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-07
+# IR 8547 p. 15.
 quote = "However, based on the need to migrate to quantum-resistant algorithms during this time frame, NIST will instead deprecate all quantum-vulnerable digital signature algorithms after 2030 and disallow their use under NIST standards and guidelines after 2035."
 verified_by = ""
 
@@ -84,6 +142,7 @@ after = 2030-12-31
 severity = "medium"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-07
+# IR 8547 p. 17.
 quote = "Similar to the transition for digital signature algorithms, NIST will deprecate all quantum-vulnerable cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""
 
@@ -95,6 +154,7 @@ after = 2035-12-31
 severity = "high"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-07
+# IR 8547 p. 17.
 quote = "Similar to the transition for digital signature algorithms, NIST will deprecate all quantum-vulnerable cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""
 
@@ -106,6 +166,7 @@ after = 2030-12-31
 severity = "medium"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-07
+# IR 8547 p. 13.
 quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""
 
@@ -117,17 +178,19 @@ after = 2035-12-31
 severity = "high"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-07
+# IR 8547 p. 13.
 quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""
 
 [[rule]]
 id = "nist-ir8547-weaker-key-deprecated"
-description = "NIST IR 8547 Sec. 4 (interpretation): quantum-vulnerable public-key cryptography that is already classically broken, such as RSA-1024, DSA or an RSA key with a SHA-1 signature, is deprecated after 2030 with the rest"
+description = "NIST IR 8547 Sec. 4 (interpretation): quantum-vulnerable public-key cryptography that is already classically broken, such as RSA-1024, DSA or an RSA key with a SHA-1 signature, is deprecated after 2030 with the rest; much of it is disallowed already"
 match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"] }
 after = 2030-12-31
 severity = "medium"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-24
+# IR 8547 p. 13.
 quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""
 
@@ -139,17 +202,19 @@ after = 2030-12-31
 severity = "medium"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-24
+# IR 8547 p. 13.
 quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""
 
 [[rule]]
 id = "nist-ir8547-weaker-key-disallowed"
-description = "NIST IR 8547 Sec. 4 (interpretation): quantum-vulnerable public-key cryptography that is already classically broken, such as RSA-1024, DSA or an RSA key with a SHA-1 signature, is disallowed after 2035 with the rest"
+description = "NIST IR 8547 Sec. 4 (interpretation): quantum-vulnerable public-key cryptography that is already classically broken, such as RSA-1024, DSA or an RSA key with a SHA-1 signature, is disallowed after 2035 with the rest; much of it is disallowed already"
 match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"] }
 after = 2035-12-31
 severity = "high"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-24
+# IR 8547 p. 13.
 quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""
 
@@ -161,5 +226,6 @@ after = 2035-12-31
 severity = "high"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-24
+# IR 8547 p. 13.
 quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""

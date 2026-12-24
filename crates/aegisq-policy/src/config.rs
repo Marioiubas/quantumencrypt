@@ -168,6 +168,12 @@ pub fn unlikely_path(pattern: &str) -> Option<&'static str> {
         Some("starts with '!', which is an ordinary character here and does not negate")
     } else if pattern.trim() != pattern {
         Some("starts or ends with a space")
+    } else if pattern.contains("//") {
+        Some("has two '/' in a row, and the paths of a scan never do")
+    } else if pattern.split('/').any(|part| part == "." || part == "..") {
+        Some("has a part '.' or '..', but the paths of a scan are relative to its root and have none")
+    } else if pattern.ends_with('}') && pattern.rsplit('{').next().is_some_and(|last| last.contains("/,") || last.ends_with("/}")) {
+        Some("has an alternative that ends with '/', and the path of a file never does (write 'dir/**' for what is in a directory)")
     } else {
         None
     }

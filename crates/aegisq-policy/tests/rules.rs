@@ -664,7 +664,130 @@ fn an_incomplete_report_never_passes_and_scanned_scopes_are_named() {
     assert!(!doc.passed && doc.gate_hits() == 0);
     assert!(doc.warnings.iter().any(|w| w.contains("inconclusive: 1 archive could not be read")), "{:?}", doc.warnings);
     assert!(check(Some(EvidenceCoverage::new(true, [])), Some(PolicyOrigin::NamedFile)).passed);
-    assert!(check(None, None).passed && check(None, None).warnings.is_empty());
+    // U9b-3: a report that does not say passes, and the output says so.
+    let doc = check(None, None);
+    assert!(doc.passed && doc.warnings.len() == 1 && doc.warnings[0].contains("does not say whether its scan was complete"));
     let doc = check(None, Some(PolicyOrigin::ScannedTree));
     assert!(doc.warnings.iter().any(|w| w.contains("1 rule(s) select findings by scope")), "{:?}", doc.warnings);
+}
+
+/// U9b-4. Few entries, but a day of matching: refused by a count of steps.
+#[test]
+fn a_rule_file_that_takes_too_long_to_match_is_refused() {
+    let pattern = format!("*b{}z", "?".repeat(250));
+    let rule = |i: usize| {
+        let paths = vec![format!("'{pattern}'"); 256].join(",");
+        format!("[[rule]]\nid='r{i}'\ndescription='d'\npaths=[{paths}]\nseverity='low'\n")
+    };
+    let rs = load(&("schema_version = 1\n".to_string() + &(0..12).map(rule).collect::<String>()));
+    let at = |i: usize| alg(algorithm::rsa(None), Usage::Unknown, &format!("{}{i}", "a".repeat(2000)), 1);
+    let e = evaluate(&rs, &findings((0..20).map(at).collect()), date!(2027 - 07 - 01)).unwrap_err();
+    assert!(matches!(e, RulesError::TooMuchWork) && e.to_string().contains("nothing was decided"), "{e}");
+    // A path is matched once, however many findings it has.
+    let same = findings((0..200).map(|i| alg(algorithm::rsa(None), Usage::Unknown, &"a".repeat(2000), i)).collect());
+    assert!(evaluate(&rs, &same, date!(2027 - 07 - 01)).unwrap().entries.is_empty());
+    // A full rule file of everyday patterns over a large tree is not near it.
+    let plain = |i: usize| {
+        format!("[[rule]]\nid='r{i}'\ndescription='d'\npaths=['services/s{i}/**', '**/test_*{i}.py']\nmatch={{algorithm=['RC{i}*']}}\nseverity='low'\n")
+    };
+    let rs = load(&("schema_version = 1\n".to_string() + &(0..200).map(plain).collect::<String>()));
+    let tree =
+        findings((0..20_000).map(|i| alg(algorithm::rsa(None), Usage::Unknown, &format!("services/x/module{i}/handler.py"), i)).collect());
+    assert_eq!(evaluate(&rs, &tree, date!(2027 - 07 - 01)).unwrap().unmatched.len(), 200);
+}
+
+/// A pattern starts with the directory it is about, and most paths are in
+/// another one: they cost next to nothing, and what matches stays the same.
+#[test]
+fn patterns_for_other_directories_are_not_run() {
+    let rule = |i: usize| {
+        let long = "?x".repeat(110);
+        let paths: Vec<String> = (0..8).map(|k| format!("'src/m{i}/*{k}{long}'")).chain([format!("'src/m{i}/*/deep_?.py'")]).collect();
+        format!("[[rule]]\nid='r{i}'\ndescription='d'\npaths=[{}]\nseverity='low'\n", paths.join(","))
+    };
+    let rs = load(&("schema_version = 1\n".to_string() + &(0..450).map(rule).collect::<String>()));
+    let path = |i: usize| format!("src/m{i}/module/handlers/of/requests/deep_{}.py", i % 10);
+    let all = findings((0..450).map(|i| alg(algorithm::rsa(None), Usage::Unknown, &path(i), 1)).collect());
+    let e = evaluate(&rs, &all, date!(2027 - 07 - 01)).unwrap();
+    assert_eq!((e.entries.len(), e.unmatched.len()), (450, 0));
+    assert!(e.entries.iter().all(|x| x.finding.path.starts_with(&format!("src/m{}/", &x.rule_id[1..]))));
+}
+
+/// A report can name any number of scopes, and the search for the rules
+/// without one is limited like the rest.
+#[test]
+fn a_search_for_undefined_scopes_that_takes_too_long_is_refused() {
+    let rule = |i: usize| format!("[[rule]]\nid='r{i}'\ndescription='d'\nscope='*{}{i}'\nseverity='low'\n", "?a".repeat(100));
+    let rs = load(&("schema_version = 1\n".to_string() + &(0..100).map(rule).collect::<String>()));
+    let names: Vec<String> = (0..10_000).map(|i| format!("{}{i}", "b".repeat(200))).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert!(matches!(rs.undefined_scopes(&names), Err(RulesError::TooMuchWork)));
+    assert_eq!(rs.undefined_scopes(&names[..10]).unwrap().len(), 100);
+}
+
+/// The order of the evaluation (by path) and what it remembers change no
+/// result: each rule on its own, and each finding on its own, say the same.
+#[test]
+fn remembered_matches_are_the_matches() {
+    let patterns = ["src/**", "**/a.py", "*.py", "*a*", "src/?.py", "SRC/**", "{src,lib}/*"];
+    let names = ["rsa*", "RSA", "AES-*-GCM", "*", "sha-1"];
+    let mut text = String::from("schema_version = 1\n");
+    for (i, p) in patterns.iter().enumerate() {
+        for (k, n) in names.iter().enumerate() {
+            let (action, scope) =
+                if k == 4 { ("action='waive'", "") } else { ("severity='low'", if k == 2 { "scope='arch*'\n" } else { "" }) };
+            text += &format!("[[rule]]\nid='r{i}.{k}'\ndescription='d'\npaths=['{p}']\nmatch={{algorithm=['{n}']}}\n{scope}{action}\n");
+        }
+    }
+    let rs = load(&text);
+    let paths = ["src/a.py", "lib/b.py", "src/a.py", "services/archive/a.py", "a.py", "src/b.py", "lib/b.py"];
+    let algorithms = [algorithm::rsa(Some(2048)), algorithm::sha1(), algorithm::aes(Some(256), Some("GCM")), algorithm::md5()];
+    let all = findings((0..paths.len() * 4).map(|i| alg(algorithms[i % 4].clone(), Usage::Unknown, paths[i / 4], i)).collect());
+    let ids = |e: &rules::Evaluation| {
+        let mut v: Vec<_> =
+            e.entries.iter().map(|x| (x.rule_id.to_string(), x.finding.fingerprint.clone(), x.state, x.waived_by.clone())).collect();
+        v.sort();
+        v
+    };
+    let whole = evaluate(&rs, &all, date!(2027 - 07 - 01)).unwrap();
+    let mut one_by_one: Vec<_> =
+        all.iter().flat_map(|f| ids(&evaluate(&rs, std::slice::from_ref(f), date!(2027 - 07 - 01)).unwrap())).collect();
+    one_by_one.sort();
+    assert_eq!(ids(&whole), one_by_one);
+    assert!(whole.entries.len() > 50 && whole.summary.waived > 5, "{:?}", whole.summary);
+    for r in rs.rules().iter().filter(|r| r.action == rules::Action::Deny) {
+        let direct = all.iter().filter(|f| r.matches(f)).count();
+        assert_eq!(direct, whole.entries.iter().filter(|e| *e.rule_id == *r.id).count(), "{}", r.id);
+    }
+}
+
+/// U9b-6. A rule that can never match says why, or is refused.
+#[test]
+fn a_rule_that_can_never_match_says_why() {
+    let rule = |keys: &str| one_rule(&format!("id='r'\ndescription='d'\nseverity='low'\n{keys}"));
+    for keys in ["scope=''", "scope='  '", "match={algorithm=['']}", "match={algorithm=['RSA', ' ']}"] {
+        let e = RuleSet::from_bytes(rule(keys).as_bytes()).unwrap_err().to_string();
+        assert!(e.contains("empty pattern can match nothing"), "{keys}: {e}");
+    }
+    let hint = |keys: &str| {
+        let e = evaluate(&load(&rule(keys)), &estate(), date!(2027 - 07 - 01)).unwrap();
+        e.unmatched.first().unwrap_or_else(|| panic!("{keys} matched")).hint.clone().unwrap_or_default()
+    };
+    for (keys, want) in [
+        ("scope=' Payments'", "starts or ends with a space"),
+        ("match={algorithm=['RSA ']}", "starts or ends with a space"),
+        ("match={family=['rsa'], algorithm=['ML-KEM-768']}", "a match needs both"),
+        ("match={family=['aes','rsa'], algorithm=['MD5*', 'SHA-1']}", "a match needs both"),
+        ("paths=['services//**']", "two '/' in a row"),
+        ("paths=['services/.']", "a part '.' or '..'"),
+        ("paths=['../services/**']", "a part '.' or '..'"),
+        ("paths=['services/{archive,interbank/}']", "ends with '/'"),
+        ("paths=['services/{archive/,interbank}']", "ends with '/'"),
+    ] {
+        assert!(hint(keys).contains(want), "{keys}: {}", hint(keys));
+    }
+    // A rule that could match, and one that says enough already.
+    for keys in ["match={family=['md5'], algorithm=['MD5']}", "match={family=['md5'], algorithm=['MD*', 'RSA*']}", "paths=['{a/,b/}*']"] {
+        assert_eq!(hint(keys), "", "{keys}");
+    }
 }
