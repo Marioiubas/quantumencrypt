@@ -71,7 +71,7 @@
 //! them is refused (an unknown key or value), as AegisQ 1.0 refuses it.
 
 use crate::risk::{AssessedFinding, Priority};
-use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, QuantumStatus, Usage};
+use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, McpTransport, QuantumStatus, Usage};
 use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
@@ -474,15 +474,24 @@ impl Approvals {
     }
 
     /// Whether `a` is approved, where approval means something for its kind:
-    /// an endpoint by its host, an MCP server by its package or remote host,
-    /// an SDK client by its base URL host when it has one. `None` for every
-    /// other asset, which an `approved` key then never matches.
+    /// an endpoint by its host, an MCP server by its package when it runs a
+    /// command (and by the host of an address beside it) and by its remote
+    /// host otherwise, an SDK client by its base URL host when it has one. `None` for every other asset, which an
+    /// `approved` key then never matches. A package name read without the
+    /// registry it comes from (the launcher is given by its path, another
+    /// index is set) may stand for any package, so it approves nothing.
     fn approved(&self, a: &AiAsset) -> Option<bool> {
         let host = a.endpoint.as_ref().map(|e| e.host.as_str());
         match a.kind {
             AiKind::AiEndpoint => Some(self.host_approved(host.unwrap_or(&a.name))),
             AiKind::McpServer => {
-                Some(a.package.as_deref().is_some_and(|p| self.mcp_servers.contains(p)) || host.is_some_and(|h| self.host_approved(h)))
+                let certain = a.ecosystem.is_some() || a.pinned.is_none();
+                let package = certain && a.package.as_deref().is_some_and(|p| self.mcp_servers.contains(p));
+                let remote = a.command.is_none() && a.transport != Some(McpTransport::Stdio);
+                Some(match host {
+                    Some(h) => (package || remote) && self.host_approved(h),
+                    None => package,
+                })
             }
             AiKind::AiSdk => host.map(|h| self.host_approved(h)),
             _ => None,

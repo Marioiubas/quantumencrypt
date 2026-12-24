@@ -173,7 +173,7 @@ A rule file that uses any of these keys fails with exit 2 (unknown field) in a b
 | `match.provider` | Globs over the asset's attributed provider, case-insensitive |
 | `match.host` | Globs over the normalised endpoint host, case-insensitive |
 | `match.route` | `default-provider`, `gateway`, `provider`, `other-host`, `unresolved` |
-| `match.approved` | `true` or `false`: whether the asset is in the file's `[ai]` approved lists. An `ai-endpoint` is approved when its host is listed; an `mcp-server` when its package is in `approved_mcp_servers` or its host is listed; an `ai-sdk` with a resolved base URL when that host is listed. Other kinds never match `approved` |
+| `match.approved` | `true` or `false`: whether the asset is in the file's `[ai]` approved lists. An `ai-endpoint` is approved when its host is listed; an `mcp-server` that runs a command when its package is in `approved_mcp_servers` and is known to come from the default registry (not when the launcher is given by its path or another package index is set), with every address beside the command listed too, and a remote one when its host is listed; an `ai-sdk` with a resolved base URL when that host is listed. Other kinds never match `approved` |
 | `[ai] approved_hosts` | Exact hosts only |
 | `[ai] approved_mcp_servers` | Exact server package names only |
 

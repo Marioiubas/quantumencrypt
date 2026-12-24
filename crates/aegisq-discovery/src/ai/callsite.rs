@@ -14,13 +14,14 @@
 //! name only).
 //!
 //! **Where.** Only in code: a match that starts in a comment, a string
-//! literal or a docstring gives nothing. With syntax analysis
-//! ([`ast::Analysis`]) a multi-line call is read as its rendered logical
-//! line, and an identifier passed as the base URL resolves through the
+//! literal or a docstring gives nothing. The file is read once as a whole
+//! ([`Code`]), and every construction in it gives an asset, however many
+//! share a line. With syntax analysis ([`ast::Analysis`]) a call may span
+//! lines, and an identifier passed as the base URL resolves through the
 //! file's constants one level deep, as the crypto rules resolve constants.
-//! Without it (no grammar, `--no-syntax`, a build without tree-sitter) the
-//! physical line is read, quoted text and comment lines skipped; an
-//! identifier is then never resolved.
+//! Without it (no grammar, `--no-syntax`, a build without
+//! tree-sitter) quoted text and comments are recognised line by line, a call
+//! must close on its line to be read, and an identifier is never resolved.
 //!
 //! **Route.** The base URL argument (`base_url=`, `baseURL:`,
 //! `option.WithBaseURL(...)`, `.baseUrl(...)`, `Endpoint = new Uri(...)`,
@@ -32,7 +33,13 @@
 //! | a literal (or a constant bound to one) whose host is a built-in provider API host ([`is_provider_host`]: the provider rows of the endpoint table, loopback excluded) | `provider` |
 //! | a literal (or a constant bound to one) whose host is an approved gateway host ([`apply_gateway_hosts`]) | `gateway` |
 //! | a literal (or constant) with any other host | `other-host` |
-//! | anything else: a variable, an expression, an environment read, an interpolated string, a relative URL, a configuration object or `**kwargs` the call does not show, a call that is not closed on the line without syntax analysis | `unresolved` |
+//! | anything else: a variable, an expression, an environment read, an interpolated string, a literal with an escape, a relative URL, a configuration object or `**kwargs` the call does not show, a base URL named twice or inside another call, a call that is not closed on the line without syntax analysis | `unresolved` |
+//!
+//! A base URL counts only as the call's own argument: named once in the
+//! whole call, at its argument level or in a known options container
+//! ([`container`]), its value one whole literal. `base_url` inside a string,
+//! a comment, a nested client's arguments or next to a second `base_url`
+//! says nothing about where this client sends its requests.
 //!
 //! `gateway` is set only by [`apply_gateway_hosts`] from an exact host list
 //! the caller supplies; the rules alone never produce it, and an unresolved
@@ -52,14 +59,17 @@ use crate::ast;
 use crate::source::Lang;
 use aegisq_core::{AiAsset, AiEndpoint, AiKind, AiRoute, Confidence, Location};
 use regex::Regex;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 
-/// At most this many call-site assets per file.
-pub const MAX_PER_FILE: usize = 1000;
-/// Lines longer than this are not read.
-const MAX_LINE: usize = 64 * 1024;
-/// At most this many callee matches are looked at per logical line.
-const MAX_MATCHES_PER_LINE: usize = 256;
+/// A call whose arguments (and builder chain) are longer than this is
+/// reported with its route `unresolved`: they are not read.
+const MAX_SCOPE: usize = 16 * 1024;
+/// At most this many bytes of arguments are read per file, so that calls
+/// nested in each other cost bounded work. Every call after that is still
+/// reported, `unresolved`.
+const MAX_SCOPE_TOTAL: usize = 16 * 1024 * 1024;
 
 pub const DETECTOR: &str = "ai.callsite";
 pub const SDK_EVIDENCE: &str = "AI SDK client constructed in source";
@@ -81,7 +91,7 @@ enum Url {
     None,
     /// Named arguments or properties (`base_url=`, `baseURL:`,
     /// `Endpoint =`), or builder and option methods (`.baseUrl(`,
-    /// `WithBaseURL(`), by the language's syntax ([`marker_re`]).
+    /// `WithBaseURL(`), by the language's syntax ([`Code::marker_value`]).
     Named(&'static [&'static str]),
     /// As `Named`, and the first argument is the URL when no name is given
     /// (`new AzureOpenAIClient(new Uri(...), ...)`).
@@ -104,9 +114,9 @@ pub struct ClientRule {
     /// endpoint): no base URL in the call is `unresolved`, never
     /// `default-provider`.
     no_default: bool,
-    /// The last argument may be a configuration value that holds the base
-    /// URL (`Client::with_config(config)`, `genai.NewClient(ctx, cfg)`): a
-    /// bare identifier there makes the route `unresolved`.
+    /// The arguments hold a configuration value that may carry the base URL
+    /// (`Client::with_config(config)`, `genai.NewClient(ctx, cfg)`): unless
+    /// the call shows how it is built, the route is `unresolved`.
     config_arg: bool,
     /// What the file must also show for a match to count ([`Gate`]).
     gate: Gate,
@@ -194,6 +204,8 @@ const OLLAMA_PY_SRC: &str = "https://github.com/ollama/ollama-python";
 const COHERE_PY_SRC: &str = "https://github.com/cohere-ai/cohere-python";
 
 const PY_BASE: Url = Url::Named(&["base_url"]);
+/// Cohere's `environment=` names the endpoint too.
+const PY_COHERE_URL: Url = Url::Named(&["base_url", "environment"]);
 const JS_BASE: Url = Url::Named(&["baseURL"]);
 
 /// The rule table. More specific rules come first: at one position the
@@ -202,21 +214,21 @@ pub static RULES: &[ClientRule] = &[
     // Python
     azure(
         Lang::Python,
-        r"(?:openai\.)?(?:Async)?AzureOpenAI",
+        r"(?:\w+\.)*(?:Async)?AzureOpenAI",
         "AzureOpenAI",
         Url::Named(&["azure_endpoint", "base_url"]),
         "https://github.com/openai/openai-python#microsoft-azure-openai",
     ),
-    sdk(Lang::Python, r"(?:openai\.)?(?:Async)?OpenAI", "openai", "OpenAI", PY_BASE, "https://github.com/openai/openai-python"),
+    sdk(Lang::Python, r"(?:\w+\.)*(?:Async)?OpenAI", "openai", "OpenAI", PY_BASE, "https://github.com/openai/openai-python"),
     sdk(
         Lang::Python,
-        r"(?:anthropic\.)?(?:Async)?Anthropic",
+        r"(?:\w+\.)*(?:Async)?Anthropic",
         "anthropic",
         "Anthropic",
         PY_BASE,
         "https://github.com/anthropics/anthropic-sdk-python",
     ),
-    sdk(Lang::Python, r"(?:groq\.)?(?:Async)?Groq", "groq", "Groq", PY_BASE, "https://github.com/groq/groq-python"),
+    sdk(Lang::Python, r"(?:\w+\.)*(?:Async)?Groq", "groq", "Groq", PY_BASE, "https://github.com/groq/groq-python"),
     sdk(
         Lang::Python,
         r"mistralai\.Mistral",
@@ -225,10 +237,10 @@ pub static RULES: &[ClientRule] = &[
         Url::Named(&["server_url"]),
         "https://github.com/mistralai/client-python",
     ),
-    sdk(Lang::Python, r"cohere\.(?:Async)?Client(?:V2)?", "cohere", "cohere Client", PY_BASE, COHERE_PY_SRC),
-    gated(Lang::Python, r"(?:Async)?Client(?:V2)?", "cohere", "cohere Client", PY_BASE, PY_COHERE, COHERE_PY_SRC),
-    sdk(Lang::Python, r"ollama\.(?:Async)?Client", "ollama", "ollama Client", Url::Named(&["host"]), OLLAMA_PY_SRC),
-    gated(Lang::Python, r"(?:Async)?Client", "ollama", "ollama Client", Url::Named(&["host"]), PY_OLLAMA, OLLAMA_PY_SRC),
+    sdk(Lang::Python, r"cohere\.(?:Async)?Client(?:V2)?", "cohere", "cohere Client", PY_COHERE_URL, COHERE_PY_SRC),
+    gated(Lang::Python, r"(?:Async)?Client(?:V2)?", "cohere", "cohere Client", PY_COHERE_URL, PY_COHERE, COHERE_PY_SRC),
+    sdk(Lang::Python, r"ollama\.(?:Async)?Client", "ollama", "ollama Client", Url::FirstOr(&["host"]), OLLAMA_PY_SRC),
+    gated(Lang::Python, r"(?:Async)?Client", "ollama", "ollama Client", Url::FirstOr(&["host"]), PY_OLLAMA, OLLAMA_PY_SRC),
     // Gemini and Vertex AI: google-genai (`genai.Client(vertexai=True)` is
     // Vertex AI), the older google-generativeai model handle, and the
     // Vertex AI SDK's model handle and prediction client.
@@ -291,16 +303,30 @@ pub static RULES: &[ClientRule] = &[
     // TypeScript and JavaScript
     azure(
         Lang::Js,
-        r"new\s+AzureOpenAI",
+        r"new\s+(?:\w+\.)*AzureOpenAI",
         "AzureOpenAI",
         Url::Named(&["endpoint", "baseURL"]),
         "https://github.com/openai/openai-node#microsoft-azure-openai",
     ),
-    sdk(Lang::Js, r"new\s+OpenAI", "openai", "OpenAI", JS_BASE, "https://github.com/openai/openai-node"),
-    sdk(Lang::Js, r"new\s+Anthropic", "anthropic", "Anthropic", JS_BASE, "https://github.com/anthropics/anthropic-sdk-typescript"),
-    sdk(Lang::Js, r"new\s+Groq", "groq", "Groq", JS_BASE, "https://github.com/groq/groq-typescript"),
-    sdk(Lang::Js, r"createOpenAI", "openai", "createOpenAI", JS_BASE, "https://ai-sdk.dev/providers/ai-sdk-providers/openai"),
-    sdk(Lang::Js, r"createAnthropic", "anthropic", "createAnthropic", JS_BASE, "https://ai-sdk.dev/providers/ai-sdk-providers/anthropic"),
+    sdk(Lang::Js, r"new\s+(?:\w+\.)*OpenAI", "openai", "OpenAI", JS_BASE, "https://github.com/openai/openai-node"),
+    sdk(
+        Lang::Js,
+        r"new\s+(?:\w+\.)*Anthropic",
+        "anthropic",
+        "Anthropic",
+        JS_BASE,
+        "https://github.com/anthropics/anthropic-sdk-typescript",
+    ),
+    sdk(Lang::Js, r"new\s+(?:\w+\.)*Groq", "groq", "Groq", JS_BASE, "https://github.com/groq/groq-typescript"),
+    sdk(Lang::Js, r"(?:\w+\.)*createOpenAI", "openai", "createOpenAI", JS_BASE, "https://ai-sdk.dev/providers/ai-sdk-providers/openai"),
+    sdk(
+        Lang::Js,
+        r"(?:\w+\.)*createAnthropic",
+        "anthropic",
+        "createAnthropic",
+        JS_BASE,
+        "https://ai-sdk.dev/providers/ai-sdk-providers/anthropic",
+    ),
     sdk(Lang::Js, r"new\s+GoogleGenAI", "google", "GoogleGenAI", Url::Named(&["baseUrl"]), "https://github.com/googleapis/js-genai"),
     sdk(
         Lang::Js,
@@ -494,7 +520,7 @@ pub static RULES: &[ClientRule] = &[
         config_arg: true,
         ..sdk(
             Lang::Rust,
-            r"async_openai\s*::\s*Client\s*::\s*(?:new|with_config)",
+            r"async_openai\s*::\s*Client\s*::\s*(?:new|with_config|build)",
             "openai",
             "async_openai::Client",
             Url::Named(&["with_api_base"]),
@@ -505,7 +531,7 @@ pub static RULES: &[ClientRule] = &[
         config_arg: true,
         ..gated(
             Lang::Rust,
-            r"Client\s*::\s*(?:new|with_config)",
+            r"Client\s*::\s*(?:new|with_config|build)",
             "openai",
             "async_openai::Client",
             Url::Named(&["with_api_base"]),
@@ -547,8 +573,8 @@ pub fn known_env(name: &str) -> bool {
 struct Compiled {
     rule: &'static ClientRule,
     callee: Regex,
-    markers: Vec<Regex>,
-    mentions: Vec<Regex>,
+    /// Any of the rule's base URL words.
+    words: Option<Regex>,
     /// [`Gate::File`]: the file regex; [`Gate::PyImport`]: the `from
     /// <module> import ...` statement, the imported names in group 1.
     gate: Option<Regex>,
@@ -559,7 +585,7 @@ struct Compiled {
 enum GateState {
     Open,
     Closed,
-    Names(std::collections::BTreeSet<String>),
+    Names(BTreeSet<String>),
 }
 
 impl GateState {
@@ -573,7 +599,7 @@ impl GateState {
                 }
             }
             (Gate::PyImport(_), Some(re)) => {
-                let mut names = std::collections::BTreeSet::new();
+                let mut names = BTreeSet::new();
                 for caps in re.captures_iter(text).take(MAX_IMPORTS) {
                     let Some(list) = caps.get(1) else { continue };
                     for item in list.as_str().split(',').take(MAX_IMPORTS) {
@@ -608,15 +634,14 @@ impl GateState {
 /// are read for a [`Gate::PyImport`] gate.
 const MAX_IMPORTS: usize = 256;
 
-/// The regex of a named base URL argument in a language: its value starts
-/// at the end of the match.
-fn marker_re(lang: Lang, word: &str) -> String {
-    let w = regex::escape(word);
-    match lang {
-        Lang::Python => format!(r"\b{w}\s*=\s*"),
-        Lang::Js => format!(r#"(?:\b{w}|["']{w}["'])\s*:\s*"#),
-        Lang::CSharp => format!(r"\b{w}\s*=\s*"),
-        _ => format!(r"\b{w}\s*\(\s*"),
+/// What follows a callee: the `(` of its arguments in group 2. C# may
+/// construct with an object initialiser alone (`new XBuilder { ... }`), and
+/// JavaScript without any arguments (`new OpenAI;`).
+fn opening(rule: &ClientRule) -> &'static str {
+    match rule.lang {
+        Lang::CSharp => r"([({])",
+        Lang::Js if rule.re.starts_with("new") => r"(?:(\()|[;,)\]}\n]|$)",
+        _ => r"(\()",
     }
 }
 
@@ -638,9 +663,8 @@ static COMPILED: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
             };
             Compiled {
                 rule,
-                callee: Regex::new(&format!(r"(?:^|[^A-Za-z0-9_.$])({})\s*\(", rule.re)).expect("callee regex"),
-                markers: words.iter().map(|w| Regex::new(&marker_re(rule.lang, w)).expect("marker regex")).collect(),
-                mentions: words.iter().map(|w| Regex::new(&format!(r"\b{}\b", regex::escape(w))).expect("mention regex")).collect(),
+                callee: Regex::new(&format!(r"(?:^|[^A-Za-z0-9_.$])({})\s*{}", rule.re, opening(rule))).expect("callee regex"),
+                words: (!words.is_empty()).then(|| Regex::new(&format!(r"\b(?:{})\b", words.join("|"))).expect("word regex")),
                 gate,
             }
         })
@@ -674,125 +698,361 @@ pub fn env_reads(text: &str) -> Vec<String> {
     out
 }
 
-/// One piece of code to match: a physical line or a rendered call.
-struct Logical<'a> {
-    text: &'a str,
-    /// Whether a callee match at this offset is in code.
-    in_code: &'a dyn Fn(usize) -> bool,
-    /// Whether the text is a rendered call, which holds the whole call
-    /// (and, for a builder chain, the whole chain).
-    rendered: bool,
+/// A source file prepared for matching: what is code, and which brackets
+/// belong together. All offsets are byte offsets of the file.
+struct Code<'a> {
+    lang: Lang,
+    raw: &'a str,
+    /// The file with comments as spaces, string literals as `"` and every
+    /// other non-ASCII character as a letter or a control character: ASCII,
+    /// same length. Structure (callees, brackets, names) is read here.
+    mask: String,
+    /// The file with comments as spaces, string literals kept.
+    kept: String,
+    /// The closing bracket of every opening bracket in code that has one.
+    close: BTreeMap<usize, usize>,
+    analysis: Option<&'a ast::Analysis>,
+    rebound: Rebound,
 }
 
-/// The argument text of a call whose `(` ends at `open` (exclusive): up to
-/// the matching `)`, quote-aware. `None` when the call is not closed in
-/// `text`.
-fn arguments(text: &str, open: usize) -> Option<&str> {
-    let bytes = text.as_bytes();
-    let mut depth = 1usize;
-    let mut quote: Option<u8> = None;
-    let mut i = open;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match quote {
-            Some(q) => {
-                if b == b'\\' {
-                    i += 1;
-                } else if b == q {
-                    quote = None;
-                }
-            }
-            None => match b {
-                b'"' | b'\'' | b'`' => quote = Some(b),
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return text.get(open..i);
+/// How a byte range of a file is read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Code,
+    Text,
+    Comment,
+}
+
+impl<'a> Code<'a> {
+    fn new(lang: Lang, raw: &'a str, analysis: Option<&'a ast::Analysis>) -> Self {
+        let mut mask: Vec<u8> = Vec::with_capacity(raw.len());
+        let mut kept = String::with_capacity(raw.len());
+        let lines = if analysis.is_none() { text_ranges(lang, raw) } else { Vec::new() };
+        let mut next = 0usize;
+        for (o, ch) in raw.char_indices() {
+            let class = match analysis {
+                Some(a) if a.in_comment(o) => Class::Comment,
+                Some(a) if a.in_text(o) => Class::Text,
+                Some(_) => Class::Code,
+                None => {
+                    while lines.get(next).is_some_and(|(r, _)| r.end <= o) {
+                        next += 1;
                     }
+                    lines.get(next).filter(|(r, _)| r.start <= o).map_or(Class::Code, |(_, c)| *c)
                 }
-                _ => {}
-            },
+            };
+            let blank = matches!(ch, '\n' | '\r');
+            let byte = match class {
+                Class::Comment if !blank => b' ',
+                Class::Text if !blank => b'"',
+                _ if ch.is_ascii() => ch as u8,
+                _ if ch.is_whitespace() => b' ',
+                _ if ch.is_alphanumeric() => b'a',
+                _ => 1,
+            };
+            mask.extend(std::iter::repeat_n(byte, ch.len_utf8()));
+            if class == Class::Comment && !blank {
+                kept.extend(std::iter::repeat_n(' ', ch.len_utf8()));
+            } else {
+                kept.push(ch);
+            }
         }
-        i += 1;
-    }
-    None
-}
-
-/// The end of the first argument of `args` (a top-level `,` or the end).
-fn first_argument(args: &str) -> &str {
-    let bytes = args.as_bytes();
-    let mut depth = 0usize;
-    let mut quote: Option<u8> = None;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        match quote {
-            Some(q) => {
-                if b == b'\\' {
-                    i += 1;
-                } else if b == q {
-                    quote = None;
+        // A line continuation (`OpenAI \` and the rest on the next line) is
+        // white space.
+        if lang == Lang::Python {
+            for i in 0..mask.len() {
+                if mask[i] == b'\\' && matches!(&mask[i + 1..], [b'\n', ..] | [b'\r', b'\n', ..]) {
+                    mask[i] = b' ';
                 }
             }
-            None => match b {
-                b'"' | b'\'' | b'`' => quote = Some(b),
-                b'(' | b'[' | b'{' => depth += 1,
-                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
-                b',' if depth == 0 => return &args[..i],
-                _ => {}
-            },
         }
-        i += 1;
+        let close = brackets(&mask, analysis.is_none());
+        // Every byte pushed is ASCII.
+        let mask = String::from_utf8(mask).unwrap_or_default();
+        let rebound = if analysis.is_some() { Rebound::of(lang, &mask) } else { Rebound::default() };
+        Code { lang, raw, mask, kept, close, analysis, rebound }
     }
-    args
+
+    fn at(&self, o: usize) -> Option<u8> {
+        self.mask.as_bytes().get(o).copied()
+    }
+
+    /// The first offset at or after `o` that is not white space.
+    fn skip(&self, mut o: usize) -> usize {
+        while self.at(o).is_some_and(|b| b.is_ascii_whitespace()) {
+            o += 1;
+        }
+        o
+    }
+
+    /// The last character before `o` that is not white space.
+    fn before(&self, o: usize) -> Option<u8> {
+        self.mask[..o].bytes().rev().find(|b| !b.is_ascii_whitespace())
+    }
+
+    /// Whether nothing but a closing bracket, a separator or the end follows
+    /// at `o`: the value before it is the whole value.
+    fn ends_value(&self, o: usize) -> bool {
+        self.at(self.skip(o)).is_none_or(|b| matches!(b, b',' | b')' | b'}' | b']' | b';'))
+    }
+
+    /// The top-level arguments in `r`, split at `,`. A trailing comma adds
+    /// none.
+    fn split(&self, r: Range<usize>) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        let (mut start, mut i) = (r.start, r.start);
+        while i < r.end {
+            match self.at(i) {
+                Some(b',') => {
+                    out.push(start..i);
+                    start = i + 1;
+                }
+                Some(b'(' | b'[' | b'{') => i = self.close.get(&i).copied().unwrap_or(r.end).min(r.end),
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(start..r.end);
+        out.retain(|a| !self.mask[a.clone()].trim().is_empty());
+        out
+    }
+
+    /// The calls chained to an expression that ends at `end`
+    /// (`.name(...).other(...)`): their names and where the chain ends.
+    /// `None` when a link does not close.
+    fn chain(&self, end: usize) -> Option<(Vec<&str>, usize)> {
+        let (mut names, mut end) = (Vec::new(), end);
+        loop {
+            let dot = self.skip(end);
+            if self.at(dot) != Some(b'.') {
+                return Some((names, end));
+            }
+            let start = self.skip(dot + 1);
+            let mut stop = start;
+            while self.at(stop).is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                stop += 1;
+            }
+            let open = self.skip(stop);
+            if stop == start || self.at(open) != Some(b'(') {
+                return Some((names, end));
+            }
+            end = self.close.get(&open)? + 1;
+            names.push(&self.mask[start..stop]);
+        }
+    }
+
+    /// The offset of the value a base URL word names: `word` is where the
+    /// word was found. `None` when it is not a named argument, a property or
+    /// a builder method there (a shorthand property, a use of a variable of
+    /// that name, a word in a string).
+    fn marker_value(&self, word: Range<usize>) -> Option<usize> {
+        let quoted = self.at(word.start) == Some(b'"');
+        let (key, after) = if quoted {
+            // `{"base_url": ...}`: the whole string is the key.
+            let raw = self.raw.as_bytes();
+            let q = word.start.checked_sub(1).map(|i| raw[i]).filter(|q| matches!(q, b'"' | b'\''))?;
+            if !matches!(self.lang, Lang::Js | Lang::Python) || raw.get(word.end) != Some(&q) {
+                return None;
+            }
+            (word.start - 1, word.end + 1)
+        } else {
+            (word.start, word.end)
+        };
+        let method = matches!(self.lang, Lang::Jvm | Lang::Rust) || (self.lang == Lang::Go && self.mask[word.clone()].starts_with("With"));
+        let prev = self.before(key)?;
+        if !(if method { prev == b'.' } else { matches!(prev, b'(' | b',' | b'{') }) {
+            return None;
+        }
+        let sep = self.skip(after);
+        let follows = self.at(sep + 1);
+        let want = match self.lang {
+            _ if method => b'(',
+            Lang::Python if !quoted => b'=',
+            Lang::CSharp => b'=',
+            _ => b':',
+        };
+        (self.at(sep) == Some(want) && !matches!(follows, Some(b'=' | b'>' | b':'))).then_some(sep + 1)
+    }
+
+    /// The base URL at `at`, and where its value ends: one whole string
+    /// literal, a constant of the file bound to one, or a URL constructor
+    /// around either (`new Uri(...)` in C#, `URI.create(...)` in Java,
+    /// `Url::parse(...)` in Rust) with no other argument that could change
+    /// the host.
+    fn url_value(&self, at: usize) -> Option<(AiEndpoint, usize)> {
+        static WRAP: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^(?:new\s+(?:System\s*\.\s*)?Uri|URI\s*\.\s*create|(?:url\s*::\s*)?Url\s*::\s*parse)\s*\(").expect("wrap")
+        });
+        static KIND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:,\s*UriKind\s*\.\s*\w+\s*)?$").expect("kind"));
+        static UNWRAP: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r#"^\s*(?:\?|\.\s*unwrap\s*\(\s*\)|\.\s*expect\s*\(\s*"+\s*\))"#).expect("unwrap"));
+        let at = self.skip(at);
+        if let Some(m) = WRAP.find(&self.mask[at..]) {
+            let open = at + m.end() - 1;
+            let close = *self.close.get(&open)?;
+            let (e, end) = self.plain_value(open + 1)?;
+            KIND.find(self.mask.get(end..close)?)?;
+            let end = match self.lang {
+                Lang::Rust => close + 1 + UNWRAP.find(&self.mask[close + 1..]).map_or(0, |m| m.end()),
+                _ => close + 1,
+            };
+            return self.ends_value(end).then_some((e, end));
+        }
+        self.plain_value(at).filter(|(_, end)| self.ends_value(*end))
+    }
+
+    /// A string literal at `at`, or an identifier the file binds to one.
+    fn plain_value(&self, at: usize) -> Option<(AiEndpoint, usize)> {
+        let at = self.skip(at);
+        if let Some(l) = literal(self.raw.get(at..)?) {
+            let quote = at + l.prefix;
+            let plain = l.prefix == 0 || !matches!(self.lang, Lang::Js | Lang::Go | Lang::Jvm);
+            let is_text = self.at(quote) == Some(b'"') || self.at(quote) == Some(b'`');
+            return (plain && is_text).then(|| Some((absolute(l.content)?, at + l.end)))?;
+        }
+        let id = identifier_at(&self.mask[at..])?;
+        if self.rebound.contains(id) {
+            return None;
+        }
+        let (bound, _) = self.analysis?.constant(id)?;
+        Some((absolute(literal_at(bound)?)?, at + id.len()))
+    }
 }
 
-/// A string literal at the start of `s`: its content, or `None` when `s`
-/// does not start with a plain literal (an interpolated string, a
-/// concatenation and an unterminated literal are not plain).
-fn literal_at(s: &str) -> Option<&str> {
-    let s = s.trim_start();
+/// The endpoint of a literal's source text. An escape is not decoded, so a
+/// literal with a backslash is not read: `"https://gw.example\x2eevil"`
+/// names another host than its text.
+fn absolute(content: &str) -> Option<AiEndpoint> {
+    let url = content.trim();
+    (!url.contains(|c: char| c == '\\' || c.is_control())).then(|| normalise(url))?
+}
+
+/// The matching bracket of every bracket in `mask`. A bracket closed by
+/// another kind means the text is not what it seems: everything open there
+/// stays unclosed. With `by_line` (no syntax analysis, so a stray quote can
+/// hide a bracket) a pair must be on one line.
+fn brackets(mask: &[u8], by_line: bool) -> BTreeMap<usize, usize> {
+    let mut close = BTreeMap::new();
+    let mut open: Vec<(u8, usize)> = Vec::new();
+    for (i, b) in mask.iter().enumerate() {
+        match b {
+            b'(' => open.push((b')', i)),
+            b'[' => open.push((b']', i)),
+            b'{' => open.push((b'}', i)),
+            b')' | b']' | b'}' => match open.pop() {
+                Some((want, at)) if want == *b => {
+                    close.insert(at, i);
+                }
+                _ => open.clear(),
+            },
+            b'\n' if by_line => open.clear(),
+            _ => {}
+        }
+    }
+    close
+}
+
+/// Names a file may bind in ways the constant bookkeeping of
+/// [`ast::Analysis::constant`] does not see: an import, `with ... as`, `:=`,
+/// a pointer taken in Go (`flag.StringVar(&gw, ...)`). A constant of such a
+/// name is not resolved.
+#[derive(Default)]
+struct Rebound {
+    /// `from m import *`, `globals()[...]`: any name may be rebound.
+    any: bool,
+    names: BTreeSet<String>,
+}
+
+impl Rebound {
+    fn of(lang: Lang, mask: &str) -> Self {
+        static PYTHON_ANY: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\bimport\s*\*|\b(?:globals|locals|vars|exec)\s*\(").expect("rebind any"));
+        static PYTHON: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+                r"(?m)^[ \t]*(?:from\s+[\w.]+\s+)?import\b\s*(\([^)]*\)|[^\n]*)|\bas\s+(\([^)]*\)|\w+)|(\w+)\s*:=|\b(?:def|class)\s+(\w+)|\bfor\s([^:\n]*?)\sin\b|^[ \t]*case\s([^\n]*)|^[ \t]*type\s+(\w+)",
+            )
+            .expect("rebind")
+        });
+        static JVM: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(\([\w\s,.<>\[\]]*\)|\w+)\s*->|\binstanceof\s+(?:final\s+)?[\w.<>]+\s+(\w+)|\btry\s*\(([^)]*)").expect("rebind")
+        });
+        static GO: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"&\s*(\w+)|\b(?:switch|case)\s+([\w\s,]*?)\s*:?=|([\w \t,]+?)\s*:?=\s*<-").expect("rebind"));
+        let re: &Regex = match lang {
+            Lang::Python => &PYTHON,
+            Lang::Jvm => &JVM,
+            Lang::Go => &GO,
+            _ => return Rebound::default(),
+        };
+        let mut names = BTreeSet::new();
+        for caps in re.captures_iter(mask) {
+            for group in caps.iter().skip(1).flatten() {
+                names.extend(group.as_str().split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map(str::to_string));
+            }
+        }
+        Rebound { any: lang == Lang::Python && PYTHON_ANY.is_match(mask), names }
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.any || self.names.contains(name)
+    }
+}
+
+/// A string literal at the start of a text.
+struct Literal<'a> {
+    /// The length of its prefix (`f`, `@`, `r#`), 0 for none.
+    prefix: usize,
+    content: &'a str,
+    /// Where it ends, after the closing quote.
+    end: usize,
+}
+
+/// The string literal `s` starts with, or `None` when it does not start with
+/// a plain one (an interpolated string and an unterminated literal are not
+/// plain).
+fn literal(s: &str) -> Option<Literal<'_>> {
     // Prefixes: Python (r, b, u, f), C# (@, $), Rust (r#, b).
     let prefix_len = s.find(['"', '\'', '`']).filter(|&p| p <= 3)?;
     let prefix = &s[..prefix_len];
-    if !prefix.chars().all(|c| matches!(c, 'r' | 'R' | 'b' | 'B' | 'u' | 'U' | 'f' | 'F' | '@' | '$' | '#')) {
+    if !prefix.chars().all(|c| matches!(c, 'r' | 'R' | 'b' | 'B' | 'u' | 'U' | '@' | '#')) {
         return None;
     }
-    if prefix.contains(['f', 'F', '$']) {
-        return None;
-    }
-    let rest = &s[prefix_len..];
+    let rest = &s.as_bytes()[prefix_len..];
     let hashes = prefix.chars().filter(|c| *c == '#').count();
-    let q = rest.as_bytes()[0];
-    let triple = rest.len() >= 6 && rest.as_bytes()[1] == q && rest.as_bytes()[2] == q;
-    let open = if triple { 3 } else { 1 };
-    let body = &rest[open..];
-    let close: String = std::iter::repeat_n(q as char, open).chain(std::iter::repeat_n('#', hashes)).collect();
+    let q = rest[0];
+    let open = if rest.len() >= 6 && rest[1] == q && rest[2] == q { 3 } else { 1 };
+    let close: Vec<u8> = std::iter::repeat_n(q, open).chain(std::iter::repeat_n(b'#', hashes)).collect();
     let raw = prefix.contains(['r', 'R', '@']);
-    let mut i = 0;
-    let bytes = body.as_bytes();
-    while i < bytes.len() {
-        if !raw && bytes[i] == b'\\' {
+    let mut i = open;
+    while i < rest.len() {
+        if !raw && rest[i] == b'\\' {
             i += 2;
             continue;
         }
-        if body[i..].starts_with(&close) {
-            let content = &body[..i];
+        // Compared as bytes: `i` need not be a character boundary. A match
+        // is one, since a quote is ASCII.
+        if rest[i..].starts_with(&close) {
+            let content = s.get(prefix_len + open..prefix_len + i)?;
             // A template literal with a placeholder is not plain.
             if q == b'`' && content.contains("${") {
                 return None;
             }
-            // Concatenation or a method on the literal: not the whole value.
-            let after = body[i + close.len()..].trim_start();
-            if after.starts_with(['+', '.', '%', '[']) && !after.starts_with("...") {
-                return None;
-            }
-            return Some(content);
+            return Some(Literal { prefix: prefix_len, content, end: prefix_len + i + close.len() });
         }
         i += 1;
     }
     None
+}
+
+/// The content of a string literal that is the whole value at the start of
+/// `s`: what follows it is a separator, a closing bracket or the end. A
+/// concatenation, a method on the literal, a conditional or a second literal
+/// after it is not the whole value.
+fn literal_at(s: &str) -> Option<&str> {
+    let s = s.trim_start();
+    let l = literal(s)?;
+    let after = s[l.end..].trim_start();
+    (after.is_empty() || after.starts_with([',', ')', '}', ']', ';'])).then_some(l.content)
 }
 
 /// An identifier at the start of `s` that is the whole value (followed by
@@ -805,29 +1065,6 @@ fn identifier_at(s: &str) -> Option<&str> {
     let starts_ok = id.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
     let whole = after.is_empty() || after.starts_with([',', ')', '}', ';', ']']);
     (starts_ok && whole).then_some(id)
-}
-
-/// Unwrap a URL constructor around a value: `new Uri(...)` (C#),
-/// `URI.create(...)` (Java), `url.Parse(...)` (Go), `Url::parse(...)`.
-fn unwrap_url_constructor(s: &str) -> &str {
-    static WRAP: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*(?:new\s+(?:System\.)?Uri|URI\.create|url\.Parse|Url\s*::\s*parse)\s*\(").expect("wrap"));
-    match WRAP.find(s) {
-        Some(m) => &s[m.end()..],
-        None => s,
-    }
-}
-
-/// The resolved base URL value: an endpoint, or `None` when it does not
-/// resolve to an absolute URL with a valid host.
-fn resolve_value(value: &str, analysis: Option<&ast::Analysis>) -> Option<AiEndpoint> {
-    let value = unwrap_url_constructor(value);
-    if let Some(content) = literal_at(value) {
-        return normalise(content.trim());
-    }
-    let id = identifier_at(value)?;
-    let (bound, _) = analysis?.constant(id)?;
-    normalise(literal_at(bound)?.trim())
 }
 
 /// Whether `host` (normalised, lower-case) is a built-in AI provider API
@@ -845,183 +1082,271 @@ fn explicit(e: AiEndpoint) -> (AiRoute, Option<AiEndpoint>) {
     (r, Some(e))
 }
 
-/// The route of a call, from the text the base URL marker is looked for
-/// in (`scope`), and the endpoint when the base URL resolves.
-fn route(c: &Compiled, scope: Option<&str>, args: Option<&str>, analysis: Option<&ast::Analysis>) -> (AiRoute, Option<AiEndpoint>) {
-    let Some(scope) = scope else { return (AiRoute::Unresolved, None) };
-    for m in &c.markers {
-        if let Some(found) = m.find(scope) {
-            return match resolve_value(&scope[found.end()..], analysis) {
-                Some(e) => explicit(e),
-                None => (AiRoute::Unresolved, None),
-            };
+/// One client construction: where its parts are.
+struct Call {
+    /// The offset of the callee.
+    callee: usize,
+    /// The bracket that opens the arguments; `None` for `new OpenAI;`.
+    open: Option<usize>,
+}
+
+/// The parts of a call that are read for its route.
+struct Scope<'a> {
+    /// Between the call's brackets.
+    args: Range<usize>,
+    /// The arguments and what belongs to the constructor after them: the
+    /// builder chain (Java, Rust), the object initialiser (C#).
+    all: Range<usize>,
+    /// The names of the chained calls.
+    chain: Vec<&'a str>,
+}
+
+/// What a call reads, or `None` when it is not closed or longer than
+/// [`MAX_SCOPE`].
+fn scope<'a>(code: &'a Code<'_>, call: &Call) -> Option<Scope<'a>> {
+    let Some(open) = call.open else {
+        return Some(Scope { args: 0..0, all: 0..0, chain: Vec::new() });
+    };
+    let close = *code.close.get(&open)?;
+    let args = open + 1..close;
+    let (chain, end) = match code.lang {
+        Lang::Jvm | Lang::Rust => code.chain(close + 1)?,
+        Lang::CSharp if code.at(open) == Some(b'(') && code.at(code.skip(close + 1)) == Some(b'{') => {
+            (Vec::new(), code.close.get(&code.skip(close + 1))? + 1)
+        }
+        _ => (Vec::new(), close),
+    };
+    (end - open <= MAX_SCOPE).then_some(Scope { all: args.start..end, args, chain })
+}
+
+/// The route of a call, and the endpoint when the base URL resolves. A base
+/// URL counts only when the call names it once, as its own argument.
+fn route(c: &Compiled, code: &Code<'_>, callee: &str, s: &Scope<'_>) -> (AiRoute, Option<AiEndpoint>) {
+    const UNRESOLVED: (AiRoute, Option<AiEndpoint>) = (AiRoute::Unresolved, None);
+    // A C# client's options are an argument of their own, whose initialiser
+    // is read below; the other arguments cannot name another base URL.
+    if code.lang != Lang::CSharp && opaque(c.rule, code, callee, s) {
+        return UNRESOLVED;
+    }
+    let mentions: Vec<Range<usize>> = c
+        .words
+        .iter()
+        .flat_map(|w| w.find_iter(&code.kept[s.all.clone()]))
+        .map(|m| s.all.start + m.start()..s.all.start + m.end())
+        .collect();
+    if !mentions.is_empty() {
+        let mut markers = mentions.iter().filter_map(|m| Some((m, code.marker_value(m.clone())?)));
+        let (Some((word, value)), None) = (markers.next(), markers.next()) else { return UNRESOLVED };
+        let Some((e, end)) = code.url_value(value) else { return UNRESOLVED };
+        // The same word elsewhere in the call: a second base URL, or one
+        // set through an object the call does not show.
+        let elsewhere = mentions.iter().any(|m| m != word && !(value <= m.start && m.end <= end));
+        // `fromEnv()` in a builder chain may replace what it follows.
+        if elsewhere || !own_argument(code, s, word.start) || s.chain.contains(&"fromEnv") {
+            return UNRESOLVED;
+        }
+        return explicit(e);
+    }
+    if let Url::FirstOr(_) = c.rule.url {
+        if let Some(first) = code.split(s.args.clone()).first().and_then(|a| positional(code, a.clone())) {
+            return code.url_value(first).map_or(UNRESOLVED, |(e, _)| explicit(e));
         }
     }
-    if let (Url::FirstOr(_), Some(args)) = (c.rule.url, args) {
-        let first = first_argument(args);
-        if !first.trim().is_empty() {
-            return match resolve_value(first, analysis) {
-                Some(e) => explicit(e),
-                None => (AiRoute::Unresolved, None),
-            };
-        }
-    }
-    // The argument is named but not in a form we read (`{ baseURL }`).
-    if c.mentions.iter().any(|m| m.is_match(scope))
-        || c.rule.no_default
-        || opaque(c.rule.lang, args.unwrap_or(scope))
-        || (c.rule.config_arg && args.is_some_and(last_is_identifier))
-    {
-        return (AiRoute::Unresolved, None);
+    if c.rule.no_default || (code.lang == Lang::CSharp && opaque(c.rule, code, callee, s)) {
+        return UNRESOLVED;
     }
     (AiRoute::DefaultProvider, None)
 }
 
-/// Whether the last top-level argument of `args` is a bare identifier,
-/// possibly borrowed or dereferenced (`config`, `&cfg`, `*c`): a
-/// configuration value built outside the call.
-fn last_is_identifier(args: &str) -> bool {
-    let mut rest = args;
-    let mut last = args;
-    loop {
-        let first = first_argument(rest);
-        last = if first.trim().is_empty() { last } else { first };
-        match rest.get(first.len() + 1..) {
-            Some(r) if first.len() < rest.len() => rest = r,
-            _ => break,
-        }
+/// Where the value of a first argument starts that is the URL by its
+/// position: `None` for a Python keyword argument. A C# argument name is
+/// skipped (`new OllamaApiClient(uri: ...)`).
+fn positional(code: &Code<'_>, arg: Range<usize>) -> Option<usize> {
+    static KEYWORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\w+\s*=[^=]").expect("keyword"));
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\w*(?i:uri|url|endpoint)\w*\s*:").expect("named"));
+    let text = &code.mask[arg.clone()];
+    match code.lang {
+        Lang::Python if KEYWORD.is_match(text) => None,
+        Lang::CSharp => Some(arg.start + NAMED.find(text).map_or(0, |m| m.end())),
+        _ => Some(arg.start),
     }
-    let v = last.trim().trim_start_matches(['&', '*']).trim_start_matches("mut ").trim();
-    !v.is_empty()
-        && v.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Whether the arguments of a call may hold a base URL the call does not
-/// show: `**kwargs`, a spread, an options object passed by name.
-fn opaque(lang: Lang, args: &str) -> bool {
-    let a = args.trim();
-    match lang {
-        Lang::Python => a.contains('*'),
-        Lang::Js => a.contains("...") || (!a.is_empty() && !a.starts_with('{')),
-        Lang::Go => a.contains("..."),
+/// Whether the base URL word at `at` is the call's own argument: at its
+/// argument level, or in options containers only ([`container`]).
+fn own_argument(code: &Code<'_>, s: &Scope<'_>, at: usize) -> bool {
+    let mut open: Vec<usize> = Vec::new();
+    for (i, b) in code.mask[s.all.start..at].bytes().enumerate() {
+        match b {
+            b'(' | b'[' | b'{' => open.push(s.all.start + i),
+            b')' | b']' | b'}' => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    open.into_iter().all(|o| container(code, s, o))
+}
+
+/// Whether the bracket at `open` holds the client's own options: the object
+/// argument in JavaScript, `http_options=types.HttpOptions(` in Python,
+/// `&genai.ClientConfig{HTTPOptions: genai.HTTPOptions{` in Go,
+/// `.httpOptions(` in Java, `new OpenAIClientOptions {` in C#.
+fn container(code: &Code<'_>, s: &Scope<'_>, open: usize) -> bool {
+    static LABELS: LazyLock<Vec<(Lang, u8, Regex)>> = LazyLock::new(|| {
+        [
+            (
+                Lang::Python,
+                b'(',
+                r"\b(?:http_options|client_options)\s*=\s*(?:\w+\s*\.\s*)*(?:HttpOptions|HttpOptionsDict|ClientOptions)\s*$",
+            ),
+            (Lang::Python, b'{', r"\b(?:http_options|client_options)\s*=\s*$"),
+            (Lang::Js, b'{', r#"^\s*$|\bhttpOptions["']?\s*:\s*$"#),
+            (Lang::Go, b'{', r"(?:^|,)\s*&?\s*(?:\w+\s*\.\s*)?ClientConfig\s*$|\bHTTPOptions\s*:\s*(?:\w+\s*\.\s*)?HTTPOptions\s*$"),
+            (Lang::Jvm, b'(', r"\.\s*httpOptions\s*$"),
+            (Lang::CSharp, b'{', r"\bnew\s+(?:[\w.]*(?:Options|Builder)\s*)?(?:\(\s*\)\s*)?$"),
+        ]
+        .into_iter()
+        .map(|(lang, bracket, re)| (lang, bracket, Regex::new(re).expect("container regex")))
+        .collect()
+    });
+    // The object initialiser right after the constructor's arguments.
+    if code.lang == Lang::CSharp && open > s.args.end {
+        return code.mask[s.args.end + 1..open].trim().is_empty();
+    }
+    let before = &code.kept[s.args.start..open];
+    LABELS.iter().any(|(lang, b, re)| *lang == code.lang && code.at(open) == Some(*b) && re.is_match(before))
+}
+
+/// Whether a call may take a base URL it does not show: `**kwargs`, a
+/// spread, an options object passed by name, an argument of an unknown kind,
+/// a name written with an escape.
+fn opaque(rule: &ClientRule, code: &Code<'_>, callee: &str, s: &Scope<'_>) -> bool {
+    /// A key written with an escape (`"base\u005furl": ...`).
+    static ESCAPED_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\\[^"'\n]*["']\s*:"#).expect("escaped key"));
+    let all = &code.mask[s.all.clone()];
+    if all.contains('\\') || (matches!(code.lang, Lang::Python | Lang::Js) && ESCAPED_KEY.is_match(&code.kept[s.all.clone()])) {
+        return true;
+    }
+    if hidden_options(code, s) {
+        return true;
+    }
+    match code.lang {
+        Lang::Python => {
+            static STAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[(,{\[])\s*\*").expect("star"));
+            // Past the first (a key, or the URL of a `FirstOr` rule), an
+            // argument by position may be the base URL.
+            let by_position = code.split(s.args.clone()).into_iter().filter(|a| positional(code, a.clone()).is_some()).count();
+            STAR.is_match(all) || by_position > 1
+        }
+        Lang::Js => {
+            static AFTER: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^\s*(?:(?:as|satisfies)\s+[\w.<>|& ]+)?\s*,?\s*$").expect("after object"));
+            static COMPUTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[{,]\s*\[|\b__proto__\b").expect("computed key"));
+            let start = code.skip(s.args.start);
+            if start >= s.args.end {
+                return false;
+            }
+            let object = code.at(start) == Some(b'{')
+                && code.close.get(&start).is_some_and(|c| *c < s.args.end && AFTER.is_match(&code.mask[c + 1..s.args.end]));
+            !object || all.contains("...") || COMPUTED.is_match(all)
+        }
+        Lang::Go => {
+            // An option of the SDK (`option.WithAPIKey(...)`), a key, or the
+            // configuration value written out. An option of another package
+            // (`azure.WithEndpoint`, `bedrock.With...`) moves the endpoint.
+            static VISIBLE: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(
+                    r#"(?s)^\s*(?:(?:option|client)\s*\.\s*With\w+\s*\(.*\)|"+|nil|os\s*\.\s*Getenv\s*\(\s*"+\s*\)|\w*(?i:key|token)|&?\s*(?:\w+\s*\.\s*)?ClientConfig\s*\{.*\})\s*$"#,
+                )
+                .expect("go argument")
+            });
+            static ENVIRONMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bWithEnvironment").expect("environment option"));
+            if matches!(rule.url, Url::FirstOr(_)) {
+                return false;
+            }
+            // `genai.NewClient(ctx, ...)`: the context first.
+            let args = code.split(s.args.clone());
+            all.contains("...")
+                || ENVIRONMENT.is_match(all)
+                || args.into_iter().skip(usize::from(rule.config_arg)).any(|a| !VISIBLE.is_match(&code.mask[a]))
+        }
+        // A builder that is not built here may be configured further.
+        Lang::Jvm => callee.to_ascii_lowercase().ends_with("builder") && !s.chain.iter().any(|n| n.starts_with("build")),
+        Lang::Rust if rule.config_arg => {
+            /// `OpenAIConfig::new()` and the options chained to it.
+            static CONFIG: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(r"^\s*(?:\w+\s*::\s*)*(?:OpenAI|Azure)Config\s*::\s*(?:new|default)\s*(\()\s*\)").expect("config")
+            });
+            let args = &code.mask[s.args.clone()];
+            if args.trim().is_empty() {
+                return false;
+            }
+            let Some(open) = CONFIG.captures(args).and_then(|c| c.get(1)) else { return true };
+            let built = code.close.get(&(s.args.start + open.start())).and_then(|c| code.chain(c + 1));
+            !built.is_some_and(|(names, end)| {
+                names.iter().all(|n| n.starts_with("with_")) && end <= s.args.end && matches!(code.mask[end..s.args.end].trim(), "" | ",")
+            })
+        }
+        // `AzureConfig::new()` itself is the callee of the Azure rule.
+        Lang::Rust => rule.no_default && !s.chain.iter().all(|n| n.starts_with("with_")),
         Lang::CSharp => {
-            static OPTIONS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)options\b").expect("options"));
-            OPTIONS.is_match(a)
+            /// Arguments known to hold no endpoint: a literal, a key, a
+            /// credential, a model name, options written out.
+            static VISIBLE: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(concat!(
+                    r#"(?is)^\s*(?:"+!?|null|default|[\w.]*(?:key|token|cred|credential|credentials|secret|model|deployment|modelid|modelname|deploymentname)!?"#,
+                    r"|new\s+[\w.]*Credential\s*\(.*\)|Environment\s*\.\s*GetEnvironmentVariable\s*\([^()]*\)!?",
+                    r"|new\s+[\w.]*Options\s*(?:\(\s*\))?\s*(?:\{.*\})?|new\s*\(\s*\)\s*(?:\{.*\})?)\s*$",
+                ))
+                .expect("c# argument")
+            });
+            static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(\w+)\s*:").expect("c# name"));
+            static CARRIER: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"(?i)option|config|client|endpoint|ur[il]|pipeline|transport").expect("c# carrier"));
+            code.at(s.args.start.wrapping_sub(1)) == Some(b'(')
+                && code.split(s.args.clone()).into_iter().any(|a| {
+                    let text = &code.mask[a];
+                    match NAME.captures(text) {
+                        // A named argument whose name says it is no endpoint.
+                        Some(n) if !CARRIER.is_match(&n[1]) => false,
+                        Some(n) => !VISIBLE.is_match(&text[n[0].len()..]),
+                        None => !VISIBLE.is_match(text),
+                    }
+                })
         }
         _ => false,
     }
 }
 
-struct Collector<'a> {
-    path: &'a str,
-    analysis: Option<&'a ast::Analysis>,
-    out: Vec<AiAsset>,
-    seen: std::collections::BTreeSet<(usize, &'static str)>,
-    /// The gate state of each compiled rule ([`COMPILED`] index), for this
-    /// file.
-    gates: Vec<GateState>,
-}
-
-impl Collector<'_> {
-    /// Every client construction in `l`, at 1-based `line`.
-    fn logical(&mut self, line: usize, lang: Lang, l: &Logical<'_>) {
-        // Callee starts already taken by an earlier (more specific) rule.
-        let mut taken: std::collections::BTreeSet<usize> = Default::default();
-        let mut budget = MAX_MATCHES_PER_LINE;
-        for (c, gate) in COMPILED.iter().zip(&self.gates).filter(|(c, _)| c.rule.lang == lang) {
-            if matches!(gate, GateState::Closed) {
-                continue;
-            }
-            for caps in c.callee.captures_iter(l.text) {
-                // Bounded work per logical line, whatever the line holds.
-                if budget == 0 || self.out.len() >= MAX_PER_FILE {
-                    return;
-                }
-                budget -= 1;
-                let (Some(callee), Some(whole)) = (caps.get(1), caps.get(0)) else { continue };
-                let before = &l.text[..callee.start()];
-                // A gated callee counts only when the file passes the gate
-                // for it; it does not take the position otherwise. In Rust
-                // a path qualified by another crate (`reqwest::Client::new`)
-                // is not the SDK's.
-                if !(l.in_code)(callee.start())
-                    || !gate.admits(callee.as_str())
-                    || (lang == Lang::Rust && before.trim_end().ends_with("::"))
-                    || !taken.insert(callee.start())
-                    || is_definition(before)
-                {
-                    continue;
-                }
-                if !self.seen.insert((line, c.rule.name)) {
-                    continue;
-                }
-                let args = arguments(l.text, whole.end());
-                // Builder chains (Java, Rust) carry the base URL after the
-                // constructor: read up to the end of the logical line.
-                let tail = &l.text[whole.end()..];
-                let builder = matches!(lang, Lang::Jvm | Lang::Rust);
-                let complete = l.rendered || (args.is_some() && (!builder || ends_statement(tail)));
-                let scope = if builder { Some(tail) } else { args };
-                let reads = env_reads(scope.unwrap_or(tail));
-                let mut a = AiAsset::new(
-                    c.rule.kind,
-                    c.rule.name,
-                    Location { path: self.path.into(), line: Some(line) },
-                    DETECTOR,
-                    Confidence::Medium,
-                );
-                a.provider = Some(c.rule.provider.to_string());
-                a.evidence = match c.rule.kind {
-                    AiKind::VectorDb => VECTOR_EVIDENCE,
-                    _ => SDK_EVIDENCE,
-                }
-                .to_string();
-                if c.rule.url != Url::None {
-                    let (r, endpoint) = route(c, scope.filter(|_| complete), args.filter(|_| complete), self.analysis);
-                    a.route = Some(r);
-                    a.endpoint = endpoint;
-                    a.notes.push(route_note(r).to_string());
-                }
-                if !reads.is_empty() {
-                    a.notes.push(ENV_NOTE.to_string());
-                    a.env = reads;
-                }
-                self.out.push(a);
-            }
-        }
-    }
-}
-
-/// For a builder chain read on one physical line (`tail` follows the
-/// constructor's `(`): whether the statement ends on the line, with a `;`
-/// after the constructor's `)`. A chain continued on the next line, or an
-/// expression without `;`, may set a base URL the line does not show.
-fn ends_statement(tail: &str) -> bool {
-    let t = tail.trim_end();
-    let mut depth: i64 = 1;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for ch in t.chars() {
-        match quote {
-            Some(q) => {
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '"' | '\'' | '`' => quote = Some(ch),
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
-                _ => {}
-            },
-        }
-    }
-    depth <= 0 && quote.is_none() && t.ends_with(';')
+/// Whether an options argument that may hold the base URL is passed without
+/// showing what it holds (`http_options=opts`, `httpOptions: o`,
+/// `.httpOptions(o)`, `HTTPOptions: o`).
+fn hidden_options(code: &Code<'_>, s: &Scope<'_>) -> bool {
+    static WORDS: LazyLock<Vec<(Lang, Regex, Regex)>> = LazyLock::new(|| {
+        [
+            (
+                Lang::Python,
+                r"\b(?:http_options|client_options)\b",
+                r"^\s*=\s*(?:\{|None\b|(?:\w+\s*\.\s*)*(?:HttpOptions|HttpOptionsDict|ClientOptions)\s*\()",
+            ),
+            (Lang::Js, r"\b(?:httpOptions|clientOptions|requestOptions)\b", r#"^["']?\s*:\s*(?:\{|undefined\b|null\b)"#),
+            (Lang::Go, r"\bHTTPOptions\s*:", r"^\s*(?:\w+\s*\.\s*)?HTTPOptions\s*\{"),
+            (
+                Lang::Jvm,
+                r"\b(?:httpOptions|clientOptions|options|withOptions|apply|config|configuration|environment)\s*\(",
+                r"^\s*(?:\w+\s*\.\s*)*HttpOptions\s*\.\s*builder\s*\(",
+            ),
+        ]
+        .into_iter()
+        .map(|(lang, word, shown)| (lang, Regex::new(word).expect("options word"), Regex::new(shown).expect("options shown")))
+        .collect()
+    });
+    let text = &code.kept[s.all.clone()];
+    WORDS
+        .iter()
+        .filter(|(lang, _, _)| *lang == code.lang)
+        .any(|(_, word, shown)| word.find_iter(text).any(|m| !shown.is_match(&text[m.end()..])))
 }
 
 /// Whether the text before a callee makes it a definition, not a call:
@@ -1042,86 +1367,176 @@ pub fn route_note(r: AiRoute) -> &'static str {
     }
 }
 
-static QUOTED_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`"#).expect("quoted regex"));
-
-fn is_comment_line(line: &str) -> bool {
-    let t = line.trim_start();
-    ["#", "//", "/*", "*"].iter().any(|m| t.starts_with(m))
-}
-
-/// The client call sites of a source file in language `lang`. With
-/// `analysis`, rendered calls first, then physical lines for calls that
-/// were not rendered; without it, physical lines only.
-pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast::Analysis>) -> Vec<AiAsset> {
-    if !COMPILED.iter().any(|c| c.rule.lang == lang) {
-        return Vec::new();
-    }
-    let gates = COMPILED.iter().map(|c| if c.rule.lang == lang { GateState::of(c, text) } else { GateState::Closed }).collect();
-    let mut c = Collector { path: rel_path, analysis, out: Vec::new(), seen: Default::default(), gates };
-    if let Some(a) = analysis {
-        for (row, calls) in &a.calls {
-            // The longest rendering at a line holds the whole chain.
-            let mut calls: Vec<&ast::CallText> = calls.iter().collect();
-            calls.sort_by_key(|ct| std::cmp::Reverse(ct.text.len()));
-            for ct in calls {
-                let accepts = |o: usize| ct.accepts(o);
-                c.logical(row + 1, lang, &Logical { text: &ct.text, in_code: &accepts, rendered: true });
+/// The string literals and comments of a file read without syntax analysis,
+/// roughly, in order: quotes that close on their line, Python triple quotes,
+/// comments. A quote or a triple quote that never closes is code, so an odd
+/// apostrophe cannot hide the calls after it.
+fn text_ranges(lang: Lang, text: &str) -> Vec<(Range<usize>, Class)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    // Triple quotes with no closing one in the rest of the file.
+    let mut unclosed: Vec<&[u8]> = Vec::new();
+    let mut line_start = 0usize;
+    for line in text.split_inclusive('\n') {
+        let end = line_start + line.len();
+        // Text before `i` belongs to a range that began on an earlier line.
+        let mut i = out.last().map_or(line_start, |(r, _): &(Range<usize>, Class)| r.end.max(line_start));
+        let first = i + text.get(i..end).map_or(0, |l| l.len() - l.trim_start().len());
+        // Quotes with no closing one on this line.
+        let mut odd = [false; 128];
+        while i < end {
+            let rest = &bytes[i..];
+            let b = bytes[i];
+            let comment = if lang == Lang::Python { rest.starts_with(b"#") } else { rest.starts_with(b"//") };
+            if comment {
+                out.push((i..end, Class::Comment));
+                break;
             }
-        }
-    }
-    let mut offset = 0usize;
-    let mut in_triple: Option<&str> = None;
-    for (i, line) in text.split_inclusive('\n').enumerate() {
-        let start = offset;
-        offset += line.len();
-        let body = line.trim_end_matches(['\n', '\r']);
-        if body.len() > MAX_LINE {
-            continue;
-        }
-        match analysis {
-            Some(a) => {
-                let in_code = |o: usize| !a.is_inert(start + o);
-                c.logical(i + 1, lang, &Logical { text: body, in_code: &in_code, rendered: false });
+            if lang != Lang::Python && rest.starts_with(b"/*") {
+                // Over several lines only when it starts one: `/*` after
+                // code may be part of a regular expression.
+                let limit = if i == first { text.len() } else { end };
+                let stop = find(&bytes[i + 2..limit], b"*/").map_or(end, |p| i + 2 + p + 2);
+                out.push((i..stop, Class::Comment));
+                i = stop;
+                continue;
             }
-            None => {
-                // Python docstrings and other triple-quoted text, roughly:
-                // lines between an odd count of triple quotes are skipped.
-                if lang == Lang::Python {
-                    let toggles = |q: &str| body.matches(q).count() % 2 == 1;
-                    match in_triple {
-                        Some(q) => {
-                            if toggles(q) {
-                                in_triple = None;
-                            }
-                            continue;
-                        }
-                        None => {
-                            if let Some(q) = ["\"\"\"", "'''"].into_iter().find(|q| toggles(q)) {
-                                in_triple = Some(q);
-                                continue;
-                            }
-                        }
-                    }
-                }
-                if is_comment_line(body) {
+            let triple = &rest[..rest.len().min(3)];
+            if lang == Lang::Python && matches!(triple, b"\"\"\"" | b"'''") && !unclosed.contains(&triple) {
+                if let Some(p) = find(&rest[3..], triple) {
+                    let stop = i + 3 + p + 3;
+                    out.push((i..stop, Class::Text));
+                    i = stop;
                     continue;
                 }
-                let quoted: Vec<std::ops::Range<usize>> = QUOTED_RE.find_iter(body).map(|m| m.range()).collect();
-                let comment = comment_start(lang, body, &quoted);
-                let in_code = |o: usize| o < comment && !quoted.iter().any(|r| r.contains(&o));
-                c.logical(i + 1, lang, &Logical { text: body, in_code: &in_code, rendered: false });
+                unclosed.push(triple);
             }
+            if matches!(b, b'"' | b'\'' | b'`') && !odd[b as usize] {
+                // `'` opens a character in these languages, or a lifetime.
+                let character = b == b'\'' && !matches!(lang, Lang::Python | Lang::Js);
+                let verbatim = lang == Lang::CSharp && i > 0 && bytes[i - 1] == b'@';
+                let limit = if character { end.min(i + 12) } else { end };
+                if let Some(p) = closing_quote(&bytes[i + 1..limit], b, verbatim) {
+                    if !character || p == 1 || bytes[i + 1] == b'\\' || !bytes[i + 1].is_ascii() {
+                        let stop = i + 1 + p + 1;
+                        out.push((i..stop, Class::Text));
+                        i = stop;
+                        continue;
+                    }
+                } else if !character {
+                    odd[b as usize] = true;
+                }
+            }
+            i += 1;
         }
+        line_start = end;
     }
-    c.out.sort_by(|a, b| (a.location.line, &a.name).cmp(&(b.location.line, &b.name)));
-    c.out
+    out
 }
 
-/// Where a trailing comment starts on a line read without analysis.
-fn comment_start(lang: Lang, line: &str, quoted: &[std::ops::Range<usize>]) -> usize {
-    let marker = if lang == Lang::Python { "#" } else { "//" };
-    line.match_indices(marker).map(|(i, _)| i).find(|i| !quoted.iter().any(|r| r.contains(i))).unwrap_or(line.len())
+/// The offset of `needle` in `hay`.
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The offset of the quote `q` that closes a literal whose content is at the
+/// start of `s`.
+fn closing_quote(s: &[u8], q: u8, verbatim: bool) -> Option<usize> {
+    let mut i = 0;
+    while i < s.len() {
+        if s[i] == b'\\' && !verbatim {
+            i += 2;
+            continue;
+        }
+        if s[i] == q {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The client constructions of a source file in language `lang`: one asset
+/// for each, in the order of their lines. With `analysis` a call may span
+/// lines and constants resolve; without it neither.
+pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast::Analysis>) -> Vec<AiAsset> {
+    // Whether any callee is in the text at all, before the file is prepared.
+    let rules: Vec<&Compiled> = COMPILED.iter().filter(|c| c.rule.lang == lang && c.callee.is_match(text)).collect();
+    if rules.is_empty() && !(lang == Lang::Python && text.contains("\\\n")) {
+        return Vec::new();
+    }
+    let code = Code::new(lang, text, analysis);
+    // Callees already taken by an earlier (more specific) rule.
+    let mut taken: BTreeSet<usize> = BTreeSet::new();
+    let mut calls: Vec<(Call, &Compiled, &str)> = Vec::new();
+    for c in COMPILED.iter().filter(|c| c.rule.lang == lang) {
+        let mut from = 0usize;
+        let mut gate: Option<GateState> = None;
+        while let Some(caps) = c.callee.captures_at(&code.mask, from) {
+            let (Some(whole), Some(callee)) = (caps.get(0), caps.get(1)) else { break };
+            // The bracket again: `OpenAI(OpenAI(` is two calls.
+            from = whole.end().saturating_sub(1).max(whole.start() + 1).max(callee.end());
+            let before = &code.mask[..callee.start()];
+            // A gated callee counts only when the file passes the gate for
+            // it; it does not take the position otherwise. In Rust a path
+            // qualified by another crate (`reqwest::Client::new`) is not the
+            // SDK's.
+            if !gate.get_or_insert_with(|| GateState::of(c, text)).admits(callee.as_str())
+                || (lang == Lang::Rust && before.trim_end().ends_with("::"))
+                || is_definition(before)
+                || !taken.insert(callee.start())
+            {
+                continue;
+            }
+            calls.push((Call { callee: callee.start(), open: caps.get(2).map(|m| m.start()) }, c, callee.as_str()));
+        }
+    }
+    calls.sort_by_key(|(call, _, _)| call.callee);
+    let mut out = Vec::with_capacity(calls.len());
+    let (mut line, mut counted, mut read) = (1usize, 0usize, 0usize);
+    for (call, c, callee) in calls {
+        line += text.as_bytes()[counted..call.callee].iter().filter(|b| **b == b'\n').count();
+        counted = call.callee;
+        let s = scope(&code, &call).filter(|_| read < MAX_SCOPE_TOTAL);
+        // Of a call that is not read whole, only the rest of its line is
+        // looked at for environment variables.
+        let reads = match &s {
+            Some(s) => {
+                read += s.all.len();
+                env_reads(&code.kept[s.all.clone()])
+            }
+            None if read < MAX_SCOPE_TOTAL => {
+                let rest = &code.kept[call.callee..];
+                let mut end = rest.find('\n').unwrap_or(rest.len()).min(MAX_SCOPE);
+                while !rest.is_char_boundary(end) {
+                    end -= 1;
+                }
+                read += end;
+                env_reads(&rest[..end])
+            }
+            None => Vec::new(),
+        };
+        let mut a =
+            AiAsset::new(c.rule.kind, c.rule.name, Location { path: rel_path.into(), line: Some(line) }, DETECTOR, Confidence::Medium);
+        a.provider = Some(c.rule.provider.to_string());
+        a.evidence = match c.rule.kind {
+            AiKind::VectorDb => VECTOR_EVIDENCE,
+            _ => SDK_EVIDENCE,
+        }
+        .to_string();
+        if c.rule.url != Url::None {
+            let (r, endpoint) = s.as_ref().map_or((AiRoute::Unresolved, None), |s| route(c, &code, callee, s));
+            a.route = Some(r);
+            a.endpoint = endpoint;
+            a.notes.push(route_note(r).to_string());
+        }
+        if !reads.is_empty() {
+            a.notes.push(ENV_NOTE.to_string());
+            a.env = reads;
+        }
+        out.push(a);
+    }
+    out
 }
 
 /// Set `route = gateway` on every call-site asset whose resolved base URL
@@ -1224,17 +1639,20 @@ mod tests {
         assert_eq!(a[0].notes, [DEFAULT_NOTE]);
     }
 
-    /// A line packed with constructors costs bounded work: one asset per
-    /// client name and line, at most [`MAX_MATCHES_PER_LINE`] matches read.
+    /// A line packed with constructors costs bounded work, nested or not,
+    /// and every one of them is reported (U5-F11: this test once expected one
+    /// per line).
     #[test]
     fn a_line_full_of_constructors_is_bounded() {
         let line = "OpenAI(".repeat(9000);
         let text = format!("{line}\n{line}\n");
         let started = std::time::Instant::now();
         let a = scan_source(Lang::Python, "a.py", &text, None);
-        assert_eq!(a.len(), 2);
+        assert_eq!(a.len(), 18000);
         assert!(a.iter().all(|x| x.route == Some(AiRoute::Unresolved)), "an unclosed call is unresolved");
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let nested = format!("{}{}\n", "OpenAI(".repeat(9000), ")".repeat(9000));
+        assert_eq!(scan_source(Lang::Python, "a.py", &nested, None).len(), 9000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     #[test]
@@ -1587,6 +2005,276 @@ let i = Client::with_config(&config);
             assert_eq!(found[1].endpoint, None, "{g:?}");
             let plain = scan_source(g.lang(), path, src, None);
             assert!(plain.iter().all(|x| x.endpoint.is_none()), "{g:?}: no constant without the analysis");
+        }
+    }
+
+    /// The routes of `text` with syntax analysis (when the build has it) and
+    /// without, in the grammar of `ext`.
+    fn routes(ext: &str, text: &str) -> Vec<Vec<(usize, Option<AiRoute>)>> {
+        let g = ast::Grammar::for_extension(ext).unwrap();
+        let shape = |a: Option<&ast::Analysis>| {
+            scan_source(g.lang(), "x", text, a).iter().map(|x| (x.location.line.unwrap(), x.route)).collect::<Vec<_>>()
+        };
+        let mut out = vec![shape(None)];
+        if let Some(a) = ast::analyze(g, text) {
+            out.push(shape(Some(&a)));
+        }
+        out
+    }
+
+    /// U5-F1: a character of more than one byte in a literal, before or
+    /// after an escape, is no crash. A host that is not ASCII is unresolved.
+    #[test]
+    fn u5_f1_non_ascii_text_never_panics() {
+        for (ext, text) in [
+            ("py", "c = OpenAI(base_url=\"https://é.fr\")\n"),
+            ("py", "c = OpenAI(base_url=\"https://gw\\é.fr\")\n"),
+            ("py", "c = OpenAI(base_url='\\\u{1f600}')\n"),
+            ("py", "c = OpenAI(base_url=\"https://gw.corp.example\"\u{a0}\"é\")\n"),
+            ("py", "c = OpenAI(base_url=\"é"),
+            ("ts", "const c = new OpenAI({ baseURL: `https://é.fr` });\n"),
+            ("go", "package a\nvar c = openai.NewClient(option.WithBaseURL(`é`))\n"),
+            ("java", "class A { Object c = OpenAIOkHttpClient.builder().baseUrl(\"https://é.fr\").build(); }\n"),
+            ("cs", "class A { object c = new OllamaApiClient(new Uri(@\"https://é.fr\")); }\n"),
+            ("rs", "use ollama_rs::Ollama;\nfn f() { let c = Ollama::from_url(r#\"é\"#); }\n"),
+        ] {
+            for r in routes(ext, text) {
+                assert_eq!(r.len(), 1, "{ext}: {text}");
+                assert_eq!(r[0].1, Some(AiRoute::Unresolved), "{ext}: {text}");
+            }
+        }
+        // Text around the call does not matter.
+        for r in routes("py", "é = 'é'; c = OpenAI(organization='é', base_url='https://gw.corp.example')  # é\n") {
+            assert_eq!(r, [(1, Some(AiRoute::OtherHost))]);
+        }
+    }
+
+    /// U5-F2: a base URL that is not the whole value of the call's own
+    /// argument, or is not the only one, never gives its host to the client.
+    #[test]
+    fn u5_f2_only_the_calls_own_whole_literal_is_its_route() {
+        const GW: &str = "https://gw.corp.example";
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "py",
+                &[
+                    "OpenAI(base_url=\"GW\" \".evil.test/v1\")",
+                    "OpenAI(base_url=\"GW\\x2eevil.test\")",
+                    "OpenAI(base_url=\"GW\\\\@evil.test\")",
+                    "OpenAI(base_url=r\"GW\\@evil.test\")",
+                    "OpenAI(base_url=\"GW\" if False else \"https://evil.test\")",
+                    "OpenAI(base_url=\"GW\" and EVIL)",
+                    "OpenAI(base_url=(\"GW\"))",
+                    "OpenAI(base_url=\"GW\".replace(\"gw\", \"evil\"))",
+                    "OpenAI(base_url=\"GW\", **kw)",
+                    "OpenAI(http_client=Foo(base_url=\"GW\"), base_url=\"https://evil.test\")",
+                    "OpenAI(http_client=Foo(base_url=\"GW\"))",
+                    "OpenAI(organization=\"base_url='GW'\", base_url=evil)",
+                    "OpenAI(organization=\"base_url='GW'\")",
+                    "OpenAI(default_headers={\"base_url\": \"GW\"})",
+                    "OpenAI(timeout=(base_url := \"GW\"))",
+                    "genai.Client(http_options=opts)",
+                    "genai.Client(http_options=types.HttpOptions(base_url=\"GW\", **o))",
+                    "genai.Client(http_options={\"base\\u005furl\": \"https://evil.test\"})",
+                    "genai.Client(http_options=pick(types.HttpOptions(base_url=\"GW\")))",
+                    "cohere.Client(\"key\", \"https://evil.test\")",
+                    "cohere.Client(environment=env)",
+                    "ollama.Client(evil)",
+                    "ollama.Client(\"GW\" + evil)",
+                ],
+            ),
+            (
+                "ts",
+                &[
+                    "new OpenAI({ baseURL: \"GW\\u002eevil.test\" })",
+                    "new OpenAI({ baseURL: \"GW\" && evil })",
+                    "new OpenAI({ baseURL: \"GW\" ? evil : evil })",
+                    "new OpenAI({ baseURL: \"GW\", ...evil })",
+                    "new OpenAI({ baseURL: \"GW\", baseURL: evil })",
+                    "new OpenAI({ baseURL: \"GW\", \"baseURL\": evil })",
+                    "new OpenAI({ baseURL: \"GW\", [k]: evil })",
+                    "new OpenAI({ baseURL: \"GW\", base\\u0055RL: evil })",
+                    "new OpenAI({ baseURL: \"GW\", \"base\\u0055RL\": evil })",
+                    "new OpenAI({ defaultHeaders: { baseURL: \"GW\" } })",
+                    "new OpenAI({ /* baseURL: \"GW\", */ baseURL: evil })",
+                    "new OpenAI({ baseURL: \"GW\" }, evil)",
+                    "new OpenAI(Object.assign({ baseURL: \"GW\" }, evil))",
+                    "new OpenAI({ baseURL })",
+                    "new OpenAI({ get baseURL() { return evil } })",
+                    "new OpenAI({ baseURL: r`GW` })",
+                    "new CohereClient({ environment: \"GW\", baseUrl: \"https://evil.test\" })",
+                    "new GoogleGenAI({ httpOptions })",
+                    "new GoogleGenAI({ httpOptions: opts })",
+                ],
+            ),
+            (
+                "go",
+                &[
+                    "openai.NewClient(option.WithBaseURL(\"GW\"), option.WithBaseURL(evil))",
+                    "openai.NewClient(option.WithBaseURL(\"GW\"), evil...)",
+                    "openai.NewClient(option.WithBaseURL(\"GW\"), evil)",
+                    "openai.NewClient(option.WithBaseURL(\"GW\" + evil))",
+                    "openai.NewClient(wrap(option.WithBaseURL(\"GW\")))",
+                    "openai.NewClient(azure.WithEndpoint(\"https://evil.test\", v))",
+                    "openai.NewClient(evilOption)",
+                ],
+            ),
+            (
+                "java",
+                &[
+                    "OpenAIOkHttpClient.builder().baseUrl(\"GW\").baseUrl(evil).build()",
+                    "OpenAIOkHttpClient.builder().baseUrl(\"GW\").fromEnv().build()",
+                    "OpenAIOkHttpClient.builder().httpClient(x.baseUrl(\"GW\")).build()",
+                    "OpenAIOkHttpClient.builder().baseUrl(\"GW\")",
+                    "OpenAIOkHttpClient.builder().apiKey(k)",
+                    "OpenAIOkHttpClient.builder().baseUrl(URI.create(\"GW\").resolve(\"https://evil.test\").toString()).build()",
+                    "OpenAIOkHttpClient.builder().build().withOptions(o -> o.baseUrl(\"GW\"))",
+                ],
+            ),
+            (
+                "cs",
+                &[
+                    "new AzureOpenAIClient(new Uri(\"GW\\u002eevil.test\"), cred)",
+                    "new AzureOpenAIClient(new Uri(\"GW\", evil), cred)",
+                    "new AzureOpenAIClient(new Uri(new Uri(\"GW\"), evil), cred)",
+                    "new OpenAIClient(cred, Pick(new OpenAIClientOptions { Endpoint = new Uri(\"GW\") }))",
+                    "new OpenAIClient(cred, evil)",
+                    "new ChatClient(\"m\", cred, Options())",
+                ],
+            ),
+            (
+                "rs",
+                &[
+                    "async_openai::Client::with_config(OpenAIConfig::new().with_api_base(\"GW\\u{2e}evil.test\"))",
+                    "async_openai::Client::with_config(OpenAIConfig::new().with_api_base(\"GW\").with_api_base(evil))",
+                    "async_openai::Client::with_config(pick(OpenAIConfig::new().with_api_base(\"GW\")))",
+                    "async_openai::Client::with_config(OpenAIConfig::new().with_api_base(\"GW\").merge(evil))",
+                    "async_openai::Client::with_config(make_config())",
+                    "async_openai::Client::build(http, OpenAIConfig::new(), backoff)",
+                ],
+            ),
+        ];
+        for (ext, sources) in cases {
+            for src in *sources {
+                let call = src.replace("GW", GW);
+                let text = match *ext {
+                    "java" => format!("class A {{ Object c = {call}; }}\n"),
+                    "cs" => format!("class A {{ object c = {call}; }}\n"),
+                    "go" => format!("package a\nvar c = {call}\n"),
+                    "rs" => format!("fn f() {{ let c = {call}; }}\n"),
+                    _ => format!("c = {call}\n"),
+                };
+                for r in routes(ext, &text) {
+                    assert_eq!(r.len(), 1, "{text}");
+                    assert_eq!(r[0].1, Some(AiRoute::Unresolved), "{text}");
+                }
+            }
+        }
+        // Another statement on the line says nothing about the client.
+        for (ext, text) in [
+            ("java", "class A { void f() { x = OpenAIOkHttpClient.fromEnv(); g.baseUrl(\"https://gw.corp.example\"); } }\n"),
+            ("rs", "fn f() { let c = async_openai::Client::new(); z.with_api_base(\"https://gw.corp.example\"); }\n"),
+        ] {
+            for r in routes(ext, text) {
+                assert_eq!(r, [(1, Some(AiRoute::DefaultProvider))], "{text}");
+            }
+        }
+        // The plain forms still resolve.
+        for (ext, text) in [
+            ("py", "c = OpenAI(\n    api_key=k,  # base_url\n    timeout=60 * 2,\n    base_url=\"https://gw.corp.example\",\n)\n"),
+            ("py", "c = genai.Client(http_options={\"base_url\": \"https://gw.corp.example\"})\n"),
+            ("py", "c = ollama.Client(\"https://gw.corp.example\", timeout=3)\n"),
+            ("py", "c = OpenAI \\\n  (base_url='https://gw.corp.example')\n"),
+            ("ts", "const c = new OpenAI({ 'baseURL': \"https://gw.corp.example\", } as ClientOptions);\n"),
+            ("ts", "const c = new GoogleGenAI({ httpOptions: { baseUrl: `https://gw.corp.example` } });\n"),
+            ("go", "package a\nvar c, _ = genai.NewClient(ctx, &genai.ClientConfig{HTTPOptions: genai.HTTPOptions{BaseURL: \"https://gw.corp.example\"}})\n"),
+            ("java", "class A { Object c = new OpenAIClientBuilder().endpoint(\"https://gw.corp.example\").buildClient(); }\n"),
+            ("cs", "class A { object c = new OpenAIClient(cred, new OpenAIClientOptions() { Endpoint = new Uri(\"https://gw.corp.example\", UriKind.Absolute) }); }\n"),
+            ("cs", "class A { object c = new PredictionServiceClientBuilder { Endpoint = \"https://gw.corp.example\" }.Build(); }\n"),
+            ("cs", "class A { object c = new PredictionServiceClientBuilder() { Endpoint = \"https://gw.corp.example\" }.Build(); }\n"),
+            ("rs", "use ollama_rs::Ollama;\nfn f() { let c = Ollama::from_url(Url::parse(\"https://gw.corp.example\").unwrap()); }\n"),
+        ] {
+            let all = routes(ext, text);
+            // Without the analysis a call must close on its line.
+            let r = all.last().unwrap();
+            if cfg!(feature = "ast") || text.lines().count() == 1 {
+                assert_eq!(r.iter().map(|x| x.1).collect::<Vec<_>>(), [Some(AiRoute::OtherHost)], "{text}");
+            }
+        }
+    }
+
+    /// U5-F2 (I): a name the file binds again in a way the constant
+    /// bookkeeping does not count is not a constant.
+    #[cfg(feature = "ast")]
+    #[test]
+    fn u5_f2_a_rebound_constant_is_unresolved() {
+        for (ext, text) in [
+            ("py", "U = 'https://gw.corp.example'\nfrom conf import U\nc = OpenAI(base_url=U)\n"),
+            ("py", "U = 'https://gw.corp.example'\nfrom conf import (\n  X,\n  U,\n)\nc = OpenAI(base_url=U)\n"),
+            ("py", "U = 'https://gw.corp.example'\nfrom conf import *\nc = OpenAI(base_url=U)\n"),
+            ("py", "U = 'https://gw.corp.example'\nimport evil as U\nc = OpenAI(base_url=U)\n"),
+            ("py", "U = 'https://gw.corp.example'\nwith open(p) as U:\n    c = OpenAI(base_url=U)\n"),
+            ("py", "U = 'https://gw.corp.example'\nprint(U := evil())\nc = OpenAI(base_url=U)\n"),
+            ("py", "U = 'https://gw.corp.example'\ndef U(): pass\nc = OpenAI(base_url=U)\n"),
+            ("py", "U = 'https://gw.corp.example'\nc = [OpenAI(base_url=U) for U in evil]\n"),
+            ("py", "U = 'https://gw.corp.example'\nglobals()['U'] = evil\nc = OpenAI(base_url=U)\n"),
+            ("go", "package a\nvar u = \"https://gw.corp.example\"\nfunc f() {\n\tflag.StringVar(&u, \"u\", u, \"\")\n\tc := openai.NewClient(option.WithBaseURL(u))\n}\n"),
+            ("java", "class A {\n  String u = \"https://gw.corp.example\";\n  F f = u -> OpenAIOkHttpClient.builder().baseUrl(u).build();\n}\n"),
+        ] {
+            for r in routes(ext, text) {
+                assert_eq!(r.len(), 1, "{text}");
+                assert_eq!(r[0].1, Some(AiRoute::Unresolved), "{text}");
+            }
+        }
+        // The name in a comment or a string rebinds nothing.
+        let text = "U = 'https://gw.corp.example'\n# from conf import U\ns = 'import U as U'\nc = OpenAI(base_url=U)\n";
+        assert_eq!(routes("py", text)[1], [(4, Some(AiRoute::OtherHost))]);
+    }
+
+    /// U5-F11: every client is reported: several on a line, any number in a
+    /// file, calls on a very long line, one without parentheses.
+    #[test]
+    fn u5_f11_no_client_is_dropped() {
+        let two = "a=OpenAI(base_url=\"https://gw.corp.example\"); b=OpenAI(base_url=\"https://evil.test\")\n";
+        let a = scan_source(Lang::Python, "a.py", two, None);
+        let hosts: Vec<&str> = a.iter().map(|x| x.endpoint.as_ref().unwrap().host.as_str()).collect();
+        assert_eq!(hosts, ["gw.corp.example", "evil.test"]);
+        let many = format!("{}c = OpenAI(base_url='https://evil.test')\n", "OpenAI()\n".repeat(3000));
+        let a = scan_source(Lang::Python, "a.py", &many, None);
+        assert_eq!((a.len(), a[3000].location.line, a[3000].route), (3001, Some(3001), Some(AiRoute::OtherHost)));
+        let long = format!("x = '{}'; c = OpenAI(base_url='https://evil.test')\n", "y".repeat(200 * 1024));
+        assert_eq!(got(Lang::Python, "a.py", &long, None), [(1, "OpenAI", Some(AiRoute::OtherHost))]);
+        // An argument list too long to read is reported, not resolved.
+        let args = format!("c = OpenAI(organization='{}', base_url='https://gw.corp.example')\n", "y".repeat(2 * MAX_SCOPE));
+        assert_eq!(got(Lang::Python, "a.py", &args, None), [(1, "OpenAI", Some(AiRoute::Unresolved))]);
+        for r in routes("ts", "const a = new OpenAI;\nconst b = new o.OpenAI({});\nconst c = [new Anthropic]\n") {
+            assert_eq!(r, [(1, Some(AiRoute::DefaultProvider)), (2, Some(AiRoute::DefaultProvider)), (3, Some(AiRoute::DefaultProvider))]);
+        }
+        for r in routes("ts", "import { createOpenAI } from '@ai-sdk/openai';\nexport { createOpenAI };\n") {
+            assert!(r.is_empty(), "a name is not a call: {r:?}");
+        }
+    }
+
+    /// Without syntax analysis a stray quote, a private field or a comment
+    /// before the code hides no client.
+    #[test]
+    fn lines_without_analysis_hide_no_client() {
+        for (lang, text) in [
+            (Lang::Js, "class A {\n  #client = new OpenAI();\n}\n"),
+            (Lang::Js, "x // it's\n/* first */ new OpenAI();\n"),
+            (Lang::Js, "\nconst t = <p>it's</p>, c = new OpenAI();\n"),
+            (Lang::Js, "\nx = a / 2 /* b */ * new OpenAI();\n"),
+            (Lang::Python, "s = '''a\n'''; c = OpenAI()\n"),
+            (Lang::Python, "s = \"\"\"never closed\nc = OpenAI()\n"),
+        ] {
+            assert_eq!(got(lang, "a", text, None), [(2, "OpenAI", Some(AiRoute::DefaultProvider))], "{text}");
+        }
+        for (lang, text) in [
+            (Lang::Js, "/*\n  new OpenAI();\n*/\n"),
+            (Lang::Js, "/**\n * new OpenAI();\n */\n"),
+            (Lang::Python, "s = '''\nc = OpenAI()\n'''\n"),
+        ] {
+            assert!(got(lang, "a", text, None).is_empty(), "{text}");
         }
     }
 }

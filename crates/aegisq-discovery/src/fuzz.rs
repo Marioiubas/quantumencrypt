@@ -673,7 +673,10 @@ fn check_ai_credential(a: &aegisq_core::AiAsset) {
     assert!(names.contains(&a.name.as_str()), "credential name {:?}", a.name);
     assert!(a.detector.starts_with("ai.credential."), "credential detector {:?}", a.detector);
     for n in &a.notes {
-        assert!([credentials::PLACEHOLDER_NOTE, credentials::GOOGLE_NOTE].contains(&n.as_str()), "credential note {n:?}");
+        assert!(
+            [credentials::PLACEHOLDER_NOTE, credentials::GOOGLE_NOTE, credentials::MORE_NOTE].contains(&n.as_str()),
+            "credential note {n:?}"
+        );
     }
     assert!(a.endpoint.is_none() && a.version.is_none() && a.purl.is_none() && a.package.is_none() && a.env.is_empty());
 }
@@ -739,8 +742,10 @@ pub fn fuzz_ai_endpoint_url(data: &[u8]) {
         assert!(lower.contains(&e.host), "host {:?} is not text of the input", e.host);
         assert_eq!(endpoint::normalise(&e.to_string()).as_ref(), Some(&e), "not idempotent");
     }
-    let mut assets = endpoint::scan_config("fuzz.yaml", &text, true);
-    assets.extend(endpoint::scan_source("fuzz.rb", &text, None));
+    let mut w = Vec::new();
+    let mut assets = endpoint::scan_config("fuzz.yaml", &text, true, &mut w);
+    assets.extend(endpoint::scan_source("fuzz.rb", &text, None, &mut w));
+    check_ai_warnings(&w);
     assert!(assets.len() <= 2 * endpoint::MAX_PER_FILE);
     for a in &assets {
         assert!(a.notes.iter().all(|n| [endpoint::PLAIN_HTTP_NOTE, endpoint::MODEL_NOTE].contains(&n.as_str())), "{:?}", a.notes);
@@ -798,20 +803,9 @@ pub fn fuzz_mcp_config(data: &[u8]) {
     };
     check_ai_warnings(&w);
     let lines = text.lines().count();
-    let notes = [
-        mcp::NOTE_PLAIN_HTTP,
-        mcp::NOTE_NPX_UNPINNED,
-        mcp::NOTE_UVX_UNPINNED,
-        mcp::NOTE_DOCKER_UNPINNED,
-        mcp::NOTE_ENV_CREDENTIAL,
-        mcp::NOTE_HEADER_CREDENTIAL,
-        mcp::NOTE_URL_DROPPED,
-        mcp::NOTE_TRUNCATED,
-        mcp::NOTE_COMMAND_DROPPED,
-        mcp::NOTE_PACKAGE_DROPPED,
-    ];
     let servers = assets.iter().filter(|a| a.kind == AiKind::McpServer).count();
-    assert!(servers <= mcp::MAX_SERVERS);
+    // A server has an asset for each further package and address.
+    assert!(servers <= mcp::MAX_SERVERS * (mcp::MAX_ARGS + 3));
     for a in &assets {
         assert_eq!(a.location.path, name);
         if let Some(l) = a.location.line {
@@ -837,10 +831,11 @@ pub fn fuzz_mcp_config(data: &[u8]) {
         }
         assert!(a.env.len() <= mcp::MAX_NAMES && a.headers.len() <= mcp::MAX_NAMES);
         for n in a.env.iter().chain(&a.headers) {
-            assert!(n.chars().count() <= 128 && !n.chars().any(char::is_control), "name {n:?}");
+            assert!((1..=128).contains(&n.len()) && n.chars().all(|c| c.is_ascii_graphic()), "name {n:?}");
+            assert!(crate::ai::credentials::value_pattern(n).is_none(), "a key as a name");
         }
         for n in &a.notes {
-            assert!(notes.contains(&n.as_str()), "note {n:?}");
+            assert!(mcp::NOTES.contains(&n.as_str()), "note {n:?}");
         }
         if let Some(e) = &a.endpoint {
             assert!(!e.host.contains(['@', '/', '?', '#']), "endpoint {e}");

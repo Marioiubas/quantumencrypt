@@ -299,3 +299,23 @@ fn random_text_is_recognised() {
         assert!(missed <= 4 * missed_per_mille, "{name} of {len}: {missed} of 4000 not recognised");
     }
 }
+
+/// A key was looked for after the first eight slashes only, and not after a
+/// backslash when its prefix starts like an escaped line end (`\r8_`).
+#[test]
+fn a_key_deep_in_a_path_or_after_a_backslash_is_masked() {
+    let body = "Q7mZ2vK9pL4xR8nW3tB6yH1cJ5dF0gS9wE4uT";
+    for before in ["a/b/c/d/e/f/g/h/i/j/k/", "1+2+3+4+5+6+7+8+9+10+", "C:\\x\\"] {
+        for prefix in ["sk-ant-", "hf_", "r8_", "npm_"] {
+            let out = mask_secrets(&format!("{before}{prefix}{body}")).into_owned();
+            assert!(!out.contains(&body[..8]), "{before}{prefix}: {out}");
+        }
+    }
+    // The cost stays linear.
+    for piece in ["/eyJ", "+sk-", "/a", "\\r8_", "/eyJabcdefgh"] {
+        let text = piece.repeat(1 << 18);
+        let started = std::time::Instant::now();
+        mask_secrets(&text);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{piece}: {:?}", started.elapsed());
+    }
+}

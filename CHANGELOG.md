@@ -38,6 +38,13 @@ The reports are in docs/review/ai/2026-12-23/. The fixes make a new candidate, w
 - **Evidence** of a chained call has no space before the dot, and a match in a chain is reported on its own line.
 - **A scan that was complete can now be incomplete**, and then fails a gate with `--fail-on`: source code with NUL bytes, repositories with `*.tfvars` or `terragrunt.hcl`, images whose manifest does not match its digest, signed JARs (their PKCS#7 signature files are not read), and key files in forms AegisQ does not read.
 
+### AI discovery after the review (experimental)
+
+- One file can no longer end an AI scan, and an AI file that is not read, or not in full, makes the scan incomplete (`--fail-on-incomplete`).
+- Call sites: `gateway` needs one whole literal or once-bound constant as the call's own base URL; every client is reported.
+- MCP: a tolerant reader; each package and address of a server is listed; `pinned` needs one registry name with one exact version; local paths, aliases, URLs, launchers given by path and other package indexes are never a pinned registry package.
+- Policy: an MCP server that runs a command is approved by its package only, and any address beside it must be approved too. **A gate that passed before can now fail.**
+
 ### Data policy: a project can no longer loosen its org (experimental)
 
 - The review of 2026-12-23 found project files that the resolver accepted and that loosened the org policy. An effective policy now carries its org policy word for word (`resolved_from.parent`), and the engine decides every request by both; the more restrictive decision stands. **Effective policies written before must be resolved again.**

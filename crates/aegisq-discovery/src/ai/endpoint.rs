@@ -24,6 +24,7 @@
 //! per rule.
 
 use crate::ast;
+use aegisq_core::untrusted::safe_identifier;
 use aegisq_core::{AiAsset, AiEndpoint, AiKind, Confidence, Location};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -48,7 +49,9 @@ pub const MODEL_NOTE: &str = "model identifiers are heuristic; excluded from def
 /// `scheme://host[:port]...` with a scheme of letters, digits, `+ . -` (at
 /// most 16), a host of DNS labels (`[a-z0-9-]`, 1 to 63 bytes each, at most
 /// 253 in all, one trailing dot dropped) or a bracketed IPv6 literal, and a
-/// port from 1 to 65535. Percent-encoded or non-ASCII hosts are refused.
+/// port from 1 to 65535. Percent-encoded or non-ASCII hosts are refused, and
+/// so is a host that holds an API key or token by its form: the host is all
+/// of a URL that is reported (U5-F4).
 pub fn normalise(url: &str) -> Option<AiEndpoint> {
     if url.len() > MAX_URL {
         return None;
@@ -65,6 +68,10 @@ pub fn normalise(url: &str) -> Option<AiEndpoint> {
     // Userinfo ends at the last `@` of the authority.
     let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let (host, port) = split_host_port(hostport)?;
+    // Lower-cased a key no longer works, but most of it would still show.
+    if [hostport, &host].iter().any(|h| safe_identifier(h, MAX_URL) != **h || super::credentials::value_pattern(h).is_some()) {
+        return None;
+    }
     Some(AiEndpoint { scheme: scheme.to_ascii_lowercase(), host, port })
 }
 
@@ -268,23 +275,41 @@ pub fn is_config(file_name: &str, ext: Option<&str>) -> bool {
 
 struct Collector<'a> {
     path: &'a str,
+    /// An asset was left out for [`MAX_PER_FILE`].
+    truncated: bool,
     out: Vec<AiAsset>,
     seen: std::collections::BTreeSet<(usize, AiKind, String)>,
 }
 
-impl Collector<'_> {
-    /// Whether [`MAX_PER_FILE`] assets were collected: the scan stops.
+impl<'a> Collector<'a> {
+    fn new(path: &'a str) -> Self {
+        Collector { path, truncated: false, out: Vec::new(), seen: Default::default() }
+    }
+
+    /// Whether more than [`MAX_PER_FILE`] assets were found: the scan stops.
     fn full(&self) -> bool {
-        self.out.len() >= MAX_PER_FILE
+        self.truncated
+    }
+
+    /// The assets, with a warning when some were left out.
+    fn finish(self, warnings: &mut Vec<String>) -> Vec<AiAsset> {
+        if self.truncated {
+            warnings.push(format!("more than {MAX_PER_FILE} AI endpoints and models; the rest are not reported"));
+        }
+        self.out
     }
 
     fn push(&mut self, a: AiAsset) {
-        if self.out.len() >= MAX_PER_FILE {
+        let key = (a.location.line.unwrap_or(0), a.kind, a.name.clone());
+        if self.seen.contains(&key) {
             return;
         }
-        if self.seen.insert((a.location.line.unwrap_or(0), a.kind, a.name.clone())) {
-            self.out.push(a);
+        if self.out.len() >= MAX_PER_FILE {
+            self.truncated = true;
+            return;
         }
+        self.seen.insert(key);
+        self.out.push(a);
     }
 
     fn endpoint(&mut self, line: usize, ctx: Context, host: &str, endpoint: Option<AiEndpoint>, rule: &HostRule) {
@@ -408,23 +433,19 @@ fn is_comment_line(line: &str) -> bool {
 
 static ANY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s).+").expect("any"));
 
-/// Lines longer than this are skipped by the line-based readers (source
-/// without syntax analysis, configuration files).
-pub const MAX_LINE: usize = 64 * 1024;
-
 /// The endpoint and model assets of a source file: in the string literals
 /// of `analysis` when there is one, else in quoted text of lines that are
-/// not comments.
-pub fn scan_source(rel_path: &str, text: &str, analysis: Option<&ast::Analysis>) -> Vec<AiAsset> {
+/// not comments. More than [`MAX_PER_FILE`] assets is a warning.
+pub fn scan_source(rel_path: &str, text: &str, analysis: Option<&ast::Analysis>, warnings: &mut Vec<String>) -> Vec<AiAsset> {
     match analysis {
-        Some(a) => scan_literals(rel_path, text, a.string_literal_matches(text, &ANY_RE)),
+        Some(a) => scan_literals(rel_path, text, a.string_literal_matches(text, &ANY_RE), warnings),
         None => {
-            let mut c = Collector { path: rel_path, out: Vec::new(), seen: Default::default() };
+            let mut c = Collector::new(rel_path);
             for (i, line) in text.lines().enumerate() {
                 if c.full() {
                     break;
                 }
-                if is_comment_line(line) || line.len() > MAX_LINE {
+                if is_comment_line(line) {
                     continue;
                 }
                 let model_key = names_model_key(line);
@@ -434,7 +455,7 @@ pub fn scan_source(rel_path: &str, text: &str, analysis: Option<&ast::Analysis>)
                     c.span(i + 1, Context::Source, &s[1..s.len() - 1], model_key, credential_key);
                 }
             }
-            c.out
+            c.finish(warnings)
         }
     }
 }
@@ -443,12 +464,12 @@ pub fn scan_source(rel_path: &str, text: &str, analysis: Option<&ast::Analysis>)
 /// (byte ranges of `text`, in order). Linear in the text and the number of
 /// literals (PR-ai-discovery-3): lines are found through an index of line
 /// starts, each line's model-key check is made once and reused for every
-/// literal on it, and the walk stops at [`MAX_PER_FILE`] assets. A literal
-/// on a line longer than [`MAX_LINE`] is still read (minified bundles),
-/// but such a line is not searched for a model key or an assigned key.
-fn scan_literals(rel_path: &str, text: &str, literals: Vec<std::ops::Range<usize>>) -> Vec<AiAsset> {
+/// literal on it, and the walk stops at [`MAX_PER_FILE`] assets. The key a
+/// literal is assigned to is looked for right before it, so a long line (a
+/// minified bundle) costs no more.
+fn scan_literals(rel_path: &str, text: &str, literals: Vec<std::ops::Range<usize>>, warnings: &mut Vec<String>) -> Vec<AiAsset> {
     let lines = super::credentials::Lines::new(text);
-    let mut c = Collector { path: rel_path, out: Vec::new(), seen: Default::default() };
+    let mut c = Collector::new(rel_path);
     // (line number, its model-key check)
     let mut cached: Option<(usize, bool)> = None;
     for r in literals {
@@ -458,39 +479,46 @@ fn scan_literals(rel_path: &str, text: &str, literals: Vec<std::ops::Range<usize
         let Some(lit) = text.get(r.clone()) else { continue };
         let line_no = lines.line(r.start);
         let (start, end) = lines.span(line_no, text.len());
-        let long = end - start > MAX_LINE;
         let model_key = match cached {
             Some((l, m)) if l == line_no => m,
             _ => {
-                let m = !long && text.get(start..end).is_some_and(names_model_key);
+                let m = text.get(start..end).is_some_and(names_model_key);
                 cached = Some((line_no, m));
                 m
             }
         };
-        let credential_key = !long && text.get(start..r.start).is_some_and(under_credential_key);
+        let credential_key = text.get(start..r.start).is_some_and(under_credential_key);
         c.span(line_no, Context::Source, literal_content(lit), model_key, credential_key);
     }
-    c.out
+    c.finish(warnings)
 }
 
 /// The endpoint and model assets of a configuration file: on each line
 /// that is not a comment, URLs anywhere (before a ` #` comment), and the
 /// quoted segments and the value after `=` or `:` as a whole. With
 /// `bare_values` false (an MCP client configuration, whose `env` and
-/// `headers` values may be secrets), only URLs are read.
-pub fn scan_config(rel_path: &str, text: &str, bare_values: bool) -> Vec<AiAsset> {
-    let mut c = Collector { path: rel_path, out: Vec::new(), seen: Default::default() };
+/// `headers` values may be secrets), only URLs are read. More than
+/// [`MAX_PER_FILE`] assets is a warning.
+pub fn scan_config(rel_path: &str, text: &str, bare_values: bool, warnings: &mut Vec<String>) -> Vec<AiAsset> {
+    let mut c = Collector::new(rel_path);
     for (i, raw) in text.lines().enumerate() {
         if c.full() {
             break;
         }
-        if is_comment_line(raw) || raw.len() > MAX_LINE {
+        if is_comment_line(raw) {
             continue;
         }
-        let line = raw.find(" #").map_or(raw, |p| &raw[..p]);
+        let quoted: Vec<regex::Match<'_>> = QUOTED_RE.find_iter(raw).collect();
+        // A ` #` inside quotes starts no comment (`"title": "Issue #5"`).
+        let comment = raw.match_indices(" #").map(|(p, _)| p).find(|p| {
+            let next = quoted.partition_point(|q| q.start() <= *p);
+            next == 0 || quoted[next - 1].end() <= *p
+        });
+        let line = &raw[..comment.unwrap_or(raw.len())];
         let model_key = names_model_key(line);
-        let mut spans: Vec<(&str, bool)> = QUOTED_RE
-            .find_iter(line)
+        let mut spans: Vec<(&str, bool)> = quoted
+            .iter()
+            .filter(|m| m.end() <= line.len())
             .map(|m| (&m.as_str()[1..m.as_str().len() - 1], !bare_values || under_credential_key(&line[..m.start()])))
             .collect();
         if spans.is_empty() {
@@ -506,7 +534,7 @@ pub fn scan_config(rel_path: &str, text: &str, bare_values: bool) -> Vec<AiAsset
             c.span(i + 1, Context::Config, s, model_key, credential_key);
         }
     }
-    c.out
+    c.finish(warnings)
 }
 
 #[cfg(test)]
@@ -594,7 +622,7 @@ mod tests {
     #[test]
     fn source_without_analysis_reads_quotes_on_code_lines() {
         let text = "# https://api.anthropic.com/v1\nclient = OpenAI(base_url=\"https://api.openai.com/v1\")  # https://api.mistral.ai\nhost = 'api.groq.com'\nother = \"https://example.com/api.openai.com\"\nm = \"gpt-4o\"\nprint(\"use gpt-4o for this\")\n";
-        let got = scan_source("app.rb", text, None);
+        let got = scan_source("app.rb", text, None, &mut Vec::new());
         assert_eq!(
             names(&got),
             [
@@ -615,7 +643,7 @@ mod tests {
     fn source_with_analysis_reads_string_literals_only() {
         let text = "# https://api.anthropic.com/v1\nclient = OpenAI(base_url=\"https://api.openai.com/v1\")  # https://api.mistral.ai\nx = 1  # model=\"gpt-4o\"\nmodel = \"\"\"claude-sonnet-4-5\"\"\"\nu = f\"http://{h}:11434\"\n";
         let a = ast::analyze(ast::Grammar::Python, text).expect("analysis");
-        let got = scan_source("app.py", text, Some(&a));
+        let got = scan_source("app.py", text, Some(&a), &mut Vec::new());
         assert_eq!(names(&got), [(AiKind::AiEndpoint, "api.openai.com", Some(2)), (AiKind::AiModel, "claude-sonnet-4-5", Some(4))]);
         assert_eq!(got[1].confidence, Confidence::Medium);
     }
@@ -623,7 +651,7 @@ mod tests {
     #[test]
     fn config_values_and_comments() {
         let text = "# base: https://api.anthropic.com\nbase_url: https://zqxu:zqxt@my-res.openai.azure.com/zqxp?api-version=zqxq # zqxc\nhost = api.mistral.ai\n\"endpoint\": \"http://bedrock-runtime.us-east-1.amazonaws.com\",\nmodel: claude-3-5-haiku-20241022\nname: not-gpt-4o\nOLLAMA=http://localhost:11434\n";
-        let got = scan_config("config.yaml", text, true);
+        let got = scan_config("config.yaml", text, true, &mut Vec::new());
         assert_eq!(
             names(&got),
             [
@@ -646,16 +674,16 @@ mod tests {
     #[test]
     fn credential_like_keys_give_no_model_or_bare_host() {
         let config = "ADMIN_PASSWORD=llama3-zqxcorrecthorse\nmodel=llama3-8b\nSECRET_HOST: api.groq.com\n\"db_password\": \"gpt-4o-zqx\",\nbase: https://api.openai.com\n";
-        let got = scan_config("x.env", config, true);
+        let got = scan_config("x.env", config, true, &mut Vec::new());
         assert_eq!(names(&got), [(AiKind::AiModel, "llama3-8b", Some(2)), (AiKind::AiEndpoint, "api.openai.com", Some(5))]);
         let source =
             "ADMIN_PASSWORD = \"llama3-zqxcorrecthorse\"\nm = \"gpt-4o\"\ncfg = {\"api_key\": \"gpt-4o-zqx\"}\nuse(\"api.groq.com\")\n";
-        let got = scan_source("a.rb", source, None);
+        let got = scan_source("a.rb", source, None, &mut Vec::new());
         assert_eq!(names(&got), [(AiKind::AiModel, "gpt-4o", Some(2)), (AiKind::AiEndpoint, "api.groq.com", Some(4))]);
         assert!(!serde_json::to_string(&got).unwrap().contains("zqx"));
         // MCP client configuration: URLs only.
         let mcp = "{\"mcpServers\": {\"s\": {\"command\": \"x\", \"env\": {\n  \"LOG\": \"gpt-4o-zqx\",\n  \"HOST\": \"api.groq.com\",\n  \"BASE\": \"https://api.openai.com/v1\"\n}}}}\n";
-        assert_eq!(names(&scan_config(".mcp.json", mcp, false)), [(AiKind::AiEndpoint, "api.openai.com", Some(4))]);
+        assert_eq!(names(&scan_config(".mcp.json", mcp, false, &mut Vec::new())), [(AiKind::AiEndpoint, "api.openai.com", Some(4))]);
         assert_eq!(assigned_key("x = "), Some("x"));
         assert_eq!(assigned_key("  \"a.b-c\": "), Some("a.b-c"));
         assert_eq!(assigned_key("f("), None);
@@ -672,14 +700,64 @@ mod tests {
         for text in [one_line, many_lines] {
             let literals: Vec<std::ops::Range<usize>> = text.match_indices("\"\"").map(|(i, _)| i..i + 2).collect();
             let started = std::time::Instant::now();
-            assert!(scan_literals("big.js", &text, literals).is_empty());
+            assert!(scan_literals("big.js", &text, literals, &mut Vec::new()).is_empty());
             let took = started.elapsed();
             assert!(took < std::time::Duration::from_secs(10), "{took:?}");
         }
         // The walk stops at the cap.
         let many = "\"gpt-4o\"\n".repeat(MAX_PER_FILE + 10);
         let literals: Vec<std::ops::Range<usize>> = many.match_indices("\"gpt-4o\"").map(|(i, _)| i..i + 8).collect();
-        assert_eq!(scan_literals("m.js", &many, literals).len(), MAX_PER_FILE);
+        assert_eq!(scan_literals("m.js", &many, literals, &mut Vec::new()).len(), MAX_PER_FILE);
+    }
+
+    /// The cap says so, and only when something was left out.
+    #[test]
+    fn what_the_cap_leaves_out_is_a_warning() {
+        let line = |i: usize| format!("m{i}: gpt-4o\n");
+        for (n, warnings) in [(MAX_PER_FILE, 0), (MAX_PER_FILE + 1, 1)] {
+            let text: String = (0..n).map(line).collect();
+            let mut w = Vec::new();
+            assert_eq!(scan_config("m.yaml", &text, true, &mut w).len(), MAX_PER_FILE);
+            assert_eq!(w.len(), warnings, "{w:?}");
+        }
+    }
+
+    /// A line over 64 KiB was skipped in configuration and in source
+    /// without analysis, and its keys were not looked at in the rest.
+    #[test]
+    fn a_long_line_is_read_like_any_other() {
+        let pad = "\"x\", ".repeat(20_000);
+        let json = format!(
+            "{{\"pad\": [{pad}1], \"title\": \"Issue #5\", \"url\": \"https://api.openai.com/v1\", \"password\": \"gpt-4o-zqx\"}}\n"
+        );
+        for got in [
+            scan_config("a.json", &json, true, &mut Vec::new()),
+            scan_source("a.rb", &json, None, &mut Vec::new()),
+            scan_literals("a.js", &json, QUOTED_RE.find_iter(&json).map(|m| m.range()).collect(), &mut Vec::new()),
+        ] {
+            assert_eq!(names(&got), [(AiKind::AiEndpoint, "api.openai.com", Some(1))]);
+        }
+        // Outside quotes, ` #` still starts a comment.
+        assert!(scan_config("a.yaml", "a: \"b\" # https://api.openai.com\n", true, &mut Vec::new()).is_empty());
+    }
+
+    /// U5-F4: the host is all of a URL that is reported, so a key there is
+    /// not a host.
+    #[test]
+    fn u5_f4_a_key_as_a_host_is_refused() {
+        let body = "Q7mZ2vK9pL4xR8nW3tB6yH1cJ5dF0gS9";
+        for prefix in ["sk-ant-", "sk-proj-", "sk-", "SK-ANT-", "glpat-"] {
+            for url in [
+                format!("https://{prefix}{body}"),
+                format!("https://{prefix}{body}.openai.azure.com/x"),
+                format!("https://a.{prefix}{body}:80"),
+            ] {
+                assert_eq!(normalise(&url), None, "{prefix}");
+            }
+        }
+        for host in ["my-resource-0123456789abcdef.openai.azure.com", "d111111abcdef8.cloudfront.net", "sk-learn.example", "pypi.org"] {
+            assert_eq!(normalise(&format!("https://{host}/x")).unwrap().host, host);
+        }
     }
 
     #[cfg(feature = "ast")]
@@ -687,7 +765,7 @@ mod tests {
     fn literal_lines_and_keys_with_analysis() {
         let text = "a = 1\nADMIN_PASSWORD = \"llama3-zqxcorrecthorse\"\nclient(model=\"gpt-4o\", url=\"https://api.openai.com\")\n";
         let a = ast::analyze(ast::Grammar::Python, text).expect("analysis");
-        let got = scan_source("app.py", text, Some(&a));
+        let got = scan_source("app.py", text, Some(&a), &mut Vec::new());
         assert_eq!(names(&got), [(AiKind::AiModel, "gpt-4o", Some(3)), (AiKind::AiEndpoint, "api.openai.com", Some(3))]);
         assert_eq!(got[0].confidence, Confidence::Medium);
     }
@@ -711,6 +789,6 @@ mod multibyte_key_tests {
     #[test]
     fn scan_source_with_multibyte_dictionary_key_does_not_panic() {
         let text = "PUNCT = {\n    \"\u{2026}\": \"_ellipsis_\",\n    \"\u{2014}\": \"_dash_\",\n}\n";
-        assert!(scan_source("utils.py", text, None).is_empty());
+        assert!(scan_source("utils.py", text, None, &mut Vec::new()).is_empty());
     }
 }

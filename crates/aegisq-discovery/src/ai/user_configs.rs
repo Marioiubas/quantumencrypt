@@ -23,13 +23,17 @@
 //! path, the home directory or the user name.
 //!
 //! **How a file is opened.** A path with a symbolic link on it below the
-//! home directory is not followed: it is skipped with a warning. Only a
+//! home directory is not followed: it is skipped with a warning. Each
+//! directory on the path is opened through its parent's handle, so one
+//! swapped for a link after the check is refused as well (U5-F13). Only a
 //! regular file is opened, and only when the opened file is the one that
 //! was checked (same device and inode on Unix). A file over
 //! [`super::mcp::MAX_FILE`] bytes, or one that cannot be read, gives a
 //! warning that names the `~/` location and the error kind, never its text,
-//! and the scan goes on. A missing file is not a warning. A location inside
-//! the scanned tree is left to the tree scan, so nothing is reported twice.
+//! and the scan goes on, with a coverage failure for each. A missing file is
+//! not a warning. A file the tree scan has read is left out, so nothing is
+//! reported twice; one that is inside the scanned tree but was excluded
+//! there, or not reached, is read here (U5-F7).
 
 use super::mcp;
 use aegisq_core::AiAsset;
@@ -184,7 +188,7 @@ pub fn display(path: &str) -> String {
 enum Skip {
     /// Not there: no warning.
     Missing,
-    /// Inside the scanned tree: the tree scan reads it; no warning.
+    /// The tree scan has read it: no warning.
     InTree,
     Warn(String),
 }
@@ -192,18 +196,18 @@ enum Skip {
 /// The AI assets of the per-user MCP configurations of `os` under `home`,
 /// and their warnings (each prefixed with its `~/` location). `home` must
 /// be an absolute path; otherwise nothing is read and one warning says so.
-/// A location inside `scan_root` (canonicalised) is skipped, the tree scan
-/// having read it.
-pub fn scan(home: &Path, os: Os, scan_root: Option<&Path>, warnings: &mut Vec<String>) -> Vec<AiAsset> {
+/// `already_read` has the canonical paths of the files the tree scan has
+/// read ([`locations`]), which are skipped. Each warning is a file that was
+/// not read, or not in full.
+pub fn scan(home: &Path, os: Os, already_read: &[PathBuf], warnings: &mut Vec<String>) -> Vec<AiAsset> {
     if !home.is_absolute() {
         warnings.push("--ai-user-configs: the home directory is not an absolute path; per-user MCP configurations not read".into());
         return Vec::new();
     }
-    let root = scan_root.and_then(|r| std::fs::canonicalize(r).ok());
     let mut out = Vec::new();
     for c in USER_CONFIGS.iter().filter(|c| c.os.contains(&os)) {
         let shown = display(c.path);
-        match read(home, c.path, root.as_deref()) {
+        match read(home, c.path, already_read) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 let mut w = Vec::new();
@@ -217,8 +221,25 @@ pub fn scan(home: &Path, os: Os, scan_root: Option<&Path>, warnings: &mut Vec<St
     out
 }
 
+/// The canonical paths of the locations of `os` that exist under `home`, for
+/// the tree scan to say which of them it has read.
+pub(crate) fn locations(home: &Path, os: Os) -> Vec<PathBuf> {
+    USER_CONFIGS.iter().filter(|c| c.os.contains(&os)).filter_map(|c| std::fs::canonicalize(home.join(c.path)).ok()).collect()
+}
+
+/// Open `home/rel` for reading through the handles of its directories, none
+/// of which may be a link (the home directory itself may).
+fn open_below(home: &Path, rel: &str) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
+    let mut dir = cap_std::fs::Dir::open_ambient_dir(home, cap_std::ambient_authority())?;
+    let (parents, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+    for part in parents.split('/').filter(|p| !p.is_empty()) {
+        dir = cap_fs_ext::DirExt::open_dir_nofollow(&dir, part)?;
+    }
+    crate::fsread::open_regular_at(&dir, std::ffi::OsStr::new(name))
+}
+
 /// The bytes of `home/rel`, by the rules of the module documentation.
-fn read(home: &Path, rel: &str, scan_root: Option<&Path>) -> Result<Vec<u8>, Skip> {
+fn read(home: &Path, rel: &str, already_read: &[PathBuf]) -> Result<Vec<u8>, Skip> {
     let kind = |e: std::io::Error| Skip::Warn(format!("could not be read ({:?}); not read", e.kind()));
     let mut path = home.to_path_buf();
     let mut meta = None;
@@ -243,17 +264,15 @@ fn read(home: &Path, rel: &str, scan_root: Option<&Path>) -> Result<Vec<u8>, Ski
     if !meta.is_file() {
         return Err(Skip::Warn("not a regular file; not read".into()));
     }
-    if let Some(root) = scan_root {
-        if std::fs::canonicalize(&path).is_ok_and(|p| p.starts_with(root)) {
-            return Err(Skip::InTree);
-        }
+    if !already_read.is_empty() && std::fs::canonicalize(&path).is_ok_and(|p| already_read.contains(&p)) {
+        return Err(Skip::InTree);
     }
     if meta.len() > mcp::MAX_FILE as u64 {
         return Err(Skip::Warn(format!("over {} bytes; not read", mcp::MAX_FILE)));
     }
-    // Opened without following a link and without blocking on a FIFO
-    // swapped in since the check (AQ-08).
-    let (file, opened) = crate::fsread::open_regular(&path, false).map_err(kind)?;
+    // Opened without following a link, on the path or at its end, and
+    // without blocking on a FIFO swapped in since the check (AQ-08).
+    let (file, opened) = open_below(home, rel).map_err(kind)?;
     if !crate::fsread::same_file(&meta, &opened) {
         return Err(Skip::Warn("changed while it was opened; not read".into()));
     }
@@ -303,12 +322,12 @@ mod tests {
         // Not in the table: never read.
         put(home.path(), "notes/mcp.json", SERVER);
         let mut w = Vec::new();
-        let a = scan(home.path(), Os::MacOs, None, &mut w);
+        let a = scan(home.path(), Os::MacOs, &[], &mut w);
         assert!(w.is_empty(), "{w:?}");
         let paths: Vec<&str> = a.iter().map(|x| x.location.path.as_str()).collect();
         assert_eq!(paths, ["~/Library/Application Support/Claude/claude_desktop_config.json", "~/.cursor/mcp.json"]);
         assert!(a.iter().all(|x| x.kind == AiKind::McpServer && x.package.as_deref() == Some("pkg")));
-        let a = scan(home.path(), Os::Linux, None, &mut w);
+        let a = scan(home.path(), Os::Linux, &[], &mut w);
         let paths: Vec<&str> = a.iter().map(|x| x.location.path.as_str()).collect();
         assert_eq!(paths, ["~/.config/Claude/claude_desktop_config.json", "~/.cursor/mcp.json"]);
     }
@@ -317,10 +336,10 @@ mod tests {
     fn nothing_there_is_no_warning() {
         let home = tempfile::tempdir().unwrap();
         let mut w = Vec::new();
-        assert!(scan(home.path(), Os::Linux, None, &mut w).is_empty());
+        assert!(scan(home.path(), Os::Linux, &[], &mut w).is_empty());
         assert!(w.is_empty(), "{w:?}");
         // A relative home is refused with one warning.
-        assert!(scan(Path::new("relative/home"), Os::Linux, None, &mut w).is_empty());
+        assert!(scan(Path::new("relative/home"), Os::Linux, &[], &mut w).is_empty());
         assert_eq!(w.len(), 1);
     }
 
@@ -332,7 +351,7 @@ mod tests {
         std::fs::create_dir_all(home.path().join(".codeium/windsurf/mcp_config.json")).unwrap();
         put(home.path(), ".claude.json", SERVER);
         let mut w = Vec::new();
-        let a = scan(home.path(), Os::Linux, None, &mut w);
+        let a = scan(home.path(), Os::Linux, &[], &mut w);
         assert_eq!(a.len(), 1, "{a:?}");
         assert_eq!(a[0].location.path, "~/.claude.json");
         assert_eq!(w.len(), 3, "{w:?}");
@@ -358,7 +377,7 @@ mod tests {
         std::fs::create_dir_all(home.path().join(".gemini")).unwrap();
         std::os::unix::fs::symlink(elsewhere.path().join("absent.json"), home.path().join(".gemini/settings.json")).unwrap();
         let mut w = Vec::new();
-        let a = scan(home.path(), Os::Linux, None, &mut w);
+        let a = scan(home.path(), Os::Linux, &[], &mut w);
         assert!(a.is_empty(), "{a:?}");
         w.sort();
         assert_eq!(
@@ -376,10 +395,31 @@ mod tests {
         put(home.path(), ".cursor/mcp.json", SERVER);
         put(home.path(), ".gemini/settings.json", SERVER);
         let mut w = Vec::new();
-        assert!(scan(home.path(), Os::Linux, Some(home.path()), &mut w).is_empty());
-        let a = scan(home.path(), Os::Linux, Some(&home.path().join(".gemini")), &mut w);
+        let all = locations(home.path(), Os::Linux);
+        assert_eq!(all.len(), 2);
+        assert!(scan(home.path(), Os::Linux, &all, &mut w).is_empty());
+        // One that the tree scan has not read is read here, wherever it is.
+        let gemini: Vec<PathBuf> = all.into_iter().filter(|p| p.ends_with(".gemini/settings.json")).collect();
+        let a = scan(home.path(), Os::Linux, &gemini, &mut w);
         assert_eq!(a.iter().map(|x| x.location.path.as_str()).collect::<Vec<_>>(), ["~/.cursor/mcp.json"]);
         assert!(w.is_empty(), "{w:?}");
+    }
+
+    /// U5-F13: the open goes through the directories' handles, so a parent
+    /// that is a link by then is refused, whatever the check before it saw.
+    #[cfg(unix)]
+    #[test]
+    fn u5_f13_a_parent_swapped_for_a_link_is_refused_at_the_open() {
+        let home = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        put(elsewhere.path(), "User/mcp.json", SERVER);
+        std::os::unix::fs::symlink(elsewhere.path(), home.path().join("Code")).unwrap();
+        assert!(open_below(home.path(), "Code/User/mcp.json").is_err());
+        std::fs::remove_file(home.path().join("Code")).unwrap();
+        put(home.path(), "Code/User/mcp.json", SERVER);
+        assert!(open_below(home.path(), "Code/User/mcp.json").is_ok());
+        put(home.path(), "top.json", SERVER);
+        assert!(open_below(home.path(), "top.json").is_ok());
     }
 
     #[test]
@@ -394,7 +434,7 @@ mod tests {
             // Root reads it anyway; the test means something only otherwise.
             if std::fs::read(&p).is_err() {
                 let mut w = Vec::new();
-                assert!(scan(home.path(), Os::Linux, None, &mut w).is_empty());
+                assert!(scan(home.path(), Os::Linux, &[], &mut w).is_empty());
                 assert_eq!(w, ["~/.cursor/mcp.json: could not be read (PermissionDenied); not read"]);
             }
         }
