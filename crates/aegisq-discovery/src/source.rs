@@ -75,7 +75,7 @@ pub(crate) enum Algo {
     RsaBits,
     /// A generic EC key on the curve in the `alg` capture group.
     EcCurve,
-    /// A `:`/`,`-separated list of TLS groups in the `list` capture group.
+    /// An OpenSSL list of TLS groups in the `list` capture group.
     GroupList,
     /// Like `Capture`, but a bare hash means "signature chosen by the key".
     KeyDependentSignature,
@@ -145,8 +145,9 @@ fn aes_unknown() -> Algorithm {
 fn aes_ecb() -> Algorithm {
     alg::aes(None, Some("ecb"))
 }
-fn ml_kem_768() -> Algorithm {
-    alg::ml_kem(768)
+/// ML-KEM where the parameter set is not in the matched text.
+fn ml_kem_unknown() -> Algorithm {
+    alg::ml_kem(0)
 }
 
 /// Ordered most-specific first: on a given line, the first rule to report an
@@ -172,7 +173,7 @@ static RULES: &[Rule] = &[
     rule!(
         "py.crypto.cipher",
         PY,
-        r"algorithms\.(?P<alg>AES(?:128|256)?|TripleDES|Blowfish|ARC4|ChaCha20|CAST5|SEED|IDEA)\b",
+        r"algorithms\.(?P<alg>AES(?:128|256)?|TripleDES|Blowfish|ARC4|ChaCha20|CAST5|SEED|IDEA|RC2|SM4|Camellia)\b",
         Algo::Capture,
         ENC,
         H
@@ -190,9 +191,7 @@ static RULES: &[Rule] = &[
     rule!(
         "py.hmac.hash",
         PY,
-        // Not sha384: the name classifier reads `hmac-sha384` as SHA-3; such
-        // a call is reported by `py.hmac` as HMAC.
-        r#"\bhmac\.(?:new|digest)\([^)]*?(?:hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha512|sha3_256|sha3_512)\b|['"](?P<alg2>md5|sha1|sha224|sha256|sha512)['"])"#,
+        r#"\bhmac\.(?:new|digest)\([^)]*?(?:hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512)\b|['"](?P<alg2>md5|sha1|sha224|sha256|sha384|sha512)['"])"#,
         Algo::Template("hmac-{alg}"),
         INT,
         H
@@ -201,16 +200,22 @@ static RULES: &[Rule] = &[
     rule!(
         "py.hashlib",
         PY,
-        r"hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512|blake2b|blake2s)\(",
+        r"hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_224|sha3_256|sha3_384|sha3_512|blake2b|blake2s)\(",
         Algo::Capture,
         INT,
         H
     ),
-    rule!("py.crypto.hashes", PY, r"hashes\.(?P<alg>MD5|SHA1|SHA224|SHA256|SHA384|SHA512|SHA3_256|SHA3_512)\(", Algo::Capture, INT, M),
+    rule!(
+        "py.crypto.hashes",
+        PY,
+        r"hashes\.(?P<alg>MD5|SHA1|SHA224|SHA256|SHA384|SHA512|SHA512_224|SHA512_256|SHA3_224|SHA3_256|SHA3_384|SHA3_512|SM3)\(",
+        Algo::Capture,
+        INT,
+        M
+    ),
     // A hash passed or stored as a value (`hashlib.sha256`, `hashes.SHA256`)
     // still decides the algorithm; after the call rules, so a call keeps
-    // their confidence. SHA-2 is named `sha-<bits>`: `sha384` would read as
-    // SHA-3 to the name classifier.
+    // their confidence.
     rule!("py.hashlib.ref.sha2", PY, r"\bhashlib\.sha(?P<alg>224|256|384|512)\b", Algo::Template("sha-{alg}"), INT, M),
     rule!(
         "py.hashlib.ref",
@@ -289,15 +294,26 @@ static RULES: &[Rule] = &[
         H
     ),
     rule!("go.tls.curve", GO, r"tls\.(?P<alg>X25519MLKEM768|X25519|CurveP256|CurveP384|CurveP521)\b", Algo::Capture, KEX, H),
-    rule!("go.hash", GO, r"\b(?P<alg>md5|sha1|sha256|sha512)\.(?:New|Sum\d*)\(", Algo::Capture, INT, H),
+    // The packages `sha256` and `sha512` also hold SHA-224, SHA-384 and
+    // SHA-512/t: `sha512.New384`, `sha256.Sum224`.
     rule!(
-        "go.hmac.hash",
+        "go.hash.variant",
         GO,
-        r"hmac\.New\(\s*(?P<alg>md5|sha1|sha256|sha512)\.New(?:384|512_224|512_256)?\b",
-        Algo::Template("hmac-{alg}"),
+        r"\bsha256\.(?:New|Sum)(?P<alg>224)\(|\bsha512\.(?:New|Sum)(?P<alg2>384|512_224|512_256)\(",
+        Algo::Template("sha-{alg}"),
         INT,
         H
     ),
+    rule!("go.hash", GO, r"\b(?P<alg>md5|sha1|sha256|sha512)\.(?:New|Sum(?:256|512)?)\(", Algo::Capture, INT, H),
+    rule!(
+        "go.hmac.variant",
+        GO,
+        r"hmac\.New\(\s*(?:sha256\.New(?P<alg>224)|sha512\.New(?P<alg2>384|512_224|512_256))\b",
+        Algo::Template("hmac-sha-{alg}"),
+        INT,
+        H
+    ),
+    rule!("go.hmac.hash", GO, r"hmac\.New\(\s*(?P<alg>md5|sha1|sha256|sha512)\.New\b", Algo::Template("hmac-{alg}"), INT, H),
     rule!("go.hmac", GO, r"hmac\.New\(", Algo::Template("hmac"), INT, M),
     rule!("go.3des", GO, r"des\.NewTripleDESCipher\(", Algo::Fixed(alg::triple_des), ENC, H),
     rule!("go.des", GO, r"des\.NewCipher\(", Algo::Fixed(alg::des), ENC, H),
@@ -361,7 +377,15 @@ static RULES: &[Rule] = &[
     rule!("rs.k256", RS, r"\bk256::ecdsa\b|\bsecp256k1::", Algo::Fixed(ecdsa_k1), AUTH, H),
     rule!("rs.ed25519", RS, r"ed25519_dalek::", Algo::Fixed(alg::ed25519), AUTH, H),
     rule!("rs.x25519", RS, r"x25519_dalek::", Algo::Fixed(alg::x25519), KEX, H),
-    rule!("rs.ring.sig", RS, r"signature::(?P<alg>ECDSA_P256\w*|ECDSA_P384\w*|RSA_PKCS1\w*|RSA_PSS\w*|ED25519)\b", Algo::Capture, AUTH, H),
+    // The sizes in `RSA_PKCS1_2048_8192_SHA256` are the range it accepts.
+    rule!(
+        "rs.ring.sig",
+        RS,
+        r"signature::(?:(?P<alg>ECDSA_P256\w*|ECDSA_P384\w*|ED25519)|(?P<alg2>RSA_PKCS1|RSA_PSS)\w*)\b",
+        Algo::Capture,
+        AUTH,
+        H
+    ),
     rule!("rs.ring.agree", RS, r"agreement::(?P<alg>X25519|ECDH_P256|ECDH_P384)\b", Algo::Capture, KEX, H),
     rule!("rs.ring.keypair.ecdsa", RS, r"\bEcdsaKeyPair::", Algo::Fixed(ecdsa_unknown), AUTH, H),
     rule!("rs.ring.keypair.rsa", RS, r"\bRsaKeyPair::", Algo::Fixed(rsa_unknown), AUTH, H),
@@ -431,7 +455,7 @@ static RULES: &[Rule] = &[
     rule!("cs.symmetric", CS, r"\b(?P<alg>TripleDES|DES|RC2)\.Create\(", Algo::Capture, ENC, H),
     rule!("cs.ecb", CS, r"CipherMode\.ECB\b", Algo::Fixed(aes_ecb), ENC, M),
     rule!("cs.aes", CS, r"\bAes\.Create\(|\bnew\s+AesGcm\(", Algo::Fixed(aes_unknown), ENC, M),
-    rule!("cs.mlkem", CS, r"\bMLKem\.(?:GenerateKey|ImportEncapsulationKey)", Algo::Fixed(ml_kem_768), KEX, M),
+    rule!("cs.mlkem", CS, r"\bMLKem\.(?:GenerateKey|ImportEncapsulationKey)", Algo::Fixed(ml_kem_unknown), KEX, M),
     // ---------------- Solidity -------------------------------------------------
     rule!(
         "sol.ecrecover",
@@ -498,8 +522,72 @@ fn usage_from_algorithm(a: &Algorithm, rule_usage: Usage) -> Usage {
     }
 }
 
+/// The rules that capture the whole name that a call of a cryptographic API
+/// takes for its algorithm: such a call uses one also if AegisQ does not know
+/// the name (C1-F8). With each, whether a name that is put together at run
+/// time (`"AES" + mode`) is a runtime selection (module `dynamic`). The other
+/// rules match a fixed list of names, or cannot fail to give an algorithm.
+const NAME_RULES: &[(&str, bool)] = &[
+    ("py.hashlib.new", true),
+    ("py.jwt", false),
+    ("py.oqs.kem", false),
+    ("py.oqs.sig", false),
+    ("jvm.cipher", true),
+    ("jvm.signature", true),
+    ("jvm.keyagreement", true),
+    ("jvm.kem", true),
+    ("jvm.keypairgen", true),
+    ("jvm.keygen", true),
+    ("jvm.digest", true),
+    ("jvm.mac", true),
+    ("jvm.cipher.unwrap", false),
+    ("js.hash", true),
+    ("js.cipher", true),
+    ("c.openssl.pkey.name", false),
+    ("cs.bc.keypairgen", false),
+    ("cs.bc.keygen", false),
+    ("cs.bc.cipher", false),
+    ("cs.bc.signer", false),
+    ("cs.bc.digest", false),
+    ("cs.bc.agreement", false),
+    ("rb.cipher", true),
+    ("php.cipher", true),
+];
+
+const UNRECOGNISED: &str = "AegisQ does not know the algorithm name in this call, so it is unknown what the call uses";
+
+/// Whether the text before a match leaves no doubt that the call is one of
+/// the cryptographic API. `createHash("...")` alone can be a function of the
+/// project that hashes its argument; it counts with its module, also if that
+/// comes from the file's imports.
+fn is_crypto_api(rule: &str, before: &str) -> bool {
+    if before.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '$')) {
+        return false;
+    }
+    let module = || before.trim_end().strip_suffix('.').map(|b| b.trim_end_matches(['?', ')', '\'', '"', ' ']));
+    !rule.starts_with("js.")
+        || module().is_some_and(|b| b.get(b.len().saturating_sub(6)..).is_some_and(|w| w.eq_ignore_ascii_case("crypto")))
+}
+
 /// The algorithms that rule `c` reads from the match `caps` in `text`.
 fn algorithms_for(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
+    let found = named_algorithms(c, lang, text, caps);
+    let Some((_, recorded)) = NAME_RULES.iter().find(|(id, _)| *id == c.rule.id) else { return found };
+    let Some(all) = caps.get(0) else { return found };
+    let rest = text[all.end()..].trim_start();
+    let part = rest.starts_with('+') || (lang == Lang::Php && rest.starts_with('.'));
+    // `"SHA" + bits` is not Java's `SHA`, which is SHA-1.
+    let prefix = part && caps.name("alg").is_some_and(|m| m.as_str().eq_ignore_ascii_case("sha"));
+    if !found.is_empty() && !prefix {
+        return found;
+    }
+    if (part && *recorded) || !is_crypto_api(c.rule.id, &text[..all.start()]) {
+        return Vec::new();
+    }
+    vec![(alg::unrecognised_name(), false)]
+}
+
+fn named_algorithms(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
     let get = |n: &str| caps.name(n).map(|m| m.as_str());
     let cap = get("alg").or_else(|| get("alg2"));
     match c.rule.algo {
@@ -526,12 +614,20 @@ fn algorithms_for(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) 
         Algo::GroupList => {
             let mut seen_pq = false;
             let mut out = Vec::new();
-            for g in get("list").unwrap_or("").split([':', ',']) {
-                for a in alg::identify_all(g) {
+            let list = alg::tls_group_list(get("list").unwrap_or(""));
+            for g in &list.names {
+                let known = alg::identify_all(g);
+                if known.is_empty() {
+                    out.push((alg::unrecognised_name(), false));
+                }
+                for a in known {
                     let fallback = seen_pq && !a.status.is_pq_safe();
                     seen_pq |= a.status.is_pq_safe();
                     out.push((a, fallback));
                 }
+            }
+            if !list.not_read.is_empty() {
+                out.push((alg::unrecognised_name(), false));
             }
             out
         }
@@ -571,6 +667,35 @@ struct Reported {
     lines: BTreeMap<usize, LineState>,
     /// (Byte of the file, algorithm) of what was matched in rendered calls.
     places: HashSet<(usize, String)>,
+}
+
+/// Whether the value of a constant can be shown: a size, or a string that
+/// only names algorithms. Any other value can be the key of the call it is
+/// an argument of (a call of `hmac.new(SIGNING_KEY, ...)` is a finding).
+fn shown_value(value: &str) -> bool {
+    let quote = |c: char| matches!(c, '"' | '\'' | '`');
+    let text = value.find(quote).map_or(value, |i| value[i..].trim_matches(quote));
+    aegisq_core::untrusted::is_algorithm_text(text)
+}
+
+/// The rendered call as evidence, with the name of each constant whose
+/// value is not shown in place of the value.
+fn call_evidence(call: &crate::ast::CallText) -> std::borrow::Cow<'_, str> {
+    let mut text = std::borrow::Cow::Borrowed(call.text.as_str());
+    for r in call.resolved.iter().filter(|r| !r.value.is_empty() && !shown_value(&r.value)) {
+        // `make_key(bits)` names a wrapper's parameter.
+        let name = r.name.rsplit('(').next().unwrap_or_default().trim_end_matches(')');
+        text = text.replace(r.value.as_str(), name).into();
+    }
+    text
+}
+
+fn resolved_note(r: &crate::ast::Resolved) -> String {
+    if shown_value(&r.value) {
+        format!("{} = {} (line {})", r.name, r.value, r.line)
+    } else {
+        format!("{} (line {}; its value is not shown)", r.name, r.line)
+    }
 }
 
 struct Segment<'a> {
@@ -627,13 +752,10 @@ pub(crate) fn windows(line: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-/// About 40 bytes of `text` before `at`, cut at a character boundary.
-fn excerpt(text: &str, at: usize) -> &str {
-    let mut s = at.saturating_sub(40);
-    while !text.is_char_boundary(s) {
-        s += 1;
-    }
-    &text[s..]
+/// Where an excerpt of a long line starts for a match at `at`: about 40
+/// bytes before it.
+fn excerpt_start(at: usize) -> usize {
+    at.saturating_sub(40)
 }
 
 /// Run the language's rules over one segment (a physical line, or a call
@@ -676,6 +798,7 @@ fn scan_segment(
             st.names.insert(a.name.clone());
             reported.push((line, a.clone()));
             let usage = usage_from_algorithm(&a, c.rule.usage);
+            let unrecognised = a.name == alg::unrecognised_name().name;
             let mut f = Finding::new(
                 AssetKind::Algorithm,
                 Some(a),
@@ -683,9 +806,15 @@ fn scan_segment(
                 Location { path: rel_path.to_string(), line: Some(line + 1) },
                 c.rule.id,
             )
-            .with_evidence(if seg.excerpt { excerpt(seg.shown, at) } else { seg.evidence.unwrap_or(seg.shown) })
             .with_confidence(c.rule.confidence);
+            f = match seg.evidence {
+                Some(e) => f.with_evidence(e),
+                None => f.with_evidence_from(seg.shown, if seg.excerpt { excerpt_start(at) } else { 0 }),
+            };
             f.fallback = fallback;
+            if unrecognised {
+                f = f.with_note(UNRECOGNISED);
+            }
             if let Some(n) = c.rule.note {
                 f = f.with_note(n);
             }
@@ -755,7 +884,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             calls.sort_by_key(|c| (c.pieces.first().map_or(usize::MAX, |p| p.1), c.text.len()));
             for call in calls {
                 let note = (!call.resolved.is_empty()).then(|| {
-                    let parts: Vec<String> = call.resolved.iter().map(|r| format!("{} = {} (line {})", r.name, r.value, r.line)).collect();
+                    let parts: Vec<String> = call.resolved.iter().map(resolved_note).collect();
                     format!("syntax analysis resolved {}", parts.join(", "))
                 });
                 let origin = |s: usize| call.origin(s);
@@ -765,8 +894,16 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                     o.map_or(idx, |o| (starts.partition_point(|l| *l <= o) - 1).max(idx))
                 };
                 let matched = lexical::normalise(lang, &call.text);
-                let seg =
-                    Segment { text: &matched, shown: &call.text, line: &at, origin: Some(&origin), note, evidence: None, excerpt: false };
+                let evidence = call_evidence(call);
+                let seg = Segment {
+                    text: &matched,
+                    shown: &call.text,
+                    line: &at,
+                    origin: Some(&origin),
+                    note,
+                    evidence: Some(&evidence),
+                    excerpt: false,
+                };
                 let before = out.len();
                 scan_segment(lang, rel_path, &seg, &|r, _| call.accepts(r.start), &mut states, &mut out);
                 let algorithms: Vec<Algorithm> = out[before..].iter().filter_map(|f| f.algorithm.clone()).collect();
@@ -835,8 +972,9 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
         }
         // The same line with its imported names qualified (module
-        // `imports`): a match counts only if it starts in an inserted
-        // qualifier, and is accepted or not as the name it qualifies.
+        // `imports`): a match counts only if it starts in or right after an
+        // inserted qualifier, and is accepted or not as the name it
+        // qualifies. What the line itself reported is not reported again.
         if let Some(q) = imports.qualify(&code, idx) {
             let matched = lexical::normalise(lang, &q.text);
             let seg = Segment {
@@ -848,7 +986,8 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                 evidence: Some(line),
                 excerpt: false,
             };
-            let accept = |r: Range<usize>, literal: bool| q.origin(r.start).is_some_and(|o| live(o, literal));
+            let accept =
+                |r: Range<usize>, literal: bool| q.origin(r.start).or_else(|| q.qualified(r.start)).is_some_and(|o| live(o, literal));
             scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
         }
     }
@@ -897,6 +1036,55 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), n, "rule ids are unique across all tables");
+    }
+
+    /// A constant's value is evidence only when it names an algorithm or a
+    /// size (AI review of 2026-12-23, U2-F1).
+    #[cfg(feature = "ast")]
+    #[test]
+    fn u2_f1_the_value_of_a_key_constant_is_not_copied() {
+        for (lang, grammar, text) in [
+            (
+                Lang::Python,
+                "py",
+                "import hmac, hashlib\nSIGNING_KEY = \"tigerlilycorrecthorse\"\n\n\ndef f(m):\n    return hmac.new(SIGNING_KEY, m, hashlib.md5)\n",
+            ),
+            (
+                Lang::Js,
+                "js",
+                "const crypto = require('crypto');\nconst signing = 'tigerlilycorrecthorse';\nmodule.exports = (m) => crypto.createHmac('md5', signing).update(m);\n",
+            ),
+        ] {
+            let a = crate::ast::analyze(crate::ast::Grammar::for_extension(grammar).unwrap(), text).unwrap();
+            let scan = scan_source_full(lang, "a", text, Some(&a));
+            assert!(!scan.findings.is_empty(), "{text}");
+            let all = format!("{:?} {:?}", scan.findings, dynamic::scan(lang, "a", text, Some(&a), &Default::default()));
+            for piece in ["tigerlil", "ycorrect", "cthorse"] {
+                assert!(!all.contains(piece), "{all}");
+            }
+        }
+        // A size and an algorithm stay in the note and in the evidence.
+        let text = "BITS = 1024\nk = rsa.generate_private_key(public_exponent=65537, key_size=BITS)\n";
+        let a = crate::ast::analyze(crate::ast::Grammar::for_extension("py").unwrap(), text).unwrap();
+        let f = scan_source_full(Lang::Python, "a", text, Some(&a)).findings;
+        assert!(f[0].evidence.contains("key_size=1024") && f[0].notes[0].contains("BITS = 1024 (line 1)"), "{f:?}");
+    }
+
+    /// Nor does the line of a runtime selection carry a secret, or a long
+    /// line's excerpt the end of one.
+    #[test]
+    fn u2_f1_the_evidence_of_a_line_is_redacted() {
+        let line = "sig = hmac.new(b\"tiger-lily\", m, hashlib.new(alg, b\"x\"))\n";
+        let r = dynamic::scan(Lang::Python, "a.py", line, None, &Default::default());
+        assert_eq!(r.len(), 1);
+        assert!(!r[0].evidence.contains("tiger"), "{}", r[0].evidence);
+        let long = format!(
+            "{};k=\"QUVHSVNRLUZBS0UtS0VZLUJPRFktTk9ULUEtS0VZ\";h=crypto.createHash('md5');{}",
+            "a=1;".repeat(500),
+            "b=2;".repeat(500)
+        );
+        let f = scan_source(Lang::Js, "a.js", &long);
+        assert!(!f.is_empty() && f.iter().all(|f| !f.evidence.contains("S0VZ") && f.evidence.contains("md5")), "{f:?}");
     }
 
     /// DA-8: a line over MAX_LINE bytes (a minified bundle) was skipped by
@@ -1040,6 +1228,46 @@ mod tests {
         assert_eq!(names(Lang::CSharp, "var h = MD5.Create();"), ["MD5"]);
     }
 
+    /// C1-F2, C1-F7, C1-F8, C1-F9: what the rules take from a call is what
+    /// the call says.
+    #[test]
+    fn rules_keep_the_variant_the_call_names() {
+        let go = |src| names(Lang::Go, src);
+        assert_eq!(go("h := sha512.New512_256()"), ["SHA-512/256"]);
+        assert_eq!(go("h := sha512.Sum384(b)"), ["SHA-384"]);
+        assert_eq!(go("h := sha256.New224()"), ["SHA-224"]);
+        assert_eq!(go("h := sha256.Sum256(b)"), ["SHA-256"]);
+        assert_eq!(go("m := hmac.New(sha512.New384, k)"), ["HMAC-SHA-384"]);
+        assert_eq!(go("m := hmac.New(sha512.New512_224, k)"), ["HMAC-SHA-512/224"]);
+
+        let cs = |src| names(Lang::CSharp, src);
+        assert_eq!(cs("MLKem.GenerateKey(MLKemAlgorithm.MLKem1024)"), ["ML-KEM-1024"]);
+        assert_eq!(cs("MLKem.GenerateKey(alg)"), ["ML-KEM"], "no guessed parameter set");
+
+        let py = |src| names(Lang::Python, src);
+        assert_eq!(py("c = Cipher(algorithms.SM4(k), modes.CBC(iv))"), ["SM4"]);
+        assert_eq!(py("k = paramiko.DSSKey(filename=p)"), ["DSA"]);
+        assert_eq!(py("h = hashlib.sha3_224(b)"), ["SHA3-224"]);
+
+        let jvm = |src| names(Lang::Jvm, src);
+        for (name, want) in [("EC", "EC"), ("ElGamal", "ElGamal"), ("XDH", "XDH")] {
+            let src = format!("KeyPairGenerator.getInstance(\"{name}\")");
+            assert_eq!(names(Lang::Jvm, &src), [want]);
+        }
+        for (name, want) in [("MD2", "MD2"), ("SHA", "SHA-1"), ("SHA-512/256", "SHA-512/256")] {
+            let src = format!("MessageDigest.getInstance(\"{name}\")");
+            assert_eq!(names(Lang::Jvm, &src), [want]);
+        }
+        assert_eq!(jvm("Cipher.getInstance(\"RC2\")"), ["RC2"]);
+        assert!(!jvm("KeyAgreement.getInstance(\"ECCDHwithSHA384KDF\")").iter().any(|n| n.starts_with("SHA")));
+
+        let c = |list| scan_source(Lang::C, "f", &format!("SSL_CTX_set1_groups_list(ctx, \"{list}\");"));
+        let offered = |list| c(list).iter().map(|f| f.algorithm.as_ref().unwrap().name.clone()).collect::<Vec<_>>();
+        assert!(!offered("DEFAULT:-X25519MLKEM768").contains(&"X25519MLKEM768".to_string()));
+        assert_eq!(offered("X25519MLKEM768 / X25519"), ["X25519MLKEM768", "X25519"]);
+        assert!(c("*X25519MLKEM768 / *X25519")[1].fallback);
+    }
+
     /// DISCOVERY_ACCURACY_REPORT section 3.3: verification calls, HMAC and
     /// hash constructors, and key types the rules missed.
     #[test]
@@ -1068,7 +1296,7 @@ mod tests {
         assert_eq!(py("SHA384: ClassVar[HashlibHash] = hashlib.sha384"), ["SHA-384"]);
         assert_eq!(py("SHA384: ClassVar[type[hashes.HashAlgorithm]] = hashes.SHA384"), ["SHA-384"]);
         assert_eq!(py("h = hashes.SHA3_384"), ["SHA3-384"]);
-        assert_eq!(py("hmac.new(key, msg, digestmod='sha384')"), ["HMAC"]);
+        assert_eq!(py("hmac.new(key, msg, digestmod='sha384')"), ["HMAC-SHA-384"]);
         assert_eq!(py("return hmac.new(key, msg, self.hash_alg).digest()"), ["HMAC"]);
         assert_eq!(py("hmac.new(key, msg, digestmod='sha1')"), ["HMAC-SHA-1"]);
         assert_eq!(py("hmac.digest(key, msg, 'sha256')"), ["HMAC-SHA-256"]);

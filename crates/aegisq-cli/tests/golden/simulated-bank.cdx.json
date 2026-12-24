@@ -427,7 +427,6 @@
           "executionEnvironment": "unknown",
           "implementationPlatform": "unknown",
           "mode": "gcm",
-          "nistQuantumSecurityLevel": 0,
           "primitive": "ae"
         },
         "assetType": "algorithm"
@@ -482,6 +481,87 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"6435b295d12b3f3c\",\"usage\":\"data-encryption\",\"priority\":\"low\",\"score\":10,\"status\":\"unknown\",\"scope\":\"Archive protection\",\"algorithm\":\"crypto/algorithm/aes-gcm\"}"
+        }
+      ],
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ec",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "certificationLevel": [
+            "unknown"
+          ],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "unknown",
+          "implementationPlatform": "unknown",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "additionalContext": "[jvm.keypairgen] KeyPairGenerator kpg = KeyPairGenerator.getInstance(\"EC\");",
+            "line": 13,
+            "location": "services/payments/src/main/java/bank/payments/PaymentSigner.java"
+          }
+        ]
+      },
+      "name": "EC",
+      "properties": [
+        {
+          "name": "aegisq:priority",
+          "value": "high"
+        },
+        {
+          "name": "aegisq:score",
+          "value": "75"
+        },
+        {
+          "name": "aegisq:quantumStatus",
+          "value": "quantum-vulnerable"
+        },
+        {
+          "name": "aegisq:recommendation",
+          "value": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+        },
+        {
+          "name": "aegisq:rationale",
+          "value": "Shor-breakable; long-lived signature exposure F_Z(Y+S) = 49% over a 16.0-year horizon"
+        },
+        {
+          "name": "aegisq:occurrences",
+          "value": "1"
+        },
+        {
+          "name": "aegisq:breachProbability",
+          "value": "0.4900"
+        },
+        {
+          "name": "aegisq:exposureHorizonYears",
+          "value": "16.00"
+        },
+        {
+          "name": "aegisq:usage",
+          "value": "authentication"
+        },
+        {
+          "name": "aegisq:scope",
+          "value": "Payment authorisation"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "ca9c0e9f813b2c2e"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"ca9c0e9f813b2c2e\",\"usage\":\"authentication\",\"priority\":\"high\",\"score\":75,\"status\":\"quantum-vulnerable\",\"scope\":\"Payment authorisation\",\"algorithm\":\"crypto/algorithm/ec\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1146,6 +1226,11 @@
       "evidence": {
         "occurrences": [
           {
+            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+            "line": 10,
+            "location": "infra/nginx/nginx.conf"
+          },
+          {
             "additionalContext": "[config.ssh] MACs hmac-sha2-256-etm@openssh.com,hmac-sha1",
             "line": 7,
             "location": "infra/ssh/sshd_config"
@@ -1176,7 +1261,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "1"
+          "value": "2"
         },
         {
           "name": "aegisq:usage",
@@ -1185,6 +1270,14 @@
         {
           "name": "aegisq:scope",
           "value": "Interbank communications"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "1ade22117fc78652"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"1ade22117fc78652\",\"usage\":\"integrity\",\"priority\":\"low\",\"score\":10,\"status\":\"reduced-margin\",\"scope\":\"Interbank communications\",\"algorithm\":\"crypto/algorithm/hmac-sha-1\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1766,7 +1859,7 @@
           "certificationLevel": [
             "unknown"
           ],
-          "classicalSecurityLevel": 140,
+          "classicalSecurityLevel": 152,
           "cryptoFunctions": [
             "unknown"
           ],
@@ -1845,11 +1938,6 @@
       "evidence": {
         "occurrences": [
           {
-            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
-            "line": 10,
-            "location": "infra/nginx/nginx.conf"
-          },
-          {
             "additionalContext": "[config.ssh] KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha1",
             "line": 4,
             "location": "infra/ssh/sshd_config"
@@ -1885,7 +1973,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "3"
+          "value": "2"
         },
         {
           "name": "aegisq:usage",
@@ -1894,14 +1982,6 @@
         {
           "name": "aegisq:scope",
           "value": "Interbank communications"
-        },
-        {
-          "name": "aegisq:fingerprint",
-          "value": "cd51b3180dde9662"
-        },
-        {
-          "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"cd51b3180dde9662\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"scope\":\"Interbank communications\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -3457,15 +3537,15 @@
       },
       {
         "name": "aegisq:summary.findings",
-        "value": "61"
+        "value": "62"
       },
       {
         "name": "aegisq:summary.critical",
-        "value": "10"
+        "value": "9"
       },
       {
         "name": "aegisq:summary.high",
-        "value": "17"
+        "value": "18"
       },
       {
         "name": "aegisq:summary.medium",
@@ -3473,7 +3553,7 @@
       },
       {
         "name": "aegisq:summary.low",
-        "value": "14"
+        "value": "15"
       },
       {
         "name": "aegisq:summary.actionRequired",

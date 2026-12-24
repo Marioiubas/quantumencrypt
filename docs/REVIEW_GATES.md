@@ -41,6 +41,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | Gate | Path | Why it is gated |
 |---|---|---|
 | `G-CRYPTO` | `crates/aegisq-core/tests/snapshots/classification.txt` | The full classification table: what AegisQ calls `hybrid-pq` or `quantum-resistant` |
+| `G-CRYPTO` | `crates/aegisq-core/tests/snapshots/spellings.txt` | How the names in lists AegisQ did not write are read: IANA and OpenSSL suites, SSH names, the names of the AI review |
 | `G-SEC` | `crates/aegisq-discovery/src/material.rs` | Certificate and key parsing of scanned files; private keys recognised by header only (T1, T5) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/mod.rs` | Untrusted source passed to the tree-sitter C parsers: the size cap, the parse budget, the iterative walks and call rendering (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/python.rs` | The Python grammar: which nodes are calls, strings and comments, and which assignments bind constants (T5b) |
@@ -83,11 +84,11 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-CRYPTO` | `crates/aegisq-report/src/attest.rs` | In-toto statements over reports, SSHSIG signature verification through `ssh-key`, and the allowed-signers parser (`experimental-signing`, T28) |
 | `G-CRYPTO` | `crates/aegisq-cli/src/cmd/attest.rs` | `aegisq attest`, `aegisq verify` and the check behind `diff --require-signed`: which bytes are verified and which failures exit 1 or 2 (`experimental-signing`, T28) |
 
-The G-CRYPTO entry is the classification *snapshot*, not `algorithm.rs`: refactoring `algorithm.rs` without changing any classification leaves the snapshot, and so the review, intact. Later workstreams add their paths here and to `GATED` in `xtask/src/review_gates.rs` in the same commit as the feature (for example `ast/typescript.rs`, `ast/csharp.rs` and `ast/rust.rs` when their grammars are enabled in v0.6, the archive walkers of v0.7, the STARTTLS and SOCKS5 code of v0.8). A test keeps this table and the script in step.
+The G-CRYPTO entries for classification are the two *snapshots*, not `algorithm.rs` and `algorithm/names.rs`: refactoring those without changing any classification leaves the snapshots, and so the review, intact. Later workstreams add their paths here and to `GATED` in `xtask/src/review_gates.rs` in the same commit as the feature (for example `ast/typescript.rs`, `ast/csharp.rs` and `ast/rust.rs` when their grammars are enabled in v0.6, the archive walkers of v0.7, the STARTTLS and SOCKS5 code of v0.8). A test keeps this table and the script in step.
 
 ## The classification snapshot
 
-`crates/aegisq-core/tests/classification_snapshot.rs` renders every classification in `crates/aegisq-core/src/algorithm.rs` (name, family, primitive, status, NIST level, classical bits, parameters, OID), every `identify_all` spelling it covers, and every `from_oid` mapping, into `crates/aegisq-core/tests/snapshots/classification.txt`, and fails on any drift. The test never writes the file on its own. To accept a change:
+`crates/aegisq-core/tests/classification_snapshot.rs` renders every classification in `crates/aegisq-core/src/algorithm.rs` (name, family, primitive, status, NIST level, classical bits, parameters, OID), every `identify_all` spelling it covers, and every `from_oid` mapping, into `crates/aegisq-core/tests/snapshots/classification.txt`, and what the names in `crates/aegisq-core/tests/names/` are read as into `spellings.txt` beside it, and fails on any drift. The test never writes the file on its own. To accept a change:
 
 ```sh
 AEGISQ_UPDATE_SNAPSHOT=1 cargo test -p aegisq-core --test classification_snapshot

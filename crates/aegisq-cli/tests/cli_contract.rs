@@ -628,6 +628,20 @@ fn current_scan(example: &str, format: &str, epoch: &str, out: &Path) {
     assert_eq!(code(&o), 0, "scan {path}: {}", String::from_utf8_lossy(&o.stderr));
 }
 
+/// What a scan of the simulated bank says differently since the fixtures were
+/// made, because the older answer was wrong: (change, asset, location,
+/// status), each with the finding of docs/review/ai/2026-12-23.
+const CORRECTIONS: [(&str, &str, &str, &str); 3] = [
+    // C1-F8: `KeyPairGenerator.getInstance("EC")` was no finding.
+    ("new", "EC", "services/payments/src/main/java/bank/payments/PaymentSigner.java:13", "quantum-vulnerable"),
+    // C1-F5: the MAC of `DES-CBC3-SHA` is HMAC-SHA-1, not a bare SHA-1.
+    ("new", "HMAC-SHA-1", "infra/nginx/nginx.conf:10", "reduced-margin"),
+    ("resolved", "SHA-1", "infra/nginx/nginx.conf:10", "classically-broken"),
+];
+
+/// The algorithm that C1-F8 adds to the CBOM of the simulated bank.
+const ADDED_COMPONENTS: [&str; 1] = ["crypto/algorithm/ec"];
+
 #[test]
 fn diff_from_every_compat_report_shows_no_spurious_change() {
     let tmp = tempfile::tempdir().unwrap();
@@ -639,16 +653,22 @@ fn diff_from_every_compat_report_shows_no_spurious_change() {
             current_scan(&example, "json", &epoch, &current);
             let out = aegisq(&["diff", fixture.to_str().unwrap(), current.to_str().unwrap(), "--format", "json", "--fail-on-new", "info"]);
             let what = format!("aegisq diff {} <current {example}>", fixture.display());
-            assert_eq!(code(&out), 0, "{what}: {}", String::from_utf8_lossy(&out.stderr));
+            // `--fail-on-new` reports the two findings the corrections add.
+            assert_eq!(code(&out), 1, "{what}: {}", String::from_utf8_lossy(&out.stderr));
             let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let field = |e: &Value, k: &str| e[k].as_str().unwrap_or_default().to_string();
+            let entries: BTreeSet<[String; 4]> =
+                d["entries"].as_array().unwrap().iter().map(|e| ["change", "asset", "location", "status"].map(|k| field(e, k))).collect();
+            let want: BTreeSet<[String; 4]> = CORRECTIONS.iter().map(|&(a, b, c, d)| [a, b, c, d].map(String::from)).collect();
+            assert_eq!(entries, want, "{what}");
 
             let old: Value = serde_json::from_str(&std::fs::read_to_string(&fixture).unwrap()).unwrap();
             let active = old["findings"].as_array().unwrap().iter().filter(|f| f.get("suppressed").is_none_or(Value::is_null)).count();
             for (change, n) in d["counts"].as_object().unwrap() {
-                let want = if change == "unchanged" { active } else { 0 };
+                let corrected = |c: &str| CORRECTIONS.iter().filter(|x| x.0 == c).count();
+                let want = if change == "unchanged" { active - corrected("resolved") } else { corrected(change) };
                 assert_eq!(n.as_u64(), Some(want as u64), "{what}: {change} = {n}, expected {want}; entries: {:#}", d["entries"]);
             }
-            assert_eq!(d["entries"], Value::Array(vec![]), "{what}");
             // Only the note that the versions differ is expected; any other
             // warning (different policy assumptions, ...) is spurious.
             for w in d["warnings"].as_array().unwrap() {
@@ -696,7 +716,8 @@ fn every_compat_cbom_keeps_its_components_and_property_names() {
             current_scan(&example, "cbom", &epoch, &current);
             let old: Value = serde_json::from_str(&std::fs::read_to_string(&fixture).unwrap()).unwrap();
             let new: Value = serde_json::from_str(&std::fs::read_to_string(&current).unwrap()).unwrap();
-            let (old_refs, old_props) = cbom_identity(&old);
+            let (mut old_refs, old_props) = cbom_identity(&old);
+            old_refs.extend(ADDED_COMPONENTS.map(String::from));
             let (new_refs, new_props) = cbom_identity(&new);
             assert!(!old_props.is_empty(), "{} has no aegisq:* properties", fixture.display());
             assert_eq!(old_refs, new_refs, "{}: component bom-refs changed", fixture.display());

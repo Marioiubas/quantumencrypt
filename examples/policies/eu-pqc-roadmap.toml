@@ -16,6 +16,9 @@
 # case is high-risk "if compromising confidentiality after 10 years or more
 # would still cause significant damage".
 #
+# Text read: document 117507, 17 pages, SHA-256
+# e76b0ea3abe5606e71d49c154a2fe1422413b5c31d0cc8dbf87a74263ead00ea.
+#
 # This file is an example for `aegisq policy check --policy` (docs/POLICY.md).
 # AegisQ never loads it by default. Copy it, edit it to your estate and your
 # reading of the source, and pin your copy with --policy-sha256.
@@ -30,6 +33,17 @@
 #   - Medium-risk use cases: the rule applies to every finding, treating the
 #     whole estate as at least medium risk. Narrow it with `scope` or `paths`
 #     if you classify parts of your estate as low risk.
+#   - Software and firmware upgrades: a scan cannot tell code signing from
+#     other signatures, so the rule applies to the signatures, and the keys of
+#     unknown use, in `aegisq.toml` scopes whose names start with "Firmware".
+#     Name a scope so, or edit the glob: without one the rule matches nothing.
+#     The source says such upgrades "are enabled by default"; that the old
+#     signatures are gone by that date is this pack's interpretation.
+#   - A key that is weak today has the status `classically-broken`, and so has
+#     a certificate signed with SHA-1. The `weaker-key` rules match these by
+#     their family, so that a weaker key does not pass where a stronger one
+#     fails; the `old-protocol` rules do the same for SSL and TLS before 1.2.
+#     The source does not speak of either: an interpretation.
 #   - "Stand-alone" use: the rules match AegisQ's effective status
 #     `quantum-vulnerable`, which excludes hybrids (status `hybrid`). The
 #     status comes from AegisQ's classification snapshot, which awaits its
@@ -73,11 +87,70 @@ verified_by = ""
 
 [[rule]]
 id = "eu-roadmap-software-upgrades"
-description = "EU PQC roadmap Sec. 4.1, milestone 31.12.2030: software and firmware upgrades signed with quantum-resistant signatures by default; flags quantum-vulnerable code signing after the end of 2030"
-match = { status = ["quantum-vulnerable"], usage = ["code-or-document-signing"] }
+description = "EU PQC roadmap Sec. 4.1, milestone 31.12.2030 (interpretation): quantum-vulnerable signatures after the end of 2030 in scopes that sign software or firmware upgrades (scopes named Firmware...; edit the glob)"
+scope = "Firmware*"
+match = { status = ["quantum-vulnerable"], usage = ["authentication", "code-or-document-signing", "unknown"] }
 after = 2030-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-07
+quote = "By 31.12.2030: [...] Quantum-safe software and firmware upgrades are enabled by default."
+verified_by = ""
+
+[[rule]]
+id = "eu-roadmap-high-risk-weaker-key"
+description = "EU PQC roadmap Sec. 4.1 (interpretation): public-key mechanisms already broken without a quantum computer, such as RSA-1024, in high-risk use cases after the end of 2030 (scopes named High-risk...; edit the glob)"
+scope = "High-risk*"
+match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"] }
+after = 2030-12-31
+severity = "high"
+source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+retrieved = 2026-12-24
+quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
+verified_by = ""
+
+[[rule]]
+id = "eu-roadmap-high-risk-old-protocol"
+description = "EU PQC roadmap Sec. 4.1 (interpretation): SSL and TLS before 1.2, which have only quantum-vulnerable key exchange, in high-risk use cases after the end of 2030 (scopes named High-risk...; edit the glob)"
+scope = "High-risk*"
+match = { status = ["classically-broken"], asset = ["protocol"] }
+after = 2030-12-31
+severity = "high"
+source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+retrieved = 2026-12-24
+quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
+verified_by = ""
+
+[[rule]]
+id = "eu-roadmap-medium-risk-weaker-key"
+description = "EU PQC roadmap Sec. 4.1 (interpretation): public-key mechanisms already broken without a quantum computer, such as RSA-1024, in medium-risk use cases after the end of 2035 (here: every finding)"
+match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"] }
+after = 2035-12-31
+severity = "high"
+source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+retrieved = 2026-12-24
+quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
+verified_by = ""
+
+[[rule]]
+id = "eu-roadmap-medium-risk-old-protocol"
+description = "EU PQC roadmap Sec. 4.1 (interpretation): SSL and TLS before 1.2, which have only quantum-vulnerable key exchange, in medium-risk use cases after the end of 2035 (here: every finding)"
+match = { status = ["classically-broken"], asset = ["protocol"] }
+after = 2035-12-31
+severity = "high"
+source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+retrieved = 2026-12-24
+quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
+verified_by = ""
+
+[[rule]]
+id = "eu-roadmap-software-upgrades-weaker-key"
+description = "EU PQC roadmap Sec. 4.1, milestone 31.12.2030 (interpretation): signatures already broken without a quantum computer in scopes that sign software or firmware upgrades (scopes named Firmware...; edit the glob)"
+scope = "Firmware*"
+match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"], usage = ["authentication", "code-or-document-signing", "unknown"] }
+after = 2030-12-31
+severity = "high"
+source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+retrieved = 2026-12-24
 quote = "By 31.12.2030: [...] Quantum-safe software and firmware upgrades are enabled by default."
 verified_by = ""

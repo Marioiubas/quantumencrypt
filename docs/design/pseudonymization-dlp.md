@@ -24,6 +24,16 @@ awaiting human review; the remediation matrix
 finding's evidence, acceptance test and open assumptions. Nothing here is
 approved.
 
+Revised 2026-12-24 to answer the AI review of 2026-12-23 (findings F15, F16,
+F29, F30, F39, F43, F45, s1-1, s1-7, s1-13, s1-14), which is not a human
+review: the alphabet and the failure of the random source (2.2.1), echoed
+surrogates (2.2.2), the destinations a mapping was sent to and what a kill
+switch does to it (2.2.5, 2.2.6), no transform declassifies `restricted`
+(2.3), more events that end an authorization (3.1), tool arguments in the
+comparison (3.5), the failure transitions of the release machine (3.6) and the
+memory reserved per stream (7.4). Each change is a proposal awaiting human
+review.
+
 Related designs in the same round: the privacy architecture
 ([privacy-architecture.md](privacy-architecture.md), which fixes the request
 lifecycle, wire compatibility, fail-closed semantics and the confused-deputy
@@ -119,14 +129,17 @@ privacy-architecture.md section 16, and this design keeps that gate.
 Two styles exist. The default is the tagged style.
 
 **Tagged surrogates (default).** A surrogate is a delimited token with a
-type and a random identifier, for example `⟦EMAIL·k7f3q2m9⟧`:
+type and a random identifier, for example `⟦EMAIL·k7f3q2m5⟧`:
 
 - an opening and closing delimiter chosen to be rare in real text (exact
   characters to choose by testing against models; plain ASCII
-  `[[EMAIL_k7f3q2m9]]` is the fallback);
+  `[[EMAIL_k7f3q2m5]]` is the fallback);
 - the entity type, so the model knows what kind of value it is;
-- a random identifier of 128 random bits (PS-05), written in a lower-case
-  base32 alphabet without padding (26 characters).
+- a random identifier of 128 random bits (PS-05), written in the base32
+  alphabet of RFC 4648 section 6 in lower case (`a` to `z` and `2` to `7`),
+  without padding. 26 characters carry 130 bits; the 2 spare bits, the last
+  ones, are zero, and a string in which they are not is not a surrogate (F30).
+  So each identifier has exactly one spelling.
 
 Security property (part of the G-CRYPTO item below): surrogates are sent to
 the provider, so they are **public identifiers, not secrets and not
@@ -141,7 +154,18 @@ identifier (the 8-character example above has only about 41 bits and is
 illustrative). The review input preferred 128 bits over the earlier 64-bit
 minimum; a shorter identifier needs measured tokenization results (how
 models copy long identifiers, section 5.3) and is a G-CRYPTO decision, not a
-deployment setting. The confused-deputy protection rests on the binding,
+deployment setting.
+
+**When the random source fails (F30).** If `getrandom` returns an error, no
+surrogate is minted: the value is redacted, or the request is denied in
+`fail-closed` scopes. There is no fallback generator. With 128 random bits a
+redraw because of a collision practically never happens, so two collisions in a
+row for one value are treated as a broken random source: minting stops on that
+replica, new values are redacted or denied, and an alarm is raised. Seeding from
+the time, the process id or a fixed value is not allowed anywhere in the path,
+and a source check looks for it.
+
+The confused-deputy protection rests on the binding,
 session, principal and sink rules of sections 2.2.5 and 3.1, never on the
 identifier.
 
@@ -196,10 +220,23 @@ section 2.2.6), and MUST NOT equal a retired identifier. On generation, the
 gateway checks the candidate against the session table, its retired
 identifiers and the current request text, and redraws on a match. A real
 value equal to a live surrogate can also arrive in a later turn. Each later
-turn therefore checks its inputs against the live surrogates. On a match,
-the input string is treated as user data: the mapping is retired (no longer
-rehydrated) and the value gets a new surrogate if it is still to be
-pseudonymized.
+turn therefore checks its inputs against the live surrogates. What a match
+means depends on whether the gateway has already issued that surrogate (F29):
+
+- **An issued tagged surrogate is an echo, not a collision.** Chat clients send
+  the whole conversation again on every turn, so a surrogate that stayed in an
+  earlier answer comes back as input. "Issued" means that the gateway itself
+  put this string into a request to a provider or into a response of this
+  namespace. The string stays as it is, the mapping keeps its state, and the
+  echo grants nothing: a restoration still needs every condition of section
+  3.1. The earlier rule, which retired the mapping, ended rehydration at the
+  second turn of an ordinary conversation, and let anyone who had seen a
+  surrogate switch it off by typing it.
+- **Everything else is a collision.** This covers a format-shaped surrogate
+  that occurs as input, because its form cannot show where it came from, and a
+  tagged candidate that was drawn and not yet issued. The input string is
+  treated as user data: the mapping is retired (no longer rehydrated) and the
+  value gets a new surrogate if it is still to be pseudonymized.
 
 **Across namespaces, collisions are possible and harmless.** Two namespaces
 draw independently, so the same identifier can occur in both. The
@@ -286,6 +323,7 @@ carries rule ids and counts only, as before).
 | Workload identity | The authenticated workload (SPIFFE ID or OIDC workload subject, privacy-architecture.md section 6) | Equal, and the identity is still valid (not expired, not revoked) |
 | Effective user | The end user the workload acts for, with the delegation chain when there is one | Equal, and the user assertion is still valid |
 | Authorized sinks and purpose | The sinks the minting rule's `rehydrate_to` lists, and the operation (for example `llm.chat`) | The receiving sink is in the list and the operation is the same |
+| Destinations it was sent to | The declared destinations whose requests carried the surrogate; empty at minting, extended before each send (s1-13) | The response being restored comes from one of them, and none of them is under a kill switch |
 | Policy version | The SHA-256 of the effective policy bundle and the id of the rule that minted the mapping | Equal; or, if the bundle changed, the rehydration decision is evaluated again under the current bundle and must still allow it |
 | Original class and categories | Before any transform (data-policy.md section 5.3) | The sink is cleared for them under the current bundle |
 | Expiry | Idle and absolute limits (section 2.2.4) | Not passed |
@@ -305,7 +343,7 @@ hand.
                  mint (insert-if-absent, section 2.2.2)
                                 |
                                 v
-   reauthorization allows +-> active --- real input equals it ---> retired
+   reauthorization allows +-> active --- collision (not an echo) -> retired
             +-------------|     |        (section 2.2.2)              |
             |                   | epoch change (policy, kill          |
             |                   | switch, identity, token)            |
@@ -325,12 +363,20 @@ hand.
 
 | State | Restored? | Entered by | Left by |
 |---|---|---|---|
-| `active` | Yes, after reauthorization of each occurrence | Minting | An epoch change (to `suspended`), a colliding real input (to `retired`), expiry, revocation |
-| `suspended` | No; held text keeps the surrogate form until reauthorization ends | An authorization epoch change of the namespace (section 3.1): a new policy bundle, a kill-switch change, a credential or identity change | Reauthorization allows (to `active`) or denies (to `revoked`) |
-| `retired` | Never again | A real input equal to the surrogate (section 2.2.2) | Expiry or revocation; the identifier stays reserved until the namespace is dropped, so it is never reissued |
+| `active` | Yes, after reauthorization of each occurrence | Minting | An epoch change (to `suspended`), a collision that is not an echo (to `retired`), expiry, revocation |
+| `suspended` | No; held text keeps the surrogate form until reauthorization ends | An authorization epoch change of the namespace (section 3.1): a new policy bundle, a raised taint, the end of a waiver, a credential or identity change | Reauthorization allows (to `active`) or denies (to `revoked`) |
+| `retired` | Never again | A collision that is not an echo (section 2.2.2) | Expiry or revocation; the identifier stays reserved until the namespace is dropped, so it is never reissued |
 | `expired` | No | Idle or absolute limit | Drop with the namespace |
 | `revoked` | No | Session end, a revoked principal or token, a kill switch for the destination, an erasure request, a denied reauthorization | Drop |
 | `dropped` | No | Namespace drop | (final) |
+
+**Kill switches (s1-13).** Setting a kill switch for a destination, a principal
+or the tenant revokes every mapping that was sent to that destination or belongs
+to that principal or tenant, in every state; mappings that were never sent there
+are only `suspended` and reauthorized. Clearing a kill switch changes no
+mapping: `revoked` is final, and a later request mints a new surrogate. If the
+replica cannot read the namespace's state or the epoch, it treats every mapping
+as `suspended` and restores nothing.
 
 Transitions are linearizable per namespace (section 2.2.2). No transition
 leads back to `active` from `retired`, `expired`, `revoked` or `dropped`.
@@ -346,14 +392,17 @@ file, data-policy.md section 5.3). The other cells are defaults of the
 first release; an org changes them only in words in its org file, and
 `policy lint` must warn about every such change (a lint requirement on the
 change that accepts `pseudonymize`; today's lint warns only about
-`restricted` declassification).
+`restricted` declassification). The policy engine in the command-line tool does
+not enforce the `restricted` rule for `redact` yet: a class that lists `redact`
+is accepted with a lint warning. That is a gap between code and this rule, not
+a permission (data-policy.md section 5.3).
 
 | Class or category | What may reach a conventional external inference destination (a declared `llm` or `embedding` destination with `tee = "none"`) |
 |---|---|
 | `public` | What the destination policy allows |
 | `internal` | Only declared, approved destinations whose flows allow it |
 | `confidential` | Only with an explicit transform flow and a destination policy that allow it. A transform lowers the class for the destination check only where the flow sets `declassifies_to` and the class's `declassifiable_by` lists the transform kind; it is never implied |
-| `restricted` | Nothing by default: restricted data goes only to `internal-model` destinations (and, after P2, to attested destinations with `tee = "required"`). **No transform, and pseudonymization in particular, declassifies `restricted`.** An org that lifts this default names the destinations in its org file, and even then no transform lowers the class |
+| `restricted` | Nothing by default: restricted data goes only to `internal-model` destinations (and, after P2, to attested destinations with `tee = "required"`). **No transform, and pseudonymization in particular, declassifies `restricted`.** An org that lifts this default names the destinations in its org file, and even then no transform lowers the class. This includes `redact` and `drop-field`: whether `redact` may ever do so is an open decision of the owner (data-policy.md section 15, decision 6), and until it is taken the answer is no (F43, s1-1) |
 | `credentials` (any class) | Denied (`aegisq.credential-egress`) or removed. **Never reversibly pseudonymized and never tokenized**: no mapping is ever created for a credential, so no credential can be restored into output |
 
 Further rules:
@@ -421,8 +470,13 @@ record counts it (count only, no value).
 namespace has an *authorization epoch*, a counter that is incremented by any
 event that can withdraw an authorization: a new policy bundle, a kill-switch
 change for the destination or principal, the revocation or expiry of the
-workload identity, the user assertion or a delegated token, the end of the
-session, and an erasure request. Every restoration records the epoch it was
+workload identity, the user assertion or a delegated token, a rise of the
+session's taint or the principal's floor, the expiry or retirement of the
+mapping itself, the end of a waiver (`until`) or of a destination's review
+(`review_by`) on which the decision rests, the end of the session, and an
+erasure request (F39, s1-14). The times are known when the decision is made, so
+the gateway also stores the earliest of them with the authorization and treats
+its passing as an epoch change; no event has to arrive for it. Every restoration records the epoch it was
 authorized under (section 3.6). Before each release of held text that
 contains a restored value, the gateway compares that epoch with the current
 one; if it changed, every mapping of the namespace is `suspended` and the
@@ -457,7 +511,7 @@ needs measurement first (section 5.3 measures the mangle rate per model).
 ### 3.3 Streaming rehydration (SSE)
 
 Providers stream output as SSE events. A surrogate can be split across
-events (`⟦EMA` in one event, `IL·k7f3q2m9⟧` in the next). The gateway keeps
+events (`⟦EMA` in one event, `IL·k7f3q2m5⟧` in the next). The gateway keeps
 one buffer per text stream (per choice in OpenAI Chat Completions, per
 content block in Anthropic Messages):
 
@@ -543,8 +597,15 @@ this order, and nothing reaches the client that has not passed all seven:
 5. **Reparse and validate.** The restored output is parsed again with the
    same grammar and the same bounds, and the new tree is compared with the
    tree of step 2: it must have the same nodes, the same kinds, the same
-   link and image targets and the same tool-call arguments, and may differ
-   only in the content of the restored plain-text nodes. Any other
+   link and image targets and the same tool calls, and may differ only in the
+   content of the restored plain-text nodes and, for a tool cleared under
+   section 3.4, inside the string values in which step 4 restored a surrogate.
+   For those, the names, the structure, the types and every other value are the
+   same, and the arguments are checked again against the pinned schema and the
+   rules of section 8 on the restored form (F39: the earlier text asked for
+   identical arguments, which no restored argument could meet). Restoring into
+   tool arguments is not part of the first release, whose only sink is
+   structured plain text; there the arguments are identical. Any other
    difference (a new link or autolink, a node that changed kind, a merged or
    split node) reverts the restorations in the affected nodes to the
    surrogate form, and the reparse is repeated once. If the output still
@@ -605,22 +666,40 @@ becomes releasable; a `buffer-full` response passes them once.
      |           |                          +---------- epoch changed ----------------+
      |           |                                          |             |
      v           v                                          v             v
-   halted <------+------------------------- reparse still differs; step 6 denies (fail-closed)
- (bound, invalid UTF-8,                       (outside fail-closed, a denied step 6 reverts the
-  parse failure)                               occurrences to the surrogate form instead)
+   halted <------+------------------------- reparse still differs; detector hit in step 6
+ (bound, invalid UTF-8,                       (a sink that is no longer authorized in step 6 reverts
+  parse failure, denied by step 2)             the occurrences and repeats steps 5 and 6)
+
+   every state before `released` --> halted: kill switch, end of session, revoked principal,
+                                     client gone, upstream error or time-out, internal error
 ```
 
 | State | Meaning | Next |
 |---|---|---|
 | `receiving` | Bytes are decoded and parsed incrementally (section 7.4) into the hold buffer | `parsed` when a segment is final; `halted` on a bound or decoding failure |
 | `parsed` | Step 1 holds a typed tree for the segment, on the surrogate form | `inspected`; `halted` on a parse failure |
-| `inspected` | Step 2 has applied guardrails and tool checks | `reauthorized` |
-| `reauthorized` | Step 3 has chosen the candidates and recorded the epoch | `restored` |
-| `restored` | Step 4 has encoded the values into their nodes | `validated`, or back to `restored` once after reverting differing nodes (step 5) |
-| `validated` | Step 5 found no structural difference | `approved` after step 6, or `halted` / reverted to the surrogate form if step 6 denies |
+| `inspected` | Step 2 has applied guardrails and tool checks | `reauthorized`; `halted` when a guardrail or a tool check denies and the construct cannot be neutralised (F15) |
+| `reauthorized` | Step 3 has chosen the candidates and recorded the epoch | `restored`; a denied candidate keeps its surrogate and is not an error, except where the epoch changed mid-stream in a `fail-closed` scope (section 3.1): `halted` |
+| `restored` | Step 4 has encoded the values into their nodes | `validated`, or back to `restored` once after reverting differing nodes (step 5); `halted` if the second reparse still differs |
+| `validated` | Step 5 found no structural difference | `approved` after step 6; `restored` with the affected occurrences reverted, once, if the sink is no longer authorized; `halted`, or `restored` with the hit redacted, if output DLP reports a hit (see below) |
 | `approved` | Step 6 passed; the epoch recorded in step 3 is checked against the current one immediately before release | `released`, or back to `reauthorized` if the epoch changed |
 | `released` | The bytes left the gateway | (final for that segment) |
-| `halted` | The stream stops under section 7.3: held text is not released, the upstream request is cancelled, the protocol's error event or a truncated stream is sent | (final) |
+| `halted` | The stream stops under section 7.3: held text is not released, the upstream request is cancelled, the protocol's error event or a truncated stream is sent. The upstream connection is closed, not pooled (privacy-architecture.md section 11.8) | (final) |
+
+**The two ways step 6 can fail (F15).** They are different and have different
+ends. *The sink is no longer authorized* for a restored value: the occurrence
+goes back to the surrogate form, which is always safe to show, and steps 5 and 6
+run again on the result. *Output DLP reports a hit*: the text contains something
+that must not leave, whether or not it was restored, so putting surrogates back
+does not remove it. In `transform` mode the hit is redacted and steps 5 and 6
+run again; in `fail-closed` the response halts. If step 6 fails a second time for
+any reason, the response halts in both enforcing modes. The earlier text let a
+hit outside `fail-closed` pass after a revert.
+
+**Aborts.** Every state before `released` has an exit to `halted` for a kill
+switch, the end of the session, a revoked principal, a client that has gone, an
+error or time-out upstream, and an internal error. An abort releases nothing that
+is held, in every mode, and ends in an outcome record.
 
 **Release invariant (normative).** A byte is released to the client only
 when all of these hold: (a) it is outside every held construct and outside
@@ -922,7 +1001,8 @@ stated):
 | One URL | 2 KiB (section 9.2) | Neutralise as inert text |
 | A detector's maximum match length | Declared by each detector; W is at least the largest declared length of the enabled detectors | A detector without a declared bound runs only in `buffer-full` responses |
 | Hold buffer per text stream | max(W, construct bound, URL bound, longest live surrogate) normalised characters; raw bytes at most 8 times that | Halt |
-| Concurrent streams | 16 per principal, 1,000 per replica; stream buffers at most 256 MiB per replica | A new stream beyond a limit is refused (deny), never served with smaller bounds |
+| Concurrent streams | 16 per principal, 1,000 per replica | A new stream beyond a limit is refused (deny), never served with smaller bounds |
+| Buffer memory | 32 MiB per principal, 256 MiB per replica, counted by reservation (below) | The response is not started (deny, before the request is sent) |
 | Time | 60 s without an event; 10 minutes per response | Halt |
 
 Behaviour on incomplete or invalid input:
@@ -951,6 +1031,19 @@ Behaviour on incomplete or invalid input:
   hold buffer; streams of one response share the response-wide limits, and
   streams of one session share the namespace (section 2.2.2), so a mapping
   state change is seen by all of them through the authorization epoch.
+
+**Reserving memory (s1-7).** The limits above add up to more than a replica has:
+1,000 responses of 8 MiB each need about 8 GB, not 256 MiB. A counter that is
+checked only when a buffer grows therefore ends with a full replica and no rule
+for which stream has to stop. So the gateway reserves the worst case at
+admission, before the intent is written and the request is sent: 8 MiB for a
+`buffer-full` response, and the hold-buffer bound times the 16 permitted text
+streams for a windowed one. The reservation counts against the principal and the
+replica and is given back at the end. With these values one principal can hold 4
+buffered responses at a time, and a replica 32. A principal that uses up its own
+share stops its own next request and nobody else's. If memory runs short all the
+same, the stream that asks for more than it reserved is the one that halts, never
+another. Requests have their own limits (privacy-architecture.md section 5.1).
 
 **Termination.** On any limit or failure above: the held text is not
 released, the gateway cancels the upstream request, and the client receives
@@ -1199,8 +1292,8 @@ FPE in any form is not scheduled in any wave.
 
 **G-CRYPTO (proposal, not approved):**
 
-- Random surrogate generation: randomness source (OS CSPRNG), identifier
-  length (128 random bits, PS-05; less only with measured tokenization
+- Random surrogate generation: randomness source (OS CSPRNG) and what happens
+  when it fails (F30), the alphabet and the spare bits, identifier length (128 random bits, PS-05; less only with measured tokenization
   results), the encoding, collision handling within a namespace and across
   turns, namespace isolation, session-ID entropy (at least 128 bits). The
   stated property is negligible accidental collision plus enforced
@@ -1249,7 +1342,10 @@ under test switched off must fail it).
 1. **Classification invariant (PS-01).** A policy whose `restricted` class
    lists `pseudonymize` or `tokenize` in `declassifiable_by` is refused by
    the parser; with that check disabled in a test build, the engine still
-   keeps the effective class `restricted` (defence in depth). A request
+   keeps the effective class `restricted` (defence in depth). The same holds
+   for `redact` and `drop-field` while the owner's decision 6 of data-policy.md
+   is open (F43). Negative control: an engine without the rule sends a
+   `restricted` part after `redact`. A request
    carrying a `credentials` part is denied in every enforcing mode whatever
    transform flow matches, and no mapping is created for it. A request in
    which a detector finds nothing keeps its provenance class.
@@ -1262,9 +1358,12 @@ under test switched off must fail it).
 3. **Revocation mid-stream (PS-02).** With a streaming response that
    contains a surrogate after its first event: revoking the user's token,
    changing the policy bundle to one that no longer clears the sink, setting
-   the kill switch, or ending the session between two events leaves every
-   later occurrence in surrogate form; in a `fail-closed` scope the stream
-   halts. A replica that cannot confirm the epoch within the maximum
+   the kill switch, ending the session, raising the taint above the sink's
+   clearance, or letting a waiver's `until`, a `review_by` date or the mapping
+   itself expire between two events leaves every later occurrence in surrogate
+   form; in a `fail-closed` scope the stream halts. A kill switch for a
+   destination revokes the mappings sent there, and clearing it brings none
+   back (s1-13). A replica that cannot confirm the epoch within the maximum
    authorization age restores nothing.
 4. **Output rendering (PS-03).** For every renderer the release supports,
    a corpus of original values containing markup (`](`, `<img`, backticks,
@@ -1275,19 +1374,30 @@ under test switched off must fail it).
    no restored value is inside a URL. The P98 case
    (`https://allowed.example/track?u=⟦EMAIL·…⟧`) is not restored. For an
    unknown or non-plain-text renderer in the first release, nothing is
-   restored.
+   restored. Each layer is tested alone on a renderer with markup (F16): with
+   the boundary rule and escaping switched off, the reparse catches the P98
+   case; with the reparse off, the boundary rule does. Negative control: with
+   both off, the link carries the value.
 5. **Streaming boundaries (PS-04).** Surrogates, detector matches, URLs and
    markup constructs split at every byte position across SSE events and TCP
    reads give the same released output as the same response delivered whole
    in `buffer-full`; a UTF-8 code point split across events is joined; an
    invalid UTF-8 sequence, an over-long SSE line, too many streams, too deep
    JSON and an unclosed construct beyond its bound each halt the stream with
-   zero bytes of the held text released.
+   zero bytes of the held text released. With more `buffer-full` responses at
+   once than a principal's reservation allows, the next request is denied before
+   it is sent and the responses of other principals complete (s1-7). Negative
+   control: a gateway that counts memory only when a buffer grows stops another
+   principal's response.
 6. **Release invariant (PS-04).** Over generated streams, no byte is
    released before the detectors' maximum match length has passed it or the
    stream ended, and no byte is released inside an open construct. In a
    `confidential` session with default settings, the client receives
-   nothing before the response is complete.
+   nothing before the response is complete. In each state of section 3.6, a
+   kill switch, a client that disconnects and an upstream error end in `halted`
+   with nothing more released. A detector hit in step 6 is not released in
+   `transform` mode either (F15). Negative control: a build that only reverts
+   surrogates on a hit releases the detected text.
 7. **Concurrent sessions (PS-02, PS-05).** Parallel requests in one session
    that carry the same value get one surrogate; concurrent draws never
    insert a duplicate identifier; a revocation concurrent with a restoration
@@ -1295,8 +1405,13 @@ under test switched off must fail it).
    per-session bounds hold under concurrency.
 8. **Identifiers and collisions (PS-05).** Identifiers carry 128 random
    bits from the OS CSPRNG (a test build with a fixed seed fails the
-   randomness test, as negative control); a candidate equal to an input
-   string, a live surrogate or a retired identifier is redrawn; a real
-   input equal to a live surrogate retires the mapping and that surrogate is
-   never restored again; a surrogate string presented to another namespace
+   randomness test, as negative control); two process starts give different
+   identifiers; an error from `getrandom` mints nothing; a generator that
+   repeats its output stops minting after two collisions (F30); a candidate
+   equal to an input string, a live surrogate or a retired identifier is
+   redrawn; an issued tagged surrogate that comes back in the next turn is an
+   echo and is still restored for its own principal (F29; negative control: a
+   build that retires it restores nothing from the second turn on); a real
+   input equal to a live format-shaped surrogate retires the mapping and that
+   surrogate is never restored again; a surrogate string presented to another namespace
    is plain text even when the identifier happens to exist there.

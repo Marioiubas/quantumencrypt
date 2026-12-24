@@ -332,7 +332,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         } else {
             aegisq_report::aibom::to_aibom(&report, &uuid::Uuid::new_v4().to_string())
         };
-        super::write_out(path, &serde_json::to_string_pretty(&doc)?)?;
+        super::write_out(path, &aegisq_report::pretty_json(&doc))?;
         eprintln!("wrote {}", path.display());
     }
     // The feed is a file only: `scan` never sends it anywhere.

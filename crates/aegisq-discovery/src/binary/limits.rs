@@ -39,6 +39,13 @@ pub struct Limits {
     /// cap does not apply to it); only headers, symbol tables and members are
     /// parsed, never the whole file as text.
     pub max_artefact_bytes: u64,
+    /// Findings kept from one file, or from one archive or image with all
+    /// its members. A finding costs far more memory than the bytes it comes
+    /// from, so without a cap a few megabytes make gigabytes of report. Those
+    /// past a cap are counted as not analysed.
+    pub max_findings_per_artefact: usize,
+    /// Findings kept in one scan.
+    pub max_findings: usize,
 }
 
 impl Default for Limits {
@@ -50,6 +57,8 @@ impl Default for Limits {
             max_depth: 3,
             max_text_member_bytes: 2 * MIB,
             max_artefact_bytes: 64 * MIB,
+            max_findings_per_artefact: 50_000,
+            max_findings: 200_000,
         }
     }
 }
@@ -182,6 +191,8 @@ mod tests {
         assert_eq!(l.max_depth, 3);
         assert_eq!(l.max_text_member_bytes, 2 * 1024 * 1024);
         assert_eq!(l.max_artefact_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_findings_per_artefact, 50_000);
+        assert_eq!(l.max_findings, 200_000);
     }
 
     #[test]

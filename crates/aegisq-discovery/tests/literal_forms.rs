@@ -10,7 +10,7 @@ use aegisq_discovery::{scan_bytes_with, ScanStats};
 fn seen(path: &str, src: &str, syntax: bool) -> Vec<String> {
     let mut stats = ScanStats::default();
     let found = scan_bytes_with(path, src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, syntax, &mut stats);
-    if syntax && cfg!(feature = "ast") && !path.ends_with(".c") && !path.ends_with(".php") {
+    if syntax && cfg!(feature = "ast") && !path.ends_with(".c") && !path.ends_with(".php") && !path.ends_with(".rb") {
         assert_eq!((stats.syntax_analysed, stats.syntax_fallbacks), (1, 0), "{path}: {src}");
     }
     let mut out: Vec<(usize, String)> = found.into_iter().filter_map(|f| Some((f.location.line?, f.algorithm?.name))).collect();
@@ -378,4 +378,43 @@ fn f14_labels_are_text_and_a_chain_counts_once() {
 fn f14_an_option_bag_in_a_chain_counts_once() {
     let src = "x = subtle.generateKey({\n  name: 'RSASSA-PKCS1-v1_5',\n  modulusLength: 2048,\n  hash: { name: 'SHA-256' }\n}, true, ['sign'])\n  .then(f)\n  .then(g);\n";
     analysed("a.js", src, &["1 RSA-2048", "1 SHA-256"]);
+}
+
+/// C1-F8: a call of a cryptographic API whose algorithm name AegisQ does not
+/// know uses an unknown algorithm; it is not a call that uses none.
+#[test]
+fn c1_f8_a_name_that_is_not_known_is_unknown_not_silent() {
+    let unknown: &[&str] = &["1 Unrecognised algorithm name"];
+    for (path, src) in [
+        ("a.py", "h = hashlib.new('frobnicate')\n"),
+        ("a.py", "t = jwt.encode(p, k, algorithm='XX99')\n"),
+        ("a.py", "k = oqs.KeyEncapsulation('Frobnicate-5')\n"),
+        ("a.py", "k = oqs.Signature('Frobnicate-' + n)\n"),
+        ("A.java", "class A { Object o = Cipher.getInstance(\"Frobnicate/X\"); }\n"),
+        ("A.java", "class A { Object o = java.security.Signature.getInstance(\"Frobnicate\"); }\n"),
+        ("A.java", "class A { Object o = KeyPairGenerator.getInstance(\"Frobnicate\"); }\n"),
+        ("A.java", "class A { Object o = MessageDigest.getInstance(\"Frobnicate\"); }\n"),
+        ("a.js", "crypto.createHash('frobnicate');\n"),
+        ("a.js", "require('crypto').createCipheriv('frobnicate', k, i);\n"),
+        ("a.c", "c = EVP_PKEY_CTX_new_from_name(NULL, \"frobnicate\", NULL);\n"),
+        ("a.c", "k = EVP_PKEY_Q_keygen(NULL, \"provider=x\", \"RSA\", 1024);\n"),
+        ("a.c", "SSL_CTX_set1_groups_list(ctx, \"frobnicate\");\n"),
+        ("A.cs", "class A { object o = CipherUtilities.GetCipher(\"Frobnicate\"); }\n"),
+        ("a.rb", "c = OpenSSL::Cipher.new('frobnicate')\n"),
+        ("a.php", "<?php $c = openssl_encrypt($d, 'frobnicate', $k);\n"),
+    ] {
+        both(path, src, unknown);
+    }
+    both("a.js", "import { createHash } from 'crypto';\ncreateHash('frobnicate');\n", &["2 Unrecognised algorithm name"]);
+    both("a.js", "import * as nc from 'node:crypto';\nnc.createHash('frobnicate');\n", &["2 Unrecognised algorithm name"]);
+    both("a.js", "import * as nc from 'node:crypto';\nnc.createHash('md5');\n", &["2 MD5"]);
+    // Not certainly a cryptographic API: a function of the project, a type
+    // whose name only ends like one, and names in text.
+    both("a.js", "createHash('hello world');\ncache.createHash('hello');\n", &[]);
+    both("A.java", "class A { Object o = MyCipher.getInstance(\"hello\"); }\n", &[]);
+    analysed("a.js", "log(\"crypto.createHash('frobnicate')\");\n", &[]);
+    // The start of a name is no name: chosen at run time.
+    both("a.js", "crypto.createHash('sha' + n);\ncrypto.createHash('frob' + n);\n", &["1 ?", "2 ?"]);
+    both("A.java", "class A { Object o = MessageDigest.getInstance(\"SHA\" + n); }\n", &["1 ?"]);
+    both("A.java", "class A { Object o = MessageDigest.getInstance(\"SHA\"); }\n", &["1 SHA-1"]);
 }

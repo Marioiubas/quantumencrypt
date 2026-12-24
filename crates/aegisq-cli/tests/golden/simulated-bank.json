@@ -107,24 +107,24 @@
     ]
   },
   "summary": {
-    "total": 61,
+    "total": 62,
     "by_priority": {
-      "critical": 10,
-      "high": 17,
+      "critical": 9,
+      "high": 18,
       "info": 14,
-      "low": 14,
+      "low": 15,
       "medium": 6
     },
     "by_status": {
-      "classically-broken": 9,
+      "classically-broken": 8,
       "hybrid-pq": 4,
       "quantum-resistant": 10,
-      "quantum-vulnerable": 32,
-      "reduced-margin": 3,
+      "quantum-vulnerable": 33,
+      "reduced-margin": 4,
       "unknown": 3
     },
     "by_asset": {
-      "algorithm": 45,
+      "algorithm": 46,
       "certificate": 3,
       "key-material": 3,
       "library": 6,
@@ -210,43 +210,6 @@
         "recommendation": "Replace with AES-256-GCM or ChaCha20-Poly1305"
       },
       "fingerprint": "6606bd72f0ca0841"
-    },
-    {
-      "asset": {
-        "type": "algorithm"
-      },
-      "algorithm": {
-        "name": "SHA-1",
-        "family": "sha1",
-        "primitive": "hash",
-        "parameter_set": "160",
-        "curve": null,
-        "mode": null,
-        "classical_bits": null,
-        "nist_quantum_level": 0,
-        "status": "classically-broken",
-        "oid": "1.3.14.3.2.26"
-      },
-      "usage": "integrity",
-      "location": {
-        "path": "infra/nginx/nginx.conf",
-        "line": 10
-      },
-      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
-      "detector": "config.tls.ciphers",
-      "confidence": "high",
-      "fallback": false,
-      "notes": [],
-      "assessment": {
-        "priority": "critical",
-        "score": 100,
-        "status": "classically-broken",
-        "exposure": null,
-        "scope": "Interbank communications",
-        "rationale": "broken or deprecated under classical attack today; fix regardless of quantum timelines",
-        "recommendation": "Replace with SHA-256 or SHA3-256"
-      },
-      "fingerprint": "cd51b3180dde9662"
     },
     {
       "asset": {
@@ -1124,6 +1087,47 @@
         "type": "algorithm"
       },
       "algorithm": {
+        "name": "EC",
+        "family": "ecdsa",
+        "primitive": "signature",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.10045.2.1"
+      },
+      "usage": "authentication",
+      "location": {
+        "path": "services/payments/src/main/java/bank/payments/PaymentSigner.java",
+        "line": 13
+      },
+      "evidence": "KeyPairGenerator kpg = KeyPairGenerator.getInstance(\"EC\");",
+      "detector": "jvm.keypairgen",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "non-repudiation",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Payment authorisation",
+        "rationale": "Shor-breakable; long-lived signature exposure F_Z(Y+S) = 49% over a 16.0-year horizon",
+        "recommendation": "Plan migration to ML-DSA-65 (FIPS 204); use composite or dual signatures during transition and SLH-DSA (FIPS 205) for long-lived roots of trust"
+      },
+      "fingerprint": "ca9c0e9f813b2c2e"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
         "name": "ECDSA-P256",
         "family": "ecdsa",
         "primitive": "signature",
@@ -1312,7 +1316,7 @@
           "parameter_set": "4096",
           "curve": null,
           "mode": null,
-          "classical_bits": 140,
+          "classical_bits": 152,
           "nist_quantum_level": 0,
           "status": "quantum-vulnerable",
           "oid": "1.2.840.113549.1.1.1"
@@ -1327,7 +1331,7 @@
         "parameter_set": "4096",
         "curve": null,
         "mode": null,
-        "classical_bits": 140,
+        "classical_bits": 152,
         "nist_quantum_level": 0,
         "status": "quantum-vulnerable",
         "oid": "1.2.840.113549.1.1.1"
@@ -1964,6 +1968,43 @@
         "recommendation": "Acceptable as NIST category 1; move to AES-256 where policy (e.g. CNSA 2.0) or long data lifetimes require it"
       },
       "fingerprint": "ef02b2ecb6a61977"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "HMAC-SHA-1",
+        "family": "hmac",
+        "primitive": "mac",
+        "parameter_set": "160",
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "reduced-margin",
+        "oid": null
+      },
+      "usage": "integrity",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 10
+      },
+      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+      "detector": "config.tls.ciphers",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "low",
+        "score": 10,
+        "status": "reduced-margin",
+        "exposure": null,
+        "scope": "Interbank communications",
+        "rationale": "survives known quantum attacks with reduced margin; review against policy",
+        "recommendation": "Use HMAC-SHA-256 or stronger"
+      },
+      "fingerprint": "1ade22117fc78652"
     },
     {
       "asset": {

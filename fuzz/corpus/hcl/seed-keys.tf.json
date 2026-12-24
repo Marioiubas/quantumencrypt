@@ -1,0 +1,3 @@
+{"//": "every place may hold a list", "resource": [{"aws_kms_key": {"signing": [{"key_spec": "RSA_3072", "key_usage": "SIGN_VERIFY"}]}},
+  {"google_kms_crypto_key": {"g": {"purpose": "ASYMMETRIC_SIGN", "version_template": [{"algorithm": "EC_SIGN_P384_SHA384"}]}}}],
+ "ephemeral": {"tls_private_key": {"e": {"algorithm": "${var.a}", "rsa_bits": "4096"}}}, "module": {"m": {"key_spec": "RSA_2048"}}}

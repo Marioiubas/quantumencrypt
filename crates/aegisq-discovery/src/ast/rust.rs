@@ -487,8 +487,8 @@ mod tests {
             ("type Mac = Hmac<sha2::Sha256>;", &["HMAC-SHA-256"]),
             ("let d = md5::compute(b);", &["MD5"]),
             ("type P = MlKem512Params;", &["ML-KEM-512"]),
-            ("let (pk, sk) = pqcrypto_kyber::kyber1024::keypair();", &["ML-KEM-1024"]),
-            ("let (pk, sk) = pqcrypto_dilithium::dilithium2::keypair();", &["ML-DSA-44"]),
+            ("let (pk, sk) = pqcrypto_kyber::kyber1024::keypair();", &["Kyber1024"]),
+            ("let (pk, sk) = pqcrypto_dilithium::dilithium2::keypair();", &["Dilithium2"]),
             ("let (pk, sk) = pqcrypto_mldsa::mldsa87::keypair();", &["ML-DSA-87"]),
         ];
         for (src, want) in cases {

@@ -10,9 +10,20 @@
 # agents never do. cargo xtask policy-packs --release fails while any
 # `verified_by` is empty.
 #
-# The source text was read through a PDF-to-text conversion, because the PDF
-# host refused a direct download; check each quote against the PDF itself.
-# The FAQ carries no version date, so `retrieved` records which text was read.
+# Text read: "October 2026 Ver. 2.2" (printed on every page), U/OO/6072712-26,
+# PP-26-3194, 31 pages, SHA-256
+# bc430341c4ae2ca9af723dc4425a05f2d6dfc8e401bf36c3827e17b01362c60d. The PDF
+# host refused a direct download, so the file came through a fetching service:
+# compare the hash with a copy from the host, and each quote with the PDF.
+#
+# The 2026-12-23 entries were written from the quotes and page numbers in the
+# review of that date (docs/review/ai/2026-12-23/policy-packs.md), not from a
+# new reading of the PDF: check them first.
+#
+# "Pending" does not mean allowed. Until CNSA 2.0 is in force, NSS follow CNSA
+# 1.0, which already excludes AES-128, SHA-256, P-256 and RSA below 3072 bits
+# (FAQ pp. 23-24). The dates here are the outer bound for these, not a grace
+# period.
 #
 # CNSA 2.0 is set for US National Security Systems (NSS). In the source's
 # words: "NSA does not mandate requirements on any other entity outside of
@@ -33,6 +44,12 @@
 #   - The parameter rules (AES-256, ML-KEM-1024, ML-DSA-87, SHA-384/512) take
 #     the 2031 date, and quote the date and the row of the CNSA 2.0 algorithm
 #     table they rest on, joined by "[...]".
+#   - A key that is weak today has the status `classically-broken`, and so has
+#     a certificate signed with SHA-1. The `weaker-key` rules match these by
+#     their family, so that a weaker key does not pass where a stronger one
+#     fails; `cnsa2-old-protocol` does the same for SSL and TLS before 1.2.
+#   - `cnsa2-other-ciphers` and `cnsa2-other-post-quantum` list the names
+#     AegisQ knows. An algorithm that is not in the list passes this pack.
 #   - The source sets no severity; the severities here are the pack author's.
 #   - Rules match AegisQ's effective status and algorithm names. The status
 #     comes from AegisQ's classification snapshot, which awaits its own human
@@ -42,10 +59,18 @@
 #   - January 1, 2027 for new acquisitions, and late 2027 for archiving
 #     product certificates: procurement dates a scan cannot see.
 #   - Hybrid solutions: the source accepts only hybrids NSA identifies for a
-#     protocol, case by case. Hybrids built on ML-KEM-768 are flagged by the
-#     ML-KEM parameter rule; others are not.
-#   - SHA-3 and SHAKE as general-purpose hashes, LMS and XMSS parameters: the
-#     conversion of that answer's text was not clean enough to quote.
+#     protocol, case by case. Hybrids built on ML-KEM-512 or ML-KEM-768 are
+#     flagged by the ML-KEM parameter rule, and hybrids built on a scheme
+#     outside the suite by `cnsa2-other-post-quantum`; hybrids built on
+#     ML-KEM-1024 are not flagged.
+#   - LMS and XMSS: the FAQ accepts any parameter choice of these for signing
+#     software and firmware, but not HSS and XMSS^MT (p. 11). AegisQ reports
+#     them as `unknown` and does not tell the variants apart.
+#   - HMAC, HKDF and PBKDF2 with SHA-256 or SHA-1: the FAQ (p. 14) asks for
+#     CNSA 2.0 hashes inside KDFs and DRBGs, and a scan often cannot tell what
+#     an HMAC is used for.
+#   - AES, ML-KEM and ML-DSA where the scan did not see the size: AegisQ
+#     reports the finding, but this pack cannot say which side it is on.
 schema_version = 1
 name = "CNSA 2.0 transition timeline for NSS (example, UNREVIEWED)"
 description = """Example timeline pack: mapping, not legal advice; verify against source. \
@@ -89,7 +114,7 @@ verified_by = ""
 [[rule]]
 id = "cnsa2-ml-kem-1024-only"
 description = "CNSA 2.0 algorithm table, ML-KEM row: ML-KEM-512 or ML-KEM-768, alone or in a hybrid, after December 31, 2031"
-match = { family = ["ml-kem", "hybrid-kem"], algorithm = ["ML-KEM-512", "ML-KEM-768", "*MLKEM512*", "*MLKEM768*"] }
+match = { family = ["ml-kem", "hybrid-kem"], algorithm = ["ML-KEM-512*", "ML-KEM-768*", "*MLKEM512*", "*MLKEM768*"] }
 after = 2031-12-31
 severity = "medium"
 source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
@@ -99,8 +124,8 @@ verified_by = ""
 
 [[rule]]
 id = "cnsa2-ml-dsa-87-only"
-description = "CNSA 2.0 algorithm table, ML-DSA row: ML-DSA-44 or ML-DSA-65 after December 31, 2031"
-match = { family = ["ml-dsa"], algorithm = ["ML-DSA-44", "ML-DSA-65"] }
+description = "CNSA 2.0 algorithm table, ML-DSA row: ML-DSA-44 or ML-DSA-65, alone or in a composite, after December 31, 2031"
+match = { algorithm = ["ML-DSA-44*", "ML-DSA-65*"] }
 after = 2031-12-31
 severity = "medium"
 source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
@@ -110,11 +135,77 @@ verified_by = ""
 
 [[rule]]
 id = "cnsa2-sha-384-or-512"
-description = "CNSA 2.0 algorithm table, SHA row: SHA-224, SHA-256 and the truncated SHA-512 variants after December 31, 2031"
-match = { family = ["sha2"], algorithm = ["SHA-224", "SHA-256", "SHA-512/224", "SHA-512/256"] }
+description = "CNSA 2.0 algorithm table, SHA row: SHA-1, SHA-224, SHA-256, the truncated variants of SHA-2, and hashes outside the SHA-2 family such as MD5 and BLAKE2 after December 31, 2031"
+match = { algorithm = ["SHA-1", "SHA-224", "SHA-256", "SHA-256/*", "SHA-384/*", "SHA-512/*", "MD2", "MD4", "MD5", "RIPEMD-160", "BLAKE*", "SM3"] }
 after = 2031-12-31
 severity = "medium"
 source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
 retrieved = 2026-12-07
 quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS. [...] Use SHA-384 or SHA-512 for all classification levels."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-weaker-key-establishment"
+description = "CNSA 2.0 (interpretation): key establishment already broken without a quantum computer, such as a 1024-bit DH group, after December 31, 2030"
+match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"], usage = ["key-establishment"] }
+after = 2030-12-31
+severity = "high"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-23
+quote = "By December 31, 2030, all NSS equipment and services that cannot support CNSA 2.0 must be phased out unless otherwise granted an exception. Because of how negotiation is performed in modern protocols, this is also the date at which NSA expects encryption to be broadly QR by default."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-old-protocol"
+description = "CNSA 2.0 (interpretation): SSL and TLS before 1.2, which have only quantum-vulnerable key exchange, after December 31, 2030"
+match = { status = ["classically-broken"], asset = ["protocol"] }
+after = 2030-12-31
+severity = "high"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-23
+quote = "By December 31, 2030, all NSS equipment and services that cannot support CNSA 2.0 must be phased out unless otherwise granted an exception. Because of how negotiation is performed in modern protocols, this is also the date at which NSA expects encryption to be broadly QR by default."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-weaker-key"
+description = "CNSA 2.0: no public-key algorithm that is already broken without a quantum computer, such as RSA-1024, DSA or an RSA key with a SHA-1 signature, after December 31, 2031"
+match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"] }
+after = 2031-12-31
+severity = "critical"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-23
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS."
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-no-sha-3"
+description = "CNSA 2.0 (FAQ p. 14): SHA-3 and SHAKE as general-purpose hashes after December 31, 2031; the FAQ (p. 13) allows SHA3-384 and SHA3-512 for the integrity of hardware internals, which AegisQ cannot tell apart"
+match = { family = ["sha3"] }
+after = 2031-12-31
+severity = "medium"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-23
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS. [...] No, neither SHA-3 nor SHAKE are approved for use in CNSA 2.0 as a general-purpose hash algorithm"
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-other-ciphers"
+description = "CNSA 2.0 (FAQ p. 16): ciphers other than AES, such as ChaCha20-Poly1305 and 3DES, after December 31, 2031"
+match = { algorithm = ["*ChaCha20*", "DES", "DESX", "3DES", "RC2", "RC4", "Blowfish", "CAST5", "IDEA", "SEED*", "SM4*", "Camellia*", "ARIA*", "GOST 28147*", "Kuznyechik*", "Magma*", "Salsa20*", "Twofish*", "Serpent*", "AEGIS*", "Ascon*", "NULL cipher"] }
+after = 2031-12-31
+severity = "medium"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-23
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS. [...] Other algorithms should not be employed"
+verified_by = ""
+
+[[rule]]
+id = "cnsa2-other-post-quantum"
+description = "CNSA 2.0 (FAQ pp. 10-11, 15-16): post-quantum schemes outside the suite after December 31, 2031: SLH-DSA, FN-DSA, the pre-hash variants, the drafts before FIPS 203 to 205, and others"
+match = { algorithm = ["SLH-DSA*", "HashSLH-DSA*", "SPHINCS+*", "FN-DSA*", "Falcon*", "HashML-DSA*", "*Kyber*", "*Dilithium*", "sntrup*", "NTRU*", "FrodoKEM*", "HQC*", "BIKE*", "Classic McEliece*", "X-Wing*"] }
+after = 2031-12-31
+severity = "medium"
+source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
+retrieved = 2026-12-23
+quote = "By December 31, 2031, CNSA 2.0 algorithms are mandated for use, unless otherwise noted, to achieve full QR for NSS. [...] Other algorithms should not be employed"
 verified_by = ""

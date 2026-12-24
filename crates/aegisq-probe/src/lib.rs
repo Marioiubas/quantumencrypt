@@ -754,16 +754,15 @@ pub fn ssh_findings(t: &Target, k: &ssh::KexInit) -> Vec<Finding> {
     };
     let ciphers = both(&k.ciphers_s2c, &k.ciphers_c2s);
     let macs = both(&k.macs_s2c, &k.macs_c2s);
-    let join = |v: &[String]| v.iter().filter(|n| !ssh::is_pseudo_algorithm(n)).cloned().collect::<Vec<_>>().join(",");
-    let mut text = String::new();
-    for (directive, list) in [("KexAlgorithms", &k.kex), ("HostKeyAlgorithms", &k.host_keys), ("Ciphers", &ciphers), ("MACs", &macs)] {
-        let names = join(list);
-        if !names.is_empty() {
-            text.push_str(&format!("{directive} {names}\n"));
-        }
-    }
+    let names = |v: &[String]| v.iter().filter(|n| !ssh::is_pseudo_algorithm(n)).cloned().collect::<Vec<_>>();
+    let lists = [
+        ("KexAlgorithms", names(&k.kex)),
+        ("HostKeyAlgorithms", names(&k.host_keys)),
+        ("Ciphers", names(&ciphers)),
+        ("MACs", names(&macs)),
+    ];
     let banner = aegisq_core::finding::redact(&k.banner);
-    aegisq_discovery::protocols::scan_ssh(&t.to_string(), &text)
+    aegisq_discovery::protocols::scan_ssh_offer(&t.to_string(), &lists)
         .into_iter()
         .map(|mut f| {
             f.location = location(t);
@@ -876,6 +875,30 @@ mod tests {
         let shown = format!("{fs:?}");
         assert!(shown.contains("3des-cbc"), "{shown}");
         assert!(shown.contains("hmac-md5"), "{shown}");
+    }
+
+    /// U6-F5: the lists were written out as `sshd_config` text, where a
+    /// leading `-` means "remove these from the defaults", so a server that
+    /// put such a name first got a report without its weak algorithms.
+    #[test]
+    fn a_name_from_the_peer_is_not_read_as_configuration() {
+        for first in ["-x", "+x", "^x", "#x", "x y", "\"", "x\nMatch all"] {
+            let list = |weak: &str| vec![first.to_string(), weak.to_string()];
+            let k = ssh::KexInit {
+                banner: "SSH-2.0-x".into(),
+                kex: list("diffie-hellman-group1-sha1"),
+                host_keys: list("ssh-dss"),
+                ciphers_c2s: list("3des-cbc"),
+                ciphers_s2c: list("3des-cbc"),
+                macs_c2s: list("hmac-md5"),
+                macs_s2c: list("hmac-md5"),
+            };
+            let fs = ssh_findings(&target(Protocol::Ssh), &k);
+            assert!(protocol(&fs).classical_offered, "{first:?}");
+            for name in ["FFDH-1024", "DSA", "3DES", "HMAC-MD5"] {
+                assert!(fs.iter().any(|f| f.algorithm.as_ref().is_some_and(|a| a.name == name)), "{first:?} hides {name}");
+            }
+        }
     }
 
     #[test]

@@ -12,6 +12,9 @@
 //! * Every confirmed architecture and cryptographic-design finding of the W1
 //!   AI-assisted pre-review is answered: it appears in the threat model's
 //!   answer table and in at least one other design of this workstream.
+//! * Every P-row from P94 and every gap from G51 on has an owner role and a
+//!   phase, and the phase names a work item of docs/PLAN_2.0.md (finding s1-16
+//!   of the AI review of 2026-12-23).
 //!
 //! These read files only, so they give the same answer in every feature set.
 
@@ -193,4 +196,48 @@ fn every_confirmed_design_finding_is_answered() {
         }
     }
     assert!(missing.is_empty(), "pre-review findings without an answer:\n{}", missing.join("\n"));
+}
+
+/// The threat model's rows of the table headed `| Owner role |`, as cells.
+fn owner_rows(tm: &str) -> Vec<Vec<String>> {
+    let section = tm.split("\n## Owner role and phase\n").nth(1).expect("no section 'Owner role and phase'");
+    let section = section.split("\n## ").next().unwrap();
+    let rows = section.lines().skip_while(|l| !l.starts_with("| Owner role |")).skip(2);
+    rows.take_while(|l| l.starts_with("| ")).map(|l| l.trim_matches('|').split('|').map(|c| c.trim().to_string()).collect()).collect()
+}
+
+/// The rows from `first_row` and gaps from `first_gap` on that no owner row names.
+fn unowned(tm: &str, first_row: u32, first_gap: u32) -> Vec<String> {
+    let owned = owner_rows(tm);
+    let cells = |column: usize, prefix: char| -> BTreeSet<u32> { owned.iter().flat_map(|r| refs(&r[column], prefix)).collect() };
+    let (rows, gaps) = (cells(2, 'P'), cells(3, 'G'));
+    let mut out: Vec<String> =
+        row_ids(tm, 'P').into_iter().filter(|n| *n >= first_row && !rows.contains(n)).map(|n| format!("P{n}")).collect();
+    out.extend(row_ids(tm, 'G').into_iter().filter(|n| *n >= first_gap && !gaps.contains(n)).map(|n| format!("G{n}")));
+    out
+}
+
+#[test]
+fn every_recent_row_and_gap_has_an_owner_role_and_a_phase() {
+    let tm = read(THREAT_MODEL);
+    let plan = read("docs/PLAN_2.0.md");
+    let missing = unowned(&tm, 94, 51);
+    assert!(missing.is_empty(), "rows or gaps without an owner role and phase: {missing:?}");
+    for row in owner_rows(&tm) {
+        assert_eq!(row.len(), 4, "owner row with {} cells: {row:?}", row.len());
+        assert!(!row[0].is_empty(), "owner row without a role: {row:?}");
+        let items: Vec<&str> =
+            row[1].split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).filter(|w| w.starts_with('W') && w.contains('-')).collect();
+        assert!(!items.is_empty() || row[1].contains("P0b"), "owner row without a phase: {row:?}");
+        for item in items {
+            let defined = plan.contains(&format!("#### {item}-")) || plan.contains(&format!("| {item} |"));
+            assert!(defined, "owner row names {item}, which PLAN_2.0.md does not define: {row:?}");
+        }
+    }
+}
+
+#[test]
+fn a_row_without_an_owner_is_found() {
+    let tm = "| P94 | a |\n| P95 | b |\n| G51 | c |\n\n## Owner role and phase\n\n| Owner role | Phase | Rows | Gaps |\n|---|---|---|---|\n| DLP engineer | W1-12 | P94 | none |\n";
+    assert_eq!(unowned(tm, 94, 51), ["P95", "G51"]);
 }

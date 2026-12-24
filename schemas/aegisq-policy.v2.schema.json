@@ -1595,7 +1595,7 @@
         },
         {
           "const": "quantum-resistant",
-          "description": "Standardised post-quantum algorithm, or symmetric/hash primitive with\nadequate margin against Grover-type attacks.",
+          "description": "Post-quantum algorithm standardised by NIST (FIPS 203, 204, 205) or\nselected for a standard not yet published (FN-DSA), or symmetric/hash\nprimitive with adequate margin against Grover-type attacks.",
           "type": "string"
         },
         {

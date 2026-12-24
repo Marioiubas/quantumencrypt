@@ -46,11 +46,12 @@ pub mod source;
 pub mod suppress;
 mod walk;
 
-use aegisq_core::Finding;
+use aegisq_core::{AssetKind, Finding};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use time::OffsetDateTime;
 
 /// Directories that are skipped by default: VCS metadata, dependency caches
@@ -320,7 +321,8 @@ pub const LANGUAGES_WITH_RULES: &[&str] = &["c", "csharp", "go", "javascript", "
 impl ScanStats {
     /// Add an archive member's coverage failures (`member`, the stats it
     /// was scanned with) to this scan's: its language when AegisQ has no
-    /// rules for it, and a syntax-analysis fallback. Its other counts
+    /// rules for it, a syntax-analysis fallback, content that was not read,
+    /// and a binary or Terraform state that is out of scope. Its other counts
     /// describe the member, not the files of the scan, and are not added.
     pub(crate) fn add_member_failures(&mut self, member: &ScanStats) {
         for (lang, n) in &member.unsupported_languages {
@@ -328,6 +330,10 @@ impl ScanStats {
         }
         self.syntax_fallbacks += member.syntax_fallbacks;
         self.skipped_unreadable += member.skipped_unreadable;
+        // Not failures, but out of the scan's scope as they are on disk.
+        self.skipped_binary += member.skipped_binary;
+        self.skipped_excluded += member.skipped_tfstate;
+        self.skipped_tfstate += member.skipped_tfstate;
         for (format, n) in &member.unread_archives {
             *self.unread_archives.entry(format.clone()).or_default() += n;
         }
@@ -539,6 +545,65 @@ fn is_ssh_key_file(file_name: &str) -> bool {
     name.ends_with(".pub") || name.starts_with("authorized_keys") || name.starts_with("known_hosts")
 }
 
+/// A file whose name says that it holds a key, a certificate or a list of
+/// them. One of these that is not read is a coverage failure, not a binary
+/// file out of scope.
+fn is_key_file(ext: Option<&str>) -> bool {
+    matches!(
+        ext,
+        Some(
+            "pem"
+                | "der"
+                | "cer"
+                | "crt"
+                | "cert"
+                | "ca"
+                | "csr"
+                | "crl"
+                | "key"
+                | "priv"
+                | "pub"
+                | "p7b"
+                | "p7c"
+                | "p8"
+                | "pk8"
+                | "p12"
+                | "pfx"
+                | "ppk"
+        )
+    )
+}
+
+/// Whether there is a PEM header anywhere in `bytes`, or in the text they
+/// are the UTF-16 of.
+fn has_pem_header(bytes: &[u8]) -> bool {
+    static HEADER: LazyLock<regex::bytes::Regex> = LazyLock::new(|| regex::bytes::Regex::new("-----BEGIN ").unwrap());
+    HEADER.is_match(bytes) || utf16_text(bytes).is_some_and(|t| t.contains("-----BEGIN "))
+}
+
+/// A file that is PEM and does not only quote it.
+fn is_pem_file(text: &str, ext: Option<&str>) -> bool {
+    text.trim_start_matches('\u{feff}').trim_start().starts_with("-----BEGIN ")
+        || matches!(ext, Some("pem" | "der" | "cer" | "crt" | "cert" | "csr" | "crl"))
+}
+
+/// The findings of the PEM blocks in `text`, and whether all were read. A
+/// block is not read when its kind is not one AegisQ decodes (a certificate
+/// request, a CRL, DH parameters, ...) or it does not decode (C29). In a PEM
+/// file every header counts. Another file may only quote one: there a block
+/// counts when it holds data.
+fn pem_section(rel_path: &str, text: &str, ext: Option<&str>, now: OffsetDateTime, session: &mut binary::Session) -> (Vec<Finding>, bool) {
+    let read = material::read_pem_text(rel_path, text, now);
+    let unread = if is_pem_file(text, ext) { read.unread } else { read.unread_data };
+    if unread > 0 {
+        session.warn(
+            rel_path,
+            format_args!("{unread} of {} PEM blocks not analysed: of a kind AegisQ does not read, or not readable", read.blocks),
+        );
+    }
+    (read.findings, unread == 0)
+}
+
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|b| *b == 0)
 }
@@ -712,13 +777,11 @@ fn scan_bytes_xref(
         }
         // State that does not parse, or in another format version, gives a
         // warning and nothing else: it was not read (DA-9).
-        let warned = session.warnings.len();
-        let found = kms::terraform::scan_state(rel_path, &String::from_utf8_lossy(bytes), session);
-        let warned = session.warnings.len() > warned;
-        if warned {
+        let state = kms::terraform::scan_state(rel_path, &String::from_utf8_lossy(bytes), session);
+        if state.unread {
             stats.skipped_unreadable += 1;
         }
-        if let Some(found) = found.filter(|f| !warned || !f.findings.is_empty()) {
+        if let Some(found) = state.scanned {
             stats.files_scanned += 1;
             *stats.by_kind.entry(found.kind.into()).or_default() += 1;
             out = found.findings;
@@ -736,38 +799,48 @@ fn scan_bytes_xref(
     }
 
     // A class file on disk, as in a JAR: its string constants (C31).
-    match binary::jar::class_file(rel_path, bytes, session) {
-        Some(Ok(found)) => {
-            stats.files_scanned += 1;
-            *stats.by_kind.entry("class-file".into()).or_default() += 1;
-            return found;
-        }
-        Some(Err(why)) => {
-            stats.skipped_unreadable += 1;
-            session.warn(rel_path, why);
-            return out;
-        }
-        None => {}
-    }
-
-    let looks_pem = bytes.starts_with(b"-----") || bytes.windows(11).take(4096).any(|w| w == b"-----BEGIN ");
-    if matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert")) && !looks_pem && !bytes.is_empty() {
-        let f = material::scan_der(rel_path, bytes, now);
-        if f.is_empty() {
-            stats.skipped_unreadable += 1;
-            session.warn(rel_path, "not a readable X.509 certificate (DER or PEM): its content was not analysed");
-        } else {
-            stats.files_scanned += 1;
-            *stats.by_kind.entry("certificate".into()).or_default() += 1;
-            if f.iter().any(material::is_undecoded_rsa_key) {
+    if let Some((found, unread)) = binary::jar::class_file(rel_path, bytes, session) {
+        match unread {
+            Some(why) => {
                 stats.skipped_unreadable += 1;
-                session.warn(rel_path, "the public key in this certificate is not readable: not analysed");
+                session.warn(rel_path, why);
+            }
+            None => {
+                stats.files_scanned += 1;
+                *stats.by_kind.entry("class-file".into()).or_default() += 1;
             }
         }
-        return f;
+        return found;
+    }
+
+    let certificate_name = matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert"));
+    // DER whatever the name: `server.key`, `k.p8` and a file without an
+    // extension hold keys and certificates as well as `ca.der` does.
+    let der_name = certificate_name && !bytes.is_empty() && !has_pem_header(bytes);
+    if der_name || material::starts_as_der(bytes) {
+        let read = material::read_der(rel_path, bytes, now);
+        if read.findings.is_empty() && der_name {
+            stats.skipped_unreadable += 1;
+            session.warn(rel_path, "not a readable X.509 certificate (DER or PEM): its content was not analysed");
+            return out;
+        }
+        if !read.findings.is_empty() {
+            stats.files_scanned += 1;
+            let certificate = read.findings.iter().any(|f| matches!(f.asset, AssetKind::Certificate(_)));
+            *stats.by_kind.entry(if certificate { "certificate" } else { "der-key" }.into()).or_default() += 1;
+            if read.unread > 0 {
+                stats.skipped_unreadable += 1;
+                session.warn(
+                    rel_path,
+                    format_args!("{} of {} DER objects not analysed, or not in full: not readable", read.unread, read.blocks),
+                );
+            }
+            return read.findings;
+        }
     }
     // Archives, executables and image layers, before the binary-file skip.
     let counted = session.not_analysed;
+    let recognised = session.recognised;
     if let Some(found) = binary::dispatch(rel_path, bytes, stats, session) {
         stats.files_scanned += 1;
         *stats.by_kind.entry(found.kind.into()).or_default() += 1;
@@ -782,25 +855,55 @@ fn scan_bytes_xref(
         );
         return out;
     }
+    // A file or member read past the text cap because it looked like an
+    // artefact, and is not one: its first bytes are no reason to give the
+    // text rules more than they take from any other file.
+    let max_text = if session.depth == 0 { session.max_text_bytes } else { session.budget.limits().max_text_member_bytes };
+    if bytes.len() as u64 > max_text && binary::sniff(bytes).is_some() {
+        if session.not_analysed == counted {
+            let e = binary::LimitExceeded::Size { limit: max_text, size: bytes.len() as u64 };
+            session.not_analysed(rel_path, 1, e);
+        }
+        return out;
+    }
     // One NUL byte does not make an SSH key file a binary: OpenSSH reads its
     // other lines (C34).
     let ssh_keys = || is_ssh_key_file(file_name) && material::has_ssh_key(&String::from_utf8_lossy(bytes));
-    let nul = utf16_text(bytes).is_none() && is_binary(bytes) && !ssh_keys();
+    let terraform = || kms::terraform::is_source(file_name);
+    let nul = utf16_text(bytes).is_none() && is_binary(bytes) && !ssh_keys() && !terraform();
     // Nor does it make a program one: interpreters and compilers take a NUL
     // in a comment. Its lines are matched, and the file is counted as not
     // read, as it may be text in an encoding AegisQ does not know.
     let nul_in_source = nul && source_language(rel_path, bytes).is_some() && !is_transport_stream(bytes);
     if nul && !nul_in_source {
+        // Nor does it hide a PEM block: OpenSSL reads a private key with a
+        // NUL byte after it. Without the NUL bytes, UTF-16 text that has no
+        // byte-order mark is ASCII too.
+        let text: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0).collect();
+        // An artefact its reader could not read is counted there.
+        if session.recognised == recognised && has_pem_header(&text) {
+            let text = String::from_utf8_lossy(&text);
+            let (found, read) = pem_section(rel_path, &text, ext.as_deref(), now, session);
+            if !found.is_empty() || !read {
+                stats.files_scanned += usize::from(!found.is_empty());
+                if !found.is_empty() {
+                    *stats.by_kind.entry("pem".into()).or_default() += 1;
+                }
+                stats.skipped_unreadable += usize::from(!read);
+                return found;
+            }
+        }
+        // The name says that it holds a key, a certificate or a list of
+        // them, in a form AegisQ does not read (PKCS#7, a request, a CRL).
+        if material::is_der(bytes) || is_key_file(ext.as_deref()) {
+            stats.skipped_unreadable += 1;
+            session.warn(rel_path, "a key or certificate file in a format AegisQ does not read: its content was not analysed");
+            return out;
+        }
         stats.skipped_binary += 1;
-        return out;
-    }
-    // Bytes that began like an artefact but are none got past the size limit
-    // that way: they are read as text only if they are within it. Archive
-    // members have a cap of their own.
-    if session.depth == 0 && bytes.len() as u64 > session.max_text_bytes {
-        stats.skipped_too_large += 1;
-        session.warn(rel_path, format_args!("{} bytes that are no artefact AegisQ reads: over the size limit for text", bytes.len()));
-        return out;
+        // Nothing else is read from it, but an artefact that its reader
+        // could not read must not hide a key that OpenSSL still finds.
+        return binary::elf_pe::pem_in_binary(rel_path, bytes, session);
     }
     let text = file_text(rel_path, bytes);
 
@@ -819,15 +922,11 @@ fn scan_bytes_xref(
         }
         out.extend(f);
     }
-    let warned = session.warnings.len();
-    match kms::scan(file_name, ext.as_deref(), rel_path, &text, session) {
-        Some(found) => {
-            // Past the cap on keys, the rest are not reported.
-            unread |= session.warnings.len() > warned && found.findings.len() >= kms::terraform::MAX_RESOURCES.min(kms::cli_json::MAX_KEYS);
-            kinds.push(found.kind);
-            out.extend(found.findings);
-        }
-        None => unread |= session.warnings.len() > warned,
+    let keys = kms::scan(file_name, ext.as_deref(), rel_path, &text, session);
+    unread |= keys.unread;
+    if let Some(found) = keys.scanned {
+        kinds.push(found.kind);
+        out.extend(found.findings);
     }
     // A notebook's code cells get the rules of the kernel's language, with
     // findings at the notebook's own lines (DA-7).
@@ -923,25 +1022,20 @@ fn scan_bytes_xref(
         None => {}
     }
     if text.contains("-----BEGIN ") {
-        let f = material::scan_pem_text(rel_path, &text, now);
-        // In a PEM file every block gives one finding, or it was not read:
-        // its kind is not one AegisQ decodes (a certificate request, a CRL,
-        // DH parameters, PGP, ...) or it does not decode (C29). An RSA key
-        // that does not decode is reported from its label, and not read
-        // either. Other files may only quote a header.
-        let is_pem = text.trim_start().starts_with("-----BEGIN ")
-            || matches!(ext.as_deref(), Some("pem" | "der" | "cer" | "crt" | "cert" | "csr" | "crl"));
-        let blocks = text.matches("-----BEGIN ").count();
-        let read = f.iter().filter(|f| !material::is_undecoded_rsa_key(f)).count();
-        if is_pem && read < blocks {
-            unread = true;
-            session.warn(
-                rel_path,
-                format!("{} of {blocks} PEM blocks not analysed: of a kind AegisQ does not read, or not readable", blocks - read),
-            );
-        }
-        if !is_pem || !f.is_empty() {
+        let (f, read) = pem_section(rel_path, &text, ext.as_deref(), now, session);
+        unread |= !read;
+        if !f.is_empty() || !is_pem_file(&text, ext.as_deref()) {
             kinds.push("pem");
+        }
+        out.extend(f);
+    }
+    let f = material::scan_other_private_keys(rel_path, &text);
+    if !f.is_empty() {
+        kinds.push("private-key");
+        // The reader stops there: what follows was not looked at.
+        if f.len() >= material::MAX_FINDINGS {
+            unread = true;
+            session.warn(rel_path, format!("more than {} private key headers; the rest is not listed", material::MAX_FINDINGS));
         }
         out.extend(f);
     }
@@ -1072,11 +1166,12 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
         stats.files_seen += 1;
         if take_kms_export(&mut exports, &entry.path) {
             let read = read_kms_export(&entry.path, &rel, opts, &mut stats, &mut session);
-            warnings.append(&mut session.warnings);
             if let Some(found) = read {
-                findings.extend(found);
+                session.report(&rel, &mut findings, found);
+                warnings.append(&mut session.warnings);
                 return;
             }
+            warnings.append(&mut session.warnings);
         }
         if excludes.is_match(&rel) {
             stats.skipped_excluded += 1;
@@ -1127,12 +1222,13 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 if opts.honor_suppressions && !found.is_empty() && session.handled == handled {
                     stats.suppressed += suppress::apply(&file_text(&rel, &bytes), &mut found);
                 }
-                findings.extend(found);
+                session.report(&rel, &mut findings, found);
                 let mut assets = std::mem::take(&mut session.ai_assets);
                 if opts.honor_suppressions && !assets.is_empty() && session.handled == handled {
                     suppress::apply_ai(&file_text(&rel, &bytes), &mut assets);
                 }
-                ai_assets.append(&mut assets);
+                session.report(&rel, &mut ai_assets, assets);
+                warnings.append(&mut session.warnings);
             }
         }
     });
@@ -1141,10 +1237,11 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     // `experimental-helpers` only), once every file has been read.
     let across = xref.follow(&findings, opts.honor_suppressions);
     stats.suppressed += across.iter().filter(|f| f.suppressed.is_some()).count();
-    findings.extend(across);
+    session.report("helpers called across files", &mut findings, across);
+    warnings.append(&mut session.warnings);
     stats.artefact_parts_not_analysed += session.not_analysed;
 
-    Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings }, ai_assets))
+    Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings: safe_warnings(warnings) }, ai_assets))
 }
 
 /// Read only the files of [`ScanOptions::kms_exports`], as KMS CLI exports,
@@ -1158,7 +1255,13 @@ pub fn scan_kms_exports(opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     let mut warnings = Vec::new();
     let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
     read_kms_exports(exports.iter(), opts, &mut stats, &mut session, &mut findings, &mut warnings);
-    Ok(ScanResult { root, findings, stats, warnings })
+    stats.artefact_parts_not_analysed += session.not_analysed;
+    Ok(ScanResult { root, findings, stats, warnings: safe_warnings(warnings) })
+}
+
+/// Warnings quote file names and parser messages, and those quote files.
+fn safe_warnings(warnings: Vec<String>) -> Vec<String> {
+    warnings.iter().map(|w| aegisq_core::untrusted::safe_warning(w)).collect()
 }
 
 /// A file named with `--kms-export`.
@@ -1209,7 +1312,8 @@ fn read_kms_exports<'a>(
 ) {
     for x in exports {
         stats.files_seen += 1;
-        findings.extend(read_kms_export(&x.canonical, &x.display, opts, stats, session).unwrap_or_default());
+        let found = read_kms_export(&x.canonical, &x.display, opts, stats, session).unwrap_or_default();
+        session.report(&x.display, findings, found);
         warnings.append(&mut session.warnings);
     }
 }
@@ -1238,22 +1342,16 @@ fn read_kms_export(
         session.warn(rel, format_args!("KMS export larger than {} bytes; not read", opts.max_file_bytes));
         return Some(Vec::new());
     };
-    let warned = session.warnings.len();
-    match kms::cli_json::scan_export(rel, &bytes, session) {
-        Some(found) => {
-            if session.warnings.len() > warned && found.findings.len() >= kms::cli_json::MAX_KEYS {
-                stats.skipped_unreadable += 1;
-            }
-            stats.files_scanned += 1;
-            *stats.by_kind.entry(found.kind.into()).or_default() += 1;
-            Some(found.findings)
-        }
-        // The user named it as an export, and it was not read as one (DA-9).
-        None => {
-            stats.skipped_unreadable += 1;
-            None
-        }
+    let export = kms::cli_json::scan_export(rel, &bytes, session);
+    // The user named it as an export: what was not read as one counts (DA-9).
+    if export.unread {
+        stats.skipped_unreadable += 1;
     }
+    export.scanned.map(|found| {
+        stats.files_scanned += 1;
+        *stats.by_kind.entry(found.kind.into()).or_default() += 1;
+        found.findings
+    })
 }
 
 /// Whether a file over the text size cap is still read: an artefact whose
@@ -1519,8 +1617,10 @@ mod tests {
             let mut session = binary::Session::new(OffsetDateTime::UNIX_EPOCH, true, binary::Limits::default());
             let found = scan_bytes_in(name, &bytes, &mut stats, &mut session);
             assert_eq!(session.recognised, 1, "{name}: the hook saw it");
-            // Bare headers that their modules cannot read: a skipped binary file.
-            assert!(found.is_empty(), "{name}: {found:?}");
+            // Bare headers that their modules cannot read: a skipped binary
+            // file, searched for PEM headers only (the zip sample has one).
+            let found: Vec<&str> = found.iter().map(|f| f.detector.as_str()).collect();
+            assert_eq!(found, if name == "app.jar" { vec!["pem.private-key"] } else { vec![] }, "{name}");
             assert_eq!(stats.skipped_binary, 1, "{name}");
             assert_eq!(stats.files_scanned, 0, "{name}");
         }
@@ -1543,7 +1643,7 @@ mod tests {
         let r = scan(root, &ScanOptions::default()).unwrap();
         // 07-04 reads Terraform and 07-05 cloud CLI exports: one key each.
         let found: Vec<(&str, &str)> = r.findings.iter().map(|f| (f.location.path.as_str(), f.detector.as_str())).collect();
-        assert_eq!(found, [("key.json", "kms-cli.aws"), ("main.tf", "terraform.aws_kms_key")]);
+        assert_eq!(found, [("app.jar", "pem.private-key"), ("key.json", "kms-cli.aws"), ("main.tf", "terraform.aws_kms_key")]);
         // The zip sample is a bare local header (07-01 reads zip archives),
         // the ELF and PE samples are bare headers (07-02 reads executables),
         // and the tar and gzip samples are a header without a checksum and a
@@ -1576,8 +1676,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             write(dir.path(), name, &format!("{head}{}", py.repeat(100)));
             let r = scan(dir.path(), &ScanOptions { max_file_bytes: 1024, ..Default::default() }).unwrap();
-            assert_eq!((r.stats.skipped_too_large, r.findings.len(), r.stats.syntax_analysed), (1, 0, 0), "{name}");
-            assert!(r.warnings.iter().any(|w| w.contains("over the size limit for text")), "{name}: {:?}", r.warnings);
+            assert_eq!((r.stats.artefact_parts_not_analysed > 0, r.findings.len(), r.stats.syntax_analysed), (true, 0, 0), "{name}");
+            assert!(!r.warnings.is_empty() && !r.stats.incomplete_because().is_empty(), "{name}: {:?}", r.warnings);
             // Within the cap it is source code like any other.
             let r = scan(dir.path(), &ScanOptions::default()).unwrap();
             assert!(r.findings.len() >= 100 && r.stats.skipped_too_large == 0, "{name}: {:?}", r.stats);

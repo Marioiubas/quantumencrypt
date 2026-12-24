@@ -51,8 +51,8 @@ fn reason_on(line: &str) -> Option<String> {
 /// ([`REASON_WITHHELD`]) when it matches an AI credential pattern, and with
 /// every run of key-alphabet characters (letters, digits, `+ / = _ -`) of 16
 /// or more that mixes letters and digits masked, so a fragment of a
-/// base64url key does not pass through the way
-/// [`aegisq_core::finding::redact`]'s split at `-` and `_` lets it.
+/// base64url key does not pass through, also when it is too short for
+/// [`aegisq_core::finding::redact`].
 fn ai_reason_on(line: &str) -> Option<String> {
     let rest = comment_after_token(line)?;
     if crate::ai::credentials::value_pattern(rest).is_some() {

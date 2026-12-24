@@ -5,6 +5,13 @@
 
 #![forbid(unsafe_code)]
 
+/// `eprintln!` for the whole crate: a message can quote a file name, a server
+/// or a line of an input file, and nothing in it may reach the terminal as an
+/// escape sequence or as a known kind of token.
+macro_rules! eprintln {
+    ($($arg:tt)*) => { std::eprintln!("{}", $crate::cmd::terminal_message(&format!($($arg)*))) };
+}
+
 mod cmd;
 
 use clap::{Parser, Subcommand};

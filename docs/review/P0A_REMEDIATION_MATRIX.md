@@ -20,6 +20,15 @@ Sections: TLS (P0A-R-tls), PS (P0A-R-pseudonymization), LD
 the summary below, the planned adversarial test of each finding and the
 privacy-architecture.md section 4.3 summary that PS-02 left open.
 
+Revised 2026-12-24 after the AI review of 2026-12-23, which is not a human
+review. By its count the corrections of 2026-12-13 resolved 12 of the 23
+findings on paper and 11 only in part: TLS-01, TLS-02, PS-01, PS-02, PS-04,
+LD-01, LD-03, VK-02, VK-03, VK-04 and VK-06. Each entry has a paragraph
+"Revision of 2026-12-24" that names what the review found and what the design
+now says; where it differs from the older fields above it, it takes precedence.
+Whether the 11 are resolved now is for an independent reviewer to say, not for
+the author of this revision.
+
 ## Summary
 
 All 23 findings of the review input's findings register (section 5) have an
@@ -36,27 +45,27 @@ register has an entry and a summary row.
 | Finding | Severity | Title | Status | Planned tests |
 |---|---|---|---|---|
 | [TLS-01](#tls-01-separate-authenticated-gateway-tls-from-record-only-probe-tls) | Critical | Separate authenticated gateway TLS from record-only probe TLS | proposed, awaiting human review | AT-01 |
-| [TLS-02](#tls-02-formalize-resumption-and-disable-early-data) | High | Formalize resumption and disable early data | proposed, awaiting human review | AT-03 |
+| [TLS-02](#tls-02-formalize-resumption-and-disable-early-data) | High | Formalize resumption and disable early data | proposed, awaiting human review | AT-03, AT-24, AT-29 |
 | [TLS-03](#tls-03-enforce-hybrid-negotiation-before-application-transmission) | High | Enforce hybrid negotiation before application transmission | proposed, awaiting human review | AT-02 |
 | [TLS-04](#tls-04-preserve-per-leg-plaintext-and-authentication-limitations) | Informational | Preserve per-leg plaintext and authentication limitations | proposed, awaiting human review | AT-15, AT-17 |
 | [PS-01](#ps-01-prohibit-automatic-restricted-data-declassification) | High | Prohibit automatic restricted-data declassification | proposed, awaiting human review | AT-18 |
-| [PS-02](#ps-02-extend-identity-bindings-and-reauthorize-at-rehydration) | High | Extend identity bindings and reauthorize at rehydration | proposed, awaiting human review | AT-04, AT-07 |
+| [PS-02](#ps-02-extend-identity-bindings-and-reauthorize-at-rehydration) | High | Extend identity bindings and reauthorize at rehydration | proposed, awaiting human review | AT-04, AT-07, AT-24 |
 | [PS-03](#ps-03-prevent-syntax-changes-and-disclosure-after-rehydration) | Critical | Prevent syntax changes and disclosure after rehydration | proposed, awaiting human review | AT-06 |
-| [PS-04](#ps-04-establish-bounded-streaming-release-semantics) | High | Establish bounded streaming release semantics | proposed, awaiting human review | AT-05 |
+| [PS-04](#ps-04-establish-bounded-streaming-release-semantics) | High | Establish bounded streaming release semantics | proposed, awaiting human review | AT-05, AT-25 |
 | [PS-05](#ps-05-strengthen-identifier-randomness-and-collision-specification) | Medium | Strengthen identifier randomness and collision specification | proposed, awaiting human review | AT-04, AT-07, AT-19 |
-| [LD-01](#ld-01-require-an-independent-checkpoint-signer-for-strong-assurance) | Critical | Require an independent checkpoint signer for strong assurance | proposed, awaiting human review | AT-09, AT-16 |
+| [LD-01](#ld-01-require-an-independent-checkpoint-signer-for-strong-assurance) | Critical | Require an independent checkpoint signer for strong assurance | proposed, awaiting human review | AT-09, AT-16, AT-26 |
 | [LD-02](#ld-02-durably-log-transmission-intent-before-egress) | Critical | Durably log transmission intent before egress | proposed, awaiting human review | AT-08, AT-16 |
-| [LD-03](#ld-03-establish-checkpoint-freshness-and-anti-rollback-verification) | High | Establish checkpoint freshness and anti-rollback verification | proposed, awaiting human review | AT-10 |
+| [LD-03](#ld-03-establish-checkpoint-freshness-and-anti-rollback-verification) | High | Establish checkpoint freshness and anti-rollback verification | proposed, awaiting human review | AT-10, AT-27 |
 | [LD-04](#ld-04-standardize-canonical-encoding) | High | Standardize canonical encoding | proposed, awaiting human review | AT-09, AT-20 |
 | [LD-05](#ld-05-correct-ratchet-erasure-semantics) | Medium | Correct ratchet erasure semantics | proposed, awaiting human review | AT-14 |
 | [LD-06](#ld-06-separate-offline-and-kms-assisted-verification) | Medium | Separate offline and KMS-assisted verification | proposed, awaiting human review | AT-15, AT-21 |
 | [LD-07](#ld-07-define-long-term-signature-migration) | Medium | Define long-term signature migration | proposed, awaiting human review | AT-10 |
-| [VK-01](#vk-01-finalize-nonce-and-dek-lifecycle) | Critical | Finalize nonce and DEK lifecycle | proposed, awaiting human review | AT-11, AT-13 |
+| [VK-01](#vk-01-finalize-nonce-and-dek-lifecycle) | Critical | Finalize nonce and DEK lifecycle | proposed, awaiting human review | AT-11, AT-13, AT-28 |
 | [VK-02](#vk-02-use-authoritative-credential-version-state) | High | Use authoritative credential version state | proposed, awaiting human review | AT-11, AT-12, AT-15, AT-16 |
 | [VK-03](#vk-03-define-independently-destroyable-keys-for-erasure) | Critical | Define independently destroyable keys for erasure | proposed, awaiting human review | AT-14 |
-| [VK-04](#vk-04-authenticate-object-manifests-and-recipient-policy) | High | Authenticate object manifests and recipient policy | proposed, awaiting human review | AT-11, AT-16 |
-| [VK-05](#vk-05-adopt-a-simpler-default-envelope-profile) | High | Adopt a simpler default envelope profile | proposed, awaiting human review | AT-22 |
-| [VK-06](#vk-06-define-cache-invalidation-and-revocation-semantics) | High | Define cache invalidation and revocation semantics | proposed, awaiting human review | AT-07 |
+| [VK-04](#vk-04-authenticate-object-manifests-and-recipient-policy) | High | Authenticate object manifests and recipient policy | proposed, awaiting human review | AT-11, AT-16, AT-28 |
+| [VK-05](#vk-05-adopt-a-simpler-default-envelope-profile) | High | Adopt a simpler default envelope profile | proposed, awaiting human review | AT-22, AT-28 |
+| [VK-06](#vk-06-define-cache-invalidation-and-revocation-semantics) | High | Define cache invalidation and revocation semantics | proposed, awaiting human review | AT-07, AT-24 |
 | [VK-07](#vk-07-independently-authorize-attested-workloads) | High | Independently authorize attested workloads | proposed, awaiting human review | AT-23 |
 
 ## TLS
@@ -81,7 +90,7 @@ must be re-checked against the versions the gateway repository pins.
 | RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (Standards Track) | August 2026 | 4.1 Client Share; 7.1 X25519MLKEM768; 7.2 SecP256r1MLKEM768 | The X25519MLKEM768 group, codepoint 4588 (0x11EC); the ML-KEM share comes first in its key_exchange value. The RFC says nothing on HelloRetryRequest, key-share reuse or fallback | verified 2026-12-13 (rfc-editor.org/rfc/rfc10024) |
 | RFC 9954, Hybrid Key Exchange in TLS 1.3 (Informational) | July 2026 | 1.4 Goals; 3.2 Transmitting Public Keys and Ciphertexts; 6 Security Considerations | Fallback to a non-hybrid secret happens only if the client is willing to downgrade (1.4), which `strict-hybrid` never is; key shares for the same algorithm may be reused across entries (3.2). No downgrade discussion | verified 2026-12-13 (rfc-editor.org/rfc/rfc9954) |
 | RFC 9846, The Transport Layer Security (TLS) Protocol Version 1.3 (Standards Track; obsoletes RFC 8446) | July 2026 | 2.2 Resumption and Pre-Shared Key (PSK); 2.3 0-RTT Data; 4.2.4 Hello Retry Request; 4.3.7 Supported Groups; 4.3.8 Key Share; 4.3.9 Pre-Shared Key Exchange Modes; 4.3.10 Early Data Indication; 4.5.2 Certificate Verify; 4.5.3 Finished; 4.7.1 New Session Ticket Message; 8 0-RTT and Anti-Replay | `psk_ke` has no key share and `psk_dhe_ke` runs a fresh key establishment (4.3.9); 0-RTT replay (2.3, 8); tickets used for at most 7 days (4.7.1) | verified 2026-12-13 (rfc-editor.org/rfc/rfc9846; table of contents and 4.3.9, 4.7.1 text read) |
-| RFC 9846 section 4.2.3 Server Hello, downgrade sentinel | July 2026 | 4.2.3 | The ServerHello random sentinel that a TLS 1.3 client checks on a downgraded handshake. The heading was verified; the requirement text was not re-read in this pass | unverified (section heading only) |
+| RFC 9846 section 4.2.3 Server Hello, downgrade sentinel | July 2026 | 4.2.3 | The ServerHello random sentinel that a TLS 1.3 client checks on a downgraded handshake. The AI reviewers of 2026-12-23 read the text: clients MUST check it | unverified (heading verified 2026-12-13; the requirement text as read by the AI reviewers, not read again for this table) |
 | RFC 8446, TLS 1.3 | August 2018 | 2.2; 2.3; 4.1.3 Server Hello; 4.1.4 Hello Retry Request; 4.2.7 to 4.2.11; 4.6.1 New Session Ticket Message; 8; Appendix E.5 | Obsoleted by RFC 9846 (rfc-editor.org/info/rfc8446). Section numbers differ between the two; the design cites RFC 9846 | verified 2026-12-13 (status and table of contents) |
 | RFC 5280, Internet X.509 PKI Certificate and CRL Profile | May 2008, updated by RFC 6818, 8398, 8399, 9549, 9598, 9608, 9618, 9925, 10007 | 6 Certification Path Validation | Path validation to configured roots | verified 2026-12-13 (rfc-editor.org/info/rfc5280; section title and status) |
 | RFC 9525, Service Identity in TLS (obsoletes RFC 6125) | November 2023 | 6 Verifying Service Identity; 6.2; 6.3 Matching the DNS Domain Name Portion | DNS-ID matching of the destination's exact host | verified 2026-12-13 (rfc-editor.org/info/rfc9525) |
@@ -91,7 +100,9 @@ must be re-checked against the versions the gateway repository pins.
 | rustls `WebPkiServerVerifier` builder | 0.23.48 | `with_crls`, `allow_unknown_revocation_status`, `enforce_revocation_expiration`, `only_check_end_entity_revocation` | CRL checking with unknown status an error by default; expired CRLs are not errors unless enforced. The documentation does not mention OCSP | verified 2026-12-13 (docs.rs, struct ServerCertVerifierBuilder) |
 | rustls aws-lc-rs provider groups | 0.23.48 | `crypto::aws_lc_rs::kx_group` (X25519MLKEM768, SECP256R1MLKEM768, MLKEM768, MLKEM1024, X25519, SECP256R1, SECP384R1); `DEFAULT_KX_GROUPS` | The hybrid groups exist as shipped statics; `DEFAULT_KX_GROUPS` lists X25519MLKEM768 first and excludes standalone MLKEM768. The design pins its own list and does not rely on the default order | unverified (statics verified on docs.rs; the default order was read from the 0.23.48 source through a summarising tool and must be re-read by the reviewer) |
 | aws-lc-rs | 1.19.0 (aws-lc-sys 0.47.0) | none | The provider behind the rustls groups. No statement about its validation status is made or relied on | unverified (version from Cargo.lock only) |
-| Whether rustls with a hybrid-only group list sends any classical key share; whether it enforces the RFC 9846 4.2.3 sentinel | 0.23.48 | none | TLS-03 assumptions; each has an acceptance test | unverified |
+| rustls client: classical key share with a hybrid-only group list; downgrade sentinel | 0.23.48 | `src/client/hs.rs` lines 295 to 311; `src/client/tls12.rs` lines 62 to 66 | A second key share is sent only if its group is also in the configured list, so a hybrid-only list sends none; the TLS 1.2 sentinel is checked when TLS 1.3 is enabled. An AI reviewer also reported a captured ClientHello with the one hybrid share. AT-02 repeats the check for the pinned version | verified 2026-12-24 (crate source) |
+| rustls `ServerConfig` defaults | 0.23.48 | `src/server/builder.rs` lines 113 to 123; `src/server/tls13.rs` line 375 | A session cache of 256 entries, no ticketer, `max_early_data_size` 0, `send_half_rtt_data` false, `send_tls13_tickets` 2; a resumed session takes the client certificate chain from the stored session | verified 2026-12-24 (crate source) |
+| rustls CRL expiration policy | 0.23.48 | `src/webpki/server_verifier.rs` line 44; `src/webpki/client_verifier.rs` line 50 | `ExpirationPolicy::Ignore` is the default on both sides; `enforce_revocation_expiration()` changes it | verified 2026-12-24 (crate source) |
 
 ### TLS-01: Separate authenticated gateway TLS from record-only probe TLS
 
@@ -130,6 +141,15 @@ and short-lived certificates; this is a residual for the reviewer. A CA that
 misissues a certificate for a destination is outside what path validation
 detects; SPKI pins (G-SEC) reduce it per destination. The gateway repository
 does not exist yet, so the CI checks are requirements on W1-10, not code.
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review of 2026-12-23 found this finding partly resolved: the
+rules bound only code that uses the gateway's own constructor (F44, s1-2), and
+expired CRLs were errors on one profile only (s1-10). Now every client library
+uses the constructor or stands on a reviewed exception list, types as well as
+methods are banned, the dependency check covers all features and targets, and
+an expired CRL is an error on every profile (section 11.2 items 1 to 4 and 7;
+row P128). Still open: the checks find mistakes, not intent.
 
 **Status:** proposed, awaiting human review
 
@@ -170,6 +190,14 @@ written. What rustls reports from `negotiated_key_exchange_group()` for a
 TLS 1.3 resumption is not stated in its documentation; it matters only if
 resumption is enabled later.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: only the client side
+was configured, while the rustls server defaults keep sessions and send two
+tickets (F14); pooled connections outlived the certificate and the CRL (s1-11);
+and the claim that a replica which missed a broadcast still refuses a stale
+connection was wrong (F2). Sections 11.5, 11.6 and 4.5 are corrected. The
+connection state machine has failure exits from `InUse` (F32; row P129).
+
 **Status:** proposed, awaiting human review
 
 ### TLS-03: Enforce hybrid negotiation before application transmission
@@ -207,6 +235,12 @@ record it is an owner decision (privacy-architecture.md section 15 decision
 14; the proposed default is deny in every mode). Downgrade protection rests on
 the classical transcript signature.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the two assumptions about rustls are closed by reading the 0.23.48
+source (standards table); the wire test stands. The `Verified` state is needed
+before W1-10 sends real traffic, not only in W1-14 (F33; a statement for
+PLAN_2.0.md). The negative control of AT-02 is corrected (F16).
+
 **Status:** proposed, awaiting human review
 
 ### TLS-04: Preserve per-leg plaintext and authentication limitations
@@ -241,6 +275,10 @@ configure may never offer hybrid groups; their records will say `classical`.
 Hybrid key exchange terminates wherever TLS terminates (a load balancer in
 front of the gateway, the provider's edge), which the gateway's record cannot
 see beyond its own connection.
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** no change to the correction. AT-17 now counts connections
+independently of the gateway's own records.
 
 **Status:** proposed, awaiting human review
 
@@ -326,6 +364,17 @@ unchanged. Context around surrogates still identifies people in
 `confidential` data an org chooses to declassify. The invariant depends on
 credential detection for unbound credentials (threat rows P22, G8).
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: `redact` could
+still declassify `restricted` in data-policy.md while pseudonymization-dlp.md
+said that no transform does (F43, s1-1). Both documents now state the same rule,
+in force until the owner decides decision 6: no transform declassifies
+`restricted`, `redact` and `drop-field` included. This replaces the first
+sentence of the assumptions above as far as the design goes. The policy engine
+and `policy lint` still accept `redact` with a warning (gap G75). Credentials
+are denied in every mode, `observe` included (s1-12), which the engine does
+already.
+
 **Status:** proposed, awaiting human review
 
 ### PS-02: Extend identity bindings and reauthorize at rehydration
@@ -376,6 +425,14 @@ P0A-R-packet brought the summary in line with the five conditions, the
 seven-step pipeline and the release rules, and pseudonymization-dlp.md stays
 normative.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: a rise of the
+taint, the expiry of a mapping, a waiver's `until` and a `review_by` date did
+not end an authorization (F39, s1-14), a mapping did not record where its
+surrogate was sent, and clearing a kill switch was undefined (s1-13). An echoed
+surrogate retired its mapping, which ended rehydration at the second turn (F29).
+Sections 2.2.2, 2.2.5, 2.2.6 and 3.1 are corrected.
+
 **Status:** proposed, awaiting human review
 
 ### PS-03: Prevent syntax changes and disclosure after rehydration
@@ -419,6 +476,12 @@ correctly, and renderers change between versions; the structured plain-text
 renderer is a property the deployment declares for a sink, which the
 gateway cannot verify. A value restored as plain text can still mislead a
 human reader (section 9.3).
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** step 5 asked for identical tool arguments, which no restored
+argument could meet (F39); it now allows a difference inside the restored
+string values only. The negative control of AT-06 now switches the layers off
+one at a time and together (F16).
 
 **Status:** proposed, awaiting human review
 
@@ -466,6 +529,14 @@ SDKs present a truncated stream as complete (section 7.3); `buffer-full`
 adds the full response time to the time to first token, which the latency
 budget of privacy-architecture.md section 10 must absorb (not measured).
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: a detector hit
+outside `fail-closed` was released after a revert, several states had no
+failure exit (F15), the memory limits added up to more than a replica has
+(s1-7), and requests had no limits at all (F45, s1-5). Section 3.6 has the
+failure transitions, section 7.4 reserves memory at admission, and
+privacy-architecture.md section 5.1 limits requests (row P125).
+
 **Status:** proposed, awaiting human review
 
 ### PS-05: Strengthen identifier randomness and collision specification
@@ -506,6 +577,11 @@ fidelity measurement (section 5.3) decides whether a shorter identifier is
 proposed, as a separate G-CRYPTO item. The randomness source and encoding
 remain G-CRYPTO items.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the alphabet, the spare bits and the behaviour when the random
+source fails are specified (F30). The AI review had no objection to the
+surrogate generation itself; the human cryptographer decides.
+
 **Status:** proposed, awaiting human review
 
 ## LD
@@ -535,7 +611,7 @@ G-CRYPTO.
 | Source | Version or date | Sections | What the design relies on | Verification |
 |---|---|---|---|---|
 | RFC 8785, JSON Canonicalization Scheme (JCS) (Informational, Independent Submission) | June 2020 | 3.1 Creation of Input Data; 3.2.1 Whitespace; 3.2.2.2 Serialization of Strings; 3.2.2.3 Serialization of Numbers; 3.2.3 Sorting of Object Properties; 3.2.4 UTF-8 Generation; 5 Security Considerations; Appendix D Dealing with Big Numbers | Input MUST be I-JSON: no duplicate property names, Unicode strings, numbers expressible as IEEE 754 doubles, and higher-precision or longer integers RECOMMENDED as JSON strings (3.1); no whitespace (3.2.1); lone surrogates MUST terminate with an error (3.2.2.2); numbers serialised as ECMAScript does (3.2.2.3); properties sorted by UTF-16 code units, recursively, array order kept (3.2.3); output UTF-8 (3.2.4); parse and check I-JSON, check ecosystem conventions, then verify the signature, aborting on any failure (5); numbers without a natural JSON place MUST be wrapped as strings (Appendix D). Not a Standards Track document: the RFC Editor makes no statement about its value for deployment | verified 2026-12-13 (rfc-editor.org/rfc/rfc8785.txt; sections 3 to 5 and Appendices D and F read in full) |
-| RFC 8785 errata | Read 2026-12-13 | none | The RFC's information page lists errata; their content was not read in this pass and may affect the sorting or number text | unverified (the reviewer reads the errata at rfc-editor.org/errata/rfc8785) |
+| RFC 8785 errata | Read by the AI reviewers 2026-12-23 | none | Erratum 7920 (negative zero) and 6292 (an editorial reference) do not affect a schema without JSON numbers | unverified (as read by the AI reviewers; not read again for this table) |
 | ECMA-262, Number::toString as cited by RFC 8785 section 3.2.2.3 ("Section 7.1.12.1 of [ECMA-262], including Note 2") | Edition cited by RFC 8785 | none | Only that JSON numbers would follow ECMAScript formatting; the design removes JSON numbers from hashed objects (vault-and-ledger.md 2.4.1 item 2), so the section number in the current edition is not relied on | unverified (the current edition's numbering was not checked) |
 | RFC 7493, The I-JSON Message Format (Standards Track) | March 2015 | 2.2 Numbers; 2.3 Object Constraints | An I-JSON sender cannot expect an integer outside [-(2**53)+1, (2**53)-1] to be treated exactly; exact interchange of larger numbers RECOMMENDED as JSON strings, 64-bit integers named as the example (2.2) | verified 2026-12-13 (rfc-editor.org/rfc/rfc7493.txt; section 2.2 text read, 2.3 heading) |
 | RFC 8259, JSON (STD 90) | December 2017 | 6 Numbers | Integers in [-(2**53)+1, (2**53)-1] are interoperable in the sense that implementations agree on their values; the design does not rely on more | verified 2026-12-13 (rfc-editor.org/rfc/rfc8259.txt; section 6 text read) |
@@ -548,7 +624,8 @@ G-CRYPTO.
 | DSSE protocol (secure-systems-lab/dsse) | `master` protocol.md, read 2026-12-13 | `PAE`, "DSSEv1" | Signatures are over `PAE(UTF8(PAYLOAD_TYPE), SERIALIZED_BODY)`, binding the payload type (alternative format in 2.5.1) | verified 2026-12-13 (raw.githubusercontent.com/secure-systems-lab/dsse/master/protocol.md) |
 | AWS KMS API Reference, `Sign` | Read 2026-12-13 | `SigningAlgorithm`, `MessageType` | Valid signing algorithms include `ECDSA_SHA_256`, `ED25519_SHA_512` and `ML_DSA_SHAKE_256` (2.5.1, 2.5.4) | verified 2026-12-13 (docs.aws.amazon.com/kms/latest/APIReference/API_Sign.html) |
 | AWS KMS API Reference, `GenerateMac` and `VerifyMac` | Read 2026-12-13 | `Message`, `MacAlgorithm` | `VerifyMac` takes the message itself, so the KMS receives the candidate input (2.2.3, 2.7.3) | verified 2026-12-13 (docs.aws.amazon.com/kms/latest/APIReference/API_VerifyMac.html) |
-| Whether AWS KMS request logging records the `Message` of MAC operations; Google Cloud and Azure equivalents | none | none | LD-06 residual risk | unverified |
+| Whether AWS KMS request logging records the `Message` of MAC operations; Google Cloud and Azure equivalents | none | none | LD-06 residual risk. The AWS documentation's CloudTrail example for `GenerateMac` shows `macAlgorithm` and `keyId` and no message; that is an example, not a promise | unverified (AWS example as read by the AI reviewers; Google Cloud and Azure not checked) |
+| RFC 4998, Evidence Record Syntax (ERS) (Standards Track) | August 2007 | 1.1 Motivation | A time-stamp must be renewed before the algorithms or keys it rests on become weak, and the hash tree when the hash algorithm does (2.5.4) | verified 2026-12-24 (rfc-editor.org/rfc/rfc4998.txt; section 1.1 read) |
 
 ### LD-01: Require an independent checkpoint signer for strong assurance
 
@@ -591,6 +668,14 @@ the platform lets the KMS key policy exclude the gateway's identities; a
 joint compromise of the signer and the anchor store is out of reach of the
 design; the operator identity that authorises stream creation is itself an
 insider risk.
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: a KMS signature
+and a state write cannot be one transaction (F6, s1-3), a signer restored from a
+backup could sign a fork (F7), and nothing said who sets the time, key and
+algorithm fields (F19). Sections 2.5.2 and 2.5.3 now reserve number and body
+before signing, reconcile with the anchor store at every start and add a tenth
+invariant and the states `Reserved` and `Halted` (row P126).
 
 **Status:** proposed, awaiting human review
 
@@ -635,6 +720,12 @@ latency fits the budget of privacy-architecture.md section 10 (not
 measured); `observe` and `warn` remain blind while degraded if the owner
 adopts the proposed default.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** a lost replica took its open intents with it (F10), and time-outs,
+late results, retries and a refused but durable intent had no rule (F37).
+Section 2.2.1 covers them; the acknowledgement comes from storage that outlives
+the replica.
+
 **Status:** proposed, awaiting human review
 
 ### LD-03: Establish checkpoint freshness and anti-rollback verification
@@ -674,6 +765,13 @@ independently of the ledger's holder; the freshness window's starting value
 is a guess to tune; how the verifier trusts anchor evidence (inclusion
 proofs, RFC 3161 tokens) stays C13 for the cryptographic reviewer.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: an insider could
+shorten the retention period, delete, and restore it (F11), and a start that
+was not verified could pass under `basic` (F40). Section 2.8 judges by the
+longest period in force and carries a retention history; section 2.7.1 has a
+result class for the start, which makes eight classes.
+
 **Status:** proposed, awaiting human review
 
 ### LD-04: Standardize canonical encoding
@@ -712,6 +810,11 @@ languages at implementation time (RFC 8785 Appendix G lists some; not
 re-checked); the RFC 8785 errata are not read yet (standards table); the
 domain-tag form of the hash input stays a C11 item.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the errata of RFC 8785 were read by the AI reviewers (standards
+table). The hash input is now exact, with six literal domain tags, and two
+failure classes are added (F26).
+
 **Status:** proposed, awaiting human review
 
 ### LD-05: Correct ratchet erasure semantics
@@ -743,6 +846,11 @@ preferred.
 **Remaining assumptions:** the KDF of a ratchet, if ever chosen, is one-way
 (G-CRYPTO); KMS key destruction rests on the vendor's controls (threat row
 P69).
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** independent epoch keys can be shredded one at a time only when they
+are keys of their own in the KMS; a wrapped epoch key can be restored from a
+backup while the CMK exists (F9). Sections 2.3, 2.8 and 1.10.1 say so.
 
 **Status:** proposed, awaiting human review
 
@@ -779,6 +887,11 @@ operations is unverified (standards table); Google Cloud KMS and Azure Key
 Vault MAC support is to confirm; the owner may still choose the raw-key
 exception (decision 12).
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** a tag over a short list of values reveals the value through its
+frequency, without a key (F34); section 2.3 says so. For AWS the reviewers read
+a logging example (standards table).
+
 **Status:** proposed, awaiting human review
 
 ### LD-07: Define long-term signature migration
@@ -813,6 +926,12 @@ checkpoint fails because the field is signed.
 strong profile; the archival witness and its post-quantum format are future
 G-CRYPTO items; vendors other than AWS are to confirm.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** a verifier that compares the validity window with the checkpoint's
+own time accepts a backdated checkpoint; the window is now compared with
+evidence time (F19). A time-stamp outlives an algorithm only if it is renewed
+before the break (RFC 4998; F23), so renewal has a trigger and an owner role.
+
 **Status:** proposed, awaiting human review
 
 ## VK
@@ -841,18 +960,22 @@ nothing and adds no construction; every item stays G-CRYPTO.
 | Source | Version or date | Sections | What the design relies on | Verification |
 |---|---|---|---|---|
 | NIST SP 800-38D, Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC | November 2007 | 5.2.1.1 Input Data; 8 Uniqueness Requirement on IVs and Keys; 8.1 Key Establishment; 8.2 IV Constructions; 8.2.1 Deterministic Construction; 8.2.2 RBG-based Construction; 8.3 Constraints on the Number of Invocations | len(P) at most 2^39-256 bits (5.2.1.1); probability of one key used with the same IV on two distinct inputs at most 2^-32 (8); keys fresh with high probability (8.1); exactly one IV construction per key for IVs of 96 bits or more (8.2); random field at least 96 bits (8.2.2); with the RBG-based construction, at most 2^32 invocations per key across all instances (8.3) | verified 2026-12-13 (nvlpubs.nist.gov, nistspecialpublication800-38d.pdf; sections 5.2.1.1 and 8 to 8.3 read in full) |
-| NIST SP 800-38D revision status | CSRC planning note of 2024-03-06 | none | NIST decided to revise the publication; whether a draft revision changes the limits above was not read | unverified (planning note read on csrc.nist.gov; no draft read) |
+| NIST SP 800-38D revision status | CSRC planning note of 2024-03-06 | none | NIST decided to revise the publication. The AI reviewers read two calls for comments before a first draft (2025-01-06 and 2026-06-01) and found no draft text; short tags are to be removed; no changed invocation limit is published | unverified (planning note read on csrc.nist.gov 2026-12-13; the later calls as read by the AI reviewers) |
 | RFC 5083, Cryptographic Message Syntax (CMS) Authenticated-Enveloped-Data Content Type (Standards Track; updates RFC 3852) | November 2007 | 2 Authenticated-Enveloped-Data Content Type; 2.1 AuthEnvelopedData Type; 2.2 Authentication and Encryption Process; 3 Security Considerations | AuthEnvelopedData with `recipientInfos`, `authEncryptedContentInfo`, `authAttrs`, `mac` (2.1); the tag covers the DER-encoded authenticated attributes as AAD and the content, under a randomly generated content-authenticated-encryption key (2.2); counter-mode misuse if counter blocks repeat under one key, fresh keys per content, and the message-digest attribute SHOULD NOT be included because a plaintext hash allows content tracking (3) | verified 2026-12-13 (rfc-editor.org/rfc/rfc5083.txt; sections 2 to 3 read in full) |
 | RFC 5084, Using AES-CCM and AES-GCM Authenticated Encryption in the CMS (Standards Track) | November 2007 | 2 Automated Key Management; 3.2 AES-GCM; 4 Security Considerations | AES-GCM can be used safely with AuthEnvelopedData as long as a fresh content-authenticated-encryption key is used each time (2); `id-aes256-GCM` with `GCMParameters`, a 12-octet nonce RECOMMENDED and unique within the scope of a key (3.2) | verified 2026-12-13 (rfc-editor.org/rfc/rfc5084.txt; sections 2, 3.2 and 4 read) |
+| RFC 5084, `aes-ICVlen` | November 2007 | 3.2 AES-GCM | `aes-ICVlen` has values 12 to 16 with DEFAULT 12 and must match the size of the `mac` field, so 16 has to be encoded (1.3.1 rule 7) | verified 2026-12-24 (rfc-editor.org/rfc/rfc5084.txt; section 3.2 read) |
+| RFC 9709, Encryption Key Derivation in the CMS Using HKDF with SHA-256 (Standards Track) | January 2025 | 1 Introduction; 3 | An authenticated object can be presented again as EnvelopedData; `id-alg-cek-hkdf-sha256` derives the content key from the algorithm identifier as a mitigation (1.8) | verified 2026-12-24 (rfc-editor.org/rfc/rfc9709.txt; the attack and the mitigation read) |
 | RFC 9629, Using Key Encapsulation Mechanism (KEM) Algorithms in the Cryptographic Message Syntax (CMS) (Standards Track; updates RFC 5652) | August 2024 | 2 KEM Processing Overview; 3 KEM Recipient Information; 5 Key Derivation; 7 Security Considerations | KEMRecipientInfo in `OtherRecipientInfo` with `id-ori-kem` (3); the KEK derived with `CMSORIforKEMOtherInfo` as info (5); KEM algorithms do not provide data origin authentication, and a fresh KEM shared secret per recipient (7) | verified 2026-12-13 (rfc-editor.org/rfc/rfc9629.txt; sections 2, 3, 5 and 7 read in full) |
 | RFC 9936, Use of ML-KEM in the Cryptographic Message Syntax (CMS) (Standards Track) | March 2026 | 2 Use of the ML-KEM Algorithm in the CMS; 2.1 RecipientInfo Conventions; 2.2 Underlying Components; 2.2.1 Use of the HKDF-Based Key Derivation Function; 4 Security Considerations | ML-KEM MAY be used with AuthEnvelopedData through KEMRecipientInfo (2); implementations MUST support HKDF with SHA-256, and for ML-KEM-768 and ML-KEM-1024 AES-Wrap-256 (2.1); the KEK, CEK and content-authenticated-encryption key are ephemeral and MUST be wiped after use (4) | verified 2026-12-13 (rfc-editor.org/rfc/rfc9936.txt; sections 2 to 4 read in full) |
 | RFC 9180, Hybrid Public Key Encryption (Informational, IRTF) | February 2022 | 5.1.1 Encryption to a Public Key; 5.1.3 Authentication Using an Asymmetric Key; 5.2 Encryption and Decryption; 7.1 Key Encapsulation Mechanisms (KEMs); 9.1 Security Properties; 9.1.1 Key-Compromise Impersonation; 9.1.3 Post-Quantum Security; 9.7.2 Downgrade Prevention; 9.7.3 Replay Protection; 9.7.4 Forward Secrecy | Auth mode authenticates only the sender's key pair and other identities belong in `info` (5.1.3); sequence-number nonces and an error on overflow (5.2); the registered KEMs are DHKEMs (7.1); no replay or downgrade prevention (9.1, 9.7.2, 9.7.3); key-compromise impersonation in Auth mode and a signature over `(enc, ct)` as a mitigation (9.1.1); no forward secrecy with respect to recipient compromise (9.7.4) | verified 2026-12-13 (rfc-editor.org/rfc/rfc9180.txt; the listed sections read) |
 | AWS KMS Developer Guide, Encryption context | Read 2026-12-13 | `encryptionContext`, "Logging encryption context" | The encryption context is bound to the ciphertext as AAD, is not secret and not encrypted, appears in plaintext in AWS CloudTrail logs, and should not contain sensitive information | verified 2026-12-13 (docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html) |
 | AWS KMS API Reference, `GenerateDataKey` | Read 2026-12-13 | `EncryptionContext`, `Plaintext`, `CiphertextBlob` | Returns a unique symmetric data key as a plaintext copy and a copy encrypted under the KMS key; decryption needs the same encryption context | verified 2026-12-13 (docs.aws.amazon.com/kms/latest/APIReference/API_GenerateDataKey.html) |
 | AWS KMS API Reference, `ScheduleKeyDeletion` and `KeyMetadata` | Read 2026-12-13 | `PendingWindowInDays`, `KeyState` | Waiting period 7 to 30 days; key states include `Enabled`, `Disabled`, `PendingDeletion` and `PendingReplicaDeletion`; a multi-Region primary with replicas is not deleted until its last replica is; `DisableKey` prevents use without deleting | verified 2026-12-13 (docs.aws.amazon.com/kms/latest/APIReference/API_ScheduleKeyDeletion.html and API_KeyMetadata.html) |
-| How AWS KMS, Google Cloud KMS and Azure Key Vault report a completed key destruction, and what Google Cloud and Azure log of additional authenticated data | none | none | `destruction confirmed by KMS` (VK-03) and the context rule for other vendors (VK-02) | unverified |
+| AWS KMS Developer Guide, Delete an AWS KMS key, and Deleting KMS keys with imported key material | Read 2026-12-24 | `ScheduleKeyDeletion`, `DeleteImportedKeyMaterial` | A CloudTrail entry is written when the deletion is scheduled and when the key is actually deleted; the actual wait can be up to 24 hours longer than scheduled; a scheduled deletion can be cancelled until it ends; deleting only imported material can be reversed by importing it again (1.10.1, 1.10.2) | verified 2026-12-24 (docs.aws.amazon.com/kms/latest/developerguide) |
+| Azure Key Vault, About keys | Read 2026-12-24 | `oct-HSM`, `wrapKey` | Standard vaults hold RSA and EC keys only; symmetric keys need the Premium tier or Managed HSM (1.7) | verified 2026-12-24 (learn.microsoft.com/azure/key-vault/keys/about-keys) |
+| How Google Cloud KMS and Azure Key Vault report a completed key destruction, whether a destroyed Google Cloud version can return by a new import, and what both log of additional authenticated data | none | none | `destruction confirmed by KMS` (VK-03) and the context rule for other vendors (VK-02) | unverified |
 | AWS Secrets Manager API Reference, `GetSecretValue` | Read 2026-12-13 | `VersionId`, `VersionStage` | Without a version id or stage the `AWSCURRENT` version is returned; versions carry staging labels (VK-02 authority for option B) | verified 2026-12-13 (docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html) |
-| IETF LAMPS composite ML-KEM for CMS | none | none | E3 waits for a published definition and a reviewed implementation | unverified (draft status not checked) |
+| IETF LAMPS composite ML-KEM for CMS | drafts, December 2026 | none | E3 waits for a published definition and a reviewed implementation. draft-ietf-lamps-pq-composite-kem-24 and draft-ietf-lamps-cms-composite-kem-04 are with the RFC Editor and not published | unverified (status as read by the AI reviewers) |
 | AWS Encryption SDK for Rust | none | none | Named only as a candidate envelope implementation for C1 | unverified (status and version not checked) |
 | Platform instance identity for confidential VMs (cloud instance identity documents, workload identity tokens) | none | none | VK-07 provisioned workload identity | unverified |
 
@@ -888,6 +1011,12 @@ chosen KMS (the AWS Encryption SDK for Rust is unverified); one KMS call per
 write is affordable at the expected rate (not measured); a chunked format
 (C5), if ever approved, sets its own invocation budget; the SP 800-38D
 revision does not tighten the recorded limits below one invocation per key.
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the tag length is fixed at 16 octets and encoded explicitly, since
+the CMS default is 12 (F17), and the claim about IVs now refers to the budget
+and the construction of the implementation (F24). Recoverable ledger blocks have
+one data key each (F22).
 
 **Status:** proposed, awaiting human review
 
@@ -926,6 +1055,14 @@ the vault host (its integrity rests on access control or a separate
 signer, G-CRYPTO C1); what Google Cloud KMS and Azure log of additional
 authenticated data is unverified; the secret managers other than AWS
 expose an equivalent current-version marker (to confirm).
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: a restore of the
+store together with the version record passed every check, and a signature was
+offered as an alternative to access control although an old signed record still
+verifies (F8, s1-4); revoked versions were recorded nowhere (F1). Section 1.3.2
+adds the revoked set and a freshness value outside the restored store (row
+P127).
 
 **Status:** proposed, awaiting human review
 
@@ -967,6 +1104,13 @@ destruction is unverified; destruction rests on vendor controls (P69); the
 operator keeps an accurate inventory of backups outside AegisQ; plaintext
 already at a provider is out of reach.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: MAC keys,
+recoverable blocks, a secret manager's keys and imported key material were
+missing from the hierarchy (F9, F28), and a refused, cancelled or unknown
+deletion had no state (F28). Sections 1.10.1 and 1.10.2 add them. The five
+lifecycle states are unchanged; two failure states are new.
+
 **Status:** proposed, awaiting human review
 
 ### VK-04: Authenticate object manifests and recipient policy
@@ -1007,6 +1151,14 @@ authenticated fields) and the signature format are C14 decisions; the
 publisher signing identity is not compromised; a recipient removed by
 rewrap keeps any key it already obtained.
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: the publisher
+signed the recipient policy that was meant to bind the publisher (F21), a
+rewrap had no states and no rule for the time between two policies (F13), and a
+consumer outside the deployment could not notice a rollback (F25). Section
+1.8.1 covers them. Key commitment is undecided and needs a reviewed choice (F20;
+row P130).
+
 **Status:** proposed, awaiting human review
 
 ### VK-05: Adopt a simpler default envelope profile
@@ -1036,6 +1188,12 @@ and labels the manifest; an E2 or E3 configuration is refused.
 **Remaining assumptions:** objects that must leave the KMS domain wait for
 E1's review or for E3; the LAMPS composite definition and its library
 support are unverified.
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** E1 allowed a KMS recipient beside the ML-KEM recipient, which is E2
+(F12); an E1 object now has one recipient, and an object with two is refused. E4
+requires a symmetric AES-256 wrapping key (F18). The downgrade of RFC 9709 is
+covered (F27; row P131).
 
 **Status:** proposed, awaiting human review
 
@@ -1072,6 +1230,15 @@ keyed by destination alone serves the cross-tenant entry.
 lifetime are to measure and for the owner to set; provider-side revocation
 exists for each provider (to confirm per provider, section 1.6).
 
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the AI review found this finding partly resolved: a fetch that
+crossed an invalidation put a revoked version back into the cache, and `stale`
+returned to `valid` without a comparison (F1, s1-15); two documents had
+different rules for requests in flight (F38, s1-9). Section 1.6.1 now tags each
+entry with the generation read before the fetch, and
+privacy-architecture.md section 11.6 holds the one rule for requests in
+flight.
+
 **Status:** proposed, awaiting human review
 
 ### VK-07: Independently authorize attested workloads
@@ -1107,5 +1274,10 @@ the launch fields releases the key.
 confidential VMs are unverified per vendor; the customer control plane
 becomes a trust anchor; a reviewed HPKE suite (including any post-quantum
 KEM) does not exist yet in this design.
+
+**Revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-23):** the report data had two descriptions; there is now one formula with
+the approval record's digest and the job nonce (F31). HPKE Auth mode is limited
+to DHKEM suites, and other KEMs need a vault signature.
 
 **Status:** proposed, awaiting human review

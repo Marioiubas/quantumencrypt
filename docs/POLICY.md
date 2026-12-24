@@ -100,6 +100,8 @@ Every key given must match; within a key, any listed value may. Keys left out ma
 | `status` | The effective status, as in the JSON report: `classically-broken`, `quantum-vulnerable`, `reduced-margin`, `hybrid`, `quantum-resistant`, `unknown` |
 | `usage` | `key-establishment`, `data-encryption`, `authentication`, `transaction-signing`, `code-or-document-signing`, `integrity`, `unknown` |
 
+A rule on `quantum-vulnerable` alone does not match a key that is weak today: RSA-1024, DSA or an RSA certificate signed with SHA-1 have the status `classically-broken`. Match these with a second rule on `classically-broken` and the public-key families (`rsa`, `dsa`, `dh`, `ecdsa`, `ecdh`, `ed-dsa`, `xdh`), as the example packs do. No scanner of AegisQ reports the usage `code-or-document-signing` today; use a `scope`.
+
 `family` and `algorithm` look at a finding's primary algorithm and, for a certificate, at its signature and public-key algorithms too; both must hold for the same algorithm.
 
 ## Evaluation
@@ -137,9 +139,9 @@ The JSON output (`--format json`) carries `tool`, `schema_version` "1" and `form
 
 | Pack | Source | Dates mapped |
 |---|---|---|
-| `nist-ir-8547.toml` | NIST IR 8547, *Transition to Post-Quantum Cryptography Standards* (final, October 2026) | Quantum-vulnerable signatures, key establishment and other public-key uses deprecated after 2030 (`medium`) and disallowed after 2035 (`high`) |
-| `cnsa-2.0.toml` | NSA, *CNSA 2.0 and Quantum Computing FAQ* (for US National Security Systems) | Quantum-vulnerable key establishment after December 31, 2030 (an interpretation); all quantum-vulnerable cryptography, and AES, ML-KEM, ML-DSA and SHA-2 parameters outside CNSA 2.0, after December 31, 2031 |
-| `eu-pqc-roadmap.toml` | NIS Cooperation Group, *A Coordinated Implementation Roadmap for the Transition to Post-Quantum Cryptography*, Part 1, v1.1 | Stand-alone quantum-vulnerable public-key mechanisms after the end of 2030 in scopes named `High-risk*` (edit the glob) and after the end of 2035 everywhere; quantum-vulnerable code signing after the end of 2030 |
+| `nist-ir-8547.toml` | NIST IR 8547, *Transition to Post-Quantum Cryptography Standards* (final, October 2026) | Quantum-vulnerable signatures, key establishment and other public-key uses deprecated after 2030 (`medium`) and disallowed after 2035 (`high`); keys that are already classically broken, and SSL and TLS before 1.2, on the same dates (an interpretation) |
+| `cnsa-2.0.toml` | NSA, *CNSA 2.0 and Quantum Computing FAQ*, October 2026, Ver. 2.2 (for US National Security Systems) | Quantum-vulnerable key establishment after December 31, 2030 (an interpretation); all quantum-vulnerable cryptography, AES, ML-KEM, ML-DSA and SHA-2 parameters outside CNSA 2.0, and ciphers, hashes and post-quantum schemes outside the suite, after December 31, 2031. Weaker keys and old protocol versions as above. A `pending` entry is not an allowed one: CNSA 1.0 applies until then |
+| `eu-pqc-roadmap.toml` | NIS Cooperation Group, *A Coordinated Implementation Roadmap for the Transition to Post-Quantum Cryptography*, Part 1, v1.1 | Stand-alone quantum-vulnerable public-key mechanisms after the end of 2030 in scopes named `High-risk*` (edit the glob) and after the end of 2035 everywhere; quantum-vulnerable signatures after the end of 2030 in scopes named `Firmware*` (an interpretation; edit the glob: without such a scope the rule matches nothing, because a scan cannot tell code signing from other signatures). Weaker keys and old protocol versions as above |
 
 ```sh
 aegisq policy check --policy examples/policies/nist-ir-8547.toml scan.json --as-of 2031-01-01 --fail-on high

@@ -111,8 +111,8 @@ fn line_rules_alone_get_these_wrong() {
         (BOUNCY, 30, "ECDSA", "cs.bc.keypairgen"),
         (BOUNCY, 31, "ECDSA-secp256k1", "cs.bc.curve"),
         (BOUNCY, 36, "SHA-256", "cs.bc.digest"),
-        // Without the argument the parameter set is a guess.
-        (PQ, 7, "ML-KEM-768", "cs.mlkem"),
+        // Without the argument the parameter set is not known.
+        (PQ, 7, "ML-KEM", "cs.mlkem"),
         (PQ, 8, "ML-KEM-1024", "cs.mlkem.param"),
         (PQ, 10, "ML-DSA-65", "cs.mldsa.generate"),
         (PQ, 12, "ECDH-P256", "cs.ecdh.curve"),

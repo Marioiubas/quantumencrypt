@@ -1,8 +1,10 @@
 # Design: data-in-use policy (an extension of aegisq-policy)
 
-Status: **UNREVIEWED design proposal (P0a)**. Nothing here is built. It is written for the owner and for the independent human reviewers of the P0a threat-model and architecture review. It changes no code, no schema and no existing document. Everything it proposes stays outside the 1.0 stability contract ([STABILITY.md](../STABILITY.md)) until a later release adopts it explicitly. Items marked **G-CRYPTO (proposal, not approved)** or **G-SEC** need the human review that [REVIEW_GATES.md](../REVIEW_GATES.md) describes before any code.
+Status: **UNREVIEWED design proposal (P0a)**. No enforcement of it is built: there is no gateway. The file format, the lint, the resolver, the decision engine and `policy test` exist in the command-line tool behind the experimental feature, unreviewed; the "As built" notes say where the tool and this text differ. It is written for the owner and for the independent human reviewers of the P0a threat-model and architecture review. Everything it proposes stays outside the 1.0 stability contract ([STABILITY.md](../STABILITY.md)) until a later release adopts it explicitly. Items marked **G-CRYPTO (proposal, not approved)** or **G-SEC** need the human review that [REVIEW_GATES.md](../REVIEW_GATES.md) describes before any code.
 
-Related designs in the same round: the component map and gateway ([privacy-architecture.md](privacy-architecture.md)), custody and the audit ledger ([vault-and-ledger.md](vault-and-ledger.md)), transforms and DLP ([pseudonymization-dlp.md](pseudonymization-dlp.md)), AIBOM discovery ([aibom.md](aibom.md)) and the threat model ([privacy-threat-model.md](privacy-threat-model.md), rows P1 to P81 and gaps G1 to G28). This document defines only the *policy*: the data model, the decision function and the files that carry them. Enforcement belongs to the gateway; evidence belongs to aegisq-report.
+Revised 2026-12-24 to answer the AI review of 2026-12-23 (findings F2, F4, F5, F41, F43, s1-1, s1-12), which is not a human review: credentials are denied in every mode (4.4, 7.1), drift of the TLS identity is never relaxed (5.2), no transform declassifies `restricted` until the owner decides decision 6 (5.3), `declassify` acts on the taint version that was reviewed (8.1, 8.2), counters are shared and reserved before sending (9.1), and kill-switch state has a maximum age (9.2). Each change is a proposal awaiting human review.
+
+Related designs in the same round: the component map and gateway ([privacy-architecture.md](privacy-architecture.md)), custody and the audit ledger ([vault-and-ledger.md](vault-and-ledger.md)), transforms and DLP ([pseudonymization-dlp.md](pseudonymization-dlp.md)), AIBOM discovery ([aibom.md](aibom.md)) and the threat model ([privacy-threat-model.md](privacy-threat-model.md), rows P1 to P131 and gaps G1 to G83). This document defines only the *policy*: the data model, the decision function and the files that carry them. Enforcement belongs to the gateway; evidence belongs to aegisq-report.
 
 ## 1. Purpose and non-goals
 
@@ -108,7 +110,7 @@ A detector pass never lowers a class: a part in which no detector fires, or whos
 
 ### 4.4 Built-in invariant: detected or source-bound credentials are denied
 
-As `aegisq.private-key` is built in for `policy check`, a built-in rule `aegisq.credential-egress` denies any outbound part that carries the `credentials` category (from a source binding or a credential detector) to any destination, in every mode above observe. No waiver can name it, and no rule can use an `aegisq.*` id. Detection records only the provider or pattern name and the location (message index, field path), never the value, consistent with T1. Whether observe mode also blocks this is an owner decision (section 15).
+As `aegisq.private-key` is built in for `policy check`, a built-in rule `aegisq.credential-egress` denies any outbound part that carries the `credentials` category (from a source binding or a credential detector) to any destination, in every mode, `observe` included (s1-12; owner decision 3 keeps the choice open, and this is the rule in force until it is taken). A leaked credential cannot be recalled, so observing the leak is not a useful middle way. No transform takes the deny away. No waiver can name it, and no rule can use an `aegisq.*` id. Detection records only the provider or pattern name and the location (message index, field path), never the value, consistent with T1. The decision engine of the command-line tool already decides so.
 
 Residual risk: the invariant fires only on credentials that a detector recognises or that come from a bound source. A key that is encoded, split across parts or fields, or in a format no detector knows, passes unseen ([pseudonymization-dlp.md](pseudonymization-dlp.md) sections 4.1 and 4.3; threat rows P22 and G8). The primary control is credential brokering: workloads hold no provider keys ([privacy-architecture.md](privacy-architecture.md) section 7).
 
@@ -148,7 +150,7 @@ The gateway reports drift facts; the policy decides what they mean. Drift signal
 - a response header that names a region or model differing from the declaration (where a provider sends one; provider-specific and best effort);
 - a response that names a model id outside `deployments`.
 
-Default: any drift is `deny` for that request and raises a `destination-drift` event. A policy can relax this to `warn` per destination only in observe or warn mode. Drift detection supports evidence that traffic went to the declared endpoint. It does not show where the provider processed or stored data.
+Default: any drift is `deny` for that request and raises a `destination-drift` event. A policy can relax this to `warn` per destination only in observe or warn mode, and only for the last two signals (a region or model header, a model id). A redirect and a mismatch of the certificate name or pin are never relaxed (F41): they mean that the peer is not the declared destination, and the TLS layer refuses such a peer in every mode before the policy is asked ([privacy-architecture.md](privacy-architecture.md) sections 11.2 and 11.7). Drift detection supports evidence that traffic went to the declared endpoint. It does not show where the provider processed or stored data.
 
 ### 5.3 Destination policies (flows)
 
@@ -193,12 +195,12 @@ Evaluation:
 
 **Declassification invariant (normative for the first release that accepts `pseudonymize` or `tokenize`; P0a review finding PS-01, proposed, awaiting human review).** Pseudonymization is not anonymization: surrogates leak equality and frequency, and models leak context around them (lead note 3). Therefore:
 
-- No transform, and pseudonymization in particular, declassifies `restricted`. The policy parser refuses a file whose `class.restricted.declassifiable_by` lists `pseudonymize` or `tokenize`, and the engine keeps `restricted` as the effective class even if such a list reached it. `policy lint` keeps warning about a `restricted` class that lists `redact` (`restricted-declassifiable`, `restricted-declassified`). By default `restricted` data goes to no conventional external inference destination (a declared `llm` or `embedding` destination with `tee = "none"`), only to `internal-model` destinations, as the example org's `restricted-stays-internal` reroute does; an org that changes that default does so in words in its org file.
-- `credentials` content is denied (`aegisq.credential-egress`, section 4.4) or removed, and is never reversibly pseudonymized or tokenized: a transform flow whose `transform.categories` names `credentials` is refused, and the gateway creates no mapping for it.
+- No transform, and pseudonymization in particular, declassifies `restricted`. The policy parser refuses a file whose `class.restricted.declassifiable_by` lists `pseudonymize` or `tokenize`, and the engine keeps `restricted` as the effective class even if such a list reached it. **The same holds for `redact` and `drop-field` until the owner decides decision 6 (F43, s1-1):** the safe rule is in force, and it is the same in [pseudonymization-dlp.md](pseudonymization-dlp.md) section 2.3. A redaction removes what a detector found, and what it did not find goes out with the class lowered. By default `restricted` data goes to no conventional external inference destination (a declared `llm` or `embedding` destination with `tee = "none"`), only to `internal-model` destinations, as the example org's `restricted-stays-internal` reroute does; an org that changes that default does so in words in its org file.
+- `credentials` content is denied (`aegisq.credential-egress`, section 4.4) or removed, and is never reversibly pseudonymized or tokenized: a transform flow whose `transform.categories` names `credentials` is refused, and the gateway creates no mapping for it. The parser does not refuse such a flow yet; the engine denies the request all the same (4.4).
 - `confidential` content is declassified only by an explicit transform flow that sets `declassifies_to`, whose destination meets its `require`, and only when the class's `declassifiable_by` lists the transform kind. `internal` content goes only to declared destinations whose flows allow it; `public` content follows the destination policy.
 - A DLP pass alone never lowers a class (section 4.3).
 
-As built, the parser refuses the kinds `pseudonymize` and `tokenize` altogether (W1-04), so the invariant has nothing to enforce yet; it becomes a parser and engine requirement in the same change that accepts either kind ([pseudonymization-dlp.md](pseudonymization-dlp.md) section 2.3).
+As built, the parser refuses the kinds `pseudonymize` and `tokenize` altogether (W1-04), so for these two kinds the invariant has nothing to enforce yet. For `redact` it has, and the tool does not enforce it: a file whose `class.restricted.declassifiable_by` lists `redact` is accepted, `policy lint` only warns (`restricted-declassifiable`, `restricted-declassified`) and exits 0, and `policy test` lets the lowered class through in the `transform` and `fail-closed` modes. This is a gap to close in the code (threat gap G75), not a permission. For the other two kinds it becomes a parser and engine requirement in the same change that accepts either kind ([pseudonymization-dlp.md](pseudonymization-dlp.md) section 2.3).
 
 Policy-level constraints:
 
@@ -315,7 +317,7 @@ Each scope (org, project, environment, and optionally destination or class) has 
 
 | Mode | Would-be `deny` | Would-be `allow-with-transform` | Would-be `reroute` | Built-in invariants |
 |---|---|---|---|---|
-| `observe` | Forwarded; recorded as would-deny | Forwarded untransformed; recorded | Forwarded to original; recorded | Authentication, kill switch and unparseable requests enforced (section 7.3; privacy-architecture.md section 9) |
+| `observe` | Forwarded; recorded as would-deny | Forwarded untransformed; recorded | Forwarded to original; recorded | Authentication, kill switch, credential egress (4.4), request limits and unparseable requests enforced (section 7.3; privacy-architecture.md section 9) |
 | `warn` | Forwarded; warning returned to client and recorded | Forwarded untransformed; warning | Forwarded to original; warning | All enforced |
 | `transform` | Denied if an explicit flow rule produced the deny (unless that flow is `transformable`) or no transform or reroute rule applies; else transformed or rerouted (see below) | Transformed; transform failure denies | Rerouted; reroute failure denies | All enforced |
 | `fail-closed` | Denied | Transformed; transform failure denies | Rerouted; reroute failure denies | All enforced |
@@ -372,7 +374,8 @@ A **session** is a gateway-minted id bound to one principal. A client-supplied c
 
 **Taint** is the session's high-water mark: the maximum class and the union of categories of everything that entered the model's context in that session: prompts, attachments, system prompts, retrieved chunks, tool results.
 
-- Taint is monotone within a session. It never decreases, except by ending the session.
+- Taint is monotone within a session. It decreases in two ways only: the session ends, or a person lowers it with `declassify` (8.2). No transform, detector result, time-out or restart lowers it.
+- Where the taint is kept, what counts as a confirmed write, and what happens after a failover or restore is [privacy-architecture.md](privacy-architecture.md) section 4.4 (F3): a session or floor that may have lost a write counts as `restricted`.
 - Model output inherits the session's taint.
 - Tool calls the model emits carry the session's taint as their class. A tool call to an external destination is checked as an egress flow with that class.
 - A child agent or sub-session started from a tainted session inherits the taint.
@@ -391,7 +394,7 @@ Trade-off:
 | Effect | Consequence | Mitigation |
 |---|---|---|
 | Over-tainting | A long agent session that read one restricted record can no longer call any external tool | Split work into short sessions; run restricted lookups in a dedicated sub-session whose output is a minimal, policy-classified result; reroute tainted sessions to an internal model |
-| Explicit declassification | A person decides an output is safe | `declassify` is a separate, logged operation by a principal listed in `declassifiers`, naming the session and the new class; never automatic; never for `restricted` unless the org allows it |
+| Explicit declassification | A person decides an output is safe | `declassify` is a separate, logged operation by a principal listed in `declassifiers`, naming the session, the new class and the version of the taint record that the person reviewed; never automatic; never for `restricted` unless the org allows it. It takes effect only if that version is still current and no request of the session is in flight, otherwise it is refused and reviewed again (F5). It lowers the session only; the principal's floor stays, and lowering that is an operation of its own |
 | Under-tainting | A client starts a new session to shed taint, then pastes restricted output into it | The principal taint floor (section 8.1) carries the class into the new session for the floor period. The keyed-hash table additionally catches verbatim reuse after the floor period only if the owner chooses a principal-scoped table. A different principal (another workload or user) and paraphrase are not caught. This is a stated residual risk |
 
 ## 9. Velocity limits and the provider kill switch
@@ -413,6 +416,8 @@ on_exceed = "deny"                # deny | warn | reroute | kill
 
 Counters: requests, request bytes, tool calls, distinct entities pseudonymized, rehydrations, and denied attempts (a burst of denials is itself a signal). Distinct-entity counting across sessions needs a keyed representation of entity values; that is **G-CRYPTO (proposal, not approved)** and the counter is session-scoped until approved. A limit's `on_exceed` follows the mode table: in observe mode it is recorded only; in `transform` mode an exceeded `deny`, `kill` or `reroute` limit is never replaced by a transform (7.1, PR-policy-engine-3). A project may turn an org `reroute` limit into a `deny` limit; the effective limit then has no `reroute_to` (6.2, PR-policy-engine-4). `kill` sets the kill switch for that principal and destination (section 9.2) and is allowed only if the owner approves automatic switches (section 15).
 
+**Counters are shared and reserved before sending (normative; F4, threat row P124).** A limit holds for the deployment, not per replica. The counters live in the shared enforcement store of [privacy-architecture.md](privacy-architecture.md) section 4.5. A request raises each counter by its own amount in one atomic step before its first byte is written, and is decided on the values that step returns, so that parallel requests cannot pass a limit together. If the store cannot be read or does not confirm, the counter is missing, and the next rule applies. After a restore of the store, the counters of the current windows count as exceeded.
+
 **A missing counter counts as exceeded (normative; code review of 2026-12-14, AQ-03).** When a limit matches a request and caps a counter (`max_requests`, `max_bytes`, `max_distinct_entities`, `max_tool_calls`) that the request facts do not carry, the limit is treated as exceeded and its `on_exceed` applies. An unknown count must not pass a limit; before this change it did. A counter the limit does not cap is not needed, and a limit that does not match the request needs none.
 
 ### 9.2 Kill switch
@@ -420,7 +425,9 @@ Counters: requests, request bytes, tool calls, distinct entities pseudonymized, 
 A kill switch stops traffic to a destination, a provider, a deployment, a category of destination or everything, at once.
 
 - Its *state* lives outside the policy file, because it must act faster than a policy review: an operator command to the gateway over its authenticated control channel. The channel is mTLS with an allow-list of operator SPIFFE IDs (**G-SEC**), and it MUST NOT depend on the policy bundle it controls: a gateway with a missing or invalid bundle still accepts kill-switch commands.
-- **Persistence (normative; threat rows P28, G13).** Switch state is persisted durably and read before the gateway serves any request. If the state cannot be read, the gateway keeps the last-known active switches active (fail to active) and denies traffic to destinations whose state is unknown in enforcing modes. Every set and lift is recorded in the audit ledger.
+- **Persistence (normative; threat rows P28, G13).** Switch state is persisted durably and read before the gateway serves any request. If the state cannot be read, the gateway keeps the last-known active switches active (fail to active) and denies traffic to destinations whose state is unknown, in every mode. Every set and lift is recorded in the audit ledger.
+- **Maximum confirmed age (normative; F2).** A replica that was cut off before a switch was set does not know about the switch, and so cannot know that anything is unknown to it. Therefore the state has an age: the time since the replica last confirmed it with the authoritative store. Beyond `T_kill` (proposed 10 seconds) the replica denies every outbound request in every mode, `observe` included, until it has confirmed again. The age and the state are compared once more directly before the first byte is written. The price is stated: an outage of the kill-switch store longer than `T_kill` stops the traffic (owner decision 14).
+- **Lifting is the dangerous direction (F2).** Setting a switch stops traffic; lifting one lets data flow again. Proposed: any listed operator can set a switch alone; a lift needs a second listed operator, names the switch and its generation, and is refused if the switch was set again in the meantime. After a restore of the store, every switch that the ledger shows as set and not lifted is set.
 - The *policy* declares who may set and lift it (`kill_switch.operators`, principals) and the fallback per destination (`deny` or `reroute_to`). A fallback to a destination takes that destination's full decision, its transforms included, as a reroute does (5.3; changed in answer to the pre-review, PR-policy-design-3); if the fallback's transform fails, the request is denied.
 - An active switch applies in every mode, cannot be waived, and only tightens. Setting and lifting it are recorded.
 - A switch can be set automatically by a velocity limit with `on_exceed = "kill"` (section 9.1), scoped to that principal and destination (owner decision).
@@ -710,16 +717,18 @@ These are additive 1.x features: new subcommands and a new file format accepted 
 
 1. **Fixed four classes plus org categories**, or org-defined classes? Recommended: fixed four.
 2. **Unknown default class**: require every org to set `default_class`, recommended `confidential`.
-3. **Credential egress in observe mode**: block even in observe (recommended; a leaked credential cannot be recalled), or record only.
+3. **Credential egress in observe mode**: block even in observe (recommended; a leaked credential cannot be recalled), or record only. Until decided, it is blocked in every mode (4.4, s1-12).
 4. **Unparseable requests in observe mode**: deny in every mode (recommended), or forward flagged in observe only.
 5. **`transform` mode on transform failure**: deny (fail-closed default, adopted after review finding P27). Confirm; warn-and-forward remains only in `observe` and `warn`.
-6. **Can `restricted` ever be declassified** by a transform or by a human `declassify` operation? Recommended: not by transforms; by humans only if the org explicitly enables it. Since the P0a remediation (PS-01) "not by pseudonymization or tokenization" is proposed as an invariant of the first release that accepts those kinds (5.3); what remains open is `redact` and the human `declassify` operation.
+6. **Can `restricted` ever be declassified** by a transform or by a human `declassify` operation? Recommended: not by transforms; by humans only if the org explicitly enables it. Since the P0a remediation (PS-01) "not by pseudonymization or tokenization" is proposed as an invariant of the first release that accepts those kinds (5.3); what remains open is `redact` (with `drop-field`) and the human `declassify` operation. **Rule in force until the owner decides (F43):** no transform declassifies `restricted`, and the human operation does not either unless the org file enables it. An answer that allows `redact` would have to state which detectors must have run, for which categories, and who accepts what they miss.
 7. **Projects adding destinations**: forbidden without a waiver (recommended), or allowed for `internal-model` destinations only.
 8. **Waiver maximum** (90 days proposed) and whether waivers need two approvers for `confidential`.
 9. **Inheritance depth**: two levels in W1, three later.
 10. **Velocity limit may set the kill switch** automatically for one principal and destination.
 11. **Format naming**: `schema_version = 2` with `kind = "aegisq-policy"` alongside v1 rule files, and the feature name `experimental-data-policy`.
 12. **Taint table scope**: session-scoped (privacy-preserving, weaker) or principal-scoped (catches pasting across sessions, keeps more state). The principal taint floor of section 8.1 applies either way; its default period (24 hours proposed) is also an owner decision.
+13. **Lifting a kill switch**: two operators (proposed, 9.2), or one.
+14. **Kill-switch outage**: confirm that traffic stops in every mode when the state has not been confirmed for `T_kill`, and the value (10 seconds proposed, 9.2).
 
 ## 16. Review gates
 
@@ -745,7 +754,9 @@ These are additive 1.x features: new subcommands and a new file format accepted 
 | Decision engine combination order and built-in invariants | 5.3, 4.4 |
 | Label ingestion from connectors and asserted headers (who may assert, raise-only) | 4.2 |
 | Destination matching: exact host, port, path, TLS identity; optional SPKI pins; drift signals | 5.1, 5.2 |
-| Kill-switch control channel (mTLS, operator SPIFFE ID allow-list), its persistence and fail-to-active behaviour | 9.2 |
+| Kill-switch control channel (mTLS, operator SPIFFE ID allow-list), its persistence, its maximum confirmed age and fail-to-active behaviour | 9.2 |
+| Shared counters: atomic reservation, behaviour on failure and after a restore | 9.1 |
+| `declassify` as a compare-and-set on the taint version | 8.2 |
 | Credential detector: names and locations only, never values, including in fixtures and lint output | 4.4, 11.1 |
 | Change to `policy check` to read `[crypto]` (touches `crates/aegisq-policy/src/rules.rs`, a gated path) | 10 |
 | New threat-model rows in the same commit as each feature. They are proposed as P-rows in [privacy-threat-model.md](privacy-threat-model.md) (P21 label spoofing; P24 to P28 inheritance, waivers, `policy test` baselines, transform failure and kill switch; P15 secrets in fixtures) and take the next free T-number only when integrated into THREAT_MODEL.md | 14 |

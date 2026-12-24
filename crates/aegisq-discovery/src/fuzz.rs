@@ -41,7 +41,12 @@ fn check_findings(findings: &[Finding]) {
         assert!(e.chars().count() <= 160, "evidence longer than 160 characters: {e:?}");
         assert!(!has_secret_like_run(e), "evidence is not redacted: {e:?}");
         let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
-        assert_eq!(private, f.detector == "pem.private-key", "private-key finding from detector {}", f.detector);
+        assert_eq!(
+            private,
+            matches!(f.detector.as_str(), "pem.private-key" | "der.private-key"),
+            "private-key finding from detector {}",
+            f.detector
+        );
     }
 }
 
@@ -95,10 +100,31 @@ fn check_no_body_leak(text: &str, findings: &[Finding]) {
     }
 }
 
-/// `material::scan_der`: DER certificates.
+/// What every warning about the file `file` and its archive members must
+/// satisfy: no control characters; a label (`file`, or `file!member` with
+/// each name cut at [`binary::archive::MAX_NAME_BYTES`]) and a message of at
+/// most 256 bytes; and, in a message about the file itself, no line of a
+/// private key's body in `text` (a tar reader's error used to quote it). A
+/// member's name is the archive's own claim, and may be any text.
+fn check_warnings(warnings: &[String], file: &str, text: &str) {
+    const LABEL: usize = binary::archive::MAX_NAME_BYTES + 8;
+    let body = private_key_body_lines(text);
+    for w in warnings {
+        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
+        let rest = w.strip_prefix(file).unwrap_or_else(|| panic!("a warning about another file: {w:?}"));
+        let max = if rest.starts_with(": ") { 256 } else { 256 + 4 * LABEL };
+        assert!(rest.len() <= max, "a warning of {} bytes: {w:?}", w.len());
+        if rest.starts_with(": ") {
+            for line in &body {
+                assert!(!rest.contains(line), "private-key body line {line:?} reached a warning: {w:?}");
+            }
+        }
+    }
+}
+
+/// `material::scan_der`: DER certificates and keys.
 pub fn fuzz_der(data: &[u8]) {
     let findings = material::scan_der("fuzz.der", data, NOW);
-    assert!(findings.len() <= 1);
     check_findings(&findings);
 }
 
@@ -132,9 +158,7 @@ pub fn fuzz_elf_pe(data: &[u8]) {
     let findings = elf_pe::scan(kind, "fuzz.bin", data, &mut ScanStats::default(), &mut session).map(|s| s.findings).unwrap_or_default();
     check_findings(&findings);
     check_binary_findings(&String::from_utf8_lossy(data), &findings);
-    for w in &session.warnings {
-        assert!(!w.chars().any(char::is_control) && w.len() <= 512, "unbounded or control characters in a warning: {w:?}");
-    }
+    check_warnings(&session.warnings, "fuzz.bin", &String::from_utf8_lossy(data));
 }
 
 /// What every finding from an executable satisfies (see `fuzz_elf_pe`).
@@ -397,8 +421,8 @@ fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
         assert!(findings.len() == 1 && findings[0].detector == "jar.keystore" && findings[0].location.line.is_none(), "{findings:?}");
         return;
     }
-    let session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
-    if crate::binary::jar::class_file(name, data, &session).is_some() {
+    let mut session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
+    if crate::binary::jar::class_file(name, data, &mut session).is_some() {
         check_jar_findings(&findings);
         for f in &findings {
             assert!(f.location.line.is_none(), "class-file finding with a line: {f:?}");
@@ -421,6 +445,8 @@ const JAR_LIMITS: binary::Limits = binary::Limits {
     max_depth: 3,
     max_text_member_bytes: 256 * 1024,
     max_artefact_bytes: 4 * 1024 * 1024,
+    max_findings_per_artefact: 500,
+    max_findings: 5_000,
 };
 
 /// The in-memory zip walker and the JAR member rules (`binary::jar`): class
@@ -431,7 +457,7 @@ pub fn fuzz_jar(data: &[u8]) {
     session.honor_suppressions = true;
     if data.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
         if let Ok(pool) = binary::jar::ConstantPool::parse(data) {
-            check_jar_findings(&binary::jar::class_findings("fuzz.jar!A.class", &pool, &session));
+            check_jar_findings(&binary::jar::class_findings("fuzz.jar!A.class", &pool));
         }
     }
     let mut stats = ScanStats::default();
@@ -439,10 +465,9 @@ pub fn fuzz_jar(data: &[u8]) {
     check_jar_findings(&findings);
     assert_eq!(session.depth, 0, "depth restored after the walk");
     assert!(session.budget.decompressed() <= JAR_LIMITS.max_decompressed_bytes);
-    for w in &session.warnings {
-        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
-    }
-    if session.handled > 0 {
+    check_warnings(&session.warnings, "fuzz.jar", &String::from_utf8_lossy(data));
+    // An executable's own findings are the file's, not a member's.
+    if session.handled > 0 && !matches!(binary::sniff(data), Some(binary::ArtefactKind::Elf | binary::ArtefactKind::Pe)) {
         for f in &findings {
             let p = &f.location.path;
             assert!(p.starts_with("fuzz.jar!"), "member finding outside the archive: {p:?}");
@@ -469,9 +494,7 @@ pub fn fuzz_oci(data: &[u8]) {
     }
     assert_eq!(session.depth, 0, "depth restored after the walk");
     assert!(session.budget.decompressed() <= JAR_LIMITS.max_decompressed_bytes);
-    for w in &session.warnings {
-        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
-    }
+    check_warnings(&session.warnings, "fuzz.tar", &String::from_utf8_lossy(data));
     if session.handled > 0 {
         for f in &findings {
             let p = &f.location.path;
@@ -493,15 +516,17 @@ fn check_jar_findings(findings: &[Finding]) {
         let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
         match f.detector.as_str() {
             "pem.private-key" => {
-                // The header line; from an executable member (binary::elf_pe),
-                // after `<section> at offset 0x<hex>: `.
+                // The header line; from a binary member (binary::elf_pe),
+                // after `<section> at offset 0x<hex>: `, the section only in
+                // an executable.
                 let header = match e.find("-----BEGIN ") {
                     Some(0) => e.as_str(),
-                    Some(i) if e[..i].contains(" at offset 0x") && e[..i].ends_with(": ") => &e[i..],
+                    Some(i) if e[..i].contains("at offset 0x") && e[..i].ends_with(": ") => &e[i..],
                     _ => panic!("evidence {e:?}"),
                 };
                 assert!(header.ends_with("PRIVATE KEY-----") && header.matches("-----").count() == 2, "evidence {e:?}");
             }
+            "der.private-key" => assert!(private && e.contains(" (DER), ") || e.contains(", DER), "), "evidence {e:?}"),
             "jar.keystore" => assert!(e.ends_with("at offset 0)") && private, "key store evidence {e:?}"),
             d => assert!(!private, "private-key finding from detector {d}"),
         }
@@ -521,8 +546,10 @@ pub fn fuzz_hcl(data: &[u8]) {
     use crate::kms::terraform;
     let text = String::from_utf8_lossy(data);
     let mut session = Session::new(NOW, false, Limits::default());
-    let tf = terraform::scan("fuzz.tf", "fuzz.tf", &text, &mut session).map(|s| s.findings).unwrap_or_default();
+    let tf = terraform::scan("fuzz.tf", "fuzz.tf", &text, &mut session).scanned.map(|s| s.findings).unwrap_or_default();
     check_terraform_findings(&tf, false);
+    let json = terraform::scan("fuzz.tf.json", "fuzz.tf.json", &text, &mut session).scanned.map(|s| s.findings).unwrap_or_default();
+    check_terraform_findings(&json, true);
 
     session.include_tfstate = true;
     let mut stats = ScanStats::default();
@@ -547,17 +574,18 @@ pub fn fuzz_kms_json(data: &[u8]) {
     use crate::kms::cli_json;
     let mut session = Session::new(NOW, false, Limits::default());
     let auto = crate::scan_bytes_in("fuzz.json", data, &mut ScanStats::default(), &mut session);
-    // Other rules also read a `.json` file (manifests, PEM headers).
-    let auto: Vec<Finding> = auto.into_iter().filter(|f| f.detector.starts_with("kms-cli.")).collect();
+    // Other rules also read a `.json` file (manifests, PEM headers), and a
+    // zip or tar of this name is walked: a member's export is the member's.
+    let auto: Vec<Finding> = auto.into_iter().filter(|f| f.detector.starts_with("kms-cli.") && f.location.path == "fuzz.json").collect();
     check_kms_json_findings(&auto);
-    let named = cli_json::scan_export("fuzz.out", data, &mut session).map(|s| s.findings).unwrap_or_default();
+    let named = cli_json::scan_export("fuzz.out", data, &mut session).scanned.map(|s| s.findings).unwrap_or_default();
     check_kms_json_findings(&named);
     if !auto.is_empty() {
         assert_eq!(auto.len(), named.len(), "auto-detected and named reads disagree");
     }
-    for w in &session.warnings {
-        assert!(!w.chars().any(char::is_control) && w.len() <= 256, "unbounded or control characters in a warning: {w:?}");
-    }
+    let (of_named, of_auto): (Vec<String>, Vec<String>) = session.warnings.into_iter().partition(|w| w.starts_with("fuzz.out"));
+    check_warnings(&of_auto, "fuzz.json", "");
+    check_warnings(&of_named, "fuzz.out", "");
 }
 
 /// What every KMS CLI export finding satisfies (see `fuzz_kms_json`).
@@ -571,7 +599,7 @@ fn check_kms_json_findings(findings: &[Finding]) {
         // `key <id>: field = value, field = value`, possibly cut at 160 characters.
         let (head, fields) = f.evidence.split_once(": ").unwrap_or((&f.evidence, ""));
         let id = head.strip_prefix("key ").unwrap_or_else(|| panic!("evidence {:?}", f.evidence));
-        let id_ok = id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_/#[]".contains(&b)) && id.len() <= 2 * 64 + 1;
+        let id_ok = id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_/#[]".contains(&b)) && id.len() <= 3 * 64 + 2;
         assert!(id_ok, "identifier {id:?} in {:?}", f.evidence);
         let mut pieces = fields.split(" = ");
         let mut before = pieces.next().unwrap_or_default();
@@ -861,6 +889,38 @@ mod tests {
         assert!(caught.is_err(), "a field outside the allow-list must fail the check");
     }
 
+    /// Found by fuzzing (`regression-zip-member-label`): a zip whose name
+    /// ends in `.json` is walked like any other archive, so a warning about
+    /// a member starts with the member's name, up to 512 bytes of it, which
+    /// the check's bound for a plain file did not allow for. For the same
+    /// reason an export inside the zip is a finding at the member, not a
+    /// second reading of the file that disagrees with the first.
+    #[test]
+    fn the_kms_json_target_accepts_a_zip_named_as_an_export() {
+        fuzz_kms_json(include_bytes!("../../../fuzz/corpus/kms_json/regression-zip-member-label"));
+        let export = br#"{"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048", "KeyUsage": "SIGN_VERIFY"}}"#;
+        let zip = crate::binary::archive::tests::zip_of(&[("export.json", export, false)]);
+        let mut session = binary::Session::new(NOW, false, binary::Limits::default());
+        let found = crate::scan_bytes_in("fuzz.json", &zip, &mut ScanStats::default(), &mut session);
+        assert!(found.iter().any(|f| f.detector == "kms-cli.aws" && f.location.path == "fuzz.json!export.json"), "{found:?}");
+        fuzz_kms_json(&zip);
+    }
+
+    /// Negative controls: a warning that repeats a line of a key's body, one
+    /// with a control character, and one without bound are caught.
+    #[test]
+    fn the_warning_check_catches_leaks_control_characters_and_length() {
+        let body = "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v";
+        let text = format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n");
+        check_warnings(&["f.tar: stopped".into(), format!("f.tar!{}: skipped", "n".repeat(515))], "f.tar", &text);
+        for bad in
+            [format!("f.tar: numeric field was not a number: {body}"), "f.tar: \u{1b}[2J".into(), format!("f.tar: {}", "x".repeat(300))]
+        {
+            let caught = std::panic::catch_unwind(|| check_warnings(std::slice::from_ref(&bad), "f.tar", &text));
+            assert!(caught.is_err(), "{bad:?}");
+        }
+    }
+
     #[test]
     fn body_lines_are_only_key_like_lines_inside_private_key_blocks() {
         let text = "x\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v\nshort1\n-----END RSA PRIVATE KEY-----\nZZZZowIBAAKCAQEA7bq9x0aZ3kq2c4v1\n";
@@ -876,13 +936,10 @@ mod tests {
     #[should_panic(expected = "reached a finding")]
     fn the_body_check_catches_a_leak() {
         let body = "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v";
-        let leaked = Finding::new(
-            AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format: body.into() },
-            None,
-            Usage::Unknown,
-            Location { path: "k".into(), line: Some(1) },
-            "pem.private-key",
-        );
+        let mut leaked =
+            Finding::new(AssetKind::Algorithm, None, Usage::Unknown, Location { path: "k".into(), line: Some(1) }, "pem.private-key");
+        // Set afterwards: `Finding::new` masks it.
+        leaked.asset = AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format: body.into() };
         check_no_body_leak(&format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n"), &[leaked]);
     }
 
@@ -901,8 +958,8 @@ mod tests {
 
     #[test]
     fn entry_points_accept_empty_and_arbitrary_input() {
-        let session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
-        assert_eq!(crate::binary::jar::class_file("A.class", CLASS, &session).unwrap().unwrap().len(), 1);
+        let mut session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
+        assert_eq!(crate::binary::jar::class_file("A.class", CLASS, &mut session).unwrap().0.len(), 1);
         for data in [
             &b""[..],
             b"\0",
@@ -1022,14 +1079,15 @@ mod tests {
         // bug copied into a library finding's note.
         let body = "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v";
         let text = format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n");
-        let leaked = Finding::new(
+        let mut leaked = Finding::new(
             AssetKind::Algorithm,
             None,
             Usage::Unknown,
             Location { path: "k".into(), line: None },
             crate::binary::elf_pe::DETECTOR_LIBRARY,
-        )
-        .with_note(format!("imports: {body}"));
+        );
+        // Not through `with_note`, which masks it.
+        leaked.notes.push(format!("imports: {body}"));
         check_binary_findings(&text, &[leaked]);
     }
 

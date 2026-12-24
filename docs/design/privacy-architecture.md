@@ -5,7 +5,14 @@ this document beyond the 1.0 inventory tool. Date: 2026-12-08. Revised
 2026-12-09 to answer the confirmed architecture findings of the W1 AI-assisted
 pre-review ([w1-ai-prereview.md](../review/w1-ai-prereview.md)). Each
 revision names its finding (PR-arch-N) and is a proposal pending P0a; the
-pre-review is not a human review and approves nothing.
+pre-review is not a human review and approves nothing. Revised 2026-12-24 to
+answer the AI review of 2026-12-23 (findings F2 to F5, F14, F32, F38, F41, F44,
+F45, s1-2, s1-5, s1-9 to s1-12), which is not a human review either: durable
+shared enforcement state (4.4, 4.5), request limits (5.1), credentials denied
+in every mode (7), the age of kill-switch state (9), one TLS constructor for
+every client library and for the server side (11.2, 11.5), certificate and CRL
+expiry on pooled connections (11.6) and failed connections (11.8). Every change
+is a proposal awaiting human review; nothing here is approved.
 
 This document describes how AegisQ could grow from a post-quantum migration
 inventory tool into enforceable privacy infrastructure for AI traffic. It
@@ -171,7 +178,8 @@ Step details:
    the organisation's provider keys for any network peer. Section 6 covers
    identity.
 2. **Parse.** The body is parsed into a typed model of the provider API
-   version the gateway supports. Section 5 states the rule.
+   version the gateway supports. Section 5 states the rule. The limits of
+   section 5.1 apply while the body is read, in every mode.
 3. **Classify and taint.** Inputs: provenance labels on the request (from a
    trusted asserting workload, or from labelled retrieval sources the gateway
    fetched itself), the session's current taint, and content detection
@@ -356,7 +364,28 @@ classified at the scope's `default_class`. So:
   taking the maximum. A request reads the session's taint and the
   principal's floor before step 3, and the raised taint is written, and the
   write confirmed, before the request is forwarded or its response
-  released. A `declassify` is a logged write to the same store.
+  released.
+- **What "confirmed" means (F3).** The write is durable on every copy of the
+  store that could be promoted after a failure, and reads are linearizable: a
+  read that starts after the confirmation sees the write, whichever copy
+  answers. An acknowledgement by a primary alone, with asynchronous
+  replication, is not a confirmation. A read from a replica that may lag is
+  not used for a decision.
+- **After an unclean failover or a restore (F3)**, meaning any event after
+  which the store cannot show that it holds every confirmed write, the store
+  gets a new incarnation number, set by the operator's procedure or by the
+  store's own consensus. A session or floor whose last write carries an older
+  incarnation is `restricted` until the session ends and the floor period has
+  passed. The gateway never guesses that nothing was lost.
+- **`declassify` is a compare-and-set (F5).** Every taint record has a version
+  that rises with each write. A declassification names the version the person
+  reviewed and takes effect only if that is still the current version and no
+  request of the session is in flight. Otherwise it is refused, and the person
+  reviews again. So taint that arrives during the review is never removed
+  with it. The operation changes the session it names and nothing else: the
+  principal's floor stays, and lowering the floor is a second, separate
+  operation with its own review ([data-policy.md](data-policy.md) section
+  8.2).
 - In both enforcing modes, an unreadable taint store is a deny, and a
   gateway-minted session ID with no taint record (lost, expired early, or
   never written) is classified `restricted`. In `observe` and `warn` both
@@ -368,8 +397,32 @@ classified at the scope's `default_class`. So:
   a new asset: it maps principals and sessions to the classes of data they
   handled. Its access control, retention and TLS posture are listed with
   the gateway's other outbound legs (section 11). [data-policy.md](data-policy.md)
-  section 8 states the taint semantics; aligning its text with this storage
-  rule is left to that document's owner.
+  section 8 states the taint semantics and refers to this storage rule.
+
+### 4.5 Shared enforcement state (F2, F4)
+
+Taint is not the only state whose loss or age would loosen a decision. The
+velocity counters of [data-policy.md](data-policy.md) section 9.1, the replay
+cache for user assertions (section 6) and the kill-switch state must also hold
+across replicas. Counted per replica, a limit of 200 would be 200 times the
+number of replicas, and a stolen assertion could be used once at each. All of
+them live in a shared store with the durability and read rules of section 4.4,
+which may be the same service as the taint store but has its own keys and
+access rights.
+
+| State | Rule before the request is sent | Store unreadable or write not confirmed |
+|---|---|---|
+| Velocity counters | Atomic reserve: the counter is raised by the request's own amount before the first write, and the request is decided on the value returned. A request that is then not sent gives its reservation back; one whose fate is unknown does not | The limit counts as exceeded (data-policy.md 9.1), so its `on_exceed` applies in enforcing modes |
+| `jti` replay cache | Insert-if-absent, kept until the assertion's `exp` plus the allowed clock skew | Deny: the assertion counts as already used. This holds in every mode, because it is part of authentication |
+| Kill-switch state | Read or confirmed within `T_kill` (proposed 10 seconds) and compared again directly before the first write | Deny in every mode once the confirmed state is older than `T_kill` (section 9) |
+| Taint, floor | Section 4.4 | Section 4.4 |
+
+A key in this store names a principal, a destination or a random token id. It
+holds no content. A `jti` value is stored as received only if the issuer
+documents it as random; otherwise its SHA-256 with the issuer is stored.
+Restoring the store from a backup is an unclean failover as in section 4.4:
+counters of the current windows count as exceeded, and assertions issued
+before the restore are refused.
 
 ## 5. Drop-in wire compatibility
 
@@ -408,6 +461,31 @@ parsed. It re-serialises from the typed model. Consequences:
 - Provider-specific headers are allow-listed per API; others are dropped.
 - These parsers handle untrusted input on a security boundary: G-SEC, with
   fuzz targets and threat-model rows before code.
+
+### 5.1 Limits on requests (F45, s1-5; threat row P125)
+
+[pseudonymization-dlp.md](pseudonymization-dlp.md) section 7.4 bounds what the
+provider sends. An authenticated client can exhaust a gateway just as well, so
+requests have limits too. They are enforced while the bytes are read, before
+the whole body is in memory, and in every mode, `observe` included: a request
+that takes down a replica takes the enforcement for everyone with it. Starting
+values, to measure:
+
+| Limit | Starting value | On exceeding it |
+|---|---|---|
+| Header section, total; number of header fields | 32 KiB; 100 | Deny, close the connection |
+| Body as received | 8 MiB | Deny; the rest is not read |
+| `Content-Encoding` | None accepted in W1; later one listed encoding per API, never nested | Deny |
+| Body after decoding; ratio while inflating | 8 MiB; 20:1 | Deny |
+| JSON nesting depth; elements in one array or object; one string | 64; 10,000; 4 MiB | Deny |
+| Messages, parts and tool definitions in one request | 2,000 | Deny |
+| Time to receive the headers; the body; to parse | 10 s; 60 s; 2 s of CPU time | Deny, close the connection |
+| Requests in flight; memory reserved | 16 and 128 MiB per principal; 512 MiB per replica for request bodies | Deny with a retry hint, before the body is read |
+
+The worst-case memory of a request (its body limit and its decoded limit) is
+reserved at admission and given back at the end. A deny here records the limit
+by name and no size (threat row P64). An MCP message and an OIDC token have the
+same treatment with smaller values (1 MiB and 16 KiB).
 
 ## 6. Identity integration
 
@@ -452,7 +530,8 @@ Token validation rules (G-SEC):
   pinned TLS, with a bounded cache and a bounded refresh rate for unknown
   `kid` values.
 - `aud` MUST be the gateway; `exp` short, with bounded clock skew; a `jti`
-  replay cache for user assertions.
+  replay cache for user assertions, shared by all replicas (section 4.5). A
+  user assertion without a `jti` is refused.
 - Prefer sender-constrained tokens: certificate-bound tokens (RFC 8705) or
   DPoP (RFC 9449). Bind a user assertion to the workload that presents it,
   for example through the RFC 8693 `act` (actor) claim, so one workload
@@ -479,7 +558,10 @@ Rule: workloads and agents never hold provider API keys.
   (provider and pattern only, never the value), because it signals a key
   that exists outside the broker. In `observe` mode the request would
   otherwise carry the key upstream to the provider (PR-arch-5; threat rows
-  P11, G6). The gateway never logs full URLs.
+  P11, G6). The gateway never logs full URLs. The same holds for every part
+  that carries the `credentials` category from a source binding or a credential
+  detector (s1-12): it is denied in every mode, and no transform turns the
+  deny into an allow ([data-policy.md](data-policy.md) section 4.4).
 - The client's query string is never carried onto the upstream URL. The
   upstream URL is built from the destination record and the parsed request
   only (section 5).
@@ -550,8 +632,12 @@ and MUST NOT describe AegisQ alone as preventing bypass.
 
 In every mode, `observe` included, each of these is a deny: authentication
 failure; parse failure or unknown field; a key-shaped value in a header, the
-body or the query string (section 7; PR-arch-5); an active kill switch, or
-kill-switch state that cannot be read for a destination last known as killed.
+body or the query string, or a part with the `credentials` category (section 7;
+PR-arch-5, s1-12); a request beyond a limit of section 5.1; an active kill
+switch; kill-switch state older than `T_kill` or unreadable (section 4.5; F2).
+The last one replaces the earlier rule, which denied only destinations last
+known as killed: a replica cut off before a switch was set does not know that
+it was set, so only the age of its knowledge can stop it.
 
 In the two enforcing modes, each of these is also a deny: classifier error or
 timeout (treated as the scope default class); a transform or reroute failure;
@@ -583,11 +669,12 @@ features. Targets below are design goals to measure, not measured results.
 | Added latency, non-streaming, text, regex DLP only | p50 under 10 ms, p99 under 50 ms |
 | Added latency with an ML classifier | Bounded by a per-scope timeout (for example 100 ms); timeout -> unknown class |
 | Time to first token, streaming | Added hold-back no more than the longest suffix that could start a live surrogate (bounded by the longest live surrogate), plus the DLP window of [pseudonymization-dlp.md](pseudonymization-dlp.md) section 7 |
-| Gateway availability | Run at least N+1 replicas per zone; the only shared mutable state on the request path is the taint store (section 4.4); the session table is per replica |
+| Gateway availability | Run at least N+1 replicas per zone; the shared mutable state on the request path is the taint store (section 4.4) and the shared enforcement state (section 4.5); the session table is per replica |
+| Shared enforcement state | Counters, `jti` cache and kill-switch state (section 4.5), replicated like the taint store. Unavailable -> authentication by user assertion fails, limits count as exceeded, and after `T_kill` every request is denied |
 | Taint store | Shared by the replicas, itself replicated; read before classification and written before release. Unavailable -> deny in enforcing modes (section 9). Latency to measure with the other budgets |
 | Session table | In memory, per replica; session affinity required for rehydration. Replica loss drops surrogates, so rehydration fails closed (surrogates stay in output) |
 | Policy bundle | Effective policy pinned by SHA-256 (signatures later, G-CRYPTO), cached locally, maximum staleness configured per scope |
-| Audit | Local durable spool, async shipping; spool full -> deny in enforcing modes |
+| Audit | Intent records acknowledged by a store that outlives the replica ([vault-and-ledger.md](vault-and-ledger.md) section 2.2.1; F10); shipping to other systems is asynchronous; store full or unreachable -> deny in enforcing modes. Its write latency is part of the budgets above |
 | Vault / secret manager | Cached credentials with a short bounded lifetime so a brief outage does not stop traffic |
 
 ## 11. Hybrid post-quantum TLS on every leg
@@ -643,9 +730,12 @@ runs:
    visibility inside the probe crate is not a barrier; only the absence of the
    dependency is. Check: a `cargo-deny` `bans.deny` entry for `aegisq-probe`
    in the gateway repository, and a CI step that fails if
-   `cargo tree -i aegisq-probe` finds it.
+   `cargo tree -i aegisq-probe` finds it, with all features, all targets and
+   all kinds of dependency (normal, build and dev) switched on. Without these
+   options an optional or platform-specific dependency is not seen (F44).
 2. **One constructor.** Exactly one module of the gateway (proposed name
-   `tls::authenticated`) builds a rustls `ClientConfig`. It exposes a newtype
+   `tls::authenticated`) builds a rustls `ClientConfig`, and one other
+   (`tls::inbound`) the `ServerConfig` (11.5). The first exposes a newtype
    (proposed `AuthenticatedClientConfig`) with private fields, built only from
    a `TrustRoots` value (a pinned web PKI root bundle or customer-configured
    roots) and a leg profile (11.3). No gateway API accepts a
@@ -654,18 +744,30 @@ runs:
    builder (the probe's path) and on `ClientConfig` itself, taking `&mut self`,
    so a type wrapper alone cannot stop a later edit from swapping the
    verifier. The gateway's `clippy.toml` lists both methods under
-   `disallowed-methods`, the gateway crates are `#![forbid(unsafe_code)]`, and
-   a source test fails on any occurrence of `dangerous(`,
-   `ServerCertVerified::assertion`, `impl ServerCertVerifier` or
-   `impl ClientCertVerifier` outside a test-only module that builds no
-   gateway configuration.
+   `disallowed-methods` and, under `disallowed-types`, the types of
+   `rustls::client::danger` and `rustls::server::danger` and
+   `DangerousClientConfig` (F44: a call through a fully qualified path or a
+   type alias passes the check on methods alone). The gateway crates are
+   `#![forbid(unsafe_code)]`, and a source test fails on any occurrence of
+   `dangerous(`, `DangerousClientConfig`, `ServerCertVerified`,
+   `ClientCertVerified`, `ServerCertVerifier`, `ClientCertVerifier`,
+   `danger_accept_invalid` (the prefix of the switches in common HTTP
+   clients), `set_verify` or `SslVerifyMode::NONE` outside a test-only module
+   that builds no gateway configuration. These checks find mistakes; they do
+   not stop an author who wants to pass them. Item 7 tests the behaviour.
 4. **What is verified.** rustls' WebPKI server verifier
    (`WebPkiServerVerifier`) with: path validation to the configured roots
    (RFC 5280 section 6); the DNS-ID of the destination's exact host
    (RFC 9525 sections 6.2 and 6.3), never a pattern from policy; validity at
    the current time; the provider's signature schemes. Revocation: CRLs where
    the customer supplies them, with unknown status treated as an error (the
-   rustls default) and expired CRLs as errors in `strict-hybrid` profiles.
+   rustls default) and expired CRLs as errors on **every** profile (s1-10).
+   The second is not the default: rustls 0.23.48 sets
+   `ExpirationPolicy::Ignore` (`src/webpki/server_verifier.rs` line 44,
+   `client_verifier.rs` line 50), so the constructor calls
+   `enforce_revocation_expiration()` wherever CRLs are configured, on client
+   and server configurations alike. With the default, an attacker who blocks
+   the CRL download keeps a revoked certificate valid without limit.
    OCSP is not checked by this verifier as far as its documentation says;
    that is a residual (matrix, TLS-01 assumptions). An SPKI pin, where policy
    sets one, is checked in addition to path validation, never instead of it.
@@ -673,6 +775,18 @@ runs:
    customer roots for internal legs. There is no "accept any certificate"
    option, in any mode, `observe` included: sending a brokered credential to
    an unauthenticated server is never an observation.
+7. **Every client library (F44, s1-2; threat row P128).** The rules above bind
+   only code that uses the constructor. SDKs for a KMS, a secret manager or a
+   cloud store, HTTP and gRPC clients and database drivers bring their own TLS
+   set-up. Each outbound leg of 11.1 therefore either receives the
+   configuration of item 2 through the library's supported hook, or is on a
+   reviewed exception list in the gateway repository: library, version, TLS
+   stack, trust roots, how the group policy and the posture record are met,
+   the reviewer, an end date. A leg that is on neither does not start. No
+   second TLS stack is linked without an entry. For every leg and every
+   library, a behavioural test runs against a server with a wrong name, an
+   untrusted root and an expired certificate, and checks that no application
+   byte arrives.
 6. **Authentication before content.** No credential, prompt, tool argument
    or artifact byte is written before the connection reaches `Verified` in
    the state machine of 11.8.
@@ -740,7 +854,25 @@ and, for `psk_dhe_ke`, the fresh group. These are separate properties.
 W1 decision (proposal): resumption, ticket storage and 0-RTT are disabled on
 every gateway leg, `strict-hybrid` and `prefer-hybrid` alike. 0-RTT data can be
 replayed (RFC 9846 sections 2.3 and 8), and a replayed provider call is a
-second charge and a second disclosure. Resumption may be proposed later only
+second charge and a second disclosure.
+
+**The server side needs its own settings (F14).** `Resumption::disabled()` is a
+setting of the client. On the client -> gateway leg the gateway is the server,
+and a rustls 0.23.48 `ServerConfig` starts with a session cache of 256 entries
+and sends two TLS 1.3 tickets (`src/server/builder.rs` lines 113 and 123). A
+resumed session takes the client certificate chain from the stored session
+(`src/server/tls13.rs` line 375) and does not verify it again, so a client whose
+certificate was revoked or whose trust root was removed would get in. The
+inbound constructor therefore sets, and a test asserts: `session_storage` to
+`NoServerSessionStorage`; `send_tls13_tickets` to 0; no ticketer
+(`NeverProducesTickets`); `max_early_data_size` to 0; `send_half_rtt_data` to
+false; TLS versions and groups from the leg's profile, in the server's own
+order; and, where the leg uses mTLS, a WebPKI client verifier with the
+configured roots, revocation errors fatal and expired CRLs as errors. Resumed
+handshakes on an inbound connection are an internal error, as on the outbound
+side.
+
+Resumption may be proposed later only
 after a separate lifecycle review (G-CRYPTO), and then only with:
 
 - `psk_dhe_ke` only, and the fresh negotiated group checked against the
@@ -771,25 +903,43 @@ another's request.
 
 Invalidation events: a new policy bundle that changes the destination, its
 leg or its profile; a kill-switch set; a credential rotation or revocation; a
-change of the destination's pin or trust roots. On each, every affected pool
+change of the destination's pin or trust roots; a new CRL for the leg; the end
+of the peer certificate's validity (s1-11). On each, every affected pool
 entry becomes `Stale`. Each request also compares the connection's recorded
-partition key with the current one before writing, so a replica that missed a
-broadcast still refuses a stale connection. In-flight requests: a kill-switch
-set aborts them; on any other event, a request already being written finishes
-only if the connection still satisfies the new policy, and is aborted
-otherwise. The design does not promise that every replica stops at the same
-instant (review finding VK-06 makes the same point for caches). Connections
-also have a maximum age and idle time, set per leg.
+partition key with the replica's own current one before writing. That catches
+an entry the replica forgot to mark. It does **not** catch a broadcast the
+replica never received, because then its own key is old as well (F2). What
+bounds that case is the age rule: a replica that has not confirmed the policy
+bundle, the kill-switch state and the invalidation generation within their
+maximum ages (section 4.5; [vault-and-ledger.md](vault-and-ledger.md) section
+1.6.1) stops writing.
+
+**In-flight requests (normative for every document; F38).** A kill-switch set
+aborts them, and so does the emergency revocation of the credential they
+carry. On any other event, a request already being written finishes only if
+the connection still satisfies the new policy, and is aborted otherwise; a
+credential rotation alone lets it finish. The design does not promise that
+every replica stops at the same instant (review finding VK-06 makes the same
+point for caches).
+
+Connections also have a maximum age and idle time, set per leg. The maximum
+age ends at the latest at the `notAfter` of the peer's leaf certificate and, on
+legs with CRLs, at the next CRL refresh, after which the chain is verified in a
+new handshake. The same limits apply to inbound mTLS connections, whose client
+certificate would otherwise be checked once and trusted as long as the
+connection stays open.
 
 ### 11.7 Downgrade and failure semantics
 
 Downgrade protection on a TLS 1.3 connection rests on the handshake
 transcript, authenticated by the server's classical signature in
 CertificateVerify and by Finished (RFC 9846 sections 4.5.2 and 4.5.3), and on
-the downgrade sentinel in the ServerHello random (section 4.2.3). That is
+the downgrade sentinel in the ServerHello random (RFC 9846 section 4.2.3). That is
 enough against today's active attackers; hybrid key exchange is aimed at
 recorded traffic decrypted later. That rustls 0.23.48 enforces the sentinel is
-an assumption to confirm in the G-CRYPTO item (matrix, TLS-03).
+confirmed in its source for the client role: `src/client/tls12.rs` lines 62 to
+66 reject the TLS 1.2 sentinel when TLS 1.3 is enabled. The G-CRYPTO item
+repeats the check for the pinned version (matrix, TLS-03).
 
 Failure semantics:
 
@@ -819,20 +969,39 @@ denies the request without writing to the connection.
  Handshaking ──handshake complete──► Checking
  Checking ──all checks of 11.4 pass──► Verified
  Verified ──request (partition key still current)──► InUse
- InUse ──response complete──► Pooled (Verified) | Closed
- Verified / InUse ──invalidation event (11.6)──► Stale
+ InUse ──response complete and connection clean──► Pooled
+ InUse ──any failure or doubt──► Failed(class) ──► Closed   (never Pooled)
+ Pooled ──request with the same partition key, checks repeated──► Verified
+ Pooled ──peer closes, idle or maximum age──► Closed
+ Verified / InUse / Pooled ──invalidation event (11.6)──► Stale
  Stale ──in-flight request finished or aborted──► Closed
  Connecting / Handshaking / Checking ──any failure──► Failed(class) ──► Closed
 ```
 
+**When a connection may go back to the pool (F32, s1-6; threat row P129).**
+Only when the request was written completely, the response was read to its
+framed end and parsed without error, no unread byte is left in any buffer, and
+neither side asked to close. Everything else ends in `Failed` and then
+`Closed`: a reset, a time-out, a TLS alert, an end of stream without
+`close_notify`, a client that cancelled, a response halted by inspection, a
+framing error, extra bytes after the response. Otherwise the rest of one
+principal's response is read as the start of another's. W1 speaks HTTP/1.1
+only on outbound legs, with no pipelining. HTTP/2 needs its own rules first:
+the partition key per connection, the reset of one stream apart from the
+failure of the connection, and flow-control limits per stream.
+
 | State | Writer exposed | Leaves on | Failure classes | On failure |
 |---|---|---|---|---|
+| `Idle` | No | A request asks for a connection | none | none |
+| `PoolLookup` | No | A usable entry, or none | `policy_changed`, `expired` (the entry fails the checks) | Entry moves to `Stale`; go on to `Connecting` |
 | `Connecting` | No | TCP connected | `unreachable`, `timeout` | Bounded retry with the same profile, then deny |
 | `Handshaking` | No | Handshake complete | `handshake_alert`, `no_common_group`, `cert_untrusted`, `cert_hostname`, `cert_expired`, `cert_revoked`, `revocation_unknown`, `timeout` | Close, deny, no retry with another profile |
 | `Checking` | No | All checks pass | `version_not_allowed`, `group_not_approved`, `unexpected_resumption`, `pin_mismatch` | Close with an alert, deny |
 | `Verified` | Yes, to the HTTP layer only | Request, invalidation, max age or idle | `policy_changed` (partition key differs) | Do not write; move to `Stale`; acquire a new connection |
-| `InUse` | Yes | Response complete, invalidation | `kill_switch`, `policy_changed` | 11.6 in-flight rule |
+| `InUse` | Yes | Response complete, failure, invalidation | `kill_switch`, `policy_changed`, `credential_revoked`: 11.6 in-flight rule. `reset`, `timeout`, `alert`, `truncated`, `cancelled`, `halted`, `framing`, `unread_bytes` | `Failed`; the outcome record names the class; no automatic retry once a byte was written |
+| `Pooled` | No | Request, invalidation, maximum age or idle time, peer closes | `peer_closed`, `unexpected_bytes` | Close; never reused after a byte arrived while idle |
 | `Stale` | No new writes | In-flight request done | none | Close |
+| `Failed` | No | Always to `Closed` | The class that led here | Close; the entry never returns to the pool; the request is denied, or recorded as `upstream-error`, `halted` or `cancelled` |
 
 Every transition into `Verified` emits the posture record of 11.9 once per
 connection; every `Failed` emits a posture record with the failure class and
@@ -889,20 +1058,34 @@ These are the tests the matrix attaches to TLS-01 to TLS-04; W1-10 and W1-14
 build them.
 
 1. Wrong hostname, untrusted root, expired certificate and (with a supplied
-   CRL) revoked certificate are each rejected, in every mode.
+   CRL) revoked certificate are each rejected, in every mode, on every leg and
+   through every client library in use. An expired CRL is an error on every
+   profile. Negative controls: a verifier with rustls' default expiration
+   policy accepts the expired CRL; an SDK client with its own TLS set-up is
+   found by the leg inventory.
 2. The gateway's source and dependency checks of 11.2 items 1 and 3 fail on a
-   planted `aegisq-probe` dependency and on a planted `dangerous()` call
-   (negative control).
+   planted `aegisq-probe` dependency (also behind a feature, a target and as a
+   build dependency), on a planted `dangerous()` call, and on the same call
+   through a qualified path or an alias (negative controls).
 3. A `strict-hybrid` leg against a classical-only server is denied and the
    server captures zero application-data bytes, no prompt canary and no
    credential canary.
 4. The ClientHello of a `strict-hybrid` leg lists only approved groups.
 5. With resumption disabled, a second connection to the same server performs
    a full handshake; a server that offers a ticket does not cause a resumed
-   handshake; early data is never sent.
+   handshake; early data is never sent. On the inbound leg, a client that
+   keeps tickets and session ids gets no ticket and no resumption, and a client
+   whose certificate was revoked between two connections is refused at the
+   second. Negative control: a `ServerConfig` with the rustls defaults issues
+   tickets and accepts that client.
 6. A policy change that tightens a destination's profile makes the next
    request on a pooled connection open a new connection, and a request under
-   another tenant's credential never reuses a pooled connection.
+   another tenant's credential never reuses a pooled connection. A connection
+   after a reset, a time-out, a cancel, a halted stream, a missing
+   `close_notify` or left-over bytes is never reused; a new CRL or the end of
+   the leaf certificate retires it. Negative control: a pool that takes every
+   connection back delivers the rest of a cancelled response to the next
+   principal.
 7. Every connection on every leg produces exactly one posture record, and a
    canary run shows no credential or content in it.
 8. An interop matrix like PLAN_1.0 workstream 04-06 for each leg's profile.
@@ -991,6 +1174,10 @@ production customer data passes the gateway.
 14. Confirm that a `strict-hybrid` TLS leg denies a non-hybrid result in
     every mode, `observe` included (section 11.7; the default proposed by
     P0A-R-tls), or allow `observe` scopes to record it instead.
+15. Confirm the maximum ages and limits of sections 4.5 and 5.1 (`T_kill`
+    10 seconds: a kill-switch outage longer than that stops all traffic, in
+    every mode), and whether lifting a kill switch needs two people
+    ([data-policy.md](data-policy.md) section 9.2; proposed: yes).
 
 ## 16. Review gates
 
@@ -1033,7 +1220,12 @@ G-SEC items:
   machine, pool partitions and invalidation (section 11.2, 11.6, 11.8).
 - Provider-executed feature allow-lists per API version.
 - MCP tool-definition pinning, shadowing refusal and no token passthrough.
-- Kill-switch control channel and state persistence.
+- Kill-switch control channel, state persistence and maximum confirmed age.
+- Shared enforcement state (section 4.5): atomic counters, the `jti` cache, the
+  behaviour after a failover or restore.
+- Request limits (section 5.1), enforced while reading.
+- The inbound TLS constructor and the exception list for client libraries that
+  bring their own TLS set-up (section 11.2 item 7, 11.5).
 - Taint store: read before classification, write before release, merge by
   maximum, deny when unreadable, the representation of session IDs in it.
 - Principal registration of user-assertion requirements and the deny

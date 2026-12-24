@@ -29,7 +29,7 @@ pub struct RuntimeSelection {
     pub line: usize,
     /// The selection API, as written in the pattern list (`hashlib.new`).
     pub api: &'static str,
-    /// The line, trimmed and cut at 200 characters.
+    /// The line, trimmed, with secrets masked and cut at 160 characters.
     pub evidence: String,
 }
 
@@ -253,14 +253,7 @@ pub fn scan(
             }
         }
         if let Some((api, _)) = found {
-            let shown = match at {
-                Some(o) => super::excerpt(line, o),
-                None => trimmed,
-            };
-            let mut evidence: String = shown.chars().take(200).collect();
-            if shown.chars().count() > 200 {
-                evidence.push('…');
-            }
+            let evidence = aegisq_core::untrusted::redact_from(line, at.map_or(0, super::excerpt_start));
             out.push(RuntimeSelection { kind: KIND, path: rel_path.to_string(), line: idx + 1, api, evidence });
         }
     }

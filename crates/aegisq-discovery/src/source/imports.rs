@@ -103,6 +103,12 @@ impl Qualified {
     pub(super) fn origin(&self, s: usize) -> Option<usize> {
         self.spans.iter().find(|(r, _)| r.contains(&s)).map(|(_, o)| *o)
     }
+
+    /// The same for a match that starts at the name after the qualifier.
+    pub(super) fn qualified(&self, s: usize) -> Option<usize> {
+        let dot = |r: &Range<usize>| r.end + 1 == s && self.text.as_bytes()[r.end] == b'.';
+        self.spans.iter().find(|(r, _)| r.end == s || dot(r)).map(|(_, o)| *o)
+    }
 }
 
 fn is_ident_start(b: u8) -> bool {

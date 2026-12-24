@@ -10,6 +10,9 @@
 # agents never do. cargo xtask policy-packs --release fails while any
 # `verified_by` is empty.
 #
+# Text read: NIST.IR.8547.pdf, 34 pages, SHA-256
+# 3049cdfdd7c20417cf588a3d55ace6e8813982d1499502b7ef69e9593b2dc280.
+#
 # This file is an example for `aegisq policy check --policy` (docs/POLICY.md).
 # AegisQ never loads it by default. Copy it, edit it to your estate and your
 # reading of the source, and pin your copy with --policy-sha256.
@@ -25,6 +28,12 @@
 #     usage AegisQ inferred (docs/POLICY.md). The status comes from AegisQ's
 #     classification snapshot, which awaits its own human review
 #     (docs/REVIEW_STATUS.md).
+#   - A key that is weak today has the status `classically-broken` instead,
+#     and so has a certificate signed with SHA-1. The `weaker-key` rules match
+#     these by their family, so that a weaker key does not pass where a
+#     stronger one fails. Tables 2 and 4 start at 112 bits of security and do
+#     not name such keys: this is an interpretation. The `old-protocol` rules
+#     do the same for SSL and TLS before 1.2.
 #
 # Left out on purpose (see docs/research/VISION_REVIEW.md):
 #   - The earlier federal deadlines for high value assets and high impact
@@ -108,5 +117,49 @@ after = 2035-12-31
 severity = "high"
 source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
 retrieved = 2026-12-07
+quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
+verified_by = ""
+
+[[rule]]
+id = "nist-ir8547-weaker-key-deprecated"
+description = "NIST IR 8547 Sec. 4 (interpretation): quantum-vulnerable public-key cryptography that is already classically broken, such as RSA-1024, DSA or an RSA key with a SHA-1 signature, is deprecated after 2030 with the rest"
+match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"] }
+after = 2030-12-31
+severity = "medium"
+source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
+retrieved = 2026-12-24
+quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
+verified_by = ""
+
+[[rule]]
+id = "nist-ir8547-old-protocol-deprecated"
+description = "NIST IR 8547 Sec. 4 (interpretation): SSL and TLS before 1.2, which have only quantum-vulnerable key exchange, are deprecated after 2030 with it"
+match = { status = ["classically-broken"], asset = ["protocol"] }
+after = 2030-12-31
+severity = "medium"
+source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
+retrieved = 2026-12-24
+quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
+verified_by = ""
+
+[[rule]]
+id = "nist-ir8547-weaker-key-disallowed"
+description = "NIST IR 8547 Sec. 4 (interpretation): quantum-vulnerable public-key cryptography that is already classically broken, such as RSA-1024, DSA or an RSA key with a SHA-1 signature, is disallowed after 2035 with the rest"
+match = { status = ["classically-broken"], family = ["rsa", "dsa", "dh", "ecdsa", "ecdh", "ed-dsa", "xdh"] }
+after = 2035-12-31
+severity = "high"
+source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
+retrieved = 2026-12-24
+quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
+verified_by = ""
+
+[[rule]]
+id = "nist-ir8547-old-protocol-disallowed"
+description = "NIST IR 8547 Sec. 4 (interpretation): SSL and TLS before 1.2, which have only quantum-vulnerable key exchange, are disallowed after 2035 with it"
+match = { status = ["classically-broken"], asset = ["protocol"] }
+after = 2035-12-31
+severity = "high"
+source = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
+retrieved = 2026-12-24
 quote = "NIST will deprecate quantum-vulnerable public-key cryptography after 2030 and disallow its use under NIST standards and guidelines after 2035."
 verified_by = ""

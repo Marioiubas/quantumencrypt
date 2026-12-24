@@ -1,6 +1,7 @@
 //! Terminal summary.
 
 use crate::{pct, Report, AI_LIMITS};
+use aegisq_core::untrusted::{safe_text, MAX_MESSAGE};
 use aegisq_policy::Priority;
 use std::fmt::Write;
 
@@ -17,12 +18,9 @@ pub(crate) fn unresolved_note(c: &crate::Coverage) -> String {
     }
 }
 
-fn truncate(s: &str, n: usize) -> String {
-    if s.chars().count() <= n {
-        s.to_string()
-    } else {
-        s.chars().take(n.saturating_sub(1)).collect::<String>() + "…"
-    }
+/// Text from a scanned file or a server, for one line of a terminal.
+fn clean(s: impl ToString) -> String {
+    safe_text(&s.to_string(), MAX_MESSAGE)
 }
 
 /// Render a human-readable summary. `min` hides findings below a priority.
@@ -30,7 +28,7 @@ pub fn to_text(report: &Report, min: Priority) -> String {
     let s = &report.summary;
     let a = &report.assumptions;
     let mut o = String::new();
-    let _ = writeln!(o, "AegisQ Discovery {} — {}", report.version, report.subject);
+    let _ = writeln!(o, "AegisQ Discovery {} — {}", report.version, clean(&report.subject));
     let _ = writeln!(o);
     let _ = writeln!(
         o,
@@ -49,7 +47,7 @@ pub fn to_text(report: &Report, min: Priority) -> String {
     let _ = writeln!(
         o,
         "  Policy: {}. Defaults X = {} y data lifetime, Y = {} y migration, {} scope(s){}",
-        report.policy_source.as_deref().unwrap_or("built-in defaults"),
+        clean(report.policy_source.as_deref().unwrap_or("built-in defaults")),
         a.data_lifetime_years,
         a.migration_years,
         a.scopes.len(),
@@ -73,23 +71,23 @@ pub fn to_text(report: &Report, min: Priority) -> String {
                 "  INCOMPLETE SCAN (evidence: inconclusive): not everything in the declared scope was analysed, so a missing finding proves nothing about what was left out:"
             );
             for r in c.incomplete_because() {
-                let _ = writeln!(o, "    - {r}");
+                let _ = writeln!(o, "    - {}", clean(r));
             }
         }
-        let _ = writeln!(o, "  Scope: {}", c.scope.statement);
+        let _ = writeln!(o, "  Scope: {}", clean(&c.scope.statement));
         if !c.scope_exclusions.is_empty() {
             let _ = writeln!(o, "  Declared out of scope:");
             for x in &c.scope_exclusions {
-                let _ = writeln!(o, "    - {} ({})", x.detail, x.declared_by.as_deref().unwrap_or("declared"));
+                let _ = writeln!(o, "    - {} ({})", clean(&x.detail), clean(x.declared_by.as_deref().unwrap_or("declared")));
             }
         }
         if !c.uncertainties.is_empty() {
             let _ = writeln!(o, "  Unresolved (not findings; unknown, not safe):");
             for u in &c.uncertainties {
-                let _ = writeln!(o, "    - {}", u.detail);
+                let _ = writeln!(o, "    - {}", clean(&u.detail));
             }
             for r in c.runtime_selections.iter().take(SHOWN_SELECTIONS) {
-                let _ = writeln!(o, "      {}:{}  {}", r.path, r.line, r.api);
+                let _ = writeln!(o, "      {}:{}  {}", clean(&r.path), r.line, clean(&r.api));
             }
             if c.runtime_selections.len() > SHOWN_SELECTIONS {
                 let _ = writeln!(o, "      ... and {} more (all in --format json)", c.runtime_selections.len() - SHOWN_SELECTIONS);
@@ -115,10 +113,10 @@ pub fn to_text(report: &Report, min: Priority) -> String {
                 "  {:<9} {:>5}  {:<34} {:<20} {:>6}  {}",
                 f.assessment.priority.label(),
                 f.assessment.score,
-                truncate(&f.finding.name(), 34),
+                safe_text(&f.finding.name(), 34),
                 f.assessment.status.label(),
                 p,
-                f.finding.location
+                clean(&f.finding.location)
             );
         }
     }
@@ -156,10 +154,10 @@ fn ai_section(o: &mut String, report: &Report) {
                 o,
                 "  {:<16} {:<34} {:<12} {:<6}  {}",
                 a.kind.label(),
-                truncate(&a.name, 34),
-                truncate(a.provider.as_deref().unwrap_or("-"), 12),
+                safe_text(&a.name, 34),
+                safe_text(a.provider.as_deref().unwrap_or("-"), 12),
                 conf,
-                a.location
+                clean(&a.location)
             );
         }
     }
