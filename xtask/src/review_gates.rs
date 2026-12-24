@@ -56,6 +56,7 @@ pub const GATED: &[Gated] = &[
         path: "crates/aegisq-core/tests/snapshots/spellings.txt",
         why: "how names from lists AegisQ did not write are read",
     },
+    Gated { gate: "G-SEC", path: "crates/aegisq-core/src/untrusted.rs", why: "what is masked or cleaned in untrusted text before output" },
     Gated {
         gate: "G-SEC",
         path: "crates/aegisq-discovery/src/material.rs",
@@ -132,6 +133,8 @@ pub const GATED: &[Gated] = &[
     Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/tls.rs", why: "TLS handshakes with untrusted servers" },
     Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/ssh.rs", why: "SSH banner and KEXINIT parser" },
     Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/legacy.rs", why: "TLS 1.0/1.1 ClientHello bytes and ServerHello reader" },
+    Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/tls12.rs", why: "TLS 1.2 ClientHello bytes and ServerHello reader" },
+    Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/mask.rs", why: "proxy credentials masked in all text from a server" },
     Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/socks.rs", why: "SOCKS5 client: credentials, bounded replies" },
     Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/starttls/mod.rs", why: "STARTTLS framework and SMTP reply reader" },
     Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/starttls/smtp.rs", why: "SMTP STARTTLS exchange: bytes sent" },
@@ -139,6 +142,7 @@ pub const GATED: &[Gated] = &[
     Gated { gate: "G-SEC", path: "crates/aegisq-probe/src/starttls/postgres.rs", why: "PostgreSQL SSLRequest exchange" },
     Gated { gate: "G-SEC", path: "crates/aegisq-bench/src/acvp.rs", why: "ACVP vector parser" },
     Gated { gate: "G-SEC", path: "crates/aegisq-report/src/diff.rs", why: "report parser for aegisq diff" },
+    Gated { gate: "G-SEC", path: "crates/aegisq-report/src/json_in.rs", why: "bounded JSON reader for native reports and CBOMs" },
     Gated {
         gate: "G-SEC",
         path: "crates/aegisq-bench/src/providers/external.rs",
@@ -150,6 +154,11 @@ pub const GATED: &[Gated] = &[
         why: "CBOM reader for diff and policy check; key-material values never read",
     },
     Gated { gate: "G-SEC", path: "crates/aegisq-policy/src/rules.rs", why: "policy rule parser and the private-key waiver invariant" },
+    Gated {
+        gate: "G-SEC",
+        path: "crates/aegisq-policy/src/evidence.rs",
+        why: "whether a report says that its scan was complete, for the gates",
+    },
     Gated {
         gate: "G-SEC",
         path: "crates/aegisq-policy/src/data/format.rs",

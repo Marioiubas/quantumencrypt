@@ -42,6 +42,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 |---|---|---|
 | `G-CRYPTO` | `crates/aegisq-core/tests/snapshots/classification.txt` | The full classification table: what AegisQ calls `hybrid-pq` or `quantum-resistant` |
 | `G-CRYPTO` | `crates/aegisq-core/tests/snapshots/spellings.txt` | How the names in lists AegisQ did not write are read: IANA and OpenSSL suites, SSH names, the names of the AI review |
+| `G-SEC` | `crates/aegisq-core/src/untrusted.rs` | The rules for text AegisQ did not write: which secrets are masked and which characters are cleaned before anything is stored, printed or written to a report (T3, T5) |
 | `G-SEC` | `crates/aegisq-discovery/src/material.rs` | Certificate and key parsing of scanned files; private keys recognised by header only (T1, T5) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/mod.rs` | Untrusted source passed to the tree-sitter C parsers: the size cap, the parse budget, the iterative walks and call rendering (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/python.rs` | The Python grammar: which nodes are calls, strings and comments, and which assignments bind constants (T5b) |
@@ -66,6 +67,8 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-probe/src/tls.rs` | TLS handshakes with untrusted servers, and the certificate verifier that skips trust validation (T14, T15) |
 | `G-SEC` | `crates/aegisq-probe/src/ssh.rs` | The SSH banner and KEXINIT parser (T14) |
 | `G-SEC` | `crates/aegisq-probe/src/legacy.rs` | The fixed TLS 1.0/1.1 ClientHellos and the bounded ServerHello reader (T8, T14, T16) |
+| `G-SEC` | `crates/aegisq-probe/src/tls12.rs` | The fixed TLS 1.2 ClientHello and the bounded ServerHello reader (T8, T14) |
+| `G-SEC` | `crates/aegisq-probe/src/mask.rs` | Proxy credentials hidden in all text that comes from a server or proxy (T34) |
 | `G-SEC` | `crates/aegisq-probe/src/socks.rs` | The SOCKS5 client: credential handling and bounded proxy replies (T8, T13, T34) |
 | `G-SEC` | `crates/aegisq-probe/src/starttls/mod.rs` | The STARTTLS framework and bounded SMTP reply reader (T8, T14) |
 | `G-SEC` | `crates/aegisq-probe/src/starttls/smtp.rs` | The SMTP STARTTLS exchange: exactly the bytes sent (T8) |
@@ -73,9 +76,11 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-probe/src/starttls/postgres.rs` | The PostgreSQL SSLRequest exchange (T8, T14) |
 | `G-SEC` | `crates/aegisq-bench/src/acvp.rs` | The ACVP vector-set parser (T19) |
 | `G-SEC` | `crates/aegisq-report/src/diff.rs` | The report parser behind `aegisq diff` (T12) |
+| `G-SEC` | `crates/aegisq-report/src/json_in.rs` | The JSON reader behind native reports and CBOMs: what is refused, and that errors never quote the input (T12, T27) |
 | `G-SEC` | `crates/aegisq-bench/src/providers/external.rs` | The out-of-process provider protocol: the child process started by `bench kat --provider-cmd` and the parser of its responses (T29) |
 | `G-SEC` | `crates/aegisq-report/src/cbom_in.rs` | The CBOM reader behind CBOM input to `aegisq diff` and `aegisq policy check`, including the rule that key-material values are never read (T27) |
 | `G-SEC` | `crates/aegisq-policy/src/rules.rs` | The policy rule parser behind `aegisq policy check`, and the invariant that no rule can waive a private-key finding (T26) |
+| `G-SEC` | `crates/aegisq-policy/src/evidence.rs` | What a report says about its own completeness and the origin of its assumptions, on which `diff --fail-on-new` and `policy check` decide (T12, T26) |
 | `G-SEC` | `crates/aegisq-policy/src/data/format.rs` | The parser of the unified data-policy document and waiver file (`experimental-data-policy`): unknown keys, caps, exact hosts, and the refusal of waivers in project files (T37) |
 | `G-SEC` | `crates/aegisq-policy/src/data/resolve.rs` | The resolver behind `aegisq policy resolve` (`experimental-data-policy`): the closed list of changes a project may make, the merge into the effective policy, and the outcome-based check that a project only tightens its org (T40) |
 | `G-SEC` | `crates/aegisq-policy/src/data/engine.rs` | The decision engine behind `aegisq policy test` (`experimental-data-policy`), meant to be the gateway's: classification, flow matching, the built-in invariants (credential egress, kill switch, unknown destination, drift, failed reroutes and transforms), modes, waivers and limits (T42) |
