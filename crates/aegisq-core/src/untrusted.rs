@@ -341,11 +341,13 @@ fn runs(s: &str) -> Vec<Range<usize>> {
     let b = s.as_bytes();
     let (mut out, mut i) = (Vec::new(), 0);
     while i < b.len() {
-        // The letter of an escaped line end is not the start of a run.
+        // The letter of an escaped line end is not the start of a run, unless
+        // a token starts there (`\r8_…`).
         if b[i] == b'\\' {
             let slashes = b[i..].iter().take_while(|&&c| c == b'\\').count();
             i += slashes;
-            if matches!(b.get(i), Some(b'n' | b'r' | b't')) {
+            let token = || TOKEN_PREFIXES.iter().any(|(p, _)| b[i..].starts_with(p.as_bytes()));
+            if matches!(b.get(i), Some(b'n' | b'r' | b't')) && !token() {
                 i += 1;
             }
             continue;
@@ -478,15 +480,28 @@ fn after_private_headers(s: &str, runs: &[Range<usize>], spans: &mut Vec<Range<u
     }
 }
 
+/// The key prefixes of the AI providers that AI discovery recognises. Its
+/// patterns (`aegisq_discovery::ai::credentials`) and [`mask_secrets`] are
+/// made from these same constants, so a key that is reported is masked too.
+pub mod ai_keys {
+    pub const ANTHROPIC: &str = "sk-ant-";
+    pub const OPENAI: [&str; 3] = ["sk-proj-", "sk-svcacct-", "sk-admin-"];
+    pub const OPENAI_LEGACY: &str = "sk-";
+    pub const HUGGINGFACE: &str = "hf_";
+    pub const GROQ: &str = "gsk_";
+    pub const REPLICATE: &str = "r8_";
+    pub const GOOGLE: &str = "AIza";
+}
+
 /// Prefixes of API keys and tokens, with whether what follows may only be
 /// masked when it does not read as words (`sk-ssh-ed25519` is a key type).
 const TOKEN_PREFIXES: &[(&str, bool)] = &[
-    ("sk-ant-", false),
-    ("sk-proj-", false),
-    ("sk-svcacct-", false),
-    ("sk-admin-", false),
+    (ai_keys::ANTHROPIC, false),
+    (ai_keys::OPENAI[0], false),
+    (ai_keys::OPENAI[1], false),
+    (ai_keys::OPENAI[2], false),
     ("sk-or-", false),
-    ("sk-", true),
+    (ai_keys::OPENAI_LEGACY, true),
     ("sk_live_", false),
     ("sk_test_", false),
     ("rk_live_", false),
@@ -509,14 +524,14 @@ const TOKEN_PREFIXES: &[(&str, bool)] = &[
     ("xapp-", false),
     ("AKIA", true),
     ("ASIA", true),
-    ("AIza", true),
+    (ai_keys::GOOGLE, true),
     ("GOCSPX-", false),
     ("ya29", true),
     ("npm_", true),
     ("pypi-", true),
-    ("hf_", true),
-    ("gsk_", true),
-    ("r8_", true),
+    (ai_keys::HUGGINGFACE, true),
+    (ai_keys::GROQ, true),
+    (ai_keys::REPLICATE, true),
     ("xai-", true),
     ("pplx-", true),
     ("nvapi-", false),
@@ -543,10 +558,11 @@ fn known_tokens(s: &str, runs: &[Range<usize>], spans: &mut Vec<Range<usize>>) {
     while i < runs.len() {
         let r = runs[i].clone();
         i += 1;
-        // A key can follow a path or an operator inside its run (`/sk-…`).
+        // A key can follow a path or an operator inside its run (`/sk-…`),
+        // however deep the path is.
         let text = &s[r.clone()];
         let hit = std::iter::once(0)
-            .chain(text.match_indices(['/', '+']).map(|(k, _)| k + 1).take(8))
+            .chain(text.match_indices(['/', '+']).map(|(k, _)| k + 1))
             .find(|&k| TOKEN_PREFIXES.iter().any(|(p, words)| is_token(s, &text[k..], r.end, p, *words)));
         let bearer = || {
             let before = s[..r.start].trim_end_matches(' ');
@@ -567,6 +583,11 @@ fn known_tokens(s: &str, runs: &[Range<usize>], spans: &mut Vec<Range<usize>>) {
     }
 }
 
+/// From this length on, what follows `eyJ` is a token whatever it reads like.
+/// So the cost of [`is_token`] has a limit, and a run with a prefix after
+/// every slash stays linear.
+const LONG: usize = 128;
+
 fn is_token(s: &str, text: &str, end: usize, prefix: &str, words: bool) -> bool {
     let Some(rest) = text.strip_prefix(prefix) else { return false };
     // `SG.`, `hvs.`, `ya29.` and a JSON web token go on after a dot.
@@ -574,13 +595,13 @@ fn is_token(s: &str, text: &str, end: usize, prefix: &str, words: bool) -> bool 
         return rest.is_empty() && s[end..].strip_prefix('.').is_some_and(|t| t.chars().take_while(|c| is_run_char(*c)).count() >= 16);
     }
     if prefix == "eyJ" {
-        return rest.len() >= 8 && !is_words(rest);
+        return rest.len() >= 8 && (rest.len() >= LONG || !is_words(rest));
     }
     // An AWS access key ID is capitals and digits, and nothing more.
     if matches!(prefix, "AKIA" | "ASIA") {
         return rest.len() == 16 && rest.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
     }
-    rest.len() >= if words { 16 } else { 8 } && !(words && is_words(rest) && rest.len() < 30)
+    rest.len() >= if words { 16 } else { 8 } && !(words && rest.len() < 30 && is_words(rest))
 }
 
 /// Rule 2, second part: `scheme://user:password@host`, and a long user name
