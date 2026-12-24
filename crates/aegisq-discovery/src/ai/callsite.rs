@@ -1116,7 +1116,7 @@ fn scope<'a>(code: &'a Code<'_>, call: &Call) -> Option<Scope<'a>> {
         }
         _ => (Vec::new(), close),
     };
-    (end - open <= MAX_SCOPE).then(|| Scope { all: args.start..end, args, chain })
+    (end - open <= MAX_SCOPE).then_some(Scope { all: args.start..end, args, chain })
 }
 
 /// The route of a call, and the endpoint when the base URL resolves. A base

@@ -968,8 +968,13 @@ fn scan_bytes_xref(
         // A notebook's AI assets are read from the file as written, so that
         // their lines are the file's.
         let (ai_lang, ai_analysis) = if nb.is_some() { (None, None) } else { (lang, analysis.as_ref()) };
-        let found = ai::scan_text(file_name, rel_path, &text, ai_lang, ai_analysis, &mut w);
-        session.ai_assets.extend(found);
+        // One file's text must never end the scan of all the others (U5-F1).
+        match guarded_quietly(|| ai::scan_text(file_name, rel_path, &text, ai_lang, ai_analysis, &mut w)) {
+            Some(found) => session.ai_assets.extend(found),
+            None => w.push(format!("{rel_path}: the AI rules failed on this file (a fault in AegisQ); no AI asset of it is reported")),
+        }
+        // Every warning of the AI rules says that something was not read.
+        unread |= !w.is_empty();
         session.warnings.append(&mut w);
     }
     match protocols::dialect_for(file_name, ext.as_deref()) {
@@ -1043,7 +1048,7 @@ fn build_excludes(patterns: &[String]) -> Result<GlobSet, ScanError> {
 
 /// Scan a file or directory tree.
 pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
-    scan_inner(root, opts, false).map(|(result, _)| result)
+    scan_inner(root, opts, false).map(|(result, _, _)| result)
 }
 
 /// [`scan`], with the AI rules ([`ai`], `aegisq scan --ai`) as well: the
@@ -1055,16 +1060,27 @@ pub fn scan(root: &Path, opts: &ScanOptions) -> Result<ScanResult, ScanError> {
 /// configurations are read as well ([`ai::user_configs`]); no
 /// `aegisq:ignore` applies to them.
 pub fn scan_with_ai(root: &Path, opts: &ScanOptions) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ScanError> {
-    let (mut result, mut assets) = scan_inner(root, opts, true)?;
+    let (mut result, mut assets, user_configs_read) = scan_inner(root, opts, true)?;
     if let Some(home) = &opts.ai_user_home {
-        assets.extend(ai::user_configs::scan(home, ai::user_configs::Os::current(), Some(root), &mut result.warnings));
+        let mut w = Vec::new();
+        match guarded_quietly(|| ai::user_configs::scan(home, ai::user_configs::Os::current(), &user_configs_read, &mut w)) {
+            Some(found) => assets.extend(found),
+            None => w.push("the per-user MCP configurations could not be read (a fault in AegisQ)".into()),
+        }
+        // Each is a file that was not read, or not in full.
+        result.stats.skipped_unreadable += w.len();
+        result.warnings.extend(safe_warnings(w));
     }
     ai::callsite::apply_gateway_hosts(&mut assets, &opts.ai_gateway_hosts);
     aegisq_core::ai::assign_fingerprints(&mut assets);
     Ok((result, assets))
 }
 
-fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, Vec<aegisq_core::AiAsset>), ScanError> {
+/// The result, the AI assets, and which of the per-user MCP configurations
+/// ([`ai::user_configs`]) the walk has read, by canonical path.
+type Scanned = (ScanResult, Vec<aegisq_core::AiAsset>, Vec<PathBuf>);
+
+fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<Scanned, ScanError> {
     if !root.exists() {
         return Err(ScanError::NoSuchRoot(root.display().to_string()));
     }
@@ -1079,6 +1095,11 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     session.max_text_bytes = opts.max_file_bytes;
     session.ai = ai;
     let mut ai_assets = Vec::new();
+    let user_configs = match &opts.ai_user_home {
+        Some(home) if ai => ai::user_configs::locations(home, ai::user_configs::Os::current()),
+        _ => Vec::new(),
+    };
+    let mut user_configs_read = Vec::new();
     let mut xref = source::CrossFile::default();
     // For a single file, report paths relative to its directory.
     let base = if root.is_file() { root.parent().unwrap_or(root).to_path_buf() } else { root.to_path_buf() };
@@ -1172,6 +1193,13 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 warnings.push(format!("{rel}: {e}"));
             }
             Ok(true) => {
+                if let Some(p) =
+                    user_configs.iter().find(|p| p.file_name() == entry.path.file_name()).and(std::fs::canonicalize(&entry.path).ok())
+                {
+                    if user_configs.contains(&p) {
+                        user_configs_read.push(p);
+                    }
+                }
                 let fallbacks = stats.syntax_fallbacks;
                 let handled = session.handled;
                 let mut found = scan_bytes_xref(&rel, &bytes, &mut stats, &mut session, Some(&mut xref));
@@ -1203,7 +1231,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     warnings.append(&mut session.warnings);
     stats.artefact_parts_not_analysed += session.not_analysed;
 
-    Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings: safe_warnings(warnings) }, ai_assets))
+    Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings: safe_warnings(warnings) }, ai_assets, user_configs_read))
 }
 
 /// Read only the files of [`ScanOptions::kms_exports`], as KMS CLI exports,
@@ -1339,9 +1367,45 @@ fn analyze_guarded(f: impl FnOnce() -> Option<ast::Analysis>) -> Option<ast::Ana
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(None)
 }
 
+thread_local! {
+    /// Set while [`guarded_quietly`] runs on this thread.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The result of `f`, or `None` when it panicked. A panic message can quote
+/// the text that was read (a string cut inside a character does), and the AI
+/// rules read keys and prompts, so the message is not printed either: the
+/// caller reports the failure in its own words. Panics anywhere else keep the
+/// hook the program had.
+fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Option<T> {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !QUIET.with(std::cell::Cell::get) {
+                before(info);
+            }
+        }));
+    });
+    QUIET.with(|q| q.set(true));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok();
+    QUIET.with(|q| q.set(false));
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// U5-F1: a fault in the AI rules costs one file, and is counted.
+    #[test]
+    fn u5_f1_a_panic_is_caught_and_the_next_call_works() {
+        assert_eq!(guarded_quietly(|| 1), Some(1));
+        let text = String::from("k\u{e9}y");
+        assert_eq!(guarded_quietly(|| text[..2].len()), None);
+        assert!(!QUIET.with(std::cell::Cell::get));
+        assert_eq!(guarded_quietly(|| 2), Some(2));
+    }
 
     const RSA_1024_PY: &str =
         "from cryptography.hazmat.primitives.asymmetric import rsa\nk = rsa.generate_private_key(public_exponent=65537, key_size=1024)\n";

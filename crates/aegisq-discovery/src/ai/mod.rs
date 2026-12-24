@@ -33,7 +33,9 @@ use aegisq_core::{AiAsset, AiKind};
 /// says the file is source code (endpoint and model rules read its string
 /// literals, from `analysis` when there is one); configuration files are
 /// recognised by name. `lang` is the source language, for the call-site
-/// rules. Warnings name the file and never carry its text.
+/// rules. Warnings name the file and never carry its text; each says that
+/// something in the file was not read or not reported, so the caller counts
+/// a file with one as not analysed in full.
 pub fn scan_text(
     file_name: &str,
     rel_path: &str,
@@ -48,34 +50,82 @@ pub fn scan_text(
     let mut w = Vec::new();
     let dotenv = credentials::is_dotenv(file_name);
     let mut creds = credentials::scan(rel_path, text, dotenv, source, &mut w);
-    let mcp_found = mcp::scan(file_name, rel_path, text, &mut w);
+    let mcp_found = mcp::scan_file(file_name, rel_path, text, &mut w);
     if source {
-        out.extend(endpoint::scan_source(rel_path, text, analysis));
+        out.extend(endpoint::scan_source(rel_path, text, analysis, &mut w));
         if let Some(lang) = lang {
             out.extend(callsite::scan_source(lang, rel_path, text, analysis));
         }
     } else if endpoint::is_config(file_name, ext.as_deref()) {
         // In an MCP client configuration, `env` and `headers` values may be
-        // secrets: only URLs are read there (PR-ai-discovery-4).
-        let mcp_file = mcp_found.as_ref().is_some_and(|f| f.iter().any(|a| a.kind == AiKind::McpServer));
-        out.extend(endpoint::scan_config(rel_path, text, !mcp_file));
-    }
-    if let Some(found) = mcp_found {
-        // One credential per line: the text rules' asset wins over an MCP
-        // inline one on the same line.
-        for a in found {
-            let clash =
-                a.kind == AiKind::AiCredential && a.location.line.is_some() && creds.iter().any(|c| c.location.line == a.location.line);
-            if !clash {
-                if a.kind == AiKind::AiCredential {
-                    creds.push(a);
-                } else {
-                    out.push(a);
+        // secrets: only URLs are read there (PR-ai-discovery-4), whether a
+        // server was found in it or not (U5-F5).
+        let bare_values = match &mcp_found {
+            Some(f) => {
+                if f.broken {
+                    w.push("names servers and is not valid JSON; searched for URLs and credentials only".into());
                 }
+                f.bare_values
             }
+            None => {
+                let (named, as_key) = mcp::named_in_other_format(text);
+                if as_key {
+                    w.push("names MCP servers in a format AegisQ does not read; they are not listed".into());
+                }
+                !named
+            }
+        };
+        out.extend(endpoint::scan_config(rel_path, text, bare_values, &mut w));
+    }
+    // The MCP reader gives only the inline credentials that the text rules
+    // do not recognise, so none is there twice.
+    for a in mcp_found.into_iter().flat_map(|f| f.assets) {
+        if a.kind == AiKind::AiCredential {
+            creds.push(a);
+        } else {
+            out.push(a);
         }
     }
     out.extend(creds);
     warnings.extend(w.into_iter().map(|m| format!("{rel_path}: {m}")));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(path: &str, text: &str) -> (Vec<AiAsset>, Vec<String>) {
+        let mut w = Vec::new();
+        let a = scan_text(path.rsplit('/').next().unwrap(), path, text, None, None, &mut w);
+        (a, w)
+    }
+
+    /// U5-F5: `env`, header and argument values of an MCP configuration were
+    /// read as model names and hosts when no server was found in it.
+    #[test]
+    fn u5_f5_no_value_of_an_mcp_configuration_is_a_model_or_a_host() {
+        let body = r#""headers": {"X-Acct": "claude-zqxq8zt4lmw7"}, "args": ["--pw", "claude-zqxargs8zt4"], "env": {"ACCT": "zqxhostq8zt4.openai.azure.com"}"#;
+        for (path, text) in [
+            (".cursor/mcp.json", format!("\u{feff}{{\"mcpServers\": {{\"s\": {{{body}}}}}}}")),
+            (".cursor/mcp.json", format!("{{\"mcpServers\": {{\"s\": {{{body}}}")),
+            (".gemini/settings.json", format!("{{\"mcpServers\": {{\"s\": {{\"httpUrl\": \"https://h.example\", {body}}}}}}}")),
+            ("tools.json", format!("{{\"mcpServers\": {{\"s\": {{\"port\": 1, {body}}}}}}}")),
+            ("tools.json", format!("{{\"servers\": {{\"s\": {{{body}}}")),
+            (
+                ".codex/config.toml",
+                "[mcp_servers.s]\ncommand = \"npx\"\nenv = { ACCT = \"claude-zqxq8zt4lmw7\", H = \"zqx.openai.azure.com\" }\n".to_string(),
+            ),
+            ("config.yaml", "mcpServers:\n  s:\n    env:\n      ACCT: claude-zqxq8zt4lmw7\n".to_string()),
+        ] {
+            let (a, w) = run(path, &text);
+            let json = serde_json::to_string(&a).unwrap() + &w.join(" ");
+            assert!(!json.contains("zqx"), "{path}: {json}");
+            // Read, or said to be unread.
+            assert!(!w.is_empty() || a.iter().any(|x| x.kind == AiKind::McpServer) || path == "tools.json", "{path}");
+        }
+        // Other configuration still gives its models and hosts.
+        let (a, w) = run("config.json", r#"{"model": "gpt-4o", "servers": [{"url": "https://h.example"}]}"#);
+        assert_eq!((a.len(), w.len()), (1, 0), "{a:?} {w:?}");
+    }
 }
