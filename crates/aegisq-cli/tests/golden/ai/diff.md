@@ -29,7 +29,7 @@ AI assets are compared by fingerprint (path, rule, kind, provider and name), apa
 
 | Change | Asset | Location | Detail |
 |---|---|---|---|
-| new | AI credential ANTHROPIC_API_KEY | `.env:2` |  |
+| new | AI credential ANTHROPIC\_API\_KEY | `.env:2` |  |
 | new | agent framework langchain | `requirements.txt:8` |  |
 | changed | MCP server github | `.mcp.json:3` | pinned |
 | changed | AI SDK OpenAI | `app/client.py:12` | route gateway → default-provider, endpoint |
@@ -41,4 +41,4 @@ AI assets are compared by fingerprint (path, rule, kind, provider and name), apa
 
 - Findings are matched by path, detector, asset, algorithm and usage, not by line number, so moved code is not reported as changed. A renamed file appears as one resolved and one new finding.
 - *Resolved* means not detected by static analysis in the newer scan. It is evidence of progress, not proof that the cryptography is gone from production.
-- Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority changed.
+- Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority or a status changed.
