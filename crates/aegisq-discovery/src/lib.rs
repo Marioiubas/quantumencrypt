@@ -1015,16 +1015,14 @@ fn scan_bytes_xref(
         unread |= !w.is_empty();
         session.warnings.append(&mut w);
     }
-    match protocols::dialect_for(file_name, ext.as_deref()) {
-        Some(protocols::Dialect::Ssh) => {
-            kinds.push("config.ssh");
-            out.extend(protocols::scan_ssh(rel_path, &text));
+    if let Some(dialect) = protocols::dialect_for_path(rel_path, ext.as_deref()) {
+        let config = protocols::read(dialect, rel_path, &text);
+        kinds.extend(config.kinds);
+        if let Some((n, line)) = config.unread {
+            unread = true;
+            session.warn(rel_path, format!("{n} setting(s) for the cryptography of TLS or SSH not analysed, the first on line {line}"));
         }
-        Some(protocols::Dialect::Tls) => {
-            kinds.push("config.tls");
-            out.extend(protocols::scan_tls(rel_path, &text));
-        }
-        None => {}
+        out.extend(config.findings);
     }
     if text.contains("-----BEGIN ") {
         let (f, read) = pem_section(rel_path, &text, ext.as_deref(), now, session);

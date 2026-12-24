@@ -1544,7 +1544,7 @@ impl Sizes {
         let category = matches!(n, 128 | 192 | 256) && self.slh_dsa;
         i < self.date_until
             || match word(1) {
-                Some(Known("sha")) => matches!(n, 1 | 2 | 3) || digest(n) || category,
+                Some(Known("sha")) => (1..=3).contains(&n) || digest(n) || category,
                 Some(Known("shake")) => matches!(n, 128 | 256) || category,
                 Some(Known(
                     "rsa" | "dh" | "ffdhe" | "modp" | "group" | "aes" | "camellia" | "aria" | "chacha" | "rc4" | "des" | "umac",

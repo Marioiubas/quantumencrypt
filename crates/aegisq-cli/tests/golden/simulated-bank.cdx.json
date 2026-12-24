@@ -1536,6 +1536,11 @@
             "location": "services/archive/archive.py"
           },
           {
+            "additionalContext": "[config.tls.ciphers] ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+            "line": 10,
+            "location": "infra/nginx/nginx.conf"
+          },
+          {
             "additionalContext": "[go.rsa.encrypt] return rsa.EncryptOAEP(sha256.New(), rand.Reader, pub, fileKey, nil)",
             "line": 23,
             "location": "services/interbank/gateway.go"
@@ -1586,7 +1591,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "6"
+          "value": "7"
         },
         {
           "name": "aegisq:breachProbability",
@@ -1611,6 +1616,14 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"1a4ada3a743d2725\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":79,\"status\":\"quantum-vulnerable\",\"scope\":\"Archive protection\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "741c544b11477da0"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"741c544b11477da0\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":75,\"status\":\"quantum-vulnerable\",\"scope\":\"Interbank communications\",\"algorithm\":\"crypto/algorithm/rsa\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -3537,7 +3550,7 @@
       },
       {
         "name": "aegisq:summary.findings",
-        "value": "62"
+        "value": "63"
       },
       {
         "name": "aegisq:summary.critical",
@@ -3545,7 +3558,7 @@
       },
       {
         "name": "aegisq:summary.high",
-        "value": "18"
+        "value": "19"
       },
       {
         "name": "aegisq:summary.medium",
@@ -3557,7 +3570,7 @@
       },
       {
         "name": "aegisq:summary.actionRequired",
-        "value": "41"
+        "value": "42"
       },
       {
         "name": "aegisq:summary.pqSafe",

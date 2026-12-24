@@ -645,12 +645,15 @@ fn current_scan(example: &str, format: &str, epoch: &str, out: &Path) {
 /// What a scan of the simulated bank says differently since the fixtures were
 /// made, because the older answer was wrong: (change, asset, location,
 /// status), each with the finding of docs/review/ai/2026-12-23.
-const CORRECTIONS: [(&str, &str, &str, &str); 3] = [
+const CORRECTIONS: [(&str, &str, &str, &str); 4] = [
     // C1-F8: `KeyPairGenerator.getInstance("EC")` was no finding.
     ("new", "EC", "services/payments/src/main/java/bank/payments/PaymentSigner.java:13", "quantum-vulnerable"),
     // C1-F5: the MAC of `DES-CBC3-SHA` is HMAC-SHA-1, not a bare SHA-1.
     ("new", "HMAC-SHA-1", "infra/nginx/nginx.conf:10", "reduced-margin"),
     ("resolved", "SHA-1", "infra/nginx/nginx.conf:10", "classically-broken"),
+    // C1b-4 of 2026-12-24: the RSA of `DES-CBC3-SHA` encrypts the key, beside
+    // the one of the ECDHE suites that signs.
+    ("new", "RSA", "infra/nginx/nginx.conf:10", "quantum-vulnerable"),
 ];
 
 /// The algorithm that C1-F8 adds to the CBOM of the simulated bank.
@@ -667,7 +670,7 @@ fn diff_from_every_compat_report_shows_no_spurious_change() {
             current_scan(&example, "json", &epoch, &current);
             let out = aegisq(&["diff", fixture.to_str().unwrap(), current.to_str().unwrap(), "--format", "json", "--fail-on-new", "info"]);
             let what = format!("aegisq diff {} <current {example}>", fixture.display());
-            // `--fail-on-new` reports the two findings the corrections add.
+            // `--fail-on-new` reports the findings the corrections add.
             assert_eq!(code(&out), 1, "{what}: {}", String::from_utf8_lossy(&out.stderr));
             let d: Value = serde_json::from_slice(&out.stdout).unwrap();
             let field = |e: &Value, k: &str| e[k].as_str().unwrap_or_default().to_string();

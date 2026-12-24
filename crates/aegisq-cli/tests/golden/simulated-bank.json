@@ -108,10 +108,10 @@
     ]
   },
   "summary": {
-    "total": 62,
+    "total": 63,
     "by_priority": {
       "critical": 9,
-      "high": 18,
+      "high": 19,
       "info": 14,
       "low": 15,
       "medium": 6
@@ -120,18 +120,18 @@
       "classically-broken": 8,
       "hybrid-pq": 4,
       "quantum-resistant": 10,
-      "quantum-vulnerable": 33,
+      "quantum-vulnerable": 34,
       "reduced-margin": 4,
       "unknown": 3
     },
     "by_asset": {
-      "algorithm": 46,
+      "algorithm": 47,
       "certificate": 3,
       "key-material": 3,
       "library": 6,
       "protocol": 4
     },
-    "action_required": 41,
+    "action_required": 42,
     "pq_safe": 14,
     "suppressed": 0
   },
@@ -636,6 +636,47 @@
         "recommendation": "Migrate key establishment to hybrid X25519MLKEM768 (TLS 1.3, RFC 10024) or ML-KEM-768 (FIPS 203) through a validated provider such as OpenSSL >= 3.5"
       },
       "fingerprint": "bd967889aac9f464"
+    },
+    {
+      "asset": {
+        "type": "algorithm"
+      },
+      "algorithm": {
+        "name": "RSA",
+        "family": "rsa",
+        "primitive": "pke",
+        "parameter_set": null,
+        "curve": null,
+        "mode": null,
+        "classical_bits": null,
+        "nist_quantum_level": 0,
+        "status": "quantum-vulnerable",
+        "oid": "1.2.840.113549.1.1.1"
+      },
+      "usage": "key-establishment",
+      "location": {
+        "path": "infra/nginx/nginx.conf",
+        "line": 10
+      },
+      "evidence": "ssl_ciphers 'ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:DES-CBC3-SHA:!aNULL:!MD5';",
+      "detector": "config.tls.ciphers",
+      "confidence": "high",
+      "fallback": false,
+      "notes": [],
+      "assessment": {
+        "priority": "high",
+        "score": 75,
+        "status": "quantum-vulnerable",
+        "exposure": {
+          "horizon": "confidentiality",
+          "horizon_years": 16.0,
+          "probability": 0.49
+        },
+        "scope": "Interbank communications",
+        "rationale": "Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon",
+        "recommendation": "Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption"
+      },
+      "fingerprint": "741c544b11477da0"
     },
     {
       "asset": {

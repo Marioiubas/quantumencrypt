@@ -5,9 +5,13 @@
 //! becomes a protocol finding that records whether a post-quantum hybrid is
 //! offered and whether a classical fallback remains.
 
-use aegisq_core::algorithm::{self as alg, Algorithm, Primitive};
+use aegisq_core::algorithm::{self as alg, Algorithm, Primitive, QuantumStatus};
 use aegisq_core::finding::redact;
 use aegisq_core::{AssetKind, Confidence, Finding, Location, ProtocolInfo, Usage};
+use lexer::{Statement, Text, Value};
+use std::collections::{HashMap, HashSet};
+
+mod lexer;
 
 /// Which configuration dialect a file is, judged by its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,14 +23,76 @@ pub enum Dialect {
 
 pub fn dialect_for(file_name: &str, ext: Option<&str>) -> Option<Dialect> {
     let n = file_name.to_ascii_lowercase();
-    if n.starts_with("sshd_config") || n.starts_with("ssh_config") || (n.ends_with(".conf") && n.contains("ssh")) {
+    let ext = ext.map(str::to_ascii_lowercase);
+    // `.config`: the files of RHEL's crypto-policies.
+    if n.starts_with("sshd_config") || n.starts_with("ssh_config") || n.contains("ssh") && matches!(ext.as_deref(), Some("conf" | "config"))
+    {
         return Some(Dialect::Ssh);
     }
-    match ext.map(str::to_ascii_lowercase).as_deref() {
-        Some("conf") | Some("cnf") | Some("cfg") | Some("vhost") | Some("include") => Some(Dialect::Tls),
-        None if n == "default" || n.contains("nginx") || n.contains("httpd") || n.contains("apache") => Some(Dialect::Tls),
+    let server = n.contains("nginx") || n.contains("httpd") || n.contains("apache");
+    match ext.as_deref() {
+        Some("conf" | "cnf" | "cfg" | "vhost" | "include") => Some(Dialect::Tls),
+        Some("config") if server || n.contains("openssl") => Some(Dialect::Tls),
+        None if n == "default" || server => Some(Dialect::Tls),
         _ => None,
     }
+}
+
+/// [`dialect_for`] with the directories in `path`: `sshd_config` includes
+/// `sshd_config.d/*.conf`, whatever the files there are called.
+pub fn dialect_for_path(path: &str, ext: Option<&str>) -> Option<Dialect> {
+    // `!` is between an archive and the path in it.
+    let mut parts = path.rsplit(['/', '\\', '!']);
+    let file_name = parts.next().unwrap_or_default();
+    for (i, dir) in parts.enumerate() {
+        match dir.to_ascii_lowercase().as_str() {
+            "sshd_config.d" | "ssh_config.d" => return Some(Dialect::Ssh),
+            ".ssh" if i == 0 && file_name.eq_ignore_ascii_case("config") => return Some(Dialect::Ssh),
+            // The virtual hosts of nginx and Apache httpd on Debian.
+            "sites-enabled" | "sites-available" if i == 0 => return Some(Dialect::Tls),
+            _ => {}
+        }
+    }
+    dialect_for(file_name, ext)
+}
+
+/// What [`read`] made of a configuration file.
+pub struct ConfigScan {
+    pub findings: Vec<Finding>,
+    /// Which readers had something to read, for the coverage.
+    pub kinds: Vec<&'static str>,
+    /// How many settings are about the cryptography of TLS or SSH but are not
+    /// read, and the line of the first.
+    pub unread: Option<(usize, usize)>,
+}
+
+/// Read a configuration file of `dialect`. The dialect is a guess by the name:
+/// a file with settings of both kinds is read as both.
+pub fn read(dialect: Dialect, path: &str, text: &str) -> ConfigScan {
+    let text = Text::new(text);
+    let ssh = dialect == Dialect::Ssh || text.lines().any(|(_, line)| only_in_ssh(line));
+    let mut found = Found::default();
+    let mut kinds = Vec::new();
+    if ssh {
+        kinds.push("config.ssh");
+        read_ssh(&mut found, path, &text);
+    }
+    let before = (found.findings.len(), found.unread.len());
+    read_tls(&mut found, path, &text, ssh);
+    if dialect == Dialect::Tls || before != (found.findings.len(), found.unread.len()) {
+        kinds.push("config.tls");
+    }
+    found.unread.sort_unstable();
+    found.unread.dedup();
+    let unread = found.unread.first().map(|at| (found.unread.len(), text.line_no(*at)));
+    ConfigScan { findings: found.findings, kinds, unread }
+}
+
+/// The findings, and the offsets of the settings that are not read.
+#[derive(Default)]
+struct Found {
+    findings: Vec<Finding>,
+    unread: Vec<usize>,
 }
 
 fn usage_for(a: &Algorithm) -> Usage {
@@ -38,19 +104,56 @@ fn usage_for(a: &Algorithm) -> Usage {
     }
 }
 
-fn loc(path: &str, line: usize) -> Location {
-    Location { path: path.to_string(), line: Some(line) }
+/// The excerpts for the findings of one statement.
+struct Excerpts<'a> {
+    text: &'a Text<'a>,
+    statement: usize,
+    name: &'a str,
+    /// The last one and where it starts: the findings of a line share it,
+    /// and masking a long line for each of them would take long.
+    last: Option<(usize, String)>,
+}
+
+impl<'a> Excerpts<'a> {
+    fn new(d: &Directive<'a>) -> Self {
+        Excerpts { text: d.text, statement: d.at, name: d.name, last: None }
+    }
+
+    /// `f` with the line of byte `at` as its evidence: from the statement on,
+    /// when that is on the same line.
+    fn add(&mut self, mut f: Finding, at: usize) -> Finding {
+        let shown = if self.text.line_no(at) == self.text.line_no(self.statement) { self.statement } else { at };
+        if let Some((_, excerpt)) = self.last.as_ref().filter(|(start, _)| *start == shown) {
+            f.evidence.clone_from(excerpt);
+            return f;
+        }
+        let f = match self.text.line_at(shown) {
+            (_, column) if column > 0 && shown == self.statement && !self.text.may_mask() => f.with_evidence(self.name),
+            (line, column) if column > 0 && shown == self.statement => f.with_evidence_from(line, column),
+            (line, _) => f.with_evidence(line),
+        };
+        self.last = Some((shown, f.evidence.clone()));
+        f
+    }
+}
+
+fn loc(path: &str, text: &Text, at: usize) -> Location {
+    Location { path: path.to_string(), line: Some(text.line_no(at)) }
 }
 
 /// Where a configuration list came from.
 struct Directive<'a> {
     path: &'a str,
-    line_no: usize,
-    raw_line: &'a str,
+    text: &'a Text<'a>,
+    /// Where it starts.
+    at: usize,
     protocol: &'a str,
     name: &'a str,
     /// The list negotiates key exchange (groups / KexAlgorithms).
     key_exchange: bool,
+    /// The list has cipher suites: RSA without another key exchange in the
+    /// same suite encrypts the key (RFC 5246 section 7.4.7.1).
+    suites: bool,
     detector: &'a str,
     /// How the list relates to defaults that are not in the file.
     defaults: Option<&'static str>,
@@ -59,6 +162,9 @@ struct Directive<'a> {
 const APPENDED: &str = "list is appended to the implementation defaults, which are not visible here";
 const PREPENDED: &str = "list is put before the implementation defaults, which are not visible here";
 const BUILT_IN: &str = "DEFAULT is read as the built-in list of OpenSSL 3.5; other versions have another list or do not know the word";
+const ASSUMED: &str = "a name in the list is not known to be post-quantum, so it is counted as a classical key exchange";
+const ALL_VERSIONS: &str = "`all` also stands for SSLv3 when OpenSSL was built with it";
+const NO_MINIMUM: &str = "without a minimum, the oldest version that the TLS library was built with is accepted";
 const REMOVED: &str = "list is removed from the implementation defaults, which are not visible here";
 
 /// The names for a note, without what could be a secret, and only a few.
@@ -70,33 +176,40 @@ fn quoted(names: &[&str]) -> String {
     s
 }
 
-/// Emit one algorithm finding per value that `read` identifies, one of status
-/// `unknown` for those it does not, and a protocol finding for key-exchange
-/// directives.
-fn emit_list(out: &mut Vec<Finding>, d: &Directive, values: &[String], read: impl Fn(&str) -> Vec<Algorithm>) {
-    let Directive { path, line_no, raw_line, protocol, name: directive, key_exchange, detector, defaults } = *d;
+/// Emit one algorithm finding per value and use that `read` identifies, one of
+/// status `unknown` for those it does not, and a protocol finding for
+/// key-exchange directives. Each value comes with its offset in the text.
+fn emit_list(out: &mut Vec<Finding>, d: &Directive, values: &[(String, usize)], read: impl Fn(&str) -> Vec<Algorithm>) {
+    let Directive { path, text, at: statement, protocol, name: directive, key_exchange, suites, detector, defaults } = *d;
     // These lists name signature algorithms, not key types: `ssh-rsa` is RSA
     // with SHA-1 (RFC 8332), which it is not as the type of a key.
     let signature =
         ["HostKeyAlgorithms", "PubkeyAcceptedAlgorithms", "CASignatureAlgorithms", "HostbasedAcceptedAlgorithms"].contains(&directive);
-    let rsa_signatures = || {
-        let offered = |name: &str| values.iter().any(|v| v.split("-cert-").next() == Some(name));
+    let rsa_signatures = {
+        let offered = |name: &str| signature && values.iter().any(|(v, _)| v.split("-cert-").next() == Some(name));
         let names = [("ssh-rsa", "SHA-1"), ("rsa-sha2-256", "SHA-256"), ("rsa-sha2-512", "SHA-512")];
         names.iter().filter(|(name, _)| offered(name)).map(|(name, hash)| format!("{name} ({hash})")).collect::<Vec<_>>().join(", ")
     };
+    let mut excerpts = Excerpts::new(d);
     let mut seen_pq = false;
     let mut pq_offered = false;
     let mut classical_offered = false;
-    let mut seen = std::collections::HashSet::new();
+    // A key exchange that is not known to be post-quantum.
+    let mut unknown_offered = false;
+    let mut seen = HashSet::new();
     let mut unread = Vec::new();
-    for v in values {
+    for (v, at) in values {
         let found = read(v);
         if found.is_empty() {
-            unread.push(v.as_str());
+            unread.push((v.as_str(), *at));
         }
+        let agrees = found.iter().any(|a| matches!(a.primitive, Primitive::KeyAgree | Primitive::Kem));
+        unknown_offered |= found.is_empty() || found.iter().any(|a| a.status == QuantumStatus::Unknown);
         for a in found {
             let safe = a.status.is_pq_safe();
-            if key_exchange && (a.primitive == Primitive::KeyAgree || a.primitive == Primitive::Kem) {
+            // RSA encrypts the key in an SSH exchange too (RFC 4432).
+            let establishes = a.primitive == Primitive::Pke && (key_exchange || suites && !agrees);
+            if key_exchange && (establishes || matches!(a.primitive, Primitive::KeyAgree | Primitive::Kem)) {
                 pq_offered |= safe;
                 // Today's peers do not know a draft hybrid and use its
                 // classical fallback.
@@ -104,100 +217,179 @@ fn emit_list(out: &mut Vec<Finding>, d: &Directive, values: &[String], read: imp
             }
             let fallback = seen_pq && !safe;
             seen_pq |= safe && key_exchange;
-            if !seen.insert(a.name.clone()) {
+            let usage = if establishes { Usage::KeyEstablishment } else { usage_for(&a) };
+            if !seen.insert((a.name.clone(), usage)) {
                 continue;
             }
-            let usage = usage_for(&a);
-            let mut f = Finding::new(AssetKind::Algorithm, Some(a), usage, loc(path, line_no), detector).with_evidence(raw_line);
+            let rsa = a.family == alg::Family::Rsa;
+            let f = Finding::new(AssetKind::Algorithm, Some(a), usage, loc(path, text, *at), detector);
+            let mut f = excerpts.add(f, *at);
             f.fallback = fallback;
-            if signature && f.algorithm.as_ref().is_some_and(|a| a.family == alg::Family::Rsa) {
-                let names = rsa_signatures();
-                if !names.is_empty() {
-                    f = f.with_note(format!("RSA signatures listed: {names}"));
-                }
+            if rsa && !rsa_signatures.is_empty() {
+                f = f.with_note(format!("RSA signatures listed: {rsa_signatures}"));
             }
             out.push(f);
         }
     }
-    if !unread.is_empty() {
-        out.push(
-            Finding::new(AssetKind::Algorithm, Some(alg::unrecognised_name()), Usage::Unknown, loc(path, line_no), detector)
-                .with_evidence(raw_line)
-                .with_note(format!("not classified, so what they offer is unknown: {}", quoted(&unread))),
-        );
+    if let Some(&(_, at)) = unread.first() {
+        let names: Vec<&str> = unread.iter().map(|(v, _)| *v).collect();
+        let f = Finding::new(AssetKind::Algorithm, Some(alg::unrecognised_name()), Usage::Unknown, loc(path, text, at), detector);
+        out.push(excerpts.add(f, at).with_note(format!("not classified, so what they offer is unknown: {}", quoted(&names))));
     }
     if key_exchange {
-        let mut f = Finding::new(
+        // Beside a hybrid, what is not known must not read as "only hybrids".
+        let assumed = pq_offered && !classical_offered && unknown_offered;
+        let f = Finding::new(
             AssetKind::Protocol(ProtocolInfo {
                 protocol: protocol.into(),
                 directive: directive.into(),
                 offered: values
                     .iter()
                     .enumerate()
-                    .map(|(i, v)| if i == 0 && defaults == Some(APPENDED) { format!("+{v}") } else { v.clone() })
+                    .map(|(i, (v, _))| if i == 0 && defaults == Some(APPENDED) { format!("+{v}") } else { v.clone() })
                     .collect(),
                 pq_offered,
-                classical_offered,
+                classical_offered: classical_offered || assumed,
                 weak_versions: vec![],
             }),
             None,
             Usage::KeyEstablishment,
-            loc(path, line_no),
+            loc(path, text, statement),
             detector,
-        )
-        .with_evidence(raw_line);
-        if let Some(note) = defaults {
+        );
+        let mut f = excerpts.add(f, statement);
+        for note in defaults.into_iter().chain(assumed.then_some(ASSUMED)) {
             f = f.with_note(note);
         }
         out.push(f);
     }
 }
 
+/// A finding for versions of a protocol that are broken.
+fn emit_versions(out: &mut Vec<Finding>, d: &Directive, offered: Vec<String>, weak: Vec<String>) {
+    if weak.is_empty() {
+        return;
+    }
+    let f = Finding::new(
+        AssetKind::Protocol(ProtocolInfo {
+            protocol: d.protocol.into(),
+            directive: d.name.into(),
+            offered,
+            pq_offered: false,
+            classical_offered: false,
+            weak_versions: weak,
+        }),
+        None,
+        Usage::KeyEstablishment,
+        loc(d.path, d.text, d.at),
+        d.detector,
+    );
+    let f = Excerpts::new(d).add(f, d.at);
+    out.push(if let Some(note) = d.defaults { f.with_note(note) } else { f });
+}
+
 /// Parse an OpenSSH `sshd_config` / `ssh_config`.
 pub fn scan_ssh(path: &str, text: &str) -> Vec<Finding> {
-    let mut out = Vec::new();
-    for (i, raw) in text.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
+    let mut found = Found::default();
+    read_ssh(&mut found, path, &Text::new(text));
+    found.findings
+}
+
+/// The keyword of a line in lower case, and its arguments without a comment.
+fn ssh_setting(line: &str) -> (String, &str) {
+    let line = line.trim();
+    if line.starts_with('#') {
+        return (String::new(), "");
+    }
+    let end = line.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(line.len());
+    let value = line[end..].trim_start().trim_start_matches('=').trim_start();
+    let comment = value.char_indices().find(|(i, c)| *c == '#' && value[..*i].ends_with(char::is_whitespace));
+    (line[..end].to_ascii_lowercase(), value[..comment.map_or(value.len(), |(i, _)| i)].trim())
+}
+
+/// The list that a keyword sets, by its present name, and whether it is the
+/// one of key exchanges.
+fn ssh_list(key: &str) -> Option<(&'static str, bool)> {
+    Some(match key {
+        "kexalgorithms" => ("KexAlgorithms", true),
+        "gssapikexalgorithms" => ("GSSAPIKexAlgorithms", true),
+        "hostkeyalgorithms" => ("HostKeyAlgorithms", false),
+        "pubkeyacceptedalgorithms" | "pubkeyacceptedkeytypes" => ("PubkeyAcceptedAlgorithms", false),
+        "casignaturealgorithms" => ("CASignatureAlgorithms", false),
+        "hostbasedacceptedalgorithms" | "hostbasedacceptedkeytypes" | "hostbasedkeytypes" => ("HostbasedAcceptedAlgorithms", false),
+        "ciphers" => ("Ciphers", false),
+        // The cipher of SSH protocol 1.
+        "cipher" => ("Cipher", false),
+        "macs" => ("MACs", false),
+        "fingerprinthash" => ("FingerprintHash", false),
+        _ => return None,
+    })
+}
+
+/// Whether a line is in no other configuration that is read here. `Cipher` is
+/// also OpenVPN's, and `ciphers = ...` stunnel's.
+fn only_in_ssh(line: &str) -> bool {
+    let key = ssh_setting(line).0;
+    let assigned = || line.trim_start()[key.len()..].trim_start().starts_with('=');
+    key != "cipher" && ssh_list(&key).is_some() && (key != "ciphers" || !assigned())
+}
+
+fn read_ssh(found: &mut Found, path: &str, text: &Text) {
+    for (start, raw) in text.lines() {
+        let (key, value) = ssh_setting(raw);
+        let at = start + raw.len() - raw.trim_start().len();
+        let mut d = Directive {
+            path,
+            text,
+            at,
+            protocol: "ssh",
+            name: "Protocol",
+            key_exchange: false,
+            suites: false,
+            detector: "config.ssh",
+            defaults: None,
+        };
+        let value = value.trim_matches('"');
+        let Some((directive, kex)) = ssh_list(&key) else {
+            match key.as_str() {
+                "protocol" if value.split(',').any(|v| v.trim() == "1") => {
+                    let offered = value.split(',').map(|v| v.trim().to_string()).collect();
+                    emit_versions(&mut found.findings, &d, offered, vec!["SSHv1".to_string()]);
+                }
+                "requiredrsasize" => match value.parse() {
+                    // Less than 112 bits of strength (SP 800-131A Rev. 2).
+                    Ok(bits @ 1..2048) => {
+                        d.name = "RequiredRSASize";
+                        emit_list(&mut found.findings, &d, &[(value.to_string(), at)], |_| vec![alg::rsa(Some(bits))]);
+                    }
+                    Ok(_) => {}
+                    Err(_) => found.unread.push(at),
+                },
+                "gssapikeyexchange" if !value.eq_ignore_ascii_case("no") => found.unread.push(at),
+                _ if !key.contains("ssl")
+                    && !key.contains("tls")
+                    && ["algorithm", "cipher", "keytypes", "kex", "crypto_policy", "crypto-policy"].iter().any(|w| key.contains(w)) =>
+                {
+                    found.unread.push(at)
+                }
+                _ => {}
+            }
             continue;
-        }
-        let mut parts = line.splitn(2, |c: char| c.is_whitespace() || c == '=');
-        let key = parts.next().unwrap_or("").to_ascii_lowercase();
-        let value = parts.next().unwrap_or("").trim().trim_start_matches('=').trim();
-        let (directive, kex) = match key.as_str() {
-            "kexalgorithms" => ("KexAlgorithms", true),
-            "hostkeyalgorithms" => ("HostKeyAlgorithms", false),
-            "pubkeyacceptedalgorithms" | "pubkeyacceptedkeytypes" => ("PubkeyAcceptedAlgorithms", false),
-            "casignaturealgorithms" => ("CASignatureAlgorithms", false),
-            "hostbasedacceptedalgorithms" => ("HostbasedAcceptedAlgorithms", false),
-            "ciphers" => ("Ciphers", false),
-            "macs" => ("MACs", false),
-            _ => continue,
         };
         // The first character says what the list does to the defaults
         // (sshd_config(5)); a `-` removes every name in it, so none of them
         // is offered here.
-        let value = value.trim_matches('"');
         let (list, defaults) = match value.as_bytes().first() {
             Some(b'-') => ("", Some(REMOVED)),
             Some(b'+') => (&value[1..], Some(APPENDED)),
             Some(b'^') => (&value[1..], Some(PREPENDED)),
             _ => (value, None),
         };
-        let values: Vec<String> = list.split(',').map(str::trim).filter(|v| !v.is_empty()).map(String::from).collect();
-        let d = Directive {
-            path,
-            line_no: i + 1,
-            raw_line: raw,
-            protocol: "ssh",
-            name: directive,
-            key_exchange: kex,
-            detector: "config.ssh",
-            defaults,
-        };
-        emit_list(&mut out, &d, &values, ssh_name(directive));
+        let values: Vec<(String, usize)> =
+            list.split(|c: char| c == ',' || c.is_whitespace()).filter(|v| !v.is_empty()).map(|v| (v.to_string(), at)).collect();
+        (d.name, d.key_exchange, d.defaults) = (directive, kex, defaults);
+        emit_list(&mut found.findings, &d, &values, ssh_name(directive));
     }
-    out
 }
 
 /// How a name in the list `directive` of SSH reads.
@@ -218,42 +410,48 @@ fn ssh_name(directive: &str) -> impl Fn(&str) -> Vec<Algorithm> + '_ {
 pub fn scan_ssh_offer(path: &str, lists: &[(&str, Vec<String>)]) -> Vec<Finding> {
     let mut out = Vec::new();
     for (i, (directive, names)) in lists.iter().filter(|(_, names)| !names.is_empty()).enumerate() {
+        let line = format!("{directive} {}", names.join(","));
         let d = Directive {
             path,
-            line_no: i + 1,
-            raw_line: &format!("{directive} {}", names.join(",")),
+            text: &Text::line(&line, i + 1),
+            at: 0,
             protocol: "ssh",
             name: directive,
             key_exchange: *directive == "KexAlgorithms",
+            suites: false,
             detector: "config.ssh",
             defaults: None,
         };
         // The sign in front of a name is no part of any algorithm's name.
         let read = ssh_name(directive);
-        emit_list(&mut out, &d, names, |name| read(name.trim_start_matches(['-', '+', '^', '='])));
+        let names: Vec<(String, usize)> = names.iter().map(|n| (n.clone(), 0)).collect();
+        emit_list(&mut out, &d, &names, |name| read(name.trim_start_matches(['-', '+', '^', '='])));
     }
     out
 }
 
 const WEAK_TLS: &[(&str, &str)] =
-    &[("sslv2", "SSLv2"), ("sslv3", "SSLv3"), ("tlsv1", "TLSv1.0"), ("tlsv1.0", "TLSv1.0"), ("tlsv1.1", "TLSv1.1")];
+    &[("sslv2", "SSLv2"), ("sslv3", "SSLv3"), ("tlsv1", "TLSv1.0"), ("tlsv1.0", "TLSv1.0"), ("tlsv1.1", "TLSv1.1"), ("dtlsv1", "DTLSv1.0")];
 
+/// The broken versions that a list leaves on. In the lists of Apache and
+/// OpenSSL `-TLSv1` takes a version away, `+TLSv1` or `TLSv1` adds it, and
+/// `all` is every version.
 fn weak_versions(tokens: &[&str]) -> Vec<String> {
-    let mut v = Vec::new();
+    let mut on: Vec<&str> = Vec::new();
     for t in tokens {
         let t = t.trim_matches(';').to_ascii_lowercase();
-        // Apache: "-TLSv1" disables, "+TLSv1" or "TLSv1" enables; "all" includes TLSv1+ on modern httpd.
-        if t.starts_with('-') {
-            continue;
-        }
-        let t = t.trim_start_matches('+');
-        if let Some((_, name)) = WEAK_TLS.iter().find(|(k, _)| *k == t) {
-            if !v.contains(&name.to_string()) {
-                v.push(name.to_string());
-            }
+        let name = t.trim_start_matches(['+', '-', '!']);
+        let named: Vec<&str> = if name == "all" {
+            vec!["SSLv3", "TLSv1.0", "TLSv1.1"]
+        } else {
+            WEAK_TLS.iter().filter(|(k, _)| *k == name).map(|(_, v)| *v).collect()
+        };
+        on.retain(|v| !named.contains(v));
+        if !t.starts_with(['-', '!']) {
+            on.extend(named);
         }
     }
-    v
+    on.into_iter().map(String::from).collect()
 }
 
 /// What one entry of an OpenSSL cipher list offers: a suite, or a keyword that
@@ -265,7 +463,11 @@ fn cipher_list_entry(entry: &str) -> Vec<Algorithm> {
         "enull" | "null" => return vec![alg::no_encryption()],
         _ => {}
     }
-    let found = alg::identify_suite(entry);
+    let mut found = alg::identify_suite(entry);
+    // TLS has ChaCha20 only with Poly1305 (RFC 7905).
+    for a in found.iter_mut().filter(|a| a.name == "ChaCha20") {
+        *a = alg::chacha20_poly1305();
+    }
     if entry.contains(['-', '_']) {
         return found;
     }
@@ -273,130 +475,248 @@ fn cipher_list_entry(entry: &str) -> Vec<Algorithm> {
     found.into_iter().filter(|a| a.primitive != Primitive::Hash).collect()
 }
 
+/// What a TLS setting configures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tls {
+    /// The versions that are on.
+    Versions,
+    /// The lowest or the highest version.
+    Bound,
+    Ciphers,
+    Groups,
+    Signatures,
+    /// The file with the finite-field group of DHE.
+    DhParameters,
+    /// A command of OpenSSL's SSL_CONF_cmd(3) and its value.
+    Command,
+}
+
+/// The TLS settings of nginx, without the module in front.
+const NGINX: &[(&str, Tls)] = &[
+    ("ssl_protocols", Tls::Versions),
+    ("ssl_ciphers", Tls::Ciphers),
+    ("ssl_ecdh_curve", Tls::Groups),
+    ("ssl_dhparam", Tls::DhParameters),
+    ("ssl_conf_command", Tls::Command),
+    ("js_fetch_protocols", Tls::Versions),
+    ("js_fetch_ciphers", Tls::Ciphers),
+];
+
+/// Those of Apache's mod_ssl.
+const APACHE: &[(&str, Tls)] = &[
+    ("sslprotocol", Tls::Versions),
+    ("sslproxyprotocol", Tls::Versions),
+    ("sslciphersuite", Tls::Ciphers),
+    ("sslproxyciphersuite", Tls::Ciphers),
+    ("sslopensslconfcmd", Tls::Command),
+];
+
+/// The commands of SSL_CONF_cmd(3), which are also the keys of `openssl.cnf`.
+const OPENSSL: &[(&str, Tls)] = &[
+    ("minprotocol", Tls::Bound),
+    ("maxprotocol", Tls::Bound),
+    ("protocol", Tls::Versions),
+    ("cipherstring", Tls::Ciphers),
+    ("ciphersuites", Tls::Ciphers),
+    ("groups", Tls::Groups),
+    ("curves", Tls::Groups),
+    ("ecdhparameters", Tls::Groups),
+    ("signaturealgorithms", Tls::Signatures),
+    ("clientsignaturealgorithms", Tls::Signatures),
+    ("dhparameters", Tls::DhParameters),
+];
+
+/// The commands that choose no algorithm.
+const OTHER_COMMANDS: &[&str] = &[
+    "options",
+    "certificate",
+    "privatekey",
+    "chaincafile",
+    "chaincapath",
+    "verifycafile",
+    "verifycapath",
+    "verifymode",
+    "requestcafile",
+    "clientcafile",
+    "clientcapath",
+    "serverinfofile",
+    "recordpadding",
+    "numtickets",
+];
+
+fn lookup(table: &[(&str, Tls)], key: &str) -> Option<Tls> {
+    table.iter().find(|(k, _)| *k == key).map(|(_, kind)| *kind)
+}
+
+/// The name of a setting in a finding: in lower case, but for two that would
+/// be masked as random text.
+fn shown(key: &str) -> &str {
+    match key {
+        "sslproxyprotocol" => "SSLProxyProtocol",
+        "sslproxyciphersuite" => "SSLProxyCipherSuite",
+        _ => key,
+    }
+}
+
+fn nginx_setting(key: &str) -> Option<Tls> {
+    let modules = ["proxy_", "grpc_", "uwsgi_", "zone_sync_"];
+    lookup(NGINX, modules.iter().find_map(|m| key.strip_prefix(m)).unwrap_or(key))
+}
+
+/// A `key = value` line: a command of OpenSSL, which can have a prefix up to a
+/// dot (config(5)), or a setting that another program calls as nginx or
+/// Apache does (`ssl_ciphers = '...'` of PostgreSQL).
+fn ini_setting(key: &str, assigned: bool) -> Option<Tls> {
+    // stunnel
+    if key == "ciphers" && assigned {
+        return Some(Tls::Ciphers);
+    }
+    let command = lookup(OPENSSL, key.rsplit('.').next().unwrap_or(key));
+    command.or_else(|| assigned.then(|| nginx_setting(key).or_else(|| lookup(APACHE, key))).flatten())
+}
+
+/// Whether a key that is not read is about the versions, ciphers or key
+/// exchange of TLS: a setting of another server, or a new one.
+fn about_tls(key: &str) -> bool {
+    let is_key = key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if !is_key || key.contains("_with_") {
+        return false;
+    }
+    if key.starts_with("ssl-default-") {
+        return true;
+    }
+    let k = key.replace(['_', '-', '.'], "");
+    // These choose an order, or say where something is.
+    if ["prefer", "honor", "cache", "log"].iter().any(|w| k.contains(w)) {
+        return false;
+    }
+    let tls = ["ssl", "tls", "nsscipher", "nssprotocol"].iter().any(|w| k.contains(w));
+    let choice = [
+        "cipher",
+        "protocol",
+        "curve",
+        "ecdh",
+        "dhparam",
+        "dhfile",
+        "group",
+        "kex",
+        "sigalg",
+        "signaturealg",
+        "minver",
+        "maxver",
+        "version",
+        "priorit",
+        "confcmd",
+        "confcommand",
+        "policy",
+    ];
+    tls && choice.iter().any(|w| k.contains(w))
+}
+
+/// HAProxy sets versions and ciphers among the words of a `bind` or `server`
+/// line.
+fn haproxy_tls(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    if !matches!(words.next(), Some("bind" | "server" | "default-server" | "server-template")) {
+        return false;
+    }
+    let (mut ssl, mut choice) = (false, false);
+    for w in words {
+        ssl |= w == "ssl";
+        choice |= ["ciphers", "ciphersuites", "curves", "ecdhe", "sigalgs", "client-sigalgs", "ssl-min-ver", "ssl-max-ver"].contains(&w)
+            || w.starts_with("force-sslv")
+            || w.starts_with("force-tlsv");
+    }
+    ssl && choice
+}
+
+/// Whether a value has a part that is filled in elsewhere.
+fn is_template(value: &str) -> bool {
+    value.contains(['$', '{', '%', '<'])
+}
+
 /// Parse TLS settings from nginx, Apache httpd and `openssl.cnf`.
 pub fn scan_tls(path: &str, text: &str) -> Vec<Finding> {
-    let mut out = Vec::new();
-    let mut saw_tls = None;
-    let mut saw_groups = false;
-    for (i, raw) in text.lines().enumerate() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
-            continue;
-        }
-        let mut parts = line.splitn(2, |c: char| c.is_whitespace() || c == '=');
-        let key = parts.next().unwrap_or("").to_ascii_lowercase();
-        let value = parts
-            .next()
-            .unwrap_or("")
-            .trim()
-            .trim_start_matches('=')
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .split(" #")
-            .next()
-            .unwrap_or("")
-            .trim()
-            .trim_matches('"')
-            .trim_matches('\'');
-        let n = i + 1;
-        match key.as_str() {
-            // Protocol versions
-            "ssl_protocols" | "sslprotocol" | "minprotocol" | "proxy_ssl_protocols" => {
-                saw_tls.get_or_insert(n);
-                let tokens: Vec<&str> = value.split_whitespace().collect();
-                // openssl.cnf MinProtocol = TLSv1 means "TLSv1 and above".
-                let weak = if key == "minprotocol" { weak_versions(&tokens[..tokens.len().min(1)]) } else { weak_versions(&tokens) };
-                if !weak.is_empty() {
-                    out.push(
-                        Finding::new(
-                            AssetKind::Protocol(ProtocolInfo {
-                                protocol: "tls".into(),
-                                directive: key.clone(),
-                                offered: tokens.iter().map(|t| t.to_string()).collect(),
-                                pq_offered: false,
-                                classical_offered: false,
-                                weak_versions: weak,
-                            }),
-                            None,
-                            Usage::KeyEstablishment,
-                            loc(path, n),
-                            "config.tls.version",
-                        )
-                        .with_evidence(raw),
-                    );
-                }
-            }
-            // Cipher suites
-            "ssl_ciphers" | "sslciphersuite" | "cipherstring" | "ciphersuites" | "proxy_ssl_ciphers" => {
-                saw_tls.get_or_insert(n);
-                // Apache httpd names the protocol first.
-                let value = ["TLSv1.3 ", "SSL "].iter().find_map(|p| value.strip_prefix(p)).unwrap_or(value).trim();
-                let value = value.trim_matches(['"', '\'']);
-                let values: Vec<String> = value
-                    .split([':', ',', ' '])
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty() && !v.starts_with('!') && !v.starts_with('-') && !v.starts_with('@'))
-                    .map(|v| v.trim_start_matches('+').to_string())
-                    .collect();
-                emit_list(
-                    &mut out,
-                    &Directive {
-                        path,
-                        line_no: n,
-                        raw_line: raw,
-                        protocol: "tls",
-                        name: &key,
-                        key_exchange: false,
-                        detector: "config.tls.ciphers",
-                        defaults: None,
-                    },
-                    &values,
-                    cipher_list_entry,
-                );
-            }
-            // Key-exchange groups
-            "ssl_ecdh_curve" | "groups" | "curves" | "ssl_conf_command" | "sslopensslconfcmd" => {
-                let value = if key == "ssl_conf_command" || key == "sslopensslconfcmd" {
-                    let mut kv = value.splitn(2, char::is_whitespace);
-                    let cmd = kv.next().unwrap_or("").to_ascii_lowercase();
-                    if cmd != "groups" && cmd != "curves" {
-                        continue;
-                    }
-                    kv.next().unwrap_or("").trim()
-                } else {
-                    value
-                };
-                if value.eq_ignore_ascii_case("auto") {
-                    continue;
-                }
-                saw_tls.get_or_insert(n);
-                saw_groups = true;
-                let list = alg::tls_group_list(value.trim_matches(['"', '\'']));
-                // An entry that breaks the syntax is not read, and said so.
-                let mut values = list.names;
-                values.extend(list.not_read);
-                emit_list(
-                    &mut out,
-                    &Directive {
-                        path,
-                        line_no: n,
-                        raw_line: raw,
-                        protocol: "tls",
-                        name: &key,
-                        key_exchange: true,
-                        detector: "config.tls.groups",
-                        defaults: value.to_ascii_uppercase().contains("DEFAULT").then_some(BUILT_IN),
-                    },
-                    &values,
-                    alg::identify_all,
-                );
-            }
-            _ => {}
+    let mut found = Found::default();
+    read_tls(&mut found, path, &Text::new(text), false);
+    found.findings
+}
+
+/// The settings of all three syntaxes. Which one a file has cannot be told by
+/// its name, and their settings have different names, so each reader takes
+/// its own. In a file `with_ssh` settings `Ciphers` and `Protocol` are SSH's.
+fn read_tls(found: &mut Found, path: &str, text: &Text, with_ssh: bool) {
+    let whole = text.whole();
+    let known = |key: &str| nginx_setting(key).is_some();
+    let mut settings: Vec<(Tls, Statement)> = Vec::new();
+    for s in lexer::nginx(whole, |k| known(k) || about_tls(k), known) {
+        match nginx_setting(&s.key) {
+            // `ssl_ciphers = ...` is no nginx: the third reader has it.
+            Some(_) if s.args.first().is_some_and(|a| a.text.starts_with('=')) => {}
+            Some(kind) => settings.push((kind, s)),
+            None => found.unread.push(s.at),
         }
     }
-    if let (Some(first), false) = (saw_tls, saw_groups) {
-        out.push(
+    for s in lexer::apache(text, |k| lookup(APACHE, k).is_some()) {
+        if let Some(kind) = lookup(APACHE, &s.key).filter(|_| !s.args.first().is_some_and(|a| a.text.starts_with('='))) {
+            settings.push((kind, s));
+        }
+    }
+    let of_ssh = |key: &str| with_ssh && matches!(key, "ciphers" | "protocol");
+    for s in lexer::ini(text, |k, assigned| !of_ssh(k) && ini_setting(k, assigned).is_some()) {
+        // Both spellings of the separator were wanted, so one of them fits.
+        if let Some(kind) = ini_setting(&s.key, true) {
+            settings.push((kind, s));
+        }
+    }
+    for (start, line) in text.lines() {
+        let body = line.trim_start();
+        let end = body.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(body.len());
+        let key = body[..end].to_ascii_lowercase();
+        let assigned = body[end..].trim_start().starts_with('=');
+        let is_read =
+            known(&key) || lookup(APACHE, &key).is_some() || ini_setting(&key, assigned).is_some() || with_ssh && ssh_list(&key).is_some();
+        if !is_read && about_tls(&key) || haproxy_tls(body) {
+            found.unread.push(start + line.len() - body.len());
+        }
+    }
+    settings.sort_by_key(|(_, s)| s.at);
+
+    let mut first_tls = None;
+    let mut saw_groups = false;
+    for (kind, s) in &settings {
+        let mut setting = Setting { path, text, key: shown(&s.key).to_string(), at: s.at, args: &s.args };
+        if s.opens {
+            // The value goes on in a template.
+            found.unread.push(s.at);
+        }
+        let mut kind = *kind;
+        if kind == Tls::Command {
+            // Its two words are one argument when the line was a `key = value`.
+            let words: Vec<(&str, usize)> = s.args.iter().flat_map(|a| a.split(char::is_whitespace)).collect();
+            let Some((command, _)) = words.first() else { continue };
+            let command = command.trim_start_matches('-').to_ascii_lowercase();
+            match lookup(OPENSSL, &command) {
+                Some(k) => kind = k,
+                None if OTHER_COMMANDS.contains(&command.as_str()) => continue,
+                None => {
+                    found.unread.push(s.at);
+                    continue;
+                }
+            }
+            if kind != Tls::Groups {
+                setting.key = format!("{} {command}", shown(&s.key));
+            }
+            // The command is the first word, alone or in one argument.
+            let args = without_first_word(&s.args);
+            setting.args = &args;
+            read_setting(found, &setting, kind, &mut first_tls, &mut saw_groups);
+        } else {
+            read_setting(found, &setting, kind, &mut first_tls, &mut saw_groups);
+        }
+    }
+    if let (Some(first), false) = (first_tls, saw_groups) {
+        found.findings.push(
             Finding::new(
                 AssetKind::Protocol(ProtocolInfo {
                     protocol: "tls".into(),
@@ -408,7 +728,7 @@ pub fn scan_tls(path: &str, text: &str) -> Vec<Finding> {
                 }),
                 None,
                 Usage::KeyEstablishment,
-                loc(path, first),
+                loc(path, text, first),
                 "config.tls.groups-default",
             )
             .with_confidence(Confidence::Low)
@@ -416,7 +736,152 @@ pub fn scan_tls(path: &str, text: &str) -> Vec<Finding> {
             .with_note("effective groups depend on the TLS library version: OpenSSL 3.5+ prefers X25519MLKEM768 by default, older releases are classical-only; confirm with a live handshake"),
         );
     }
-    out
+}
+
+fn without_first_word(args: &[Value]) -> Vec<Value> {
+    let Some(first) = args.first() else { return Vec::new() };
+    let mut rest = Value::default();
+    let after = first
+        .text
+        .trim_start()
+        .find(char::is_whitespace)
+        .map_or(first.text.len(), |n| n + first.text.len() - first.text.trim_start().len());
+    for (i, c) in first.text[after..].char_indices() {
+        rest.push(c, first.at(after + i));
+    }
+    std::iter::once(rest).filter(|v| !v.text.trim().is_empty()).chain(args[1..].iter().cloned()).collect()
+}
+
+/// A setting with its value.
+struct Setting<'a> {
+    path: &'a str,
+    text: &'a Text<'a>,
+    key: String,
+    at: usize,
+    args: &'a [Value],
+}
+
+impl Setting<'_> {
+    /// The parts of all arguments, each with its offset.
+    fn parts(&self, separators: &'static [char]) -> Vec<(String, usize)> {
+        let separator = move |c: char| c.is_whitespace() || separators.contains(&c);
+        self.args.iter().flat_map(|a| a.split(separator).map(|(p, at)| (p.to_string(), at))).collect()
+    }
+}
+
+fn read_setting(found: &mut Found, s: &Setting, kind: Tls, first_tls: &mut Option<usize>, saw_groups: &mut bool) {
+    let mut d = Directive {
+        path: s.path,
+        text: s.text,
+        at: s.at,
+        protocol: "tls",
+        name: &s.key,
+        key_exchange: false,
+        suites: false,
+        detector: "config.tls.version",
+        defaults: None,
+    };
+    let out = &mut found.findings;
+    match kind {
+        Tls::Versions | Tls::Bound => {
+            let words = s.parts(&[',']);
+            let tokens: Vec<&str> = words.iter().map(|(w, _)| w.as_str()).collect();
+            let weak = if kind == Tls::Versions {
+                let all = |t: &&str| t.trim_start_matches('+').eq_ignore_ascii_case("all");
+                // `Protocol` is a common word: only with a version is it TLS.
+                let version = |t: &&str| {
+                    let t = t.trim_start_matches(['+', '-', '!']).to_ascii_lowercase();
+                    ["sslv", "tlsv", "dtlsv"].iter().any(|v| t.starts_with(v))
+                };
+                if s.key.rsplit('.').next() == Some("protocol") && !tokens.iter().any(version) {
+                    return;
+                }
+                let weak = weak_versions(&tokens);
+                if tokens.iter().any(all) && weak.iter().any(|v| v == "SSLv3") {
+                    d.defaults = Some(ALL_VERSIONS);
+                }
+                weak
+            } else {
+                // `MinProtocol = TLSv1` is TLS 1.0 and above.
+                let first = tokens.first().copied().unwrap_or_default();
+                if s.key.ends_with("minprotocol") && (first.eq_ignore_ascii_case("none") || first == "0") {
+                    d.defaults = Some(NO_MINIMUM);
+                    vec!["SSLv3".to_string()]
+                } else {
+                    weak_versions(&tokens[..tokens.len().min(1)])
+                }
+            };
+            first_tls.get_or_insert(s.at);
+            if tokens.iter().any(|t| is_template(t)) {
+                found.unread.push(s.at);
+            }
+            emit_versions(out, &d, words.iter().map(|(w, _)| w.clone()).collect(), weak);
+        }
+        Tls::Ciphers => {
+            first_tls.get_or_insert(s.at);
+            let mut values = s.parts(&[':', ',', ';']);
+            // Apache httpd names the protocol first.
+            if s.args.len() > 1
+                && s.key.to_ascii_lowercase().starts_with("ssl")
+                && matches!(s.args[0].text.to_ascii_lowercase().as_str(), "ssl" | "tlsv1.3")
+            {
+                values.remove(0);
+            }
+            values.retain(|(v, _)| !v.starts_with(['!', '-', '@']));
+            for (v, _) in &mut values {
+                *v = v.trim_start_matches('+').to_string();
+            }
+            values.retain(|(v, _)| !v.is_empty());
+            (d.detector, d.suites) = ("config.tls.ciphers", true);
+            emit_list(out, &d, &values, cipher_list_entry);
+        }
+        Tls::Groups => {
+            let value = s.args.iter().map(|a| a.text.as_str()).collect::<Vec<_>>().join(" ");
+            let value = value.trim();
+            if ["auto", "automatic", "+automatic"].iter().any(|w| value.eq_ignore_ascii_case(w)) {
+                return;
+            }
+            first_tls.get_or_insert(s.at);
+            *saw_groups = true;
+            let list = alg::tls_group_list(value);
+            // The list is read as a whole, so the lines are looked up.
+            let mut places: HashMap<String, usize> = HashMap::new();
+            for (part, at) in s.parts(&[':', ',', '/']) {
+                places.entry(part.trim_start_matches(['*', '?', '-']).to_string()).or_insert(at);
+                places.entry(part).or_insert(at);
+            }
+            // An entry that breaks the syntax is not read, and said so.
+            let mut values: Vec<(String, usize)> = Vec::new();
+            for name in list.names.into_iter().chain(list.not_read) {
+                let at = places.get(&name).copied().unwrap_or(s.at);
+                values.push((name, at));
+            }
+            (d.detector, d.key_exchange) = ("config.tls.groups", true);
+            d.defaults = value.to_ascii_uppercase().contains("DEFAULT").then_some(BUILT_IN);
+            emit_list(out, &d, &values, alg::identify_all);
+        }
+        Tls::Signatures => {
+            first_tls.get_or_insert(s.at);
+            let mut values = s.parts(&[':', ',']);
+            for (v, _) in &mut values {
+                *v = v.trim_start_matches('?').to_string();
+            }
+            d.detector = "config.tls.signatures";
+            emit_list(out, &d, &values, alg::identify_all);
+        }
+        Tls::DhParameters => {
+            first_tls.get_or_insert(s.at);
+            d.detector = "config.tls.dhparam";
+            // The group is in another file; that DHE is on is known here.
+            let first = s.args.first().map_or(s.at, |a| a.at(0));
+            let mut f = Vec::new();
+            emit_list(&mut f, &d, &[("dhparam".to_string(), first)], |_| vec![alg::dh(None)]);
+            out.extend(
+                f.into_iter().map(|f| f.with_note("the group and its size are in the file that this names, which is not read here")),
+            );
+        }
+        Tls::Command => {}
+    }
 }
 
 #[cfg(test)]
@@ -443,10 +908,20 @@ mod tests {
         for f in &f {
             assert!(!format!("{} {} {:?}", f.name(), f.evidence, f.asset).contains("REDACTED"), "{f:?}");
         }
+        // C1b-9: the settings of the tables, alone and after a command.
+        let modules = ["", "proxy_", "grpc_", "uwsgi_", "zone_sync_"];
+        let nginx = modules.iter().flat_map(|m| NGINX.iter().map(move |(k, _)| format!("{m}{k}")));
+        let settings = nginx.chain(APACHE.iter().chain(OPENSSL).map(|(k, _)| shown(k).to_string()));
+        for name in settings {
+            for name in std::iter::once(name.clone()).chain(OPENSSL.iter().map(|(command, _)| format!("{name} {command}"))) {
+                assert_eq!(aegisq_core::untrusted::safe_name(&name), name);
+            }
+        }
         // Every word in quotes in the code above, the directives among them.
         let code = include_str!("protocols.rs").split("mod tests {").next().unwrap_or_default();
+        let code = code.replace("'\"'", "");
         for word in code.split('"').skip(1).step_by(2).filter(|w| w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')) {
-            assert_eq!(aegisq_core::untrusted::safe_name(word), word);
+            assert_eq!(aegisq_core::untrusted::safe_name(shown(word)), shown(word));
         }
     }
 
@@ -671,5 +1146,264 @@ server {
         let p = protocols(&f);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].directive, "groups (not configured)");
+    }
+
+    /// The name, the line and the use of each algorithm.
+    fn rows(f: &[Finding]) -> Vec<(&str, usize, Usage)> {
+        f.iter().filter_map(|f| Some((f.algorithm.as_ref()?.name.as_str(), f.location.line?, f.usage))).collect()
+    }
+
+    fn weak(text: &str) -> Vec<String> {
+        protocols(&scan_tls("x.conf", text)).into_iter().flat_map(|p| p.weak_versions.clone()).collect()
+    }
+
+    /// C1b-1: the directives of a block on one line.
+    #[test]
+    fn nginx_blocks_on_one_line() {
+        let f = scan_tls("nginx.conf", "server { listen 443 ssl; ssl_protocols SSLv3; ssl_ciphers RC4-SHA; }\n");
+        assert_eq!(protocols(&f)[0].weak_versions, ["SSLv3"]);
+        assert_eq!(algorithms(&f), ["RSA", "RC4", "HMAC-SHA-1"]);
+        // The excerpt begins at the directive.
+        assert!(f[1].evidence.starts_with("ssl_ciphers RC4-SHA"), "{}", f[1].evidence);
+        for text in [
+            "server{ssl_protocols SSLv3;}",
+            "a b;ssl_protocols SSLv3;",
+            "} ssl_protocols SSLv3;",
+            "a 'x;}' \"#\"; ssl_protocols 'SSLv3';",
+            "a \"it's\"; ssl_protocols SSLv3; b 'c';",
+            "log_format m '$a \"$b\" ;'; ssl_protocols \"SSLv3\";",
+            "# it's\nssl_protocols SSLv3; # '",
+            // Not nginx's syntax, but the settings are there.
+            "a 'open\nssl_protocols SSLv3;\nb 'c;",
+            "ssl_protocols SSLv3\nserver_name a;",
+        ] {
+            assert_eq!(weak(text), ["SSLv3"], "{text}");
+        }
+        for text in ["a b; # ssl_protocols SSLv3;", "a 'b; ssl_protocols SSLv3;';", "a ssl_protocols SSLv3;", "a #ssl_protocols\n;"] {
+            assert!(weak(text).is_empty(), "{text}");
+        }
+    }
+
+    /// C1b-2: a value over several lines, and the line of each part.
+    #[test]
+    fn values_over_several_lines() {
+        let rsa = Usage::KeyEstablishment;
+        let f = scan_tls("nginx.conf", "ssl_ciphers 'ECDHE-ECDSA-AES256-GCM-SHA384:\n  RC4-SHA:\n  # no comment: DES-CBC3-MD5';\n");
+        assert!(rows(&f).contains(&("RC4", 2, Usage::DataEncryption)), "{:?}", rows(&f));
+        assert!(rows(&f).contains(&("RSA", 2, rsa)) && rows(&f).contains(&("3DES", 3, Usage::DataEncryption)), "{:?}", rows(&f));
+        assert_eq!(f.iter().find(|f| f.location.line == Some(2)).unwrap().evidence, "RC4-SHA:");
+        let f = scan_tls("nginx.conf", "ssl_protocols TLSv1.2 # new\n  SSLv3\n  ;\nssl_ecdh_curve\n X25519\n;\n");
+        assert_eq!(protocols(&f)[0].weak_versions, ["SSLv3"]);
+        assert_eq!((rows(&f), f.last().unwrap().location.line), (vec![("X25519", 5, rsa)], Some(4)));
+
+        let apache =
+            "SSLCipherSuite ECDHE-ECDSA-AES256-GCM-SHA384:\\\r\n  RC4-SHA:\\\r\nDES-CBC3-SHA\r\nSSLProtocol \\\r\n  -all +TLSv1.1\r\n";
+        let f = scan_tls("ssl.conf", apache);
+        assert!(rows(&f).contains(&("RC4", 2, Usage::DataEncryption)) && rows(&f).contains(&("3DES", 3, Usage::DataEncryption)));
+        let versions = f.iter().find(|f| matches!(&f.asset, AssetKind::Protocol(p) if !p.weak_versions.is_empty())).unwrap();
+        assert_eq!(versions.location.line, Some(4));
+
+        let f = scan_tls("openssl.cnf", "CipherString = ECDHE+AESGCM:\\\nRC4-SHA # RC2-CBC-MD5\nMinProtocol = TLSv1.2\n");
+        assert_eq!(rows(&f), [("ECDH", 1, rsa), ("RSA", 2, rsa), ("RC4", 2, Usage::DataEncryption), ("HMAC-SHA-1", 2, Usage::Integrity)]);
+    }
+
+    /// C1b-3: the directory says what the files in it are.
+    #[test]
+    fn the_directory_chooses_the_dialect() {
+        let of = |path: &str| {
+            let name = path.rsplit(['/', '!']).next().unwrap();
+            dialect_for_path(path, name.rsplit_once('.').map(|(_, e)| e))
+        };
+        for path in [
+            "etc/ssh/sshd_config.d/50-legacy.conf",
+            "sshd_config.d/legacy",
+            "etc/ssh/ssh_config.d/a/b.conf",
+            "etc.tar!etc/ssh/sshd_config.d/x.conf",
+            "etc\\ssh\\SSHD_CONFIG.D\\x.conf",
+            "home/a/.ssh/config",
+            "crypto-policies/back-ends/opensshserver.config",
+            "etc/ssh/sshd_config",
+        ] {
+            assert_eq!(of(path), Some(Dialect::Ssh), "{path}");
+        }
+        for path in ["etc/nginx/sites-enabled/shop", "conf.d/ssl.conf", "crypto-policies/back-ends/openssl.config"] {
+            assert_eq!(of(path), Some(Dialect::Tls), "{path}");
+        }
+        for path in ["a/config", ".ssh/known_hosts", "sites-enabled/a/readme.md", "web.config"] {
+            assert_eq!(of(path), None, "{path}");
+        }
+        // An `Include` can name any file: the settings tell.
+        let text = "KexAlgorithms diffie-hellman-group1-sha1\nCiphers 3des-cbc\nMACs hmac-md5\n";
+        let scan = read(Dialect::Tls, "legacy.conf", text);
+        assert_eq!(algorithms(&scan.findings), ["FFDH-1024", "SHA-1", "3DES", "HMAC-MD5"]);
+        assert_eq!((scan.kinds, scan.unread), (vec!["config.ssh", "config.tls"], None));
+        assert_eq!(algorithms(&read(Dialect::Tls, "legacy.conf", "Ciphers 3des-cbc\n").findings), ["3DES"]);
+        assert_eq!(read(Dialect::Tls, "stunnel.conf", "ciphers = RC4-SHA\n").kinds, ["config.tls"]);
+        let scan = read(Dialect::Ssh, "nginx-ssh.conf", "ssl_protocols SSLv3;\n");
+        assert_eq!(protocols(&scan.findings)[0].weak_versions, ["SSLv3"]);
+    }
+
+    /// C1b-4: RSA that encrypts the key is not RSA that signs.
+    #[test]
+    fn rsa_key_transport_is_key_establishment() {
+        let uses = |list: &str| -> Vec<Usage> {
+            let f = scan_tls("nginx.conf", &format!("ssl_ciphers {list};\n"));
+            rows(&f).into_iter().filter(|(n, ..)| *n == "RSA").map(|(.., u)| u).collect()
+        };
+        let (key, signs) = (Usage::KeyEstablishment, Usage::Authentication);
+        assert_eq!(uses("AES256-GCM-SHA384:AES128-GCM-SHA256"), [key]);
+        assert_eq!(uses("TLS_RSA_WITH_AES_128_CBC_SHA"), [key]);
+        assert_eq!(uses("SSL_RSA_WITH_RC4_128_SHA"), [key]);
+        assert_eq!(uses("RSA-PSK-AES256-GCM-SHA384"), [key]);
+        assert_eq!(uses("kRSA"), [key]);
+        assert_eq!(uses("ECDHE-RSA-AES256-GCM-SHA384:DHE-RSA-AES256-SHA"), [signs]);
+        assert_eq!(uses("ECDHE-RSA-AES256-GCM-SHA384:AES256-SHA"), [signs, key]);
+        // RFC 4432: the SSH exchanges that encrypt with RSA.
+        let f = scan_ssh("sshd_config", "KexAlgorithms mlkem768x25519-sha256,rsa2048-sha256\n");
+        assert_eq!(rows(&f)[1], ("RSA-2048", 1, key));
+        assert!(protocols(&f)[0].classical_offered);
+        assert_eq!(rows(&scan_ssh("sshd_config", "HostKeyAlgorithms rsa-sha2-256\n")), [("RSA", 1, signs)]);
+    }
+
+    /// C1b-9: `all`, and the settings that were ignored.
+    #[test]
+    fn apache_all_is_every_version() {
+        assert_eq!(weak("SSLProtocol all -SSLv3\n"), ["TLSv1.0", "TLSv1.1"]);
+        assert_eq!(weak("SSLProtocol all\n"), ["SSLv3", "TLSv1.0", "TLSv1.1"]);
+        assert_eq!(weak("SSLProtocol +all -SSLv3 -TLSv1\n"), ["TLSv1.1"]);
+        assert_eq!(weak("SSLProtocol -all +TLSv1.2\n"), [""; 0]);
+        assert_eq!(weak("SSLProtocol -TLSv1 +TLSv1\n"), ["TLSv1.0"]);
+        assert_eq!(weak("Protocol = ALL,-SSLv3,-TLSv1\n"), ["TLSv1.1"]);
+    }
+
+    #[test]
+    fn settings_that_were_ignored_are_read() {
+        for (text, want) in [
+            ("SSLProxyProtocol TLSv1.1\n", "TLSv1.1"),
+            ("ssl_conf_command MinProtocol TLSv1;\n", "TLSv1.0"),
+            ("SSLOpenSSLConfCmd MinProtocol TLSv1\n", "TLSv1.0"),
+            ("SSLOpenSSLConfCmd Protocol \"ALL,-SSLv3,-TLSv1\"\n", "TLSv1.1"),
+            ("grpc_ssl_protocols TLSv1;\n", "TLSv1.0"),
+            ("uwsgi_ssl_protocols TLSv1;\n", "TLSv1.0"),
+            ("system_default.MinProtocol = TLSv1\n", "TLSv1.0"),
+            ("MaxProtocol = TLSv1.1\n", "TLSv1.1"),
+            ("MinProtocol = None\n", "SSLv3"),
+            ("MinProtocol = DTLSv1\n", "DTLSv1.0"),
+        ] {
+            assert_eq!(weak(text), [want], "{text}");
+        }
+        for (text, want) in [
+            ("grpc_ssl_ciphers RC4-SHA;\n", "RC4"),
+            ("SSLProxyCipherSuite RC4-SHA\n", "RC4"),
+            ("SSLCipherSuite SSL RC4-SHA\n", "RC4"),
+            ("proxy_ssl_conf_command CipherString RC4-SHA;\n", "RC4"),
+            ("ssl_ciphers = 'RC4-SHA' # PostgreSQL\n", "RC4"),
+            ("ciphers = RC4-SHA\n", "RC4"),
+            ("SSLOpenSSLConfCmd ECDHParameters secp384r1\n", "ECDH-P384"),
+            ("SSLOpenSSLConfCmd SignatureAlgorithms RSA+SHA1\n", "SHA-1"),
+            ("SignatureAlgorithms = RSA+SHA256:DSA+SHA256\n", "DSA"),
+            ("ssl_dhparam /etc/nginx/dh.pem;\n", "FFDH"),
+        ] {
+            assert!(algorithms(&scan_tls("x.conf", text)).contains(&want), "{text}: {:?}", algorithms(&scan_tls("x.conf", text)));
+        }
+        for (text, want) in [
+            ("HostbasedAcceptedKeyTypes ssh-dss\n", "DSA"),
+            ("GSSAPIKexAlgorithms gss-group1-sha1-\n", "FFDH-1024"),
+            ("Cipher 3des\n", "3DES"),
+            ("RequiredRSASize 1024\n", "RSA-1024"),
+            ("Ciphers=\"3des-cbc\" # comment\n", "3DES"),
+        ] {
+            assert!(algorithms(&scan_ssh("ssh_config", text)).contains(&want), "{text}");
+        }
+        assert_eq!(protocols(&scan_ssh("ssh_config", "Protocol 2,1\n"))[0].weak_versions, ["SSHv1"]);
+        assert!(scan_ssh("ssh_config", "Protocol 2\nRequiredRSASize 3072\nIdentityFile a\n").is_empty());
+    }
+
+    #[test]
+    fn settings_that_are_not_read_are_counted() {
+        for text in [
+            "x\nssl_new_protocols TLSv1;\n",
+            "x\nssl_conf_command NewThing a;\n",
+            "x\nSSLOpenSSLConfCmd NewThing a\n",
+            "x\nSSLPolicy modern\n",
+            "x\nssl_protocols {{ versions }};\n",
+            "x\nssl_protocols $versions;\n",
+            "x\nMinProtocol = $ENV::VERSION\n",
+            "x\nssl-default-bind-ciphers RC4-SHA\n",
+            "x\n bind :443 ssl crt a ciphers RC4-SHA\n",
+            "x\nssl.cipher-list = \"RC4-SHA\"\n",
+            "x\nssl_min_protocol = TLSv1\n",
+            "x\nserver { ssl_new_protocols TLSv1; }\n",
+        ] {
+            assert_eq!(read(Dialect::Tls, "x.conf", text).unread, Some((1, 2)), "{text}");
+        }
+        for text in ["NewKexAlgorithms a\n", "GSSAPIKeyExchange yes\n", "FooCiphers b\n"] {
+            assert_eq!(read(Dialect::Ssh, "sshd_config", text).unread, Some((1, 1)), "{text}");
+        }
+        for text in [
+            "ssl_certificate a.pem;\nssl_prefer_server_ciphers on;\nssl_session_cache shared:SSL:1m;\nssl_conf_command Options KTLS;\n",
+            "SSLHonorCipherOrder on\nSSLCertificateFile a\nSSLOptions +StdEnvVars\nSSLEngine on\n",
+            "bind :443 ssl crt a\nbind :80\nprotocol = tcp\n",
+            "proxy_set_header X-SSL-Protocol $ssl_protocol;\nmap $ssl_protocol $x { TLSv1 1; }\n",
+            "ssl_ciphers 'ECDHE-RSA-AES256-GCM-SHA384\n TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256';\n",
+            "Port 22\nGSSAPIKeyExchange no\nHostKey a\nMatch all\n",
+        ] {
+            for dialect in [Dialect::Tls, Dialect::Ssh] {
+                assert_eq!(read(dialect, "x.conf", text).unread, None, "{text}");
+            }
+        }
+    }
+
+    /// A hybrid beside a name that is not known is no hybrid-only list.
+    #[test]
+    fn an_unknown_key_exchange_is_counted_as_classical() {
+        let f = scan_ssh("sshd_config", "KexAlgorithms mlkem768x25519-sha256,foo-kex\n");
+        let p = f.last().unwrap();
+        assert!(protocols(&f)[0].classical_offered && p.notes == [ASSUMED], "{:?}", p.notes);
+        let f = scan_ssh("sshd_config", "KexAlgorithms mlkem768x25519-sha256\n");
+        assert!(!protocols(&f)[0].classical_offered);
+    }
+
+    #[test]
+    fn long_files_are_read_in_linear_time() {
+        let start = std::time::Instant::now();
+        let n = 2_000_000;
+        for part in [
+            "ssl_ciphers RC4-SHA;\n",
+            "ssl_ciphers ",
+            "'",
+            "\"'",
+            "' \"\n",
+            "\\",
+            "\\\n",
+            "\"\nssl_protocols a",
+            "a{",
+            "$",
+            "${",
+            "#",
+            "=",
+            "SSLCipherSuite a\\\n",
+            "SSLProtocol all -all ",
+            "groups=\\\n",
+            "groups=a:b\n",
+            ":X25519",
+            "\n",
+            "é'",
+            "ssl_x_ciphers\n",
+            "Ciphers a\n",
+        ] {
+            for prefix in ["", "ssl_ciphers ", "ssl_ecdh_curve ", "SSLCipherSuite ", "Groups = ", "KexAlgorithms ", "ssl_conf_command "] {
+                let text = format!("{prefix}{}", part.repeat(n / 60 / part.len()));
+                read(Dialect::Tls, "x.conf", &text);
+            }
+        }
+        for part in ["ssl_ciphers RC4-SHA;\n", "' \"\n", "\"\nssl_protocols a", "SSLCipherSuite a\\\n", "groups=\\\n"] {
+            read(Dialect::Tls, "x.conf", &part.repeat(n / 4 / part.len()));
+        }
+        // All on one line: the excerpts, which are slow, are limited.
+        read(Dialect::Tls, "x.conf", &"ssl_ciphers RC4-SHA;".repeat(10_000));
+        let rsa: String = (512..10_000).map(|bits| format!("rsa{bits},")).collect();
+        scan_ssh("sshd_config", &format!("HostKeyAlgorithms {rsa}\n"));
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     }
 }
