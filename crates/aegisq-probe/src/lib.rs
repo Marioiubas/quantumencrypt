@@ -38,11 +38,12 @@ pub mod tls12;
 
 use aegisq_core::algorithm::{self as alg, Algorithm, Primitive};
 use aegisq_core::untrusted::{safe_identifier, safe_message};
-use aegisq_core::{AssetKind, Confidence, Finding, Location, ProtocolInfo, Usage};
+use aegisq_core::{AssetKind, CertificateInfo, Confidence, Finding, Location, ProtocolInfo, QuantumStatus, Usage};
 use allow::{Protocol, Proxy, Target};
-use legacy::Verdict;
+use legacy::{Older, Verdict};
 use mask::Credential;
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -64,6 +65,11 @@ pub const TARGET_BUDGET_TIMEOUTS: u32 = 4;
 /// operating system's resolver cannot be interrupted, so a lookup that
 /// outlives its target's budget keeps its thread until it returns.
 pub const MAX_WAITING_LOOKUPS: usize = 64;
+
+/// Different names read from one name-list of an SSH server. The lists in use
+/// have a few dozen; a KEXINIT has room for thousands of short names, each of
+/// which would become a finding (U6-adv-5). The rest is counted as not read.
+pub const MAX_SSH_NAMES: usize = 256;
 
 /// The time left for one target's probe ([`TARGET_BUDGET_TIMEOUTS`]).
 struct Clock {
@@ -255,10 +261,38 @@ impl Contact {
     }
 }
 
+/// What a [`Gap`] is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GapKind {
+    /// Nothing about the target could be told.
+    Target,
+    /// The answer to one of the questions the probe asks.
+    Check,
+    /// A certificate the server presented, or should have.
+    Certificate,
+    /// Names of an SSH server's lists.
+    Names,
+}
+
+/// Something that the probe set out to learn about a target and could not.
+/// What it would have shown is in no finding, so a result with gaps never
+/// means that there is nothing to report. Each is a warning, too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gap {
+    pub kind: GapKind,
+    /// `protocol://host:port`, as in reports.
+    pub target: String,
+    /// What was not learned and why, redacted.
+    pub detail: String,
+}
+
 #[derive(Debug, Default)]
 pub struct ProbeResult {
     pub findings: Vec<Finding>,
     pub warnings: Vec<String>,
+    /// What could not be determined. Empty: every question the probe asks
+    /// got an answer from every target.
+    pub gaps: Vec<Gap>,
     pub stats: ProbeStats,
     /// One entry per target, in order.
     pub contacts: Vec<Contact>,
@@ -298,7 +332,7 @@ impl Lookup<'_> {
             let _done = Done(waiting);
             let found = match resolver {
                 Some(r) => r(&name, port),
-                None => (name.as_str(), port).to_socket_addrs().map(Iterator::collect),
+                None => (absolute(name, &hosts_file()).as_str(), port).to_socket_addrs().map(Iterator::collect),
             };
             // Nobody waits for a late answer.
             let _ = tx.send(found);
@@ -314,6 +348,28 @@ impl Lookup<'_> {
             Err(mpsc::RecvTimeoutError::Disconnected) => Err("could not resolve the name: the resolver failed".into()),
         }
     }
+}
+
+/// The names the operating system resolves without DNS, or nothing.
+fn hosts_file() -> String {
+    std::fs::read_to_string("/etc/hosts").unwrap_or_default()
+}
+
+/// `name` as the operating system's resolver should be asked for it. If a
+/// name with a dot does not exist, the resolver goes on with the search list
+/// of its configuration, and `gw.bank.example` could lead to the host
+/// `gw.bank.example.corp.example`, which is not on the allow-list (U6-r1-3).
+/// The final dot prevents that. Entries of the hosts file do not match with
+/// it, and need no search list; a name without a dot is meant for one.
+fn absolute(name: String, hosts: &str) -> String {
+    let local = |line: &str| {
+        let entry = line.split('#').next().unwrap_or_default();
+        entry.split_whitespace().skip(1).any(|n| n.eq_ignore_ascii_case(&name))
+    };
+    if !name.contains('.') || hosts.lines().any(local) {
+        return name;
+    }
+    name + "."
 }
 
 /// The one address to contact for an allow-list entry (a direct target or a
@@ -475,6 +531,13 @@ pub fn probe_with(
     Ok(r)
 }
 
+/// Record that something about `t` could not be told, as a [`Gap`] and as a
+/// warning. `detail` is already cleaned ([`Said`]).
+fn gap(r: &mut ProbeResult, t: &Target, at: &str, kind: GapKind, detail: String) {
+    r.warnings.push(format!("{t} ({at}): {detail}"));
+    r.gaps.push(Gap { kind, target: t.to_string(), detail });
+}
+
 /// Record a failed contact: a warning naming the target and where it was
 /// reached (`at`: the address, and the proxy if any), and the outcome with
 /// the reason (`why`, already cleaned: [`Said`]).
@@ -485,6 +548,15 @@ fn fail(r: &mut ProbeResult, c: &mut Contact, t: &Target, at: &str, outcome: Out
     });
     c.outcome = outcome;
     c.detail = Some(why);
+}
+
+/// Whether every number in the name of an algorithm is one that such names
+/// have (`SHA-256`, `RSA-4096`, `X25519`). A key size out of a server's text
+/// can be any number.
+fn usual_numbers(name: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_digit())
+        .filter(|n| !n.is_empty())
+        .all(|n| n.parse().is_ok_and(|n: u32| n < 1000 || (n <= 16384 && n.is_multiple_of(64)) || matches!(n, 1305 | 25519)))
 }
 
 /// Cleans text that a server, a proxy or a library may have had a part in,
@@ -498,7 +570,10 @@ impl Said {
     }
 
     /// Mask the credentials in all the text of a finding. Its algorithm was
-    /// identified before, from the text as sent.
+    /// identified before, from the text as sent, and keeps its status. Its
+    /// name is AegisQ's own except for a key size: `rsa31415926` is
+    /// `RSA-31415926` (U6-adv-7). A usual size stays, so that a rule about
+    /// `RSA-1024` finds it whatever the password is.
     fn clean_finding(&self, f: &mut Finding) {
         if self.0.is_empty() {
             return;
@@ -513,6 +588,13 @@ impl Said {
         };
         for text in names {
             *text = self.0.hide(text);
+        }
+        if let Some(a) = &mut f.algorithm {
+            for text in std::iter::once(&mut a.name).chain(&mut a.parameter_set) {
+                if !usual_numbers(text) {
+                    *text = self.0.hide(text);
+                }
+            }
         }
     }
 }
@@ -541,6 +623,7 @@ fn probe_one(
         Err(NoRoute::Unresolved(e)) => {
             let e = safe_message(&e);
             r.warnings.push(format!("{t}: {e}"));
+            r.gaps.push(Gap { kind: GapKind::Target, target: t.to_string(), detail: e.clone() });
             c.outcome = Outcome::Unresolved;
             c.detail = Some(e);
             return Ok(c);
@@ -548,6 +631,7 @@ fn probe_one(
         Err(NoRoute::Credentials(e)) => {
             let e = format!("{}; nothing was sent to the proxy or the target", safe_message(&e));
             r.warnings.push(format!("{t}: not probed: {e}"));
+            r.gaps.push(Gap { kind: GapKind::Target, target: t.to_string(), detail: format!("not probed: {e}") });
             c.detail = Some(e);
             return Ok(c);
         }
@@ -562,47 +646,53 @@ fn probe_one(
     // exchange it ended in made of it.
     let reason = |e: &str| if clock.over() { clock.why() } else { said.clean(e) };
     let mut found = Vec::new();
+    let gaps_before = r.gaps.len();
     match t.protocol {
         Protocol::Tls | Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {
             match probe_tls(t, &path, timeout, &clock) {
-                // The budget ran out during a check: the target answered, but
-                // what it was asked is not complete, so nothing is reported.
-                Ok(obs) if clock.over() && obs.incomplete() => {
-                    r.stats.reachable += 1;
-                    fail(r, &mut c, t, &at, Outcome::Failed, clock.why());
-                }
                 Ok(obs) => {
                     r.stats.reachable += 1;
                     r.stats.tls_handshakes += obs.successes();
-                    if obs.successes() == 0 {
-                        let why = format!("no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason());
-                        fail(r, &mut c, t, &at, Outcome::Failed, said.clean(&why));
-                    } else {
-                        c.outcome = Outcome::Ok;
-                        for (what, why) in obs.undetermined() {
-                            r.warnings.push(format!("{t} ({at}): acceptance of {what} not determined: {}", said.clean(&why)));
-                        }
-                        if let Some(Err(why)) = &obs.modern {
-                            r.warnings.push(format!("{t} ({at}): the handshake as a PQ-capable client failed: {}", said.clean(why)));
-                        }
-                    }
-                    found = tls_findings(t, &obs, opts.now);
                     // Plain TLS targets only: two more connections by the same
                     // route, TLS 1.0 then TLS 1.1 (STARTTLS targets are not
                     // checked for legacy versions; their summary says so).
-                    if t.protocol == Protocol::Tls {
-                        let mut conn = || path.open(t.port, timeout, &clock);
-                        let old = legacy::probe(&t.host, &mut conn);
-                        for (v, verdict) in &old.results {
-                            if let Verdict::Unknown(why) = verdict {
-                                r.warnings.push(format!("{t} ({at}): {} acceptance not determined: {}", v.label(), said.clean(why)));
-                            }
+                    let old = match t.protocol {
+                        Protocol::Tls => legacy::probe(&t.host, &mut || path.open(t.port, timeout, &clock)),
+                        _ => legacy::LegacyObservation::default(),
+                    };
+                    let (fs, mut open) = tls_report(t, &obs, opts.now);
+                    found = fs;
+                    if let Some(at) = found.iter().position(|f| f.detector == "probe.tls").filter(|_| t.protocol == Protocol::Tls) {
+                        let f = found.remove(at);
+                        found.insert(at, with_legacy(f, &old));
+                    }
+                    found.extend(legacy_findings(t, &obs, &old));
+                    for (v, verdict) in &old.results {
+                        if let Verdict::Unknown(why) = verdict {
+                            open.push((GapKind::Check, format!("{} acceptance not determined: {why}", v.label())));
                         }
-                        if let Some(at) = found.iter().position(|f| f.detector == "probe.tls") {
-                            let f = found.remove(at);
-                            found.insert(at, with_legacy(f, &old));
+                    }
+                    if obs.successes() > 0 {
+                        c.outcome = Outcome::Ok;
+                    } else {
+                        let why = format!("no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason());
+                        fail(r, &mut c, t, &at, Outcome::Failed, if clock.over() { clock.why() } else { said.clean(&why) });
+                        if !found.is_empty() && obs.presented.is_none() {
+                            open.push((GapKind::Certificate, "the server's certificate was not seen: no handshake got that far".into()));
                         }
-                        found.extend(legacy_findings(t, &old));
+                    }
+                    if let Some(Err(f)) = &obs.modern {
+                        let why = said.clean(&format!("the handshake as a PQ-capable client failed: {}", f.why));
+                        // `fail` has said it already.
+                        if obs.successes() > 0 {
+                            r.warnings.push(format!("{t} ({at}): {why}"));
+                        }
+                        if !f.is_answer() {
+                            r.gaps.push(Gap { kind: GapKind::Check, target: t.to_string(), detail: why });
+                        }
+                    }
+                    for (kind, why) in open {
+                        gap(r, t, &at, kind, said.clean(&why));
                     }
                 }
                 Err(TlsFailure::Unreachable(_)) if clock.over() && clock.reached.get() => {
@@ -623,13 +713,31 @@ fn probe_one(
                     Ok(k) => {
                         r.stats.ssh_kexinits += 1;
                         c.outcome = Outcome::Ok;
-                        found = ssh_findings(t, &k);
+                        let (fs, open) = ssh_report(t, &k);
+                        found = fs;
+                        for (kind, why) in open {
+                            gap(r, t, &at, kind, said.clean(&why));
+                        }
                     }
-                    Err(e) => fail(r, &mut c, t, &at, Outcome::Failed, reason(&e.to_string())),
+                    Err(e) => {
+                        let e = ssh_reason(&e);
+                        fail(r, &mut c, t, &at, Outcome::Failed, reason(&e));
+                        found.extend(ssh_1_only(&e).map(|banner| ssh_1_finding(t, banner)));
+                        if !found.is_empty() {
+                            let detail = format!("the algorithms of the server were not read: {}", said.clean(&e));
+                            r.gaps.push(Gap { kind: GapKind::Check, target: t.to_string(), detail });
+                        }
+                    }
                 }
             }
             Err(e) => fail(r, &mut c, t, &at, Outcome::Unreachable, reason(&e.to_string())),
         },
+    }
+    if found.is_empty() {
+        // Nothing was learned: one gap, whatever each question ended in.
+        r.gaps.truncate(gaps_before);
+        let detail = c.detail.clone().unwrap_or_else(|| "nothing was observed".into());
+        r.gaps.push(Gap { kind: GapKind::Target, target: t.to_string(), detail });
     }
     let note = path.note();
     for mut f in found {
@@ -673,7 +781,7 @@ fn probe_tls(t: &Target, path: &Route<'_>, timeout: Duration, clock: &Clock) -> 
     };
     result.map_err(|e| match starttls_error {
         Some(why) => TlsFailure::Starttls(why),
-        None => TlsFailure::Unreachable(e.0),
+        None => TlsFailure::Unreachable(e.0.to_string()),
     })
 }
 
@@ -681,6 +789,35 @@ impl tls::TlsObservation {
     /// Number of handshakes that completed. The TLS 1.2 check completes none.
     pub fn successes(&self) -> usize {
         self.groups.iter().filter(|(_, v)| v.is_accepted()).count() + usize::from(matches!(self.modern, Some(Ok(_))))
+    }
+
+    /// The versions older than TLS 1.2 that the server chose although only
+    /// newer ones were offered, with what was offered.
+    fn older(&self) -> impl Iterator<Item = (&'static str, &Older)> {
+        let groups = self.groups.iter().map(|(_, v)| ("TLS 1.3", v)).chain(self.tls12.iter().map(|v| ("TLS 1.2", v)));
+        let groups = groups.filter_map(|(offered, v)| match v {
+            Verdict::Older(o) => Some((offered, o)),
+            _ => None,
+        });
+        let modern = self.modern.iter().filter_map(|m| m.as_ref().err()?.older.as_ref()).map(|o| ("TLS 1.3 and 1.2", o));
+        groups.chain(modern).filter(|(_, o)| o.weak_name().is_some())
+    }
+
+    /// The cipher suite of a ServerHello for TLS 1.2: the answer to that
+    /// check, or to a ClientHello that offered TLS 1.3 only.
+    fn tls12_cipher(&self) -> Option<&str> {
+        if let Some(Verdict::Accepted { cipher }) = &self.tls12 {
+            return Some(cipher);
+        }
+        self.groups.iter().find_map(|(_, v)| match v {
+            Verdict::Older(o) if o.weak_name().is_none() => Some(o.cipher.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Whether the server refused `group`, rather than not answering.
+    fn refused(&self, group: &str) -> bool {
+        self.groups.iter().any(|(g, v)| g == group && matches!(v, Verdict::NotAccepted(_) | Verdict::Older(_)))
     }
 
     /// What this observation could not tell, by reason: the names of the
@@ -698,14 +835,9 @@ impl tls::TlsObservation {
         out
     }
 
-    /// Whether any handshake or check ended without an answer.
-    fn incomplete(&self) -> bool {
-        matches!(self.modern, Some(Err(_))) || !self.undetermined().is_empty()
-    }
-
     fn failure_reason(&self) -> &str {
         match &self.modern {
-            Some(Err(e)) => e,
+            Some(Err(f)) => &f.why,
             _ => "no reason recorded",
         }
     }
@@ -718,12 +850,19 @@ fn is_pq(name: &str) -> bool {
 /// Turn one TLS observation into findings. Pure, so it can be tested
 /// without a network.
 pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> Vec<Finding> {
+    tls_report(t, obs, now).0
+}
+
+/// The findings of one TLS observation, and what it could not tell.
+fn tls_report(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> (Vec<Finding>, Vec<(GapKind, String)>) {
     let mut out = Vec::new();
-    let tls12 = obs.tls12.as_ref().is_some_and(Verdict::is_accepted);
+    let mut open: Vec<_> =
+        obs.undetermined().iter().map(|(what, why)| (GapKind::Check, format!("acceptance of {what} not determined: {why}"))).collect();
+    let tls12 = obs.tls12_cipher();
     // Without a completed handshake, a TLS 1.2 ServerHello or a certificate
     // still shows something.
-    if obs.successes() == 0 && !tls12 && obs.presented.is_none() {
-        return out;
+    if obs.successes() == 0 && tls12.is_none() && obs.presented.is_none() {
+        return (out, open);
     }
     let modern = match &obs.modern {
         Some(Ok(hs)) => Some(hs),
@@ -780,7 +919,7 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
                     mutual.join(", "),
                     negotiated.as_deref().unwrap_or("no group"),
                 ));
-            } else if !other.is_empty() {
+            } else if !other.is_empty() && obs.refused(&client_offer[0]) {
                 notes.push(format!(
                     "the server accepts {} but not {}, which current browsers and OpenSSL 3.5 offer by default; \
                      those clients negotiate a classical group. Enable X25519MLKEM768 on the server",
@@ -789,26 +928,41 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
                 ));
             }
         }
-        Some(Err(e)) => notes.push(format!(
-            "a handshake offering {offer_text} together failed ({}) although other handshakes succeeded; \
-             a large ClientHello carrying an ML-KEM key share is a known trigger for middlebox and server bugs, \
-             and clients that hit it may retry without post-quantum key exchange or fail outright",
-            safe_message(e),
-        )),
+        // A large ClientHello is a cause only if a small one got through.
+        Some(Err(f)) => notes.push(if accepted.iter().any(|(g, _)| !is_pq(g)) {
+            format!(
+                "a handshake offering {offer_text} together failed ({}) although other handshakes succeeded; \
+                 a large ClientHello carrying an ML-KEM key share is a known trigger for middlebox and server bugs, \
+                 and clients that hit it may retry without post-quantum key exchange or fail outright",
+                safe_message(&f.why),
+            )
+        } else if obs.successes() == 0 {
+            format!("no handshake was completed; the one offering {offer_text} together failed: {}", safe_message(&f.why))
+        } else {
+            format!("a handshake offering {offer_text} together failed: {}", safe_message(&f.why))
+        }),
         _ => {}
     }
-    if let Some(Verdict::Accepted { cipher }) = &obs.tls12 {
+    if let Some(cipher) = tls12 {
         notes.push(format!(
             "TLS 1.2 is accepted (ServerHello choosing {cipher}); TLS 1.2 has no standardised post-quantum key exchange, \
              so clients that cannot do TLS 1.3 get a quantum-vulnerable exchange",
         ));
+    }
+    let mut older: Vec<String> = Vec::new();
+    for (offered, o) in obs.older() {
+        let n = format!("offered {offered}, the server chose {} (see the probe.tls.version finding)", o.label());
+        if !older.contains(&n) {
+            older.push(n);
+        }
     }
     for (what, why) in obs.undetermined() {
         notes.push(format!("acceptance of {what} not determined: {}", safe_message(&why)));
     }
     // Unknown is not "no": a classical exchange that could not be ruled out
     // counts as offered, so the finding never reads as fully migrated.
-    let mut classical_offered = tls12 || accepted.iter().any(|(g, _)| !is_pq(g));
+    let mut classical_offered = tls12.is_some() || !older.is_empty() || accepted.iter().any(|(g, _)| !is_pq(g));
+    notes.append(&mut older);
     if !classical_offered {
         let open: Vec<&str> = obs
             .groups
@@ -819,7 +973,10 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
             .collect();
         if !open.is_empty() {
             classical_offered = true;
-            notes.push(counted_as_classical(&open.join(", ")));
+            notes.push(counted_as_classical(&format!("acceptance of {} was not determined", open.join(", "))));
+        } else if t.protocol != Protocol::Tls {
+            classical_offered = true;
+            notes.push(counted_as_classical("TLS 1.0 and 1.1 are not tested after STARTTLS"));
         }
     }
     let evidence = match &obs.modern {
@@ -871,10 +1028,24 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
     }
     if let Some(p) = &obs.presented {
         for (i, der) in p.chain.iter().enumerate() {
-            for mut f in aegisq_discovery::material::scan_der(&t.to_string(), der, now) {
+            let mut read = aegisq_discovery::material::scan_der(&t.to_string(), der, now);
+            let which = format!("certificate {i} of {} presented by the server", p.chain.len());
+            // One that does not decode gives no finding at all, and one with a
+            // key of an unknown kind says little (U6b-3).
+            match read.iter().find_map(|f| if let AssetKind::Certificate(c) = &f.asset { Some(c) } else { None }) {
+                None => {
+                    open.push((GapKind::Certificate, format!("{which} could not be read: its key and signature are not known")));
+                    read = vec![unread_certificate(t)];
+                }
+                Some(c) if !key_is_known(c) => {
+                    open.push((GapKind::Certificate, format!("{which} could not be read in full: its key or signature is not known")));
+                }
+                Some(_) => {}
+            }
+            for mut f in read {
                 f.location = location(t);
                 f.detector = "probe.tls.certificate".into();
-                f.evidence = format!("certificate {i} of {} presented by the server", p.chain.len());
+                f.evidence.clone_from(&which);
                 f = f
                     .with_note(if i == 0 { "leaf certificate" } else { "chain certificate" })
                     .with_note("recorded as presented; the probe does not validate trust");
@@ -888,7 +1059,8 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
             }
         }
     }
-    if let Some(Verdict::Accepted { cipher }) = &obs.tls12 {
+    // A suite of a number the probe does not know has no name to read.
+    if let Some(cipher) = tls12.filter(|c| c.starts_with("TLS_")) {
         let static_rsa = cipher.starts_with("TLS_RSA_");
         for a in alg::identify_all(cipher) {
             let exchange = matches!(a.primitive, Primitive::KeyAgree | Primitive::Kem) || (static_rsa && a.family == alg::Family::Rsa);
@@ -911,7 +1083,35 @@ pub fn tls_findings(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) 
             out.push(f);
         }
     }
-    out
+    (out, open)
+}
+
+/// An algorithm that could not be told, under a `name` that says why.
+fn unknown_algorithm(name: &str) -> Algorithm {
+    Algorithm { name: name.into(), ..alg::unrecognised_name() }
+}
+
+/// The finding for a certificate that does not decode.
+fn unread_certificate(t: &Target) -> Finding {
+    Finding::new(
+        AssetKind::Algorithm,
+        Some(unknown_algorithm("Unreadable certificate")),
+        Usage::Authentication,
+        location(t),
+        "probe.tls.certificate",
+    )
+    .with_note("the certificate does not decode as X.509, so nothing is known about its key and its signature")
+}
+
+/// Whether the key and the signature of `c` were both recognised, with the
+/// size or curve of the key where its kind has one.
+fn key_is_known(c: &CertificateInfo) -> bool {
+    let sized = |a: &Algorithm| match a.family {
+        alg::Family::Rsa => c.public_key_bits.is_some(),
+        alg::Family::Ecdsa | alg::Family::Ecdh => a.curve.is_some(),
+        _ => true,
+    };
+    c.signature_algorithm.is_some() && c.public_key_algorithm.as_ref().is_some_and(sized)
 }
 
 /// What an algorithm of a cipher suite is for, key exchange apart.
@@ -923,8 +1123,8 @@ fn suite_usage(a: &Algorithm) -> Usage {
     }
 }
 
-fn counted_as_classical(what: &str) -> String {
-    format!("a classical key exchange is counted as offered, because acceptance of {what} was not determined")
+fn counted_as_classical(why: &str) -> String {
+    format!("a classical key exchange is counted as offered, because {why}")
 }
 
 /// The live key-exchange summary `f` with the TLS 1.0/1.1 result: a note, and
@@ -935,8 +1135,8 @@ fn with_legacy(mut f: Finding, old: &legacy::LegacyObservation) -> Finding {
     if let AssetKind::Protocol(p) = &mut f.asset {
         if !p.classical_offered {
             p.classical_offered = old.results.iter().any(|(_, v)| !matches!(v, Verdict::NotAccepted(_)));
-            if p.classical_offered && old.accepted().next().is_none() {
-                open = Some(counted_as_classical("TLS 1.0 or 1.1"));
+            if p.classical_offered && old.accepted().next().is_none() && old.older().next().is_none() {
+                open = Some(counted_as_classical("acceptance of TLS 1.0 or 1.1 was not determined"));
             }
         }
     }
@@ -957,23 +1157,42 @@ fn legacy_note(obs: &legacy::LegacyObservation) -> String {
         .map(|(v, verdict)| match verdict {
             Verdict::Accepted { .. } => format!("{} is accepted (see the probe.tls.version finding)", v.label()),
             Verdict::NotAccepted(_) => format!("{} is not accepted", v.label()),
+            Verdict::Older(o) => {
+                format!("offered {}, the server chose {} (see the probe.tls.version finding)", v.label(), o.label())
+            }
             Verdict::Unknown(why) => format!("{} acceptance not determined ({})", v.label(), safe_message(why)),
         })
         .collect::<Vec<_>>()
         .join("; ")
 }
 
-/// Turn the TLS 1.0/1.1 check into findings: one protocol finding naming the
-/// accepted legacy versions, which the risk engine rates classically broken,
-/// or none. Pure, so it can be tested without a network.
-pub fn legacy_findings(t: &Target, obs: &legacy::LegacyObservation) -> Vec<Finding> {
-    let accepted: Vec<(legacy::Version, &str)> = obs.accepted().collect();
-    if accepted.is_empty() {
+/// One protocol finding that names the versions older than TLS 1.2 the server
+/// has shown it uses, which the risk engine rates classically broken, or
+/// none: from the TLS 1.0/1.1 check `old`, and from any other ClientHello
+/// that the server answered with such a version (U6b-2). Pure, so it can be
+/// tested without a network.
+pub fn legacy_findings(t: &Target, obs: &tls::TlsObservation, old: &legacy::LegacyObservation) -> Vec<Finding> {
+    // By version, with the plainest evidence for each: it was offered and
+    // accepted, or it was chosen although something newer was offered.
+    let mut seen: BTreeMap<&str, String> = BTreeMap::new();
+    for (v, cipher) in old.accepted() {
+        seen.insert(v.weak_name(), format!("{} ServerHello choosing {cipher}", v.label()));
+    }
+    let accepted = !seen.is_empty();
+    let mut unasked = Vec::new();
+    for (offered, o) in old.older().map(|(v, o)| (v.label(), o)).chain(obs.older()) {
+        let Some(name) = o.weak_name() else { continue };
+        seen.entry(name).or_insert_with(|| {
+            unasked.push(o.label());
+            format!("{} ServerHello choosing {}, when offered {offered}", o.label(), o.cipher)
+        });
+    }
+    if seen.is_empty() {
         return vec![];
     }
-    let weak: Vec<String> = accepted.iter().map(|(v, _)| v.weak_name().to_string()).collect();
-    let evidence = accepted.iter().map(|(v, cipher)| format!("{} ServerHello choosing {cipher}", v.label())).collect::<Vec<_>>().join("; ");
-    let f = Finding::new(
+    let weak: Vec<String> = seen.keys().map(|n| n.to_string()).collect();
+    let evidence = seen.into_values().collect::<Vec<_>>().join("; ");
+    let mut f = Finding::new(
         AssetKind::Protocol(ProtocolInfo {
             protocol: "tls".into(),
             directive: "live legacy version check".into(),
@@ -987,35 +1206,103 @@ pub fn legacy_findings(t: &Target, obs: &legacy::LegacyObservation) -> Vec<Findi
         location(t),
         "probe.tls.version",
     )
-    .with_evidence(&evidence)
-    .with_note(
-        "observed live: the server answered a fixed TLS 1.0/1.1 ClientHello with a ServerHello for that version; \
-         the probe read only its version and cipher suite and closed the connection without completing the handshake",
+    .with_evidence(&evidence);
+    if accepted {
+        f = f.with_note(
+            "observed live: the server answered a fixed TLS 1.0/1.1 ClientHello with a ServerHello for that version; \
+             the probe read only its version and cipher suite and closed the connection without completing the handshake",
+        );
+    }
+    if !unasked.is_empty() {
+        f = f.with_note(format!(
+            "observed live: the server chose {} although the probe did not offer it; no handshake was completed",
+            unasked.join(" and ")
+        ));
+    }
+    vec![f.with_note("SSL 3.0 (RFC 7568) and TLS 1.0 and 1.1 (RFC 8996) are deprecated and have no post-quantum key exchange")]
+}
+
+/// Why an SSH server's lists were not read, for text.
+fn ssh_reason(e: &ssh::SshError) -> String {
+    match e {
+        ssh::SshError::Io(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {
+            "the server did not finish within the probe timeout".into()
+        }
+        ssh::SshError::Io(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            "the server closed the connection before the end of its KEXINIT".into()
+        }
+        e => e.to_string(),
+    }
+}
+
+/// The start of a version banner that names SSH 1 beside SSH 2 (RFC 4253
+/// section 5.1).
+const SSH_1_TOO: &str = "SSH-1.99-";
+
+/// The banner of a server that only speaks SSH 1, out of the reason why
+/// [`ssh`] refused it.
+fn ssh_1_only(why: &str) -> Option<&str> {
+    let (_, banner) = why.split_once("unsupported protocol version '")?;
+    let banner = banner.strip_suffix('\'').unwrap_or(banner);
+    banner.starts_with("SSH-1.").then_some(banner)
+}
+
+/// The finding for a server whose version `banner` says that it takes SSH 1
+/// (U6b-4).
+fn ssh_1_finding(t: &Target, banner: &str) -> Finding {
+    let says = if banner.starts_with(SSH_1_TOO) {
+        "a server that names version 1.99 takes clients of SSH 1 as well as of SSH 2 (RFC 4253 section 5.1)"
+    } else {
+        "the server speaks SSH 1 only"
+    };
+    Finding::new(
+        AssetKind::Protocol(ProtocolInfo {
+            protocol: "ssh".into(),
+            directive: "live version banner".into(),
+            offered: vec!["SSHv1".into()],
+            pq_offered: false,
+            classical_offered: true,
+            weak_versions: vec!["SSHv1".into()],
+        }),
+        None,
+        Usage::KeyEstablishment,
+        location(t),
+        "probe.ssh.version",
     )
-    .with_note("TLS 1.0 and 1.1 are deprecated (RFC 8996) and have no post-quantum key exchange");
-    vec![f]
+    .with_evidence(&format!("version banner {}", safe_message(banner)))
+    .with_note(says)
+    .with_note("SSH 1 has no post-quantum key exchange, and its integrity check is broken; the probe sent only its own version banner")
 }
 
 /// Turn one SSH KEXINIT into findings.
 pub fn ssh_findings(t: &Target, k: &ssh::KexInit) -> Vec<Finding> {
+    ssh_report(t, k).0
+}
+
+/// The findings of one SSH KEXINIT and its banner, and what was not read.
+fn ssh_report(t: &Target, k: &ssh::KexInit) -> (Vec<Finding>, Vec<(GapKind, String)>) {
     // Both directions: what the server offers either way is offered (AQ-10).
     // Server to client first, then names offered only client to server.
-    let both = |s2c: &[String], c2s: &[String]| -> Vec<String> {
-        let mut out = s2c.to_vec();
-        out.extend(c2s.iter().filter(|n| !s2c.contains(n)).cloned());
-        out
-    };
-    let ciphers = both(&k.ciphers_s2c, &k.ciphers_c2s);
-    let macs = both(&k.macs_s2c, &k.macs_c2s);
-    let names = |v: &[String]| v.iter().filter(|n| !ssh::is_pseudo_algorithm(n)).cloned().collect::<Vec<_>>();
-    let lists = [
-        ("KexAlgorithms", names(&k.kex)),
-        ("HostKeyAlgorithms", names(&k.host_keys)),
-        ("Ciphers", names(&ciphers)),
-        ("MACs", names(&macs)),
+    let mut lists = [
+        ("KexAlgorithms", k.kex.clone()),
+        ("HostKeyAlgorithms", k.host_keys.clone()),
+        ("Ciphers", [&k.ciphers_s2c[..], &k.ciphers_c2s].concat()),
+        ("MACs", [&k.macs_s2c[..], &k.macs_c2s].concat()),
     ];
+    let mut open = Vec::new();
+    for (list, names) in &mut lists {
+        let mut seen = HashSet::new();
+        names.retain(|n| !ssh::is_pseudo_algorithm(n) && seen.insert(n.clone()));
+        if let Some(more) = names.len().checked_sub(MAX_SSH_NAMES).filter(|n| *n > 0) {
+            names.truncate(MAX_SSH_NAMES);
+            open.push((GapKind::Names, format!("{more} of the names in the server's {list} were not read: more than {MAX_SSH_NAMES}")));
+        }
+    }
+    // Not an algorithm for `scan_ssh_offer`, which reads configuration names.
+    let no_mac = lists[3].1.iter().any(|n| n == "none");
+    lists[3].1.retain(|n| n != "none");
     let from = format!("observed live from the server's KEXINIT ({})", safe_message(&k.banner));
-    aegisq_discovery::protocols::scan_ssh_offer(&t.to_string(), &lists)
+    let mut out: Vec<Finding> = aegisq_discovery::protocols::scan_ssh_offer(&t.to_string(), &lists)
         .into_iter()
         .map(|mut f| {
             f.location = location(t);
@@ -1026,7 +1313,25 @@ pub fn ssh_findings(t: &Target, k: &ssh::KexInit) -> Vec<Finding> {
             }
             f.with_note(from.as_str())
         })
-        .collect()
+        .collect();
+    let extra = |a: Algorithm, usage, evidence: &str| {
+        Finding::new(AssetKind::Algorithm, Some(a), usage, location(t), "probe.ssh").with_evidence(evidence).with_note(from.as_str())
+    };
+    if no_mac {
+        let a = Algorithm {
+            primitive: Primitive::Mac,
+            status: QuantumStatus::ClassicallyBroken,
+            ..unknown_algorithm("No integrity protection")
+        };
+        out.push(extra(a, Usage::Integrity, "MACs none"));
+    }
+    for (_, why) in &open {
+        out.push(extra(unknown_algorithm("Algorithm names not read"), Usage::Unknown, why));
+    }
+    if k.banner.starts_with(SSH_1_TOO) {
+        out.push(ssh_1_finding(t, &k.banner));
+    }
+    (out, open)
 }
 
 #[cfg(test)]
@@ -1200,7 +1505,7 @@ mod tests {
                 (Version::Tls11, cipher("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA")),
             ],
         };
-        let fs = legacy_findings(&target(Protocol::Tls), &obs);
+        let fs = legacy_findings(&target(Protocol::Tls), &TlsObservation::default(), &obs);
         assert_eq!(fs.len(), 1);
         let p = protocol(&fs);
         assert_eq!(p.weak_versions, ["TLSv1.0", "TLSv1.1"]);
@@ -1223,7 +1528,7 @@ mod tests {
         let obs = LegacyObservation {
             results: vec![(Version::Tls10, Verdict::NotAccepted("x".into())), (Version::Tls11, Verdict::NotAccepted("y".into()))],
         };
-        assert!(legacy_findings(&target(Protocol::Tls), &obs).is_empty());
+        assert!(legacy_findings(&target(Protocol::Tls), &TlsObservation::default(), &obs).is_empty());
         assert_eq!(legacy_note(&obs), "TLS 1.0 and TLS 1.1 are not accepted");
         let obs = LegacyObservation {
             results: vec![
@@ -1231,7 +1536,7 @@ mod tests {
                 (Version::Tls11, Verdict::NotAccepted("y".into())),
             ],
         };
-        assert!(legacy_findings(&target(Protocol::Tls), &obs).is_empty());
+        assert!(legacy_findings(&target(Protocol::Tls), &TlsObservation::default(), &obs).is_empty());
         assert_eq!(legacy_note(&obs), "TLS 1.0 acceptance not determined (no reply within the timeout); TLS 1.1 is not accepted");
     }
 
@@ -1255,6 +1560,21 @@ mod tests {
             let s = fs.iter().find(|f| f.detector == "probe.tls").unwrap();
             let note = format!("TLS reached through {how} on every connection; TLS 1.0/1.1 acceptance was not tested");
             assert!(s.notes.contains(&note), "{:?}", s.notes);
+        }
+    }
+
+    /// U6-r1-3: a name with a dot could be completed from the resolver's
+    /// search list to a name that is not on the allow-list.
+    #[test]
+    fn a_full_name_is_looked_up_as_it_is() {
+        let hosts = "127.0.0.1 localhost\n10.0.0.7\tgw.bank.example  gw # old.bank.example\n";
+        let asked = |name: &str| absolute(name.into(), hosts);
+        assert_eq!(asked("online.bank.example"), "online.bank.example.");
+        assert_eq!(asked("old.bank.example"), "old.bank.example.", "a comment");
+        // The hosts file does not know the spelling with a final dot, and a
+        // name without a dot is meant for the search list.
+        for name in ["GW.bank.example", "gw", "intranet", "localhost"] {
+            assert_eq!(asked(name), name);
         }
     }
 

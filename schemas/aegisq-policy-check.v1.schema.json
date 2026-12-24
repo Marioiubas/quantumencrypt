@@ -410,7 +410,7 @@
       "type": "object",
       "properties": {
         "coverage": {
-          "description": "Whether the scan behind the report was complete. Absent when the\nreport does not say (written before AegisQ 1.1, by a live probe or by\nanother tool).",
+          "description": "Whether the scan behind the report was complete. Absent when the\nreport does not say (written before AegisQ 1.1 or by another\ntool).",
           "anyOf": [
             {
               "$ref": "#/$defs/EvidenceCoverage"

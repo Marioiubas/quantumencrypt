@@ -33,6 +33,7 @@
 6a57872cb5b4bab2 services/pq-pilot/kem.go go.mlkem
 6bcdf7208d59853c infra/ssh/sshd_config config.ssh
 73a58e25698f4371 infra/nginx/nginx.conf config.tls.ciphers
+741c544b11477da0 infra/nginx/nginx.conf config.tls.ciphers
 8548f07c637679e6 services/archive/archive.py py.crypto.rsa.keygen.bits
 8c0e53968463346c infra/edge/openssl.cnf config.tls.groups
 90275bfae9ebce77 services/interbank/gateway.go go.ecdh

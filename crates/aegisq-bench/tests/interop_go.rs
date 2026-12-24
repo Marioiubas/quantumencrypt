@@ -256,7 +256,7 @@ fn rustls_and_go_negotiate_hybrid_tls() {
         assert!(obs.tls12.as_ref().unwrap().is_accepted(), "Go accepts TLS 1.2 by default");
         let got = match &obs.modern {
             Some(Ok(hs)) => hs.group.clone().ok_or_else(|| "no group".to_string()),
-            Some(Err(e)) => Err(e.clone()),
+            Some(Err(e)) => Err(e.why.clone()),
             None => Err("no modern handshake".into()),
         };
         row("aegisq probe (modern client)", label, Want::Group(modern), got);

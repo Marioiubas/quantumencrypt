@@ -114,8 +114,8 @@ fn openssl_tls1_server_is_detected_as_accepting_tls_1_0() {
     let addr = SocketAddr::from(([127, 0, 0, 1], server.port));
     let obs = legacy::probe("legacy.test", &mut connector(addr));
     assert!(matches!(obs.verdict(Version::Tls10), Some(Verdict::Accepted { .. })), "{obs:?}");
-    // Offered TLS 1.1, the server answers with TLS 1.0: TLS 1.1 is not accepted.
-    assert!(matches!(obs.verdict(Version::Tls11), Some(Verdict::NotAccepted(why)) if why.contains("TLS 1.0")), "{obs:?}");
+    // Offered TLS 1.1, the server answers with TLS 1.0: that is what it uses.
+    assert!(matches!(obs.verdict(Version::Tls11), Some(Verdict::Older(o)) if o.label() == "TLS 1.0"), "{obs:?}");
 
     // End to end: the probe reports it, classically broken.
     let r = run(server.port);

@@ -1,12 +1,12 @@
 //! `aegisq scan`: discovery over a directory or file.
 
-use super::{emit, now_utc, parse_priority, resolve_policy, OutputArgs, PolicyArgs};
+use super::{emit, gate, gate_status, now_utc, parse_priority, resolve_policy, Incomplete, OutputArgs, PolicyArgs};
 use aegisq_core::AiAsset;
 use aegisq_discovery::binary::oci;
 use aegisq_discovery::{scan, scan_kms_exports, ScanOptions, ScanResult};
 use aegisq_discovery::{GapClass, LANGUAGES_WITH_RULES};
 use aegisq_policy::assess_all;
-use aegisq_report::{Coverage, CoverageItem, Gate, GateOutcome, Report, RuntimeSelection, Scope};
+use aegisq_report::{Coverage, CoverageItem, Report, RuntimeSelection, Scope};
 use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -322,7 +322,8 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     )
     .with_coverage(coverage)
     .with_policy_origin(policy_origin);
-    let gate = gate(&a, &report)?;
+    let incomplete = Incomplete { fail: a.fail_on_incomplete, allow: a.allow_incomplete };
+    let gate = gate(&report, &a.out, incomplete)?;
     report = report.with_gate(gate);
     if let Some(assets) = ai_assets {
         report = report.with_ai_assets(assets);
@@ -350,29 +351,8 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         }
     }
     let code = emit(&report, &a.out, reproducible)?;
-    let Some(c) = &report.coverage else { return Ok(code) };
-    if !c.complete {
-        let why: Vec<&str> = c.incomplete_because().collect();
-        eprintln!("aegisq: incomplete scan, the evidence is inconclusive: {}", why.join("; "));
-    }
-    let Some(g) = &c.gate else { return Ok(code) };
-    if g.tripped_by.iter().any(|t| t == INCOMPLETE_TRIP) && !a.fail_on_incomplete {
-        eprintln!(
-            "aegisq: --fail-on also fails an incomplete scan; --allow-incomplete exits 0 for advisory runs, \
-             without making the scan complete"
-        );
-    }
-    if g.outcome == GateOutcome::Inconclusive {
-        eprintln!(
-            "aegisq: --allow-incomplete: exit status 0 although the scan is incomplete; this is not a security \
-             pass, and the report still says the evidence is inconclusive"
-        );
-    }
-    Ok(if g.outcome == GateOutcome::Tripped { ExitCode::from(1) } else { code })
+    Ok(gate_status(&report, code, incomplete))
 }
-
-/// The `tripped_by` line of an incomplete scan.
-const INCOMPLETE_TRIP: &str = "incomplete scan: the evidence is inconclusive";
 
 /// What the scan analysed and left out, against the scope its flags
 /// declare.
@@ -429,39 +409,4 @@ fn coverage(a: &ScanArgs, stats: &aegisq_discovery::ScanStats) -> Coverage {
         })
         .collect();
     Coverage::new(scope, failures, exclusions).with_uncertainties(uncertain, sites)
-}
-
-/// The exit-status gate: `--fail-on` fails on findings at or above the
-/// threshold and, unless `--allow-incomplete`, on an incomplete scan;
-/// `--fail-on-incomplete` fails on an incomplete scan alone. Without either,
-/// a scan is exploratory and never fails on what it found.
-fn gate(a: &ScanArgs, report: &Report) -> Result<Gate> {
-    let threshold = a.out.fail_on.as_deref().map(parse_priority).transpose()?;
-    let fail_on_incomplete = (threshold.is_some() && !a.allow_incomplete) || a.fail_on_incomplete;
-    let mut tripped_by = Vec::new();
-    if let Some(t) = threshold {
-        let hits = report.active().filter(|f| f.assessment.priority <= t).count();
-        if hits > 0 {
-            tripped_by.push(format!("{hits} finding(s) at or above '{}'", t.label()));
-        }
-    }
-    if fail_on_incomplete && report.is_incomplete() {
-        tripped_by.push(INCOMPLETE_TRIP.into());
-    }
-    let outcome = if threshold.is_none() && !a.fail_on_incomplete {
-        GateOutcome::NotGated
-    } else if !tripped_by.is_empty() {
-        GateOutcome::Tripped
-    } else if report.is_incomplete() {
-        GateOutcome::Inconclusive
-    } else {
-        GateOutcome::PassedForDeclaredScope
-    };
-    Ok(Gate {
-        fail_on: threshold.map(|t| t.label().to_string()),
-        fail_on_incomplete,
-        allow_incomplete: a.allow_incomplete,
-        outcome,
-        tripped_by,
-    })
 }

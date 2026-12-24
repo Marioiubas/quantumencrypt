@@ -1,13 +1,13 @@
 //! Servers that do not answer, answer something else, answer slowly, or try
-//! to get text or a key into the report that is not theirs (AI review of
-//! 2026-12-23, U6). All of them listen on 127.0.0.1; certificates and
+//! to get text or a key into the report that is not theirs (AI reviews of
+//! 2026-12-23, U6, and of 2026-12-24, U6b). All of them listen on 127.0.0.1; certificates and
 //! credentials are made up for each run.
 
 use aegisq_core::untrusted::is_unsafe_char;
 use aegisq_core::{AssetKind, Finding, ProtocolInfo, Usage};
 use aegisq_probe::allow::{AllowList, Target};
 use aegisq_probe::legacy::Verdict;
-use aegisq_probe::{probe, tls, Outcome, ProbeOptions, ProbeResult, Resolver, TARGET_BUDGET_TIMEOUTS};
+use aegisq_probe::{probe, tls, GapKind, Outcome, ProbeOptions, ProbeResult, Resolver, TARGET_BUDGET_TIMEOUTS};
 use rustls::crypto::{aws_lc_rs, CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -47,6 +47,52 @@ fn server(acts: Vec<Act>) -> u16 {
     port
 }
 
+/// The same, but it takes only as many connections as it has `acts` and then
+/// no longer listens, as a limit on the connection rate looks from outside.
+fn limited_server(acts: Vec<Act>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut listener = Some(listener);
+        let last = acts.len() - 1;
+        for (n, act) in acts.into_iter().enumerate() {
+            let (sock, _) = listener.as_ref().unwrap().accept().unwrap();
+            if n == last {
+                // Before the answer, so that the next connection is refused.
+                listener = None;
+            }
+            std::thread::spawn(move || serve(act, sock));
+        }
+    });
+    port
+}
+
+/// A mail server that offers STARTTLS on its first `acts.len()` connections
+/// and does `acts[n]` after it, and has too many connections from then on.
+fn mail_server(acts: Vec<Act>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for (n, mut s) in listener.incoming().flatten().enumerate() {
+            let Some(act) = acts.get(n).cloned() else {
+                let _ = s.write_all(b"421 too many connections\r\n");
+                let _ = std::io::copy(&mut s, &mut std::io::sink());
+                continue;
+            };
+            std::thread::spawn(move || {
+                for reply in [&b"220 mx\r\n"[..], b"250-mx\r\n250 STARTTLS\r\n", b"220 go\r\n"] {
+                    let _ = s.write_all(reply);
+                    if !reply.starts_with(b"220 go") {
+                        let _ = s.read(&mut [0u8; 512]);
+                    }
+                }
+                serve(act, s);
+            });
+        }
+    });
+    port
+}
+
 fn serve(act: Act, mut s: TcpStream) {
     s.set_read_timeout(Some(Duration::from_secs(20))).ok();
     match act {
@@ -79,7 +125,13 @@ fn reply(b: &[u8]) -> Act {
 
 /// A TLS 1.2 ServerHello choosing `suite`.
 fn server_hello_12(suite: u16) -> Act {
-    let mut r = vec![22, 3, 3, 0, 42, 2, 0, 0, 38, 3, 3];
+    server_hello(0x0303, suite)
+}
+
+/// A ServerHello for `version`.
+fn server_hello(version: u16, suite: u16) -> Act {
+    let [major, minor] = version.to_be_bytes();
+    let mut r = vec![22, 3, minor.min(3), 0, 42, 2, 0, 0, 38, major, minor];
     r.extend([7u8; 32]);
     r.push(0);
     r.extend(suite.to_be_bytes());
@@ -296,14 +348,8 @@ impl Drop for SServer {
 /// without openssl (a failure under `AEGISQ_REQUIRE_INTEROP=1`, as in
 /// `legacy_tls.rs`).
 fn s_server(dir: &std::path::Path, bits: u32, v1: bool, args: &[&str]) -> Option<SServer> {
-    let openssl = |args: &[&str]| {
-        let mut c = Command::new("openssl");
-        c.env("OPENSSL_CONF", "/dev/null").current_dir(dir).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        c.status()
-    };
-    if openssl(&["version"]).is_err() {
-        assert!(!std::env::var("AEGISQ_REQUIRE_INTEROP").is_ok_and(|v| v == "1"), "`openssl` is not installed");
-        eprintln!("skipping: openssl is not installed");
+    let openssl = |args: &[&str]| openssl(dir, args);
+    if !has_openssl(dir) {
         return None;
     }
     let size = format!("rsa_keygen_bits:{bits}");
@@ -324,6 +370,26 @@ fn s_server(dir: &std::path::Path, bits: u32, v1: bool, args: &[&str]) -> Option
         let req = ["req", "-x509", "-key", "key.pem", "-subj", "/CN=v3.test", "-days", "30", "-out", "cert.pem"];
         assert!(openssl(&req).unwrap().success());
     }
+    Some(start_s_server(dir, args))
+}
+
+fn openssl(dir: &std::path::Path, args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
+    let mut c = Command::new("openssl");
+    c.env("OPENSSL_CONF", "/dev/null").current_dir(dir).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c.status()
+}
+
+fn has_openssl(dir: &std::path::Path) -> bool {
+    let found = openssl(dir, &["version"]).is_ok();
+    if !found {
+        assert!(!std::env::var("AEGISQ_REQUIRE_INTEROP").is_ok_and(|v| v == "1"), "`openssl` is not installed");
+        eprintln!("skipping: openssl is not installed");
+    }
+    found
+}
+
+/// `openssl s_server` with the `cert.pem` and `key.pem` in `dir`.
+fn start_s_server(dir: &std::path::Path, args: &[&str]) -> SServer {
     let mut child = Command::new("openssl")
         .env("OPENSSL_CONF", "/dev/null")
         .current_dir(dir)
@@ -341,7 +407,7 @@ fn s_server(dir: &std::path::Path, bits: u32, v1: bool, args: &[&str]) -> Option
         assert!(out.read_line(&mut line).unwrap_or(0) > 0, "openssl s_server did not start");
     }
     std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
-    Some(SServer { child, port: line.trim().rsplit(':').next().unwrap().parse().unwrap() })
+    SServer { child, port: line.trim().rsplit(':').next().unwrap().parse().unwrap() }
 }
 
 /// A real TLS 1.2 server with static RSA only: no handshake of the probe can
@@ -389,6 +455,7 @@ fn a_server_without_the_certificates_key_completes_no_handshake() {
         let obs = tls::probe("127.0.0.1", &mut || TcpStream::connect(addr)).unwrap();
         assert_eq!(obs.successes(), 0, "{version:?}: {obs:?}");
         let why = obs.modern.as_ref().unwrap().as_ref().unwrap_err();
+        let why = &why.why;
         assert!(why.contains("BadSignature") && why.contains("may not hold its key"), "{why}");
         if version.version == TLS13.version {
             assert!(!obs.groups[0].1.is_accepted() && matches!(obs.groups[0].1, Verdict::Unknown(_)), "{obs:?}");
@@ -492,9 +559,13 @@ fn hostile_plaintext_replies_are_cleaned() {
 
 /// An unencrypted SSH packet with a KEXINIT (RFC 4253 sections 6 and 7.1).
 fn kexinit(kex: &str, macs: &str) -> Vec<u8> {
+    kexinit_of(kex, "ssh-ed25519", macs)
+}
+
+fn kexinit_of(kex: &str, hosts: &str, macs: &str) -> Vec<u8> {
     let mut p = vec![20u8];
     p.extend([1u8; 16]);
-    for l in [kex, "ssh-ed25519", "aes128-ctr", "aes128-ctr", macs, macs, "none", "none", "", ""] {
+    for l in [kex, hosts, "aes128-ctr", "aes128-ctr", macs, macs, "none", "none", "", ""] {
         p.extend((l.len() as u32).to_be_bytes());
         p.extend(l.as_bytes());
     }
@@ -643,13 +714,16 @@ fn slow_plaintext_exchanges_end_with_the_budget() {
     }
 }
 
-/// TLS handshakes that ran out of budget half way report nothing, not what
-/// the first of them showed.
+/// TLS handshakes that ran out of budget half way: what the first of them
+/// showed is reported, and the rest is not determined. (It was all dropped.)
 #[test]
-fn a_target_cut_short_by_the_budget_reports_nothing() {
+fn a_target_cut_short_by_the_budget_keeps_what_was_seen() {
     let r = run_for("tls", server(vec![good(vec![X25519MLKEM768], &[&TLS13]), Act::Silence]), Duration::from_millis(500));
-    assert!(r.findings.is_empty(), "{:?}", r.findings);
-    assert!(r.warnings[0].contains("time budget"), "{:?}", r.warnings);
+    assert_eq!(r.contacts[0].outcome, Outcome::Ok, "{:?}", r.warnings);
+    assert!(accepts(&r, "X25519MLKEM768") && !certificates(&r).is_empty(), "{:?}", r.findings);
+    assert!(summary(&r).1.classical_offered, "nothing is ruled out");
+    assert!(r.warnings.iter().any(|w| w.contains("time budget")), "{:?}", r.warnings);
+    assert!(r.gaps.len() > 1, "{:?}", r.gaps);
 }
 
 // --- U6-F9: the proxy's credentials ---------------------------------------------------
@@ -691,4 +765,328 @@ fn echoed_proxy_credentials_reach_no_output() {
             }
         }
     }
+}
+
+/// U6-adv-7: a key size is the one part of an algorithm's name that comes
+/// from the server, so a password of digits came back as `RSA-31415926`.
+#[test]
+fn a_password_of_digits_does_not_come_back_as_a_key_size() {
+    std::env::set_var("AEGISQ_HOSTILE_DIGITS_USER", "bastion");
+    let ssh = |pass: &str, hosts: &str| {
+        std::env::set_var("AEGISQ_HOSTILE_DIGITS_PASS", pass);
+        let answer = [&b"SSH-2.0-x\r\n"[..], &kexinit_of("curve25519-sha256", hosts, "hmac-sha2-256")].concat();
+        let port = talker(vec![], vec![vec![5, 2], vec![1, 0], [&[5, 0, 0, 1, 127, 0, 0, 1, 0, 1][..], &answer].concat()]);
+        let list = target("ssh", "10.0.0.5", 22)
+            + "proxy = \"p\"\n\n[[proxy]]\nname = \"p\"\nprotocol = \"socks5\"\nhost = \"127.0.0.1\"\n"
+            + &format!("port = {port}\nusername_env = \"AEGISQ_HOSTILE_DIGITS_USER\"\npassword_env = \"AEGISQ_HOSTILE_DIGITS_PASS\"\n");
+        probe(&targets(&list), &ProbeOptions::default())
+    };
+    let r = ssh("31415926", "rsa31415926");
+    let shown = format!("{:?}", r.findings);
+    assert!(!shown.contains("31415926"), "{shown}");
+    let a = r.findings.iter().filter_map(|f| f.algorithm.as_ref()).find(|a| a.name.starts_with("RSA")).unwrap();
+    assert_eq!((a.name.as_str(), a.status), ("RSA-[REDACTED]", aegisq_core::QuantumStatus::QuantumVulnerable));
+    // A usual size stays: a rule about RSA-1024 must find it.
+    let r = ssh("1024", "rsa1024");
+    assert!(r.findings.iter().any(|f| f.algorithm.as_ref().is_some_and(|a| a.name == "RSA-1024")), "{:?}", r.findings);
+}
+
+// --- U6b-1: a later connection that is not made --------------------------------------
+
+/// Whether a finding of the result names the `group`.
+fn accepts(r: &ProbeResult, group: &str) -> bool {
+    r.findings.iter().any(|f| f.detector == "probe.tls.group" && f.evidence.contains(group))
+}
+
+/// A server that stops listening after `n` connections was "unreachable",
+/// and everything it had shown was dropped.
+#[test]
+fn a_refused_later_connection_takes_nothing_back() {
+    let classical = good(vec![X25519, SECP256R1], &[&TLS13]);
+    for n in 3..=9 {
+        let mut acts = vec![classical.clone(); 6];
+        acts.extend(vec![reply(&PROTOCOL_VERSION); 3]);
+        acts.truncate(n);
+        let r = run("tls", limited_server(acts));
+        assert_eq!(r.contacts[0].outcome, Outcome::Ok, "{n}: {:?}", r.warnings);
+        assert_eq!(r.stats.reachable, 1);
+        assert!(accepts(&r, "X25519"), "{n}: {:?}", r.findings);
+        assert_eq!(accepts(&r, "secp256r1"), n >= 4, "{n}");
+        assert!(!certificates(&r).is_empty(), "{n}: the certificate is kept");
+        let (f, p) = summary(&r);
+        assert!(!p.pq_offered && p.classical_offered);
+        // What was not asked is said to be open, not to be refused.
+        let refused = r.warnings.iter().filter(|w| w.contains("could not connect")).count();
+        assert_eq!(refused > 0, n < 9, "{n}: {:?}", r.warnings);
+        assert_eq!(r.gaps.is_empty(), n == 9, "{n}: {:?}", r.gaps);
+        assert_eq!(has_note(f, "TLS 1.0 and TLS 1.1 are not accepted"), n == 9, "{n}: {:?}", f.notes);
+    }
+    // Nothing was ever seen: unreachable, as before.
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let r = run("tls", closed);
+    assert_eq!((r.contacts[0].outcome, r.findings.len(), r.gaps.len()), (Outcome::Unreachable, 0, 1), "{:?}", r.warnings);
+    assert_eq!(r.gaps[0].kind, GapKind::Target);
+}
+
+/// The same with a STARTTLS exchange that is refused.
+#[test]
+fn a_refused_later_starttls_takes_nothing_back() {
+    let r = run("smtp-starttls", mail_server(vec![good(vec![X25519MLKEM768, X25519], &[&TLS13]); 5]));
+    assert_eq!(r.contacts[0].outcome, Outcome::Ok, "{:?}", r.warnings);
+    assert!(accepts(&r, "X25519MLKEM768") && accepts(&r, "only X25519"), "{:?}", r.findings);
+    let (f, p) = summary(&r);
+    assert!(p.classical_offered && has_note(f, "acceptance of TLS 1.2 not determined"), "{:?}", f.notes);
+    assert!(r.warnings.iter().any(|w| w.contains("421 too many connections")), "{:?}", r.warnings);
+    assert!(r.gaps.iter().any(|g| g.kind == GapKind::Check), "{:?}", r.gaps);
+}
+
+// --- U6b-2: an older version than the one offered --------------------------------------
+
+fn weak_versions(r: &ProbeResult) -> Vec<String> {
+    let found = r.findings.iter().filter(|f| f.detector == "probe.tls.version").map(|f| match &f.asset {
+        AssetKind::Protocol(p) => p.weak_versions.clone(),
+        _ => panic!("{f:?}"),
+    });
+    found.flatten().collect()
+}
+
+/// Every ClientHello of the probe that is answered with SSL 3.0, TLS 1.0 or
+/// TLS 1.1 shows that the server uses that version, also beside a hybrid
+/// group. It was read as "not accepted", and the hybrid server as "No action".
+#[test]
+fn an_older_version_in_any_answer_is_reported() {
+    let hybrid = good(vec![X25519MLKEM768], &[&TLS13]);
+    for (version, name) in [(0x0300, "SSLv3"), (0x0301, "TLSv1.0"), (0x0302, "TLSv1.1")] {
+        for at in 0..9 {
+            // An answer to the TLS 1.0 hello can only be older than that.
+            if (at == 7 && version > 0x0300) || (at == 8 && version > 0x0301) {
+                continue;
+            }
+            let mut acts = vec![hybrid.clone(); 6];
+            acts.extend(vec![reply(&PROTOCOL_VERSION); 3]);
+            acts[at] = server_hello(version, 0x002f);
+            let r = run("tls", server(acts));
+            assert_eq!(weak_versions(&r), [name], "connection {at}: {:?} {:?}", r.warnings, r.findings);
+            let (f, p) = summary(&r);
+            assert!(p.classical_offered, "connection {at}: {:?}", f.notes);
+            assert!(r.gaps.is_empty() && !r.warnings.iter().any(|w| w.contains("not determined")), "connection {at}: {:?}", r.warnings);
+        }
+    }
+    // The control: nothing older, nothing said.
+    let mut acts = vec![hybrid; 6];
+    acts.push(reply(&PROTOCOL_VERSION));
+    let r = run("tls", server(acts));
+    assert!(weak_versions(&r).is_empty() && r.warnings.is_empty() && r.gaps.is_empty(), "{:?}", r.warnings);
+    assert!(!summary(&r).1.classical_offered);
+}
+
+/// A server with nothing but an old version, after STARTTLS too, where the
+/// probe does not offer TLS 1.0 and 1.1 itself.
+#[test]
+fn a_server_with_only_an_old_version_is_reported() {
+    for (version, name) in [(0x0300, "SSLv3"), (0x0301, "TLSv1.0")] {
+        for (protocol, port) in
+            [("tls", server(vec![server_hello(version, 0x002f)])), ("smtp-starttls", mail_server(vec![server_hello(version, 0x002f); 7]))]
+        {
+            let r = run(protocol, port);
+            assert_eq!(weak_versions(&r), [name], "{protocol}: {:?}", r.warnings);
+            assert_eq!(r.contacts[0].outcome, Outcome::Failed);
+            assert!(r.gaps.iter().any(|g| g.kind == GapKind::Certificate), "{:?}", r.gaps);
+        }
+    }
+}
+
+/// The TLS 1.3 handshakes are answered with TLS 1.2 and the check for TLS 1.2
+/// with a refusal, as by two members behind one address.
+#[test]
+fn tls_1_2_in_answer_to_tls_1_3_counts() {
+    let hybrid = good(vec![X25519MLKEM768], &[&TLS13]);
+    let old = server_hello_12(0xc02f);
+    let mut acts = vec![hybrid.clone(), hybrid.clone(), old.clone(), old.clone(), old, hybrid];
+    acts.push(reply(&PROTOCOL_VERSION));
+    let r = run("tls", server(acts));
+    let (f, p) = summary(&r);
+    assert!(p.pq_offered && p.classical_offered, "{:?}", f.notes);
+    assert!(has_note(f, "TLS 1.2 is accepted (ServerHello choosing TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256)"), "{:?}", f.notes);
+    assert!(weak_versions(&r).is_empty());
+}
+
+/// A version that does not exist is no refusal and no older version.
+#[test]
+fn a_nonsense_version_is_not_determined() {
+    let hybrid = good(vec![X25519MLKEM768], &[&TLS13]);
+    let mut acts = vec![hybrid.clone(), hybrid.clone(), server_hello(0x7a7a, 0x002f), hybrid.clone(), hybrid.clone(), hybrid];
+    acts.push(reply(&PROTOCOL_VERSION));
+    let r = run("tls", server(acts));
+    assert!(summary(&r).1.classical_offered && weak_versions(&r).is_empty());
+    assert!(r.warnings.iter().any(|w| w.contains("acceptance of X25519 not determined")), "{:?}", r.warnings);
+}
+
+// --- U6b-3: certificates that cannot be read ----------------------------------------------
+
+/// A chain certificate with a broken date vanished without a word. With a
+/// good one the same server is reported in full.
+#[test]
+fn a_certificate_that_cannot_be_read_is_reported() {
+    let leaf = rcgen::generate_simple_self_signed(vec!["leaf.test".into()]).unwrap();
+    let other = rcgen::generate_simple_self_signed(vec!["other.test".into()]).unwrap().cert.der().to_vec();
+    // The first UTCTime or GeneralizedTime of the validity.
+    let date = other.windows(2).position(|w| w == [0x17, 13] || w == [0x18, 15]).unwrap() + 2;
+    let mut broken = other.clone();
+    broken[date] = b'x';
+    for (second, read) in [(other, true), (broken, false), (b"no certificate".to_vec(), false)] {
+        let chain = vec![leaf.cert.der().clone(), CertificateDer::from(second)];
+        let mut acts = vec![Act::Tls(config(vec![X25519MLKEM768, X25519], &[&TLS13], chain, &leaf.key_pair)); 6];
+        acts.push(reply(&PROTOCOL_VERSION));
+        let r = run("tls", server(acts));
+        let certs = certificates(&r);
+        assert_eq!(certs.len(), 2, "one finding for each certificate sent: {certs:#?}");
+        let said = r.warnings.iter().any(|w| w.contains("certificate 1 of 2 presented by the server could not be read"));
+        let counted = r.gaps.iter().any(|g| g.kind == GapKind::Certificate);
+        assert_eq!((said, counted), (!read, !read), "{:?}", r.warnings);
+        let status = certs[1].algorithm.as_ref().unwrap().status;
+        assert_eq!(status == aegisq_core::QuantumStatus::Unknown, !read, "{:?}", certs[1]);
+    }
+}
+
+// --- U6b-4: SSH 1 -----------------------------------------------------------------------
+
+/// `SSH-1.99-` says that the server takes SSH 1, too (RFC 4253 section 5.1).
+#[test]
+fn a_banner_that_names_ssh_1_is_reported() {
+    let ssh_1 = |r: &ProbeResult| {
+        let of = |f: &Finding| matches!(&f.asset, AssetKind::Protocol(p) if p.protocol == "ssh" && p.weak_versions == ["SSHv1"]);
+        r.findings.iter().filter(|f| of(f)).count()
+    };
+    let hybrid = kexinit("mlkem768x25519-sha256", "hmac-sha2-256");
+    for (banner, found) in [("SSH-1.99-OpenSSH_3.9p1", 1), ("SSH-2.0-OpenSSH_9.9", 0)] {
+        let r = run("ssh", talker([banner.as_bytes(), b"\r\n", &hybrid].concat(), vec![]));
+        assert_eq!(ssh_1(&r), found, "{banner}: {:?}", r.findings);
+        assert!(summary(&r).1.pq_offered && r.gaps.is_empty() && r.warnings.is_empty(), "{banner}: {:?}", r.warnings);
+        let assessed = aegisq_policy::assess_all(r.findings.clone(), &aegisq_policy::Policy::default());
+        let critical = assessed.iter().any(|a| a.assessment.priority == aegisq_policy::Priority::Critical);
+        assert_eq!(critical, found == 1, "{banner}");
+    }
+    // Only SSH 1: its lists are not read, and the target is not "ok".
+    let r = run("ssh", talker(b"SSH-1.5-1.2.27\r\n".to_vec(), vec![]));
+    assert_eq!((ssh_1(&r), r.contacts[0].outcome, r.gaps.len()), (1, Outcome::Failed, 1), "{:?}", r.findings);
+    // Something else entirely is not SSH 1.
+    for banner in ["SSH-3.0-x\r\n", "SSH-1", "HTTP/1.1 400\r\n"] {
+        let r = run("ssh", talker(banner.as_bytes().to_vec(), vec![]));
+        assert!(r.findings.is_empty() && r.gaps.len() == 1, "{banner}: {:?}", r.findings);
+    }
+}
+
+// --- U6b-5 and U6b-7 ------------------------------------------------------------------------
+
+/// The large ClientHello is a possible cause only if a small one worked.
+#[test]
+fn the_size_of_the_client_hello_is_not_blamed_without_a_reason() {
+    // Static RSA only: every handshake fails, with ML-KEM or without.
+    let mut acts = vec![reply(&PROTOCOL_VERSION); 5];
+    acts.extend([reply(&HANDSHAKE_FAILURE), server_hello_12(0x003c), reply(&PROTOCOL_VERSION)]);
+    let r = run("tls", server(acts));
+    let (f, _) = summary(&r);
+    assert!(!has_note(f, "other handshakes succeeded") && !has_note(f, "large ClientHello"), "{:?}", f.notes);
+    assert!(has_note(f, "no handshake was completed"), "{:?}", f.notes);
+
+    let classical = good(vec![X25519], &[&TLS13]);
+    let mut acts = vec![classical; 5];
+    acts.extend([reply(&[]), reply(&PROTOCOL_VERSION)]);
+    let r = run("tls", server(acts));
+    assert!(has_note(summary(&r).0, "large ClientHello"), "the control: {:?}", summary(&r).0.notes);
+}
+
+/// U6-r2-4: "accepts X but not X25519MLKEM768", when that got no answer.
+#[test]
+fn a_group_without_an_answer_is_not_called_missing() {
+    let both = good(vec![aws_lc_rs::kx_group::SECP256R1MLKEM768, X25519], &[&TLS13]);
+    for (first, refused) in [(reply(&[]), false), (reply(&HANDSHAKE_FAILURE), true)] {
+        let mut acts = vec![both.clone(); 6];
+        acts[0] = first;
+        acts.push(reply(&PROTOCOL_VERSION));
+        let r = run("tls", server(acts));
+        assert_eq!(has_note(summary(&r).0, "but not X25519MLKEM768"), refused, "{:?}", summary(&r).0.notes);
+    }
+}
+
+/// U6-r2-6 and U6-r2-7: `handshake_failure` for every group alike, as from a
+/// server whose certificate no offered signature algorithm fits, says nothing
+/// about the groups; and what is open is said when nothing else worked, too.
+#[test]
+fn a_refusal_of_every_group_alike_is_not_about_the_group() {
+    let mut acts = vec![reply(&HANDSHAKE_FAILURE); 6];
+    acts.extend([reply(&[]), reply(&PROTOCOL_VERSION)]);
+    let r = run("tls", server(acts));
+    assert!(r.findings.is_empty());
+    for open in ["acceptance of X25519MLKEM768, ", "acceptance of TLS 1.2 not determined"] {
+        assert!(r.warnings.iter().any(|w| w.contains(open)), "{open}: {:?}", r.warnings);
+    }
+    assert_eq!(r.gaps.len(), 1, "one gap for a target that showed nothing: {:?}", r.gaps);
+
+    // Where TLS 1.2 was chosen, TLS 1.3 is what was refused.
+    let mut acts = vec![reply(&HANDSHAKE_FAILURE); 5];
+    acts.extend([good(vec![X25519], &[&TLS12]), server_hello_12(0xc02f), reply(&PROTOCOL_VERSION)]);
+    let r = run("tls", server(acts));
+    assert!(r.warnings.is_empty() && r.gaps.is_empty(), "{:?}", r.warnings);
+}
+
+/// The same with a real server: TLS 1.3 with an Ed448 certificate.
+#[test]
+fn an_openssl_server_with_an_ed448_certificate_is_not_determined() {
+    let dir = tempfile::tempdir().unwrap();
+    let make =
+        ["req", "-x509", "-newkey", "ed448", "-nodes", "-keyout", "key.pem", "-subj", "/CN=ed.test", "-days", "30", "-out", "cert.pem"];
+    if !has_openssl(dir.path()) {
+        return;
+    }
+    assert!(openssl(dir.path(), &make).unwrap().success());
+    let s = start_s_server(dir.path(), &[]);
+    let r = run("tls", s.port);
+    assert!(r.warnings.iter().any(|w| w.contains("acceptance of X25519MLKEM768, ")), "{:?}", r.warnings);
+    assert!(!r.gaps.is_empty());
+}
+
+/// U6-adv-4: TLS 1.0 and 1.1 are not tried after STARTTLS, so the report
+/// cannot call a hybrid mail server done.
+#[test]
+fn untested_versions_after_starttls_count_as_classical() {
+    let mut acts = vec![good(vec![X25519MLKEM768], &[&TLS13]); 6];
+    acts.push(reply(&PROTOCOL_VERSION));
+    let r = run("smtp-starttls", mail_server(acts));
+    let (f, p) = summary(&r);
+    assert!(p.pq_offered && p.classical_offered, "{:?}", f.notes);
+    assert!(has_note(f, "TLS 1.0 and 1.1 are not tested after STARTTLS"), "{:?}", f.notes);
+    assert!(r.warnings.is_empty() && r.gaps.is_empty(), "{:?}", r.warnings);
+}
+
+/// U6-adv-5: one KEXINIT with thousands of names made a report of megabytes.
+#[test]
+fn a_flood_of_names_is_cut_and_said() {
+    let many: Vec<String> = (1000..8500).map(|n| format!("rsa{n}")).collect();
+    let flood = |hosts: &str| {
+        let answer = [&b"SSH-2.0-x\r\n"[..], &kexinit_of("curve25519-sha256", hosts, "hmac-sha2-256")].concat();
+        run("ssh", talker(answer, vec![]))
+    };
+    let r = flood(&many.join(","));
+    assert!(r.findings.len() < 2 * aegisq_probe::MAX_SSH_NAMES, "{} findings", r.findings.len());
+    assert_eq!(r.gaps.len(), 1, "{:?}", r.gaps);
+    assert!(r.gaps[0].kind == GapKind::Names && r.gaps[0].detail.contains("7244 of the names"), "{:?}", r.gaps);
+    assert!(r.findings.iter().any(|f| f.algorithm.as_ref().is_some_and(|a| a.name == "Algorithm names not read")));
+    // The same name many times over is one name.
+    let r = flood(&vec!["ssh-rsa"; 5000].join(","));
+    assert!(r.gaps.is_empty() && r.findings.len() < 10, "{:?}", r.gaps);
+}
+
+/// U6-adv-8: a silent SSH server read "Resource temporarily unavailable (os
+/// error 11)", and a MAC of `none` like any name that is not known.
+#[test]
+fn ssh_details_are_said_plainly() {
+    let r = run_for("ssh", slow(&[], Duration::ZERO), Duration::from_millis(300));
+    assert!(r.warnings[0].contains("did not finish within the probe timeout"), "{:?}", r.warnings);
+    let r = run("ssh", talker(b"SSH-2.0-x\r\n\0\0".to_vec(), vec![]));
+    assert!(r.warnings[0].contains("closed the connection"), "{:?}", r.warnings);
+    let r = run("ssh", talker([&b"SSH-2.0-x\r\n"[..], &kexinit("curve25519-sha256", "hmac-sha2-256,none")].concat(), vec![]));
+    let none = r.findings.iter().find(|f| f.evidence == "MACs none").unwrap();
+    assert_eq!(none.algorithm.as_ref().unwrap().status, aegisq_core::QuantumStatus::ClassicallyBroken);
 }

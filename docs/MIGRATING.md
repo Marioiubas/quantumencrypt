@@ -30,11 +30,17 @@ Since 1.1.0-dev, `coverage` may also carry `uncertainties` and `runtime_selectio
 
 Tools that read AegisQ reports should treat a report whose `coverage.evidence_status` is `inconclusive` as inconclusive at best, never as a pass, unless their own acceptance requirements, set independently of the scan, explicitly accept the declared scope (docs/NOETFORM_INTEGRATION_SPEC.md, I-2 and I-3).
 
+## 1.1.0: `probe --fail-on` also fails on an incomplete probe
+
+**Behaviour change.** From 1.1, `aegisq probe --fail-on X` exits 1 when a target, or a part of it, could not be checked, even without a finding at or above X. In 1.0 it exited 0 with a warning, also when no target was reached at all. A nightly probe of many targets may start to fail where one of them is down: read `coverage.coverage_failures` in the report ([ALLOWLIST.md](ALLOWLIST.md#what-could-not-be-checked) explains the kinds), then repair or remove the target, raise `--timeout`, or add `--allow-incomplete` for an advisory run. `--fail-on-incomplete` works without a level, as for `scan`.
+
+`aegisq diff` no longer counts a probe finding as *resolved* when the later report does not show that its target was checked in full; it names these targets in a warning.
+
 ## 1.1.0: `diff --fail-on-new` and `policy check` also fail on an incomplete scan
 
 **Behaviour change.** From 1.1, `aegisq diff --fail-on-new X` exits 1 when the *later* input is from an incomplete scan, and `aegisq policy check` exits 1 when its input is, even without a new finding or a violation. In 1.0 both exited 0: a key moved into a directory the scan does not enter passed the documented pipeline. It follows the same rule as `scan --fail-on` above, and the same table says what to do. For advisory runs, both take `--allow-incomplete`; the output still calls the result inconclusive.
 
-Inputs that do not say whether their scan was complete (reports and CBOMs from before 1.1, of `aegisq probe`, or from other tools) are gated on their findings as before, with a note on stderr.
+Inputs that do not say whether their scan was complete (reports and CBOMs from before 1.1, or from other tools) are gated on their findings as before, with a note on stderr.
 
 Other stricter readings of the same release:
 
@@ -75,7 +81,7 @@ Since 0.4, every file AegisQ writes (`--output`, `--json`, `--cbom`, `--sarif`, 
 | Code | Meaning |
 |---|---|
 | 0 | Success: nothing tripped a gate |
-| 1 | A gate tripped: `--fail-on` (for `scan` since 1.1, also an incomplete scan; below), `scan --fail-on-incomplete`, `diff --fail-on-new`, a `policy check` violation (for both since 1.1, also an incomplete scan; above), a failed known-answer test or size check, or a `verify` failure |
+| 1 | A gate tripped: `--fail-on` (since 1.1, also an incomplete scan or probe; above), `--fail-on-incomplete` (`scan`, `probe`), `diff --fail-on-new`, a `policy check` violation (for both since 1.1, also an incomplete scan; above), a failed known-answer test or size check, or a `verify` failure |
 | 2 | A usage, configuration or allow-list error, including a refused probe target, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an output path that is a symbolic link, and an unsigned input under `--require-signed` |
 
 From 1.0 this table is part of the contract and printed by `aegisq --help`. A CI job that treats any non-zero exit as a finding should tell 1 (findings) from 2 (the job is misconfigured).

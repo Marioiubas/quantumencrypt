@@ -77,7 +77,13 @@ key (at most 24 lower-case letters, `_` and `-`) are shown.
 
 For the three STARTTLS protocols, data that arrives together with the
 server's go-ahead, before the probe's ClientHello, is refused rather than
-passed to the TLS handshake, and TLS 1.0/1.1 acceptance is not tested.
+passed to the TLS handshake, and TLS 1.0/1.1 acceptance is not tested. The
+report says so, and counts a classical key exchange as still offered.
+
+An answer in an older version than the one offered (SSL 3.0, TLS 1.0 or
+TLS 1.1) to any of these is reported as what it is, a `probe.tls.version`
+finding, with every protocol. So is an SSH banner that names SSH 1
+(`SSH-1.99-` or `SSH-1.5-`), as `probe.ssh.version`.
 
 ### `[[proxy]]`
 
@@ -129,10 +135,14 @@ For each target the probe contacts exactly one IP address:
 1. the pin (`address`), when present; no DNS query is made for the target;
 2. otherwise `host` itself, when it is an IP address;
 3. otherwise the first address the operating system's resolver returns for
-   `host` (`getaddrinfo` order). The name is resolved once per target, before
+   `host` (`getaddrinfo` order). A name with a dot in it is looked up as a
+   full name (with a final dot, unless the hosts file, `/etc/hosts` on Unix,
+   lists it), so that the resolver's search list cannot complete it to
+   another name; a name
+   without a dot is completed as usual. The name is resolved once per target, before
    the first connection, and every connection for that target goes to that
-   address. When the connection to it fails, the probe reports the target as
-   unreachable; it never tries a second address. An answer that would be
+   address. When the first connection to it fails, the probe reports the
+   target as unreachable; it never tries a second address. An answer that would be
    refused as a pin (`0.0.0.0`, a multicast address) makes the target
    `unresolved`.
 
@@ -141,10 +151,32 @@ must finish within four timeouts (`--timeout`). A lookup that takes longer
 makes the target `unresolved`. The operating system's resolver cannot be
 interrupted, so the lookup goes on in the background until it returns or the
 run ends; once 64 lookups of a run are left waiting, further names are not
-looked up and their targets are `unresolved`. A target whose budget runs out
-during its TLS 1.2 and 1.3 checks is `failed` and nothing about it is
-reported; when it runs out during the TLS 1.0 and 1.1 checks, these are
-reported as not determined.
+looked up and their targets are `unresolved`.
+
+What was observed is kept, whatever happens to the target's later
+connections. A check whose connection is refused, or that the budget leaves no
+time for, is reported as *not determined*, with a warning. When no handshake
+succeeded before that, the target is `failed`.
+
+## What could not be checked
+
+Since 1.1 the report's `coverage` says whether every target was checked in
+full. Each of these makes it incomplete (`complete: false`,
+`evidence_status: "inconclusive"`) and is listed under `coverage_failures`
+with the target:
+
+| Kind | Meaning |
+|---|---|
+| `target-not-checked` | Nothing was learnt about the target: it was not contacted, not reached, or completed no handshake. |
+| `check-not-determined` | A group or a version got no answer that says whether it is accepted. |
+| `certificate-not-read` | A certificate the server sent could not be read, or only in part, or the server chose TLS 1.2 without the probe seeing its certificate. |
+| `names-not-read` | An SSH server listed more than 256 different algorithm names; the rest are not reported one by one. |
+
+`probe --fail-on LEVEL` exits 1 for an incomplete probe, as `scan` does for an
+incomplete scan. `--fail-on-incomplete` does so without a level, and
+`--allow-incomplete` leaves the exit status to the findings; the report still
+says what is missing. `aegisq diff` does not count a finding as resolved when
+the later report does not show that its target was checked in full.
 
 `host`, not the address, is sent as the TLS server name (SNI) unless `host` is
 an IP address.
@@ -238,5 +270,7 @@ Credentials never appear in the audit log.
   2026-12-14, AQ-13). A `host` that names no single host is refused, as an
   `address` already was; an IPv4-mapped IPv6 address is its IPv4 address, in
   findings, too; error texts do not repeat values; name resolution counts
-  towards the time budget (AI review of 2026-12-23, U6). An allow-list that
+  towards the time budget (AI review of 2026-12-23, U6). A name with a dot is
+  not completed from the resolver's search list: write the full name
+  (AI review of 2026-12-24, U6b). An allow-list that
   names real hosts loads as before.

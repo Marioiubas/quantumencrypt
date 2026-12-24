@@ -44,7 +44,7 @@ pub struct Snapshot {
     #[serde(default)]
     pub assumptions: serde_json::Value,
     /// Whether the scan was complete, when the report says so: not for a
-    /// report from before 1.1, a live probe or another tool's CBOM.
+    /// report from before 1.1 or another tool's CBOM.
     #[serde(default)]
     pub coverage: Option<EvidenceCoverage>,
     #[serde(default)]
@@ -608,6 +608,38 @@ fn hidden_by_suppression<'a>(before: &'a Snapshot, after: &'a Snapshot, old: &BT
     out
 }
 
+/// Which targets of `aegisq probe` a report checked. A file that a finding is
+/// no longer in was read; a target can be down, or left out of the run.
+struct Checked<'a> {
+    /// Targets with findings. A probe that got an answer has at least one.
+    seen: BTreeSet<&'a str>,
+    /// Targets that a reason for the report's incompleteness names.
+    open: BTreeSet<&'a str>,
+    /// It is incomplete for a reason that names no target (as a list of
+    /// reasons that was cut short), or does not say why.
+    unexplained: bool,
+}
+
+impl<'a> Checked<'a> {
+    fn by(s: &'a Snapshot) -> Self {
+        let reasons: &[String] = s.coverage.as_ref().map_or(&[], |c| &c.incomplete_because);
+        // `<target>: <what is open>`, as `aegisq probe` writes them.
+        let named = |r: &'a String| r.split_once(": ").map(|(target, _)| target).filter(|t| t.contains("://"));
+        Checked {
+            seen: s.findings.iter().map(|f| f.finding.location.path.as_str()).collect(),
+            open: reasons.iter().filter_map(named).collect(),
+            unexplained: s.coverage.as_ref().is_some_and(|c| !c.complete && reasons.is_empty())
+                || reasons.iter().any(|r| named(r).is_none()),
+        }
+    }
+
+    /// Whether a finding at `path` that is not in the report is resolved.
+    fn shows_resolved(&self, path: &str) -> bool {
+        let is_target = path.split_once("://").is_some_and(|(s, _)| matches!(s, "tls" | "ssh") || s.ends_with("-starttls"));
+        !is_target || (self.seen.contains(path) && !self.unexplained && !self.open.contains(path) && !path.contains(": "))
+    }
+}
+
 fn side(s: &Snapshot) -> Side {
     Side {
         subject: s.subject.clone(),
@@ -648,8 +680,15 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
             entries.push(e);
         }
     }
+    let mut unchecked: BTreeMap<&str, usize> = BTreeMap::new();
+    let checked = Checked::by(after);
     for (fp, b) in &old {
         if !new.contains_key(fp) && b.is_active() {
+            let path = b.finding.location.path.as_str();
+            if !checked.shows_resolved(path) {
+                *unchecked.entry(path).or_default() += 1;
+                continue;
+            }
             *counts.entry(Change::Resolved.label().into()).or_default() += 1;
             entries.push(entry(Change::Resolved, b, Some(b), None));
         }
@@ -671,6 +710,20 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         if let Some(c) = snap.coverage.as_ref().filter(|c| !c.complete) {
             warnings.push(format!("The {side} scan is incomplete, so its evidence is inconclusive: {}. {means}", c.why()));
         }
+    }
+    if !unchecked.is_empty() {
+        const SHOWN: usize = 8;
+        let mut names: Vec<&str> = unchecked.keys().take(SHOWN).copied().collect();
+        let more = format!("and {} more", unchecked.len() - names.len());
+        if unchecked.len() > SHOWN {
+            names.push(&more);
+        }
+        warnings.push(format!(
+            "{} earlier finding(s) are not in the later report and are not counted as resolved, because it does not show that their \
+             probe targets were checked in full: {}.",
+            unchecked.values().sum::<usize>(),
+            names.join(", ")
+        ));
     }
     if !hidden.is_empty() {
         warnings.push(format!(
