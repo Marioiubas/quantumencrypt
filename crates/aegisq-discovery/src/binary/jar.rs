@@ -88,7 +88,8 @@ fn scan_prefix(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mu
     if bytes.iter().all(|&b| b == 0) {
         return;
     }
-    let not_read = format_args!("{} bytes before the first entry were not analysed", bytes.len());
+    let len = bytes.len();
+    let not_read = format_args!("{len} bytes before the first entry were not analysed");
     if session.prefixes >= MAX_PREFIXES {
         return session.not_analysed(rel_path, 1, not_read);
     }
