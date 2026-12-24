@@ -80,7 +80,7 @@ pub(crate) enum Algo {
     RsaBits,
     /// A generic EC key on the curve in the `alg` capture group.
     EcCurve,
-    /// A `:`/`,`-separated list of TLS groups in the `list` capture group.
+    /// An OpenSSL list of TLS groups in the `list` capture group.
     GroupList,
     /// Like `Capture`, but a bare hash means "signature chosen by the key".
     KeyDependentSignature,
@@ -150,8 +150,9 @@ fn aes_unknown() -> Algorithm {
 fn aes_ecb() -> Algorithm {
     alg::aes(None, Some("ecb"))
 }
-fn ml_kem_768() -> Algorithm {
-    alg::ml_kem(768)
+/// ML-KEM where the parameter set is not in the matched text.
+fn ml_kem_unknown() -> Algorithm {
+    alg::ml_kem(0)
 }
 
 /// Ordered most-specific first: on a given line, the first rule to report an
@@ -177,7 +178,7 @@ static RULES: &[Rule] = &[
     rule!(
         "py.crypto.cipher",
         PY,
-        r"algorithms\.(?P<alg>AES(?:128|256)?|TripleDES|Blowfish|ARC4|ChaCha20|CAST5|SEED|IDEA)\b",
+        r"algorithms\.(?P<alg>AES(?:128|256)?|TripleDES|Blowfish|ARC4|ChaCha20|CAST5|SEED|IDEA|RC2|SM4|Camellia)\b",
         Algo::Capture,
         ENC,
         H
@@ -195,9 +196,7 @@ static RULES: &[Rule] = &[
     rule!(
         "py.hmac.hash",
         PY,
-        // Not sha384: the name classifier reads `hmac-sha384` as SHA-3; such
-        // a call is reported by `py.hmac` as HMAC.
-        r#"\bhmac\.(?:new|digest)\([^)]*?(?:hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha512|sha3_256|sha3_512)\b|['"](?P<alg2>md5|sha1|sha224|sha256|sha512)['"])"#,
+        r#"\bhmac\.(?:new|digest)\([^)]*?(?:hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512)\b|['"](?P<alg2>md5|sha1|sha224|sha256|sha384|sha512)['"])"#,
         Algo::Template("hmac-{alg}"),
         INT,
         H
@@ -206,16 +205,22 @@ static RULES: &[Rule] = &[
     rule!(
         "py.hashlib",
         PY,
-        r"hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512|blake2b|blake2s)\(",
+        r"hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_224|sha3_256|sha3_384|sha3_512|blake2b|blake2s)\(",
         Algo::Capture,
         INT,
         H
     ),
-    rule!("py.crypto.hashes", PY, r"hashes\.(?P<alg>MD5|SHA1|SHA224|SHA256|SHA384|SHA512|SHA3_256|SHA3_512)\(", Algo::Capture, INT, M),
+    rule!(
+        "py.crypto.hashes",
+        PY,
+        r"hashes\.(?P<alg>MD5|SHA1|SHA224|SHA256|SHA384|SHA512|SHA512_224|SHA512_256|SHA3_224|SHA3_256|SHA3_384|SHA3_512|SM3)\(",
+        Algo::Capture,
+        INT,
+        M
+    ),
     // A hash passed or stored as a value (`hashlib.sha256`, `hashes.SHA256`)
     // still decides the algorithm; after the call rules, so a call keeps
-    // their confidence. SHA-2 is named `sha-<bits>`: `sha384` would read as
-    // SHA-3 to the name classifier.
+    // their confidence.
     rule!("py.hashlib.ref.sha2", PY, r"\bhashlib\.sha(?P<alg>224|256|384|512)\b", Algo::Template("sha-{alg}"), INT, M),
     rule!(
         "py.hashlib.ref",
@@ -289,15 +294,26 @@ static RULES: &[Rule] = &[
         H
     ),
     rule!("go.tls.curve", GO, r"tls\.(?P<alg>X25519MLKEM768|X25519|CurveP256|CurveP384|CurveP521)\b", Algo::Capture, KEX, H),
-    rule!("go.hash", GO, r"\b(?P<alg>md5|sha1|sha256|sha512)\.(?:New|Sum\d*)\(", Algo::Capture, INT, H),
+    // The packages `sha256` and `sha512` also hold SHA-224, SHA-384 and
+    // SHA-512/t: `sha512.New384`, `sha256.Sum224`.
     rule!(
-        "go.hmac.hash",
+        "go.hash.variant",
         GO,
-        r"hmac\.New\(\s*(?P<alg>md5|sha1|sha256|sha512)\.New(?:384|512_224|512_256)?\b",
-        Algo::Template("hmac-{alg}"),
+        r"\bsha256\.(?:New|Sum)(?P<alg>224)\(|\bsha512\.(?:New|Sum)(?P<alg2>384|512_224|512_256)\(",
+        Algo::Template("sha-{alg}"),
         INT,
         H
     ),
+    rule!("go.hash", GO, r"\b(?P<alg>md5|sha1|sha256|sha512)\.(?:New|Sum(?:256|512)?)\(", Algo::Capture, INT, H),
+    rule!(
+        "go.hmac.variant",
+        GO,
+        r"hmac\.New\(\s*(?:sha256\.New(?P<alg>224)|sha512\.New(?P<alg2>384|512_224|512_256))\b",
+        Algo::Template("hmac-sha-{alg}"),
+        INT,
+        H
+    ),
+    rule!("go.hmac.hash", GO, r"hmac\.New\(\s*(?P<alg>md5|sha1|sha256|sha512)\.New\b", Algo::Template("hmac-{alg}"), INT, H),
     rule!("go.hmac", GO, r"hmac\.New\(", Algo::Template("hmac"), INT, M),
     rule!("go.3des", GO, r"des\.NewTripleDESCipher\(", Algo::Fixed(alg::triple_des), ENC, H),
     rule!("go.des", GO, r"des\.NewCipher\(", Algo::Fixed(alg::des), ENC, H),
@@ -422,7 +438,7 @@ static RULES: &[Rule] = &[
     rule!("cs.symmetric", CS, r"\b(?P<alg>TripleDES|DES|RC2)\.Create\(", Algo::Capture, ENC, H),
     rule!("cs.ecb", CS, r"CipherMode\.ECB\b", Algo::Fixed(aes_ecb), ENC, M),
     rule!("cs.aes", CS, r"\bAes\.Create\(|\bnew\s+AesGcm\(", Algo::Fixed(aes_unknown), ENC, M),
-    rule!("cs.mlkem", CS, r"\bMLKem\.(?:GenerateKey|ImportEncapsulationKey)", Algo::Fixed(ml_kem_768), KEX, M),
+    rule!("cs.mlkem", CS, r"\bMLKem\.(?:GenerateKey|ImportEncapsulationKey)", Algo::Fixed(ml_kem_unknown), KEX, M),
     // ---------------- Solidity -------------------------------------------------
     rule!(
         "sol.ecrecover",
@@ -508,7 +524,8 @@ fn algorithms_for(c: &Compiled, caps: &regex::Captures) -> Vec<(Algorithm, bool)
         Algo::GroupList => {
             let mut seen_pq = false;
             let mut out = Vec::new();
-            for g in get("list").unwrap_or("").split([':', ',']) {
+            let list = alg::tls_group_list(get("list").unwrap_or(""));
+            for g in &list.names {
                 for a in alg::identify_all(g) {
                     let fallback = seen_pq && !a.status.is_pq_safe();
                     seen_pq |= a.status.is_pq_safe();
@@ -926,6 +943,46 @@ mod tests {
         assert_eq!(names(Lang::CSharp, "var h = MD5.Create();"), ["MD5"]);
     }
 
+    /// C1-F2, C1-F7, C1-F8, C1-F9: what the rules take from a call is what
+    /// the call says.
+    #[test]
+    fn rules_keep_the_variant_the_call_names() {
+        let go = |src| names(Lang::Go, src);
+        assert_eq!(go("h := sha512.New512_256()"), ["SHA-512/256"]);
+        assert_eq!(go("h := sha512.Sum384(b)"), ["SHA-384"]);
+        assert_eq!(go("h := sha256.New224()"), ["SHA-224"]);
+        assert_eq!(go("h := sha256.Sum256(b)"), ["SHA-256"]);
+        assert_eq!(go("m := hmac.New(sha512.New384, k)"), ["HMAC-SHA-384"]);
+        assert_eq!(go("m := hmac.New(sha512.New512_224, k)"), ["HMAC-SHA-512/224"]);
+
+        let cs = |src| names(Lang::CSharp, src);
+        assert_eq!(cs("MLKem.GenerateKey(MLKemAlgorithm.MLKem1024)"), ["ML-KEM-1024"]);
+        assert_eq!(cs("MLKem.GenerateKey(alg)"), ["ML-KEM"], "no guessed parameter set");
+
+        let py = |src| names(Lang::Python, src);
+        assert_eq!(py("c = Cipher(algorithms.SM4(k), modes.CBC(iv))"), ["SM4"]);
+        assert_eq!(py("k = paramiko.DSSKey(filename=p)"), ["DSA"]);
+        assert_eq!(py("h = hashlib.sha3_224(b)"), ["SHA3-224"]);
+
+        let jvm = |src| names(Lang::Jvm, src);
+        for (name, want) in [("EC", "EC"), ("ElGamal", "ElGamal"), ("XDH", "XDH")] {
+            let src = format!("KeyPairGenerator.getInstance(\"{name}\")");
+            assert_eq!(names(Lang::Jvm, &src), [want]);
+        }
+        for (name, want) in [("MD2", "MD2"), ("SHA", "SHA-1"), ("SHA-512/256", "SHA-512/256")] {
+            let src = format!("MessageDigest.getInstance(\"{name}\")");
+            assert_eq!(names(Lang::Jvm, &src), [want]);
+        }
+        assert_eq!(jvm("Cipher.getInstance(\"RC2\")"), ["RC2"]);
+        assert!(!jvm("KeyAgreement.getInstance(\"ECCDHwithSHA384KDF\")").iter().any(|n| n.starts_with("SHA")));
+
+        let c = |list| scan_source(Lang::C, "f", &format!("SSL_CTX_set1_groups_list(ctx, \"{list}\");"));
+        let offered = |list| c(list).iter().map(|f| f.algorithm.as_ref().unwrap().name.clone()).collect::<Vec<_>>();
+        assert!(!offered("DEFAULT:-X25519MLKEM768").contains(&"X25519MLKEM768".to_string()));
+        assert_eq!(offered("X25519MLKEM768 / X25519"), ["X25519MLKEM768", "X25519"]);
+        assert!(c("*X25519MLKEM768 / *X25519")[1].fallback);
+    }
+
     /// DISCOVERY_ACCURACY_REPORT section 3.3: verification calls, HMAC and
     /// hash constructors, and key types the rules missed.
     #[test]
@@ -954,7 +1011,7 @@ mod tests {
         assert_eq!(py("SHA384: ClassVar[HashlibHash] = hashlib.sha384"), ["SHA-384"]);
         assert_eq!(py("SHA384: ClassVar[type[hashes.HashAlgorithm]] = hashes.SHA384"), ["SHA-384"]);
         assert_eq!(py("h = hashes.SHA3_384"), ["SHA3-384"]);
-        assert_eq!(py("hmac.new(key, msg, digestmod='sha384')"), ["HMAC"]);
+        assert_eq!(py("hmac.new(key, msg, digestmod='sha384')"), ["HMAC-SHA-384"]);
         assert_eq!(py("return hmac.new(key, msg, self.hash_alg).digest()"), ["HMAC"]);
         assert_eq!(py("hmac.new(key, msg, digestmod='sha1')"), ["HMAC-SHA-1"]);
         assert_eq!(py("hmac.digest(key, msg, 'sha256')"), ["HMAC-SHA-256"]);
