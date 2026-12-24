@@ -29,7 +29,14 @@ The reports are in docs/review/ai/2026-12-23/. The fixes make a new candidate, w
 - **Terraform**: `.tofu` and `.tf.json` are read, state backups under any name need `--include-tfstate`, and nothing is assumed about attributes missing from state.
 - **Probe**: a TLS group or TLS 1.2 is "not accepted" only when the server refuses it. A timeout, a reset or another failure is "not determined", with a warning, and counts as classical. TLS 1.2 is also asked for static RSA, DHE and CBC suites. Name lookups, SOCKS5 and STARTTLS exchanges end with the target's time budget. The certificate of a server whose handshake fails is reported, marked as not proven. Text from servers and proxies is cleaned everywhere, with the proxy's credentials masked. The allow-list refuses unspecified, multicast and broadcast hosts in every spelling, and its errors do not repeat values.
 - **Look-alike names**: a name that only contains the name of a hybrid (`notX25519MLKEM768`) is unknown, not post-quantum.
-- **A scan that was complete can now be incomplete**, and then fails a gate with `--fail-on`: repositories with `*.tfvars` or `terragrunt.hcl`, images whose manifest does not match its digest, signed JARs (their PKCS#7 signature files are not read), and key files in forms AegisQ does not read.
+- **Source code** written in ways that are common, or easy to choose, was missed or misread:
+  - code after a comment on the same line, calls wrapped at the dot, code in a Python f-string, template literals without a substitution, C# `@"…"`, lone carriage returns and Java's `\u000a`;
+  - numbers such as `1_024`, `0x400`, `1024u32` and `4096 // 4`, and a key size after a nested object or next to a larger one;
+  - a name bound again by a comprehension, `with`, an import, a pattern or a lambda parameter, which kept its first value.
+- **RSA key generation** whose size AegisQ cannot read is reported as RSA of unknown size in Go, Java (`RSAKeyGenParameterSpec`), node-forge, PyCryptodome, OpenSSL, Ruby and PHP too, so `--fail-on` can fail where it passed. A name AegisQ does not know, in a call that is certainly one of a cryptographic API, is a finding of status unknown.
+- **Parser limits**: the 2 MiB limit is checked on the decoded text, the text rendered for one file is bounded, and the silent limit of 256 wrapper functions per file is gone. Past a limit the file falls back to line rules and is counted.
+- **Evidence** of a chained call has no space before the dot, and a match in a chain is reported on its own line.
+- **A scan that was complete can now be incomplete**, and then fails a gate with `--fail-on`: source code with NUL bytes, repositories with `*.tfvars` or `terragrunt.hcl`, images whose manifest does not match its digest, signed JARs (their PKCS#7 signature files are not read), and key files in forms AegisQ does not read.
 
 ### Security qualification: a frozen candidate, and which fuzzing hours count
 

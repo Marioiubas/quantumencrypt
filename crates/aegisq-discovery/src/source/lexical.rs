@@ -250,7 +250,7 @@ impl Lexer<'_> {
         }
         // Part of a longer expression: its value is not known.
         if !ops.is_empty() && !continues(&self.b[last..end], self.lang) {
-            if let Some(v) = evaluate(terms, ops) {
+            if let Some(v) = evaluate(terms, ops, self.lang) {
                 self.put(i..last, v.to_string().as_bytes(), true);
                 return last;
             }
@@ -400,16 +400,21 @@ pub(super) fn continues(rest: &[u8], lang: Lang) -> bool {
     }
 }
 
-/// The value of `terms` joined by `ops`, with the usual precedence. `None`
-/// for what is not a whole number in every language, or does not fit.
-fn evaluate(mut terms: Vec<u64>, mut ops: Vec<&'static str>) -> Option<u64> {
+/// The value of `terms` joined by `ops`, with the precedence of `lang`: Go
+/// shifts bind as tightly as `*`, elsewhere they come last. `None` for what
+/// is not a whole number in every language, or does not fit.
+fn evaluate(mut terms: Vec<u64>, mut ops: Vec<&'static str>, lang: Lang) -> Option<u64> {
     // Right to left: powers bind tighter on their right.
     while let Some(i) = ops.iter().rposition(|o| *o == "**") {
         terms[i] = terms[i].checked_pow(u32::try_from(terms[i + 1]).ok()?)?;
         terms.remove(i + 1);
         ops.remove(i);
     }
-    for level in [&["*", "/", "//", "%"][..], &["+", "-"], &["<<", ">>"]] {
+    let levels: [&[&str]; 3] = match lang {
+        Lang::Go => [&["*", "/", "%", "<<", ">>"], &["+", "-"], &[]],
+        _ => [&["*", "/", "//", "%"], &["+", "-"], &["<<", ">>"]],
+    };
+    for level in levels {
         while let Some(i) = ops.iter().position(|o| level.contains(o)) {
             let (a, b) = (terms[i], terms[i + 1]);
             terms[i] = match ops[i] {
@@ -764,6 +769,9 @@ mod tests {
             (Lang::Python, "f(4096 // n, 4096 / 3)", "f(4096 // n, 4096 / 3)"),
             (Lang::Rust, "f(r#\"DES\"#, 1024u32, 'a', &'a x)", "f(  \"DES\" ,    1024, 'a', &'a x)"),
             (Lang::Go, "f(02000, 1<<10)", "f( 1024,  1024)"),
+            // Shifts come first in Go, last elsewhere.
+            (Lang::Go, "f(1<<10+1)", "f(   1025)"),
+            (Lang::C, "f(1<<10+1)", "f(   2048)"),
             (Lang::C, "f(L\"DES\", 0x400UL, 1'024)", "f( \"DES\",    1024,  1024)"),
             (Lang::Jvm, "f(\\u0022MD5\\u0022, 1024L)", "f(     \"MD5\"     ,  1024)"),
             (Lang::Js, "f(99999999999999999999999, 0x, 1.5)", "f(99999999999999999999999, 0x, 1.5)"),
