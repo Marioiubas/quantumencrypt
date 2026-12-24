@@ -558,6 +558,7 @@ fn classify(d: &Declared, from_state: bool) -> Classified {
             let spec = spec_or_default(d, &["key_spec", "customer_master_key_spec"], Some("SYMMETRIC_DEFAULT"), &mut notes);
             defaulted = notes.len() > n && spec.is_some();
             let alg = spec.as_deref().and_then(|s| kms_names::identify(KmsProvider::Aws, s)).map(|a| kms_names::for_usage(a, usage));
+            notes.extend(spec.as_deref().and_then(|s| kms_names::note(KmsProvider::Aws, s)).map(str::to_string));
             (alg, usage, spec)
         }
         "google_kms_crypto_key" => {

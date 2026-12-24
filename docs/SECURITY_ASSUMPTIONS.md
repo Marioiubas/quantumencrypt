@@ -8,10 +8,10 @@ AegisQ's priorities are only as good as their inputs. This document lists every 
 |---|---|---|
 | `classically-broken` | Broken, or disallowed by NIST SP 800-131A / FIPS 186-5, **today** | MD5, SHA-1 (signatures and hashes), DES, 3DES, RC4, Blowfish, RSA/DH < 2048 bits, DSA, AES-ECB, SSLv3, TLS 1.0/1.1 |
 | `quantum-vulnerable` | Broken in polynomial time by Shor's algorithm on a CRQC | RSA ≥ 2048, finite-field DH, ECDSA, ECDH, Ed25519/Ed448, X25519/X448, secp256k1 |
-| `reduced-margin` | No efficient quantum attack, but a margin that some policies reject | AES-128 (NIST Category 1, but CNSA 2.0 requires AES-256), SHA-224, HMAC-SHA-1, UMAC-64 |
+| `reduced-margin` | No efficient quantum attack, but a margin that some policies reject | AES-128 (NIST Category 1, but CNSA 2.0 requires AES-256), SHA-224, SHA-512/224, HMAC-SHA-1, UMAC (its key is a 128-bit AES key), SHAKE128, and the drafts that FIPS 203 to 205 replaced (Kyber, Dilithium, SPHINCS+, Falcon) |
 | `hybrid-pq` | Classical and post-quantum combined; secure if either component holds | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, mlkem768x25519-sha256, sntrup761x25519-sha512 |
-| `quantum-resistant` | Standardised PQ, or symmetric/hash primitives with ≥ 192-bit keys or ≥ 256-bit digests | ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205), FN-DSA, AES-192/256, ChaCha20-Poly1305, SHA-256+, SHA-3 |
-| `unknown` | Not enough evidence, e.g. `AES` with no key size, or `createSign('SHA256')` where the key type decides | — |
+| `quantum-resistant` | PQ standardised by NIST or selected for a standard, or symmetric/hash primitives with ≥ 192-bit keys or ≥ 256-bit digests | ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205), FN-DSA (selected by NIST; no FIPS 206 was published when this was written), AES-192/256, ChaCha20-Poly1305, SHA-256+, SHA-3 |
+| `unknown` | Not enough evidence, e.g. `AES` with no key size, `createSign('SHA256')` where the key type decides, a name with a part AegisQ does not know (`SHA256withFOO`), or a scheme it does not rate (HQC, FrodoKEM, Classic McEliece, LMS, XMSS) | — |
 
 Notes:
 

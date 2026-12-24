@@ -98,11 +98,11 @@ NIST IR 8547 in its final form is dated October 2026 (CSRC lists it as published
 
 The example timeline packs in `examples/policies/` (workstream 05-04) were written by an agent from the primary sources, read on 2026-12-07. **No entry has been verified by a person**: every `verified_by` is empty, every output names the pack UNREVIEWED, and `cargo xtask policy-packs --release` fails until a person has checked each entry. Every entry quotes the sentence it rests on; a check of the quotes against the agent's own text extraction of each source found them verbatim, but that is not verification.
 
-Unverified, entry by entry (15 entries):
+Unverified, entry by entry (30 entries; 15 of them are of 2026-12-23 and 2026-12-24, after the review in `docs/review/ai/2026-12-23/policy-packs.md`, which found that a weaker key passed where a stronger one failed):
 
-- `nist-ir-8547.toml` (6 entries): deprecation after 2030 and disallowance after 2035 of quantum-vulnerable signatures (Sec. 4.1.1), key establishment (Sec. 4.1.2) and other public-key uses (Sec. 4), from the final NIST IR 8547 PDF.
-- `cnsa-2.0.toml` (6 entries): the December 31, 2030 and December 31, 2031 dates and the CNSA 2.0 algorithm table, from the CNSA 2.0 FAQ. The PDF host refused a direct download, so the text was read through a PDF-to-text conversion and needs checking against the PDF. The FAQ has no version date. The 2030 rule is an interpretation: the source's date is about equipment and services that cannot support CNSA 2.0.
-- `eu-pqc-roadmap.toml` (3 entries): the end-2030 (high-risk use cases, software and firmware upgrades) and end-2035 (medium-risk use cases) milestones, from Part 1, Version 1.1 (11.06.2025). The EU page was updated in September 2026; whether a later version or a Part 2 changes these dates has not been checked.
+- `nist-ir-8547.toml` (10 entries): deprecation after 2030 and disallowance after 2035 of quantum-vulnerable signatures (Sec. 4.1.1), key establishment (Sec. 4.1.2) and other public-key uses (Sec. 4), from the final NIST IR 8547 PDF. The entries for keys that are already classically broken and for SSL and TLS before 1.2 are an interpretation: Tables 2 and 4 start at 112 bits of security.
+- `cnsa-2.0.toml` (12 entries): the December 31, 2030 and December 31, 2031 dates and the CNSA 2.0 algorithm table, from the CNSA 2.0 FAQ, "October 2026 Ver. 2.2" (U/OO/6072712-26, PP-26-3194, 31 pages, SHA-256 `bc430341c4ae2ca9af723dc4425a05f2d6dfc8e401bf36c3827e17b01362c60d`). The PDF host refused a direct download, so the file came through a fetching service: compare its hash with a copy from the host. The six entries of 2026-12-23 rest on the quotes and page numbers in the review of that date, not on a new reading. The 2030 rules are an interpretation: the source's date is about equipment and services that cannot support CNSA 2.0.
+- `eu-pqc-roadmap.toml` (8 entries): the end-2030 (high-risk use cases, software and firmware upgrades) and end-2035 (medium-risk use cases) milestones, from Part 1, Version 1.1 (11.06.2025). The EU page was updated in September 2026; whether a later version or a Part 2 changes these dates has not been checked.
 
 Left out, because the date was not in a primary source that was read, or could not be mapped without guessing:
 
@@ -110,7 +110,7 @@ Left out, because the date was not in a primary source that was read, or could n
 - NIST's 112-bit symmetric standards that "will be disallowed in 2030": the sentence does not say whether that is the start or the end of 2030;
 - SHA-1 after 2030 (NIST IR 8547 footnote 4): not a post-quantum transition date;
 - CNSA 2.0's January 1, 2027 date for new acquisitions, late-2027 archiving of product certificates, and the 2027 date for roots of trust in new products: procurement and product dates a scan cannot see;
-- CNSA 2.0's position on SHA-3 and SHAKE as general-purpose hashes: the converted text of that answer was not clean enough to quote;
+- CNSA 2.0's position on LMS and XMSS (any parameter choice is accepted for signing software and firmware, but not HSS and XMSS^MT, p. 11), and on the hashes inside HMAC, HKDF and PBKDF2 (p. 14): AegisQ does not tell these apart;
 - the EU roadmap's 31.12.2026 milestone (organisational First Steps) and its low-risk use cases ("as much as feasible" by 31.12.2035).
 
 ## Recommendation

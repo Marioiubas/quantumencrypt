@@ -214,6 +214,98 @@ fn eu_roadmap_medium_risk_after_2035_and_high_risk_only_in_named_scopes() {
     assert!(hits.iter().all(|e| e["state"] == "violation" && e["finding"]["scope"] == "Archive protection"), "{hits:#?}");
 }
 
+/// The states of `pack` on a scan of `files`, with `aegisq.toml` scopes.
+fn check_project(pack: &str, as_of: &str, files: &[(&str, &str)]) -> Vec<(String, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let report = dir.path().join("report.json");
+    let (root, report) = (dir.path().to_str().unwrap(), report.to_str().unwrap());
+    expect(&["scan", root, "--format", "json", "--output", report], 0);
+    let out = aegisq(&["policy", "check", "--policy", pack, report, "--as-of", as_of, "--format", "json"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("policy check JSON");
+    states(&doc)
+}
+
+/// PP-F1: a key that is weak today has another status than the
+/// quantum-vulnerable one the deadlines match, and used to pass.
+#[test]
+fn a_weaker_key_does_not_pass_where_a_stronger_one_fails() {
+    let sha1_certificate = include_str!("fixtures/rsa2048-sha1-cert.pem");
+    let cases: [(&str, &str); 6] = [
+        ("cert.pem", sha1_certificate),
+        ("k.py", "k = rsa.generate_private_key(public_exponent=65537, key_size=1024)\n"),
+        ("k.py", "k = rsa.generate_private_key(public_exponent=65537, key_size=2048)\n"),
+        ("K.java", "class K { void k() { KeyPairGenerator.getInstance(\"DSA\"); } }\n"),
+        ("nginx.conf", "ssl_ecdh_curve X25519;\n"),
+        ("sshd_config", "KexAlgorithms diffie-hellman-group1-sha1\n"),
+    ];
+    for pack in PACKS {
+        for (path, text) in cases {
+            let found = check_project(pack, "2036-01-01", &[(path, text)]);
+            assert!(found.iter().any(|(_, state)| state == "violation"), "{pack} passes {text}");
+        }
+        // No version before TLS 1.2 has a post-quantum key exchange.
+        let found = check_project(pack, "2036-01-01", &[("nginx.conf", "ssl_protocols TLSv1.1;\n")]);
+        assert!(found.iter().any(|(rule, state)| rule.contains("old-protocol") && state == "violation"), "{pack}: {found:?}");
+    }
+}
+
+/// PP-F2: the rule asked for a usage that no detector reports.
+#[test]
+fn the_software_upgrade_rule_matches_signatures_in_a_firmware_scope() {
+    let scopes = "[[scope]]\nname = \"Firmware signing\"\npaths = [\"fw/**\"]\n";
+    let sign = "sig = key.sign(m, ec.ECDSA(hashes.SHA256()))\n";
+    let weak = "k = rsa.generate_private_key(public_exponent=65537, key_size=1024)\n";
+    let files = [("aegisq.toml", scopes), ("fw/sign.py", sign), ("fw/old.py", weak), ("web/sign.py", sign)];
+    let found = check_project(EU, "2031-01-01", &files);
+    let hits = |rule: &str| found.iter().filter(|(r, s)| r == rule && s == "violation").count();
+    assert_eq!(hits("eu-roadmap-software-upgrades"), 1, "{found:?}");
+    assert_eq!(hits("eu-roadmap-software-upgrades-weaker-key"), 1, "{found:?}");
+}
+
+/// PP-F3 and PP-F4: what the CNSA 2.0 table leaves out does not pass, and
+/// what it lists does.
+#[test]
+fn the_cnsa_pack_flags_what_the_suite_does_not_hold() {
+    let hash = |name: &str| format!("class H {{ void h() {{ MessageDigest.getInstance(\"{name}\"); }} }}\n");
+    let oqs = |kind: &str, name: &str| format!("k = oqs.{kind}(\"{name}\")\n");
+    let cipher = |name: &str| format!("class C {{ void c() {{ Cipher.getInstance(\"{name}\"); }} }}\n");
+    let outside = [
+        ("H.java", hash("SHA-1"), "cnsa2-sha-384-or-512"),
+        ("H.java", hash("MD5"), "cnsa2-sha-384-or-512"),
+        ("H.java", hash("SHA-512/256"), "cnsa2-sha-384-or-512"),
+        ("H.java", hash("SHA-512/224"), "cnsa2-sha-384-or-512"),
+        ("H.java", hash("SHA3-384"), "cnsa2-no-sha-3"),
+        ("C.java", cipher("ChaCha20-Poly1305"), "cnsa2-other-ciphers"),
+        ("C.java", cipher("DESede/CBC/PKCS5Padding"), "cnsa2-other-ciphers"),
+        ("k.py", oqs("Signature", "SLH-DSA-SHA2-256s"), "cnsa2-other-post-quantum"),
+        ("k.py", oqs("Signature", "Falcon-1024"), "cnsa2-other-post-quantum"),
+        ("k.py", oqs("Signature", "Dilithium5"), "cnsa2-other-post-quantum"),
+        ("k.py", oqs("KeyEncapsulation", "Kyber1024"), "cnsa2-other-post-quantum"),
+        ("k.py", oqs("Signature", "ML-DSA-65"), "cnsa2-ml-dsa-87-only"),
+        ("k.py", oqs("KeyEncapsulation", "ML-KEM-768"), "cnsa2-ml-kem-1024-only"),
+    ];
+    for (path, text, rule) in &outside {
+        let found = check_project(CNSA, "2032-01-01", &[(path, text)]);
+        assert!(found.iter().any(|(r, s)| r == rule && s == "violation"), "{text}: {found:?}");
+    }
+    let inside = [
+        ("H.java", hash("SHA-384")),
+        ("H.java", hash("SHA-512")),
+        ("C.java", cipher("AES_256/GCM/NoPadding")),
+        ("k.py", oqs("Signature", "ML-DSA-87")),
+        ("k.py", oqs("KeyEncapsulation", "ML-KEM-1024")),
+    ];
+    for (path, text) in &inside {
+        let found = check_project(CNSA, "2032-01-01", &[(path, text)]);
+        assert!(found.is_empty(), "{text}: {found:?}");
+    }
+}
+
 /// The algorithms of the findings a rule matched.
 fn algorithms(doc: &Value, rule: &str) -> Vec<String> {
     doc["entries"]

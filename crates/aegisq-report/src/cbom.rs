@@ -139,7 +139,9 @@ fn algorithm_properties(a: &Algorithm, usages: &[Usage]) -> Value {
     if let Some(b) = a.classical_bits {
         m.insert("classicalSecurityLevel".into(), json!(b));
     }
-    m.insert("nistQuantumSecurityLevel".into(), json!(a.nist_quantum_level));
+    if let Some(category) = a.nist_category() {
+        m.insert("nistQuantumSecurityLevel".into(), json!(category));
+    }
     Value::Object(m)
 }
 
