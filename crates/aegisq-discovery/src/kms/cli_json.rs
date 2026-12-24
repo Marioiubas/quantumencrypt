@@ -634,19 +634,29 @@ fn decode(bytes: &[u8]) -> String {
 fn read(text: &str) -> Read {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut read = Read::default();
-    let mut json = serde_json::Deserializer::from_str(text);
-    let mut parse = || -> Result<(), serde_json::Error> {
-        loop {
-            // `end` skips white space, and fails where another value begins.
-            if json.end().is_ok() {
-                return Ok(());
+    // Where each value ends, first: asking the reader of the values whether
+    // one more follows builds an error each time, which counts the lines from
+    // the start of the text.
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<serde::de::IgnoredAny>();
+    loop {
+        let start = values.byte_offset();
+        let Some(value) = values.next() else { return read };
+        let end = if value.is_ok() { values.byte_offset() } else { text.len() };
+        let json = &mut serde_json::Deserializer::from_str(&text[start..end]);
+        let error = match (Into(&mut read).deserialize(json), value) {
+            (Err(e), _) => {
+                let before = &text[..start];
+                let column = if e.line() == 1 { before.len() - before.rfind('\n').map_or(0, |i| i + 1) } else { 0 };
+                Some((before.matches('\n').count() + e.line(), column + e.column()))
             }
-            Into(&mut read).deserialize(&mut json)?;
+            (Ok(_), Err(e)) => Some((e.line(), e.column())),
+            (Ok(_), Ok(_)) => None,
+        };
+        if error.is_some() {
+            read.error = error;
+            return read;
         }
-    };
-    let error = parse().err().map(|e| (e.line(), e.column()));
-    read.error = error;
-    read
+    }
 }
 
 /// Words one of the three shapes must contain (a `/` may be written `\/`);
@@ -913,6 +923,22 @@ mod tests {
 
     fn row(d: &str, a: &str, u: &'static str, e: &str) -> (String, String, &'static str, String) {
         (d.to_string(), a.to_string(), u, e.to_string())
+    }
+
+    /// U4b-1: whether another value follows was asked in a way that read the
+    /// text from its start each time. Positions of errors stay those of the
+    /// whole text.
+    #[test]
+    fn many_values_in_a_row_are_read_in_linear_time() {
+        let started = std::time::Instant::now();
+        let text = format!("{}{{\"KeyMetadata\": {{\"KeyId\": \"k\", \"KeySpec\": \"RSA_2048\"}}}}", "{}\n".repeat(700_000));
+        let r = read(&text);
+        assert!(r.recognised() && r.error.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        for (text, at) in [("{}\n{} {\"a\" 1}", (2, 9)), ("{} {\"a\" 1}", (1, 9)), ("{}\n\n {\n\"a\" 1}", (4, 5)), ("{", (1, 1))] {
+            assert_eq!(read(text).error, Some(at), "{text:?}");
+        }
+        assert_eq!(read(" {} \n[] ").error, None);
     }
 
     #[test]

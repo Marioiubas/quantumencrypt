@@ -1148,7 +1148,8 @@ const MIN_RANDOM: usize = 16;
 
 /// Names of algorithms, protocols, modes, encodings and providers, lower
 /// case, without their sizes. A text made of these is shown whatever name it
-/// is given ([`is_algorithm_text`]).
+/// is given ([`is_algorithm_text`]). `confcmd` ends a directive of
+/// Apache httpd, `SSLOpenSSLConfCmd`, that looks random without it.
 static ALGORITHM_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
     "asymmetric symmetric usage purpose aead aeadwith aes aesni alg all and anon anonymous ansi any argon aria ascii ascon asn base bc bcfips bcrypt bf bike bip \
      bits blake blowfish bouncycastle brainpool brainpoolp bytes camellia cast cbc ccm cert cfb chacha cipher classic cmac com \
@@ -1159,7 +1160,7 @@ static ALGORITHM_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
      kangaroo kdf keccak kem kex key kmac kmacxof krb kw kwp kyber latin lea less libssh lms low mac mayo mceliece md medium mgf \
      mirath ml mldsa mlkem modp montgomery mqom mqv newhope nist nistp noise none nopadding ntru null oaep oaepwith ocb oct ofb \
      oid okp openpgp openssh openssl org padding parallel pbe pbes pbewith pbkdf pem perk picnic pkcs plus poly pq present prf \
-     prime private ps psk pss public rabbit rainbow raw rc renegotiation rijndael ripemd rmd rs rsa rsae rsaes rsassa ryde saber \
+     confcmd prime private ps psk pss public rabbit rainbow raw rc renegotiation rijndael ripemd rmd rs rsa rsae rsaes rsassa ryde saber \
      salsa scrypt scsv sdith seclevel secp secret sect seed serpent sha shake sidh sig sign signature sike simon simple siv sk \
      skein slh slhdsa slip sm snova sntrup speck sphincs spki sqisign srp ssh ssl streebog strength strict suite sunec sunjce \
      sunrsasign tdea tdes tdh threefish tiger tls triple tripledes trivium tuple turbo turboshake twofish umac unwrap uov utf \

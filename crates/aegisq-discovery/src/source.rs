@@ -1000,20 +1000,21 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
     scan
 }
 
+/// The longest opening of a string literal that [`opens_literal`] follows.
+const MAX_OPENING: usize = 32;
+
 /// Whether byte `o` of `src` is the opening quote of a string literal: the
 /// literal starts at `o` (after a prefix such as `b`, `r#`, `@` or `$`, or
 /// the other quotes of a triple-quoted string), or the quote sits just
 /// outside a literal's range.
 fn opens_literal(a: &crate::ast::Analysis, src: &[u8], o: usize) -> bool {
-    if !a.in_string_literal(o) {
+    let Some(start) = a.literal_start(o) else {
         return !a.is_inert(o) && a.in_string_literal(o + 1);
-    }
+    };
     let opener = |c: u8| c.is_ascii_alphabetic() || matches!(c, b'@' | b'$' | b'#') || Some(&c) == src.get(o);
-    let mut k = o;
-    while k > 0 && a.in_string_literal(k - 1) && opener(src[k - 1]) {
-        k -= 1;
-    }
-    k == 0 || !a.in_string_literal(k - 1)
+    // Quotes, prefix and the `#` of Rust: no more than this. A long string of
+    // letters and quotes must not be read back to its start for each match.
+    o - start <= MAX_OPENING && src[start..o].iter().all(|c| opener(*c))
 }
 
 #[cfg(test)]
@@ -1120,6 +1121,18 @@ mod tests {
         }
         // A comment line stays inert however long it is.
         assert!(names(Lang::Js, &format!("// {pad}{call}")).is_empty());
+    }
+
+    /// U2b-2: every match in one long string of names and quotes was traced
+    /// back to the start of the string.
+    #[test]
+    #[cfg(feature = "ast")]
+    fn a_long_string_full_of_quoted_names_is_read_in_linear_time() {
+        let src = format!("const s = \"{}\";\ncrypto.createHash('md5');\n", "'rsa'".repeat(200_000));
+        let started = std::time::Instant::now();
+        let f = crate::scan_bytes("a.js", src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, &mut Default::default());
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        assert!(f.iter().any(|f| f.location.line == Some(2)), "{f:?}");
     }
 
     #[test]

@@ -969,7 +969,7 @@ impl Rebound {
             LazyLock::new(|| Regex::new(r"\bimport\s*\*|\b(?:globals|locals|vars|exec)\s*\(").expect("rebind any"));
         static PYTHON: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-                r"(?m)^[ \t]*(?:from\s+[\w.]+\s+)?import\b\s*(\([^)]*\)|[^\n]*)|\bas\s+(\([^)]*\)|\w+)|(\w+)\s*:=|\b(?:def|class)\s+(\w+)|\bfor\s([^:\n]*?)\sin\b|^[ \t]*case\s([^\n]*)|^[ \t]*type\s+(\w+)",
+                r"(?m)^[ \t]*(?:from\s+[\w.]+\s+)?import\b\s*(\(|[^\n]*)|\bas\s+(\(|\w+)|(\w+)\s*:=|\b(?:def|class)\s+(\w+)|\bfor\s([^:\n]*?)\sin\b|^[ \t]*case\s([^\n]*)|^[ \t]*type\s+(\w+)",
             )
             .expect("rebind")
         });
@@ -985,9 +985,27 @@ impl Rebound {
             _ => return Rebound::default(),
         };
         let mut names = BTreeSet::new();
-        for caps in re.captures_iter(mask) {
+        // A list in brackets is read here and not by the pattern: with many
+        // brackets that never close, each search would read to the end.
+        let (mut from, mut open) = (0, false);
+        while let Some(caps) = re.captures_at(mask, from) {
+            let Some(whole) = caps.get(0) else { break };
+            from = whole.end().max(from + 1);
             for group in caps.iter().skip(1).flatten() {
-                names.extend(group.as_str().split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map(str::to_string));
+                let mut text = group.as_str();
+                if text == "(" {
+                    let rest = &mask[group.end()..];
+                    let close = if open { None } else { rest.find(')') };
+                    open = close.is_none();
+                    // Without an end, the names on its line.
+                    let len = close.unwrap_or_else(|| rest.find('\n').unwrap_or(rest.len()));
+                    text = &rest[..len];
+                    from = group.end() + len;
+                }
+                names.extend(text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map(str::to_string));
+            }
+            if from > mask.len() {
+                break;
             }
         }
         Rebound { any: lang == Lang::Python && PYTHON_ANY.is_match(mask), names }
@@ -1012,7 +1030,8 @@ struct Literal<'a> {
 /// plain).
 fn literal(s: &str) -> Option<Literal<'_>> {
     // Prefixes: Python (r, b, u, f), C# (@, $), Rust (r#, b).
-    let prefix_len = s.find(['"', '\'', '`']).filter(|&p| p <= 3)?;
+    // Looked for near the start only: `s` can be the rest of the file.
+    let prefix_len = s.bytes().take(4).position(|b| matches!(b, b'"' | b'\'' | b'`'))?;
     let prefix = &s[..prefix_len];
     if !prefix.chars().all(|c| matches!(c, 'r' | 'R' | 'b' | 'B' | 'u' | 'U' | '@' | '#')) {
         return None;
@@ -1376,6 +1395,8 @@ fn text_ranges(lang: Lang, text: &str) -> Vec<(Range<usize>, Class)> {
     let mut out = Vec::new();
     // Triple quotes with no closing one in the rest of the file.
     let mut unclosed: Vec<&[u8]> = Vec::new();
+    // No `*/` in the rest of the file either.
+    let mut open_comment = false;
     let mut line_start = 0usize;
     for line in text.split_inclusive('\n') {
         let end = line_start + line.len();
@@ -1395,8 +1416,11 @@ fn text_ranges(lang: Lang, text: &str) -> Vec<(Range<usize>, Class)> {
             if lang != Lang::Python && rest.starts_with(b"/*") {
                 // Over several lines only when it starts one: `/*` after
                 // code may be part of a regular expression.
-                let limit = if i == first { text.len() } else { end };
-                let stop = find(&bytes[i + 2..limit], b"*/").map_or(end, |p| i + 2 + p + 2);
+                let whole = i == first && !open_comment;
+                let limit = if whole { text.len() } else { end };
+                let found = find(&bytes[i + 2..limit], b"*/");
+                open_comment |= whole && found.is_none();
+                let stop = found.map_or(end, |p| i + 2 + p + 2);
                 out.push((i..stop, Class::Comment));
                 i = stop;
                 continue;
@@ -1926,6 +1950,36 @@ let i = Client::with_config(&config);
         let py = scan_source(Lang::Python, "a.py", cases[0].2, None);
         let providers: Vec<&str> = py.iter().map(|a| a.provider.as_deref().unwrap()).collect();
         assert_eq!(providers, ["google", "google", "ollama", "ollama", "cohere", "google", "google", "ollama", "google"]);
+    }
+
+    /// U5b-3: comments that never close, constants without a quote in the
+    /// rest of the file, and brackets that never close, many of each.
+    #[test]
+    fn repeated_open_ends_are_read_in_linear_time() {
+        let started = std::time::Instant::now();
+        let js = format!("new OpenAI();\n{}", "/*\n".repeat(500_000));
+        assert_eq!(scan_source(Lang::Js, "a.js", &js, None).len(), 1);
+        let py = format!("import openai\nU = open('u').read()\n{}", "OpenAI(base_url=U)\n".repeat(40_000));
+        assert!(!scan_source(Lang::Python, "a.py", &py, None).is_empty());
+        for word in ["as", "import"] {
+            assert!(Rebound::of(Lang::Python, &format!("{word} (\nx:=1\n").repeat(200_000)).contains("x"));
+        }
+        assert_eq!(literal(&"x".repeat(10_000_000)).map(|l| l.end), None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        // What the bounded reading still sees.
+        let r = Rebound::of(
+            Lang::Python,
+            "from m import (a,\n  b as c)\nwith f() as (d,\n e): pass\nimport g, h\nfrom k import (l, m\nn = 1\n",
+        );
+        for name in ["a", "b", "c", "d", "e", "g", "h", "l", "m"] {
+            assert!(r.contains(name), "{name}");
+        }
+        assert!(!r.contains("n"));
+        // A comment over lines still hides what is in it, before and after
+        // one that never closes.
+        let js = "/* new OpenAI();\n new OpenAI(); */\nnew OpenAI();\n/* open\nnew OpenAI();\n";
+        let lines: Vec<_> = scan_source(Lang::Js, "a.js", js, None).iter().map(|a| a.location.line).collect();
+        assert_eq!(lines, [Some(3), Some(5)]);
     }
 
     /// A Python import gate reads a bounded number of import statements and

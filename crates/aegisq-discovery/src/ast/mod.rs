@@ -450,6 +450,13 @@ impl Analysis {
         within(&self.literals, offset)
     }
 
+    /// Where the string literal that byte `offset` of the file lies in
+    /// begins.
+    pub(crate) fn literal_start(&self, offset: usize) -> Option<usize> {
+        let i = self.literals.partition_point(|r| r.end <= offset);
+        self.literals.get(i).map(|r| r.start).filter(|s| *s <= offset)
+    }
+
     /// Whether byte `offset` of the file lies in a comment (doc comments
     /// included).
     pub fn in_comment(&self, offset: usize) -> bool {

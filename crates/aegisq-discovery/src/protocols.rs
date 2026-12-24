@@ -434,6 +434,22 @@ mod tests {
     }
 
     /// U6-F11: a name that merely contains a hybrid's name was that hybrid.
+    /// U1b-8: `SSLOpenSSLConfCmd` was taken for random text and masked, so
+    /// the finding had another name than before.
+    #[test]
+    fn no_directive_that_is_read_looks_like_a_secret() {
+        let f = scan_tls("httpd.conf", "SSLOpenSSLConfCmd Curves X25519:secp256r1\n");
+        assert!(!f.is_empty());
+        for f in &f {
+            assert!(!format!("{} {} {:?}", f.name(), f.evidence, f.asset).contains("REDACTED"), "{f:?}");
+        }
+        // Every word in quotes in the code above, the directives among them.
+        let code = include_str!("protocols.rs").split("mod tests {").next().unwrap_or_default();
+        for word in code.split('"').skip(1).step_by(2).filter(|w| w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')) {
+            assert_eq!(aegisq_core::untrusted::safe_name(word), word);
+        }
+    }
+
     #[test]
     fn a_look_alike_of_a_hybrid_kex_name_is_unknown() {
         let pq = |name: &str| ssh_name("KexAlgorithms")(name).iter().any(|a| a.status.is_pq_safe());
