@@ -33,17 +33,22 @@
 //! walked as a stream, never extracted: the scan's [`Budget`] is charged for
 //! every byte the stream yields (so a gzip bomb stops at the scan's
 //! decompressed-byte cap) and a gzip stream may not inflate past the 100:1
-//! ratio of its compressed size. A gzip stream may have several members, and
-//! what follows an end-of-archive marker is read or counted. Files that no
+//! ratio of its compressed size, nor all levels of an artefact together past
+//! that of the artefact ([`Budget::start_artefact_of`]). A gzip stream may have
+//! several members, each of which is charged even when it is empty, and what
+//! follows an end-of-archive marker is read or counted. Files that no
 //! manifest names are scanned too. Every header's checksum is verified, GNU
-//! long names are read up to 4 KiB and PAX headers up to 64 KiB;
+//! long names are read up to 4 KiB and PAX headers, global ones too, up to
+//! 64 KiB. GNU tar, Python and Go do not give a member the same name for every
+//! mix of these headers: where they differ, that is counted (`Names::resolve`).
 //! a PAX `size` record or an old GNU sparse member stops the walk with a warning
 //! (AegisQ would otherwise read the member's data at a different offset than
 //! other tar readers). Member names are labels only
 //! (`image.tar!sha256:<layer>!etc/ssh/ssh_host_ed25519_key`), with control
 //! characters replaced and their length capped; they are never joined to a
 //! file-system path. Symbolic and hard links are recorded in the layer model
-//! (a link replaces what was at its path) but never followed.
+//! (a link replaces what was at its path) but never followed. A layer that is
+//! a JSON document, such as an attestation, is scanned as a file.
 //!
 //! Each regular member is read up to the text-member cap (2 MiB), or the
 //! artefact cap (64 MiB) when its first bytes are an artefact's (a nested
@@ -57,11 +62,12 @@
 //! Whiteouts are applied logically: a finding from a layer whose file a
 //! later layer deletes (`.wh.<name>`, or `.wh..wh..opq` for a directory) or
 //! replaces is kept, with a note that the file is not in the final file
-//! system but still ships in its layer. AI assets ([`scan_image_with_ai`],
+//! system but still ships in its layer. There is no such note when a hard link
+//! keeps the file under another name, or when a layer was not read whole. AI assets ([`scan_image_with_ai`],
 //! `aegisq scan --ai --image`) come from the same members through the same
 //! path, but get no such note yet.
 
-use super::archive::{self, clean, read_error, Member, Warnings};
+use super::archive::{self, clean, read_error, Claimed, Member, Warnings};
 use super::{jar, sniff, ArtefactKind, Budget, LimitExceeded, Limits, Scanned, Session, SNIFF_BYTES};
 use crate::{ScanOptions, ScanResult, ScanStats};
 use aegisq_core::Finding;
@@ -100,6 +106,10 @@ const MAX_LAYER_PATH: usize = 256;
 /// Gzip members read from one stream. A layer may hold one per file
 /// (eStargz), and each costs a new decoder however little it holds.
 const MAX_GZIP_MEMBERS: usize = 200_000;
+/// What opening one more gzip member is charged, in decompressed bytes: an
+/// empty one yields none, and 40 KB of them, compressed once more, kept a scan
+/// busy for seconds.
+const GZIP_MEMBER_COST: u64 = 512;
 /// A gzip stream may inflate to this much whatever its ratio: the zero
 /// blocks that pad a small tar to 10 KiB alone pass 100:1.
 const RATIO_FLOOR: u64 = 64 * 1024;
@@ -180,7 +190,8 @@ fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanRe
     session.honor_suppressions = opts.honor_suppressions;
     session.include_tfstate = opts.include_tfstate;
     session.ai = ai;
-    session.budget.start_artefact();
+    // The files of a layout directory add to its size as they are read.
+    session.budget.start_artefact_of(0);
     session.recognised += 1;
     let limits = opts.limits;
     let mut stats = ScanStats { files_seen: 1, ..ScanStats::default() };
@@ -205,6 +216,7 @@ fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanRe
         if !crate::fsread::read_rest(&file, max, &mut bytes).map_err(read_err)? {
             return Err(over(bytes.len() as u64));
         }
+        session.budget.start_artefact_of(bytes.len() as u64);
         let tar: Cow<[u8]> = match sniff(&bytes) {
             Some(ArtefactKind::Gzip) => Cow::Owned(inflate(&name, &bytes, &mut session).map_err(not_image)?),
             _ => Cow::Borrowed(&bytes),
@@ -215,7 +227,12 @@ fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanRe
         }
         index.report(&name, &mut session);
         let src = Source::Tar { bytes: &tar, index };
-        scan_as_image(&name, &src, 1, &mut stats, &mut session).map_err(not_image)?
+        let mut findings = scan_as_image(&name, &src, 1, &mut stats, &mut session).map_err(not_image)?;
+        if let Source::Tar { index, .. } = &src {
+            let index = matches!(tar, Cow::Borrowed(_)).then_some(index);
+            scan_beside(&name, &bytes, index, &mut stats, &mut session, &mut findings);
+        }
+        findings
     };
     session.handled += 1;
     stats.files_scanned = 1;
@@ -233,10 +250,10 @@ fn inflate(name: &str, bytes: &[u8], session: &mut Session) -> Result<Vec<u8>, S
     let compressed = Some(bytes.len() as u64);
     let meter = Meter::new(compressed, &session.budget);
     let mut out = Vec::new();
-    let read = Metered { inner: Gunzip::new(bytes), meter: &meter }.take(limits.max_artefact_bytes + 1).read_to_end(&mut out);
+    let read = Metered { inner: Gunzip::new(bytes, &meter), meter: &meter }.take(limits.max_artefact_bytes + 1).read_to_end(&mut out);
     let synced = meter.sync(&mut 0, &mut session.budget);
     if let Err(e) = read {
-        if let Some(why) = meter.reason(&limits, compressed) {
+        if let Some(why) = meter.reason() {
             return Err(why);
         }
         if out.len() < 512 {
@@ -258,11 +275,12 @@ fn inflate(name: &str, bytes: &[u8], session: &mut Session) -> Result<Vec<u8>, S
 struct Gunzip<'a> {
     member: Option<GzDecoder<&'a [u8]>>,
     members: usize,
+    meter: &'a Meter,
 }
 
 impl<'a> Gunzip<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
-        Gunzip { member: Some(GzDecoder::new(bytes)), members: 1 }
+    fn new(bytes: &'a [u8], meter: &'a Meter) -> Self {
+        Gunzip { member: Some(GzDecoder::new(bytes)), members: 1, meter }
     }
 }
 
@@ -287,6 +305,7 @@ impl Read for Gunzip<'_> {
             if self.members > MAX_GZIP_MEMBERS {
                 return Err(archive::fixed("the gzip stream has too many members"));
             }
+            self.meter.charge(GZIP_MEMBER_COST)?;
             self.member = Some(GzDecoder::new(rest));
         }
         Ok(0)
@@ -300,7 +319,7 @@ impl Read for Gunzip<'_> {
 pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
     let depth = session.depth + 1;
     if kind == ArtefactKind::Gzip {
-        match gzip_holds_tar(bytes) {
+        match gzip_holds_tar(bytes, session) {
             Ok(true) => {}
             Ok(false) => return None,
             Err(why) => {
@@ -308,7 +327,8 @@ pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut
                 return None;
             }
         }
-        let findings = walk_members(rel_path, Gunzip::new(bytes), Some(bytes.len() as u64), depth, stats, session)?;
+        let mut findings = walk_members(rel_path, Stream::Gzip(bytes), depth, stats, session)?;
+        scan_beside(rel_path, bytes, None, stats, session, &mut findings);
         return Some(Scanned { kind: KIND_GZIP, findings });
     }
     let index = match index_tar(bytes, session.budget.limits()) {
@@ -318,12 +338,14 @@ pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut
             return None;
         }
     };
-    if let Some(format) = detect(&index.members) {
-        let src = Source::Tar { bytes, index };
+    let src = Source::Tar { bytes, index };
+    let format = if let Source::Tar { index, .. } = &src { detect(&index.members) } else { None };
+    if let Some(format) = format {
         match scan_as_image(rel_path, &src, depth, stats, session) {
-            Ok(findings) => {
+            Ok(mut findings) => {
                 if let Source::Tar { index, .. } = &src {
                     index.report(rel_path, session);
+                    scan_beside(rel_path, bytes, Some(index), stats, session, &mut findings);
                 }
                 return Some(Scanned { kind: KIND_IMAGE, findings });
             }
@@ -334,16 +356,51 @@ pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut
             Err(_) => {}
         }
     }
-    let findings = walk_members(rel_path, bytes, None, depth, stats, session)?;
+    let mut findings = walk_members(rel_path, Stream::Tar(bytes), depth, stats, session)?;
+    if let Source::Tar { index, .. } = &src {
+        scan_beside(rel_path, bytes, Some(index), stats, session, &mut findings);
+    }
     Some(Scanned { kind: KIND_TAR, findings })
+}
+
+/// Read the zip archive that `bytes`, a tar with the members `index` or a gzip
+/// stream, are as well: what comes before one is no matter to its readers, and
+/// a tar or gzip header has room for it. One inside a member is read there.
+fn scan_beside(
+    rel_path: &str,
+    bytes: &[u8],
+    index: Option<&TarIndex>,
+    stats: &mut ScanStats,
+    session: &mut Session,
+    out: &mut Vec<Finding>,
+) {
+    let members: Vec<Range<usize>> = index.map(|i| i.files.iter().map(|(_, r)| r.clone()).collect()).unwrap_or_default();
+    if archive::holds_zip_outside(bytes, &members) {
+        let claimed = Claimed { end: bytes.len(), searched: false };
+        if let Some(found) = jar::scan_behind(rel_path, bytes, claimed, stats, session) {
+            session.keep(out, found.findings);
+        }
+    }
 }
 
 /// Whether a gzip stream's first 512 decompressed bytes are a tar header.
 /// `Err`: the stream cannot be read.
-fn gzip_holds_tar(bytes: &[u8]) -> Result<bool, String> {
+fn gzip_holds_tar(bytes: &[u8], session: &mut Session) -> Result<bool, String> {
+    let meter = Meter::new(Some(bytes.len() as u64), &session.budget);
     let mut block = Vec::with_capacity(512);
-    Gunzip::new(bytes).take(512).read_to_end(&mut block).map_err(|e| read_error(&e).to_string())?;
+    let read = Metered { inner: Gunzip::new(bytes, &meter), meter: &meter }.take(512).read_to_end(&mut block);
+    // The walk reads the block again, and charges it.
+    let synced = meter.sync(&mut (block.len() as u64), &mut session.budget);
+    read.map_err(|e| meter.reason().unwrap_or_else(|| read_error(&e).to_string()))?;
+    synced.map_err(|e| e.to_string())?;
     Ok(block.len() == 512 && is_tar_block(&block))
+}
+
+/// Whether `bytes` are a tar behind blocks of zeros, which `tar -i` skips. A
+/// sparse disk image starts with zeros too, so there must be a header.
+pub(crate) fn starts_with_zeros(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&0)
+        && bytes.iter().position(|&b| b != 0).is_some_and(|at| at >= 512 && bytes.get(at / 512 * 512..).is_some_and(is_tar_header))
 }
 
 /// A tar header block, or a block of zeros (an empty archive).
@@ -368,28 +425,21 @@ pub(crate) fn is_tar_header(b: &[u8]) -> bool {
 
 /// Walk a tar that is not an image, and scan each regular member with
 /// `depth` archives around it.
-fn walk_members(
-    archive: &str,
-    reader: impl Read,
-    compressed: Option<u64>,
-    depth: u32,
-    stats: &mut ScanStats,
-    session: &mut Session,
-) -> Option<Vec<Finding>> {
+fn walk_members(archive: &str, stream: Stream<'_>, depth: u32, stats: &mut ScanStats, session: &mut Session) -> Option<Vec<Finding>> {
     if let Err(e) = session.budget.check_depth(depth) {
         session.not_analysed(archive, 1, e);
         return Some(Vec::new());
     }
     let mut findings = Vec::new();
     let unreported = session.unreported;
-    let walked = walk_tar(archive, reader, compressed, session, &mut |entry, session| {
+    let walked = walk_tar(archive, stream, false, session, &mut |entry, session| {
         if let Some(bytes) = entry.bytes {
             jar::scan_member(Member { label: entry.label, bytes }, depth, stats, session, &mut findings);
         }
     });
     session.warn_unreported(archive, unreported);
     match walked {
-        Ok(()) => Some(findings),
+        Ok(_) => Some(findings),
         Err(why) => {
             session.not_analysed(archive, 1, format!("not a readable tar archive ({why}); skipped"));
             None
@@ -398,6 +448,13 @@ fn walk_members(
 }
 
 // ------------------------------------------------------------- the metering
+
+/// A tar to walk, as it is or compressed with gzip.
+#[derive(Clone, Copy)]
+enum Stream<'a> {
+    Tar(&'a [u8]),
+    Gzip(&'a [u8]),
+}
 
 /// Why a metered stream stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -414,20 +471,23 @@ struct Meter {
     /// Stream bytes allowed: those read when the budget was last charged,
     /// plus what is left in it.
     allow: Cell<u64>,
+    /// The cap of the budget that `allow` is from.
+    budget: Cell<LimitExceeded>,
     /// Stream bytes allowed by the ratio (a gzip stream), or `u64::MAX`.
     ratio_cap: u64,
+    max_ratio: u64,
+    compressed: u64,
     tripped: Cell<Option<Trip>>,
-}
-
-fn remaining(budget: &Budget) -> u64 {
-    budget.limits().max_decompressed_bytes.saturating_sub(budget.decompressed())
 }
 
 impl Meter {
     /// A meter for a stream of `compressed` bytes (gzip), or `None` (a tar).
     fn new(compressed: Option<u64>, budget: &Budget) -> Meter {
-        let ratio_cap = compressed.map_or(u64::MAX, |c| c.saturating_mul(budget.limits().max_ratio).max(RATIO_FLOOR));
-        Meter { read: Cell::new(0), allow: Cell::new(remaining(budget)), ratio_cap, tripped: Cell::new(None) }
+        let max_ratio = budget.limits().max_ratio;
+        let ratio_cap = compressed.map_or(u64::MAX, |c| c.saturating_mul(max_ratio).max(RATIO_FLOOR));
+        let (left, cap) = budget.remaining();
+        let (read, allow, tripped) = (Cell::new(0), Cell::new(left), Cell::new(None));
+        Meter { read, allow, budget: Cell::new(cap), ratio_cap, max_ratio, compressed: compressed.unwrap_or_default(), tripped }
     }
 
     /// Charge the budget for the bytes read since `charged`, then allow the
@@ -436,19 +496,39 @@ impl Meter {
         let read = self.read.get();
         budget.charge_bytes(read.saturating_sub(*charged))?;
         *charged = read;
-        self.allow.set(read.saturating_add(remaining(budget)));
+        let (left, cap) = budget.remaining();
+        self.allow.set(read.saturating_add(left));
+        self.budget.set(cap);
+        Ok(())
+    }
+
+    fn limit(&self) -> u64 {
+        self.allow.get().min(self.ratio_cap)
+    }
+
+    /// Stop the stream at the cap that it reached.
+    fn stop(&self) -> io::Error {
+        self.tripped.set(Some(if self.ratio_cap <= self.allow.get() { Trip::Ratio } else { Trip::Budget }));
+        io::Error::other("a scan limit was reached")
+    }
+
+    /// Count `cost` bytes for work that yields none.
+    fn charge(&self, cost: u64) -> io::Result<()> {
+        let read = self.read.get().saturating_add(cost);
+        if read > self.limit() {
+            return Err(self.stop());
+        }
+        self.read.set(read);
         Ok(())
     }
 
     /// The warning, when this meter stopped the stream.
-    fn reason(&self, limits: &Limits, compressed: Option<u64>) -> Option<String> {
+    fn reason(&self) -> Option<String> {
         Some(match self.tripped.get()? {
-            Trip::Budget => LimitExceeded::DecompressedBytes { limit: limits.max_decompressed_bytes }.to_string(),
-            Trip::Ratio => format!(
-                "stopped: the gzip stream inflates past {}:1 of its {} compressed bytes",
-                limits.max_ratio,
-                compressed.unwrap_or_default()
-            ),
+            Trip::Budget => self.budget.get().to_string(),
+            Trip::Ratio => {
+                format!("stopped: the gzip stream inflates past {}:1 of its {} compressed bytes", self.max_ratio, self.compressed)
+            }
         })
     }
 }
@@ -464,20 +544,19 @@ impl<R: Read> Read for Metered<'_, R> {
             return Ok(0);
         }
         let m = self.meter;
-        let (read, allow) = (m.read.get(), m.allow.get());
-        let limit = allow.min(m.ratio_cap);
+        let (read, limit) = (m.read.get(), m.limit());
         if read >= limit {
             // At the limit, the end of the stream is fine and more data is not.
             let mut probe = [0u8; 1];
             if self.inner.read(&mut probe)? == 0 {
                 return Ok(0);
             }
-            m.tripped.set(Some(if m.ratio_cap <= allow { Trip::Ratio } else { Trip::Budget }));
-            return Err(io::Error::other("a scan limit was reached"));
+            return Err(m.stop());
         }
         let max = usize::try_from(limit - read).map_or(buf.len(), |left| left.min(buf.len()));
         let n = self.inner.read(&mut buf[..max])?;
-        m.read.set(read + n as u64);
+        // `inner` may have charged for its own work.
+        m.read.set(m.read.get() + n as u64);
         Ok(n)
     }
 }
@@ -504,6 +583,9 @@ pub(crate) struct TarEntry {
     pub label: String,
     /// A regular member's bytes, when read in full within the caps.
     pub bytes: Option<Vec<u8>>,
+    /// What a hard link is another name of, as `path`; more than one where
+    /// readers differ.
+    pub links: Vec<String>,
 }
 
 /// The entry's name as a key: see [`TarEntry::path`].
@@ -516,6 +598,7 @@ fn normalize(raw: &[u8]) -> String {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Pax {
     path: Option<Vec<u8>>,
+    link: Option<Vec<u8>>,
     size: bool,
     /// A `GNU.sparse.*` record: the member's data is a map and the pieces of
     /// a file with holes, not the file.
@@ -541,6 +624,7 @@ fn parse_pax(mut data: &[u8]) -> Option<Pax> {
         let value = || record[eq + 1..].to_vec();
         match &record[..eq] {
             b"path" => pax.path = Some(value()),
+            b"linkpath" => pax.link = Some(value()),
             b"size" => pax.size = true,
             key if key.starts_with(b"GNU.sparse.") => {
                 pax.sparse = true;
@@ -553,6 +637,48 @@ fn parse_pax(mut data: &[u8]) -> Option<Pax> {
         data = &data[len..];
     }
     Some(pax)
+}
+
+/// The names that global PAX headers give to every member after them.
+#[derive(Debug, Default)]
+struct GlobalNames {
+    /// GNU tar: those of the last global header alone.
+    last: Option<Vec<u8>>,
+    /// Python: the last one that any gave, an empty one too.
+    any: Option<Vec<u8>>,
+    /// The last target of a link.
+    link: Option<Vec<u8>>,
+}
+
+/// The names that extended headers before a member give it.
+#[derive(Debug, Default)]
+struct Names {
+    /// Python takes the first long name or `path` record.
+    first: Option<Vec<u8>>,
+    /// The last GNU long name, and what the last PAX header says.
+    long: Option<Vec<u8>>,
+    pax: Option<Vec<u8>>,
+    /// As `long` and `pax`, without what comes before a global header: to Go
+    /// that is an entry, which ends what the headers before it say.
+    go_long: Option<Vec<u8>>,
+    go_pax: Option<Vec<u8>>,
+}
+
+impl Names {
+    /// The member's name, and whether GNU tar, Python and Go (`layer`, as
+    /// container runtimes read one) give it the same. GNU tar prefers a PAX
+    /// header to a global one and that to a long name, and an empty record
+    /// says nothing to it; Go prefers a long name and does not apply global
+    /// headers. Measured with GNU tar 1.35, Python 3.13 and Go's `archive/tar`
+    /// (the test `names_are_those_that_the_readers_give`).
+    fn resolve(self, global: &GlobalNames, header: Vec<u8>, layer: bool) -> (Vec<u8>, bool) {
+        let some = |n: &Option<Vec<u8>>| n.clone().filter(|n| !n.is_empty());
+        let gnu = some(&self.pax).or_else(|| some(&global.last)).or_else(|| some(&self.long)).unwrap_or_else(|| header.clone());
+        let go = some(&self.go_long).or_else(|| some(&self.go_pax)).unwrap_or_else(|| header.clone());
+        let python = self.first.or_else(|| global.any.clone()).unwrap_or(header);
+        let same = gnu == go && gnu == python;
+        (if layer { go } else { gnu }, same)
+    }
 }
 
 /// What [`TarReader::next_entry`] found.
@@ -576,6 +702,8 @@ struct Head {
     not_analysed: Option<String>,
     /// The first entry after an end-of-archive marker.
     after_end: bool,
+    /// Of a hard link: its target, by each header that gives one.
+    links: Vec<Vec<u8>>,
 }
 
 /// A tar stream, one header at a time; between headers it reads as the
@@ -594,6 +722,9 @@ struct TarReader<R> {
     started: bool,
     /// An end-of-archive block (zeros) was read.
     ended: bool,
+    global: GlobalNames,
+    /// An image layer: names are those that Go gives.
+    layer: bool,
 }
 
 impl<R: Read> Read for TarReader<R> {
@@ -607,8 +738,8 @@ impl<R: Read> Read for TarReader<R> {
 }
 
 impl<R: Read> TarReader<R> {
-    fn new(inner: R) -> Self {
-        TarReader { inner, pos: 0, data: 0, padding: 0, started: false, ended: false }
+    fn new(inner: R, layer: bool) -> Self {
+        TarReader { inner, pos: 0, data: 0, padding: 0, started: false, ended: false, global: GlobalNames::default(), layer }
     }
 
     /// Read past what is left of the current member. `false`: the stream
@@ -668,7 +799,7 @@ impl<R: Read> TarReader<R> {
     /// within its cap), and every header charged against the entry cap of
     /// `budget`.
     fn next_entry(&mut self, budget: &mut Budget) -> Next {
-        let (mut long_name, mut pax) = (None, Pax::default());
+        let (mut names, mut link, mut sparse, mut sparse_name) = (Names::default(), Vec::new(), false, None);
         let mut extended = false;
         loop {
             let was_ended = std::mem::take(&mut self.ended);
@@ -685,7 +816,9 @@ impl<R: Read> TarReader<R> {
                 return Next::Stop(e.to_string());
             }
             let at = self.pos - 512;
-            let Ok(size) = header.entry_size() else {
+            // An empty field is zero to GNU tar, Python and Go.
+            let blank = header.as_bytes()[124..136].iter().all(|b| matches!(b, 0 | b' '));
+            let Some(size) = blank.then_some(0).or_else(|| header.entry_size().ok()) else {
                 return Next::Stop(format!("stopped: the size in the archive header at byte {at} is not a number"));
             };
             let kind = header.as_bytes()[156];
@@ -713,12 +846,18 @@ impl<R: Read> TarReader<R> {
                     Ok(_) => return Next::Stop("stopped: the archive ends inside an extended header".into()),
                     Err(e) => return Next::Stop(format!("stopped: {} at byte {}", read_error(&e), self.pos)),
                 }
-                if kind == b'L' {
+                if matches!(kind, b'L' | b'K') {
                     while data.last() == Some(&0) {
                         data.pop();
                     }
-                    long_name = Some(data);
-                } else if kind != b'K' {
+                    if kind == b'K' {
+                        link.push(data);
+                    } else {
+                        names.first = names.first.or_else(|| Some(data.clone()));
+                        names.go_long = Some(data.clone());
+                        names.long = Some(data);
+                    }
+                } else {
                     let Some(records) = parse_pax(&data) else { return Next::Stop("stopped: a malformed PAX header".into()) };
                     // A size here moves every header after it, and readers
                     // differ on which entry it applies to.
@@ -729,14 +868,22 @@ impl<R: Read> TarReader<R> {
                         if records.sparse {
                             return Next::Stop("stopped: a sparse record in a global PAX header is not supported".into());
                         }
-                        // Not an extension of the next entry, and its other
+                        // Not an extension of the next entry alone. Its other
                         // records (a comment, times) are of no interest.
+                        self.global.last = records.path.clone();
+                        self.global.any = records.path.or(self.global.any.take());
+                        self.global.link = records.link;
+                        (names.go_long, names.go_pax) = (None, None);
                         continue;
                     }
-                    pax = Pax { path: records.path.or(pax.path), sparse_name: records.sparse_name.or(pax.sparse_name), ..records };
+                    names.first = names.first.or_else(|| records.path.clone());
+                    names.go_pax = records.path.clone();
+                    names.pax = records.path;
+                    link.extend(records.link);
+                    sparse |= records.sparse;
+                    sparse_name = records.sparse_name.or(sparse_name);
                 }
-                // A long link name is never needed: links are not followed.
-                extended |= kind != b'K';
+                extended = true;
                 continue;
             }
             if kind == b'S' {
@@ -744,13 +891,25 @@ impl<R: Read> TarReader<R> {
             }
             let not_analysed = if !has_data && size > 0 {
                 Some(format!("a link, device or directory header that gives a size of {size}, which other readers skip as data"))
-            } else if pax.sparse {
+            } else if sparse {
                 Some("a sparse member: its stored data was read without its holes".to_string())
             } else {
                 None
             };
+            let (name, same) = names.resolve(&self.global, header.path_bytes().into_owned(), self.layer);
+            let not_analysed = not_analysed.or_else(|| {
+                (!same).then(|| "its extended headers give it a name that not all readers take: read under one of them".to_string())
+            });
+            let links = if kind == b'1' {
+                link.extend(self.global.link.clone());
+                link.extend(header.link_name_bytes().map(Cow::into_owned));
+                link
+            } else {
+                Vec::new()
+            };
             return Next::Entry(Head {
-                raw: pax.sparse_name.or(pax.path).or(long_name).unwrap_or_else(|| header.path_bytes().into_owned()),
+                raw: sparse_name.unwrap_or(name),
+                links,
                 // POSIX: a type that is not known is read as a regular file.
                 kind: match kind {
                     b'1' | b'2' => EntryKind::Link,
@@ -796,33 +955,39 @@ fn read_member(entry: &mut impl Read, size: u64, limits: &Limits) -> io::Result<
     Ok(MemberData::Read(bytes))
 }
 
-/// Walk the tar stream `reader`, labelled `archive`, and hand every entry
-/// (regular members with their bytes) to `visit`. `compressed` is the size
-/// of a gzip stream `reader` inflates, for the ratio cap. Reaching a cap or a
-/// corrupt header is a warning. `Err`: the first header is not a tar header
-/// (nothing was visited).
+/// Walk the tar `stream`, labelled `archive`, and hand every entry
+/// (regular members with their bytes) to `visit`. `layer`: it is an image's.
+/// Reaching a cap or a corrupt header is a warning. Returns whether every
+/// entry was read, each under the name that every reader gives it. `Err`: the
+/// first header is not a tar header (nothing was visited).
 fn walk_tar(
     archive: &str,
-    reader: impl Read,
-    compressed: Option<u64>,
+    stream: Stream<'_>,
+    layer: bool,
     session: &mut Session,
     visit: &mut dyn FnMut(TarEntry, &mut Session),
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let limits = *session.budget.limits();
+    let compressed = if let Stream::Gzip(bytes) = stream { Some(bytes.len() as u64) } else { None };
     let meter = Meter::new(compressed, &session.budget);
     let mut charged = 0u64;
-    let mut tar = TarReader::new(Metered { inner: reader, meter: &meter });
+    let inner: Box<dyn Read> = match stream {
+        Stream::Tar(bytes) => Box::new(bytes),
+        Stream::Gzip(bytes) => Box::new(Gunzip::new(bytes, &meter)),
+    };
+    let mut tar = TarReader::new(Metered { inner, meter: &meter }, layer);
+    let mut whole = true;
     let mut warnings = Warnings::default();
     let mut over_text_cap = 0u64;
     let stopped = loop {
         let head = match tar.next_entry(&mut session.budget) {
             Next::Entry(head) => head,
             Next::End => break None,
-            Next::NotTar(why) => match meter.reason(&limits, compressed) {
+            Next::NotTar(why) => match meter.reason() {
                 Some(reason) => break Some(reason),
                 None => return Err(why),
             },
-            Next::Stop(why) => break Some(meter.reason(&limits, compressed).unwrap_or(why)),
+            Next::Stop(why) => break Some(meter.reason().unwrap_or(why)),
         };
         let path = normalize(&head.raw);
         // An entry without a name still has its data scanned.
@@ -832,6 +997,10 @@ fn walk_tar(
         }
         if let Some(why) = &head.not_analysed {
             warnings.skip(session, &label, 1, why);
+            whole = false;
+        }
+        if !archive::keeps_file_name(path.as_bytes()) {
+            warnings.skip(session, &label, 1, archive::NAME_NOT_KEPT);
         }
         let mut bytes = None;
         if head.kind == EntryKind::File && (!path.is_empty() || head.size > 0) {
@@ -843,7 +1012,7 @@ fn walk_tar(
                 }
                 Err(e) => {
                     let why = || format!("stopped: {} at byte {}", read_error(&e), tar.pos);
-                    break Some(meter.reason(&limits, compressed).unwrap_or_else(why));
+                    break Some(meter.reason().unwrap_or_else(why));
                 }
             }
         }
@@ -851,7 +1020,8 @@ fn walk_tar(
             break Some(e.to_string());
         }
         let warned = session.warnings.len();
-        visit(TarEntry { path, label, bytes }, session);
+        let links = head.links.iter().map(|l| normalize(l)).collect();
+        visit(TarEntry { path, label, bytes, links }, session);
         warnings.absorb(session, warned);
         if let Err(e) = meter.sync(&mut charged, &mut session.budget) {
             break Some(e.to_string());
@@ -861,6 +1031,7 @@ fn walk_tar(
     let _ = meter.sync(&mut charged, &mut session.budget);
     if let Some(why) = stopped {
         warnings.skip(session, archive, 1, why);
+        whole = false;
     }
     if over_text_cap > 0 {
         let cap = limits.max_text_member_bytes;
@@ -872,7 +1043,7 @@ fn walk_tar(
         );
     }
     warnings.finish(session, archive);
-    Ok(())
+    Ok(whole)
 }
 
 /// The warning for entries behind an end-of-archive marker, which are read.
@@ -908,7 +1079,7 @@ impl TarIndex {
 
 fn index_tar(bytes: &[u8], limits: &Limits) -> Result<TarIndex, String> {
     let mut budget = Budget::new(*limits);
-    let mut tar = TarReader::new(bytes);
+    let mut tar = TarReader::new(bytes, false);
     let mut index = TarIndex { files: Vec::new(), members: BTreeMap::new(), notes: Vec::new(), stopped: None };
     loop {
         let head = match tar.next_entry(&mut budget) {
@@ -1120,14 +1291,16 @@ fn image_layers(src: &Source, image: &str, session: &mut Session) -> Result<Vec<
 /// Scan `src` as a container image: the layers its manifests name, then
 /// every other file it holds. `Err`: not an image, and nothing was scanned.
 fn scan_as_image(image: &str, src: &Source, depth: u32, stats: &mut ScanStats, session: &mut Session) -> Result<Vec<Finding>, String> {
+    let counted = session.not_analysed;
     let images = image_layers(src, image, session)?;
+    let listed = session.not_analysed == counted;
     if let Err(e) = session.budget.check_depth(depth) {
         session.not_analysed(image, 1, e);
         return Ok(Vec::new());
     }
     let unreported = session.unreported;
     let mut findings = Vec::new();
-    let read = scan_layers(image, src, &images, depth, stats, session, &mut findings);
+    let read = scan_layers(image, src, &images, listed, depth, stats, session, &mut findings);
     scan_rest(image, src, &read, depth, stats, session, &mut findings);
     session.warn_unreported(image, unreported);
     Ok(findings)
@@ -1307,19 +1480,16 @@ impl Effect {
         }
     }
 
-    /// The keys of `at` that this hides.
-    fn hides<T>(&self, at: &BTreeMap<&str, T>) -> Vec<String> {
-        let mut keys = Vec::new();
+    /// The keys of `at` that this hides, in order.
+    fn hidden<'a, 'k: 'a, T>(&self, at: &'a BTreeMap<&'k str, T>) -> impl Iterator<Item = &'k str> + 'a {
         let path = self.path();
-        if !matches!(self, Effect::Opaque(_)) && at.contains_key(path) {
-            keys.push(path.to_string());
-        }
-        if !matches!(self, Effect::Replace(_)) {
+        let own = at.get_key_value(path).filter(|_| !matches!(self, Effect::Opaque(_))).map(|(k, _)| *k);
+        let under = (!matches!(self, Effect::Replace(_))).then(|| {
             let prefix = if path.is_empty() { String::new() } else { format!("{path}/") };
-            let under = at.range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded));
-            keys.extend(under.take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.to_string()));
-        }
-        keys
+            let from = at.range::<str, _>((Bound::Included(prefix.as_str()), Bound::Unbounded));
+            from.map(|(k, _)| *k).take_while(move |k| k.starts_with(&prefix))
+        });
+        own.into_iter().chain(under.into_iter().flatten())
     }
 
     fn describe(&self, by: &str) -> String {
@@ -1337,15 +1507,22 @@ struct ReadLayer {
     /// The members with findings, and where these are.
     found: Vec<(String, Range<usize>)>,
     effects: Vec<Effect>,
+    /// Hard links: a name, and the name it is another one of.
+    links: Vec<(String, String)>,
+    /// Every entry was read: of one that was not, nothing is known of what it
+    /// hides or brings back.
+    whole: bool,
 }
 
 /// Scan the layers of each image, bottom first, with members at `depth`. A
-/// layer shared by several images is scanned once. Returns the layers that
-/// were looked at, by path.
+/// layer shared by several images is scanned once. `listed`: `images` name
+/// every layer. Returns the layers that were looked at, by path.
+#[allow(clippy::too_many_arguments)]
 fn scan_layers(
     image: &str,
     src: &Source,
     images: &[Vec<LayerRef>],
+    listed: bool,
     depth: u32,
     stats: &mut ScanStats,
     session: &mut Session,
@@ -1355,16 +1532,18 @@ fn scan_layers(
     let mut warnings = Warnings::default();
     let max = session.budget.limits().max_artefact_bytes;
     let mut effect_bytes = 0usize;
+    let mut documents: BTreeSet<String> = BTreeSet::new();
     for layer in images.iter().flatten() {
-        if read.contains_key(&layer.path) {
+        if read.contains_key(&layer.path) || documents.contains(&layer.path) {
             continue;
         }
-        let mut done = ReadLayer { label: layer.label.clone(), found: Vec::new(), effects: Vec::new() };
+        let mut done = ReadLayer { label: layer.label.clone(), found: Vec::new(), effects: Vec::new(), links: Vec::new(), whole: false };
         let label = format!("{image}!{}", layer.label);
         let blob = src.read(&layer.path, max).and_then(|blob| {
             // A tarball's blobs are in memory already; a layout directory's
             // are read here, one after the other.
             if matches!(src, Source::Dir(_)) {
+                session.budget.grow_artefact(blob.len() as u64);
                 session.budget.charge_bytes(blob.len() as u64).map_err(|e| e.to_string())?;
             }
             Ok(blob)
@@ -1388,7 +1567,7 @@ fn scan_layers(
         let label = format!("{image}!{}", done.label);
         let mut seen = HashSet::new();
         let walked = walk_layer(&label, &blob, session, &mut |entry, session| {
-            let TarEntry { path, label, bytes } = entry;
+            let TarEntry { path, label, bytes, links } = entry;
             if !path.is_empty() && effect_bytes < MAX_EFFECT_BYTES {
                 let effect = Effect::of(&path);
                 if !seen.contains(&effect) {
@@ -1397,16 +1576,38 @@ fn scan_layers(
                     done.effects.push(effect);
                 }
             }
+            for target in links {
+                if effect_bytes >= MAX_EFFECT_BYTES {
+                    break;
+                }
+                effect_bytes += path.len() + target.len() + std::mem::size_of::<(String, String)>();
+                done.links.push((path.clone(), target));
+            }
             // A whiteout is an empty file; one that is not ships its content.
             let Some(bytes) = bytes.filter(|b| whiteout(&path).is_none() || !b.is_empty()) else { return };
             let start = findings.len();
             jar::scan_member(Member { label, bytes }, depth, stats, session, findings);
             if findings.len() > start {
+                effect_bytes += path.len();
                 done.found.push((path, start..findings.len()));
             }
         });
-        if let Err(why) = walked {
-            warnings.skip(session, &label, 1, format!("skipped a layer: {why}"));
+        match walked {
+            Ok(whole) => done.whole = whole,
+            // An attestation (`docker buildx`): a JSON document that a
+            // manifest lists as a layer, and no reader unpacks.
+            Err(_) if is_document(&blob) => {
+                documents.insert(layer.path.clone());
+                continue;
+            }
+            Err(why) => warnings.skip(session, &label, 1, format!("skipped a layer: {why}")),
+        }
+        if archive::holds_zip(&blob) {
+            // For a gzip stream there is no index: it is no tar.
+            let index = index_tar(&blob, session.budget.limits()).ok();
+            let saved_depth = std::mem::replace(&mut session.depth, depth - 1);
+            scan_beside(&label, &blob, index.as_ref(), stats, session, findings);
+            session.depth = saved_depth;
         }
         read.insert(layer.path.clone(), done);
     }
@@ -1414,57 +1615,92 @@ fn scan_layers(
         // Without all effects a file could be noted as deleted that a later
         // layer brings back.
         warnings.warn(session, image, "too many files to tell which are in the final file system; no finding is noted as deleted");
-    } else {
-        note_hidden(images, &mut read, findings);
+    } else if listed {
+        note_hidden(images, &mut read, &documents, findings);
     }
     warnings.finish(session, image);
     read
 }
 
+/// Whether a layer's blob is a JSON document.
+fn is_document(blob: &[u8]) -> bool {
+    blob.len() as u64 <= MAX_JSON_BYTES
+        && blob.trim_ascii_start().starts_with(b"{")
+        && serde_json::from_slice::<serde::de::IgnoredAny>(blob).is_ok()
+}
+
 /// Note each finding whose file is in the final file system of no image that
-/// has its layer.
-fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>, findings: &mut [Finding]) {
+/// has its layer: under no name, as a hard link gives a file another one, and
+/// only where every layer was read.
+fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>, documents: &BTreeSet<String>, findings: &mut [Finding]) {
     // Most entries hide nothing that was found: drop them once, before the
     // layers are applied image by image.
-    let paths: BTreeSet<String> = read.values().flat_map(|l| l.found.iter().map(|(p, _)| p.clone())).collect();
-    let paths: BTreeMap<&str, ()> = paths.iter().map(|p| (p.as_str(), ())).collect();
+    let names = read.values().flat_map(|l| l.found.iter().map(|(p, _)| p).chain(l.links.iter().map(|(p, _)| p)));
+    let names: BTreeSet<String> = names.cloned().collect();
+    let names: BTreeMap<&str, ()> = names.iter().map(|p| (p.as_str(), ())).collect();
     for layer in read.values_mut() {
-        layer.effects.retain(|e| !e.hides(&paths).is_empty());
+        layer.effects.retain(|e| e.hidden(&names).next().is_some());
     }
     let read = &*read;
-    // By layer and index in its `found`.
-    let mut shown: BTreeSet<(&str, usize)> = BTreeSet::new();
-    let mut hidden: BTreeMap<(&str, usize), String> = BTreeMap::new();
+    // A file: where the findings in what one layer has under one name are.
+    let mut files: Vec<(&ReadLayer, Vec<Range<usize>>)> = Vec::new();
+    let mut files_of: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
+    for (id, layer) in read {
+        let own = files_of.entry(id).or_default();
+        for (path, range) in &layer.found {
+            let file = *own.entry(path).or_insert_with(|| {
+                files.push((layer, Vec::new()));
+                files.len() - 1
+            });
+            files[file].1.push(range.clone());
+        }
+    }
+    let mut shown: BTreeSet<usize> = BTreeSet::new();
+    let mut hidden: BTreeMap<usize, String> = BTreeMap::new();
     for image in images {
-        let mut visible: BTreeMap<&str, Vec<(&str, usize)>> = BTreeMap::new();
+        let layers = || image.iter().filter(|l| !documents.contains(&l.path));
+        if !layers().all(|l| read.get(&l.path).is_some_and(|l| l.whole)) {
+            shown.extend(layers().filter_map(|l| files_of.get(l.path.as_str())).flat_map(|own| own.values().copied()));
+            continue;
+        }
+        let mut visible: BTreeMap<&str, usize> = BTreeMap::new();
         for (j, layer) in image.iter().enumerate() {
             // Of a layer listed twice only the last place matters: there it
             // brings back its files and hides again all it hid before.
             if image[j + 1..].iter().any(|l| l.path == layer.path) {
                 continue;
             }
-            let Some((id, layer)) = read.get_key_value(&layer.path) else { continue };
+            let (Some(own), Some(layer)) = (files_of.get(layer.path.as_str()), read.get(&layer.path)) else { continue };
+            let mut gone: BTreeMap<&str, usize> = BTreeMap::new();
             for effect in &layer.effects {
-                for key in effect.hides(&visible) {
-                    for at in visible.remove(key.as_str()).unwrap_or_default() {
-                        hidden.entry(at).or_insert_with(|| effect.describe(&layer.label));
+                let keys: Vec<&str> = effect.hidden(&visible).collect();
+                for key in keys {
+                    if let Some(file) = visible.remove(key) {
+                        gone.insert(key, file);
+                        hidden.entry(file).or_insert_with(|| effect.describe(&layer.label));
                     }
                 }
             }
-            for (k, (path, _)) in layer.found.iter().enumerate() {
-                visible.entry(path).or_default().push((id, k));
+            visible.extend(own.iter().map(|(name, file)| (*name, *file)));
+            for (name, target) in &layer.links {
+                // The order in the layer says whether the link is to the file
+                // that this layer hides or to the one it brings: both count.
+                shown.extend(gone.get(target.as_str()));
+                if let Some(&file) = visible.get(target.as_str()) {
+                    shown.extend(visible.insert(name, file).filter(|&before| before != file));
+                }
             }
         }
-        shown.extend(visible.into_values().flatten());
+        shown.extend(visible.into_values());
     }
-    for ((id, k), how) in hidden {
-        if shown.contains(&(id, k)) {
+    for (file, how) in hidden {
+        if shown.contains(&file) {
             continue;
         }
-        let layer = &read[id];
+        let (layer, ranges) = &files[file];
         let note = format!("not in the image's final file system ({how}), but still shipped in layer {}", layer.label);
-        for f in &mut findings[layer.found[k].1.clone()] {
-            f.notes.push(note.clone());
+        for f in ranges.iter().flat_map(|range| range.clone()) {
+            findings[f].notes.push(note.clone());
         }
     }
 }
@@ -1488,6 +1724,9 @@ fn scan_rest(
         let label = archive::member_label(image, path.as_bytes());
         let why = match data {
             Ok(MemberData::Read(bytes)) => {
+                if matches!(src, Source::Dir(_)) {
+                    session.budget.grow_artefact(bytes.len() as u64);
+                }
                 if let Err(e) = session.budget.charge_bytes(bytes.len() as u64) {
                     warnings.skip(session, image, 1, e);
                     return false;
@@ -1582,20 +1821,19 @@ fn digest_mismatch(digest: &str, bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// Walk one layer blob: a gzip-compressed or plain tar. An empty layer (no
+/// Walk one layer blob: a gzip-compressed or plain tar ([`walk_tar`]). An empty layer (no
 /// bytes, or only zeros) has nothing in it.
-fn walk_layer(label: &str, blob: &[u8], session: &mut Session, visit: &mut dyn FnMut(TarEntry, &mut Session)) -> Result<(), String> {
+fn walk_layer(label: &str, blob: &[u8], session: &mut Session, visit: &mut dyn FnMut(TarEntry, &mut Session)) -> Result<bool, String> {
     if blob.starts_with(&[0x1f, 0x8b]) {
-        return walk_tar(label, Gunzip::new(blob), Some(blob.len() as u64), session, visit)
-            .map_err(|why| format!("not a gzip-compressed tar ({why})"));
+        return walk_tar(label, Stream::Gzip(blob), true, session, visit).map_err(|why| format!("not a gzip-compressed tar ({why})"));
     }
     if blob.starts_with(&ZSTD_MAGIC) {
         return Err("zstd-compressed layers are not supported".into());
     }
     if blob.iter().all(|&b| b == 0) {
-        return Ok(());
+        return Ok(true);
     }
-    walk_tar(label, blob, None, session, visit).map_err(|why| format!("not a tar ({why})"))
+    walk_tar(label, Stream::Tar(blob), true, session, visit).map_err(|why| format!("not a tar ({why})"))
 }
 
 #[cfg(test)]
@@ -1779,6 +2017,55 @@ pub(crate) mod tests {
         assert_eq!(before, after);
         assert!(!dir.path().join("../escape.pem").exists());
         assert!(normalize(b"/").is_empty() && normalize(b"a/../b") == "a/../b");
+    }
+
+    /// What GNU tar 1.35, Python 3.13 (`tarfile`) and Go (`archive/tar`) call
+    /// the member `a` behind these headers. Where they do not all say the same,
+    /// it is counted.
+    #[test]
+    fn names_are_those_that_the_readers_give() {
+        let block = |name: &str, kind: u8, data: &[u8]| {
+            let mut h = tar::Header::new_ustar();
+            h.set_path(name).unwrap();
+            h.set_entry_type(tar::EntryType::new(kind));
+            h.set_size(data.len() as u64);
+            h.set_mode(0o644);
+            h.set_cksum();
+            let mut out = [h.as_bytes(), data].concat();
+            out.resize(out.len().next_multiple_of(512), 0);
+            out
+        };
+        let pax = |kind: u8, record: &str| block("pax", kind, format!("{} {record}\n", record.len() + 3).as_bytes());
+        type Headers<'a> = &'a [(u8, &'a str)];
+        let cases: [(Headers, &str, &str, &str); 14] = [
+            (&[(b'g', "path=G")], "G", "G", "a"),
+            (&[(b'g', "path=G"), (b'x', "path=X")], "X", "X", "X"),
+            (&[(b'g', "path=G"), (b'g', "uid=1")], "a", "G", "a"),
+            (&[(b'g', "path=G"), (b'g', "path=H")], "H", "H", "a"),
+            (&[(b'g', "path=G"), (b'g', "path=")], "a", "", "a"),
+            (&[(b'g', "path=G"), (b'x', "path=")], "G", "", "a"),
+            (&[(b'x', "path=")], "a", "", "a"),
+            (&[(b'g', "path=G"), (b'L', "L")], "G", "L", "L"),
+            (&[(b'x', "path=X"), (b'L', "L")], "X", "X", "L"),
+            (&[(b'L', "L"), (b'x', "path=X")], "X", "L", "L"),
+            (&[(b'x', "path=X"), (b'x', "path=Y")], "Y", "X", "Y"),
+            (&[(b'x', "path=X"), (b'x', "uid=1")], "a", "X", "a"),
+            (&[(b'x', "path=X"), (b'g', "path=G")], "X", "X", "a"),
+            (&[(b'x', "uid=1"), (b'x', "path=X")], "X", "X", "X"),
+        ];
+        for (headers, gnu, python, go) in cases {
+            let mut bytes = Vec::new();
+            for (kind, text) in headers {
+                bytes.extend(if *kind == b'L' { block("long", b'L', format!("{text}\0").as_bytes()) } else { pax(*kind, text) });
+            }
+            bytes.extend(block("a", b'0', b"data"));
+            for (layer, want) in [(false, gnu), (true, go)] {
+                let mut tar = TarReader::new(&bytes[..], layer);
+                let Next::Entry(head) = tar.next_entry(&mut Budget::new(Limits::default())) else { panic!("{headers:?}") };
+                assert_eq!(String::from_utf8_lossy(&head.raw), want, "{headers:?} {layer}");
+                assert_eq!(head.not_analysed.is_none(), gnu == python && gnu == go, "{headers:?} {layer}: {:?}", head.not_analysed);
+            }
+        }
     }
 
     #[test]

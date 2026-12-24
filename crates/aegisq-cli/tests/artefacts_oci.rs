@@ -117,12 +117,19 @@ fn note_of(r: &Value, path: &str, detector: &str) -> Option<String> {
     f["notes"].as_array().unwrap().iter().filter_map(Value::as_str).find(|n| n.starts_with("not in the image's final")).map(String::from)
 }
 
+/// The body of the JKS fixture is a marker, not a store: it is counted.
+fn jks_marker(image: &str, layer: &str) -> serde_json::Value {
+    serde_json::json!([format!(
+        "{image}!{layer}!opt/app/bank-payments.jar!config/legacy.jks: 38 bytes after what was recognised were not analysed"
+    )])
+}
+
 #[test]
 fn the_oci_fixture_yields_findings_from_both_layers() {
     let image = fixtures().join("bank-image.oci.tar");
     let r = scan_json(&["--image", image.to_str().unwrap()]);
     assert_eq!(rows(&r), expected("bank-image.oci.tar", L1, L2));
-    assert_eq!(r["warnings"], serde_json::json!([]));
+    assert_eq!(r["warnings"], jks_marker("bank-image.oci.tar", L2));
     assert_eq!(r["stats"]["by_kind"], serde_json::json!({"image": 1}));
     assert_eq!(r["subject"], "bank-image.oci.tar");
 
@@ -152,7 +159,7 @@ fn the_docker_save_fixture_yields_the_same_findings() {
     let image = fixtures().join("bank-image.docker.tar");
     let r = scan_json(&["--image", image.to_str().unwrap()]);
     assert_eq!(rows(&r), expected("bank-image.docker.tar", D1, D2));
-    assert_eq!(r["warnings"], serde_json::json!([]));
+    assert_eq!(r["warnings"], jks_marker("bank-image.docker.tar", D2));
     let legacy = format!("bank-image.docker.tar!{D1}!opt/legacy/legacy-signing.pem");
     assert!(note_of(&r, &legacy, "pem.private-key").is_some_and(|n| n.contains(&format!("deleted by a whiteout in layer {D2}"))));
 }
@@ -171,7 +178,7 @@ fn an_oci_layout_directory_is_scanned_with_image() {
     unpack_layout(&layout);
     let r = scan_json(&["--image", layout.to_str().unwrap()]);
     assert_eq!(rows(&r), expected("bank-layout", L1, L2));
-    assert_eq!(r["warnings"], serde_json::json!([]));
+    assert_eq!(r["warnings"], jks_marker("bank-layout", L2));
     // A directory that is not a layout is a usage error.
     let (code, _, err) = run(&["scan", "--image", dir.path().join("bank-layout/blobs").to_str().unwrap()]);
     assert_eq!(code, 2);

@@ -32,8 +32,8 @@
 //!
 //! A zip archive at the end of the file (a JAR behind a launcher, a
 //! self-extracting archive) is walked as a JAR. Other data after the last
-//! part the headers name, a compressed section and a dynamic table that only
-//! the program headers list are counted as not analysed.
+//! part the headers name, a compressed section, and a dynamic table or dynamic
+//! symbols that only the program headers lead to are counted as not analysed.
 //!
 //! Bounds (THREAT_MODEL T31): a file is read up to
 //! [`super::Limits::max_artefact_bytes`] (64 MiB; the 2 MiB text cap does not
@@ -44,7 +44,8 @@
 //! A file `object` cannot parse is a warning and stays a skipped binary;
 //! malformed tables inside a parsed file are warnings, never panics.
 
-use super::{archive, jar, ArtefactKind, Scanned, Session};
+use super::archive::{self, Claimed};
+use super::{jar, ArtefactKind, Scanned, Session};
 use crate::{material, ScanStats};
 use aegisq_core::algorithm::{self as alg, Algorithm};
 use aegisq_core::{AssetKind, Confidence, Finding, LibraryInfo, Location, Usage};
@@ -163,10 +164,23 @@ fn section_label(raw: Option<&[u8]>) -> String {
     }
 }
 
-/// A version made of digits and dots (`3`, `1.1`, `1.0.2`).
+/// A version made of digits and dots (`3`, `1.1`, `1.0.2`); one of three
+/// parts may end in letters, as OpenSSL's did (`1.0.2zg`).
 fn dotted_version(v: &str) -> Option<String> {
-    let ok = !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.') && v.bytes().next().is_some_and(|b| b.is_ascii_digit());
-    ok.then(|| v.to_string())
+    let number = v.trim_end_matches(|c: char| c.is_ascii_lowercase());
+    let digits = number.bytes().all(|b| b.is_ascii_digit() || b == b'.') && number.bytes().next().is_some_and(|b| b.is_ascii_digit());
+    let letters = match v.len() - number.len() {
+        0 => true,
+        n => n <= 2 && number.matches('.').count() == 2 && !number.ends_with('.'),
+    };
+    (digits && letters).then(|| v.to_string())
+}
+
+/// `stem` without the hash that the tools which put libraries into Python
+/// wheels add (`libcrypto-d3570994.so.1.1`: auditwheel, delvewheel).
+fn without_hash(stem: &str) -> &str {
+    let hash = |h: &str| (8..=64).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit());
+    stem.rsplit_once('-').filter(|(_, h)| hash(h)).map_or(stem, |(stem, _)| stem)
 }
 
 /// The library family and the version its file name carries, for a library
@@ -177,7 +191,7 @@ pub fn known_library(format: ArtefactKind, name: &str) -> Option<(Family, Option
     match format {
         ArtefactKind::Elf => {
             let at = base.find(".so")?;
-            let (stem, rest) = (&base[..at], &base[at + 3..]);
+            let (stem, rest) = (without_hash(&base[..at]), &base[at + 3..]);
             let version = match rest {
                 "" => None,
                 _ => Some(dotted_version(rest.strip_prefix('.')?)?),
@@ -200,7 +214,7 @@ pub fn known_library(format: ArtefactKind, name: &str) -> Option<(Family, Option
             Some((family, version))
         }
         ArtefactKind::Pe => {
-            let stem = base.strip_suffix(".dll")?;
+            let stem = without_hash(base.strip_suffix(".dll")?);
             // OpenSSL 1.1 and 3 on Windows: libcrypto-3-x64.dll, libssl-1_1.dll.
             for (prefix, family) in [("libcrypto-", Family::OpenSsl), ("libssl-", Family::OpenSslTls)] {
                 if let Some(rest) = stem.strip_prefix(prefix) {
@@ -664,23 +678,29 @@ impl Ends {
     }
 }
 
-/// PEM headers in the binary file `bytes`, through the PEM rules; at most
-/// `max_headers`. `place` names where an offset is.
+/// PEM headers in the binary file `bytes` from the offset `from` on, through
+/// the PEM rules; at most `max_headers`. `place` names where an offset is, and
+/// `skip` says which headers another reader finds.
 fn pem_findings(
     place: &dyn Fn(u64) -> Option<String>,
+    skip: &dyn Fn(&Range<usize>) -> bool,
+    from: usize,
     bytes: &[u8],
     rel_path: &str,
     session: &mut Session,
     max_headers: usize,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
-    let (mut seen, mut from) = (0usize, 0usize);
+    let (mut seen, mut from) = (0usize, from);
     let mut ends = Ends::default();
     while let Some(begin) = MARKS[0].find_at(bytes, from) {
         let start = begin.start();
         from = begin.end();
         let Some(label) = pem_label(&bytes[from..]) else { continue };
         let header = format!("-----BEGIN {label}-----");
+        if skip(&(start..start + header.len())) {
+            continue;
+        }
         // The header line alone for a private key (its body is never read),
         // the whole block for a certificate or public key, nothing for others.
         let text = if label.ends_with("PRIVATE KEY") {
@@ -717,7 +737,19 @@ fn pem_findings(
 
 /// PEM headers in a binary file of a format that is not read otherwise.
 pub(crate) fn pem_in_binary(rel_path: &str, bytes: &[u8], session: &mut Session) -> Vec<Finding> {
-    pem_findings(&|_| None, bytes, rel_path, session, MAX_PEM_HEADERS)
+    pem_in_parts(rel_path, bytes, 0, &|_| false, session)
+}
+
+/// [`pem_in_binary`] from the offset `from` on, without the headers at places
+/// that `skip` names, which are read as something else.
+pub(crate) fn pem_in_parts(
+    rel_path: &str,
+    bytes: &[u8],
+    from: usize,
+    skip: &dyn Fn(&Range<usize>) -> bool,
+    session: &mut Session,
+) -> Vec<Finding> {
+    pem_findings(&|_| None, skip, from, bytes, rel_path, session, MAX_PEM_HEADERS)
 }
 
 /// An unsigned integer of `size` bytes at `at`.
@@ -728,14 +760,18 @@ fn uint(b: &[u8], at: u64, size: usize, big_endian: bool) -> Option<u64> {
     Some(if big_endian { b.iter().fold(0, add) } else { b.iter().rev().fold(0, add) })
 }
 
-/// What an ELF file's header tables say, read apart from `object`, which
-/// reads the dynamic table through the section headers only.
+/// What an ELF file's header tables say, read apart from `object`: it finds
+/// the symbols through the section headers, which the loader does not read, so
+/// that a crafted table there can leave some out.
 #[derive(Default)]
 struct ElfTables {
     /// Where the dynamic table is: by the program headers, which the loader
     /// uses, and by the section headers.
     loaded_dynamic: Option<u64>,
     section_dynamic: Option<u64>,
+    /// The dynamic symbols that the section headers list are not all of those
+    /// that the loaded dynamic table has.
+    symbols_missing: bool,
     /// Allocated sections stored compressed.
     compressed: usize,
     /// The end of the two header tables.
@@ -754,29 +790,118 @@ fn elf_tables(b: &[u8]) -> Option<ElfTables> {
         // More than 65,279 sections: the count is in the first one's size.
         shnum = int(shoff.checked_add(at(32, 20))?, word).unwrap_or(0);
     }
+    // The parts of the file that are loaded: address, offset and size.
+    let mut loaded: Vec<(u64, u64, u64)> = Vec::new();
+    let mut dynamic_size = 0;
     let mut t = ElfTables { end: phoff.saturating_add(phentsize * phnum), ..ElfTables::default() };
     for i in 0..phnum {
         let h = phoff.saturating_add(i * phentsize);
         let size = int(h.saturating_add(at(32, 16)), word).unwrap_or(0);
-        if int(h, 4) == Some(2) && size > 0 {
-            t.loaded_dynamic = int(h.saturating_add(at(8, 4)), word);
+        let offset = int(h.saturating_add(at(8, 4)), word);
+        match int(h, 4) {
+            Some(1) => loaded.extend(int(h.saturating_add(at(16, 8)), word).zip(offset).map(|(address, offset)| (address, offset, size))),
+            Some(2) if size > 0 => (t.loaded_dynamic, dynamic_size) = (offset, size),
+            _ => {}
         }
     }
+    let mut symbols: Option<(u64, u64, u64)> = None;
     if shoff > 0 && shentsize > 0 {
         t.end = t.end.max(shoff.saturating_add(shentsize.saturating_mul(shnum)));
         // The table lies in the file, so its length bounds the loop.
         for i in 0..shnum.min(b.len() as u64 / shentsize) {
             let h = shoff.saturating_add(i * shentsize);
             let Some(kind) = int(h.saturating_add(4), 4) else { break };
-            if kind == 6 {
+            // As `object` does, the first section of a type is the one.
+            if kind == 6 && t.section_dynamic.is_none() {
                 t.section_dynamic = int(h.saturating_add(at(24, 16)), word);
+            }
+            if kind == 11 && symbols.is_none() {
+                let field = |wide_at, narrow_at, size| int(h.saturating_add(at(wide_at, narrow_at)), size).unwrap_or(0);
+                let names = shoff.saturating_add(field(40, 24, 4).saturating_mul(shentsize));
+                let names = int(names.saturating_add(at(24, 16)), word).unwrap_or(0);
+                symbols = Some((field(24, 16, word), field(32, 20, word), names));
             }
             // SHF_ALLOC and SHF_COMPRESSED.
             let flags = int(h.saturating_add(8), word).unwrap_or(0);
             t.compressed += usize::from(flags & 0x802 == 0x802);
         }
     }
+    if let Some(dynamic) = t.loaded_dynamic {
+        let in_file = |address: u64| {
+            let part = loaded.iter().find(|(start, _, size)| address >= *start && address - start < *size);
+            part.map(|(start, offset, _)| offset.saturating_add(address - start))
+        };
+        // MIPS keeps the symbol of a 64-bit relocation in the first half.
+        let mips = int(18, 2) == Some(8);
+        if let Some((table, names, count)) = loaded_symbols(&int, word, mips, dynamic..dynamic.saturating_add(dynamic_size), &in_file) {
+            let (section, size, section_names) = symbols.unwrap_or_default();
+            t.symbols_missing = section != table || section_names != names || size / at(24, 16) < count;
+        }
+    }
     Some(t)
+}
+
+/// Where the symbols of the `dynamic` table are and where their names, and
+/// how many there are at least. Nothing gives the number: the hash tables of
+/// the exported symbols and the relocations refer to them by index.
+fn loaded_symbols(
+    int: &dyn Fn(u64, usize) -> Option<u64>,
+    word: usize,
+    mips: bool,
+    dynamic: Range<u64>,
+    in_file: &dyn Fn(u64) -> Option<u64>,
+) -> Option<(u64, u64, u64)> {
+    let wide = word == 8;
+    let mut tags: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut at = dynamic.start;
+    while at < dynamic.end {
+        let tag = int(at, word).filter(|&tag| tag != 0);
+        let Some((tag, value)) = tag.zip(int(at + word as u64, word)) else { break };
+        // The numbers of the tags used here.
+        if tag <= 23 || tag == 0x6fff_fef5 {
+            tags.insert(tag, value);
+        }
+        at += 2 * word as u64;
+    }
+    let place = |tag: u64| tags.get(&tag).and_then(|&address| in_file(address));
+    let (table, names) = (place(6)?, place(5)?);
+    let mut count = 0;
+    // DT_HASH: the number of its chains is that of the symbols.
+    if let Some(hash) = place(4) {
+        count = int(hash.saturating_add(4), 4).unwrap_or(0);
+    }
+    // DT_GNU_HASH: the last chain ends at the last symbol.
+    if let Some(hash) = place(0x6fff_fef5) {
+        let field = |i: u64| int(hash.saturating_add(4 * i), 4).unwrap_or(0);
+        let (buckets, first, bloom) = (field(0), field(1), field(2));
+        let start = hash.saturating_add(16).saturating_add(bloom * word as u64);
+        // Reading stops at the end of the file, which bounds both loops.
+        let last = (0..buckets).map_while(|i| int(start.saturating_add(4 * i), 4)).max().unwrap_or(0);
+        if last >= first && last > 0 {
+            let chains = start.saturating_add(4 * buckets);
+            let end =
+                (last - first..).map_while(|i| int(chains.saturating_add(4 * i), 4).map(|hash| (i, hash))).find(|(_, hash)| hash & 1 == 1);
+            count = count.max(end.map_or(last, |(i, _)| first + i) + 1);
+        }
+    }
+    // DT_RELA, DT_REL and DT_JMPREL, whose kind DT_PLTREL names.
+    let jump_rela = tags.get(&20) == Some(&7);
+    for (tag, size, rela) in [(7, 8, true), (17, 18, false), (23, 2, jump_rela)] {
+        let (Some(start), Some(&size)) = (place(tag), tags.get(&size)) else { continue };
+        let entry = word as u64 * if rela { 3 } else { 2 };
+        let symbol = |i: u64| {
+            let info = int(start.saturating_add(i * entry + word as u64), if mips && wide { 4 } else { word })?;
+            Some(if !wide {
+                info >> 8
+            } else if mips {
+                info
+            } else {
+                info >> 32
+            })
+        };
+        count = count.max((0..size / entry).map_while(symbol).max().map_or(0, |last| last + 1));
+    }
+    Some((table, names, count))
 }
 
 /// The end of what a PE file's headers name outside its sections: the COFF
@@ -811,20 +936,24 @@ fn overlay(kind: ArtefactKind, file: &object::File<'_>, bytes: &[u8], tables_end
 /// it. `None`: not handled (too large, or not a file `object` can parse; both
 /// are warnings).
 pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
-    let own = scan_with(kind, rel_path, bytes, session, MAX_IMPORTS, MAX_PEM_HEADERS);
-    if !archive::ends_with_zip(bytes) {
-        return own;
-    }
-    let appended = jar::scan_appended(rel_path, bytes, stats, session);
-    match (own, appended) {
-        (Some(mut own), Some(appended)) => {
+    let (mut own, rest) = scan_with(kind, rel_path, bytes, session, MAX_IMPORTS, MAX_PEM_HEADERS)?;
+    if archive::holds_zip(bytes) {
+        let claimed = Claimed { end: rest.start, searched: true };
+        if let Some(appended) = jar::scan_behind(rel_path, bytes, claimed, stats, session) {
             session.keep(&mut own.findings, appended.findings);
-            Some(own)
         }
-        (own, appended) => own.or(appended),
+    } else if bytes[rest.clone()].iter().any(|&b| b != 0) {
+        let what = if kind == ArtefactKind::Elf { "ELF" } else { "PE" };
+        session.not_analysed(
+            rel_path,
+            1,
+            format_args!("{} bytes after the end of the {what} file were searched for PEM headers only", rest.len()),
+        );
     }
+    Some(own)
 }
 
+/// What the executable itself says, and the part of the file after its end.
 fn scan_with(
     kind: ArtefactKind,
     rel_path: &str,
@@ -832,7 +961,7 @@ fn scan_with(
     session: &mut Session,
     max_imports: usize,
     max_headers: usize,
-) -> Option<Scanned> {
+) -> Option<(Scanned, Range<usize>)> {
     if let Err(e) = session.budget.check_artefact(bytes.len() as u64) {
         session.not_analysed(rel_path, 1, e);
         return None;
@@ -857,23 +986,27 @@ fn scan_with(
         let section = nearest.and_then(|(_, index)| file.section_by_index(*index).ok());
         Some(section.map_or_else(|| "(no section)".to_string(), |s| section_label(s.name_bytes().ok())))
     };
-    findings.extend(pem_findings(&place, bytes, rel_path, session, max_headers));
+    findings.extend(pem_findings(&place, &|_| false, 0, bytes, rel_path, session, max_headers));
     let tables = if kind == ArtefactKind::Elf { elf_tables(bytes).unwrap_or_default() } else { ElfTables::default() };
     if tables.loaded_dynamic.is_some() && tables.loaded_dynamic != tables.section_dynamic {
-        session.not_analysed(rel_path, 1, "the section headers do not list the dynamic table that is loaded: linked libraries not read");
+        session.not_analysed(
+            rel_path,
+            1,
+            "the section headers do not list the dynamic table that is loaded: linked libraries may be missing",
+        );
+    }
+    if tables.symbols_missing {
+        session.not_analysed(
+            rel_path,
+            1,
+            "the section headers do not list all symbols of the dynamic table that is loaded: some were not read",
+        );
     }
     if tables.compressed > 0 {
         session.not_analysed(rel_path, tables.compressed, format_args!("{} compressed sections were not read", tables.compressed));
     }
     let rest = overlay(kind, &file, bytes, tables.end);
-    if bytes[rest.clone()].iter().any(|&b| b != 0) && !archive::ends_with_zip(bytes) {
-        session.not_analysed(
-            rel_path,
-            1,
-            format_args!("{} bytes after the end of the {what} file were searched for PEM headers only", rest.len()),
-        );
-    }
-    Some(Scanned { kind: kind.label(), findings })
+    Some((Scanned { kind: kind.label(), findings }, rest))
 }
 
 #[cfg(test)]
@@ -929,6 +1062,29 @@ mod tests {
         assert_eq!(aegisq_core::finding::redact(&evidence), evidence);
     }
 
+    /// The loader does not read the section headers: a symbol table that they
+    /// cut short, or put elsewhere, is still used in full.
+    #[test]
+    fn symbols_that_only_the_loader_finds_are_counted() {
+        let missing = |bytes: &[u8]| elf_tables(bytes).unwrap().symbols_missing;
+        let field = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize;
+        let shoff = field(ELF, 40);
+        let header = (0..).map(|i| shoff + 64 * i).find(|&h| ELF[h + 4] == 11).unwrap();
+        for bytes in [ELF, ELF_PLAIN] {
+            assert!(!missing(bytes));
+        }
+        // sh_size, sh_offset and sh_link; one symbol less is enough.
+        let size = field(ELF, header + 32);
+        for (at, value) in [(32, 24), (32, size - 24), (24, field(ELF, header + 24) + 24), (40, 0)] {
+            let mut cut = ELF.to_vec();
+            cut[header + at] = value as u8;
+            cut[header + at + 1] = (value >> 8) as u8;
+            assert!(missing(&cut), "{at} {value}");
+            let (_, warnings) = run(ArtefactKind::Elf, &cut);
+            assert!(warnings.iter().any(|w| w.contains("do not list all symbols")), "{warnings:?}");
+        }
+    }
+
     #[test]
     fn library_names_map_to_families_and_versions() {
         use ArtefactKind::{Elf, Pe};
@@ -941,6 +1097,12 @@ mod tests {
             (Elf, "libsodium.so.23", Some((Family::Sodium, Some("23")))),
             (Elf, "libhogweed.so.6", Some((Family::Nettle, Some("6")))),
             (Elf, "liboqs.so.5", Some((Family::Oqs, Some("5")))),
+            (Elf, "libcrypto.so.1.0.2zg", Some((Family::OpenSsl, Some("1.0.2zg")))),
+            // Renamed by the tools that put them into Python wheels.
+            (Elf, "libcrypto-d3570994.so.1.1", Some((Family::OpenSsl, Some("1.1")))),
+            (Elf, "libbotan-3-0a1b2c3d.so.3", Some((Family::Botan, Some("3")))),
+            (Pe, "libcrypto-3-x64-0123456789abcdef0123456789abcdef.dll", Some((Family::OpenSsl, Some("3")))),
+            (Pe, "libsodium-0123456789abcdef0123456789abcdef.dll", Some((Family::Sodium, None))),
             (Pe, "libcrypto-3-x64.dll", Some((Family::OpenSsl, Some("3")))),
             (Pe, "LIBSSL-1_1-X64.DLL", Some((Family::OpenSslTls, Some("1.1")))),
             (Pe, "LIBEAY32.dll", Some((Family::OpenSsl, None))),
@@ -953,6 +1115,7 @@ mod tests {
             (Elf, "libcrypt.so.1", None),
             (Elf, "libcrypto.sox", None),
             (Elf, "libcrypto.so.3x", None),
+            (Elf, "libcrypto-utils.so.1", None),
             (Elf, "bcrypt.dll", None),
             (Pe, "KERNEL32.dll", None),
             (Pe, "libcrypto.so.3", None),
@@ -1187,7 +1350,7 @@ mod tests {
         let found = scan_with(ArtefactKind::Pe, "bin", PE, &mut s, 3, 1).unwrap();
         assert!(s.warnings.iter().any(|w| w == "bin: stopped after 3 library and import entries"), "{:?}", s.warnings);
         assert!(s.warnings.iter().any(|w| w == "bin: stopped after 1 PEM headers"), "{:?}", s.warnings);
-        assert_eq!(found.findings.iter().filter(|f| f.detector.starts_with("pem.") || f.detector.starts_with("x509.")).count(), 1);
+        assert_eq!(found.0.findings.iter().filter(|f| f.detector.starts_with("pem.") || f.detector.starts_with("x509.")).count(), 1);
     }
 
     #[test]

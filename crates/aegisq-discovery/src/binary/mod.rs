@@ -147,6 +147,13 @@ pub struct Session {
     /// [`Limits::max_findings`]), which were dropped; counted in
     /// `not_analysed` too.
     pub unreported: usize,
+    /// Bytes that the findings and AI assets kept from this top-level file
+    /// take in a report ([`Limits::max_finding_bytes_per_artefact`]).
+    pub weighed: usize,
+    /// As `weighed`, for those that [`Self::report`] kept in the scan.
+    pub reported: usize,
+    /// How many zip archives the bytes being scanned stand in front of.
+    pub prefixes: u32,
     /// A file on disk larger than this is not read as text (an artefact is
     /// read past it, and may turn out not to be one).
     pub max_text_bytes: u64,
@@ -173,6 +180,9 @@ impl Session {
             warnings: Vec::new(),
             not_analysed: 0,
             unreported: 0,
+            weighed: 0,
+            reported: 0,
+            prefixes: 0,
             max_text_bytes: limits.max_text_member_bytes,
             ai: false,
             ai_assets: Vec::new(),
@@ -212,21 +222,52 @@ impl Session {
         out.append(&mut found);
     }
 
+    /// Cut `list` where it takes more than the bytes that findings may take
+    /// in a report, of which `mark` were used before it; what is dropped is
+    /// counted. [`Self::weighed`] is then what is used with it, so that a
+    /// nested archive's findings, weighed on their own, do not count twice.
+    pub(crate) fn weigh<T: serde::Serialize>(&mut self, list: &mut Vec<T>, mark: usize) {
+        let (kept, used) = fitting(list, self.budget.max_finding_bytes().saturating_sub(mark));
+        self.cap(list, kept);
+        self.weighed = mark + used;
+    }
+
+    /// [`Self::keep`] after [`Self::weigh`].
+    pub(crate) fn keep_weighed<T: serde::Serialize>(&mut self, out: &mut Vec<T>, mut found: Vec<T>, mark: usize) {
+        self.weigh(&mut found, mark);
+        self.keep(out, found);
+    }
+
     /// Append the findings of the file `rel_path` to those of the scan, up to
     /// [`Limits::max_findings_per_artefact`] for the file and
-    /// [`Limits::max_findings`] for the scan: every source of findings comes
+    /// [`Limits::max_findings`] for the scan, and to as many bytes of them as
+    /// [`Limits::max_finding_bytes_per_artefact`] and
+    /// [`Limits::max_finding_bytes`] allow: every source of findings comes
     /// through here.
-    pub(crate) fn report<T>(&mut self, rel_path: &str, out: &mut Vec<T>, mut found: Vec<T>) {
-        let (file, scan) = (self.budget.limits().max_findings_per_artefact, self.budget.limits().max_findings);
+    pub(crate) fn report<T: serde::Serialize>(&mut self, rel_path: &str, out: &mut Vec<T>, mut found: Vec<T>) {
+        let limits = *self.budget.limits();
         let before = self.unreported;
-        self.cap(&mut found, file);
+        self.cap(&mut found, limits.max_findings_per_artefact);
+        let (kept, _) = fitting(&found, limits.max_finding_bytes_per_artefact);
+        self.cap(&mut found, kept);
         self.warn_unreported(rel_path, before);
-        let (before, full) = (self.unreported, out.len() >= scan);
-        self.cap(&mut found, scan.saturating_sub(out.len()));
+        let (before, full) = (self.unreported, out.len() >= limits.max_findings || self.reported >= limits.max_finding_bytes);
+        self.cap(&mut found, limits.max_findings.saturating_sub(out.len()));
+        let (kept, used) = fitting(&found, limits.max_finding_bytes.saturating_sub(self.reported));
+        if kept < found.len() {
+            // Nothing more is taken, however small.
+            self.reported = limits.max_finding_bytes;
+        } else {
+            self.reported += used;
+        }
+        self.cap(&mut found, kept);
         if self.unreported > before && !full {
             self.warn(
                 rel_path,
-                format_args!("stopped: more than {scan} findings in this scan; those past the cap are counted, not reported"),
+                format_args!(
+                    "stopped: more than {} findings, or {} bytes of them, in this scan; those past the cap are counted, not reported",
+                    limits.max_findings, limits.max_finding_bytes
+                ),
             );
         }
         out.append(&mut found);
@@ -237,9 +278,36 @@ impl Session {
         let dropped = self.unreported - before;
         if dropped > 0 {
             let max = self.budget.limits().max_findings_per_artefact;
-            self.warn(rel_path, format_args!("stopped: more than {max} findings; {dropped} are not reported"));
+            let bytes = self.budget.max_finding_bytes();
+            self.warn(rel_path, format_args!("stopped: more than {max} findings, or {bytes} bytes of them; {dropped} are not reported"));
         }
     }
+}
+
+/// How many of `list` fit in `max` bytes of a JSON report, and how many bytes
+/// those take.
+fn fitting<T: serde::Serialize>(list: &[T], max: usize) -> (usize, usize) {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut used = 0usize;
+    for (i, item) in list.iter().enumerate() {
+        let mut count = Count(0);
+        // Counting cannot fail, and what cannot be written takes no space.
+        let _ = serde_json::to_writer(&mut count, item);
+        if used + count.0 > max {
+            return (i, used);
+        }
+        used += count.0;
+    }
+    (list.len(), used)
 }
 
 /// Findings from an artefact or KMS module, with the `by_kind` label the
@@ -253,21 +321,77 @@ pub struct Scanned {
 /// Hand an artefact to its module. `None` means the bytes are not an
 /// artefact, or their module does not handle them: the caller goes on as for
 /// any other file. A file on disk (depth 0) starts a new entry count.
+///
+/// Whatever the first bytes say, a zip archive that its readers find from the
+/// end of the file is read too: here, in `elf_pe` and `oci` for the formats
+/// they read, and through [`scan_behind`] for the rest.
 pub fn dispatch(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
-    let kind = sniff(bytes).or_else(|| archive::ends_with_zip(bytes).then_some(ArtefactKind::Zip))?;
+    let kind = sniff(bytes)
+        .or_else(|| oci::starts_with_zeros(bytes).then_some(ArtefactKind::Tar))
+        .or_else(|| archive::holds_zip(bytes).then_some(ArtefactKind::Zip))?;
     session.recognised += 1;
-    if session.depth == 0 {
-        session.budget.start_artefact();
-    }
-    let scanned = match kind {
+    start_artefact(bytes, session);
+    let counted = session.not_analysed;
+    let mut scanned = match kind {
         ArtefactKind::Zip => jar::scan(rel_path, bytes, stats, session),
         ArtefactKind::Elf | ArtefactKind::Pe => elf_pe::scan(kind, rel_path, bytes, stats, session),
         ArtefactKind::Tar | ArtefactKind::Gzip => oci::scan(kind, rel_path, bytes, stats, session),
     };
+    if scanned.is_none() && kind != ArtefactKind::Zip && archive::holds_zip(bytes) {
+        // What only starts like another format is counted, and still read.
+        if session.not_analysed == counted {
+            session.not_analysed(rel_path, 1, "what comes before the zip archive in it was searched for PEM headers only");
+        }
+        let claimed = archive::Claimed { end: bytes.len(), searched: true };
+        scanned = jar::scan_behind(rel_path, bytes, claimed, stats, session);
+        if let Some(scanned) = &mut scanned {
+            let pem = elf_pe::pem_in_binary(rel_path, bytes, session);
+            session.keep(&mut scanned.findings, pem);
+        }
+    }
     if scanned.is_some() {
         session.handled += 1;
     }
     scanned
+}
+
+/// Whether [`dispatch`] takes `bytes` for an artefact.
+pub(crate) fn is_artefact(bytes: &[u8]) -> bool {
+    sniff(bytes).is_some() || oci::starts_with_zeros(bytes) || archive::holds_zip(bytes)
+}
+
+/// Start the counts of a top-level file, if `bytes` are one.
+fn start_artefact(bytes: &[u8], session: &mut Session) {
+    if session.depth == 0 && session.prefixes == 0 {
+        session.budget.start_artefact_of(bytes.len() as u64);
+        session.weighed = 0;
+    }
+}
+
+/// Read what is left of a file or member of which another reader has read what
+/// `claimed` says: a zip archive, which its readers find from the end of the
+/// file, or data that is counted.
+pub(crate) fn scan_behind(
+    rel_path: &str,
+    bytes: &[u8],
+    claimed: archive::Claimed,
+    stats: &mut ScanStats,
+    session: &mut Session,
+    out: &mut Vec<Finding>,
+) {
+    if !archive::holds_zip(bytes) {
+        let rest = &bytes[claimed.end..];
+        if rest.iter().any(|&b| b != 0) {
+            session.not_analysed(rel_path, 1, format_args!("{} bytes after what was recognised were not analysed", rest.len()));
+        }
+        return;
+    }
+    session.recognised += 1;
+    start_artefact(bytes, session);
+    if let Some(found) = jar::scan_behind(rel_path, bytes, claimed, stats, session) {
+        session.handled += 1;
+        session.keep(out, found.findings);
+    }
 }
 
 #[cfg(test)]

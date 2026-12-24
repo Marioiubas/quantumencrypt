@@ -454,9 +454,17 @@ fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
     }
     let mut stats = ScanStats::default();
     let findings = crate::scan_bytes_with(name, data, NOW, true, &mut stats);
-    if crate::binary::jar::key_store(name, data).is_some() {
+    if binary::archive::holds_zip(data) {
+        // Read as an archive as well, whatever it starts with: the lines are
+        // those of its members.
+        return check_jar_findings(&findings);
+    }
+    if binary::jar::key_store(name, data).is_some() {
         check_jar_findings(&findings);
-        assert!(findings.len() == 1 && findings[0].detector == "jar.keystore" && findings[0].location.line.is_none(), "{findings:?}");
+        let first = findings.first().expect("a key store is a finding");
+        assert!(first.detector == "jar.keystore" && first.location.line.is_none(), "{findings:?}");
+        // PEM headers in it may follow.
+        assert!(findings[1..].iter().all(|f| f.detector != "jar.keystore"), "{findings:?}");
         return;
     }
     let mut session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
@@ -485,6 +493,8 @@ const JAR_LIMITS: binary::Limits = binary::Limits {
     max_artefact_bytes: 4 * 1024 * 1024,
     max_findings_per_artefact: 500,
     max_findings: 5_000,
+    max_finding_bytes_per_artefact: 512 * 1024,
+    max_finding_bytes: 4 * 1024 * 1024,
 };
 
 /// The in-memory zip walker and the JAR member rules (`binary::jar`): class
@@ -508,7 +518,9 @@ pub fn fuzz_jar(data: &[u8]) {
     if session.handled > 0 && !matches!(binary::sniff(data), Some(binary::ArtefactKind::Elf | binary::ArtefactKind::Pe)) {
         for f in &findings {
             let p = &f.location.path;
-            assert!(p.starts_with("fuzz.jar!"), "member finding outside the archive: {p:?}");
+            // The archive's own: PEM headers outside its members, and what
+            // comes before its first entry.
+            assert!(p == "fuzz.jar" || p.starts_with("fuzz.jar!"), "member finding outside the archive: {p:?}");
             assert!(!p.chars().any(char::is_control), "control character in a member path: {p:?}");
         }
     }
@@ -536,7 +548,7 @@ pub fn fuzz_oci(data: &[u8]) {
     if session.handled > 0 {
         for f in &findings {
             let p = &f.location.path;
-            assert!(p.starts_with("fuzz.tar!"), "member finding outside the archive: {p:?}");
+            assert!(p == "fuzz.tar" || p.starts_with("fuzz.tar!"), "member finding outside the archive: {p:?}");
             assert!(!p.chars().any(char::is_control), "control character in a member path: {p:?}");
         }
     }

@@ -83,7 +83,8 @@ fn kinds() -> Vec<(&'static str, Vec<u8>, Class)> {
         ("good.tf.json", b("{\"resource\": {}}\n"), Analysed),
         ("good.tofu", b("locals {}\n"), Analysed),
         ("ok.zip", zip("b.py", b"import hashlib\nhashlib.sha1(b'x')\n"), Analysed),
-        ("a.jks", b"\xfe\xed\xfe\xed\0\0\0\x02body".to_vec(), Analysed),
+        // A JKS store with no entries: version, count and digest.
+        ("a.jks", b"\xfe\xed\xfe\xed\0\0\0\x02\0\0\0\0AEGISQ-FAKE-DIGEST--".to_vec(), Analysed),
         // Version 52 and an empty constant pool.
         ("Empty.class", b"\xca\xfe\xba\xbe\0\0\0\x34\0\x01".to_vec(), Analysed),
         ("public.pem", b(PUBLIC_PEM), Analysed),

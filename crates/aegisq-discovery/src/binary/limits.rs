@@ -13,6 +13,9 @@
 //!   ([`Budget::start_artefact`] resets the count);
 //! - depth counts the archives around a member: a member of a JAR on disk is
 //!   at depth 1, a member of a JAR inside it at depth 2;
+//! - the bytes charged for one top-level artefact, at every level, may not
+//!   pass the ratio of its own size ([`Budget::start_artefact_of`]), or the
+//!   ratios of nested archives would multiply: 100:1 three times is 1,000,000:1;
 //! - the ratio is per member, decompressed bytes against the compressed size
 //!   its archive declares, and is checked while inflating, so a member is
 //!   abandoned as soon as it passes the ratio rather than after.
@@ -46,6 +49,12 @@ pub struct Limits {
     pub max_findings_per_artefact: usize,
     /// Findings kept in one scan.
     pub max_findings: usize,
+    /// Bytes that the findings of one file, archive or image may take in a
+    /// JSON report: their number alone does not bound them, as each names the
+    /// member it is in. A small archive gets less ([`Budget::max_finding_bytes`]).
+    pub max_finding_bytes_per_artefact: usize,
+    /// As `max_finding_bytes_per_artefact`, for one scan.
+    pub max_finding_bytes: usize,
 }
 
 impl Default for Limits {
@@ -59,15 +68,27 @@ impl Default for Limits {
             max_artefact_bytes: 64 * MIB,
             max_findings_per_artefact: 50_000,
             max_findings: 200_000,
+            max_finding_bytes_per_artefact: 32 * 1024 * 1024,
+            max_finding_bytes: 96 * 1024 * 1024,
         }
     }
 }
+
+/// An artefact may be decompressed to this much whatever its size.
+const ARTEFACT_FLOOR: u64 = MIB;
+/// The findings of an artefact may take this much of a report whatever its
+/// size, and this many bytes for each of its own.
+const FINDING_FLOOR: u64 = 4 * MIB;
+const FINDING_RATIO: u64 = 1000;
 
 /// Which cap an artefact reached. Its `Display` text is the warning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitExceeded {
     /// More than [`Limits::max_decompressed_bytes`] in this scan.
     DecompressedBytes { limit: u64 },
+    /// More than [`Limits::max_ratio`] times the size of the top-level
+    /// artefact, counted over all levels of archives in it.
+    Artefact { limit: u64, size: u64 },
     /// More than [`Limits::max_entries`] in this artefact.
     Entries { limit: u64 },
     /// A member inflates past [`Limits::max_ratio`] times its compressed size.
@@ -83,6 +104,9 @@ impl fmt::Display for LimitExceeded {
         match *self {
             LimitExceeded::DecompressedBytes { limit } => {
                 write!(f, "stopped: more than {limit} bytes decompressed in this scan")
+            }
+            LimitExceeded::Artefact { limit, size } => {
+                write!(f, "stopped: more than {limit} bytes decompressed, over all levels, from an artefact of {size}")
             }
             LimitExceeded::Entries { limit } => write!(f, "stopped: more than {limit} entries in this artefact"),
             LimitExceeded::Ratio { limit, compressed } => {
@@ -100,11 +124,15 @@ pub struct Budget {
     limits: Limits,
     decompressed: u64,
     entries: u64,
+    /// Of the top-level artefact: its size, if it is known, and what had been
+    /// decompressed when it was started.
+    size: Option<u64>,
+    started_at: u64,
 }
 
 impl Budget {
     pub fn new(limits: Limits) -> Self {
-        Budget { limits, decompressed: 0, entries: 0 }
+        Budget { limits, decompressed: 0, entries: 0, size: None, started_at: 0 }
     }
 
     pub fn limits(&self) -> &Limits {
@@ -120,6 +148,40 @@ impl Budget {
     /// decompressed-byte count does not.
     pub fn start_artefact(&mut self) {
         self.entries = 0;
+        self.size = None;
+    }
+
+    /// [`Self::start_artefact`] for one of `size` bytes, which bounds what may
+    /// be decompressed from it, and what its findings may take.
+    pub fn start_artefact_of(&mut self, size: u64) {
+        self.entries = 0;
+        self.size = Some(size);
+        self.started_at = self.decompressed;
+    }
+
+    /// The artefact is this much larger: one more file of an image layout.
+    pub fn grow_artefact(&mut self, size: u64) {
+        self.size = self.size.map(|n| n.saturating_add(size));
+    }
+
+    /// How many bytes may still be charged, and the cap that stops there.
+    pub fn remaining(&self) -> (u64, LimitExceeded) {
+        let scan = self.limits.max_decompressed_bytes.saturating_sub(self.decompressed);
+        let whole = (scan, LimitExceeded::DecompressedBytes { limit: self.limits.max_decompressed_bytes });
+        let Some(size) = self.size else { return whole };
+        let limit = size.saturating_mul(self.limits.max_ratio).max(ARTEFACT_FLOOR);
+        let left = limit.saturating_sub(self.decompressed - self.started_at);
+        if left < scan {
+            (left, LimitExceeded::Artefact { limit, size })
+        } else {
+            whole
+        }
+    }
+
+    /// How many bytes the findings of the artefact may take in a report.
+    pub fn max_finding_bytes(&self) -> usize {
+        let of_size = self.size.map_or(u64::MAX, |size| size.saturating_mul(FINDING_RATIO).max(FINDING_FLOOR));
+        self.limits.max_finding_bytes_per_artefact.min(usize::try_from(of_size).unwrap_or(usize::MAX))
     }
 
     /// Charge one entry (a member of any archive, at any depth).
@@ -134,13 +196,12 @@ impl Budget {
     /// Charge `n` decompressed bytes. Nothing is charged when the cap would
     /// be passed, so the caller stops with the budget at or under the cap.
     pub fn charge_bytes(&mut self, n: u64) -> Result<(), LimitExceeded> {
-        match self.decompressed.checked_add(n) {
-            Some(total) if total <= self.limits.max_decompressed_bytes => {
-                self.decompressed = total;
-                Ok(())
-            }
-            _ => Err(LimitExceeded::DecompressedBytes { limit: self.limits.max_decompressed_bytes }),
+        let (left, limit) = self.remaining();
+        if n > left {
+            return Err(limit);
         }
+        self.decompressed += n;
+        Ok(())
     }
 
     /// Check a member's ratio after `decompressed` of its bytes have been
@@ -193,6 +254,8 @@ mod tests {
         assert_eq!(l.max_artefact_bytes, 64 * 1024 * 1024);
         assert_eq!(l.max_findings_per_artefact, 50_000);
         assert_eq!(l.max_findings, 200_000);
+        assert_eq!(l.max_finding_bytes_per_artefact, 32 * 1024 * 1024);
+        assert_eq!(l.max_finding_bytes, 96 * 1024 * 1024);
     }
 
     #[test]
@@ -220,6 +283,24 @@ mod tests {
     }
 
     #[test]
+    fn an_artefact_is_decompressed_in_proportion_to_its_own_size() {
+        let mut b = Budget::new(Limits::default());
+        b.start_artefact_of(MIB / 10);
+        let limit = MIB / 10 * 100;
+        b.charge_bytes(limit - 1).unwrap();
+        assert_eq!(b.charge_bytes(2), Err(LimitExceeded::Artefact { limit, size: MIB / 10 }));
+        b.charge_bytes(1).unwrap();
+        // The next one starts again, and a tiny one gets 1 MiB.
+        b.start_artefact_of(10);
+        b.charge_bytes(MIB).unwrap();
+        assert!(b.charge_bytes(1).is_err());
+        assert_eq!(b.max_finding_bytes(), 4 * 1024 * 1024);
+        b.grow_artefact(MIB);
+        assert!(b.charge_bytes(MIB).is_ok());
+        assert_eq!(b.max_finding_bytes(), 32 * 1024 * 1024);
+    }
+
+    #[test]
     fn ratio_is_checked_against_the_declared_compressed_size() {
         let b = Budget::new(Limits::default());
         assert!(b.check_ratio(10, 1000).is_ok());
@@ -244,6 +325,7 @@ mod tests {
     fn warnings_name_the_cap() {
         let all = [
             LimitExceeded::DecompressedBytes { limit: 5 },
+            LimitExceeded::Artefact { limit: 5, size: 7 },
             LimitExceeded::Entries { limit: 5 },
             LimitExceeded::Ratio { limit: 5, compressed: 7 },
             LimitExceeded::Depth { limit: 5 },
