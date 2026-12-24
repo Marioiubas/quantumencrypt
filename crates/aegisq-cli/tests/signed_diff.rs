@@ -206,10 +206,10 @@ fn a_subject_can_be_given_and_expected() {
 #[test]
 fn a_subject_that_was_altered_in_reading_equals_none() {
     let b = Bench::new();
-    let long = "a".repeat(600);
+    let long = "a".repeat(2000);
     for (name, one, two) in [
-        ("invisible", "payments".to_string(), "pay\u{200b}ments".to_string()),
-        ("direction", "payments".into(), "payments\u{202e}".into()),
+        ("invisible", "pay\u{200b}ments".to_string(), "pay\u{200c}ments".to_string()),
+        ("direction", "payments\u{202d}".into(), "payments\u{202e}".into()),
         ("long", format!("{long}one"), format!("{long}two")),
     ] {
         b.scan("a.cbom.json", T0, CLEAN, &[]);
@@ -226,7 +226,7 @@ fn a_subject_that_was_altered_in_reading_equals_none() {
         assert!(stderr(&out).contains("subject"), "{name}: {}", stderr(&out));
         let shown = b.diff("a.cbom.json", "b.cbom.json", &["--allow-subject-change"]);
         assert_eq!(shown.status.code(), Some(0), "{name}: {}", stderr(&shown));
-        assert!(!format!("{}{}", stdout(&shown), stderr(&shown)).contains(['\u{200b}', '\u{202e}']), "{name}");
+        assert!(!format!("{}{}", stdout(&shown), stderr(&shown)).contains(['\u{200b}', '\u{200c}', '\u{202d}', '\u{202e}']), "{name}");
     }
 }
 

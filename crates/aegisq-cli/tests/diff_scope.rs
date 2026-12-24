@@ -148,7 +148,7 @@ fn output_that_cannot_be_written_ends_in_status_2() {
         c.args(args);
         c
     };
-    for args in [&["scan", root][..], &["scan", root, "--format", "json"], &["policy", "check", "--help"]] {
+    for args in [&["scan", root][..], &["scan", root, "--format", "json"], &["classify", "RSA-2048"]] {
         let out = run(args).stdout(full()).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}: {}", err(&out));
         assert!(err(&out).contains("writing to standard output"), "{args:?}: {}", err(&out));

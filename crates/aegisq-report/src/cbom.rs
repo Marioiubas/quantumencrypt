@@ -318,14 +318,20 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
     }
 
     // Two assets on one line (two keys, two server blocks) have one id.
-    let mut taken: BTreeMap<String, usize> = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    let mut numbers: BTreeMap<String, usize> = BTreeMap::new();
     let mut unique = |r: String| {
-        let n = taken.entry(r.clone()).or_default();
-        *n += 1;
-        if *n == 1 {
-            r
-        } else {
-            format!("{r}-{n}")
+        if taken.insert(r.clone()) {
+            return r;
+        }
+        let n = numbers.entry(r.clone()).or_insert(1);
+        loop {
+            *n += 1;
+            let numbered = format!("{r}-{n}");
+            // A file name can look like a numbered one.
+            if taken.insert(numbered.clone()) {
+                return numbered;
+            }
         }
     };
     for f in &report.findings {
