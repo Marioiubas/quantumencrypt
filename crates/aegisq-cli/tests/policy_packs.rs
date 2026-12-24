@@ -355,7 +355,7 @@ fn every_pack_says_that_pending_is_not_allowed_and_that_tls_1_2_passes() {
 #[test]
 fn the_cnsa_pack_matches_every_known_name_it_does_not_name_as_passing() {
     use aegisq_core::{algorithm, AssetKind, Finding, Location, Usage};
-    const PASSES: [&str; 30] = [
+    const PASSES: [&str; 33] = [
         // The suite, and hybrids and composites built on it.
         "AES-256*",
         "ML-KEM-1024*",
@@ -372,6 +372,8 @@ fn the_cnsa_pack_matches_every_known_name_it_does_not_name_as_passing() {
         "AES-ECB",
         "ML-KEM",
         "ML-KEM (*",
+        "Hybrid-X25519-MLKEM (*",
+        "Hybrid-RSA-MLKEM",
         "ML-DSA",
         "ML-DSA (*",
         "SHA-2 (*",
@@ -388,6 +390,7 @@ fn the_cnsa_pack_matches_every_known_name_it_does_not_name_as_passing() {
         "HKDF*",
         "PBKDF2*",
         "PBE",
+        "PBE-SHA-256",
         "KDF",
     ];
     const HASHES: [&str; 2] = ["ARGON2*", "SCRYPT"];

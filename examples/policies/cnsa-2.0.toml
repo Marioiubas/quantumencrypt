@@ -101,9 +101,9 @@
 #     (PBE, scrypt, Argon2), CMAC, GMAC, KMAC, Poly1305, SipHash and UMAC. The
 #     FAQ (p. 14) asks for CNSA 2.0 hashes or block ciphers inside KDFs and
 #     DRBGs, and a scan often cannot tell what an HMAC is used for.
-#   - AES (AES-ECB too), SHA-2, ML-KEM and ML-DSA where the scan did not see
-#     the size or did not recognise the variant, and names it could not
-#     recognise: AegisQ reports the finding, but this pack cannot say which
+#   - AES (AES-ECB too), SHA-2, ML-KEM, hybrids with ML-KEM and ML-DSA where
+#     the scan did not see the size or did not recognise the variant, and
+#     names it could not recognise: AegisQ reports the finding, but this pack cannot say which
 #     side it is on.
 schema_version = 1
 name = "CNSA 2.0 transition timeline for NSS (example, UNREVIEWED)"
@@ -236,7 +236,7 @@ verified_by = ""
 [[rule]]
 id = "cnsa2-other-ciphers"
 description = "CNSA 2.0 (FAQ p. 16): ciphers other than AES, such as ChaCha20-Poly1305, 3DES and Skipjack, after December 31, 2031"
-match = { algorithm = ["*ChaCha20*", "DES", "DESX", "3DES", "RC2", "RC4", "Blowfish", "CAST5", "IDEA", "SEED*", "SM4*", "Camellia*", "ARIA*", "GOST 28147*", "Kuznyechik*", "Magma*", "Salsa20*", "Twofish*", "Serpent*", "AEGIS*", "Ascon*", "Skipjack", "NULL cipher"] }
+match = { algorithm = ["*ChaCha*", "DES", "DESX", "3DES", "RC2", "RC4", "Blowfish", "CAST5", "IDEA", "SEED*", "SM4*", "Camellia*", "ARIA*", "GOST 28147*", "Kuznyechik*", "Magma*", "Salsa20*", "Twofish*", "Serpent*", "AEGIS*", "Ascon*", "Skipjack", "NULL cipher"] }
 after = 2031-12-31
 severity = "medium"
 source = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSA_CNSA_2.0_FAQ_.PDF"
