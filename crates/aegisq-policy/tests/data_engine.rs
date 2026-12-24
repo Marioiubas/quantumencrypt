@@ -23,14 +23,10 @@ mod waivers_named;
 
 const AS_OF: Date = date!(2027 - 02 - 01);
 
-/// The policies most tests here use; [`examples`] are those of the
-/// documentation.
+/// The policies most tests here use; those of the documentation are in
+/// `examples/data-policy`.
 fn engine() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data_policy/engine")
-}
-
-fn examples() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/data-policy")
 }
 
 fn ex(name: &str) -> String {
