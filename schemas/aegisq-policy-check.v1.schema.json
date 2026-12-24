@@ -259,6 +259,13 @@
           "description": "Priority, as assessed in the report.",
           "$ref": "#/$defs/Priority"
         },
+        "recognised": {
+          "description": "What else is recognised in the names and OIDs of the finding's\nalgorithms, such as the SHA-1 in `SHA1withRSA`. A deny rule matches\neach of these too, and a waive rule has to.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "scope": {
           "description": "Policy scope the finding fell into in the scan.",
           "type": [

@@ -38,7 +38,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Obj<T> {
 /// `e` without anything of the document. serde quotes the value it did not
 /// expect, in full: in a CBOM that can be key material in the wrong field.
 /// What it expected instead, and the names of fields, are AegisQ's own words.
-pub(crate) fn json_error(e: &serde_json::Error) -> String {
+pub fn json_error(e: &serde_json::Error) -> String {
     use serde_json::error::Category;
     let text = e.to_string();
     let ours = ["missing field `", "duplicate field `", crate::diff::UNSUPPORTED_SCHEMA].iter().any(|p| text.starts_with(p));
@@ -47,6 +47,7 @@ pub(crate) fn json_error(e: &serde_json::Error) -> String {
         Category::Io => "it could not be read".to_string(),
         Category::Eof => "the JSON ends too early".to_string(),
         Category::Syntax => "it is not valid JSON".to_string(),
+        _ if text.starts_with("unknown field `") => "a field that the format does not define".to_string(),
         // The last ", expected " is serde's: the value it quotes comes first.
         Category::Data => match text.rsplit_once(", expected ") {
             Some((_, tail)) => {

@@ -703,7 +703,7 @@ fn kinds_that_cyclonedx_does_not_define_are_refused() {
 }
 
 /// U78-F3: an asset in a CBOM of AegisQ that is neither a finding nor part
-/// of one is named.
+/// of one is named, by its place.
 #[test]
 fn an_asset_without_identity_is_named_in_a_cbom_that_has_them() {
     let r = report();
@@ -713,8 +713,9 @@ fn an_asset_without_identity_is_named_in_a_cbom_that_has_them() {
     doc["components"].as_array_mut().unwrap().push(json!({
         "type": "cryptographic-asset", "bom-ref": "extra-rsa", "name": "RSA-1024", "cryptoProperties": {"assetType": "algorithm"}}));
     let s = read_cbom(&serde_json::to_vec(&doc).unwrap());
-    assert!(s.notes.iter().any(|n| n.contains("1 cryptographic asset(s)") && n.contains("extra-rsa")), "{:?}", s.notes);
-    assert!(diff::diff(&clean, &s, false).warnings.iter().any(|w| w.contains("extra-rsa")));
+    let place = format!("components[{}]", doc["components"].as_array().unwrap().len() - 1);
+    assert!(s.notes.iter().any(|n| n.contains("1 cryptographic asset(s)") && n.contains(&place)), "{:?}", s.notes);
+    assert!(diff::diff(&clean, &s, false).warnings.iter().any(|w| w.contains(&place)));
 }
 
 /// U78-F5: what a small file would take in memory is counted first.
@@ -816,4 +817,324 @@ fn coverage_travels_in_the_cbom() {
     let mut doc: Value = serde_json::from_slice(&cbom_bytes(&report())).unwrap();
     doc["metadata"]["properties"].as_array_mut().unwrap().push(json!({"name": "aegisq:coverage.complete", "value": "yes"}));
     assert!(!read_cbom(&serde_json::to_vec(&doc).unwrap()).coverage.unwrap().complete);
+}
+
+const RULES: &str = r#"
+schema_version = 1
+[[rule]]
+id = "no-weak-digest-or-cipher"
+description = "No MD5, SHA-1, RC4 or DES."
+action = "deny"
+severity = "high"
+match.family = ["md5", "sha1", "rc4", "des", "triple-des"]
+"#;
+
+/// The states of [`RULES`] with `more` over the findings of `s`.
+fn states(s: &Snapshot, more: &str) -> Vec<rules::State> {
+    let as_of = rules::parse_date("2027-01-01").unwrap();
+    let e = rules::evaluate(&rule_set(&format!("{RULES}{more}")), &s.findings, as_of).unwrap();
+    e.entries.iter().map(|e| e.state).collect()
+}
+
+/// U78b-2: a rule on a family matches every algorithm that a name or an OID
+/// gives, not only the first.
+#[test]
+fn a_rule_matches_every_algorithm_a_name_or_an_oid_gives() {
+    use rules::State::*;
+    for name in [
+        "SHA1withRSA",
+        "MD5withRSA",
+        "RSA-OAEP-SHA1",
+        "sha1WithRSAEncryption",
+        "ecdsa-with-SHA1",
+        "RSA-SHA1",
+        "TLS_RSA_WITH_RC4_128_MD5",
+        "PBEWithMD5AndDES",
+        "SHA-256, MD5",
+    ] {
+        assert_eq!(states(&foreign(json!([algorithm_asset(name, None, None)])), ""), [Violation], "{name}");
+    }
+    // The OID says it, whatever the name says.
+    for name in ["RSA", "RSA-2048", "SHA-256", "Signature A"] {
+        let s = foreign(json!([algorithm_asset(name, None, Some("1.2.840.113549.1.1.5"))]));
+        assert_eq!(states(&s, ""), [Violation], "{name}");
+    }
+    for name in ["SHA256withRSA", "RSA-2048", "AES-256-GCM"] {
+        assert_eq!(states(&foreign(json!([algorithm_asset(name, None, None)])), ""), [], "{name}");
+    }
+    // The signature of a certificate, and what a protocol offers.
+    let algorithm =
+        json!({"type": "cryptographic-asset", "bom-ref": "x", "name": "SHA1withRSA", "cryptoProperties": {"assetType": "algorithm"}});
+    let with = |c: Value| foreign(json!([algorithm.clone(), c]));
+    let cert = json!({"assetType": "certificate", "certificateProperties": {"signatureAlgorithmRef": "x"}});
+    assert_eq!(states(&with(asset("c", "c", cert)), ""), [Violation]);
+    let tls =
+        json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cipherSuites": [{"name": "TLS_RSA_WITH_RC4_128_MD5"}]}});
+    assert_eq!(states(&with(asset("p", "p", tls)), ""), [Violation]);
+    let tls = json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cryptoRefArray": ["x"]}});
+    assert_eq!(states(&with(asset("p", "p", tls)), ""), [Violation]);
+}
+
+/// U78b-2: a waiver exempts a finding only when it covers everything that is
+/// recognised in it, not when it names one part.
+#[test]
+fn a_waiver_covers_every_algorithm_of_a_finding() {
+    use rules::State::*;
+    let s = foreign(json!([algorithm_asset("SHA1withRSA", None, None)]));
+    let waive = |matcher: &str| format!("[[rule]]\nid = \"w\"\ndescription = \"exempt\"\naction = \"waive\"\n{matcher}\n");
+    assert_eq!(states(&s, &waive(r#"match.family = ["rsa"]"#)), [Violation]);
+    assert_eq!(states(&s, &waive(r#"match.family = ["sha1"]"#)), [Violation], "it does not name the algorithm itself");
+    assert_eq!(states(&s, &waive(r#"match.algorithm = ["*RSA*"]"#)), [Violation]);
+    assert_eq!(states(&s, &waive(r#"match.family = ["rsa", "sha1"]"#)), [Waived]);
+    assert_eq!(states(&s, &waive(r#"match.algorithm = ["*RSA*", "SHA-1"]"#)), [Waived]);
+    assert_eq!(states(&s, &waive(r#"match.algorithm = ["SHA1withRSA"]"#)), [Waived], "the name in full");
+    // What only the OID says is not in the name.
+    let sha1 = foreign(json!([algorithm_asset("RSA-2048", None, Some("1.2.840.113549.1.1.5"))]));
+    assert_eq!(states(&sha1, &waive(r#"match.algorithm = ["RSA-2048"]"#)), [Violation]);
+    assert_eq!(states(&sha1, &waive(r#"match.algorithm = ["RSA-2048", "SHA-1"]"#)), [Waived]);
+    assert_eq!(states(&s, &waive(r#"paths = ["*.py"]"#)), [Waived]);
+    // Another spelling of the same algorithm is no second one.
+    let s = foreign(json!([algorithm_asset("SHA1", None, None)]));
+    assert_eq!(states(&s, &waive(r#"match.algorithm = ["sha1"]"#)), [Waived]);
+    // The recognised spelling is for deny rules: a waiver is no wider than it was.
+    assert_eq!(states(&s, &waive(r#"match.algorithm = ["SHA-1"]"#)), [Violation]);
+}
+
+/// U78b-7: a property that is not understood, or does not fit the name,
+/// never leaves the status of the name.
+#[test]
+fn a_property_that_does_not_fit_is_never_safe() {
+    use QuantumStatus::*;
+    let of = |name: &str, props: Value| {
+        let s = foreign(json!([asset("a", name, json!({"assetType": "algorithm", "algorithmProperties": props}))]));
+        s.findings[0].assessment.status
+    };
+    for (name, props, want) in [
+        ("AES-256", json!({"parameterSetIdentifier": "3DES"}), ClassicallyBroken),
+        ("AES-256", json!({"mode": "ecb"}), ClassicallyBroken),
+        ("AES-256-GCM", json!({"mode": "ecb"}), ClassicallyBroken),
+        ("AES-256-GCM", json!({"mode": "cbc"}), Unknown),
+        ("AES-256", json!({"classicalSecurityLevel": 40}), Unknown),
+        ("AES-256", json!({"parameterSetIdentifier": "128"}), Unknown),
+        ("AES-256", json!({"parameterSetIdentifier": "56"}), Unknown),
+        ("AES-256", json!({"parameterSetIdentifier": "strong"}), Unknown),
+        ("AES-256", json!({"nistQuantumSecurityLevel": 0}), Unknown),
+        ("AES-256", json!({"curve": "P-256"}), QuantumVulnerable),
+        ("ML-KEM-768", json!({"curve": "secp256r1"}), QuantumVulnerable),
+        ("ML-KEM-768", json!({"parameterSetIdentifier": "512"}), Unknown),
+        ("ML-KEM-768", json!({"mode": "gcm"}), Unknown),
+        ("RSA", json!({"parameterSetIdentifier": "1024"}), ClassicallyBroken),
+        ("ECDSA", json!({"curve": "secp192r1"}), ClassicallyBroken),
+        // Never better than the name.
+        ("AES", json!({"parameterSetIdentifier": "256"}), Unknown),
+        ("payload", json!({"parameterSetIdentifier": "AES-256"}), Unknown),
+        // What fits changes nothing.
+        (
+            "AES-256",
+            json!({"parameterSetIdentifier": "256", "classicalSecurityLevel": 256, "mode": "gcm", "nistQuantumSecurityLevel": 5}),
+            QuantumResistant,
+        ),
+        ("AES-256-GCM", json!({"parameterSetIdentifier": "256", "mode": "gcm", "classicalSecurityLevel": 128}), QuantumResistant),
+        ("AES-256", json!({"mode": "other"}), QuantumResistant),
+        ("ML-KEM-768", json!({"parameterSetIdentifier": "768"}), QuantumResistant),
+        ("ML-KEM-768", json!({"parameterSetIdentifier": "ML-KEM-768"}), QuantumResistant),
+        ("SLH-DSA", json!({"parameterSetIdentifier": "SHA2-128s"}), QuantumResistant),
+        ("SLH-DSA-SHA2-128s", json!({"parameterSetIdentifier": "SHA2-128s"}), QuantumResistant),
+        ("SHA384", json!({"parameterSetIdentifier": "384", "classicalSecurityLevel": 192}), QuantumResistant),
+        ("HMAC-SHA-256", json!({"parameterSetIdentifier": "256"}), QuantumResistant),
+        ("X25519MLKEM768", json!({"curve": "x25519", "parameterSetIdentifier": "768"}), Hybrid),
+        ("ECDSA", json!({"curve": "nist/P-256"}), QuantumVulnerable),
+        ("RSA-PSS-SHA-256", json!({"parameterSetIdentifier": "3072"}), QuantumVulnerable),
+    ] {
+        assert_eq!(of(name, props.clone()), want, "{name} {props}");
+    }
+    // The family of the property that decides leads.
+    let s = foreign(json!([asset(
+        "a",
+        "AES-256",
+        json!({"assetType": "algorithm", "algorithmProperties": {"parameterSetIdentifier": "3DES"}})
+    )]));
+    assert_eq!(states(&s, ""), [rules::State::Violation]);
+}
+
+/// U78b-7: what a protocol gives and AegisQ does not understand is unknown.
+#[test]
+fn a_protocol_is_read_by_everything_it_says() {
+    use QuantumStatus::*;
+    let algorithm = |r: &str, name: &str| json!({"type": "cryptographic-asset", "bom-ref": r, "name": name, "cryptoProperties": {"assetType": "algorithm"}});
+    let session = json!({"type": "cryptographic-asset", "bom-ref": "session", "name": "session key", "cryptoProperties": {
+        "assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "secret-key", "algorithmRef": "des"}}});
+    let nonce = json!({"type": "cryptographic-asset", "bom-ref": "nonce", "name": "n", "cryptoProperties": {
+        "assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "nonce"}}});
+    let of = |name: &str, mut p: Value| {
+        let refs = p["cryptoRefArray"].as_array().cloned().unwrap_or_default();
+        p["cryptoRefArray"] = json!([vec![json!("mlkem")], refs].concat());
+        let c = asset("p", name, json!({"assetType": "protocol", "protocolProperties": p}));
+        status_of(&foreign(json!([algorithm("mlkem", "ML-KEM-768"), algorithm("des", "DES"), session, nonce, c])), "p")
+    };
+    for (name, p, want) in [
+        ("p", json!({"type": "tls", "cipherSuites": [{"identifiers": ["0x00", "0x05"]}]}), Unknown),
+        ("p", json!({"type": "tls", "cipherSuites": [{"name": "", "identifiers": ["0x00", "0x05"]}]}), Unknown),
+        ("p", json!({"type": "tls", "cipherSuites": [{}]}), Unknown),
+        ("p", json!({"type": "tls", "version": "1.0, 1.3"}), ClassicallyBroken),
+        ("p", json!({"type": "tls", "version": "1.0-1.3"}), ClassicallyBroken),
+        ("p", json!({"type": "tls", "version": "1.0\u{2013}1.3"}), ClassicallyBroken),
+        ("p", json!({"type": "tls", "version": "1.3 (1.0)"}), ClassicallyBroken),
+        ("p", json!({"type": "tls", "version": "1.0.0"}), ClassicallyBroken),
+        ("p", json!({"type": "tls", "version": "TLSv1"}), ClassicallyBroken),
+        ("p", json!({"type": "tls", "version": "legacy1.0"}), ClassicallyBroken),
+        ("p", json!({"type": "tls", "version": "<= 1.2"}), Unknown),
+        ("p", json!({"type": "tls", "version": "1.2 and below"}), Unknown),
+        ("p", json!({"type": "tls", "version": "any"}), Unknown),
+        ("p", json!({"type": "tls", "version": "0x0301"}), Unknown),
+        ("p", json!({"type": "tlsv1", "version": "1.0"}), ClassicallyBroken),
+        ("p", json!({"type": "tlsv1"}), ClassicallyBroken),
+        ("p", json!({"type": "tlsv1.3"}), Hybrid),
+        ("p", json!({"type": "ssl"}), ClassicallyBroken),
+        ("p", json!({"type": "quic"}), Unknown),
+        ("TLSv1.0", json!({"type": "tls"}), ClassicallyBroken),
+        ("TLS 1.3, 1.1 listener", json!({"type": "tls", "version": "1.3"}), ClassicallyBroken),
+        ("SSL 3.0", json!({"type": "tls"}), ClassicallyBroken),
+        ("p", json!({"type": "tls", "cryptoRefArray": ["session"]}), ClassicallyBroken),
+        ("p", json!({"type": "ssh", "version": "SSH-1.99"}), ClassicallyBroken),
+        ("p", json!({"type": "ssh", "version": "3"}), Unknown),
+        // Understood.
+        ("TLS 1.3 listener", json!({"type": "tls", "version": "1.2, 1.3"}), Hybrid),
+        ("p", json!({"type": "tls", "version": "TLSv1_2"}), Hybrid),
+        ("p", json!({"type": "tls", "version": "TLSv1.2 TLSv1.3"}), Hybrid),
+        ("p", json!({"type": "tls", "version": "1.2-1.3"}), Hybrid),
+        ("p", json!({"type": "tls", "version": "1.3.0", "cryptoRefArray": ["nonce"]}), Hybrid),
+        ("OpenSSL 3.5 server", json!({"type": "ssh", "version": "SSH-2.0"}), Hybrid),
+        ("ssl_protocols", json!({"type": "tls"}), Hybrid),
+    ] {
+        assert_eq!(of(name, p.clone()), want, "{name} {p}");
+    }
+}
+
+/// U78b-8: a private key on a component that calls itself something else is
+/// refused, not passed over.
+#[test]
+fn a_private_key_under_another_asset_type_is_refused() {
+    for kind in ["algorithm", "certificate", "protocol"] {
+        let c = asset("m", "m", json!({"assetType": kind, "relatedCryptoMaterialProperties": {"type": "private-key"}}));
+        let e = Snapshot::from_bytes(&foreign_bytes(json!([c]))).expect_err(kind).to_string();
+        assert!(e.contains("components[0] holds a private-key"), "{e}");
+    }
+}
+
+/// U78b-9: components are read wherever CycloneDX has them.
+#[test]
+fn components_are_read_wherever_they_stand() {
+    let key = private_key_component();
+    let app = |more: Value| {
+        let mut c = json!({"type": "application", "name": "app"});
+        c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        c
+    };
+    for (what, more) in [
+        ("formulation", json!({"formulation": [{}, {"components": [key]}]})),
+        ("variants", json!({"components": [app(json!({"pedigree": {"variants": [key]}}))]})),
+        ("ancestors", json!({"components": [app(json!({"pedigree": {"ancestors": [app(json!({"components": [key]}))]}}))]})),
+        ("descendants", json!({"metadata": {"component": app(json!({"pedigree": {"descendants": [key]}}))}})),
+        ("tools", json!({"metadata": {"tools": {"components": [key]}}})),
+        ("targets", json!({"declarations": {"targets": {"components": [key]}}})),
+    ] {
+        let mut doc = json!({"bomFormat": "CycloneDX", "specVersion": "1.6"});
+        doc.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        assert_eq!(private_keys(&read_cbom(&serde_json::to_vec(&doc).unwrap())), 1, "{what}");
+    }
+    // A misspelt list is no list.
+    for bad in ["Components", "component", "x-components"] {
+        let doc = json!({"bomFormat": "CycloneDX", "specVersion": "1.6", bad: [private_key_component()]});
+        let e = Snapshot::from_bytes(&serde_json::to_vec(&doc).unwrap()).expect_err(bad).to_string();
+        assert!(e.contains("a field that the format does not define") && !e.contains(bad), "{e}");
+    }
+    // A part that calls itself incomplete.
+    let with = |aggregate: &str| {
+        let doc = json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "compositions": [{"aggregate": aggregate, "assemblies": ["x"]}]});
+        Snapshot::from_bytes(&serde_json::to_vec(&doc).unwrap()).map_err(|e| e.to_string())
+    };
+    for aggregate in ["incomplete", "incomplete_third_party_only", "incomplete_first_party_opensource_only"] {
+        assert_eq!(with(aggregate).unwrap().coverage.map(|c| c.complete), Some(false), "{aggregate}");
+    }
+    for aggregate in ["complete", "unknown", "not_specified"] {
+        assert_eq!(with(aggregate).unwrap().coverage, None, "{aggregate}");
+    }
+    let e = with("Incomplete").unwrap_err();
+    assert!(e.contains("compositions[0]") && !e.contains("Incomplete"), "{e}");
+}
+
+/// U78b-6: no message quotes what the CBOM says, in a field that is read
+/// either.
+#[test]
+fn no_message_quotes_a_value() {
+    let good: Value = serde_json::from_slice(&cbom_bytes(&report())).unwrap();
+    let m = VALUE_MARKER;
+    let mut docs: Vec<(&str, Value)> = Vec::new();
+    let mut change = |what, f: &dyn Fn(&mut Value)| {
+        let mut d = good.clone();
+        f(&mut d);
+        docs.push((what, d));
+    };
+    change("bomFormat", &|d| d["bomFormat"] = json!(m));
+    change("specVersion", &|d| d["specVersion"] = json!(m));
+    change("a top-level field", &|d| d[m] = json!(1));
+    let push = |d: &mut Value, c: Value| d["components"].as_array_mut().unwrap().push(c);
+    let crypto = json!({"assetType": "algorithm"});
+    change("bom-ref", &|d| {
+        push(d, json!({"type": "library", "name": "a", "bom-ref": m}));
+        push(d, json!({"type": "library", "name": "b", "bom-ref": m}));
+    });
+    change("type", &|d| push(d, json!({"type": m, "name": m, "bom-ref": m, "cryptoProperties": crypto})));
+    change("assetType", &|d| push(d, asset(m, m, json!({"assetType": m}))));
+    change("material", &|d| {
+        push(d, asset(m, m, json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": m}})))
+    });
+    change("no identity", &|d| push(d, asset(m, m, crypto.clone())));
+    let identity = |f: &dyn Fn(&mut Value)| {
+        let mut id = json!({"fingerprint": "00", "usage": "unknown", "priority": "low", "score": 1, "status": "unknown"});
+        f(&mut id);
+        let mut c = asset(m, m, crypto.clone());
+        c["properties"] = json!([{"name": "aegisq:occurrenceIdentity", "value": id.to_string()}]);
+        c
+    };
+    for field in ["fingerprint", "usage", "priority", "status", "score"] {
+        change(field, &|d| push(d, identity(&|id| id[field] = json!(m))));
+    }
+    change("count", &|d| {
+        let mut c = identity(&|_| {});
+        c["evidence"]["occurrences"].as_array_mut().unwrap().push(json!({"location": m}));
+        push(d, c)
+    });
+    change("twice", &|d| {
+        push(d, identity(&|_| {}));
+        let mut c = identity(&|_| {});
+        c["bom-ref"] = json!("other");
+        push(d, c)
+    });
+    let mut notes = 0;
+    change("unused", &|d| push(d, json!({"type": "cryptographic-asset", "name": m, "bom-ref": m, "cryptoProperties": crypto})));
+    for (what, d) in docs {
+        let said = match Snapshot::from_bytes(&serde_json::to_vec(&d).unwrap()) {
+            Err(e) => e.to_string(),
+            Ok(s) => {
+                notes += 1;
+                assert!(!s.notes.is_empty(), "{what}");
+                s.notes.join(" ")
+            }
+        };
+        assert!(!said.contains(VALUE_MARKER_PART), "{what}: {said}");
+    }
+    assert_eq!(notes, 1);
+}
+
+/// An OID is what it is written as: `+46` and `046` are no arcs.
+#[test]
+fn an_arc_with_a_sign_or_a_zero_names_nothing() {
+    let status = |arc: &str| {
+        let oid = format!("2.16.840.1.101.3.4.1.{arc}");
+        status_of(&foreign(json!([algorithm_asset("AES-256-GCM", Some("ae"), Some(&oid))])), "a")
+    };
+    assert_eq!(status("46"), QuantumStatus::QuantumResistant);
+    assert_eq!((status("+46"), status("046")), (QuantumStatus::Unknown, QuantumStatus::Unknown));
 }

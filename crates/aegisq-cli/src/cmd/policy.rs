@@ -262,14 +262,24 @@ fn check_scopes(a: &CheckArgs, rules: &rules::RuleSet, report: &Snapshot, claims
 #[cfg(feature = "experimental-ai")]
 fn ai_assets(path: &std::path::Path, bytes: &[u8], rules: &rules::RuleSet) -> Result<Option<Vec<aegisq_core::AiAsset>>> {
     #[derive(serde::Deserialize)]
-    struct AiOnly {
+    struct Format {
         #[serde(rename = "bomFormat", default)]
         bom_format: Option<serde::de::IgnoredAny>,
+    }
+    #[derive(serde::Deserialize)]
+    struct AiOnly {
         #[serde(default)]
         ai_assets: Option<Vec<aegisq_core::AiAsset>>,
     }
-    let doc: AiOnly = serde_json::from_slice(bytes).with_context(|| format!("{}: ai_assets cannot be read", shown_path(path)))?;
-    if doc.bom_format.is_some() {
+    // serde's own message quotes the value it did not expect.
+    let unread =
+        |e: serde_json::Error| anyhow::anyhow!("{}: ai_assets cannot be read: {}", shown_path(path), aegisq_report::json_error(&e));
+    let format: Format = serde_json::from_slice(bytes).map_err(unread)?;
+    let doc: AiOnly = match format.bom_format {
+        Some(_) => AiOnly { ai_assets: None },
+        None => serde_json::from_slice(bytes).map_err(unread)?,
+    };
+    if format.bom_format.is_some() {
         if rules.uses_ai() {
             eprintln!("aegisq: note: {} is a CBOM, which carries no AI assets; the AI rules matched nothing", shown_path(path));
         }

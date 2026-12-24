@@ -38,6 +38,8 @@ pub mod sarif;
 pub mod schema;
 pub mod text;
 
+pub use json_in::json_error;
+
 use aegisq_core::untrusted::{json_document, safe_message, safe_text, safe_warning, MAX_MESSAGE};
 use aegisq_core::{AiAsset, QuantumStatus};
 use aegisq_policy::{AssessedFinding, Policy, PolicyOrigin, Priority};

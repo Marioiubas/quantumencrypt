@@ -131,6 +131,10 @@ A rule on `quantum-vulnerable` alone does not match a key that is weak today: RS
 
 `family` and `algorithm` look at a finding's primary algorithm and, for a certificate, at its signature and public-key algorithms too; both must hold for the same algorithm.
 
+One name can say more than one thing. A deny rule also matches **everything AegisQ recognises in the name and the OID** of those algorithms: a rule on `sha1` matches `SHA1withRSA`, `RSA-OAEP-SHA1` and a certificate signed with `RSA-with-SHA-1`, and a rule on `AES-128*` matches the `AES128-GCM` of another tool's CBOM, as `aegisq classify` would name it. For a protocol in another tool's CBOM, that is what it says it offers. The JSON output lists these names as `recognised` where there are any.
+
+A waive rule with `family` or `algorithm` exempts a finding only if it names the algorithm as the report has it **and** everything else that is recognised in it. `family = ["rsa"]` does not exempt `SHA1withRSA`; `family = ["rsa", "sha1"]` does, and so does a rule that gives the name in full (`algorithm = ["SHA1withRSA"]`, without a wildcard) or one by `paths` alone. Another spelling of the same algorithm need not be named.
+
 ## Evaluation
 
 For each finding and each deny rule that matches it:

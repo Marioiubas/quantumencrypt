@@ -225,6 +225,85 @@ fn certificates_match_on_their_signature_and_key_algorithms() {
     assert_eq!(evaluate(&rs, &f, date!(2026 - 01 - 01)).unwrap().summary.violations, 1);
 }
 
+/// U78b-2: a certificate signed with SHA-1 carries it in the name of its
+/// signature algorithm, whose family is the one of the key. "No SHA-1,
+/// anywhere" matches it, and an RSA waiver does not exempt it.
+#[test]
+fn the_digest_in_a_signature_algorithm_counts() {
+    let mut signature = algorithm::rsa(None);
+    signature.name = "RSA-with-SHA-1".into();
+    signature.status = aegisq_core::QuantumStatus::ClassicallyBroken;
+    let cert = |signature| CertificateInfo {
+        subject: "CN=partner".into(),
+        issuer: "CN=ca".into(),
+        not_before: "2020-01-01T00:00:00Z".into(),
+        not_after: "2030-01-01T00:00:00Z".into(),
+        remaining_years: 4.0,
+        is_ca: false,
+        self_signed: false,
+        signature_algorithm: Some(signature),
+        public_key_algorithm: Some(algorithm::rsa(Some(2048))),
+        public_key_bits: Some(2048),
+        format: "PEM".into(),
+    };
+    let finding = |signature| {
+        let asset = AssetKind::Certificate(Box::new(cert(signature)));
+        findings(vec![Finding::new(asset, Some(algorithm::rsa(Some(2048))), Usage::Authentication, at("pki/partner.pem", 1), "x509")])
+    };
+    let sha1 = "id = \"no-sha1\"\ndescription = \"No SHA-1, anywhere\"\nmatch = { family = [\"sha1\"] }\nseverity = \"critical\"";
+    let all = "id = \"no-rsa\"\ndescription = \"No RSA\"\nmatch = { family = [\"rsa\"] }\nseverity = \"high\"";
+    let waive = |m: &str| format!("\n[[rule]]\nid = \"w\"\ndescription = \"x\"\naction = \"waive\"\nmatch = {{ {m} }}");
+    let states = |rules: &str, f: &[AssessedFinding]| {
+        let e = evaluate(&load(&one_rule(rules)), f, date!(2026 - 01 - 01)).unwrap();
+        (e.summary.violations, e.summary.waived)
+    };
+    let weak = finding(signature);
+    assert_eq!(states(sha1, &weak), (1, 0));
+    assert_eq!(states(&format!("{all}{}", waive("family = [\"rsa\"]")), &weak), (1, 0), "the waiver leaves out SHA-1");
+    assert_eq!(states(&format!("{all}{}", waive("family = [\"rsa\", \"sha1\"]")), &weak), (0, 1));
+    let e = evaluate(&load(&one_rule(sha1)), &weak, date!(2026 - 01 - 01)).unwrap();
+    assert_eq!(e.entries[0].finding.recognised, ["RSA", "SHA-1"]);
+    // Nothing changes where a name says one thing.
+    let ordinary = finding(algorithm::rsa(None));
+    assert_eq!(states(sha1, &ordinary), (0, 0));
+    assert_eq!(states(&format!("{all}{}", waive("algorithm = [\"RSA-2048\"]")), &ordinary), (0, 1));
+    let e = evaluate(&load(&one_rule(all)), &ordinary, date!(2026 - 01 - 01)).unwrap();
+    assert!(e.entries[0].finding.recognised.is_empty(), "{:?}", e.entries[0].finding);
+}
+
+/// A name that AegisQ itself writes says one thing, whatever it is made of:
+/// a waiver for it stays one, and a rule on a part of it finds nothing new.
+#[test]
+fn names_that_aegisq_writes_have_no_other_reading() {
+    let rules = |family: &str, name: &str| {
+        load(&format!(
+            "schema_version = 1\n[[rule]]\nid = \"d\"\ndescription = \"x\"\nseverity = \"high\"\nmatch = {{ family = [\"{family}\"] }}\n\
+             [[rule]]\nid = \"w\"\ndescription = \"x\"\naction = \"waive\"\nmatch = {{ algorithm = [\"{name}\"] }}"
+        ))
+    };
+    let count = |rs: &RuleSet, name: &str| {
+        let f = findings(vec![alg(aegisq_core::algorithm::identify(name).unwrap(), Usage::Unknown, "a.py", 1)]);
+        let s = evaluate(rs, &f, date!(2026 - 01 - 01)).unwrap().summary;
+        (s.violations, s.waived)
+    };
+    for (name, family) in [
+        ("Hybrid-EC-MLKEM1024", "hybrid-kem"),
+        ("SHA-2 (unrecognised size)", "sha2"),
+        ("ML-DSA-65+RSA-1024", "ml-dsa"),
+        ("RSA-with-SHA-1", "rsa"),
+        ("HMAC-SHA-1", "hmac"),
+    ] {
+        let mut a = algorithm::rsa(None);
+        a.name = name.into();
+        a.family = serde_json::from_value(family.into()).unwrap();
+        a.oid = None;
+        let f = findings(vec![alg(a, Usage::Unknown, "a.py", 1)]);
+        let s = evaluate(&rules(family, name), &f, date!(2026 - 01 - 01)).unwrap().summary;
+        assert_eq!((s.violations, s.waived), (0, 1), "{name}");
+    }
+    assert_eq!(count(&rules("ecdsa", "x"), "Hybrid-EC-MLKEM1024"), (0, 0));
+}
+
 // ---------------------------------------------------------------------------
 // Suppressions and waivers
 

@@ -73,6 +73,7 @@
 use crate::config::{impossible_path, toml_message, unlikely_path};
 use crate::evidence::{EvidenceCoverage, PolicyOrigin};
 use crate::risk::{AssessedFinding, Priority};
+use aegisq_core::recognised::{named, recognised};
 use aegisq_core::untrusted::{json_document, safe_field};
 use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, McpTransport, QuantumStatus, Usage};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
@@ -644,15 +645,139 @@ fn algorithms(f: &AssessedFinding) -> Vec<&Algorithm> {
     out
 }
 
+/// What a protocol of another tool's CBOM offers. A scan of AegisQ's own has
+/// a finding for each algorithm that a protocol offers; a CBOM names them in
+/// the protocol alone.
+fn offered(f: &AssessedFinding) -> &[String] {
+    match &f.finding.asset {
+        AssetKind::Protocol(p) if f.finding.detector == CBOM_DETECTOR => &p.offered,
+        _ => &[],
+    }
+}
+
+/// The detector of findings read from a CBOM.
+pub const CBOM_DETECTOR: &str = "cbom";
+
+/// An algorithm that this taxonomy recognises in the name or the OID of one
+/// of a finding's algorithms.
+#[derive(Debug)]
+struct Part {
+    family: Family,
+    name: String,
+    /// Another spelling of the algorithm itself (`AES-128-GCM` for
+    /// `AES128-GCM`), not something beside it (`SHA-1` in `SHA1withRSA`).
+    spelling: bool,
+    /// The name says it; if not, the OID does.
+    by_name: bool,
+}
+
+/// The parts of every algorithm of a report, by name, family and OID, so that
+/// each name is classified once.
+#[derive(Default)]
+struct Parts<'a>(HashMap<(&'a str, Option<Family>, Option<&'a str>), Vec<Part>>);
+
+impl<'a> Parts<'a> {
+    fn of(findings: impl IntoIterator<Item = &'a AssessedFinding>) -> Self {
+        let mut all = Parts::default();
+        for f in findings {
+            for a in algorithms(f) {
+                all.0.entry((a.name.as_str(), Some(a.family), a.oid.as_deref())).or_insert_with(|| parts(a));
+            }
+            for name in offered(f) {
+                let named = || named(name).into_iter().filter(understood);
+                let part = |a: Algorithm| Part { family: a.family, name: a.name, spelling: false, by_name: true };
+                all.0.entry((name.as_str(), None, None)).or_insert_with(|| named().map(part).collect());
+            }
+        }
+        all
+    }
+
+    /// The parts of each algorithm of `f`, with the name the report has.
+    fn named(&self, f: &'a AssessedFinding) -> impl Iterator<Item = (&'a str, &[Part])> {
+        let own = algorithms(f).into_iter().map(|a| (a.name.as_str(), Some(a.family), a.oid.as_deref()));
+        own.chain(offered(f).iter().map(|n| (n.as_str(), None, None))).filter_map(|key| Some((key.0, self.0.get(&key)?.as_slice())))
+    }
+
+    fn get(&self, f: &'a AssessedFinding) -> impl Iterator<Item = &Part> {
+        self.named(f).flat_map(|(_, parts)| parts)
+    }
+}
+
+/// Not the name AegisQ gives to what it does not recognise.
+fn understood(a: &Algorithm) -> bool {
+    a.family != Family::Other || !a.name.starts_with("Unrecognised ")
+}
+
+/// What the name and the OID of `a` give, but for what `a` itself says.
+fn parts(a: &Algorithm) -> Vec<Part> {
+    let found = recognised(a);
+    let by_name = found.by_name.len();
+    // The first of its family is `a` under the name it has here. The OID says
+    // which that is only when the name says nothing.
+    let first = if by_name == 0 { &found.by_oid } else { &found.by_name };
+    let lead = first.iter().position(|r| r.family == a.family);
+    let mut out: Vec<Part> = Vec::new();
+    for (i, r) in found.by_name.iter().chain(&found.by_oid).enumerate() {
+        let known = (r.family == a.family && r.name.eq_ignore_ascii_case(&a.name))
+            || out.iter().any(|p| (p.family, &p.name) == (r.family, &r.name))
+            // The curve half of `Hybrid-EC-MLKEM1024`, which no other hybrid
+            // names apart.
+            || (a.family == Family::HybridKem && r.name == "EC")
+            // An OID that only repeats the name: that of RSA beside RSA-2048.
+            || (i >= by_name && found.by_name.iter().any(|n| n.family == r.family && n.name.starts_with(&r.name)));
+        if !known && understood(r) {
+            out.push(Part { family: r.family, name: r.name.clone(), spelling: lead == Some(i), by_name: i < by_name });
+        }
+    }
+    out
+}
+
 impl Rule {
     /// Whether the rule's criteria select `f` (dates aside). A rule that
     /// matches AI assets never matches a cryptographic finding.
     pub fn matches(&self, f: &AssessedFinding) -> bool {
-        self.selects(0, f, &mut Looks::new(1))
+        let parts = Parts::of([f]);
+        self.selects(0, f, &parts, &mut Looks::new(1))
     }
 
     /// [`Rule::matches`] for the rule at `index` of its file.
-    fn selects<'a>(&self, index: usize, f: &'a AssessedFinding, looks: &mut Looks<'a>) -> bool {
+    fn selects<'a>(&self, index: usize, f: &'a AssessedFinding, parts: &'a Parts<'a>, looks: &mut Looks<'a>) -> bool {
+        let c = &self.criteria;
+        self.selects_place(index, f, looks)
+            && (c.family.is_empty() && c.algorithm.is_none()
+                || self.names_algorithm(index, f, looks)
+                || parts.get(f).any(|p| self.names(index, p.family, &p.name, looks)))
+    }
+
+    /// Whether this waive rule exempts `f`: it names one of the algorithms as
+    /// the report has it, and also everything else that is recognised in
+    /// their names and OIDs. A waiver for RSA, or for `*RSA*`, is none for the
+    /// SHA-1 in `SHA1withRSA`; one that gives that name in full is.
+    fn waives<'a>(&self, index: usize, f: &'a AssessedFinding, parts: &'a Parts<'a>, looks: &mut Looks<'a>) -> bool {
+        let c = &self.criteria;
+        self.selects_place(index, f, looks)
+            && (c.family.is_empty() && c.algorithm.is_none()
+                || self.names_algorithm(index, f, looks)
+                    && parts.named(f).all(|(name, parts)| {
+                        let in_full = || self.algorithm.iter().any(|n| n == name);
+                        parts.iter().all(|p| p.spelling || self.names(index, p.family, &p.name, looks) || (p.by_name && in_full()))
+                    }))
+    }
+
+    /// Whether `family` and `algorithm` hold for an algorithm of this family
+    /// and name.
+    fn names<'a>(&self, index: usize, family: Family, name: &'a str, looks: &mut Looks<'a>) -> bool {
+        let c = &self.criteria;
+        (c.family.is_empty() || c.family.contains(&family))
+            && c.algorithm.as_ref().is_none_or(|g| looks.name(index, Key::Algorithm, g, name))
+    }
+
+    fn names_algorithm<'a>(&self, index: usize, f: &'a AssessedFinding, looks: &mut Looks<'a>) -> bool {
+        algorithms(f).into_iter().any(|a| self.names(index, a.family, &a.name, looks))
+    }
+
+    /// Whether everything but `family` and `algorithm` selects `f`.
+    fn selects_place<'a>(&self, index: usize, f: &'a AssessedFinding, looks: &mut Looks<'a>) -> bool {
         let c = &self.criteria;
         if c.targets_ai || !looks.step(RULE_STEPS) {
             return false;
@@ -675,13 +800,7 @@ impl Rule {
         if !c.usage.is_empty() && !c.usage.contains(&f.finding.usage) {
             return false;
         }
-        if c.family.is_empty() && c.algorithm.is_none() {
-            return true;
-        }
-        algorithms(f).into_iter().any(|a| {
-            (c.family.is_empty() || c.family.contains(&a.family))
-                && c.algorithm.as_ref().is_none_or(|g| looks.name(index, Key::Algorithm, g, &a.name))
-        })
+        true
     }
 
     /// Whether the rule matches AI assets (and so no cryptographic finding).
@@ -1219,6 +1338,11 @@ pub struct FindingRef {
     /// Name of the primary algorithm.
     pub algorithm: Option<String>,
     pub family: Option<Family>,
+    /// What else is recognised in the names and OIDs of the finding's
+    /// algorithms, such as the SHA-1 in `SHA1withRSA`. A deny rule matches
+    /// each of these too, and a waive rule has to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recognised: Vec<String>,
     pub usage: Usage,
     /// Effective status, as assessed in the report.
     pub status: QuantumStatus,
@@ -1315,7 +1439,10 @@ impl Evaluation {
     }
 }
 
-fn finding_ref(f: &AssessedFinding) -> FindingRef {
+fn finding_ref(f: &AssessedFinding, parts: &Parts) -> FindingRef {
+    let mut recognised: Vec<String> = parts.get(f).map(|p| p.name.clone()).collect();
+    recognised.sort();
+    recognised.dedup();
     FindingRef {
         fingerprint: f.fingerprint.clone(),
         path: f.finding.location.path.clone(),
@@ -1324,6 +1451,7 @@ fn finding_ref(f: &AssessedFinding) -> FindingRef {
         asset_type: f.finding.asset.label().to_string(),
         algorithm: f.finding.algorithm.as_ref().map(|a| a.name.clone()),
         family: f.finding.algorithm.as_ref().map(|a| a.family),
+        recognised,
         usage: f.finding.usage,
         status: f.assessment.status,
         priority: f.assessment.priority,
@@ -1343,6 +1471,7 @@ fn ai_finding_ref(a: &AiAsset, approvals: &Approvals) -> FindingRef {
         asset_type: a.kind.label().to_string(),
         algorithm: None,
         family: None,
+        recognised: Vec::new(),
         usage: Usage::Unknown,
         status: QuantumStatus::Unknown,
         priority: Priority::Info,
@@ -1373,7 +1502,11 @@ impl Entries {
     fn push(&mut self, e: Entry) -> Result<(), RulesError> {
         let f = &e.finding;
         let optional = [&e.source, &e.suppression_reason].into_iter().flatten().map(|s| s.len()).sum::<usize>();
-        let finding = f.path.len() + f.asset.len() + f.algorithm.as_ref().map_or(0, String::len) + f.scope.as_ref().map_or(0, String::len);
+        let finding = f.path.len()
+            + f.asset.len()
+            + f.algorithm.as_ref().map_or(0, String::len)
+            + f.scope.as_ref().map_or(0, String::len)
+            + f.recognised.iter().map(String::len).sum::<usize>();
         self.bytes += e.rule_id.len() + e.description.len() + optional + f.fingerprint.len() + finding;
         if self.list.len() >= MAX_ENTRIES || self.bytes > MAX_ENTRY_BYTES {
             return Err(RulesError::TooManyEntries);
@@ -1459,6 +1592,7 @@ fn evaluate_all(
     let ai_credential = built_in(AI_CREDENTIAL_RULE_ID, AI_CREDENTIAL_DESCRIPTION);
     let mut matched = vec![false; rules.rules.len()];
     let mut entries = Entries::default();
+    let parts = Parts::of(findings);
     let mut looks = Looks::new(rules.rules.len());
     // By path, each of which is then matched once per rule. The entries are
     // sorted below; those that compare equal are of one path and keep the
@@ -1469,7 +1603,7 @@ fn evaluate_all(
         let private = is_private_key(f);
         // Built once, when something matches.
         let mut shared: Option<Arc<FindingRef>> = None;
-        let mut finding = || shared.get_or_insert_with(|| Arc::new(finding_ref(f))).clone();
+        let mut finding = || shared.get_or_insert_with(|| Arc::new(finding_ref(f, &parts))).clone();
         if private {
             entries.push(Entry {
                 state: State::Violation,
@@ -1485,12 +1619,12 @@ fn evaluate_all(
         } else {
             for w in &waive {
                 if !matched[w.index] {
-                    matched[w.index] = w.rule.selects(w.index, f, &mut looks);
+                    matched[w.index] = w.rule.waives(w.index, f, &parts, &mut looks);
                 }
             }
         }
         for rule in &deny {
-            if !rule.rule.selects(rule.index, f, &mut looks) {
+            if !rule.rule.selects(rule.index, f, &parts, &mut looks) {
                 continue;
             }
             matched[rule.index] = true;
@@ -1505,7 +1639,7 @@ fn evaluate_all(
             } else if let Some(reason) = &f.finding.suppressed {
                 suppression_reason = Some(safe_field(reason, MAX_REASON).into());
                 State::Suppressed
-            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.selects(w.index, f, &mut looks)) {
+            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.waives(w.index, f, &parts, &mut looks)) {
                 waived_by = Some(w.id.clone());
                 State::Waived
             } else {

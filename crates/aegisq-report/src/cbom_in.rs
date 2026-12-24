@@ -31,20 +31,31 @@
 //! classified by this AegisQ's taxonomy and findings assessed with the
 //! default assumptions, usage unknown (so the worst case). Whatever a
 //! component says about its algorithm counts, and the worst of it decides:
-//! the name, the OID, the primitive and the components it refers to. A
-//! reference to nothing is an unknown algorithm.
+//! the name, the OID, the primitive, the size, the curve, the mode and the
+//! components it refers to. A reference to nothing is an unknown algorithm,
+//! and so is one with a property that is not understood or does not fit.
+//!
+//! **Components are read wherever CycloneDX has them**: in `components` and
+//! `metadata.component`, and, when they are cryptographic assets, also in
+//! `metadata.tools`, `formulation`, `declarations.targets` and a component's
+//! `pedigree`. A CBOM whose `compositions` call a part incomplete is read as
+//! one of an incomplete scan.
 //!
 //! **What is left out** is said in the snapshot's notes: assets without
 //! occurrences, related material other than public and private keys, and
 //! components that are not cryptographic assets. A private key is never left
 //! out: without an occurrence it is a finding at its component's `bom-ref`.
-//! A kind of asset that CycloneDX 1.6 does not define is an error.
+//! A kind of asset or a top-level field that CycloneDX 1.6 does not define
+//! is an error.
+//!
+//! **Messages name a place** in the CBOM (`components[3]`) and never quote
+//! what stands there.
 
 use crate::cbom::{OccurrenceIdentity, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY};
 use crate::diff::{InputFormat, Snapshot};
 use crate::json_in::{json_error, Obj};
-use aegisq_core::algorithm::{aes, chacha20_poly1305, from_oid, hash_from_oid, hmac, sha1, sha2};
-use aegisq_core::untrusted::{is_unsafe_char, safe_name};
+use aegisq_core::recognised::{oid_algorithms, recognised};
+use aegisq_core::untrusted::{is_unsafe_char, safe_name, MAX_NAME};
 use aegisq_core::{
     fingerprint, identify_all, Algorithm, AssetKind, CertificateInfo, Confidence, Family, Finding, KeyMaterialKind, LibraryInfo, Location,
     Primitive, ProtocolInfo, QuantumStatus, Usage,
@@ -71,13 +82,14 @@ pub const MAX_FINDING_BYTES: usize = 128 * 1024 * 1024;
 /// Strings read from a CBOM are cut to this many characters (plus an
 /// ellipsis).
 pub const MAX_STRING_CHARS: usize = 1024;
-/// The characters of a component's name that are classified. Past them a
-/// name can say anything, so a longer one is unknown at best.
-const MAX_CLASSIFIED_CHARS: usize = 256;
+/// The characters of a component's name that are classified, as many as a
+/// finding keeps. Past them a name can say anything, so a longer one is
+/// unknown at best.
+const MAX_CLASSIFIED_CHARS: usize = MAX_NAME;
 /// The CycloneDX version AegisQ reads.
 pub const SPEC_VERSION: &str = "1.6";
 /// The detector recorded on findings read from a CBOM.
-pub const DETECTOR: &str = "cbom";
+pub const DETECTOR: &str = aegisq_policy::rules::CBOM_DETECTOR;
 
 /// Why a CBOM could not be read.
 #[derive(Debug)]
@@ -107,7 +119,11 @@ impl std::error::Error for CbomError {}
 // The parts of CycloneDX 1.6 that are read. Anything not named here,
 // including every key-material `value`, is skipped by serde unread.
 
+/// Every top-level field of CycloneDX 1.6, so that a misspelt `Components`
+/// is an error and not a CBOM without components.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
 struct Bom {
     #[serde(rename = "bomFormat")]
     bom_format: String,
@@ -115,6 +131,60 @@ struct Bom {
     spec_version: String,
     #[serde(default)]
     metadata: Option<Obj<Metadata>>,
+    #[serde(default)]
+    components: Vec<Obj<Component>>,
+    #[serde(default)]
+    compositions: Vec<Obj<Composition>>,
+    #[serde(default)]
+    formulation: Vec<Obj<Formula>>,
+    #[serde(default)]
+    declarations: Option<Obj<Declarations>>,
+    #[serde(rename = "$schema", default)]
+    schema: Option<IgnoredAny>,
+    #[serde(rename = "serialNumber", default)]
+    serial_number: Option<IgnoredAny>,
+    #[serde(default)]
+    version: Option<IgnoredAny>,
+    #[serde(default)]
+    services: Option<IgnoredAny>,
+    #[serde(rename = "externalReferences", default)]
+    external_references: Option<IgnoredAny>,
+    #[serde(default)]
+    dependencies: Option<IgnoredAny>,
+    #[serde(default)]
+    vulnerabilities: Option<IgnoredAny>,
+    #[serde(default)]
+    annotations: Option<IgnoredAny>,
+    #[serde(default)]
+    definitions: Option<IgnoredAny>,
+    #[serde(default)]
+    properties: Option<IgnoredAny>,
+    #[serde(default)]
+    signature: Option<IgnoredAny>,
+}
+
+/// One of the `compositions`: how complete a part of the BOM is.
+#[derive(Deserialize)]
+struct Composition {
+    #[serde(default)]
+    aggregate: Option<String>,
+}
+
+/// One of the `formulation`: how something was made, with components.
+#[derive(Deserialize)]
+struct Formula {
+    #[serde(default)]
+    components: Vec<Obj<Component>>,
+}
+
+#[derive(Deserialize)]
+struct Declarations {
+    #[serde(default)]
+    targets: Option<Obj<Targets>>,
+}
+
+#[derive(Deserialize)]
+struct Targets {
     #[serde(default)]
     components: Vec<Obj<Component>>,
 }
@@ -139,17 +209,18 @@ struct Metadata {
 enum Tools {
     Components {
         #[serde(default)]
-        components: Vec<Obj<Tool>>,
+        components: Vec<Obj<Component>>,
     },
-    Legacy(Vec<Obj<Tool>>),
+    Legacy(Vec<Obj<Component>>),
 }
 
-#[derive(Deserialize)]
-struct Tool {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    version: Option<String>,
+impl Tools {
+    fn list(&self) -> &[Obj<Component>] {
+        match self {
+            Tools::Components { components } => components,
+            Tools::Legacy(tools) => tools,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -175,6 +246,19 @@ struct Component {
     /// Nested components (CycloneDX allows a tree); read as a flat list.
     #[serde(default)]
     components: Vec<Obj<Component>>,
+    #[serde(default)]
+    pedigree: Option<Box<Obj<Pedigree>>>,
+}
+
+/// The components that a component was made from, or that were made from it.
+#[derive(Deserialize)]
+struct Pedigree {
+    #[serde(default)]
+    ancestors: Vec<Obj<Component>>,
+    #[serde(default)]
+    descendants: Vec<Obj<Component>>,
+    #[serde(default)]
+    variants: Vec<Obj<Component>>,
 }
 
 #[derive(Deserialize)]
@@ -256,7 +340,8 @@ struct ProtocolProperties {
     ikev2: Option<IgnoredAny>,
 }
 
-/// One of a protocol's `cipherSuites`.
+/// One of a protocol's `cipherSuites`. Its `identifiers` are not read: a
+/// suite that gives nothing else is unknown.
 #[derive(Deserialize)]
 struct Suite {
     #[serde(default)]
@@ -334,11 +419,69 @@ fn clean_opt(s: &Option<String>) -> Option<String> {
     s.as_deref().map(clean)
 }
 
-fn flatten<'a>(components: &'a [Obj<Component>], out: &mut Vec<&'a Component>) {
-    for c in components {
-        out.push(c);
-        flatten(&c.components, out);
+/// Where a component stands, for a message: the steps from the document.
+type Steps = Vec<(&'static str, usize)>;
+
+/// Call `see` with every component of the CBOM, where it stands, and whether
+/// it is a part of what the CBOM describes. The others are what it was made
+/// from or with.
+fn visit<'a>(bom: &'a Bom, see: &mut impl FnMut(&'a Component, &Steps, bool)) {
+    fn list<'a>(
+        of: &'a [Obj<Component>],
+        name: &'static str,
+        part: bool,
+        steps: &mut Steps,
+        see: &mut impl FnMut(&'a Component, &Steps, bool),
+    ) {
+        for (i, c) in of.iter().enumerate() {
+            steps.push((name, i));
+            one(c, part, steps, see);
+            steps.pop();
+        }
     }
+    fn one<'a>(c: &'a Component, part: bool, steps: &mut Steps, see: &mut impl FnMut(&'a Component, &Steps, bool)) {
+        see(c, steps, part);
+        list(&c.components, "components", part, steps, see);
+        if let Some(p) = &c.pedigree {
+            for (of, name) in
+                [(&p.ancestors, "pedigree.ancestors"), (&p.descendants, "pedigree.descendants"), (&p.variants, "pedigree.variants")]
+            {
+                list(of, name, false, steps, see);
+            }
+        }
+    }
+    let mut steps = Steps::new();
+    list(&bom.components, "components", true, &mut steps, see);
+    if let Some(m) = &bom.metadata {
+        if let Some(c) = &m.component {
+            steps.push(("metadata.component", usize::MAX));
+            one(c, true, &mut steps, see);
+            steps.pop();
+        }
+        if let Some(tools) = &m.tools {
+            list(tools.list(), "metadata.tools.components", false, &mut steps, see);
+        }
+    }
+    for (i, f) in bom.formulation.iter().enumerate() {
+        steps.push(("formulation", i));
+        list(&f.components, "components", false, &mut steps, see);
+        steps.pop();
+    }
+    if let Some(t) = bom.declarations.as_ref().and_then(|d| d.targets.as_ref()) {
+        list(&t.components, "declarations.targets.components", false, &mut steps, see);
+    }
+}
+
+/// Where `c` stands in the CBOM, as `components[3].components[0]`.
+fn place(bom: &Bom, c: &Component) -> String {
+    let mut found = String::new();
+    visit(bom, &mut |other, steps, _| {
+        if std::ptr::eq(other, c) {
+            let step = |(name, i): &(&str, usize)| if *i == usize::MAX { name.to_string() } else { format!("{name}[{i}]") };
+            found = steps.iter().map(step).collect::<Vec<_>>().join(".");
+        }
+    });
+    found
 }
 
 fn property<'a>(c: &'a Component, name: &str) -> Option<&'a str> {
@@ -370,34 +513,6 @@ fn parse_primitive(s: &str) -> Primitive {
     Primitive::deserialize(s.into_deserializer()).map_err(|_: serde::de::value::Error| ()).unwrap_or(Primitive::Unknown)
 }
 
-/// The algorithms an OID names, `Some` and empty for one that is known and
-/// says no more than a name does. `None`: an OID this AegisQ does not know.
-fn oid_algorithms(oid: &str) -> Option<Vec<Algorithm>> {
-    if let Some(found) = from_oid(oid).or_else(|| hash_from_oid(oid).map(|h| vec![h])) {
-        return Some(found);
-    }
-    // AES by key size and mode (NIST Computer Security Objects Register,
-    // 2.16.840.1.101.3.4.1).
-    if let Some(n) = oid.strip_prefix("2.16.840.1.101.3.4.1.").and_then(|n| n.parse::<u16>().ok()) {
-        let bits = [128, 192, 256].get(usize::from(n / 20))?;
-        let mode = ["ecb", "cbc", "ofb", "cfb", "kw", "gcm", "ccm", "kwp"].get(usize::from(n % 20).checked_sub(1)?)?;
-        return Some(vec![aes(Some(*bits), Some(mode))]);
-    }
-    Some(match oid {
-        // HMAC (RFC 8018 appendix B.1.2).
-        "1.2.840.113549.2.7" => vec![hmac(&sha1())],
-        "1.2.840.113549.2.8" => vec![hmac(&sha2(224))],
-        "1.2.840.113549.2.9" => vec![hmac(&sha2(256))],
-        "1.2.840.113549.2.10" => vec![hmac(&sha2(384))],
-        "1.2.840.113549.2.11" => vec![hmac(&sha2(512))],
-        // RFC 8103.
-        "1.2.840.113549.1.9.16.3.18" => vec![chacha20_poly1305()],
-        // PBKDF2 (RFC 8018) and HKDF with a digest (RFC 8619).
-        "1.2.840.113549.1.5.12" | "1.2.840.113549.1.9.16.3.28" | "1.2.840.113549.1.9.16.3.29" | "1.2.840.113549.1.9.16.3.30" => vec![],
-        _ => return None,
-    })
-}
-
 /// What an algorithm is for, as far as a contradiction can be told.
 #[derive(PartialEq, Clone, Copy)]
 enum Purpose {
@@ -422,12 +537,76 @@ fn purpose(p: Primitive) -> Option<Purpose> {
     })
 }
 
+/// Whether the words and numbers of `part` stand in `name` one after the
+/// other: `P-256` in `ECDSA-P256`, but not `56` in `AES-256`.
+fn says(name: &str, part: &str) -> bool {
+    fn words(s: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut last = None;
+        for c in s.chars() {
+            let kind = c.is_alphanumeric().then(|| c.is_ascii_digit());
+            if kind.is_some() && kind != last {
+                out.push(String::new());
+            }
+            if let (Some(_), Some(word)) = (kind, out.last_mut()) {
+                word.push(c.to_ascii_lowercase());
+            }
+            last = kind;
+        }
+        out
+    }
+    let (name, part) = (words(name), words(part));
+    !part.is_empty() && name.windows(part.len()).any(|w| w == part)
+}
+
+/// What the size, the curve, the mode and the strengths given beside a name
+/// add to it. Each is classified together with the name, as `AES-256` with
+/// the mode `ecb`, and counts like the name does.
+#[derive(Default)]
+struct Stated {
+    algorithms: Vec<Algorithm>,
+    /// Something in them is not understood, or does not fit.
+    unclear: bool,
+}
+
+fn stated(name: &str, named: &[Algorithm], props: &AlgorithmProperties) -> Stated {
+    let mut out = Stated::default();
+    let lead = named.first();
+    let mut add = |text: &str, joined: &str, own: Option<&str>| {
+        let text: String = text.trim().chars().take(MAX_CLASSIFIED_CHARS).collect();
+        if text.is_empty() || own.is_some_and(|o| o.eq_ignore_ascii_case(&text)) || says(name, &text) {
+            return;
+        }
+        let found = identify_all(&format!("{name}{joined}{text}"));
+        let fits = lead.is_none_or(|l| found.iter().any(|a| a.family == l.family));
+        // Another value than the name's, or one that changes nothing.
+        out.unclear |= own.is_some_and(|o| !o.is_empty()) || !fits || found == named;
+        // Alone it can name something that the name hides.
+        out.algorithms.extend(identify_all(&text).into_iter().filter(|a| a.status == QuantumStatus::ClassicallyBroken));
+        out.algorithms.extend(found);
+    };
+    let set = lead.and_then(|a| a.parameter_set.as_deref());
+    add(props.parameter_set.as_deref().unwrap_or_default(), "-", set);
+    // `nist/P-256`: the group a curve is from is no part of its name.
+    let curve = props.curve.as_deref().unwrap_or_default();
+    add(curve.rsplit('/').next().unwrap_or_default(), " ", lead.and_then(|a| a.curve.as_deref()));
+    let mode = props.mode.as_deref().unwrap_or_default();
+    if !matches!(mode, "other" | "unknown") {
+        add(mode, "-", lead.and_then(|a| a.mode.as_deref()).filter(|m| *m != "other"));
+    }
+    // Below 112 bits (SP 800-131A) and below what the name stands for.
+    let known = lead.and_then(|a| a.classical_bits).unwrap_or(u16::MAX);
+    out.unclear |= props.classical_bits.is_some_and(|b| b < 112 && b < u64::from(known));
+    out
+}
+
 /// The algorithm an `algorithm` component describes. The name, the OID, the
-/// primitive and an `aegisq:quantumStatus` property each say what it is, and
-/// the worst of them is its status: a safe name does not outweigh the OID of
-/// a broken algorithm, and a part that is not understood makes the whole
-/// `unknown` at best. A name this AegisQ classifies to an algorithm of the
-/// same name keeps that classification's parameters where nothing disagrees.
+/// primitive, the other properties and an `aegisq:quantumStatus` property
+/// each say what it is, and the worst of them is its status: a safe name does
+/// not outweigh the OID of a broken algorithm, and a part that is not
+/// understood makes the whole `unknown` at best. A name this AegisQ
+/// classifies to an algorithm of the same name keeps that classification's
+/// parameters where nothing disagrees.
 fn algorithm_of(c: &Component) -> Algorithm {
     let name = clean(&c.name);
     let crypto = c.crypto.as_ref();
@@ -438,36 +617,52 @@ fn algorithm_of(c: &Component) -> Algorithm {
     let by_oid = oid.as_deref().map(|o| oid_algorithms(o.trim()));
     let unknown_oid = matches!(by_oid, Some(None));
     let by_oid = by_oid.flatten().unwrap_or_default();
-    let stated = props.and_then(|p| p.primitive.as_deref()).map(parse_primitive).unwrap_or(Primitive::Unknown);
+    let primitive = props.and_then(|p| p.primitive.as_deref()).map(parse_primitive).unwrap_or(Primitive::Unknown);
+    let Stated { algorithms: by_property, unclear } = props.map(|p| stated(&head, &named, p)).unwrap_or_default();
 
     let candidates = || named.iter().chain(&by_oid);
-    let contradicted = purpose(stated).is_some_and(|p| {
+    let contradicted = purpose(primitive).is_some_and(|p| {
         let mut known = candidates().filter_map(|a| purpose(a.primitive)).peekable();
         known.peek().is_some() && !known.any(|k| k == p)
     });
-    let unclear = head.len() < name.len() || unknown_oid || contradicted;
+    // A finding keeps no more of a name than this, and no secret in it.
+    let kept = safe_name(&head) == name;
+    let of = |v: &[Algorithm]| worst_status(v.iter().map(|a| a.status));
+    let base = worst_status(candidates().map(|a| a.status));
+    // Level 0 is the claim that it meets no category.
+    let denied = base.is_pq_safe() && props.is_some_and(|p| p.nist_level == Some(0));
+    let unclear = unclear || !kept || unknown_oid || contradicted || denied;
     let status = worst_status(
-        candidates()
+        by_property
+            .iter()
             .map(|a| a.status)
+            .chain([base])
             .chain(unclear.then_some(QuantumStatus::Unknown))
             .chain(property(c, "aegisq:quantumStatus").and_then(parse_status)),
     );
 
     let id = name.to_ascii_lowercase();
     if let Some(exact) = candidates().find(|a| a.id() == id && a.status == status) {
-        return exact.clone();
+        // Its own OID, but for one that says something else.
+        return Algorithm { oid: oid.or(exact.oid.clone()), ..exact.clone() };
     }
-    // The name leads, unless the OID is what makes the status worse.
-    let of = |v: &[Algorithm]| worst_status(v.iter().map(|a| a.status));
+    // The name leads, unless the OID or a property is what makes the status
+    // worse.
     let oid_leads = named.is_empty() || !by_oid.is_empty() && of(&named) != of(&by_oid) && of(&by_oid) == status;
-    let lead = if oid_leads { by_oid.first().or(named.first()) } else { named.first() };
+    let property_leads = base != status;
+    let lead = by_property.iter().find(|a| property_leads && a.status == status).or(if oid_leads {
+        by_oid.first().or(named.first())
+    } else {
+        named.first()
+    });
+    let bits = |b: u64| u16::try_from(b).ok();
     Algorithm {
         family: lead.map(|a| a.family).unwrap_or(Family::Other),
-        primitive: stated,
+        primitive,
         parameter_set: props.and_then(|p| clean_opt(&p.parameter_set)),
         curve: props.and_then(|p| clean_opt(&p.curve)),
         mode: props.and_then(|p| clean_opt(&p.mode)),
-        classical_bits: props.and_then(|p| p.classical_bits).and_then(|b| u16::try_from(b).ok()),
+        classical_bits: props.and_then(|p| p.classical_bits).and_then(bits),
         // A level is a claim of the CBOM's, so it stays only on what is safe.
         nist_quantum_level: props
             .filter(|_| status.is_pq_safe() || status == QuantumStatus::ReducedMargin)
@@ -482,30 +677,57 @@ fn algorithm_of(c: &Component) -> Algorithm {
 
 /// Components by `bom-ref`, and the algorithms of the algorithm components.
 struct Index<'a> {
+    bom: &'a Bom,
     components: BTreeMap<&'a str, &'a Component>,
-    algorithms: BTreeMap<&'a str, Algorithm>,
+    algorithms: BTreeMap<&'a str, Known>,
+}
+
+/// An algorithm component, and the names of everything recognised in it.
+struct Known {
+    algorithm: Algorithm,
+    names: Vec<String>,
+}
+
+impl Known {
+    fn new(c: &Component) -> Self {
+        let algorithm = algorithm_of(c);
+        let found = recognised(&algorithm);
+        Known { names: found.by_name.into_iter().chain(found.by_oid).map(|a| a.name).collect(), algorithm }
+    }
 }
 
 impl<'a> Index<'a> {
     /// A `bom-ref` must be unique in a BOM (CycloneDX 1.6); a duplicate is
     /// refused rather than resolved first-wins (AQ-06).
-    fn new(all: &[&'a Component]) -> Result<Self, CbomError> {
+    fn new(bom: &'a Bom, all: &[&'a Component]) -> Result<Self, CbomError> {
         let mut components = BTreeMap::new();
         let mut algorithms = BTreeMap::new();
         for c in all {
             let Some(r) = c.bom_ref.as_deref() else { continue };
-            if components.insert(r, *c).is_some() {
-                return Err(CbomError::Invalid(format!("bom-ref {:?} appears more than once", clean(r))));
+            if let Some(first) = components.insert(r, *c) {
+                return Err(CbomError::Invalid(format!(
+                    "a bom-ref appears more than once: {} has the one of {}",
+                    place(bom, c),
+                    place(bom, first)
+                )));
             }
             if c.crypto.as_ref().is_some_and(|p| p.asset_type == "algorithm") && !algorithms.contains_key(r) {
-                algorithms.insert(r, algorithm_of(c));
+                algorithms.insert(r, Known::new(c));
             }
         }
-        Ok(Index { components, algorithms })
+        Ok(Index { bom, components, algorithms })
+    }
+
+    fn known(&self, r: Option<&str>) -> Option<&Known> {
+        r.and_then(|r| self.algorithms.get(r))
     }
 
     fn algorithm(&self, r: Option<&str>) -> Option<Algorithm> {
-        r.and_then(|r| self.algorithms.get(r)).cloned()
+        self.known(r).map(|k| k.algorithm.clone())
+    }
+
+    fn place(&self, c: &Component) -> String {
+        place(self.bom, c)
     }
 
     fn crypto(&self, r: &str) -> Option<&CryptoProperties> {
@@ -514,30 +736,36 @@ impl<'a> Index<'a> {
 
     /// The public-key algorithm and size behind a certificate's
     /// `subjectPublicKeyRef`: a key component, or the algorithm itself.
-    fn public_key(&self, r: Option<&str>) -> (Option<Algorithm>, Option<u32>) {
+    fn public_key(&self, r: Option<&str>) -> (Option<&Known>, Option<u32>) {
         match r.and_then(|r| self.crypto(r)).and_then(|p| p.material.as_ref()) {
-            Some(m) => (self.algorithm(m.algorithm.as_deref()), m.size.and_then(|s| u32::try_from(s).ok())),
-            None => (self.algorithm(r), None),
+            Some(m) => (self.known(m.algorithm.as_deref()), m.size.and_then(|s| u32::try_from(s).ok())),
+            None => (self.known(r), None),
         }
     }
 
     /// The algorithms a protocol's reference stands for: an algorithm, or
-    /// those of a certificate or a key. `None` is one that is not known,
-    /// such as the algorithm of a component that is not there.
-    fn referenced(&self, r: &str) -> Vec<Option<Algorithm>> {
-        let Some(p) = self.crypto(r) else { return vec![None] };
-        match (p.asset_type.as_str(), &p.certificate, &p.material) {
-            ("algorithm", ..) => vec![self.algorithm(Some(r))],
-            ("certificate", Some(c), _) => {
-                vec![self.algorithm(c.signature_algorithm.as_deref()), self.public_key(c.public_key.as_deref()).0]
-            }
-            (_, _, Some(m)) => match m.kind.as_deref() {
-                Some("private-key" | "public-key") => vec![self.algorithm(m.algorithm.as_deref())],
-                // A nonce or a tag is no algorithm.
-                _ => vec![],
+    /// those of a certificate or a key, whichever kind of key. `None` is one
+    /// that is not known, such as the algorithm of a component that is not
+    /// there. Nothing is copied: a file can refer to one component a million
+    /// times.
+    fn referenced(&self, r: &str) -> impl Iterator<Item = Option<&Known>> {
+        let (one, two) = match self.crypto(r) {
+            None => (Some(None), None),
+            Some(p) => match (p.asset_type.as_str(), &p.certificate, &p.material) {
+                ("algorithm", ..) => (Some(self.known(Some(r))), None),
+                ("certificate", Some(c), _) => {
+                    (Some(self.known(c.signature_algorithm.as_deref())), Some(self.public_key(c.public_key.as_deref()).0))
+                }
+                (_, _, Some(m)) => match (&m.algorithm, m.kind.as_deref()) {
+                    (Some(a), _) => (Some(self.known(Some(a))), None),
+                    (None, Some("private-key" | "public-key" | "secret-key" | "key")) => (Some(None), None),
+                    // A nonce or a tag is no algorithm.
+                    (None, _) => (None, None),
+                },
+                _ => (Some(None), None),
             },
-            _ => vec![None],
-        }
+        };
+        one.into_iter().chain(two)
     }
 }
 
@@ -555,61 +783,207 @@ fn references(c: &Component) -> Vec<&str> {
     out
 }
 
-/// The protocol version of a `protocolProperties`, when it is one that is
-/// deprecated: SSL, TLS 1.0 and 1.1 (RFC 8996, RFC 7568) and SSH 1.
-fn weak_version(protocol: &str, version: &str) -> Option<String> {
-    let v: String = version.to_ascii_lowercase().chars().filter(|c| !c.is_whitespace() && !matches!(c, '-' | '_')).collect();
-    let number = v.trim_start_matches(|c: char| c.is_ascii_alphabetic());
-    let weak = match protocol {
-        "tls" | "ssl" => v.starts_with("ssl") || matches!(number, "1" | "1.0" | "10" | "1.1" | "11" | "2" | "2.0" | "3" | "3.0"),
-        "ssh" => number == "1" || number.starts_with("1."),
-        _ => false,
-    };
-    weak.then(|| format!("{} {}", protocol.to_uppercase(), clean(version)))
+/// The protocols CycloneDX 1.6 names, and SSL.
+const PROTOCOLS: [&str; 9] = ["tls", "ssh", "ipsec", "ike", "sstp", "wpa", "other", "unknown", "ssl"];
+
+/// What the text of a protocol version says: whether one of the versions in
+/// it is deprecated (SSL, TLS 1.0 and 1.1 by RFC 7568 and RFC 8996, and SSH
+/// 1), and whether all of it is understood. The text can be a list or a
+/// range (`1.0, 1.3`, `TLSv1.0-1.2`); `<= 1.2` is not understood.
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Versions {
+    weak: bool,
+    understood: bool,
+}
+
+fn versions(protocol: &str, text: &str) -> Versions {
+    let mut out = Versions { weak: false, understood: true };
+    if !matches!(protocol, "tls" | "ssl" | "ssh") {
+        return out;
+    }
+    let text: Vec<char> = text.chars().take(MAX_CLASSIFIED_CHARS + 1).map(|c| c.to_ascii_lowercase()).collect();
+    out.understood &= text.len() <= MAX_CLASSIFIED_CHARS;
+    // `TLSv1_2` and `TLS-1-2` are one number: one digit on each side.
+    let digit = |i: Option<usize>| i.and_then(|i| text.get(i)).is_some_and(char::is_ascii_digit);
+    let numeric = |i: Option<usize>| i.and_then(|i| text.get(i)).is_some_and(|c| c.is_ascii_digit() || *c == '.');
+    let joins = |i: usize| digit(i.checked_sub(1)) && digit(Some(i + 1)) && !numeric(i.checked_sub(2)) && !numeric(Some(i + 2));
+    let mut words = vec![String::new()];
+    for (i, c) in text.iter().enumerate() {
+        match c {
+            '-' | '_' if joins(i) => words.last_mut().expect("never empty").push('.'),
+            c if c.is_ascii_alphanumeric() || *c == '.' => words.last_mut().expect("never empty").push(*c),
+            c if c.is_whitespace() || matches!(c, ',' | ';' | '/' | '|' | '&' | '-' | '_' | '+' | '\u{2013}' | '\u{2014}') => {
+                words.push(String::new())
+            }
+            _ => {
+                out.understood = false;
+                words.push(String::new());
+            }
+        }
+    }
+    for word in words.iter().filter(|w| !w.is_empty()) {
+        out.weak |= word.starts_with("ssl");
+        let number = word.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        let prefix = &word[..word.len() - number.len()];
+        out.understood &= match number.is_empty() {
+            true => matches!(prefix, "tls" | "ssl" | "ssh" | "version" | "v" | "and" | "or" | "to"),
+            false => matches!(prefix, "" | "tls" | "ssl" | "ssh" | "v" | "tlsv" | "sslv" | "sshv"),
+        };
+        if number.is_empty() {
+            continue;
+        }
+        let end = number.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(number.len());
+        out.understood &= end == number.len();
+        let parts: Option<Vec<u32>> = number[..end].trim_matches('.').split('.').map(|p| p.parse().ok()).collect();
+        let Some(parts) = parts else {
+            out.understood = false;
+            continue;
+        };
+        let rest_is_zero = parts.iter().skip(2).all(|p| *p == 0);
+        match (protocol, parts[0], parts.get(1).copied()) {
+            ("ssh", 1, _) => out.weak = true,
+            ("ssh", 2, None | Some(0)) => {}
+            ("ssh", ..) => out.understood = false,
+            (_, 1, None | Some(0 | 1)) | (_, 10 | 11, None) | (_, 2 | 3, None | Some(0)) => out.weak = true,
+            (_, 1, Some(2 | 3)) if rest_is_zero => {}
+            (_, 12 | 13, None) => {}
+            _ => out.understood = false,
+        }
+    }
+    out
+}
+
+/// The versions of SSL, TLS or SSH that a name gives (`TLSv1.0 listener`):
+/// the text after the protocol's name as far as it can be versions.
+fn versions_in(name: &str) -> Vec<(&'static str, String)> {
+    let lower = name.to_ascii_lowercase();
+    let mut out = Vec::new();
+    for protocol in ["tls", "ssl", "ssh"] {
+        for (at, _) in lower.match_indices(protocol) {
+            let rest = lower[at + protocol.len()..].trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '_'));
+            let rest = rest.strip_prefix("version").unwrap_or(rest);
+            let run = |c: char| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | '-' | '_' | ',' | '/' | '+' | 'v');
+            let end = rest.find(|c| !run(c)).unwrap_or(rest.len());
+            if rest[..end].contains(|c: char| c.is_ascii_digit()) {
+                out.push((protocol, rest[..end].trim().to_string()));
+            }
+        }
+    }
+    out
 }
 
 /// The most entries kept of what is broken in one protocol.
 const MAX_WEAK: usize = 16;
+
+/// What a protocol offers, gathered from everything it refers to.
+#[derive(Default)]
+struct Offer {
+    weak: Vec<String>,
+    unclear: bool,
+    pq: bool,
+    classical: bool,
+    /// The recognised names of what is offered, for the rules of a policy.
+    names: Vec<String>,
+    seen: BTreeSet<String>,
+}
+
+impl Offer {
+    fn weak(&mut self, what: String) {
+        if !self.weak.contains(&what) && self.weak.len() < MAX_WEAK {
+            self.weak.push(what);
+        }
+    }
+
+    fn refer(&mut self, k: Option<&Known>) {
+        match k {
+            None => self.unclear = true,
+            Some(k) => {
+                self.add(&k.algorithm);
+                k.names.iter().for_each(|n| self.name(n));
+            }
+        }
+    }
+
+    fn add(&mut self, a: &Algorithm) {
+        self.unclear |= a.status == QuantumStatus::Unknown;
+        self.pq |= a.status.is_pq_safe() && matches!(a.family, Family::HybridKem | Family::MlKem);
+        self.classical |= a.is_shor_breakable();
+        if a.status == QuantumStatus::ClassicallyBroken && self.weak.len() < MAX_WEAK {
+            self.weak(a.name.clone());
+        }
+    }
+
+    fn name(&mut self, name: &str) {
+        if !self.seen.contains(name) {
+            self.seen.insert(name.to_string());
+            self.names.push(name.to_string());
+        }
+    }
+
+    fn version(&mut self, protocol: &str, text: &str) {
+        let v = versions(protocol, text);
+        if v.weak {
+            self.weak(format!("{} {}", protocol.to_uppercase(), clean(text)));
+        }
+        self.unclear |= !v.understood;
+    }
+}
 
 /// A `protocol` component, from everything it refers to. What is broken in
 /// it stands in `weak_versions`, whatever is offered beside it, and it is
 /// post-quantum only when every part of it is known.
 fn protocol_of(c: &Component, index: &Index) -> ProtocolInfo {
     let pp = c.crypto.as_ref().and_then(|p| p.protocol.as_ref());
-    let protocol = pp.and_then(|pp| clean_opt(&pp.kind)).unwrap_or_else(|| "unknown".into()).to_ascii_lowercase();
+    let given = pp.and_then(|pp| clean_opt(&pp.kind)).unwrap_or_else(|| "unknown".into()).to_ascii_lowercase();
+    let mut offer = Offer::default();
+    // `tlsv1` is no type of CycloneDX, but it says a protocol and a version.
+    let base = ["tls", "ssl", "ssh"].into_iter().find(|p| given.starts_with(p) && !PROTOCOLS.contains(&given.as_str()));
+    let protocol = match base {
+        Some(base) => {
+            offer.version(base, &given[base.len()..]);
+            base.to_string()
+        }
+        None => {
+            offer.unclear |= !PROTOCOLS.contains(&given.as_str());
+            given
+        }
+    };
     let name = clean(&c.name);
+    for (of, text) in versions_in(&name) {
+        if versions(of, &text).weak {
+            offer.version(of, &text);
+        }
+    }
     let directive = name.strip_prefix(&format!("{} ", protocol.to_uppercase())).map(str::to_string).unwrap_or(name);
 
-    let mut parts: Vec<Option<Algorithm>> = Vec::new();
-    let mut weak_versions = Vec::new();
     if let Some(pp) = pp {
-        weak_versions.extend(pp.version.as_deref().and_then(|v| weak_version(&protocol, v)));
-        parts.extend(pp.crypto_refs.iter().flat_map(|r| index.referenced(r)));
+        match &pp.version {
+            Some(v) => offer.version(&protocol, v),
+            None if protocol == "ssl" => offer.weak("SSL".into()),
+            None => {}
+        }
+        for r in pp.crypto_refs.iter().chain(pp.suites.iter().flat_map(|s| &s.algorithms)) {
+            index.referenced(r).for_each(|k| offer.refer(k));
+        }
         for s in &pp.suites {
-            parts.extend(s.algorithms.iter().flat_map(|r| index.referenced(r)));
-            if let Some(name) = &s.name {
-                let named = identify_all(&name.chars().take(MAX_CLASSIFIED_CHARS).collect::<String>());
-                let known = !named.is_empty();
-                parts.extend(named.into_iter().map(Some).chain((!known).then_some(None)));
+            let name = s.name.as_deref().map(str::trim).unwrap_or_default();
+            let named = identify_all(&name.chars().take(MAX_CLASSIFIED_CHARS).collect::<String>());
+            // A suite by its number alone, or by a name that says nothing.
+            offer.unclear |= named.is_empty() && !(name.is_empty() && !s.algorithms.is_empty());
+            for a in &named {
+                offer.add(a);
+                offer.name(&a.name);
             }
         }
-        parts.extend(pp.ikev2.is_some().then_some(None));
+        offer.unclear |= pp.ikev2.is_some();
     }
-    let known = || parts.iter().flatten();
-    for a in known().filter(|a| a.status == QuantumStatus::ClassicallyBroken) {
-        if !weak_versions.contains(&a.name) && weak_versions.len() < MAX_WEAK {
-            weak_versions.push(a.name.clone());
-        }
-    }
-    let unclear = parts.iter().any(|a| a.as_ref().is_none_or(|a| a.status == QuantumStatus::Unknown));
-    let classical_offered = known().any(Algorithm::is_shor_breakable);
     ProtocolInfo {
         protocol,
         directive,
-        offered: vec![],
-        pq_offered: !unclear && known().any(|a| a.status.is_pq_safe() && matches!(a.family, Family::HybridKem | Family::MlKem)),
-        classical_offered,
-        weak_versions,
+        offered: offer.names,
+        pq_offered: offer.pq && !offer.unclear,
+        classical_offered: offer.classical,
+        weak_versions: offer.weak,
     }
 }
 
@@ -640,21 +1014,21 @@ const MATERIAL_TYPES: [&str; 19] = [
 ];
 
 /// Refuse a kind of asset that is not one of CycloneDX 1.6: `Private-Key`
-/// would be passed over as something AegisQ does not report.
-fn check_kinds(c: &Component) -> Result<(), CbomError> {
-    let bad = |field: &str, value: &str| {
-        Err(CbomError::Invalid(format!(
-            "component {:?} has {field} {:?}, which CycloneDX {SPEC_VERSION} does not define",
-            component_ref(c),
-            clean(value)
-        )))
-    };
+/// would be passed over as something AegisQ does not report. So would a
+/// private key on a component that says it is something else.
+fn check_kinds(bom: &Bom, c: &Component) -> Result<(), CbomError> {
+    let bad = |what: &str| Err(CbomError::Invalid(format!("{} {what}", place(bom, c))));
     let Some(p) = &c.crypto else { return Ok(()) };
     if !ASSET_TYPES.contains(&p.asset_type.as_str()) {
-        return bad("assetType", &p.asset_type);
+        return bad("has an assetType that CycloneDX 1.6 does not define");
     }
     match p.material.as_ref().and_then(|m| m.kind.as_deref()) {
-        Some(kind) if !MATERIAL_TYPES.contains(&kind) => bad("a relatedCryptoMaterialProperties type", kind),
+        Some(kind) if !MATERIAL_TYPES.contains(&kind) => {
+            bad("has a relatedCryptoMaterialProperties type that CycloneDX 1.6 does not define")
+        }
+        Some(PRIVATE_KEY) if p.asset_type != "related-crypto-material" => {
+            bad("holds a private-key, but its assetType is not related-crypto-material")
+        }
         _ => Ok(()),
     }
 }
@@ -700,7 +1074,7 @@ fn asset_of(c: &Component, index: &Index) -> Option<AssetKind> {
                 remaining_years: 0.0,
                 is_ca: false,
                 signature_algorithm: index.algorithm(cp.and_then(|cp| cp.signature_algorithm.as_deref())),
-                public_key_algorithm,
+                public_key_algorithm: public_key_algorithm.map(|k| k.algorithm.clone()),
                 public_key_bits,
                 format: get(|cp| &cp.format).unwrap_or_else(|| "X.509".into()),
             })))
@@ -749,8 +1123,17 @@ impl Budget {
         if self.findings > MAX_FINDINGS {
             return Err(CbomError::Unsupported(format!("the CBOM has more than {MAX_FINDINGS} occurrences, the limit for CBOM input")));
         }
-        let size = serde_json::to_string(of).map_or(usize::MAX, |s| s.len());
-        self.bytes = self.bytes.saturating_add(size.saturating_mul(n));
+        self.hold(serde_json::to_string(of).map_or(usize::MAX, |s| s.len()).saturating_mul(n))
+    }
+
+    /// One more copy of an algorithm that a finding refers to.
+    fn copy(&mut self, a: &Algorithm) -> Result<(), CbomError> {
+        let text = [&a.parameter_set, &a.curve, &a.mode, &a.oid].into_iter().flatten().map(String::len).sum::<usize>();
+        self.hold(std::mem::size_of::<Algorithm>() + a.name.len() + text)
+    }
+
+    fn hold(&mut self, bytes: usize) -> Result<(), CbomError> {
+        self.bytes = self.bytes.saturating_add(bytes);
         if self.bytes > MAX_FINDING_BYTES {
             return Err(CbomError::Unsupported(format!(
                 "the occurrences of the CBOM repeat more than {MAX_FINDING_BYTES} bytes of their components, the limit for CBOM input"
@@ -866,9 +1249,9 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<V
             // its findings as resolved (AQ-06).
             if !occurrences.is_empty() && c.kind == "cryptographic-asset" && asset_of(c, index).is_some() {
                 return Err(CbomError::Invalid(format!(
-                    "component {:?} has occurrences but no {OCCURRENCE_PROPERTY}, while other components have one; \
+                    "{} has occurrences but no {OCCURRENCE_PROPERTY}, while other components have one; \
                      a CBOM is read either with every occurrence identified or with none",
-                    component_ref(c)
+                    index.place(c)
                 )));
             }
             unidentified += usize::from(!occurrences.is_empty());
@@ -883,36 +1266,43 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<V
             continue;
         }
         used.extend(references(c));
-        let what = component_ref(c);
         if ids.len() != occurrences.len() {
             return Err(CbomError::Invalid(format!(
-                "component {what:?} has {} occurrences but {} {OCCURRENCE_PROPERTY} properties",
+                "{} has {} occurrences but {} {OCCURRENCE_PROPERTY} properties",
+                index.place(c),
                 occurrences.len(),
                 ids.len()
             )));
         }
-        let asset = asset_of(c, index).ok_or_else(|| {
-            CbomError::Invalid(format!("component {what:?} has occurrence identities but is not an asset AegisQ reports"))
+        let mut asset = asset_of(c, index).ok_or_else(|| {
+            CbomError::Invalid(format!("{} has occurrence identities but is not an asset AegisQ reports", index.place(c)))
         })?;
-        let base = Finding::new(asset.clone(), None, Usage::Unknown, Location { path: String::new(), line: None }, DETECTOR);
+        if let AssetKind::Protocol(p) = &mut asset {
+            // Each of these is a finding of its own in a report of AegisQ.
+            p.offered.clear();
+        }
+        let own = primary_algorithm(c, &asset, index).filter(|_| matches!(asset, AssetKind::Algorithm));
+        let base = Finding::new(asset.clone(), own, Usage::Unknown, Location { path: String::new(), line: None }, DETECTOR);
         budget.take(occurrences.len(), &base)?;
         for (o, raw) in occurrences.iter().zip(ids) {
             let Obj(id): Obj<OccurrenceIdentity> = serde_json::from_str(raw)
-                .map_err(|e| CbomError::Invalid(format!("component {what:?}: {OCCURRENCE_PROPERTY} is not valid: {}", json_error(&e))))?;
-            let bad = |field: &str, value: &str| CbomError::Invalid(format!("component {what:?}: unknown {field} {:?}", clean(value)));
+                .map_err(|e| CbomError::Invalid(format!("{}: {OCCURRENCE_PROPERTY} is not valid: {}", index.place(c), json_error(&e))))?;
+            let bad =
+                |field: &str| CbomError::Invalid(format!("{}: the {field} of an occurrence is not one AegisQ writes", index.place(c)));
             if !is_fingerprint(&id.fingerprint) {
-                return Err(bad("fingerprint", &id.fingerprint));
+                return Err(bad("fingerprint"));
             }
-            let usage = parse_usage(&id.usage).ok_or_else(|| bad("usage", &id.usage))?;
-            let priority = Priority::parse(&id.priority).ok_or_else(|| bad("priority", &id.priority))?;
-            let status = parse_status(&id.status).ok_or_else(|| bad("status", &id.status))?;
-            let algorithm = match &asset {
-                AssetKind::Algorithm => primary_algorithm(c, &asset, index),
-                _ => index.algorithm(id.algorithm.as_deref()),
-            };
+            let usage = parse_usage(&id.usage).ok_or_else(|| bad("usage"))?;
+            let priority = Priority::parse(&id.priority).ok_or_else(|| bad("priority"))?;
+            let status = parse_status(&id.status).ok_or_else(|| bad("status"))?;
             used.extend(id.algorithm.as_deref().and_then(|r| index.components.get_key_value(r)).map(|(r, _)| *r));
             let mut f = Finding { usage, location: location(o), ..base.clone() };
-            f.algorithm = algorithm;
+            if !matches!(asset, AssetKind::Algorithm) {
+                if let Some(k) = index.known(id.algorithm.as_deref()) {
+                    budget.copy(&k.algorithm)?;
+                    f.algorithm = Some(k.algorithm.clone());
+                }
+            }
             f.suppressed = clean_opt(&id.suppressed);
             let assessment = Assessment {
                 priority,
@@ -927,14 +1317,14 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<V
             if !seen.insert(fingerprint.clone()) {
                 // Two findings under one fingerprint would collapse into one
                 // when compared (AQ-06).
-                return Err(CbomError::Invalid(format!("fingerprint {fingerprint:?} appears more than once")));
+                return Err(CbomError::Invalid(format!("a fingerprint appears more than once, the second time in {}", index.place(c))));
             }
             out.push(AssessedFinding { finding: f, assessment, fingerprint });
         }
     }
     for f in with_fingerprints(keys) {
         if !seen.insert(f.fingerprint.clone()) {
-            return Err(CbomError::Invalid(format!("fingerprint {:?} appears more than once", f.fingerprint)));
+            return Err(CbomError::Invalid("the fingerprint of a private key without an identity appears more than once".into()));
         }
         out.push(f);
     }
@@ -950,7 +1340,7 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Result<V
     }
     unused.retain(|c| c.bom_ref.as_deref().is_none_or(|r| !used.contains(r)));
     if !unused.is_empty() {
-        let names: Vec<String> = unused.iter().take(5).map(|c| format!("{:?}", safe_name(&component_ref(c)))).collect();
+        let names: Vec<String> = unused.iter().take(5).map(|c| index.place(c)).collect();
         let more = if unused.len() > names.len() { ", ..." } else { "" };
         notes.push(format!(
             "{} cryptographic asset(s) of a CBOM have neither an occurrence nor a finding that refers to them and were not compared or \
@@ -1007,14 +1397,39 @@ fn best_effort(all: &[&Component], index: &Index, notes: &mut Vec<String>) -> Re
     Ok(with_fingerprints(out))
 }
 
-/// The coverage AegisQ wrote into a CBOM's metadata, if it did.
-fn coverage_of(properties: &[Obj<Property>]) -> Option<EvidenceCoverage> {
+/// The values of `compositions[].aggregate` in CycloneDX 1.6 that call a
+/// part of the BOM incomplete, and the others.
+const INCOMPLETE: [&str; 7] = [
+    "incomplete",
+    "incomplete_first_party_only",
+    "incomplete_first_party_proprietary_only",
+    "incomplete_first_party_opensource_only",
+    "incomplete_third_party_only",
+    "incomplete_third_party_proprietary_only",
+    "incomplete_third_party_opensource_only",
+];
+const OTHER_AGGREGATES: [&str; 3] = ["complete", "unknown", "not_specified"];
+
+/// The coverage AegisQ wrote into a CBOM's metadata, if it did, and what the
+/// `compositions` of any tool say.
+fn coverage_of(properties: &[Obj<Property>], bom: &Bom) -> Result<Option<EvidenceCoverage>, CbomError> {
+    let mut incomplete = 0;
+    for (i, c) in bom.compositions.iter().enumerate() {
+        match c.aggregate.as_deref() {
+            Some(a) if INCOMPLETE.contains(&a) => incomplete += 1,
+            Some(a) if !OTHER_AGGREGATES.contains(&a) => {
+                return Err(CbomError::Invalid(format!("compositions[{i}] has an aggregate that CycloneDX 1.6 does not define")));
+            }
+            _ => {}
+        }
+    }
+    let said = (incomplete > 0).then(|| format!("{incomplete} of the CBOM's compositions are incomplete"));
     let values = |name: &'static str| properties.iter().filter(move |p| p.name == name).map(|p| p.value.as_deref().unwrap_or_default());
-    EvidenceCoverage::from_properties(
+    Ok(EvidenceCoverage::from_properties(
         values("aegisq:coverage.complete"),
         values("aegisq:coverage.evidenceStatus"),
-        values("aegisq:coverage.failure"),
-    )
+        values("aegisq:coverage.failure").chain(said.as_deref()),
+    ))
 }
 
 /// Read a CycloneDX 1.6 CBOM (JSON) into a [`Snapshot`].
@@ -1025,38 +1440,33 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     check_parts(bytes)?;
     let Obj(bom): Obj<Bom> = serde_json::from_slice(bytes).map_err(CbomError::Json)?;
     if bom.bom_format != "CycloneDX" {
-        return Err(CbomError::Unsupported(format!("bomFormat {:?} is not CycloneDX", clean(&bom.bom_format))));
+        return Err(CbomError::Unsupported("the bomFormat is not CycloneDX".into()));
     }
     if bom.spec_version != SPEC_VERSION {
         return Err(CbomError::Unsupported(format!(
-            "CycloneDX specVersion {:?} is not supported; AegisQ reads CycloneDX {SPEC_VERSION} CBOMs",
-            clean(&bom.spec_version)
+            "the specVersion of the CBOM is not supported; AegisQ reads CycloneDX {SPEC_VERSION} CBOMs"
         )));
     }
-    let mut all = Vec::new();
-    flatten(&bom.components, &mut all);
     let metadata = bom.metadata.as_ref();
     let described = metadata.and_then(|m| m.component.as_ref());
-    if let Some(c) = described {
-        // The application described is no finding of its own, but it can be
-        // an asset, and it can hold some.
-        if c.kind == "cryptographic-asset" || c.crypto.is_some() {
+    let mut all = Vec::new();
+    // The application described is no finding of its own, but it can be an
+    // asset, and it can hold some. The same goes for what was used to make
+    // it and for what it was made from.
+    visit(&bom, &mut |c, _, part| {
+        let counted = part && !described.is_some_and(|d| std::ptr::eq(&d.0, c));
+        if counted || c.kind == "cryptographic-asset" || c.crypto.is_some() {
             all.push(c);
         }
-        flatten(&c.components, &mut all);
-    }
+    });
     // A component that carries cryptoProperties but whose type is not
     // `cryptographic-asset` (a misspelt type, for instance) would be skipped
     // and its findings would read as resolved (AQ-06).
     if let Some(c) = all.iter().find(|c| c.kind != "cryptographic-asset" && c.crypto.is_some()) {
-        return Err(CbomError::Invalid(format!(
-            "component {:?} has cryptoProperties but type {:?}, not \"cryptographic-asset\"",
-            component_ref(c),
-            clean(&c.kind)
-        )));
+        return Err(CbomError::Invalid(format!("{} has cryptoProperties but type is not \"cryptographic-asset\"", place(&bom, c))));
     }
-    all.iter().try_for_each(|c| check_kinds(c))?;
-    let index = Index::new(&all)?;
+    all.iter().try_for_each(|c| check_kinds(&bom, c))?;
+    let index = Index::new(&bom, &all)?;
     let identified = all.iter().any(|c| c.properties.iter().any(|p| p.name == OCCURRENCE_PROPERTY));
     let mut notes = Vec::new();
     let findings = if identified { exact(&all, &index, &mut notes)? } else { best_effort(&all, &index, &mut notes)? };
@@ -1067,19 +1477,15 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
 
     let properties = metadata.map(|m| m.properties.as_slice()).unwrap_or_default();
     let origin = properties.iter().find(|p| p.name == POLICY_ORIGIN_PROPERTY).and_then(|p| p.value.as_deref());
-    let tools: &[Obj<Tool>] = match metadata.and_then(|m| m.tools.as_ref()) {
-        Some(Tools::Components { components }) => components,
-        Some(Tools::Legacy(tools)) => tools,
-        None => &[],
-    };
-    let version = tools.iter().find(|t| t.name.as_deref() == Some("aegisq")).and_then(|t| clean_opt(&t.version)).unwrap_or_default();
+    let tools = metadata.and_then(|m| m.tools.as_ref()).map(Tools::list).unwrap_or_default();
+    let version = tools.iter().find(|t| t.name == "aegisq").and_then(|t| clean_opt(&t.version)).unwrap_or_default();
     Ok(Snapshot {
         schema_version: None,
         subject: described.map(|c| clean(&c.name)).unwrap_or_default(),
         generated: metadata.and_then(|m| clean_opt(&m.timestamp)).unwrap_or_default(),
         version,
         assumptions: serde_json::Value::Null,
-        coverage: coverage_of(properties),
+        coverage: coverage_of(properties, &bom)?,
         policy_source: None,
         policy_origin: origin.and_then(PolicyOrigin::parse),
         findings,

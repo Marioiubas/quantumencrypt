@@ -203,6 +203,43 @@ fn cnsa_2_0_key_establishment_after_2030_and_everything_after_2031() {
     assert!(!aes.is_empty() && aes.iter().all(|a| a.starts_with("AES-128")), "{aes:?}");
 }
 
+/// PACKb-1: the CBOM of another tool spells names in its own way. A pack
+/// matches what they stand for.
+#[test]
+fn the_cnsa_pack_recognises_the_names_of_other_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let cbom = dir.path().join("other.cdx.json");
+    let violations = |name: &str, oid: Option<&str>| {
+        let mut crypto = serde_json::json!({"assetType": "algorithm"});
+        if let Some(oid) = oid {
+            crypto["oid"] = oid.into();
+        }
+        let doc = serde_json::json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [{
+            "type": "cryptographic-asset", "bom-ref": "a", "name": name, "cryptoProperties": crypto,
+            "evidence": {"occurrences": [{"location": "a.c", "line": 1}]}}]});
+        std::fs::write(&cbom, doc.to_string()).unwrap();
+        let out = aegisq(&["policy", "check", cbom.to_str().unwrap(), "--policy", CNSA, "--as-of", "2032-01-01", "--format", "json"]);
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
+        (out.status.code(), doc["summary"]["violations"].as_u64().unwrap() > 0)
+    };
+    for (name, oid) in [
+        ("SHA1", Some("1.3.14.3.2.26")),
+        ("SHA1", None),
+        ("AES128-GCM", Some("2.16.840.1.101.3.4.1.6")),
+        ("AES128-GCM", None),
+        ("MLDSA65", None),
+        ("ML_KEM_768", None),
+        ("DESede", None),
+        ("arc4", None),
+        ("payload cipher", Some("2.16.840.1.101.3.4.1.2")),
+    ] {
+        assert_eq!(violations(name, oid), (Some(1), true), "{name} {oid:?}");
+    }
+    for (name, oid) in [("AES256-GCM", Some("2.16.840.1.101.3.4.1.46")), ("MLKEM1024", None), ("sha384", None), ("ML_DSA_87", None)] {
+        assert_eq!(violations(name, oid), (Some(0), false), "{name} {oid:?}");
+    }
+}
+
 #[test]
 fn eu_roadmap_medium_risk_after_2035_and_high_risk_only_in_named_scopes() {
     let doc = check(EU, "2035-12-31", &[], 0);
