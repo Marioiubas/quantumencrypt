@@ -52,6 +52,11 @@ pub const GATED: &[Gated] = &[
         why: "what AegisQ calls hybrid-pq or quantum-resistant",
     },
     Gated {
+        gate: "G-CRYPTO",
+        path: "crates/aegisq-core/tests/snapshots/spellings.txt",
+        why: "how names from lists AegisQ did not write are read",
+    },
+    Gated {
         gate: "G-SEC",
         path: "crates/aegisq-discovery/src/material.rs",
         why: "certificate and key parsing; private keys by header only",

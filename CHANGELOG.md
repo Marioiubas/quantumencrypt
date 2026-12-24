@@ -16,6 +16,13 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 The repository has been public since 2026-12-22, so hosted runners cost nothing, and a self-hosted runner would run the code of anyone who opens a pull request. The workflows no longer read the repository variable `AEGISQ_RUNNER`, and a test refuses a workflow that names a runner which is not one of GitHub's own.
 
+### Fixes after the AI review of 2026-12-23
+
+The reports are in docs/review/ai/2026-12-23/. The fixes make a new candidate, which needs a new review.
+
+- **Algorithm names**: a name is classified only when every part of it is understood; anything else is `unknown`. OpenSSL suite names without a key-exchange prefix report their RSA key exchange, OpenSSL 3.5 group lists are read with `-`, `?`, `*`, `/` and `DEFAULT`, pre-standard Kyber, Dilithium, SPHINCS+ and Falcon keep their names, SHAKE128 and UMAC-128 are `reduced-margin`, and the digest of RSASSA-PSS certificate signatures is read. The CBOM leaves `nistQuantumSecurityLevel` out where no category is stated, instead of writing 0. **Findings with a changed name have new fingerprints**: renew the suppressions and baselines tied to them.
+- **Example policy packs**: they also flag keys and protocols that are already weak, which used to pass where a stronger key failed. The CNSA pack flags SHA-3, other ciphers and other post-quantum schemes. No entry has been checked by a person.
+
 ### Security qualification: a frozen candidate, and which fuzzing hours count
 
 No behaviour of `aegisq` changes here.

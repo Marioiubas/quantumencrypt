@@ -50,6 +50,7 @@ Each invariant has the highest status its evidence supports, in this order. A hi
 | D-6 | Text in comments and documentation is never a finding; identifier rules match a string only when it is the whole literal. | tested | `source.rs` and `vocab.rs` tests, grammar tests, `syntax_cases*.rs`. | Without syntax analysis (`--no-syntax`, unsupported grammar, fallback), comments are recognised by line start only. |
 | D-7 | Holdout and independent corpus sources are never used to tune rules, and the implementing agent never edits labels. | process | [tests/corpus/README.md](../tests/corpus/README.md); `corpus-eval` reports holdout apart from training. | Nothing technical stops an agent from reading a holdout source. |
 | D-8 | Training figures are never presented as independent accuracy. | process | DISCOVERY_ACCURACY_REPORT reports training and holdout separately (holdout recall 5 of 44, 0.114). | |
+| D-9 | A name with a part the classifier does not understand is `unknown`, never `quantum-resistant` or `hybrid-pq`. | tested | `classification_snapshot.rs`: `a_name_with_a_public_key_part_is_never_only_safe` and `a_name_read_back_is_never_safer`, over the lists in `crates/aegisq-core/tests/names/`. | Names in no list, and source literals that name nothing the classifier knows: they give no finding. |
 
 ## X. Data handling
 
