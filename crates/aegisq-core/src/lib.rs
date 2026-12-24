@@ -10,6 +10,8 @@
 //!   Terraform) into the algorithm taxonomy.
 //! * [`sizes`] holds the published key, ciphertext and signature sizes of
 //!   the ML-KEM, ML-DSA and SLH-DSA parameter sets (constants only).
+//! * [`untrusted`] makes names, excerpts and messages from outside safe to
+//!   store and to show: no secrets, no control characters, no live links.
 //!
 //! Nothing in this crate implements cryptography.
 
@@ -20,6 +22,7 @@ pub mod algorithm;
 pub mod finding;
 pub mod kms_names;
 pub mod sizes;
+pub mod untrusted;
 
 pub use ai::{AiAsset, AiEndpoint, AiKind, AiRoute, McpTransport};
 pub use algorithm::{identify, identify_all, Algorithm, Family, Primitive, QuantumStatus};
