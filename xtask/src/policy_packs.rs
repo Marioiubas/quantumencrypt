@@ -326,7 +326,7 @@ mod tests {
     use super::*;
 
     const PACKS: [&str; 3] = ["cnsa-2.0.toml", "eu-pqc-roadmap.toml", "nist-ir-8547.toml"];
-    const TODAY: (u16, u8, u8) = (2026, 12, 18);
+    const TODAY: (u16, u8, u8) = (2026, 12, 24);
 
     const GOOD: &str = r#"# Example pack for the checker's tests.
 # Mapping, not legal advice; verify against source.
