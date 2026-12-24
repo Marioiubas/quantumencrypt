@@ -1,4 +1,4 @@
-//! Fuzz target: nginx, Apache httpd and `openssl.cnf` TLS settings (`protocols::scan_tls`).
+//! Fuzz target: nginx, Apache httpd and `openssl.cnf` TLS settings (`protocols::read`).
 //! The checks live in `aegisq_discovery::fuzz::fuzz_config_tls`.
 
 #![no_main]

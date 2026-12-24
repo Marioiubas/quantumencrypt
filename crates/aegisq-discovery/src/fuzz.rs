@@ -164,16 +164,29 @@ pub fn fuzz_ssh_public_keys(data: &[u8]) {
     check_findings(&material::scan_ssh_public_keys("authorized_keys", &text));
 }
 
-/// `protocols::scan_tls`: nginx, Apache httpd and `openssl.cnf`.
+/// `protocols::read` on nginx, Apache httpd and `openssl.cnf` files.
 pub fn fuzz_config_tls(data: &[u8]) {
-    let text = String::from_utf8_lossy(data);
-    check_findings(&protocols::scan_tls("nginx.conf", &text));
+    check_config(protocols::Dialect::Tls, "nginx.conf", data);
 }
 
-/// `protocols::scan_ssh`: `sshd_config` and `ssh_config`.
+/// `protocols::read` on `sshd_config` and `ssh_config`.
 pub fn fuzz_config_ssh(data: &[u8]) {
+    check_config(protocols::Dialect::Ssh, "sshd_config", data);
+}
+
+/// What a scan does with a configuration file. Besides `check_findings`: every
+/// finding, and the first setting that is not read, is on a line of the file.
+fn check_config(dialect: protocols::Dialect, path: &str, data: &[u8]) {
     let text = String::from_utf8_lossy(data);
-    check_findings(&protocols::scan_ssh("sshd_config", &text));
+    let scan = protocols::read(dialect, path, &text);
+    check_findings(&scan.findings);
+    let lines = text.split('\n').count();
+    for f in &scan.findings {
+        assert!(f.location.line.is_some_and(|n| (1..=lines).contains(&n)), "line {:?} of {lines}", f.location.line);
+    }
+    if let Some((n, first)) = scan.unread {
+        assert!(n > 0 && (1..=lines).contains(&first), "{n} settings not read, the first on line {first} of {lines}");
+    }
 }
 
 /// `binary::elf_pe`: an ELF (input starting `\x7fELF`) or PE file's library

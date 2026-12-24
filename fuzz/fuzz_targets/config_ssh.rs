@@ -1,4 +1,4 @@
-//! Fuzz target: `sshd_config` and `ssh_config` (`protocols::scan_ssh`).
+//! Fuzz target: `sshd_config` and `ssh_config` (`protocols::read`).
 //! The checks live in `aegisq_discovery::fuzz::fuzz_config_ssh`.
 
 #![no_main]

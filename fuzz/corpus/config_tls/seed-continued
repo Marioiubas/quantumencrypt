@@ -1,0 +1,8 @@
+SSLCipherSuite AES256-SHA:\
+  RC4-SHA
+SSLOpenSSLConfCmd SignatureAlgorithms "RSA+SHA1"
+CipherString = DEFAULT:\
+ @SECLEVEL=1
+MinProtocol = TLSv1 # old
+bind :443 ssl crt /x.pem ciphers AES128-SHA
+KexAlgorithms curve25519-sha256

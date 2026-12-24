@@ -293,6 +293,22 @@ fn seed(w: &mut Seeds) -> R<()> {
           SSLCipherSuite ECDHE-RSA-AES128-GCM-SHA256:AES256-SHA:!aNULL\n\
           SSLOpenSSLConfCmd Curves X25519MLKEM768:X25519:prime256v1\n",
     )?;
+    // One line, quotes, a value over several lines, a template and a comment.
+    w.write(
+        "config_tls",
+        "nginx-forms",
+        b"http { server { ssl_protocols TLSv1 TLSv1.2; ssl_ciphers 'AES256-SHA:DES-CBC3-SHA'; } }\n\
+          ssl_ciphers \"ECDHE-RSA-AES128-GCM-SHA256:\n  AES128-SHA\"; # RC4\n\
+          ssl_ecdh_curve ${curves}; ssl_conf_command Groups X25519MLKEM768:X25519;\n\
+          proxy_ssl_protocols {{ protocols }};\n",
+    )?;
+    w.write(
+        "config_tls",
+        "continued",
+        b"SSLCipherSuite AES256-SHA:\\\n  RC4-SHA\nSSLOpenSSLConfCmd SignatureAlgorithms \"RSA+SHA1\"\n\
+          CipherString = DEFAULT:\\\r\n @SECLEVEL=1\r\nMinProtocol = TLSv1 # old\n\
+          bind :443 ssl crt /x.pem ciphers AES128-SHA\nKexAlgorithms curve25519-sha256\n",
+    )?;
     let data = w.read("examples/simulated-bank/infra/ssh/sshd_config")?;
     w.write("config_ssh", "sshd_config", &data)?;
     w.write(
@@ -301,6 +317,13 @@ fn seed(w: &mut Seeds) -> R<()> {
         b"HostKeyAlgorithms -ssh-dss,ssh-rsa\n\
           PubkeyAcceptedAlgorithms +ssh-rsa-cert-v01@openssh.com,rsa-sha2-256\n\
           CASignatureAlgorithms ^rsa-sha2-512,ssh-ed25519\n",
+    )?;
+    w.write(
+        "config_ssh",
+        "older-forms",
+        b"Protocol 2,1\nCipher=3des\nKexAlgorithms rsa2048-sha256,mlkem768x25519-sha256 # x\n\
+          GSSAPIKexAlgorithms gss-group1-sha1-\nHostbasedAcceptedKeyTypes ssh-dss\n\
+          FingerprintHash md5\nRequiredRSASize 1024\nssl_protocols TLSv1;\n",
     )?;
 
     // Dependency manifests: first byte = index into MANIFESTS.
