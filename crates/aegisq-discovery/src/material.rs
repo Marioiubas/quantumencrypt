@@ -44,7 +44,20 @@ fn rfc3339(t: OffsetDateTime) -> String {
 fn certificate_finding(path: &str, line: usize, cert: &X509Certificate, format: &str, now: OffsetDateTime) -> Finding {
     let (pk_alg, pk_bits) = spki_algorithm(cert.public_key());
     let sig_oid = cert.signature_algorithm.algorithm.to_id_string();
-    let sig = alg::from_oid(&sig_oid);
+    let mut sig = alg::from_oid(&sig_oid);
+    // RSASSA-PSS names its digest in its parameters (RFC 4055 section 3.1),
+    // and leaving it out means SHA-1.
+    let mut digest_note = None;
+    if sig_oid == "1.2.840.113549.1.1.10" {
+        let params = cert.signature_algorithm.parameters.as_ref();
+        let params = params.and_then(|p| x509_parser::signature_algorithm::RsaSsaPssParams::try_from(p).ok());
+        let oid = params.map(|p| p.hash_algorithm_oid().to_id_string());
+        match oid.as_deref().map(|o| (o, alg::hash_from_oid(o))) {
+            Some((_, Some(digest))) => sig.iter_mut().for_each(|v| v.push(digest.clone())),
+            Some((oid, None)) => digest_note = Some(format!("the digest of the RSASSA-PSS signature is not known: OID {oid}")),
+            None => digest_note = Some("the parameters of the RSASSA-PSS signature could not be read: its digest is not known".into()),
+        }
+    }
     let mut sig_alg = sig.as_ref().and_then(|v| v.first().cloned());
     // A weak digest inside the signature algorithm (sha1WithRSA) dominates.
     if let Some(weak) = sig.as_ref().and_then(|v| v.iter().find(|a| a.status == aegisq_core::QuantumStatus::ClassicallyBroken)) {
@@ -76,6 +89,9 @@ fn certificate_finding(path: &str, line: usize, cert: &X509Certificate, format: 
         .with_evidence(&format!("subject: {subject}"));
     if sig.is_none() {
         f = f.with_note(format!("unrecognised signature algorithm OID {sig_oid}"));
+    }
+    if let Some(note) = digest_note {
+        f = f.with_note(note);
     }
     with_undecoded_note(f)
 }
@@ -532,6 +548,95 @@ mod tests {
     }
 
     use super::*;
+
+    // Throwaway self-signed RSA-1024 certificates; the keys were not kept.
+    // openssl req -x509 -newkey rsa:1024 -sigopt rsa_padding_mode:pss -sha1
+    const PSS_SHA1: &str = concat!(
+        "MIICHjCCAYegAwIBAgIUbnTIu67BZUWq1xkQtw1kGbkGYJkwDQYJKoZIhvcNAQEKMAAwIDEeMBwGA1UEAwwVcHNzLXNoYTEuZXhh",
+        "bXBsZS50ZXN0MCAXDTI2MTIyNDA0MzAxOFoYDzIxMjYxMTMwMDQzMDE4WjAgMR4wHAYDVQQDDBVwc3Mtc2hhMS5leGFtcGxlLnRl",
+        "c3QwgZ8wDQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBANYUQLmwGbZ9syWL6gR1bH5aCJa4FzeKk4/tmvo+YzBJrZthFKrTGkrRKt7w",
+        "En/xp5JwA+/FICVH6CcLuP3lFKaLzhSKy3YqJZwmvhcuWRVJwhz50VfPfV1XgYmeZIJadkTpX61Rj7nnxwQA9BG401ln232pnMaC",
+        "ANPEpAsptPanAgMBAAGjUzBRMB0GA1UdDgQWBBTXiiMJU/SJ58lPT46zLJ0uMSarZTAfBgNVHSMEGDAWgBTXiiMJU/SJ58lPT46z",
+        "LJ0uMSarZTAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCjAAA4GBALEY/DkbwGcpuSqgoaaYSphU6k8CtLdOnBD695TveUUR",
+        "Rcxx9JxHbyeXh9TVY6x2TxEaaFWHsv+cAMgY6LfYFchWAlNQFm8uV/tB6Ry0LZY5MJ49eKqk5DbDnBiONl79Sr+kj2JAoK5I/VYN",
+        "wyBsppY43lrROhdjumyMCvNTbKrz",
+    );
+    // The same with -sha256.
+    const PSS_SHA256: &str = concat!(
+        "MIICgDCCAbqgAwIBAgIUZAeAKg106yJ7v+Nm5VfLOYsp6XowPAYJKoZIhvcNAQEKMC+gDzANBglghkgBZQMEAgEFAKEcMBoGCSqG",
+        "SIb3DQEBCDANBglghkgBZQMEAgEFADAiMSAwHgYDVQQDDBdwc3Mtc2hhMjU2LmV4YW1wbGUudGVzdDAgFw0yNjEyMjQwNDMwMTha",
+        "GA8yMTI2MTEzMDA0MzAxOFowIjEgMB4GA1UEAwwXcHNzLXNoYTI1Ni5leGFtcGxlLnRlc3QwgZ8wDQYJKoZIhvcNAQEBBQADgY0A",
+        "MIGJAoGBAL+sNd5kynULQXG96GsrE7kMOkqlJzUGzibcoFf7FU1RcW5qFN5N2GB2mZf2hSsiDqS9ueM1cPxEYpFMoa0nCgJR6BpR",
+        "MdOxCahrAr4S+cLIK0GvWXBwleNn1mSjwL4VATc6JT0ByntjPy4k/kKS9O3pK2Iy+TZwKTV5QwmmaX89AgMBAAGjUzBRMB0GA1Ud",
+        "DgQWBBS+fX6vEWGQFTqMTs/QrAaKEkAGjzAfBgNVHSMEGDAWgBS+fX6vEWGQFTqMTs/QrAaKEkAGjzAPBgNVHRMBAf8EBTADAQH/",
+        "MDwGCSqGSIb3DQEBCjAvoA8wDQYJYIZIAWUDBAIBBQChHDAaBgkqhkiG9w0BAQgwDQYJYIZIAWUDBAIBBQADgYEAB851H5p2ESiz",
+        "svUm6KjHx6yyRSA/JtztySh21dm2Z6wsycyHZfMN20dYB9oKS8v3rRct+IVWERxODSz7Wz88vzL4Jt8v6HaBHVVeLN+PWzbF2Rug",
+        "2lDfsAGPEw2Yo4UTn/2HatkysqUv3lj/enigt5SbcQ2khD5EvTCEaYEIgiI=",
+    );
+    // sha1WithRSAEncryption
+    const PKCS1_SHA1: &str = concat!(
+        "MIICFDCCAX2gAwIBAgIUYmJi1dO7gdNWO9xJWGfzlXQZaccwDQYJKoZIhvcNAQEFBQAwGzEZMBcGA1UEAwwQdjE1LmV4YW1wbGUu",
+        "dGVzdDAgFw0yNjEyMjQwNDMwMThaGA8yMTI2MTEzMDA0MzAxOFowGzEZMBcGA1UEAwwQdjE1LmV4YW1wbGUudGVzdDCBnzANBgkq",
+        "hkiG9w0BAQEFAAOBjQAwgYkCgYEAv55fMwM9lC8IJ4Uh2quKmySV5+qRs5yTfEOycmaXjzzifsZ1SaQcOh752Urv/3FwBDFjnS6g",
+        "UcRSbz4qDIQu2t82MdjndC1UsAu0qA4aSbZ0+DV9dsyjwKtujo5Y9qh1GRh4mmdOY+hh535/aaKtNtd5DuIp1YqxxIrqX6uL45MC",
+        "AwEAAaNTMFEwHQYDVR0OBBYEFFc3ZB1p/ApL3Pdg9NUxDI6Xy3D7MB8GA1UdIwQYMBaAFFc3ZB1p/ApL3Pdg9NUxDI6Xy3D7MA8G",
+        "A1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQEFBQADgYEASX7gpAo3sXpTauT/raLLHm8fuOIZlqc6H67TnnP/R1F3S8kFR9Xu9J5N",
+        "AWCvWRsoWpzM8nXPe28Fnx1mX5nPDLa8mdqjHzj1WoQS2ulqs9oC6TB7fcY7NCyPMXapXqSpKcUmUHVCfmZarljZbk0n4ZH030e6",
+        "rArJ9adWToWevx4=",
+    );
+
+    /// The certificate `der`, its bytes changed by `edit`, as (name of the
+    /// signature algorithm, its status, notes).
+    fn signature_of(cert: &str, edit: impl Fn(&mut Vec<u8>)) -> (String, aegisq_core::QuantumStatus, Vec<String>) {
+        use base64::engine::general_purpose::STANDARD;
+        let mut der = STANDARD.decode(cert).unwrap();
+        edit(&mut der);
+        let pem = format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", STANDARD.encode(der));
+        let f = scan_pem_text("c.pem", &pem, OffsetDateTime::UNIX_EPOCH).remove(0);
+        let AssetKind::Certificate(c) = f.asset else { panic!("no certificate") };
+        let a = c.signature_algorithm.unwrap();
+        (a.name, a.status, f.notes)
+    }
+
+    fn replace_all(der: &mut [u8], from: &[u8], to: &[u8]) {
+        let mut hits = 0;
+        for i in 0..=der.len() - from.len() {
+            if der[i..].starts_with(from) {
+                der[i..i + to.len()].copy_from_slice(to);
+                hits += 1;
+            }
+        }
+        assert!(hits > 0);
+    }
+
+    /// U1-F3: the digest of an RSASSA-PSS signature is in its parameters.
+    #[test]
+    fn the_digest_inside_pss_parameters_is_read() {
+        use aegisq_core::QuantumStatus::{ClassicallyBroken, QuantumVulnerable};
+        assert_eq!(signature_of(PSS_SHA1, |_| ()), ("RSA-with-SHA-1".into(), ClassicallyBroken, vec![]));
+        assert_eq!(signature_of(PSS_SHA256, |_| ()), ("RSA".into(), QuantumVulnerable, vec![]));
+        // id-sha256 changed to an OID nobody assigned.
+        let sha256 = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+        let (_, _, notes) =
+            signature_of(PSS_SHA256, |der| replace_all(der, &sha256, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x7f]));
+        assert!(notes[0].contains("not known: OID 2.16.840.1.101.3.4.2.127"), "{notes:?}");
+        // Parameters that are not a SEQUENCE: here an empty NULL.
+        let pss = [0x01, 0x01, 0x0a, 0x30, 0x00];
+        let (_, _, notes) = signature_of(PSS_SHA1, |der| replace_all(der, &pss, &[0x01, 0x01, 0x0a, 0x05, 0x00]));
+        assert!(notes[0].contains("could not be read"), "{notes:?}");
+    }
+
+    /// U1-F3: md2WithRSAEncryption (.2) and md4WithRSAEncryption (.3) in
+    /// place of sha1WithRSAEncryption (.5).
+    #[test]
+    fn md2_and_md4_signatures_are_broken() {
+        use aegisq_core::QuantumStatus::ClassicallyBroken;
+        let oid = |last| [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, last];
+        for (last, name) in [(2, "RSA-with-MD2"), (3, "RSA-with-MD4"), (5, "RSA-with-SHA-1")] {
+            let (got, status, _) = signature_of(PKCS1_SHA1, |der| replace_all(der, &oid(5), &oid(last)));
+            assert_eq!((got.as_str(), status), (name, ClassicallyBroken));
+        }
+    }
 
     #[test]
     fn private_key_header_only() {
