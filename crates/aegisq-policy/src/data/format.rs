@@ -1573,7 +1573,7 @@ fn line_of(text: &str, offset: usize) -> usize {
 ///   quote and after the last `, expected `, both serde's own;
 /// * a missing field, which names a key of the schema and nothing else;
 /// * `toml`'s duplicate and dotted keys, which name keys of the input: the
-///   kind alone;
+///   kind alone, also below a line such as `invalid table header`;
 /// * a message without any quote, and a syntax error (`invalid ...`,
 ///   `expected ...`), which are fixed texts of `toml` or of this crate.
 ///
@@ -1583,6 +1583,7 @@ pub(crate) fn scrub(message: &str) -> String {
     const QUOTES: [char; 3] = ['"', '`', '\''];
     let ident = |s: &str| !s.is_empty() && s.len() <= MAX_ID && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b));
     let field = |kind: &str| message.strip_prefix(kind).and_then(|r| r.strip_suffix('`')).filter(|k| ident(k));
+    let has_line = |kind: &str| message.lines().any(|l| l.trim_start().starts_with(kind));
     let of_serde = ["unknown field ", "unknown variant ", "invalid type: ", "invalid value: ", "invalid length "];
     let kept = if of_serde.iter().any(|k| message.starts_with(k)) {
         // `invalid type: integer `5``, `invalid length 3`: a number is a
@@ -1593,9 +1594,9 @@ pub(crate) fn scrub(message: &str) -> String {
         format!("{}{value}{}", &message[..end], tail.unwrap_or(""))
     } else if let Some(k) = field("missing field `") {
         format!("missing field `{k}`")
-    } else if message.starts_with("duplicate ") {
+    } else if has_line("duplicate ") {
         "duplicate key".to_string()
-    } else if message.starts_with("dotted key ") {
+    } else if has_line("dotted key ") {
         "a dotted key extends a value that is not a table".to_string()
     } else if !message.contains(QUOTES)
         || message.starts_with("invalid ")

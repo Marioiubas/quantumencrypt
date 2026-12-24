@@ -265,6 +265,34 @@ fn f11_no_parse_error_repeats_a_value_or_key_with_quotes_in_it() {
     assert_eq!(checked, 96);
 }
 
+/// U10b-4: for a table header, `toml` gives the kind on a second line, and
+/// the message was kept with the key.
+#[test]
+fn f11_a_table_header_given_twice_names_no_key() {
+    let k = format!("Synthetic-{MARKER_ID}");
+    for q in ["", "`", "'", "\\\"", "\\n", "\\nx "] {
+        let k = format!("\"{q}{k}{q}\"");
+        for tail in [
+            format!("[{k}]\n[{k}]\n"),
+            format!("[a.{k}]\n[a.{k}]\n"),
+            format!("[{k}.a]\nx = 1\n[{k}.a]\n"),
+            format!("[[{k}]]\n[{k}]\n"),
+            format!("[{k}]\n[[{k}]]\n"),
+            format!("[a]\n{k} = 1\n[a.{k}]\n"),
+            format!("[a]\n{k} = 1\n[a.{k}.b]\n"),
+            format!("[a]\n{k}.b = 1\n[a.{k}]\n"),
+            format!("[a]\nx = {{ {k} = 1, {k} = 2 }}\n"),
+            format!("[a]\nx = {{ {k} = 1, {k}.b = 2 }}\n"),
+        ] {
+            let errs = [refused(&format!("{}\n{tail}", org())), aegisq_policy::Policy::from_toml(&tail).unwrap_err().to_string()];
+            for err in errs {
+                assert_clean(&err, MARKER_ID, &tail);
+                assert!(err.contains("duplicate key") || err.contains("dotted key"), "{tail}: {err}");
+            }
+        }
+    }
+}
+
 #[test]
 fn f11_a_table_named_like_a_credential_is_not_repeated_for_its_children() {
     let t = token();
