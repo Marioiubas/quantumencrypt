@@ -76,6 +76,17 @@ pub fn scan_text(
             }
         };
         out.extend(endpoint::scan_config(rel_path, text, bare_values, &mut w));
+        // The rest of a file that holds servers beside other settings.
+        if let Some(rest) = mcp_found.as_ref().and_then(|f| f.rest.as_deref()) {
+            let mut more = Vec::new();
+            for a in endpoint::scan_config(rel_path, rest, true, &mut more) {
+                if !out.contains(&a) {
+                    out.push(a);
+                }
+            }
+            more.retain(|m| !w.contains(m));
+            w.extend(more);
+        }
     }
     // The MCP reader gives only the inline credentials that the text rules
     // do not recognise, so none is there twice.
