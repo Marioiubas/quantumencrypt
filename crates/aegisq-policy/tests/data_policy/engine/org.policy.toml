@@ -1,0 +1,216 @@
+# The org data policy of the engine's tests. Synthetic: every host is under
+# .invalid, every name is made up. It is the example org policy as it was
+# before P0Ab-1, with one line more: `detected_by` declares that all of `pii`
+# is what the e-mail detector finds, so that redacting it lowers the class.
+# For personal data that is not true, and no real policy should say it; here
+# it keeps the lowering that many tests are about. What happens without it is
+# tested in data_lowering.rs and shown in examples/data-policy.
+schema_version = 2
+kind = "aegisq-policy"
+level = "org"
+name = "Example Corp data policy"
+default_class = "confidential"
+
+[class.public]
+description = "Published material"
+[class.internal]
+description = "Internal, low harm if disclosed"
+[class.confidential]
+description = "Customer and business data"
+declassifiable_by = ["redact", "drop-field"]
+[class.restricted]
+description = "Regulated data, secrets of the business"
+waivable = false
+declassifiable_by = []
+require = { jurisdictions = ["eu"] }
+
+[categories]
+names = ["pii", "pci", "source-code", "customer-content"]
+detected_by = { pii = ["email"] }
+
+[labels]
+label_asserters = ["spiffe://corp/ns/platform/sa/doc-connector"]
+map = { "Corp-Restricted" = "restricted", "Corp-Confidential" = "confidential", "Corp-Internal" = "internal" }
+
+[[source]]
+id = "crm-customers"
+match = { mcp_server = ["crm"], tool = ["get_customer", "search_customers"] }
+class = "confidential"
+categories = ["pii", "customer-content"]
+
+# Staff records from the directory: personal data only. A flow covers a
+# part by what its provenance gives it (W1-19e): this binding's `pii` is
+# what lets the PII redaction flow carry such a part out.
+[[source]]
+id = "directory-people"
+match = { mcp_server = ["directory"], tool = ["get_person"] }
+class = "confidential"
+categories = ["pii"]
+
+[[source]]
+id = "payments-db"
+match = { db = ["payments"], table = ["cards*"] }
+class = "restricted"
+categories = ["pci"]
+
+[[detector]]
+name = "email"
+raises_to = "confidential"
+adds = ["pii"]
+
+[[destination]]
+id = "openai-eu-gpt"
+kind = "llm"
+provider = "openai"
+api = "openai-chat"
+deployments = ["gpt-example-2027-01"]
+endpoints = ["api.example-provider.invalid:443"]
+tls = { server_names = ["api.example-provider.invalid"] }
+region = "eu-west"
+jurisdictions = ["eu"]
+retention = "zdr-contracted"
+training_use = "excluded-by-contract"
+credential_ref = "openai-eu-prod"
+declared_by = "Procurement, contract C-2027-014"
+declared_on = 2026-11-30
+review_by = 2027-11-30
+evidence = "https://contracts.corp.invalid/C-2027-014"
+
+[[destination]]
+id = "anthropic-us"
+kind = "llm"
+provider = "anthropic"
+api = "anthropic-messages"
+deployments = ["model-example-2027"]
+endpoints = ["api.other-provider.invalid:443/v1"]
+tls = { server_names = ["api.other-provider.invalid"] }
+region = "us-east"
+jurisdictions = ["us"]
+retention = "days:30"
+training_use = "excluded-by-contract"
+declared_by = "Procurement, contract C-2027-020"
+declared_on = 2026-11-30
+review_by = 2027-05-30
+
+[[destination]]
+id = "internal-llm"
+kind = "internal-model"
+provider = "self-hosted"
+api = "openai-chat"
+deployments = ["corp-llm-8b"]
+endpoints = ["llm.internal.corp.invalid:8443"]
+tls = { server_names = ["llm.internal.corp.invalid"] }
+region = "eu-central"
+jurisdictions = ["eu"]
+retention = "days:0"
+training_use = "excluded-by-contract"
+declared_by = "Platform team"
+declared_on = 2026-11-30
+review_by = 2027-11-30
+
+[[flow]]
+id = "public-internal-anywhere-declared"
+match = { class = ["public", "internal"], destination = ["*external"] }
+outcome = "allow"
+
+# A flow without match.categories matches content that gets no category
+# (`uncategorised`) but does not cover it: only a flow that names it does
+# (section 5.3; the owner's strict reading, W1-19c).
+[[flow]]
+id = "public-internal-uncategorised-anywhere-declared"
+match = { class = ["public", "internal"], categories = ["uncategorised"], destination = ["*external"] }
+outcome = "allow"
+
+[[flow]]
+id = "conf-pii-to-eu-llm-redacted"
+match = { class = ["confidential"], categories = ["pii"], destination = ["openai-eu-gpt"] }
+require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
+transform = { kind = "redact", categories = ["pii"] }
+declassifies_to = "internal"
+outcome = "allow-with-transform"
+
+# Customer records carry customer content as well as PII: each category a
+# request carries must be covered by a flow, and the transforms of every
+# matching flow are combined (drop-field, then redact).
+[[flow]]
+id = "conf-customer-content-to-eu-llm-dropped"
+match = { class = ["confidential"], categories = ["customer-content"], destination = ["openai-eu-gpt"] }
+require = { retention = ["zdr-contracted"], jurisdictions = ["eu"] }
+transform = { kind = "drop-field", categories = ["customer-content"] }
+declassifies_to = "internal"
+outcome = "allow-with-transform"
+
+[[flow]]
+id = "restricted-stays-internal"
+match = { class = ["restricted"], destination = ["*external"] }
+outcome = "reroute"
+reroute_to = "internal-llm"
+
+[[flow]]
+id = "anything-to-internal-model"
+match = { destination = ["internal-llm"] }
+outcome = "allow"
+
+# The flow above matches content that gets no category but does not cover
+# it; this one does, for the internal model.
+[[flow]]
+id = "uncategorised-to-internal-model"
+match = { categories = ["uncategorised"], destination = ["internal-llm"] }
+outcome = "allow"
+
+# A waiver loosens what a rule decides, never data that no rule names
+# (FORMAL_POLICY_SPEC FP-2): the evaluation waivers below lift this
+# explicit deny, which names every category, uncategorised included, so
+# that confidential prompts to the evaluated provider are decided by a rule.
+# It is transformable, as the default deny it stands for: in transform
+# mode a transform or reroute rule may still replace it.
+[[flow]]
+id = "conf-to-anthropic-us-denied"
+match = { class = ["confidential"], categories = ["pii", "pci", "source-code", "customer-content", "uncategorised"], destination = ["anthropic-us"] }
+transformable = true
+outcome = "deny"
+
+[mode]
+default = "observe"
+scopes = [{ project = "payments", mode = "fail-closed" }]
+
+[[limit]]
+id = "pii-entities-per-hour"
+match = { categories = ["pii"], destination = ["*external"] }
+window = "1h"
+max_distinct_entities = 200
+on_exceed = "deny"
+
+[kill_switch]
+operators = ["oidc:security-oncall@corp.invalid"]
+fallback = { default = "deny", "openai-eu-gpt" = "internal-llm" }
+
+[waivers]
+max_days = 90
+
+# A waiver grant without `categories` reaches every category but the
+# built-in `uncategorised`: only a grant that names it reaches content that
+# gets no category (section 6.3; the owner's choice, W1-19d). A grant's list
+# is all-of, so a request mixing customer records with uncategorised content
+# is reached by neither waiver below.
+[[waiver]]
+id = "support-eval-anthropic-2027q1"
+loosens = "flow"
+grant = { class = ["confidential"], destination = ["anthropic-us"], operation = ["llm.chat"], outcome = "warn" }
+scope = { project = "support" }
+approved_by = "Example Approver"
+ticket = "SEC-0000"
+reason = "Synthetic example: a short model evaluation, with a warning on each request"
+granted_on = 2027-01-15
+until = 2027-03-31
+
+[[waiver]]
+id = "support-eval-anthropic-uncategorised-2027q1"
+loosens = "flow"
+grant = { class = ["confidential"], destination = ["anthropic-us"], operation = ["llm.chat"], categories = ["uncategorised"], outcome = "warn" }
+scope = { project = "support" }
+approved_by = "Example Approver"
+ticket = "SEC-0000"
+reason = "Synthetic example: the same evaluation, for prompts that get no category"
+granted_on = 2027-01-15
+until = 2027-03-31

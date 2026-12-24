@@ -1,0 +1,265 @@
+//! What `policy test` says about its cases and against a baseline, and what
+//! it refuses to compute (U10b-1, U10b-5 to U10b-7, U10b-10).
+//!
+//! Synthetic policies and facts only; every host is under .invalid.
+
+use aegisq_policy::data::engine::{self, Engine};
+use aegisq_policy::data::fixture;
+use aegisq_policy::data::format::{self, DataPolicy, Document};
+use aegisq_policy::data::replay::{self, ChangeKind, FailOnChange, PolicyInfo, ReplayError, Run, TestReport};
+use time::macros::date;
+
+/// An org policy with one source `crm` (confidential, `pii`), one
+/// destination `m`, and `rest`.
+fn policy(mode: &str, rest: &str) -> Box<DataPolicy> {
+    policy_with("confidential", mode, rest)
+}
+
+/// The same with another class for `crm`.
+fn policy_with(crm: &str, mode: &str, rest: &str) -> Box<DataPolicy> {
+    let t = format!(
+        "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"org\"\nname = \"Replay\"\ndefault_class = \"internal\"\n\
+         [class.confidential]\ndescription = \"c\"\ndeclassifiable_by = [\"drop-field\"]\n\
+         [class.internal]\ndescription = \"i\"\ndeclassifiable_by = [\"drop-field\"]\n\
+         [categories]\nnames = [\"pii\"]\n\
+         [[source]]\nid = \"crm\"\nmatch = {{ tool = [\"crm\"] }}\nclass = \"{crm}\"\ncategories = [\"pii\"]\n\
+         [[destination]]\nid = \"m\"\nkind = \"internal-model\"\nprovider = \"self-hosted\"\napi = \"openai-chat\"\nendpoints = [\"m.invalid:443\"]\n\
+         region = \"eu\"\nretention = \"unknown\"\ntraining_use = \"excluded-by-contract\"\njurisdictions = [\"eu\"]\n\
+         tls = {{ server_names = [\"m.invalid\"] }}\ndeclared_by = \"T\"\ndeclared_on = 2026-01-01\nreview_by = 2028-01-01\n\
+         [mode]\ndefault = \"{mode}\"\n{rest}"
+    );
+    match format::parse(t.as_bytes()) {
+        Ok(Document::Policy(p)) => p,
+        other => panic!("{:?}", other.err()),
+    }
+}
+
+fn flow(id: &str, matcher: &str, rest: &str) -> String {
+    format!("[[flow]]\nid = \"{id}\"\nmatch = {{ {matcher} }}\n{rest}\n")
+}
+
+const CRM: &str = "parts = [{ source = { tool = \"crm\" } }]";
+
+fn cases(list: &[(&str, &str, &str)]) -> Vec<(String, fixture::FixtureFile)> {
+    let mut t = "schema_version = 1\n".to_string();
+    for (id, parts, expect) in list {
+        t += &format!("[[case]]\nid = \"{id}\"\noperation = \"llm.chat\"\ndestination = \"m\"\n{parts}\nexpect = {{ {expect} }}\n");
+    }
+    vec![("f.toml".to_string(), fixture::parse(t.as_bytes()).unwrap())]
+}
+
+fn run(
+    p: &DataPolicy,
+    fixtures: &[(String, fixture::FixtureFile)],
+    baseline: Option<&str>,
+    fail_on_change: Option<FailOnChange>,
+) -> Result<TestReport, ReplayError> {
+    replay::run(Run {
+        policy: p,
+        policy_info: PolicyInfo { file: None, sha256: p.sha256.clone(), level: "org", name: None, parent: None },
+        fixtures,
+        as_of: date!(2027 - 02 - 01),
+        baseline: baseline.map(|b| (b.as_bytes(), None)),
+        require_coverage: false,
+        fail_on_change,
+    })
+}
+
+/// U10b-5: a source that goes from confidential to internal changed no case,
+/// because the transform leaves both at `public`, and passed both gates.
+#[test]
+fn u10b_5_a_lower_request_class_is_a_loosening() {
+    let out = flow(
+        "drop",
+        "categories = [\"pii\"]",
+        "transform = { kind = \"drop-field\" }\ndeclassifies_to = \"public\"\noutcome = \"allow-with-transform\"",
+    );
+    let (high, low) = (policy("fail-closed", &out), policy_with("internal", "fail-closed", &out));
+    let fx = cases(&[("a", CRM, "outcome = \"allow-with-transform\", transform = \"drop-field\"")]);
+    let base = run(&high, &fx, None, None).unwrap().to_json();
+    for gate in [FailOnChange::Loosening, FailOnChange::Any] {
+        let r = run(&low, &fx, Some(&base), Some(gate)).unwrap();
+        assert!(r.change_gate_failed() && !r.passed, "{}", r.to_json());
+        let b = r.baseline.unwrap();
+        assert_eq!((b.changes[0].change, b.loosening, b.compared), (ChangeKind::Loosening, 1, 1));
+    }
+    // The other way round it is a change for a person to look at; against
+    // itself there is none.
+    let back = run(&low, &fx, None, None).unwrap().to_json();
+    let r = run(&high, &fx, Some(&back), None).unwrap();
+    assert_eq!(r.baseline.unwrap().changes[0].change, ChangeKind::Changed);
+    assert!(run(&high, &fx, Some(&base), Some(FailOnChange::Any)).unwrap().passed);
+}
+
+/// A `policy test` report as JSON, changed by `edit`.
+fn edited(base: &str, edit: impl Fn(&mut serde_json::Value)) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(base).unwrap();
+    edit(&mut v);
+    v.to_string()
+}
+
+fn refused(r: Result<TestReport, ReplayError>) -> String {
+    match r {
+        Err(ReplayError::Baseline(m)) => m,
+        other => panic!("{:?}", other.map(|r| r.to_json())),
+    }
+}
+
+/// U10b-7: neither of these compares anything, and both read as a clean
+/// comparison.
+#[test]
+fn u10b_7_a_baseline_that_compares_nothing_is_refused() {
+    let p = policy("fail-closed", &flow("a", "categories = [\"pii\"]", "outcome = \"allow\""));
+    let fx = cases(&[("a", CRM, "outcome = \"allow\"")]);
+    let base = run(&p, &fx, None, None).unwrap().to_json();
+    let with = |b: String| refused(run(&p, &fx, Some(&b), Some(FailOnChange::Any)));
+    assert!(with(edited(&base, |v| v["cases"] = serde_json::json!([]))).contains("no cases"));
+    assert!(with(edited(&base, |v| v["schema_version"] = 2.into())).contains("schema_version is 2"));
+    assert!(with(edited(&base, |v| drop(v.as_object_mut().unwrap().remove("schema_version")))).contains("not a `policy test` JSON report"));
+    // Other cases only: the run says that it compared none.
+    let other = edited(&base, |v| v["cases"][0]["id"] = "b".into());
+    let r = run(&p, &fx, Some(&other), Some(FailOnChange::Loosening)).unwrap();
+    assert!(r.change_gate_failed() && r.baseline.unwrap().compared == 0);
+}
+
+/// U10b-10 (r2-8): the ids of a baseline are copied into the report.
+#[test]
+fn u10b_10_a_baseline_id_of_the_shape_of_a_credential_is_not_repeated() {
+    let p = policy("fail-closed", &flow("a", "categories = [\"pii\"]", "outcome = \"allow\""));
+    let fx = cases(&[("a", CRM, "outcome = \"allow\"")]);
+    let base = run(&p, &fx, None, None).unwrap().to_json();
+    let fake = format!("ghp_{}", "0".repeat(36));
+    let obligation = serde_json::json!([{ "part": 0, "kind": "redact", "categories": null, "flows": [fake] }]);
+    for (field, value) in [
+        ("rules", serde_json::json!([fake])),
+        ("waivers", serde_json::json!([fake])),
+        ("categories", serde_json::json!([fake])),
+        ("reroute_to", serde_json::json!(fake)),
+        ("obligations", obligation),
+    ] {
+        let b = edited(&base, |v| v["cases"][0]["decision"][field] = value.clone());
+        let m = refused(run(&p, &fx, Some(&b), None));
+        assert!(m.contains("malformed") && !m.contains("ghp_"), "{field}: {m}");
+    }
+}
+
+/// U10b-10 (r2-9): a flow that a stricter one overrides in every case is
+/// exercised, and no case shows what it says.
+#[test]
+fn u10b_10_a_flow_that_decides_no_case_is_listed() {
+    let flows = flow("deny", "class = [\"confidential\"]", "outcome = \"deny\"")
+        + &flow("allow", "categories = [\"pii\", \"uncategorised\"]", "outcome = \"allow\"");
+    let p = policy("fail-closed", &flows);
+    let overridden = |fx: &[(String, fixture::FixtureFile)]| -> Vec<String> {
+        let r = run(&p, fx, None, None).unwrap();
+        assert!(r.coverage.items.iter().filter(|i| i.kind == "flow").all(|i| i.exercised));
+        r.coverage.items.into_iter().filter(|i| i.always_overridden).map(|i| i.id).collect()
+    };
+    let one = ("a", CRM, "outcome = \"deny\"");
+    assert_eq!(overridden(&cases(&[one])), ["allow"]);
+    assert!(overridden(&cases(&[one, ("b", "parts = [{}]", "outcome = \"allow\"")])).is_empty());
+}
+
+/// U10b-10 (r2-10): in `observe` every request is allowed.
+#[test]
+fn u10b_10_a_case_that_passes_whatever_the_rules_say_has_a_note() {
+    let p = policy("observe", &flow("d", "", "outcome = \"deny\""));
+    let note = |expect: &str| {
+        let r = run(&p, &cases(&[("a", CRM, expect)]), None, None).unwrap();
+        assert!(r.passed);
+        r.cases[0].note.clone()
+    };
+    assert!(note("outcome = \"allow\"").is_some_and(|n| n.contains("the rules say deny (d)")));
+    assert_eq!(note("outcome = \"allow\", would_be = \"deny\""), None);
+    assert_eq!(note("outcome = \"allow\", rule = \"d\""), None);
+    // Where the rules do allow it, there is nothing to add.
+    let p = policy("observe", &flow("a", "", "outcome = \"allow\""));
+    let r = run(&p, &cases(&[("a", CRM, "outcome = \"allow\"")]), None, None).unwrap();
+    assert_eq!((r.cases[0].note.clone(), r.cases[0].decision.would_be), (None, format::Outcome::Allow));
+}
+
+/// U10b-10 (adv-8): a baseline of other fixtures compares cases by id only,
+/// and a waiver file that the policy pins is not read.
+#[test]
+fn u10b_10_the_notes_say_what_was_not_compared_or_read() {
+    let allow = flow("a", "categories = [\"pii\", \"uncategorised\"]", "outcome = \"allow\"");
+    let p = policy("fail-closed", &allow);
+    let fx = cases(&[("a", CRM, "outcome = \"allow\"")]);
+    let base = run(&p, &fx, None, None).unwrap().to_json();
+    let says = |r: &TestReport, what: &str| r.notes.iter().any(|n| n.contains(what));
+    let same = run(&p, &fx, Some(&base), None).unwrap();
+    assert!(!says(&same, "fixture files of other content") && !says(&same, "waiver file"));
+    let other = run(&p, &cases(&[("a", "parts = [{}]", "outcome = \"allow\"")]), Some(&base), None).unwrap();
+    assert!(says(&other, "fixture files of other content"));
+    let pinned = policy("fail-closed", &format!("[waivers]\nfile_sha256 = \"{}\"\n{allow}", "0".repeat(64)));
+    assert!(says(&run(&pinned, &fx, None, None).unwrap(), "waiver file"));
+}
+
+// ---------------------------------------------------------------------------
+// U10b-1, U10b-6: work and memory
+
+const REDACT: &str = "transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"";
+
+fn flows(n: usize, body: &str) -> String {
+    (0..n).map(|i| flow(&format!("f{i}"), "categories = [\"uncategorised\"]", body)).collect()
+}
+
+/// The steps of one decision.
+fn steps(p: &DataPolicy, f: &engine::Facts) -> u64 {
+    let mut left = u64::MAX;
+    Engine::new(p).evaluate_within(f, &mut left).unwrap();
+    u64::MAX - left
+}
+
+/// U10b-1: twice the transform flows took four times the work, for each
+/// part. A request is decided only when its steps are left.
+#[test]
+fn u10b_1_the_work_of_a_decision_grows_with_the_flows_and_is_limited() {
+    let fx =
+        cases(&[("a", &format!("parts = [{}]", ["{}"; 256].join(", ")), "outcome = \"allow-with-transform\", transform = \"redact\"")]);
+    let f = fx[0].1.cases[0].facts(date!(2027 - 02 - 01));
+    let (one, two) = (policy("fail-closed", &flows(500, REDACT)), policy("fail-closed", &flows(1_000, REDACT)));
+    let (s1, s2) = (steps(&one, &f), steps(&two, &f));
+    assert!(s2 < 5 * s1 / 2, "{s1} {s2}");
+    let engine = Engine::new(&one);
+    let mut left = s1;
+    let d = engine.evaluate_within(&f, &mut left).unwrap();
+    assert_eq!((left, d.obligations.len(), d.obligations[255].flows.len()), (0, 256, 500));
+    assert_eq!(d.obligations, engine::evaluate(&one, &f).obligations);
+    let mut left = s1 - 1;
+    assert_eq!(engine.evaluate_within(&f, &mut left).unwrap_err(), engine::TooMuchWork);
+}
+
+/// The patterns of the source bindings are work too, and more of it for a
+/// long value.
+#[test]
+fn u10b_1_the_work_counts_the_patterns_and_the_length_of_what_they_read() {
+    let bindings = |n: usize| -> String {
+        let lists = (0..n).map(|b| (0..256).map(|i| format!("\"*{}*a*a*z\"", b * 256 + i)).collect::<Vec<_>>().join(", "));
+        lists.enumerate().map(|(b, l)| format!("[[source]]\nid = \"s{b}\"\nmatch = {{ path = [{l}] }}\nclass = \"internal\"\n")).collect()
+    };
+    let at = |path: &str| {
+        let part = format!("parts = [{{ source = {{ path = \"{path}\" }} }}]");
+        cases(&[("a", &part, "outcome = \"warn\"")])[0].1.cases[0].facts(date!(2027 - 02 - 01))
+    };
+    let (one, two) = (policy("fail-closed", &bindings(1)), policy("fail-closed", &bindings(2)));
+    let (short, long) = (at("ab"), at(&"ab".repeat(120)));
+    let (a, b, c) = (steps(&one, &short), steps(&two, &short), steps(&one, &long));
+    assert!(a > 256 * 100 && b > 2 * a - 1_000, "{a} {b}");
+    assert!(c > 5 * a, "{a} {c}");
+}
+
+/// U10b-6: 405 KB of policy and 335 KB of fixtures took 2.5 GB, most of it
+/// for the ids of flows that every case repeats.
+#[test]
+fn u10b_6_a_run_that_records_too_much_is_refused() {
+    // Every flow of the outcome that stands is named by the decision.
+    let p = policy("fail-closed", &flows(4_096, "outcome = \"warn\""));
+    let ids: Vec<String> = (0..300).map(|i| format!("c{i}")).collect();
+    let list: Vec<(&str, &str, &str)> = ids.iter().map(|i| (i.as_str(), "", "outcome = \"warn\"")).collect();
+    let e = run(&p, &cases(&list), None, None).unwrap_err();
+    assert!(matches!(&e, ReplayError::TooMuchRecorded { case, .. } if case == "c244"), "{e}");
+    assert!(e.to_string().contains("nothing was reported"), "{e}");
+    let r = run(&p, &cases(&list[..200]), None, None).unwrap();
+    assert!(r.passed && r.cases[0].decision.rules.len() == 4_096);
+}

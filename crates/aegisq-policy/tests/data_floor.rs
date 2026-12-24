@@ -101,6 +101,8 @@ fn mode(m: &str) -> String {
 const ALLOW: &str = "outcome = \"allow\"";
 const DENY: &str = "outcome = \"deny\"";
 const REDACT: &str = "outcome = \"allow-with-transform\"\ntransform = { kind = \"redact\" }";
+/// What lowers a class: a redaction would need `detected_by` (P0Ab-1).
+const DROP: &str = "outcome = \"allow-with-transform\"\ntransform = { kind = \"drop-field\" }";
 
 fn reroute(to: &str) -> String {
     format!("outcome = \"reroute\"\nreroute_to = \"{to}\"")
@@ -128,6 +130,7 @@ fn facts(dest: &str, parts: Vec<Part>) -> Facts {
         kill_switch: Vec::new(),
         drift: Vec::new(),
         counters: Counters { requests: Some(0), bytes: Some(0), distinct_entities: Some(0), tool_calls: Some(0) },
+        limit_counters: None,
         transform_fails: false,
         unreachable: Vec::new(),
     }
@@ -268,8 +271,8 @@ fn f2_a_project_never_turns_an_org_deny_into_a_transform() {
     // C: raising the class reaches a transform that the org has for the
     // higher class only.
     let sa = |c: &str| source("sa", "\"ta\"", c, "\"a\"");
-    let ceiling = "declassifiable_by = [\"redact\"]\nrequire = { retention = [\"days:0\"] }";
-    let lowers = REDACT.to_string() + "\ndeclassifies_to = \"public\"";
+    let ceiling = "declassifiable_by = [\"drop-field\"]\nrequire = { retention = [\"days:0\"] }";
+    let lowers = DROP.to_string() + "\ndeclassifies_to = \"public\"";
     let c = org(
         "internal",
         ceiling,
@@ -401,19 +404,18 @@ fn f8_a_deny_from_two_conflicting_reroutes_is_kept() {
 
 #[test]
 fn f9_every_matching_transform_flow_must_offer_the_alternative() {
-    // `x` is above the ceiling of confidential data. One flow redacts it
-    // down to internal, the other drops fields and leaves it confidential:
-    // the redaction alone no longer stands in for the deny.
-    let ceiling = "declassifiable_by = [\"redact\"]\nrequire = { retention = [\"days:0\"] }";
-    let lowers = REDACT.to_string() + "\ndeclassifies_to = \"internal\"";
-    let drop = "outcome = \"allow-with-transform\"\ntransform = { kind = \"drop-field\" }";
+    // `x` is above the ceiling of confidential data. One flow drops fields
+    // and brings it down to internal, the other redacts and leaves it
+    // confidential: the first alone no longer stands in for the deny.
+    let ceiling = "declassifiable_by = [\"drop-field\"]\nrequire = { retention = [\"days:0\"] }";
+    let lowers = DROP.to_string() + "\ndeclassifies_to = \"internal\"";
     let body = |second: &str| {
-        source("sc", "\"tc\"", "confidential", "\"a\"") + &flow("f-redact", "categories = [\"a\"]", &lowers) + second + &mode("transform")
+        source("sc", "\"tc\"", "confidential", "\"a\"") + &flow("f-drop", "categories = [\"a\"]", &lowers) + second + &mode("transform")
     };
     let f = facts("x", vec![part("tc")]);
     let with = |second: &str| engine::evaluate(&policy(&org("internal", ceiling, &body(second))), &f);
     assert_eq!(with("").outcome, Outcome::AllowWithTransform);
-    let d = with(&flow("f-drop", "categories = [\"a\"]", drop));
+    let d = with(&flow("f-redact", "categories = [\"a\"]", REDACT));
     assert_eq!((d.outcome, d.would_be), (Outcome::Deny, Outcome::Deny), "{d:?}");
 }
 
@@ -444,15 +446,15 @@ fn f16_a_session_taint_or_an_asserted_label_never_lifts_a_deny() {
 
 #[test]
 fn f16_the_effective_class_is_the_highest_any_part_is_left_at() {
-    // r2-12: a confidential part redacted to public, beside a restricted one
-    // that is allowed as it is.
-    let lowers = REDACT.to_string() + "\ndeclassifies_to = \"public\"";
+    // r2-12: a confidential part brought down to public, beside a restricted
+    // one that is allowed as it is.
+    let lowers = DROP.to_string() + "\ndeclassifies_to = \"public\"";
     let body = source("sc", "\"tc\"", "confidential", "\"a\"")
         + &source("sr", "\"tr\"", "restricted", "\"a\"")
         + &flow("c", "class = [\"confidential\"], categories = [\"a\"]", &lowers)
         + &flow("r", "class = [\"restricted\"], categories = [\"a\"]", ALLOW)
         + &mode("fail-closed");
-    let p = policy(&org("internal", "declassifiable_by = [\"redact\"]", &body));
+    let p = policy(&org("internal", "declassifiable_by = [\"drop-field\"]", &body));
     let one = engine::evaluate(&p, &facts("x", vec![part("tc")]));
     assert_eq!((one.outcome, one.effective_class), (Outcome::AllowWithTransform, Class::Public));
     let two = engine::evaluate(&p, &facts("x", vec![part("tc"), part("tr")]));
@@ -474,9 +476,10 @@ fn f43_no_transform_declassifies_restricted_data() {
     let f = facts("x", vec![part("tr")]);
     let d = engine::evaluate(&make("require = { retention = [\"days:0\"] }\n", "transform"), &f);
     assert_eq!(d.outcome, Outcome::Deny, "{d:?}");
-    // Where the class may go there anyway it is redacted, and stays restricted.
+    // Where the class may go there anyway the flow permits it as internal,
+    // which it does not become (P0Ab-1; before, it left redacted).
     let d = engine::evaluate(&make("", "fail-closed"), &f);
-    assert_eq!((d.outcome, d.effective_class), (Outcome::AllowWithTransform, Class::Restricted), "{d:?}");
+    assert_eq!((d.outcome, d.rule(), d.effective_class), (Outcome::Deny, engine::CLASS_NOT_LOWERED, Class::Restricted), "{d:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -515,11 +518,18 @@ mod model {
         categories: Set,
         sources: Set,
         detections: Set,
+        /// S-7.4: the highest class that something gave the view without
+        /// saying what the content is.
+        unnamed: Class,
     }
 
     /// S-4: the request as one policy reads it.
     struct Read {
         parts: Vec<Vec<View>>,
+        /// Each part's own class.
+        classes: Vec<Class>,
+        /// The class of a session taint that names no category.
+        plain_taint: Class,
         lowest: Class,
         class: Class,
         all: View,
@@ -536,7 +546,8 @@ mod model {
             file.labels.as_ref().and_then(|l| l.label_asserters.as_ref()).is_some_and(|a| f.principal.iter().any(|x| a.contains(x)));
         let taint: Set = f.session_taint.iter().flat_map(|t| t.categories.clone()).collect();
         let (mut lowest, mut class) = (Class::Restricted, Class::Public);
-        let mut parts = Vec::new();
+        let taint_class = f.session_taint.iter().map(|t| t.class).max().unwrap_or(Class::Public);
+        let (mut parts, mut classes) = (Vec::new(), Vec::new());
         let given = if f.parts.is_empty() { vec![Default::default()] } else { f.parts.clone() };
         for part in &given {
             let bound: Vec<&SourceBinding> = file
@@ -554,13 +565,21 @@ mod model {
             let own = bound.iter().map(|b| b.class).chain(label(&part.label)).max().or(file.default_class).unwrap_or(Class::Restricted);
             lowest = lowest.min(own);
             let mut top = own;
-            if trusted {
-                top = top.max(label(&part.asserted_label).unwrap_or(Class::Public));
+            // S-4.2: a label that is not mapped is `restricted`, and takes
+            // no class out of the range.
+            let said = [Some(&part.label), trusted.then_some(&part.asserted_label)].into_iter().flatten().filter(|l| l.is_some());
+            let mut unnamed = Class::Public;
+            for l in said {
+                unnamed = unnamed.max(label(l).unwrap_or(Class::Restricted));
             }
+            top = top.max(unnamed);
+            let silent = |l: &Option<Vec<String>>| l.as_ref().is_none_or(|l| l.is_empty());
+            unnamed = bound.iter().filter(|b| silent(&b.categories)).map(|b| b.class).fold(unnamed, Class::max);
             let mut base = View {
                 categories: bound.iter().flat_map(|b| b.categories.clone().unwrap_or_default()).collect(),
                 sources: bound.iter().map(|b| b.id.clone()).collect(),
                 detections: Set::new(),
+                unnamed,
             };
             if base.categories.is_empty() {
                 base.categories.insert("uncategorised".into());
@@ -574,6 +593,9 @@ mod model {
                 }
                 for c in file.detector.iter().filter(|c| c.name == d.detector) {
                     top = top.max(c.raises_to);
+                    if silent(&c.adds) {
+                        v.unnamed = v.unnamed.max(c.raises_to);
+                    }
                     v.categories.extend(c.adds.clone().unwrap_or_default());
                 }
                 views.push(v);
@@ -589,16 +611,18 @@ mod model {
                 }
             }
             class = class.max(top);
+            classes.push(top.max(taint_class));
             parts.push(views);
         }
-        class = f.session_taint.iter().map(|t| t.class).fold(class, Class::max);
-        let mut all = View { categories: taint, sources: Set::new(), detections: Set::new() };
+        class = class.max(taint_class);
+        let plain_taint = if taint.is_empty() { taint_class } else { Class::Public };
+        let mut all = View { categories: taint, sources: Set::new(), detections: Set::new(), unnamed: Class::Public };
         for v in parts.iter().flatten() {
             all.categories.extend(v.categories.iter().cloned());
             all.sources.extend(v.sources.iter().cloned());
             all.detections.extend(v.detections.iter().filter(|d| *d != "(session taint)").cloned());
         }
-        Read { parts, lowest, class, all }
+        Read { parts, classes, plain_taint, lowest, class, all }
     }
 
     fn external(p: &DataPolicy, id: &str) -> bool {
@@ -649,6 +673,10 @@ mod model {
 
     fn transforming<'a>(l: &[(&'a Flow, u8)]) -> Vec<&'a Flow> {
         l.iter().filter(|(_, o)| *o == TRANSFORM).map(|(fl, _)| *fl).collect()
+    }
+
+    fn rerouting<'a>(l: &[(&'a Flow, u8)]) -> Vec<&'a Flow> {
+        l.iter().filter(|(_, o)| *o == REROUTE).map(|(fl, _)| *fl).collect()
     }
 
     struct Judge<'a> {
@@ -721,6 +749,41 @@ mod model {
             }
         }
 
+        /// S-7.4: whether the applied flows bring all of the data down to the
+        /// class they permit it as, or permit it as it is. The views that one
+        /// of `away` takes to another destination are not asked.
+        fn honoured(&self, applied: &[&Flow], away: &[&Flow]) -> bool {
+            let stays = |v: &View| !away.iter().any(|fl| meets(fl, v));
+            let applied: Vec<&&Flow> =
+                applied.iter().filter(|fl| self.r.parts.iter().flatten().any(|v| stays(v) && meets(fl, v))).collect();
+            let down: Vec<_> = applied.iter().filter(|fl| fl.declassifies_to.is_some_and(|c| c < self.class)).collect();
+            let Some(to) = down.iter().filter_map(|fl| fl.declassifies_to).min() else { return true };
+            if down.iter().any(|fl| self.lowers(fl) == self.class) {
+                return false;
+            }
+            let declared = self.p.file.categories.as_ref().and_then(|c| c.detected_by.as_ref());
+            let removes = |fl: &Flow, c: &String| {
+                let Some(t) = &fl.transform else { return false };
+                let finds_all = t.kind.0 == TransformKind::DropField || declared.is_some_and(|d| d.contains_key(c));
+                finds_all && t.categories.as_ref().is_none_or(|l| l.contains(c))
+            };
+            self.r.parts.iter().zip(&self.r.classes).filter(|(_, class)| **class > to).all(|(views, _)| {
+                let mut views = views.clone();
+                if self.r.plain_taint > to {
+                    let mut v = views[0].clone();
+                    v.detections.insert("(session taint)".into());
+                    v.unnamed = Class::Restricted;
+                    views.push(v);
+                }
+                views.iter_mut().filter(|v| stays(v)).all(|v| {
+                    if v.unnamed > to {
+                        v.categories.insert("uncategorised".into());
+                    }
+                    v.categories.iter().all(|c| applied.iter().any(|fl| meets(fl, v) && removes(fl, c)))
+                })
+            })
+        }
+
         /// S-7.2.
         fn needs(&self, flows: &[&Flow]) -> Needs {
             let mut out = Needs::new();
@@ -774,6 +837,8 @@ mod model {
                 let t = targets(&said);
                 if !covered(&said, &self.r.parts) || (now.rank == REROUTE && t.len() > 1) {
                     now = effect(DENY);
+                } else if now.rank >= TRANSFORM && !self.honoured(&transforming(&said), &rerouting(&said)) {
+                    now = effect(DENY);
                 } else if now.rank == REROUTE {
                     now.to = t.into_iter().next().flatten();
                 } else if now.rank == TRANSFORM {
@@ -796,7 +861,7 @@ mod model {
                     })
                     .collect();
                 let offers = offers.unwrap_or_default();
-                if !offers.is_empty() && covered(&offers, &self.r.parts) {
+                if !offers.is_empty() && covered(&offers, &self.r.parts) && self.honoured(&transforming(&offers), &rerouting(&offers)) {
                     let t = targets(&offers);
                     let list = transforming(&offers);
                     match t.len() {
@@ -810,7 +875,7 @@ mod model {
             let protecting: Vec<&Flow> =
                 flows.iter().filter(|(fl, _, own)| *own && fl.outcome == Outcome::AllowWithTransform).map(|(fl, ..)| *fl).collect();
             let protects = self.needs(&protecting);
-            let protects_left = self.left(&protecting);
+            let protects_left = if self.honoured(&protecting, &[]) { self.left(&protecting) } else { self.class };
 
             // S-8.2: a waiver reaches only what some rule addresses.
             let any: Vec<(&Flow, u8)> = said.iter().map(|(fl, _)| (*fl, 0)).collect();
@@ -926,7 +991,10 @@ mod model {
             e
         };
 
-        let mut results: Vec<(Effect, u8, Class, Class)> = Vec::new();
+        // S-10.4: one mode for the request, the strictest of any cell.
+        let floor = |class| Judge { p: layers[0], f, r: &reads[0], class }.mode(&f.destination);
+        let in_force = cells.iter().map(|c| c.mode(&f.destination).max(floor(c.class))).max().unwrap();
+        let mut results: Vec<(Effect, u8, Class, Class, Option<String>)> = Vec::new();
         for (c, st) in cells.iter().zip(&stages) {
             let deny = Effect { rank: DENY, to: None, needs: Needs::new(), left: c.class };
             let mut e = st.as_ref().map_or(deny.clone(), |s| settle(s.now.clone(), c.class));
@@ -949,10 +1017,9 @@ mod model {
                 (e, instead, always) = (deny.clone(), None, true);
             }
             let would_be = e.rank;
-            let would_leave = e.left;
-            let floor = Judge { p: layers[0], f, r: &reads[0], class: c.class }.mode(&f.destination);
+            let (would_leave, would_go) = (e.left, e.to.clone());
             let flat = |rank| Effect { rank, ..deny.clone() };
-            let e = match c.mode(&f.destination).max(floor) {
+            let e = match in_force {
                 Mode::FailClosed => e,
                 Mode::Transform => instead.map(|i| settle(i, c.class)).unwrap_or(e),
                 Mode::Warn if binds || always => e,
@@ -961,15 +1028,20 @@ mod model {
                 Mode::Observe => flat(0),
             };
             let left = if e.rank == TRANSFORM || e.rank == REROUTE { e.left } else { would_leave };
-            results.push((e, would_be, left, c.class));
+            results.push((e, would_be, left, c.class, would_go));
         }
 
         // S-11.1 to S-11.3.
         let class = reads.iter().map(|r| r.class).max().unwrap();
         let enforced = results.iter().map(|r| r.0.rank).max().unwrap();
-        let would_be = results.iter().map(|r| r.1).max().unwrap();
+        let mut would_be = results.iter().map(|r| r.1).max().unwrap();
         let top: Vec<&Effect> = results.iter().map(|r| &r.0).filter(|e| e.rank == enforced).collect();
         let targets: BTreeSet<&Option<String>> = top.iter().map(|e| &e.to).collect();
+        // Two targets are a deny in what a mode only records, too.
+        let recorded: BTreeSet<&Option<String>> = results.iter().filter(|r| r.1 == would_be).map(|r| &r.4).collect();
+        if targets.len() > 1 || (enforced < TRANSFORM && would_be == REROUTE && recorded.len() > 1) {
+            would_be = DENY;
+        }
         let nothing = Outcome2 { enforced: DENY, would_be, to: None, needs: Needs::new(), class, left: class };
         if targets.len() > 1 {
             return nothing;
@@ -1218,7 +1290,16 @@ fn gen_org(g: &mut Lcg) -> (String, Classification) {
     }
     let default = g.pick(&["fail-closed", "fail-closed", "transform", "transform", "transform", "warn", "observe"]);
     body += &gen_modes(g, default);
-    (org(CLASSES[c.default], confidential, &body), c)
+    let text = org(CLASSES[c.default], confidential, &body);
+    // Where the detector adds `b`, the org says at times that it finds all of it.
+    let text = if c.email.1 && g.chance(2) { declared(text) } else { text };
+    (text, c)
+}
+
+/// The org with the statement that lets a redaction of `b` lower a class.
+fn declared(org: String) -> String {
+    let names = "names = [\"a\", \"b\", \"hr\"]\n";
+    org.replacen(names, &format!("{names}detected_by = {{ b = [\"email\"] }}\n"), 1)
 }
 
 /// A generated project body: what the closed list of S-11.4 lets it say,
@@ -1283,7 +1364,11 @@ fn gen_aimed(g: &mut Lcg) -> (String, String) {
         let rest = match g.below(10) {
             0..=3 => ALLOW.to_string(),
             4 => format!("{DENY}\ntransformable = true"),
-            5 | 6 => format!("outcome = \"allow-with-transform\"\ntransform = {{ kind = \"redact\"{cats} }}\ndeclassifies_to = \"public\""),
+            5 | 6 => {
+                let kind = g.pick(&["redact", "drop-field", "drop-field"]);
+                let lowers = g.pick(&["\ndeclassifies_to = \"public\"", "\ndeclassifies_to = \"public\"", ""]);
+                format!("outcome = \"allow-with-transform\"\ntransform = {{ kind = \"{kind}\"{cats} }}{lowers}")
+            }
             7 => DENY.to_string(),
             _ => reroute(g.pick(&["y", "n"])),
         };
@@ -1304,7 +1389,10 @@ fn gen_aimed(g: &mut Lcg) -> (String, String) {
     if g.chance(4) {
         body += "[[limit]]\nid = \"l1\"\nmatch = { categories = [\"uncategorised\"] }\nwindow = \"1h\"\nmax_requests = 5\non_exceed = \"deny\"\n";
     }
-    let confidential = g.pick(&["", "declassifiable_by = [\"redact\"]\nrequire = { retention = [\"days:0\"] }"]);
+    let confidential = g.pick(&[
+        "declassifiable_by = [\"redact\", \"drop-field\"]",
+        "declassifiable_by = [\"redact\", \"drop-field\"]\nrequire = { retention = [\"days:0\"] }",
+    ]);
     body += &match g.below(5) {
         0 | 1 => mode("fail-closed"),
         2 | 3 => mode("transform"),
@@ -1332,7 +1420,54 @@ fn gen_aimed(g: &mut Lcg) -> (String, String) {
             binding_text(i, &b)
         }
     };
-    (org("internal", confidential, &body), project)
+    (declared(org("internal", confidential, &body)), project)
+}
+
+/// The shapes of F4, F6 and F8, which the generators above seldom reach: the
+/// project raises one binding, and its data then meets the flows of the
+/// higher class. In F4 the other part is what the org denies, in F6 those
+/// flows redact less, and in F8 they reroute to one target where the org's
+/// name two.
+fn gen_shape(g: &mut Lcg) -> (String, String) {
+    let two = "categories = [\"a\", \"b\"]";
+    let one = "categories = [\"a\"]";
+    let sources = |class: &str| [source("sw", "\"ta\"", class, ""), source("sa", "\"ta\"", "internal", "\"a\"")];
+    let ok = flow("ok", &format!("destination = [\"y\", \"n\"], {two}"), ALLOW);
+    let (raised, body) = match g.below(3) {
+        0 => {
+            let sa = |class: &str| source("sa", "\"ta\"", class, "\"a\"");
+            let body = sa("internal")
+                + &source("sb", "\"tb\"", "confidential", "\"b\"")
+                + &flow("g1", &format!("class = [\"internal\"], {one}"), g.pick(&[ALLOW, REDACT]))
+                + &flow("g2", "class = [\"internal\"], categories = [\"b\"], source = [\"sa\"]", ALLOW)
+                + &flow("h", &format!("class = [\"confidential\"], {two}"), g.pick(&[ALLOW, REDACT]));
+            (sa("confidential"), body)
+        }
+        1 => {
+            let sa = |class: &str| source("sa", "\"ta\"", class, "\"a\", \"b\"");
+            let only =
+                |cats: &str| format!("outcome = \"allow-with-transform\"\ntransform = {{ kind = \"redact\", categories = [{cats}] }}");
+            let class = |c: &str| format!("class = [\"{c}\"], {two}, destination = [\"x\"]");
+            let body = sa("internal")
+                + &flow("i", &class("internal"), &only("\"a\", \"b\""))
+                + &flow("c-a", &class("confidential"), &only(g.pick(&["\"a\"", "\"b\""])))
+                + &flow("c-any", &class("confidential"), ALLOW);
+            (sa("confidential"), body)
+        }
+        _ => {
+            let [sw, sa] = sources("internal");
+            let class = |c: &str, cats: &str| format!("class = [\"{c}\"], {cats}, destination = [\"x\"]");
+            let body = sw
+                + &sa
+                + &source("sb", "\"ta\"", "internal", "\"b\"")
+                + &flow("i-a", &class("internal", one), &reroute("y"))
+                + &flow("i-b", &class("internal", "categories = [\"b\"]"), &reroute("n"))
+                + &flow("c", &class("confidential", two), &reroute(g.pick(&["y", "n"])))
+                + &ok;
+            (sources("confidential")[0].clone(), body)
+        }
+    };
+    (org("internal", "", &(body + &mode(g.pick(&["fail-closed", "transform"])))), raised)
 }
 
 fn gen_request(g: &mut Lcg) -> Facts {
@@ -1417,7 +1552,9 @@ fn generated_projects_that_resolve_never_loosen_their_org() {
     for i in 0..total {
         // Three in four from the small universe, where a project that
         // resolves and matters is common.
-        let (o, p) = if i % 4 != 0 {
+        let (o, p) = if i % 16 == 1 {
+            gen_shape(&mut g)
+        } else if i % 4 != 0 {
             gen_aimed(&mut g)
         } else {
             let (o, c) = gen_org(&mut g);

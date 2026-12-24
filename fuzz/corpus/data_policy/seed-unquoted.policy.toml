@@ -24,6 +24,8 @@ require = { jurisdictions = ["eu"], retention = ["zdr-contracted"] }
 
 [categories]
 names = ["pii", "phi", "pci", "source-code", "customer-content"]
+# The org says that the e-mail detector finds all pii these sources hold.
+detected_by = { pii = ["email"] }
 
 [labels]
 label_asserters = ["spiffe://corp/ns/platform/sa/doc-connector"]

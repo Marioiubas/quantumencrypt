@@ -16,18 +16,15 @@ kind = "aegisq-policy-fixtures"
 # which is deferred until its G-CRYPTO review).
 
 [[case]]
-id = "crm-pii-to-eu-llm-is-redacted"
+id = "addresses-to-eu-llm-are-redacted"
 as_of = 2027-02-01
 principal = "spiffe://corp/ns/support/sa/triage-agent"
 scope = { project = "support", env = "prod" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
-parts = [
-  { role = "user", source = { mcp_server = "crm", tool = "get_customer" } },
-  { role = "tool", source = { mcp_server = "directory", tool = "get_person" }, text = "Account manager: jane@example.invalid", detections = [{ detector = "email", count = 1 }] },
-]
-expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "drop-field+redact", effective_class = "internal" }
+parts = [{ role = "tool", source = { db = "newsletter", table = "addresses" }, text = "jane@example.invalid", detections = [{ detector = "email", count = 1 }] }]
+expect = { outcome = "allow-with-transform", rule = "addresses-to-eu-llm-redacted", transform = "redact", effective_class = "internal" }
 
 [[case]]
 id = "restricted-session-cannot-call-web-tool"
@@ -49,22 +46,35 @@ expect = { outcome = "deny", rule = "aegisq.credential-egress" }
 # (docs/design/data-policy.md section 5.3, answering PR-policy-design-1 and -2
 # of the W1 pre-review).
 
+# A customer record's content is dropped, and its personal data is redacted
+# where a detector finds it. That does not make the record internal, so the
+# flows that would send it as internal do not apply (section 5.3, step 6).
 [[case]]
-id = "pii-alone-is-only-redacted"
+id = "customer-records-are-not-lowered"
+scope = { project = "support" }
+operation = "llm.chat"
+destination = "openai-eu-gpt"
+counters = { distinct_entities = 1 }
+parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+expect = { outcome = "deny", would_be = "deny", rule = "aegisq.class-not-lowered", effective_class = "confidential" }
+
+[[case]]
+id = "a-lowered-class-does-not-depend-on-a-hit"
+description = "No address was found in this request; the org's declaration is about the category, not about the hit."
 scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
-parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" } }]
-expect = { outcome = "allow-with-transform", rule = "conf-pii-to-eu-llm-redacted", transform = "redact", effective_class = "internal" }
+parts = [{ role = "tool", source = { db = "newsletter", table = "addresses" } }]
+expect = { outcome = "allow-with-transform", rule = "addresses-to-eu-llm-redacted", transform = "redact", effective_class = "internal" }
 
 [[case]]
 id = "a-category-no-flow-covers-is-denied"
-description = "Card data in the session is covered by no flow to this destination, so the PII redaction cannot carry it out."
+description = "Card data in the session is covered by no flow to this destination, so the redaction of addresses cannot carry it out."
 scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
-parts = [{ role = "tool", source = { mcp_server = "directory", tool = "get_person" } }]
+parts = [{ role = "tool", source = { db = "newsletter", table = "addresses" } }]
 session_taint = { class = "confidential", categories = ["pci"] }
 expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
 
@@ -72,24 +82,24 @@ expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mo
 # lists categories covers only by naming it (section 5.3, docs/PLAN_2.0.md
 # W1-19a). Coverage is decided for each part, and a detection only adds
 # conditions (W1-19e): an e-mail address in otherwise unclassified text adds
-# `pii` beside the part's `uncategorised`, so the PII redaction does not
-# carry that text out.
+# `contact-email` beside the part's `uncategorised`, so the redaction of
+# addresses does not carry that text out.
 
 [[case]]
-id = "uncategorised-content-beside-pii-is-denied"
-description = "The second part gets no category; the PII redaction does not cover it, so the request falls to the default deny."
+id = "uncategorised-content-beside-addresses-is-denied"
+description = "The second part gets no category; the redaction of addresses does not cover it, so the request falls to the default deny."
 scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 parts = [
-  { role = "tool", source = { mcp_server = "directory", tool = "get_person" } },
+  { role = "tool", source = { db = "newsletter", table = "addresses" } },
   { role = "user", label = "Corp-Confidential" },
 ]
 expect = { outcome = "deny", would_be = "deny", rule = "aegisq.default-deny", mode = "transform" }
 
 [[case]]
 id = "an-e-mail-address-does-not-carry-unclassified-text"
-description = "The e-mail example of section 5.3: the detection adds pii beside uncategorised, which no flow to this destination covers."
+description = "The e-mail example of section 5.3: the detection adds contact-email beside uncategorised, which no flow to this destination covers."
 scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
@@ -104,7 +114,7 @@ scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
 counters = { distinct_entities = 1 }  # the PII limit needs its count (AQ-03)
-parts = [{ role = "tool", source = { mcp_server = "crm", tool = "search_customers" } }]
+parts = [{ role = "tool", source = { db = "newsletter", table = "addresses" } }]
 transform_fails = true
 expect = { outcome = "deny", would_be = "deny", rule = "aegisq.transform-failed", mode = "transform" }
 
@@ -178,7 +188,7 @@ id = "too-many-pii-entities-in-the-window"
 scope = { project = "support" }
 operation = "llm.chat"
 destination = "openai-eu-gpt"
-parts = [{ role = "user", source = { mcp_server = "crm", tool = "get_customer" } }]
+parts = [{ role = "user", source = { db = "newsletter", table = "addresses" } }]
 counters = { distinct_entities = 60 }
 expect = { outcome = "deny", rule = "pii-entities-per-hour" }
 

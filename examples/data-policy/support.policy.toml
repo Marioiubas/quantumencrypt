@@ -5,7 +5,7 @@ schema_version = 2
 kind = "aegisq-policy"
 level = "project"
 name = "Example support project"
-extends = { sha256 = "953b5e08992ab97d528c455c3993b85a5247219c35c05f40cc5eec2948639470" }
+extends = { sha256 = "548307c681f9f1153c69e39708066262114b4c37293ce98c19c5807d1be139cf" }
 project = "support"
 
 [mode]
@@ -18,7 +18,7 @@ outcome = "deny"
 
 [[limit]]
 id = "pii-entities-per-hour"
-match = { categories = ["pii"], destination = ["*external"] }
+match = { categories = ["pii", "contact-email"], destination = ["*external"] }
 window = "1h"
 max_distinct_entities = 50
 on_exceed = "deny"

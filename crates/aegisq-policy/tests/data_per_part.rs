@@ -20,10 +20,12 @@ use std::path::Path;
 use time::macros::date;
 use time::Date;
 
+mod waivers_named;
+
 const AS_OF: Date = date!(2027 - 02 - 01);
 
 fn ex(name: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/data-policy").join(name)).unwrap()
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data_policy/engine").join(name)).unwrap()
 }
 
 fn parse_policy(text: &str) -> Box<DataPolicy> {
@@ -235,6 +237,9 @@ fn a_detector_raise_never_loosens_a_class_keyed_policy() {
     let p = parse_policy(
         &(ex("org.policy.toml")
             .replacen("default = \"observe\"", "default = \"fail-closed\"", 1)
+            // The redaction lowers nothing: it does not act on all of a text
+            // that has no category (P0Ab-1).
+            .replacen("declassifies_to = \"internal\"\n", "", 1)
             .replacen("match = { class = [\"public\", \"internal\"], destination = [\"*external\"] }", "match = { class = [\"public\"], destination = [\"*external\"] }", 1)
             .replacen(
                 "match = { class = [\"public\", \"internal\"], categories = [\"uncategorised\"], destination = [\"*external\"] }",
@@ -451,6 +456,7 @@ fn gen_facts(g: &mut Lcg) -> Facts {
         kill_switch: if g.chance(10) { vec![g.pick(&DESTS).to_string()] } else { Vec::new() },
         drift: Vec::new(),
         counters: Counters { distinct_entities: g.chance(4).then_some(60), ..Default::default() },
+        limit_counters: None,
         transform_fails: g.chance(10),
         unreachable: Vec::new(),
     }
@@ -535,13 +541,13 @@ fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
     // decides per part as the engine does: the outcome, the transforms, a
     // reroute's target and the waivers.
     let mut g = Lcg(0x5eed_e19e);
-    let (mut compared, mut permissive, mut denied_per_part, mut intervals) = (0, 0, 0, 0);
-    for _ in 0..400 {
+    let (mut compared, mut permissive, mut denied_per_part, mut intervals, mut more) = (0, 0, 0, 0, 0);
+    for _ in 0..520 {
         let text = gen_policy(&mut g)
             .replace("default = \"transform\"", "default = \"fail-closed\"")
             .replace("default = \"warn\"", "default = \"fail-closed\"");
         let text = text.replace("default = \"observe\"", "default = \"fail-closed\"");
-        let p = parse_policy(&text);
+        let mut p = parse_policy(&text);
         for _ in 0..100 {
             let mut f = gen_facts(&mut g);
             f.kill_switch.clear();
@@ -553,15 +559,7 @@ fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
                 part.detections.retain(|d| !format::CREDENTIAL_DETECTORS.contains(&d.detector.as_str()));
             }
             let c = engine::classified(&p, &f);
-            let parts: Vec<resolve::ReferencePart> = c
-                .parts
-                .iter()
-                .map(|cp| resolve::ReferencePart {
-                    categories: cp.categories.iter().map(String::as_str).collect(),
-                    sources: cp.sources.iter().map(String::as_str).collect(),
-                    detections: cp.detections.iter().map(|(d, adds)| (d.as_str(), adds.iter().map(String::as_str).collect())).collect(),
-                })
-                .collect();
+            let parts: Vec<resolve::ReferencePart> = c.parts.iter().map(Into::into).collect();
             let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: f.scope.env.as_deref() };
             let reference =
                 resolve::reference_decision_parts(&p, c.lowest_class, c.class, &parts, &f.destination, f.operation, f.as_of, Some(scope));
@@ -571,7 +569,8 @@ fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
             assert_eq!(flows, reference.outcome, "{}", ctx());
             if d.rule() != engine::REROUTE_FAILED {
                 assert_eq!((&d.transforms, &d.reroute_to), (&reference.transforms, &reference.reroute_to), "{}", ctx());
-                assert_eq!(d.waivers, reference.waivers, "{}", ctx());
+                // More than the model names (U10b-2), never without reason.
+                more += usize::from(waivers_named::check(&mut p, &f, &d, &reference.waivers));
             }
             compared += 1;
             if reference.outcome.restrictiveness() <= Outcome::AllowWithTransform.restrictiveness() {
@@ -597,6 +596,7 @@ fn the_resolvers_reference_model_decides_per_part_as_the_engine_does() {
     // that no matching flow addresses.
     assert!(permissive >= 2_000, "permissive decisions: {permissive}");
     assert!(denied_per_part >= 500, "denies the union would not explain: {denied_per_part}");
+    println!("waivers named beyond the model's: {more}");
     assert!(intervals >= 3_000, "requests a detector raised: {intervals}");
 }
 

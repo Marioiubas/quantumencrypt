@@ -61,7 +61,12 @@ fn the_examples_pass_with_full_coverage() {
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
     let text = stdout(&out);
     assert!(text.contains("UNREVIEWED"), "{text}");
-    assert!(text.contains("crm-pii-to-eu-llm-is-redacted") && text.contains("credential-never-leaves"), "{text}");
+    assert!(
+        text.contains("addresses-to-eu-llm-are-redacted")
+            && text.contains("customer-records-are-not-lowered")
+            && text.contains("credential-never-leaves"),
+        "{text}"
+    );
     assert!(text.contains("0 failed") && text.contains("0 uncovered"), "{text}");
 
     let org = aegisq(&["policy", "test", "--policy", &ex("org.policy.toml"), &ex("org.fixtures.toml"), "--as-of", "2027-02-01"]);
@@ -95,11 +100,15 @@ fn w1_19c_uncategorised_content_matched_only_by_a_flow_without_categories_is_den
     let failed: Vec<&serde_json::Value> = v["cases"].as_array().unwrap().iter().filter(|c| c["passed"] == false).collect();
     // The restricted reroute to the internal model fails as well: the
     // rerouted request is uncategorised content there too. So does that
-    // reroute under an asserted label: denied as before, but by the failed
-    // reroute.
+    // reroute under an asserted label, and under a label that no map names:
+    // denied as before, but by the failed reroute.
     let ids: Vec<&str> = failed.iter().filter_map(|c| c["id"].as_str()).collect();
-    assert_eq!(ids, vec!["restricted-content-is-rerouted", "a-listed-asserter-raises-the-class", case], "{v:#}");
-    let c = failed[2];
+    assert_eq!(
+        ids,
+        vec!["restricted-content-is-rerouted", "a-listed-asserter-raises-the-class", "an-unmapped-label-is-restricted", case],
+        "{v:#}"
+    );
+    let c = failed[3];
     let rules: Vec<&str> = c["decision"]["rules"].as_array().unwrap().iter().filter_map(|r| r.as_str()).collect();
     assert_eq!(c["decision"]["outcome"], "deny", "{c:#}");
     // The default deny decides; the flow without categories matched.
@@ -149,10 +158,18 @@ fn the_three_design_examples_decide_as_section_11_1_says() {
     assert_eq!(code(&out), 0, "{}", stderr(&out));
     let v = json(&out);
     let case = |id: &str| v["cases"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap_or_else(|| panic!("{id}")).clone();
-    let a = case("crm-pii-to-eu-llm-is-redacted");
+    let a = case("addresses-to-eu-llm-are-redacted");
     assert_eq!(a["decision"]["outcome"], "allow-with-transform");
-    assert_eq!(a["decision"]["transform"], "drop-field+redact");
-    assert_eq!(a["decision"]["rules"][0], "conf-pii-to-eu-llm-redacted");
+    assert_eq!(a["decision"]["transform"], "redact");
+    assert_eq!(a["decision"]["effective_class"], "internal");
+    assert_eq!(a["decision"]["rules"][0], "addresses-to-eu-llm-redacted");
+    // The CRM record of section 11.1: redacting what the detectors find in it
+    // does not make it internal (P0Ab-1), and the decision says which
+    // categories are left.
+    let n = case("customer-records-are-not-lowered");
+    assert_eq!(n["decision"]["outcome"], "deny");
+    assert_eq!(n["decision"]["rules"][0], "aegisq.class-not-lowered");
+    assert_eq!(n["decision"]["not_lowered"], serde_json::json!([{ "part": 0, "categories": ["pii"] }]), "{n:#}");
     assert_eq!(case("restricted-session-cannot-call-web-tool")["decision"]["outcome"], "deny");
     let c = case("credential-never-leaves");
     assert_eq!(c["decision"]["outcome"], "deny");

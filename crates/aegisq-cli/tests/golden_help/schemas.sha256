@@ -2,5 +2,5 @@
 146e85ebdb2a35599939f01a6bdfd84165f13af9ff476eef6dd7ab6b91d59e07  schemas/aegisq-diff.v1.schema.json
 ad54e86b2c84fcbd6cb4c13dc35d2130419050df65a044bc313e2855aa161a70  schemas/aegisq-policy-check.v1.schema.json
 19cdc93899ebd50500c5bc2116aa911f5b442f1315acd61ef8a20c3bb46226e3  schemas/aegisq-policy-rules.v1.schema.json
-5a66654b2078d25826bfa021c60cdb5f8bf8d723b116f3f31a8c160bc5e04b3c  schemas/aegisq-policy.v2.schema.json
+b6393c927c32b4e2d7ae4109b67c9165518b179a4ecd552e310f000a519d2b50  schemas/aegisq-policy.v2.schema.json
 d418da74f08e54c3b4c32fad52267d1eb2bdbf1b218b994f9e1d1cfbd1f636fa  schemas/aegisq-report.v1.schema.json

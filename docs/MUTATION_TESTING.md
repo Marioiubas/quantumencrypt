@@ -128,7 +128,7 @@ The results come from three runs with `--jobs 2` in one `--out` directory. `reso
 
 In the logs of runs 1 and 2, 500 of the 501 caught mutants failed a named test. The other is the mutant without end described above (`delete !` in `Checker::coverings`, now line 1680), which ran into the memory limit.
 
-**One new survivor, killed with a test.** `>` → `==` in `Checker::step` (line 1469) stops the check only when the count of steps is exactly 100,000,000. The count goes up by more than one at a time, so it usually passes over that number, and a pair that is too large would be resolved instead of refused. The test for the limit, `policies_too_large_to_check_are_not_resolved`, did not notice: with its 1,200 flows, the count since the fix happens to reach exactly 100,000,000. It now also checks 1,199 flows, where the count passes over the limit. That case fails on the mutant (105,653,140 steps, and the pair is resolved) and passes on the code as it is.
+**One new survivor, killed with a test.** `>` → `==` in `Checker::step` (line 1469) stops the check only when the count of steps is exactly 100,000,000. The count goes up by more than one at a time, so it usually passes over that number, and a pair that is too large would be resolved instead of refused. The test for the limit, `policies_too_large_to_check_are_not_resolved`, did not notice: with its 1,200 flows, the count since the fix happened to reach exactly 100,000,000 (since the changes of 2026-12-24 both of its sizes pass over it). It now also checks 1,199 flows, where the count passes over the limit. That case fails on the mutant (105,653,140 steps, and the pair is resolved) and passes on the code as it is.
 
 **Two entries removed.** `delete !` in `Checker::cell` (line 1580) and `<` → `<=` in `class_keys` are now caught, by the tests that count steps, which came with the FP-7 fix. Those tests see the extra or missing work, not a different decision.
 
@@ -237,7 +237,14 @@ Both now have a test in `resolve.rs`, and their entries are gone:
 | `>` → `>=` in `Checker::step` | `the_step_limit_is_the_last_number_allowed` |
 | `>` → `>=` in `changes` | `a_default_class_the_project_only_restates_is_no_change` |
 
-Eight entries are left for `resolve.rs`, all provisionally equivalent.
+That left eight entries for `resolve.rs`, all called provisionally equivalent. **Two of the eight were not equivalent either** (MUTb-1 and MUTb-2 of the review of 2026-12-24), and are gone:
+
+| Mutant (line in the tree of `36c771a`) | What was wrong with the reason | Test |
+|---|---|---|
+| `&&` → `\|\|` in `reference` (1304) | It spoke of an earlier branch that takes two reroutes to one target, which is no longer there. The mutant denies two classes that reroute to the same target, so it is stricter than the code and hides no loosening | `bounded_reference_model_and_obligations`, `the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers_included`, `the_resolvers_reference_model_decides_per_part_as_the_engine_does` |
+| `Side::own_met` → `true` (1074) | It named one caller. The second, `carried`, asks for the transforms that go with a reroute, also at a class whose deny a waiver lifted: there a flow whose own `require` is unmet carries nothing, and the mutant lets it carry its transform | `mutb_2_a_flow_whose_require_is_unmet_carries_nothing_to_a_reroute` in `data_lowering.rs`, which fails on the mutant (checked by hand) |
+
+Six entries are left for `resolve.rs`, all provisionally equivalent. Their lines in `survivors.txt` are those since the fixes of 2026-12-24 for that review. These fixes rewrote large parts of `engine.rs` and `resolve.rs`, and neither file has been run in full since: new survivors are likely, and the list says nothing about them.
 
 **Two claims of equivalence were wrong.** The implementing agent had first judged the `witness_sets` guard (1760) and the merge of keyed entries (810) equivalent by reasoning. A test written for another mutant killed the first, which loosens the check. Checking the second against the code showed that it can change the effective policy's text. The other claims were then checked against the code again, by the same agent. This is why the list is provisional: an independent reviewer should try to break each entry.
 

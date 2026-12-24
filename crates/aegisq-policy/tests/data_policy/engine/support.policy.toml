@@ -1,0 +1,24 @@
+# The project of org.policy.toml beside it, for the engine's tests, which
+# it pins by SHA-256. It raises the mode to `transform`, denies source code to
+# external destinations and lowers the PII limit. Synthetic.
+schema_version = 2
+kind = "aegisq-policy"
+level = "project"
+name = "Example support project"
+extends = { sha256 = "79ae68dc8df197485e287eb4951073f84ef8d2388f484c59aa0585ebeca0450a" }
+project = "support"
+
+[mode]
+default = "transform"
+
+[[flow]]
+id = "support-no-source-code-out"
+match = { categories = ["source-code"], destination = ["*external"] }
+outcome = "deny"
+
+[[limit]]
+id = "pii-entities-per-hour"
+match = { categories = ["pii"], destination = ["*external"] }
+window = "1h"
+max_distinct_entities = 50
+on_exceed = "deny"

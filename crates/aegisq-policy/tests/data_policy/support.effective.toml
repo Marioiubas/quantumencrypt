@@ -10,6 +10,9 @@ schema_version = 2
 [categories]
 names = ["pii", "phi", "pci", "source-code", "customer-content"]
 
+[categories.detected_by]
+pii = ["email"]
+
 [class.confidential]
 declassifiable_by = ["redact"]
 description = "Customer and business data"
@@ -186,7 +189,7 @@ mode = "fail-closed"
 project = "payments"
 
 [resolved_from]
-child_sha256 = "817805bb6c341b2d72169c5a1f33eaf9978f1c14792f1b0fb3079817985363f8"
+child_sha256 = "32cfb2616f37791126fc150d38516afffc0fa6113c1e3406b317cae16221a727"
 parent = """
 # Synthetic org data policy for tests (docs/design/data-policy.md section 12,
 # with the transform kinds of the first version). No real data; every host is
@@ -214,6 +217,8 @@ require = { jurisdictions = ["eu"], retention = ["zdr-contracted"] }
 
 [categories]
 names = ["pii", "phi", "pci", "source-code", "customer-content"]
+# The org says that the e-mail detector finds all pii these sources hold.
+detected_by = { pii = ["email"] }
 
 [labels]
 label_asserters = ["spiffe://corp/ns/platform/sa/doc-connector"]
@@ -343,7 +348,7 @@ severity = "critical"
 approved_hosts = ["ai-gateway.corp.invalid"]
 approved_mcp_servers = ["@corp/mcp-crm"]
 """
-parent_sha256 = "36ed6d12d7337a8e09e4cbb8c4780bf3a83f94de901783b49e38d56d324bafe6"
+parent_sha256 = "17acd1f76fdff0a2873186020a9ca9926c5364b1478aca6fe1664c335f31dab8"
 
 [[source]]
 categories = ["pii", "customer-content"]

@@ -350,19 +350,50 @@ fn f15_an_endpoint_and_a_host_have_one_spelling() {
         "999.999.999.999:443",
         "[0:0:0:0:0:0:0:1]:443",
         "[::0001]:443",
+        // U10b-10: a second spelling of `a.invalid:443` and of 1.2.3.4, and
+        // labels that stand for no name.
+        "a.invalid:443/",
+        "[::ffff:1.2.3.4]:443",
+        "xn--a.invalid:443",
+        "xn--.invalid:443",
     ] {
         assert!(!format::valid_endpoint(e), "{e:?}");
     }
-    for h in ["127.1", "0x7f.1", "0x7f000001", "2130706433", "999.1.1.1", "1.2.3", "a.1", ""] {
+    for h in ["127.1", "0x7f.1", "0x7f000001", "2130706433", "999.1.1.1", "1.2.3", "a.1", "", "xn--a", "a.xn--a-", "xn--99999999", "xn--a0"]
+    {
         assert!(!format::valid_host(h), "{h:?}");
     }
-    for e in
-        ["a.invalid:443", "a.invalid:443/", "a.invalid:8443/v1", "a.invalid:443/v1/", "a.invalid:443/v1/..x", "10.0.0.1:443", "[::1]:443"]
-    {
+    for e in ["a.invalid:443", "a.invalid:8443/v1", "a.invalid:443/v1/", "a.invalid:443/v1/..x", "10.0.0.1:443", "[::1]:443"] {
         assert!(format::valid_endpoint(e), "{e:?}");
     }
-    for h in ["a.invalid", "1a.invalid", "3com", "10.0.0.1", "xn--bcher-kva.invalid"] {
+    for h in [
+        "a.invalid",
+        "1a.invalid",
+        "3com",
+        "10.0.0.1",
+        "xn--bcher-kva.invalid",
+        "xn--p1ai",
+        "xn--n3h.invalid",
+        "xn--fiqs8s",
+        "xn--wgv71a119e.invalid",
+    ] {
         assert!(format::valid_host(h), "{h:?}");
+    }
+}
+
+#[test]
+fn u10b_10_every_refusal_says_something() {
+    // A control character gave `invalid data-policy file:  (line 213)`.
+    let o = org();
+    for c in ['\u{1}', '\u{7f}', '\u{0}', '\r'] {
+        for text in
+            [format!("{o}{c}\n"), format!("{o}name{c} = 1\n"), format!("{o}# {c} x\n"), format!("{o}x = \"{c}\"\n"), format!("{c}{o}")]
+        {
+            let Err(e) = format::parse(text.as_bytes()) else { continue };
+            let msg = e.to_string();
+            let said = msg.trim_start_matches("invalid data-policy file:").trim();
+            assert!(said.len() > 12 && !said.starts_with("(line"), "{c:?}: {msg}");
+        }
     }
 }
 

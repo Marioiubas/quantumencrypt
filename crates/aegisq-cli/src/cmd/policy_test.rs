@@ -132,7 +132,9 @@ pub fn run(a: TestArgs) -> Result<ExitCode> {
                     sha256: p.sha256.clone(),
                     level: p.level().label(),
                     name: p.file.name.clone(),
-                    parent: None,
+                    // The org policy that an effective policy carries, so
+                    // that a reader can see which one it was (U10b-9).
+                    parent: p.org.as_ref().map(|o| ParentInfo { file: None, sha256: o.sha256.clone() }),
                 };
                 (p, info)
             }
@@ -251,7 +253,9 @@ fn verdict(r: &TestReport) -> String {
         s.failed,
         s.uncovered,
         match &r.baseline {
-            Some(b) => format!(", {} loosening, {} tightening against the baseline", b.loosening, b.tightening),
+            Some(b) => {
+                format!(", {} loosening, {} tightening in {} case(s) compared with the baseline", b.loosening, b.tightening, b.compared)
+            }
             None => String::new(),
         }
     )
@@ -274,6 +278,9 @@ fn to_text(r: &TestReport) -> String {
         for m in &c.mismatches {
             let _ = writeln!(o, "         {m}");
         }
+        if let Some(n) = &c.note {
+            let _ = writeln!(o, "         note: {n}");
+        }
     }
     let _ = writeln!(o, "\nCoverage{}:", if r.coverage.required { " (required)" } else { "" });
     let uncovered: Vec<_> = r.coverage.items.iter().filter(|i| !i.exercised).collect();
@@ -282,6 +289,9 @@ fn to_text(r: &TestReport) -> String {
     }
     for i in uncovered {
         let _ = writeln!(o, "  not exercised: {} {}", i.kind, i.id);
+    }
+    for i in r.coverage.items.iter().filter(|i| i.always_overridden) {
+        let _ = writeln!(o, "  matched, but overridden in every case: {} {}", i.kind, i.id);
     }
     if let Some(b) = &r.baseline {
         let _ = writeln!(o, "\nBaseline: {} (SHA-256 {})", clean(b.file.as_deref().unwrap_or("-")), b.sha256);
@@ -333,7 +343,7 @@ fn to_markdown(r: &TestReport) -> String {
             d.would_be.label(),
             d.mode.label(),
             d.rule(),
-            cell(&c.mismatches.join("; "))
+            cell(&c.mismatches.iter().cloned().chain(c.note.iter().map(|n| format!("note: {n}"))).collect::<Vec<_>>().join("; "))
         );
     }
     let _ = writeln!(o, "\n## Coverage\n");
@@ -345,6 +355,10 @@ fn to_markdown(r: &TestReport) -> String {
         for i in uncovered {
             let _ = writeln!(o, "| {} | `{}` |", i.kind, i.id);
         }
+    }
+    let overridden: Vec<_> = r.coverage.items.iter().filter(|i| i.always_overridden).map(|i| format!("`{}`", i.id)).collect();
+    if !overridden.is_empty() {
+        let _ = writeln!(o, "\nMatched, but overridden by a more restrictive rule in every case: {}.", overridden.join(", "));
     }
     if let Some(b) = &r.baseline {
         let _ = writeln!(o, "\n## Decision changes against the baseline\n");

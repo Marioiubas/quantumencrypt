@@ -632,7 +632,7 @@ Acceptance: adversarial tests AT-04 to AT-07, AT-18 and AT-19 of the P0a test pl
 | W2-02 | Envelope encryption: AuthEnvelopedData, ML-KEM recipient per RFC 9629 and RFC 9936, KMS recipient profile, split-object manifest | `aegisq-vault` | W2-01 | Objects open with the reviewed profile; an object with a second recipient is reported as not shreddable by CMK destruction alone; CMS parser fuzzed; AT-28 | G-CRYPTO (C3 to C5), G-SEC (S5) | Blocked on G-CRYPTO | VK-01, VK-04, VK-05 |
 | W2-03 | Rotation and crypto-shredding | `aegisq-vault` | W2-02 | Shred procedure destroys every recipient's key; shred events recorded; backups listed | G-CRYPTO (C6, C7) | Blocked on G-CRYPTO | VK-03 |
 | W2-04 | More wire APIs: Gemini, OpenAI Responses and Embeddings | Gateway repo | W1-10 | Unknown fields denied per API version; provider-executed features listed and denied by default | G-SEC | Blocked on P0a | none |
-| W2-05 | Attachments and ML detectors | Gateway repo | W1-12 | Bounds per format; C or C++ parsers out of process; ML detector timeouts yield the scope default class | G-SEC | Blocked on P0a | none |
+| W2-05 | Attachments and ML detectors | Gateway repo | W1-12 | Bounds per format; C or C++ parsers out of process; a detector or classifier that fails, runs out of time or is stopped before the end of a part denies the request in both enforcing modes, and in `observe` and `warn` counts as `restricted` for the session's taint, never as the scope's default class ([privacy-architecture.md](design/privacy-architecture.md) sections 4.1 and 9) | G-SEC | Blocked on P0a | none |
 | W2-06 | RAG controls and embeddings | Gateway repo | W1-11, W2-05 | Filtering inside the vector query; no confidential or restricted text to external embedding APIs by default | G-SEC | Blocked on P0a | none |
 | W2-07 | `tokenize` (vault-backed, persistent) | `aegisq-vault`, gateway | W2-01 | No keyed or deterministic surrogate ships without approval | G-CRYPTO | Blocked on G-CRYPTO | PS-01, PS-05 |
 | W2-08 | Ledger erasure keys, recoverable blocks, export interface | Gateway repo, `aegisq-report` | W1-21, W2-01 | Subject erasure covers tagged principal fields; export schema published; AT-28 | G-CRYPTO (C7, C10) | Blocked on G-CRYPTO | LD-05, VK-03 |
@@ -688,7 +688,7 @@ Added for the gateway and vault:
 
 - Logging, storing or exporting prompt or response plaintext, tool arguments or results, surrogate tables or secret values by default; any content-capture or request-mirroring feature.
 - Passing through unknown request fields or bytes the gateway has not parsed to a known schema, in any mode.
-- Failing open: forwarding the original request when a transform, reroute, classifier, policy load, ledger write or kill-switch read fails in an enforcing mode; lowering a mode automatically.
+- Failing open: forwarding the original request when a transform, reroute, classifier, policy load, ledger write or kill-switch read fails, or a classifier or detector does not finish in time, in an enforcing mode; lowering a mode automatically.
 - Accepting unauthenticated AI traffic in any mode, or injecting a brokered credential into an unauthenticated request.
 - Provider or tool credentials in workloads, agents, model context, tool definitions or tool arguments; forwarding a client's inbound credential upstream.
 - Recording a detected credential's value, any part of it, its length or any hash of it.

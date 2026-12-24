@@ -148,10 +148,11 @@
 
 use super::engine;
 use super::format::{
-    self, literal, Class, DataPolicy, Destination, Document, Flow, FlowMatch, FormatError, Globs, Level, Mode, ModeScope, OnExceed,
-    Operation, SourceMatch, TlsVersion, TransformKind, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
+    self, literal, Class, Crypto, DataPolicy, Destination, Document, Flow, FlowMatch, FormatError, Globs, Level, Mode, ModeScope, OnExceed,
+    Operation, PolicyFile, SourceMatch, TlsVersion, TransformKind, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
 use crate::rules::Action;
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use time::Date;
@@ -211,6 +212,8 @@ pub enum ResolveError {
     Refused(Vec<Refusal>),
     #[error("the policies are too large to check every outcome (more than {MAX_CHECK_STEPS} steps); nothing was resolved")]
     TooComplex,
+    #[error("the org and project policies together do not make a valid effective policy ({0}); nothing was resolved")]
+    Merged(FormatError),
     #[error("internal error: the effective policy does not load ({0}); nothing was written")]
     Internal(String),
 }
@@ -286,7 +289,9 @@ fn resolve_loaded(parent: &[u8], p: &DataPolicy, child: &[u8], c: &DataPolicy) -
     let e = match format::parse(text.as_bytes()) {
         Ok(Document::Policy(e)) if e.level() == Level::Effective => e,
         Ok(_) => return Err(ResolveError::Internal("not an effective data policy".into())),
-        Err(err) => return Err(ResolveError::Internal(err.to_string())),
+        // Each file is within the limits of a policy; both together need not
+        // be (4096 flows, 64 categories and so on).
+        Err(err) => return Err(ResolveError::Merged(err)),
     };
 
     flows_enter_waivers(&mut checker, p, c, &e, &mut refusals)?;
@@ -412,11 +417,15 @@ fn closed_list(p: &DataPolicy, c: &DataPolicy, default: Class, out: &mut Vec<Ref
                 "labels.map",
                 format!("a label the org maps to {} is mapped to {}; a project may only raise it", o.label(), class.label()),
             ),
-            None if *class < default => refuse(
+            // P0Ab-11: until the org names the label, its data is restricted.
+            None if *class < Class::Restricted => refuse(
                 out,
-                "label-below-default",
+                "label-lowered",
                 "labels.map",
-                format!("a new label mapped to {} would replace default_class {} for the data it labels", class.label(), default.label()),
+                format!(
+                    "a label the org does not map is mapped to {}; data with such a label is restricted, and only the org can say that it is less",
+                    class.label()
+                ),
             ),
             _ => {}
         }
@@ -652,6 +661,77 @@ fn closed_list(p: &DataPolicy, c: &DataPolicy, default: Class, out: &mut Vec<Ref
     }
 }
 
+/// Where `f`, an effective policy file, holds what no resolution of the org
+/// policy `p` can write, in the settings that only this half of the file
+/// gives: the engine decides by both halves, but nothing compares a
+/// destination, the crypto settings or the kill switch's operators again.
+pub(super) fn beyond_org(p: &DataPolicy, f: &PolicyFile) -> Vec<Refusal> {
+    let mut out = Vec::new();
+    let o = &p.file;
+    let mut same = |same: bool, what: &str| {
+        if !same {
+            refuse(&mut out, "org-only-element", what, "it is not what the org policy says");
+        }
+    };
+    same(f.class == o.class, "class");
+    same(f.discovery == o.discovery, "discovery");
+    let detected_by = |f: &PolicyFile| f.categories.as_ref().and_then(|c| c.detected_by.clone()).unwrap_or_default();
+    same(detected_by(f) == detected_by(o), "categories.detected_by");
+    let asserters = |f: &PolicyFile| as_set(&f.labels.as_ref().and_then(|l| l.label_asserters.clone())).unwrap_or_default();
+    same(asserters(f) == asserters(o), "labels.label_asserters");
+    let operators = |f: &PolicyFile| as_set(&f.kill_switch.as_ref().and_then(|k| k.operators.clone())).unwrap_or_default();
+    same(operators(f) == operators(o), "kill_switch.operators");
+    let (none, mine) = (Crypto::default(), f.crypto.as_ref());
+    let (mine, org) = (mine.unwrap_or(&none), o.crypto.as_ref().unwrap_or(&none));
+    same(mine.thresholds == org.thresholds, "crypto.thresholds");
+    same(mine.scope == org.scope, "crypto.scope");
+    let mosca = |c: &Crypto| {
+        let m = c.mosca.as_ref();
+        [m.and_then(|m| m.data_lifetime_years), m.and_then(|m| m.migration_years), m.and_then(|m| m.signature_validity_years)]
+    };
+    let curve = |c: &Crypto| c.mosca.as_ref().and_then(|m| m.crqc_cdf.clone());
+    // A project may lengthen the times the org sets.
+    let longer = mosca(org).iter().zip(mosca(mine)).all(|(o, m)| match (o, m) {
+        (Some(o), Some(m)) => m >= *o,
+        (o, m) => o.is_none() && m.is_none(),
+    });
+    same(longer && curve(mine) == curve(org), "crypto.mosca");
+    let tls = |c: &Crypto| (c.tls.as_ref().and_then(|t| t.min_version), c.tls.as_ref().and_then(|t| t.allowed_groups.clone()));
+    let ((mv, mg), (ov, og)) = (tls(mine), tls(org));
+    let version = match (ov, mv) {
+        (Some(o), Some(m)) => tls_rank(m) >= tls_rank(o),
+        (o, m) => o.is_none() && m.is_none_or(|m| m == TlsVersion::V1_3),
+    };
+    let groups = match (&og, &mg) {
+        (Some(o), Some(m)) => m.iter().all(|g| o.contains(g)),
+        (o, m) => o.is_none() && m.is_none(),
+    };
+    same(version && groups, "crypto.tls");
+    let rules = |c: &Crypto| c.rule.clone().unwrap_or_default();
+    let (ours, theirs) = (rules(mine), rules(org));
+    let added = ours.get(theirs.len()..).unwrap_or_default();
+    let denies = |r: &toml::Table| r.get("action").is_none_or(|a| a.as_str() == Some("deny"));
+    same(ours.starts_with(&theirs) && added.iter().all(denies), "crypto.rule");
+
+    let default = o.default_class.unwrap_or(Class::Restricted);
+    if f.default_class.is_some_and(|d| d < default) {
+        refuse(&mut out, "default-class-lowered", "default_class", "it is below the org's");
+    }
+    for d in &f.destination {
+        let loc = format!("destination '{}'", d.id);
+        match p.destination(&d.id) {
+            Some(o) => narrow_destination(o, d, &loc, &mut out),
+            None => refuse(&mut out, "new-destination", loc, "the org does not declare it"),
+        }
+    }
+    for (key, target) in f.kill_switch.iter().flat_map(|k| k.fallback.iter().flatten()) {
+        if target != "deny" && target != fallback_of(p, key) {
+            refuse(&mut out, "fallback-loosened", format!("kill_switch.fallback.{key}"), "it is neither deny nor the org's");
+        }
+    }
+    out
+}
+
 fn narrow_destination(o: &Destination, d: &Destination, loc: &str, out: &mut Vec<Refusal>) {
     let same = o.kind == d.kind
         && o.provider == d.provider
@@ -798,6 +878,10 @@ fn merge(mut e: toml::Table, parent: &str, child: &toml::Table, p: &DataPolicy, 
     if !names.is_empty() {
         let mut t = toml::Table::new();
         t.insert("names".into(), Value::Array(names.into_iter().map(Value::String).collect()));
+        // Only an org may write it, so there is nothing to merge.
+        if let Some(d) = e.get("categories").and_then(|c| c.get("detected_by")) {
+            t.insert("detected_by".into(), d.clone());
+        }
         e.insert("categories".into(), Value::Table(t));
     }
 
@@ -1170,7 +1254,7 @@ pub fn reference_decision(
     as_of: Date,
 ) -> ReferenceDecision {
     let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
-    reference(policy, &[(fact, Vec::new())], dest, op, as_of, None)
+    reference(policy, &[AtClass { fact, parts: None }], dest, op, as_of, None)
 }
 
 /// [`reference_decision`] with the policy's waivers for a request in
@@ -1197,7 +1281,7 @@ pub fn reference_decision_waived(
     scope: ReferenceScope,
 ) -> ReferenceDecision {
     let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
-    reference(policy, &[(fact, Vec::new())], dest, op, as_of, Some(scope))
+    reference(policy, &[AtClass { fact, parts: None }], dest, op, as_of, Some(scope))
 }
 
 /// One data part for [`reference_decision_parts`] (W1-19e): the categories
@@ -1205,11 +1289,67 @@ pub fn reference_decision_waived(
 /// taint's), its source binding ids ([`engine::UNBOUND_SOURCE`] when no
 /// binding matches it), and each detection with the categories it adds.
 #[doc(hidden)]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ReferencePart<'a> {
     pub categories: BTreeSet<&'a str>,
     pub sources: BTreeSet<&'a str>,
     pub detections: Vec<(&'a str, BTreeSet<&'a str>)>,
+    /// The part's own class, and the highest class that something gave it
+    /// without a category: the whole part, and through each detection
+    /// ([`engine::SESSION_TAINT`] for a session taint without categories).
+    /// For the rule on lowering a class (P0Ab-1).
+    pub class: Class,
+    pub bare: Option<Class>,
+    pub bare_detections: Vec<(&'a str, Class)>,
+}
+
+impl<'a> From<&'a engine::ClassifiedPart> for ReferencePart<'a> {
+    fn from(p: &'a engine::ClassifiedPart) -> Self {
+        let names = |s: &'a BTreeSet<String>| s.iter().map(String::as_str).collect();
+        ReferencePart {
+            categories: names(&p.categories),
+            sources: names(&p.sources),
+            detections: p.detections.iter().map(|(d, adds)| (d.as_str(), names(adds))).collect(),
+            class: p.class,
+            bare: p.bare,
+            bare_detections: p.bare_detections.iter().map(|(d, c)| (d.as_str(), *c)).collect(),
+        }
+    }
+}
+
+/// What the rule on lowering a class asks of one view of a part (P0Ab-1):
+/// nothing when `class` is not above the class that is lowered to.
+#[derive(Clone)]
+struct Raised<'a> {
+    view: Fact<'a>,
+    /// The part's own class.
+    class: Class,
+    /// The highest class that something gave the view without a category.
+    unnamed: Option<Class>,
+    /// The view of a session taint without categories: it only exists when
+    /// the taint is above the class that is lowered to.
+    taint_only: bool,
+}
+
+/// A request at one class: the unions of its parts and, when it was given by
+/// parts, its views and what the rule on lowering a class asks about.
+struct AtClass<'a> {
+    fact: Fact<'a>,
+    parts: Option<(Vec<Fact<'a>>, Vec<Raised<'a>>)>,
+}
+
+impl<'a> AtClass<'a> {
+    /// The views: the facts themselves when they are all there is.
+    fn views(&self) -> &[Fact<'a>] {
+        self.parts.as_ref().map_or(std::slice::from_ref(&self.fact), |(v, _)| v)
+    }
+
+    fn raised(&self) -> Cow<'_, [Raised<'a>]> {
+        match &self.parts {
+            Some((_, r)) => Cow::Borrowed(r),
+            None => Cow::Owned(vec![Raised { view: self.fact.clone(), class: self.fact.class, unnamed: None, taint_only: false }]),
+        }
+    }
 }
 
 /// The reference model per data part (W1-19e, the owner's choice of
@@ -1246,31 +1386,39 @@ pub fn reference_decision_parts(
     for k in Class::ALL.into_iter().filter(|k| provenance_class <= *k && *k <= class) {
         let mut union = Fact { class: k, ..Fact::none() };
         let mut views = Vec::new();
+        let mut raised = Vec::new();
         for part in parts {
             let base = Fact { class: k, categories: part.categories.clone(), sources: part.sources.clone(), detected: BTreeSet::new() };
             union.categories.extend(base.categories.iter().copied());
             union.sources.extend(base.sources.iter().copied().filter(|s| *s != engine::UNBOUND_SOURCE));
+            let through = |d: &str| part.bare_detections.iter().find(|(x, _)| *x == d).map(|(_, c)| *c);
             for (d, adds) in &part.detections {
                 let mut v = base.clone();
                 v.categories.extend(adds.iter().copied());
                 v.detected.insert(d);
                 union.categories.extend(adds.iter().copied());
                 union.detected.insert(d);
+                raised.push(Raised { view: v.clone(), class: part.class, unnamed: part.bare.max(through(d)), taint_only: false });
                 views.push(v);
             }
+            if let Some(t) = through(engine::SESSION_TAINT) {
+                let mut v = base.clone();
+                v.detected.insert(engine::SESSION_TAINT);
+                raised.push(Raised { view: v, class: part.class, unnamed: Some(t), taint_only: true });
+            }
+            raised.push(Raised { view: base.clone(), class: part.class, unnamed: part.bare, taint_only: false });
             views.push(base);
         }
-        classes.push((union, views));
+        classes.push(AtClass { fact: union, parts: Some((views, raised)) });
     }
     reference(policy, &classes, dest, op, as_of, scope)
 }
 
 /// The model's decision for a request given at each class it is decided at,
-/// lowest first: the unions of its parts, and its views (one view, the
-/// unions themselves, when there are none).
+/// lowest first.
 fn reference(
     policy: &DataPolicy,
-    classes: &[(Fact, Vec<Fact>)],
+    classes: &[AtClass],
     dest: &str,
     op: Operation,
     as_of: Date,
@@ -1281,8 +1429,8 @@ fn reference(
     let side = Side::new(policy);
     let mut checker = Checker { steps: 0 };
     let mut best: Option<ReferenceDecision> = None;
-    for (fact, views) in classes {
-        let Ok((dec, waivers)) = decide_waived(&side, &mut checker, fact, views, d, op, as_of, scope) else { return deny };
+    for at in classes {
+        let Ok((dec, waivers)) = decide_waived(&side, &mut checker, at, d, op, as_of, scope) else { return deny };
         let mut dec = if dec.rank == REROUTE {
             let target = dec.reroute.and_then(|i| side.flows[i].reroute_to.as_deref()).and_then(|t| policy.destination(t));
             let mut r = target.and_then(|t| rerouted(&side, &mut checker, classes, d, t, op, as_of, scope)).unwrap_or_else(|| deny.clone());
@@ -1322,7 +1470,7 @@ fn reference(
 fn rerouted(
     side: &Side,
     checker: &mut Checker,
-    classes: &[(Fact, Vec<Fact>)],
+    classes: &[AtClass],
     from: &Destination,
     t: &Destination,
     op: Operation,
@@ -1333,13 +1481,14 @@ fn rerouted(
         return None;
     }
     let (mut transforms, mut waivers) = (Vec::new(), BTreeSet::new());
-    for (fact, views) in classes {
-        let (td, used) = decide_waived(side, checker, fact, views, t, op, as_of, scope).ok()?;
+    for at in classes {
+        let (fact, views) = (&at.fact, at.views());
+        let (td, used) = decide_waived(side, checker, at, t, op, as_of, scope).ok()?;
         if td.rank >= REROUTE {
             return None;
         }
         let lapsed = from.lapsed(as_of) && kept_by_waiver(side.policy, fact, from, op, as_of, scope).is_none();
-        transforms.extend(carried(side, fact, views, from, op, lapsed));
+        transforms.extend(carried(side, views, from, op, lapsed));
         transforms.extend(td.transforms);
         waivers.extend(used);
     }
@@ -1354,9 +1503,7 @@ fn rerouted(
 /// The protections of `from` that go with a rerouted request (I-24): the
 /// transforms of every matching transform flow whose own requirements hold
 /// there.
-fn carried(side: &Side, f: &Fact, views: &[Fact], from: &Destination, op: Operation, lapsed: bool) -> Vec<TransformKind> {
-    let one = [f.clone()];
-    let views = if views.is_empty() { &one[..] } else { views };
+fn carried(side: &Side, views: &[Fact], from: &Destination, op: Operation, lapsed: bool) -> Vec<TransformKind> {
     let mut out = Vec::new();
     for fl in side.flows.iter().filter(|fl| fl.outcome == format::Outcome::AllowWithTransform && side.own_met(fl, &from.id, lapsed)) {
         // One that no part meets on its own matches nothing (FP-6).
@@ -1401,14 +1548,14 @@ fn kept_by_waiver<'a>(
 fn decide_waived(
     side: &Side,
     checker: &mut Checker,
-    f: &Fact,
-    views: &[Fact],
+    at: &AtClass,
     d: &Destination,
     op: Operation,
     as_of: Date,
     scope: Option<ReferenceScope>,
 ) -> Result<(Dec, Vec<String>), ResolveError> {
     let policy = side.policy;
+    let (f, views) = (&at.fact, at.views());
     let applying: Vec<&format::Waiver> = match scope {
         Some(sc) if waivable(policy, f.class) => {
             policy.file.waiver.iter().filter(|w| waiver_in_force(w, sc, as_of) && grant_hits(&w.grant, f, d, op)).collect()
@@ -1416,11 +1563,9 @@ fn decide_waived(
         _ => Vec::new(),
     };
     let kept = kept_by_waiver(policy, f, d, op, as_of, scope);
-    let dec = checker.decide_views(side, f, views, d, op, d.lapsed(as_of) && kept.is_none())?;
+    let dec = checker.decide_views(side, at, d, op, d.lapsed(as_of) && kept.is_none())?;
     let mut used = Vec::new();
     if let Some(id) = kept.filter(|_| d.lapsed(as_of)) {
-        let one = [f.clone()];
-        let views = if views.is_empty() { &one[..] } else { views };
         let applies = |fl: &&&Flow| {
             matches(&fl.matcher, f, d, op)
                 && (fl.outcome != format::Outcome::AllowWithTransform || views.iter().any(|v| matches(&fl.matcher, v, d, op)))
@@ -1454,14 +1599,12 @@ fn decide_waived(
     })
 }
 
-/// Whether every view (`f` itself when `views` is empty) is addressed: each
+/// Whether every view is addressed: each
 /// of its elements is covered, as by a permissive flow, by a flow that
 /// matches the request and the view, of any outcome (FP-2). Written apart
 /// from the engine's `addressed`, sharing only the coverage of one element.
 fn addressed(side: &Side, f: &Fact, views: &[Fact], d: &Destination, op: Operation) -> bool {
     let matched: Vec<&Flow> = side.flows.iter().filter(|fl| matches(&fl.matcher, f, d, op)).copied().collect();
-    let one = [f.clone()];
-    let views = if views.is_empty() { &one[..] } else { views };
     views.iter().all(|v| {
         let at: Vec<&Flow> = matched.iter().filter(|fl| matches(&fl.matcher, v, d, op)).copied().collect();
         v.elems().all(|e| at.iter().any(|fl| covers_elem(fl, 0, e)))
@@ -1831,26 +1974,16 @@ impl Checker {
 
     /// The model's decision for facts `f` at `dest` (see [`reference_decision`]).
     fn decide(&mut self, side: &Side, f: &Fact, dest: &Destination, op: Operation, lapsed: bool) -> Result<Dec, ResolveError> {
-        self.decide_views(side, f, &[], dest, op, lapsed)
+        self.decide_views(side, &AtClass { fact: f.clone(), parts: None }, dest, op, lapsed)
     }
 
-    /// The model's decision for a request whose unions are `f`, covered
-    /// view by view (W1-19e; see [`reference_decision_parts`]); one view,
-    /// `f` itself, when `views` is empty. With one view this is the
+    /// The model's decision for a request at one class, covered view by view
+    /// (W1-19e; see [`reference_decision_parts`]). With one view this is the
     /// decision of the combined facts: a matching reroute flow matches the
     /// view, and permissive flows must cover every element.
-    fn decide_views(
-        &mut self,
-        side: &Side,
-        f: &Fact,
-        views: &[Fact],
-        dest: &Destination,
-        op: Operation,
-        lapsed: bool,
-    ) -> Result<Dec, ResolveError> {
+    fn decide_views(&mut self, side: &Side, at: &AtClass, dest: &Destination, op: Operation, lapsed: bool) -> Result<Dec, ResolveError> {
         self.step(side.cost)?;
-        let one = [f.clone()];
-        let views = if views.is_empty() { &one[..] } else { views };
+        let (f, views) = (&at.fact, at.views());
         // A transform flow applies only where its match holds on a view;
         // one matched only through the unions of different parts applies to
         // nothing (FP-6, option (a)). Other flows match the unions.
@@ -1883,6 +2016,16 @@ impl Checker {
                 return Ok(Dec::deny());
             }
             let reroute = matched.iter().find(|m| m.2 == REROUTE).map(|m| m.0);
+            // What no reroute flow takes away must be lowered as it would be
+            // without what brought the reroute (P0Ab-1, I-3).
+            let flows = |o: u8| matched.iter().filter(move |m| m.2 == o).map(|(_, fl, _)| *fl).collect::<Vec<&Flow>>();
+            let away = flows(REROUTE);
+            let stays = |v: &&Fact| !away.iter().any(|fl| matches(&fl.matcher, v, dest, op));
+            let mut here = flows(TRANSFORM);
+            here.retain(|fl| views.iter().filter(stays).any(|v| matches(&fl.matcher, v, dest, op)));
+            if !lowers(side.policy, f.class, at, &here, &away, dest, op) {
+                return Ok(Dec::deny());
+            }
             // The protections of this destination go with the request
             // (I-24): the transforms of every matching transform flow whose
             // own requirements hold here, each of which must hold on a view.
@@ -1904,11 +2047,50 @@ impl Checker {
         {
             return Ok(Dec::deny());
         }
+        // A flow that lowers the class permits the data as the lower one, so
+        // the transforms must bring all of it there (P0Ab-1).
+        if best == TRANSFORM {
+            let applied: Vec<&Flow> = matched.iter().filter(|m| m.2 == TRANSFORM).map(|(_, fl, _)| *fl).collect();
+            if !lowers(side.policy, f.class, at, &applied, &[], dest, op) {
+                return Ok(Dec::deny());
+            }
+        }
         let transforms = engine::combine_transforms(
             matched.iter().filter(|m| m.2 == TRANSFORM).filter_map(|(_, fl, _)| fl.transform.as_ref().map(|t| t.kind.0)),
         );
         Ok(Dec { rank: best, transforms, reroute: None })
     }
+}
+
+/// Whether the transform flows `applied` do what their `declassifies_to`
+/// says for data of `class` (P0Ab-1), or none of them has one below it.
+/// Views on which one of `away` holds are not asked. Written apart from the
+/// engine's rule.
+fn lowers(policy: &DataPolicy, class: Class, at: &AtClass, applied: &[&Flow], away: &[&Flow], dest: &Destination, op: Operation) -> bool {
+    let lowering: Vec<&Flow> = applied.iter().filter(|fl| fl.declassifies_to.is_some_and(|to| to < class)).copied().collect();
+    let Some(to) = lowering.iter().filter_map(|fl| fl.declassifies_to).min() else { return true };
+    let may = policy.file.class.get(class).and_then(|c| c.declassifiable_by.as_ref());
+    let listed = |fl: &Flow| fl.transform.as_ref().is_some_and(|t| may.is_some_and(|l| l.iter().any(|k| k.0 == t.kind.0)));
+    if class == Class::Restricted || !lowering.iter().all(|fl| listed(fl)) {
+        return false;
+    }
+    let removes_all = |fl: &Flow, c: &str| {
+        fl.transform.as_ref().is_some_and(|t| {
+            t.categories.as_ref().is_none_or(|l| l.iter().any(|x| x == c))
+                && (t.kind.0 == TransformKind::DropField || policy.detects_all_of(c))
+        })
+    };
+    let asked = |r: &&Raised| {
+        r.class > to && !(r.taint_only && r.unnamed <= Some(to)) && !away.iter().any(|fl| matches(&fl.matcher, &r.view, dest, op))
+    };
+    at.raised().iter().filter(asked).all(|r| {
+        let mut categories = r.view.categories.clone();
+        if r.unnamed > Some(to) {
+            categories.insert(UNCATEGORISED_CATEGORY);
+        }
+        let on: Vec<&&Flow> = applied.iter().filter(|fl| matches(&fl.matcher, &r.view, dest, op)).collect();
+        categories.iter().all(|c| on.iter().any(|fl| removes_all(fl, c)))
+    })
 }
 
 /// Whether the permissive flow `g` (outcome rank `o`) covers `e`, when it matches.
@@ -1921,9 +2103,10 @@ fn covers_elem(g: &Flow, o: u8, e: Elem) -> bool {
 }
 
 /// The flows of `flows` whose lists differ, the first of each, permissive
-/// and restrictive ones apart (by their outcome): the categories, sources and detections it matches and, for a transform, the
-/// categories it transforms. Two flows alike in these
-/// have the same witnesses and cover the same elements.
+/// and restrictive ones apart (by their outcome): the categories, sources
+/// and detections it matches and, for a transform, the categories it
+/// transforms. Two flows alike in these have the same witnesses and cover
+/// the same elements.
 fn distinct_lists<'f>(flows: impl Iterator<Item = (&'f Flow, u8)>) -> Vec<(&'f Flow, u8)> {
     let mut seen = HashSet::new();
     flows
@@ -2231,6 +2414,10 @@ fn changes<'a>(p: &'a DataPolicy, c: &'a DataPolicy) -> Vec<Change<'a>> {
             continue;
         }
         let mut ch = Change::new("labels.map", *class);
+        // A label that the org does not map makes its data restricted, but
+        // the data is also decided at the class it has without the label
+        // (P0Ab-11). A mapped one takes those classes out of the range, so
+        // each of them is compared.
         ch.pre.class = old.unwrap_or(Class::Public);
         out.push(ch);
     }

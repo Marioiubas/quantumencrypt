@@ -25,21 +25,40 @@
 //! (AQ-02(b), Option B) are ranked when they are all that differs: one
 //! that is gone or narrowed (a part, a category or a requiring flow fewer)
 //! is a loosening, more of them a tightening, and both at once *changed*.
+//!
+//! A request whose data has a lower class than before is a loosening even
+//! when it is decided as before (U10b-5): nothing sent it another way in
+//! this case, and the next rule that asks for the class will.
+//!
+//! **Bounds (U10b-1, U10b-6).** The policy and the fixtures may be written
+//! by the author of a pull request. The work of a run is limited by
+//! [`MAX_RUN_STEPS`] and what the report records by [`MAX_RECORDED_IDS`]; a
+//! run above either is refused, never cut short.
 
 use super::engine::transforms_label;
-use super::engine::{self, Decision, Effects, Exercised, Kind, Obligation};
+use super::engine::{self, Decision, Effects, Engine, Exercised, Kind, NotLowered, Obligation};
 use super::fixture::{Case, FixtureFile};
-use super::format::{DataPolicy, Mode, Outcome};
+use super::format::{Class, DataPolicy, Mode, Outcome};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use time::Date;
 
 /// `kind` of the JSON report (and of a baseline).
 pub const REPORT_KIND: &str = "aegisq-policy-test";
+/// `schema_version` of the JSON report, and of a baseline.
+pub const REPORT_VERSION: u32 = 1;
 /// Largest baseline read.
 pub const MAX_BASELINE_BYTES: usize = 16 * 1024 * 1024;
 /// Most cases in one run.
 pub const MAX_RUN_CASES: usize = 65_536;
+/// Most work in one run, in the steps of [`Engine::evaluate_within`]: under a
+/// minute for the slowest input found, on a machine busy with other work.
+pub const MAX_RUN_STEPS: u64 = 10_000_000_000;
+/// Most ids (rules, waivers, categories, and the flows and categories of
+/// obligations) that the decisions of one run record together. Every flow
+/// that matches is named, for every part it obliges, so a run of small files
+/// can record gigabytes.
+pub const MAX_RECORDED_IDS: usize = 1_000_000;
 
 /// Why a run cannot be made. Every variant is an exit-2 error in the CLI.
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +77,16 @@ pub enum ReplayError {
     TooManyCases,
     #[error("{0}: case '{1}' names category '{2}', which the policy does not declare")]
     UnknownCategory(String, String, String),
+    #[error(
+        "{fixture}: case '{case}': the policy and the fixtures together need more work than one run may take ({MAX_RUN_STEPS} steps); \
+         nothing was reported. Split the fixtures into several runs, or give the policy fewer rules"
+    )]
+    TooMuchWork { fixture: String, case: String },
+    #[error(
+        "{fixture}: case '{case}': the decisions so far name more than {MAX_RECORDED_IDS} rules, waivers and categories; \
+         nothing was reported. Split the fixtures into several runs, or give the policy fewer rules that match the same request"
+    )]
+    TooMuchRecorded { fixture: String, case: String },
     #[error("baseline: {0}")]
     Baseline(String),
 }
@@ -111,9 +140,9 @@ pub struct ExpectOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<Mode>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub class: Option<super::format::Class>,
+    pub class: Option<Class>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub effective_class: Option<super::format::Class>,
+    pub effective_class: Option<Class>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waivers: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,6 +159,10 @@ pub struct CaseResult {
     pub decision: Decision,
     /// One line per field that differs, built from enums and ids.
     pub mismatches: Vec<String>,
+    /// What a passing case does not show (`expect` says less than the
+    /// decision does).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -137,7 +170,13 @@ pub struct CoverageItem {
     /// `flow`, `limit`, `waiver` or `built-in`.
     pub kind: &'static str,
     pub id: String,
+    /// Some case met it: for a flow, a case that it matched.
     pub exercised: bool,
+    /// A flow that matched and decided nothing in any case: another rule was
+    /// always the more restrictive, and no transform of it was required. No
+    /// case shows what it says.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub always_overridden: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -160,8 +199,11 @@ pub struct Compared {
     /// are then not compared.
     #[serde(default)]
     pub mode: Option<Mode>,
+    /// The request's class (U10b-5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<Class>,
     #[serde(default)]
-    pub effective_class: Option<super::format::Class>,
+    pub effective_class: Option<Class>,
     /// Sorted.
     #[serde(default)]
     pub waivers: Option<Vec<String>>,
@@ -178,11 +220,16 @@ pub struct Compared {
     /// `observe` and `warn` a different target or transform shows here only.
     #[serde(default)]
     pub would_be_effects: Option<Effects>,
+    /// Left out when the decision has none; `rules` then says so too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_lowered: Option<Vec<NotLowered>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unmapped_labels: Option<Vec<usize>>,
 }
 
 impl Compared {
     /// Whether `after` decides as this baseline entry recorded: the same
-    /// outcome, `would_be`, target and transform, and the same mode,
+    /// outcome, `would_be`, target and transform, and the same mode, class,
     /// effective class, waivers, rules and categories where the entry
     /// recorded them.
     fn same_as(&self, after: &Compared) -> bool {
@@ -194,12 +241,20 @@ impl Compared {
             && self.reroute_to == after.reroute_to
             && self.transform == after.transform
             && held(&self.mode, &after.mode)
+            && held(&self.class, &after.class)
             && held(&self.effective_class, &after.effective_class)
             && held(&self.waivers, &after.waivers)
             && held(&self.rules, &after.rules)
             && held(&self.categories, &after.categories)
             && held(&self.obligations, &after.obligations)
             && held(&self.would_be_effects, &after.would_be_effects)
+            && held(&self.not_lowered, &after.not_lowered)
+            && held(&self.unmapped_labels, &after.unmapped_labels)
+    }
+
+    /// Whether `after` gives the request a lower class.
+    fn class_lowered(&self, after: &Compared) -> bool {
+        self.class.zip(after.class).is_some_and(|(b, a)| a < b)
     }
 
     /// Whether `after`, whose outcome or `would_be` is stricter and neither
@@ -292,6 +347,8 @@ pub struct Change {
 pub struct BaselineInfo {
     pub file: Option<String>,
     pub sha256: String,
+    /// The cases that are in both.
+    pub compared: usize,
     pub changes: Vec<Change>,
     /// Loosenings, changes the order cannot rank, and removed cases.
     pub loosening: usize,
@@ -337,7 +394,12 @@ pub const NOTES: &[&str] = &[
     "A passing run shows that the policy decides these fixtures as expected; it does not show that the policy or the fixtures express the organisation's intent.",
     "Decisions are computed from the facts in the fixtures. Fixture text is checked for credential shapes and then dropped; content detectors are not run.",
     "Destination attributes (retention, training use, region) are the operator's declarations, never verified by AegisQ.",
+    "Coverage counts a flow as exercised when a case matches it. One that a more restrictive rule overrides in every case is listed: no case shows what it decides.",
 ];
+/// Added when the policy pins a waiver file.
+const NOTE_WAIVER_FILE: &str = "The policy pins a separate waiver file (waivers.file_sha256), which `policy test` does not read: its waivers are not applied, and the decisions are those without them.";
+/// Added when the baseline names other fixture files.
+const NOTE_OTHER_FIXTURES: &str = "The baseline was made with fixture files of other content: a case of the same id may state other facts, and a changed decision may come from the case and not from the policy.";
 
 impl TestReport {
     pub fn to_json(&self) -> String {
@@ -374,6 +436,7 @@ fn compared(d: &Decision) -> Compared {
         reroute_to: d.reroute_to.clone(),
         transform: transforms_label(&d.transforms),
         mode: Some(d.mode),
+        class: Some(d.class),
         effective_class: Some(d.effective_class),
         waivers: Some(waivers),
         rules: Some(d.rules.clone()),
@@ -384,7 +447,38 @@ fn compared(d: &Decision) -> Compared {
         }),
         obligations: Some(d.obligations.clone()),
         would_be_effects: d.would_be_effects.clone(),
+        not_lowered: Some(d.not_lowered.clone()).filter(|l| !l.is_empty()),
+        unmapped_labels: Some(d.unmapped_labels.clone()).filter(|l| !l.is_empty()),
     }
+}
+
+/// How many ids `d` records.
+fn recorded(d: &Decision) -> usize {
+    let of = |l: &[Obligation]| l.iter().map(|o| 1 + o.flows.len() + o.categories.as_ref().map_or(0, Vec::len)).sum::<usize>();
+    d.rules.len()
+        + d.waivers.len()
+        + d.categories.len()
+        + of(&d.obligations)
+        + d.would_be_effects.as_ref().map_or(0, |e| e.reroute_to.len() + of(&e.obligations))
+        + d.not_lowered.iter().map(|n| 1 + n.categories.len()).sum::<usize>()
+        + d.unmapped_labels.len()
+}
+
+/// Whether the case passes although its `expect` leaves out that the rules
+/// decide otherwise: in `observe` every request is allowed, so `outcome`
+/// alone says nothing about the policy.
+fn unstated(c: &Case, d: &Decision) -> Option<String> {
+    let e = &c.expect;
+    let silent = e.would_be.is_none() && e.rule.is_none();
+    (silent && d.outcome == e.outcome && d.would_be != d.outcome).then(|| {
+        format!(
+            "expect names neither would_be nor rule: mode {} gives {}, the rules say {} ({})",
+            d.mode.label(),
+            d.outcome.label(),
+            d.would_be.label(),
+            d.rule()
+        )
+    })
 }
 
 fn check(c: &Case, d: &Decision) -> Vec<String> {
@@ -468,7 +562,15 @@ fn expect_out(c: &Case) -> ExpectOut {
 #[derive(Deserialize)]
 struct BaselineDoc {
     kind: String,
+    schema_version: u32,
+    #[serde(default)]
+    fixtures: Vec<BaselineFixture>,
     cases: Vec<BaselineCase>,
+}
+
+#[derive(Deserialize)]
+struct BaselineFixture {
+    sha256: String,
 }
 
 #[derive(Deserialize)]
@@ -477,7 +579,15 @@ struct BaselineCase {
     decision: Compared,
 }
 
-fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayError> {
+/// What the comparison with a baseline gives.
+struct Difference {
+    changes: Vec<Change>,
+    compared: usize,
+    /// The baseline names no fixture file of this run's content, or others.
+    other_fixtures: bool,
+}
+
+fn baseline(bytes: &[u8], current: &[CaseResult], fixtures: &[(String, FixtureFile)]) -> Result<Difference, ReplayError> {
     let err = |m: &str| ReplayError::Baseline(m.to_string());
     if bytes.len() > MAX_BASELINE_BYTES {
         return Err(err("the file is larger than 16 MiB"));
@@ -489,19 +599,28 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
     if doc.kind != REPORT_KIND {
         return Err(err("not a `policy test` JSON report (kind is not \"aegisq-policy-test\")"));
     }
+    if doc.schema_version != REPORT_VERSION {
+        return Err(ReplayError::Baseline(format!(
+            "schema_version is {}, and this version compares with {REPORT_VERSION} only",
+            doc.schema_version
+        )));
+    }
+    if doc.cases.is_empty() {
+        // Every case of the run would be *added*, which gates nothing.
+        return Err(err("it has no cases, so there is nothing to compare with"));
+    }
     if doc.cases.len() > MAX_RUN_CASES {
         return Err(err("too many cases"));
     }
     let mut before: BTreeMap<String, Compared> = BTreeMap::new();
     // The baseline's decisions are copied into the report: everything in them
-    // that is text must be an id.
-    let ids = |l: &[String]| l.iter().all(|x| super::format::valid_id(x));
-    let obligations = |l: &[Obligation]| {
-        l.iter().all(|o| ids(&o.flows) && o.categories.as_ref().is_none_or(|c| c.iter().all(|x| super::format::valid_id(x))))
-    };
-    let dest = |d: &String| super::format::valid_destination_id(d);
+    // that is text must be an id, and none may have the shape of a credential.
+    let plain = |x: &str| super::fixture::credential_shapes(x).is_empty();
+    let ids = |l: &[String]| l.iter().all(|x| super::format::valid_id(x) && plain(x));
+    let obligations = |l: &[Obligation]| l.iter().all(|o| ids(&o.flows) && o.categories.as_ref().is_none_or(|c| ids(c)));
+    let dest = |d: &String| super::format::valid_destination_id(d) && plain(d);
     for c in doc.cases {
-        if !super::format::valid_id(&c.id) || !super::fixture::credential_shapes(&c.id).is_empty() {
+        if !super::format::valid_id(&c.id) || !plain(&c.id) {
             return Err(err("a case id is not a valid id"));
         }
         let d = &c.decision;
@@ -509,7 +628,8 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
             && d.reroute_to.as_ref().is_none_or(dest)
             && [&d.rules, &d.waivers, &d.categories].into_iter().flatten().all(|l| ids(l))
             && d.obligations.as_ref().is_none_or(|l| obligations(l))
-            && d.would_be_effects.as_ref().is_none_or(|e| e.reroute_to.iter().all(dest) && obligations(&e.obligations));
+            && d.would_be_effects.as_ref().is_none_or(|e| e.reroute_to.iter().all(dest) && obligations(&e.obligations))
+            && d.not_lowered.iter().flatten().all(|n| ids(&n.categories));
         if !well_formed {
             return Err(ReplayError::Baseline(format!("case '{}': the decision is malformed", c.id)));
         }
@@ -517,6 +637,8 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
             return Err(ReplayError::Baseline(format!("case '{}' appears twice", c.id)));
         }
     }
+    let named: BTreeSet<&str> = doc.fixtures.iter().map(|f| f.sha256.as_str()).collect();
+    let used: BTreeSet<&str> = fixtures.iter().map(|(_, f)| f.sha256.as_str()).collect();
     let after: BTreeMap<&str, Compared> = current.iter().map(|c| (c.id.as_str(), compared(&c.decision))).collect();
     let mut out = Vec::new();
     for (id, b) in &before {
@@ -526,7 +648,8 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
             Some(a) => {
                 let d1 = a.outcome.restrictiveness() as i16 - b.outcome.restrictiveness() as i16;
                 let d2 = a.would_be.restrictiveness() as i16 - b.would_be.restrictiveness() as i16;
-                let kind = if d1 < 0 || d2 < 0 {
+                let lowered = b.class_lowered(a);
+                let kind = if d1 < 0 || d2 < 0 || lowered {
                     if d1 > 0 || d2 > 0 {
                         ChangeKind::Changed
                     } else {
@@ -554,7 +677,11 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
             out.push(Change { id: id.to_string(), change: ChangeKind::Added, before: None, after: Some(a.clone()) });
         }
     }
-    Ok(out)
+    Ok(Difference {
+        changes: out,
+        compared: before.keys().filter(|id| after.contains_key(id.as_str())).count(),
+        other_fixtures: named != used,
+    })
 }
 
 /// Run every case and build the report.
@@ -593,11 +720,29 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
 
     let mut cases = Vec::with_capacity(total);
     let mut exercised = Exercised::default();
+    // The flows that decided a case: named as the deciding rule, or with a
+    // transform that the decision requires.
+    let mut deciding: BTreeSet<String> = BTreeSet::new();
+    let engine = Engine::new(p);
+    let (mut steps, mut recorded_ids) = (MAX_RUN_STEPS, 0usize);
     for (name, f) in r.fixtures {
         for c in &f.cases {
             let facts = c.facts(r.as_of);
-            let d = engine::evaluate(p, &facts);
-            exercised.extend(&d.exercised);
+            let mut d = engine
+                .evaluate_within(&facts, &mut steps)
+                .map_err(|_| ReplayError::TooMuchWork { fixture: name.clone(), case: c.id.clone() })?;
+            // Not part of the report, and as long as the policy.
+            exercised.extend(&std::mem::take(&mut d.exercised));
+            recorded_ids += recorded(&d);
+            if recorded_ids > MAX_RECORDED_IDS {
+                return Err(ReplayError::TooMuchRecorded { fixture: name.clone(), case: c.id.clone() });
+            }
+            let required = d.obligations.iter().chain(d.would_be_effects.iter().flat_map(|e| &e.obligations));
+            for id in std::iter::once(d.rule()).chain(required.flat_map(|o| &o.flows).map(String::as_str)) {
+                if !deciding.contains(id) {
+                    deciding.insert(id.to_string());
+                }
+            }
             let mismatches = check(c, &d);
             cases.push(CaseResult {
                 id: c.id.clone(),
@@ -605,6 +750,7 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
                 as_of: date(facts.as_of),
                 passed: mismatches.is_empty(),
                 expect: expect_out(c),
+                note: unstated(c, &d),
                 decision: d,
                 mismatches,
             });
@@ -613,7 +759,9 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
 
     let mut items = Vec::new();
     let mut add = |kind: Kind, id: &str| {
-        items.push(CoverageItem { kind: kind.label(), id: id.to_string(), exercised: exercised.contains(kind, id) });
+        let met = exercised.contains(kind, id);
+        let always_overridden = kind == Kind::Flow && met && !deciding.contains(id);
+        items.push(CoverageItem { kind: kind.label(), id: id.to_string(), exercised: met, always_overridden });
     };
     for f in &p.file.flow {
         add(Kind::Flow, &f.id);
@@ -629,15 +777,23 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
     }
     let uncovered = items.iter().filter(|i| !i.exercised).count();
 
+    let mut notes = NOTES.to_vec();
+    if p.waiver_file_sha256().is_some() {
+        notes.push(NOTE_WAIVER_FILE);
+    }
     let baseline = match r.baseline {
         Some((bytes, file)) => {
-            let changes = baseline(bytes, &cases)?;
+            let Difference { changes, compared, other_fixtures } = baseline(bytes, &cases, r.fixtures)?;
+            if other_fixtures {
+                notes.push(NOTE_OTHER_FIXTURES);
+            }
             let loosening = changes.iter().filter(|c| c.change.loosens()).count();
             let tightening = changes.iter().filter(|c| c.change == ChangeKind::Tightening).count();
             let added = changes.iter().filter(|c| c.change == ChangeKind::Added).count();
             Some(BaselineInfo {
                 file,
                 sha256: crate::rules::sha256_hex(bytes),
+                compared,
                 changes,
                 loosening,
                 tightening,
@@ -668,7 +824,7 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
     let passed = failed == 0 && !(r.require_coverage && uncovered > 0) && !gate;
     Ok(TestReport {
         kind: REPORT_KIND,
-        schema_version: 1,
+        schema_version: REPORT_VERSION,
         status: "experimental, UNREVIEWED",
         policy: r.policy_info,
         as_of: date(r.as_of),
@@ -678,7 +834,7 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
         baseline,
         summary,
         passed,
-        notes: NOTES.to_vec(),
+        notes,
     })
 }
 
