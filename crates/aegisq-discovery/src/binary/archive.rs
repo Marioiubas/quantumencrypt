@@ -29,7 +29,7 @@ use zip::unstable::read::ZipIterable;
 const CHUNK: usize = 64 * 1024;
 
 /// An entry name longer than this is cut in labels.
-const MAX_NAME_BYTES: usize = 512;
+pub(crate) const MAX_NAME_BYTES: usize = 512;
 
 /// Warnings kept per archive (nested archives count their own); the rest are
 /// summarised in one line, so a crafted archive cannot flood the report.

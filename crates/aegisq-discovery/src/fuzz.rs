@@ -95,6 +95,28 @@ fn check_no_body_leak(text: &str, findings: &[Finding]) {
     }
 }
 
+/// What every warning about the file `file` and its archive members must
+/// satisfy: no control characters; a label (`file`, or `file!member` with
+/// each name cut at [`binary::archive::MAX_NAME_BYTES`]) and a message of at
+/// most 256 bytes; and, in a message about the file itself, no line of a
+/// private key's body in `text` (a tar reader's error used to quote it). A
+/// member's name is the archive's own claim, and may be any text.
+fn check_warnings(warnings: &[String], file: &str, text: &str) {
+    const LABEL: usize = binary::archive::MAX_NAME_BYTES + 8;
+    let body = private_key_body_lines(text);
+    for w in warnings {
+        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
+        let rest = w.strip_prefix(file).unwrap_or_else(|| panic!("a warning about another file: {w:?}"));
+        let max = if rest.starts_with(": ") { 256 } else { 256 + 4 * LABEL };
+        assert!(rest.len() <= max, "a warning of {} bytes: {w:?}", w.len());
+        if rest.starts_with(": ") {
+            for line in &body {
+                assert!(!rest.contains(line), "private-key body line {line:?} reached a warning: {w:?}");
+            }
+        }
+    }
+}
+
 /// `material::scan_der`: DER certificates.
 pub fn fuzz_der(data: &[u8]) {
     let findings = material::scan_der("fuzz.der", data, NOW);
@@ -132,9 +154,7 @@ pub fn fuzz_elf_pe(data: &[u8]) {
     let findings = elf_pe::scan(kind, "fuzz.bin", data, &mut ScanStats::default(), &mut session).map(|s| s.findings).unwrap_or_default();
     check_findings(&findings);
     check_binary_findings(&String::from_utf8_lossy(data), &findings);
-    for w in &session.warnings {
-        assert!(!w.chars().any(char::is_control) && w.len() <= 512, "unbounded or control characters in a warning: {w:?}");
-    }
+    check_warnings(&session.warnings, "fuzz.bin", &String::from_utf8_lossy(data));
 }
 
 /// What every finding from an executable satisfies (see `fuzz_elf_pe`).
@@ -438,9 +458,7 @@ pub fn fuzz_jar(data: &[u8]) {
     check_jar_findings(&findings);
     assert_eq!(session.depth, 0, "depth restored after the walk");
     assert!(session.budget.decompressed() <= JAR_LIMITS.max_decompressed_bytes);
-    for w in &session.warnings {
-        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
-    }
+    check_warnings(&session.warnings, "fuzz.jar", &String::from_utf8_lossy(data));
     if session.handled > 0 {
         for f in &findings {
             let p = &f.location.path;
@@ -468,9 +486,7 @@ pub fn fuzz_oci(data: &[u8]) {
     }
     assert_eq!(session.depth, 0, "depth restored after the walk");
     assert!(session.budget.decompressed() <= JAR_LIMITS.max_decompressed_bytes);
-    for w in &session.warnings {
-        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
-    }
+    check_warnings(&session.warnings, "fuzz.tar", &String::from_utf8_lossy(data));
     if session.handled > 0 {
         for f in &findings {
             let p = &f.location.path;
@@ -546,17 +562,18 @@ pub fn fuzz_kms_json(data: &[u8]) {
     use crate::kms::cli_json;
     let mut session = Session::new(NOW, false, Limits::default());
     let auto = crate::scan_bytes_in("fuzz.json", data, &mut ScanStats::default(), &mut session);
-    // Other rules also read a `.json` file (manifests, PEM headers).
-    let auto: Vec<Finding> = auto.into_iter().filter(|f| f.detector.starts_with("kms-cli.")).collect();
+    // Other rules also read a `.json` file (manifests, PEM headers), and a
+    // zip or tar of this name is walked: a member's export is the member's.
+    let auto: Vec<Finding> = auto.into_iter().filter(|f| f.detector.starts_with("kms-cli.") && f.location.path == "fuzz.json").collect();
     check_kms_json_findings(&auto);
     let named = cli_json::scan_export("fuzz.out", data, &mut session).map(|s| s.findings).unwrap_or_default();
     check_kms_json_findings(&named);
     if !auto.is_empty() {
         assert_eq!(auto.len(), named.len(), "auto-detected and named reads disagree");
     }
-    for w in &session.warnings {
-        assert!(!w.chars().any(char::is_control) && w.len() <= 256, "unbounded or control characters in a warning: {w:?}");
-    }
+    let (of_named, of_auto): (Vec<String>, Vec<String>) = session.warnings.into_iter().partition(|w| w.starts_with("fuzz.out"));
+    check_warnings(&of_auto, "fuzz.json", "");
+    check_warnings(&of_named, "fuzz.out", "");
 }
 
 /// What every KMS CLI export finding satisfies (see `fuzz_kms_json`).
@@ -858,6 +875,38 @@ mod tests {
         f.evidence = "key k: KeySpec = \"RSA_2048\", Plaintext = \"x\"".into();
         let caught = std::panic::catch_unwind(|| check_kms_json_findings(&[f]));
         assert!(caught.is_err(), "a field outside the allow-list must fail the check");
+    }
+
+    /// Found by fuzzing (`regression-zip-member-label`): a zip whose name
+    /// ends in `.json` is walked like any other archive, so a warning about
+    /// a member starts with the member's name, up to 512 bytes of it, which
+    /// the check's bound for a plain file did not allow for. For the same
+    /// reason an export inside the zip is a finding at the member, not a
+    /// second reading of the file that disagrees with the first.
+    #[test]
+    fn the_kms_json_target_accepts_a_zip_named_as_an_export() {
+        fuzz_kms_json(include_bytes!("../../../fuzz/corpus/kms_json/regression-zip-member-label"));
+        let export = br#"{"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048", "KeyUsage": "SIGN_VERIFY"}}"#;
+        let zip = crate::binary::archive::tests::zip_of(&[("export.json", export, false)]);
+        let mut session = binary::Session::new(NOW, false, binary::Limits::default());
+        let found = crate::scan_bytes_in("fuzz.json", &zip, &mut ScanStats::default(), &mut session);
+        assert!(found.iter().any(|f| f.detector == "kms-cli.aws" && f.location.path == "fuzz.json!export.json"), "{found:?}");
+        fuzz_kms_json(&zip);
+    }
+
+    /// Negative controls: a warning that repeats a line of a key's body, one
+    /// with a control character, and one without bound are caught.
+    #[test]
+    fn the_warning_check_catches_leaks_control_characters_and_length() {
+        let body = "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v";
+        let text = format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n");
+        check_warnings(&["f.tar: stopped".into(), format!("f.tar!{}: skipped", "n".repeat(515))], "f.tar", &text);
+        for bad in
+            [format!("f.tar: numeric field was not a number: {body}"), "f.tar: \u{1b}[2J".into(), format!("f.tar: {}", "x".repeat(300))]
+        {
+            let caught = std::panic::catch_unwind(|| check_warnings(std::slice::from_ref(&bad), "f.tar", &text));
+            assert!(caught.is_err(), "{bad:?}");
+        }
     }
 
     #[test]
