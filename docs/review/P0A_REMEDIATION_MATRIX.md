@@ -29,6 +29,11 @@ now says; where it differs from the older fields above it, it takes precedence.
 Whether the 11 are resolved now is for an independent reviewer to say, not for
 the author of this revision.
 
+Revised again on 2026-12-24 after the second AI review, of 2026-12-24 (findings
+P0Ab-1 to P0Ab-15), which is not a human review either. Entries that it touches
+have a paragraph "Second revision of 2026-12-24", which takes precedence over
+everything above it in the entry.
+
 ## Summary
 
 All 23 findings of the review input's findings register (section 5) have an
@@ -48,21 +53,21 @@ register has an entry and a summary row.
 | [TLS-02](#tls-02-formalize-resumption-and-disable-early-data) | High | Formalize resumption and disable early data | proposed, awaiting human review | AT-03, AT-24, AT-29 |
 | [TLS-03](#tls-03-enforce-hybrid-negotiation-before-application-transmission) | High | Enforce hybrid negotiation before application transmission | proposed, awaiting human review | AT-02 |
 | [TLS-04](#tls-04-preserve-per-leg-plaintext-and-authentication-limitations) | Informational | Preserve per-leg plaintext and authentication limitations | proposed, awaiting human review | AT-15, AT-17 |
-| [PS-01](#ps-01-prohibit-automatic-restricted-data-declassification) | High | Prohibit automatic restricted-data declassification | proposed, awaiting human review | AT-18 |
-| [PS-02](#ps-02-extend-identity-bindings-and-reauthorize-at-rehydration) | High | Extend identity bindings and reauthorize at rehydration | proposed, awaiting human review | AT-04, AT-07, AT-24 |
+| [PS-01](#ps-01-prohibit-automatic-restricted-data-declassification) | High | Prohibit automatic restricted-data declassification | proposed, awaiting human review | AT-18, AT-30 |
+| [PS-02](#ps-02-extend-identity-bindings-and-reauthorize-at-rehydration) | High | Extend identity bindings and reauthorize at rehydration | proposed, awaiting human review | AT-04, AT-07, AT-24, AT-31, AT-34 |
 | [PS-03](#ps-03-prevent-syntax-changes-and-disclosure-after-rehydration) | Critical | Prevent syntax changes and disclosure after rehydration | proposed, awaiting human review | AT-06 |
-| [PS-04](#ps-04-establish-bounded-streaming-release-semantics) | High | Establish bounded streaming release semantics | proposed, awaiting human review | AT-05, AT-25 |
-| [PS-05](#ps-05-strengthen-identifier-randomness-and-collision-specification) | Medium | Strengthen identifier randomness and collision specification | proposed, awaiting human review | AT-04, AT-07, AT-19 |
-| [LD-01](#ld-01-require-an-independent-checkpoint-signer-for-strong-assurance) | Critical | Require an independent checkpoint signer for strong assurance | proposed, awaiting human review | AT-09, AT-16, AT-26 |
+| [PS-04](#ps-04-establish-bounded-streaming-release-semantics) | High | Establish bounded streaming release semantics | proposed, awaiting human review | AT-05, AT-25, AT-33, AT-35 |
+| [PS-05](#ps-05-strengthen-identifier-randomness-and-collision-specification) | Medium | Strengthen identifier randomness and collision specification | proposed, awaiting human review | AT-04, AT-07, AT-19, AT-32 |
+| [LD-01](#ld-01-require-an-independent-checkpoint-signer-for-strong-assurance) | Critical | Require an independent checkpoint signer for strong assurance | proposed, awaiting human review | AT-09, AT-16, AT-26, AT-39 |
 | [LD-02](#ld-02-durably-log-transmission-intent-before-egress) | Critical | Durably log transmission intent before egress | proposed, awaiting human review | AT-08, AT-16 |
-| [LD-03](#ld-03-establish-checkpoint-freshness-and-anti-rollback-verification) | High | Establish checkpoint freshness and anti-rollback verification | proposed, awaiting human review | AT-10, AT-27 |
-| [LD-04](#ld-04-standardize-canonical-encoding) | High | Standardize canonical encoding | proposed, awaiting human review | AT-09, AT-20 |
+| [LD-03](#ld-03-establish-checkpoint-freshness-and-anti-rollback-verification) | High | Establish checkpoint freshness and anti-rollback verification | proposed, awaiting human review | AT-10, AT-27, AT-40 |
+| [LD-04](#ld-04-standardize-canonical-encoding) | High | Standardize canonical encoding | proposed, awaiting human review | AT-09, AT-20, AT-39 |
 | [LD-05](#ld-05-correct-ratchet-erasure-semantics) | Medium | Correct ratchet erasure semantics | proposed, awaiting human review | AT-14 |
-| [LD-06](#ld-06-separate-offline-and-kms-assisted-verification) | Medium | Separate offline and KMS-assisted verification | proposed, awaiting human review | AT-15, AT-21 |
+| [LD-06](#ld-06-separate-offline-and-kms-assisted-verification) | Medium | Separate offline and KMS-assisted verification | proposed, awaiting human review | AT-15, AT-21, AT-41 |
 | [LD-07](#ld-07-define-long-term-signature-migration) | Medium | Define long-term signature migration | proposed, awaiting human review | AT-10 |
 | [VK-01](#vk-01-finalize-nonce-and-dek-lifecycle) | Critical | Finalize nonce and DEK lifecycle | proposed, awaiting human review | AT-11, AT-13, AT-28 |
 | [VK-02](#vk-02-use-authoritative-credential-version-state) | High | Use authoritative credential version state | proposed, awaiting human review | AT-11, AT-12, AT-15, AT-16 |
-| [VK-03](#vk-03-define-independently-destroyable-keys-for-erasure) | Critical | Define independently destroyable keys for erasure | proposed, awaiting human review | AT-14 |
+| [VK-03](#vk-03-define-independently-destroyable-keys-for-erasure) | Critical | Define independently destroyable keys for erasure | proposed, awaiting human review | AT-14, AT-36 |
 | [VK-04](#vk-04-authenticate-object-manifests-and-recipient-policy) | High | Authenticate object manifests and recipient policy | proposed, awaiting human review | AT-11, AT-16, AT-28 |
 | [VK-05](#vk-05-adopt-a-simpler-default-envelope-profile) | High | Adopt a simpler default envelope profile | proposed, awaiting human review | AT-22, AT-28 |
 | [VK-06](#vk-06-define-cache-invalidation-and-revocation-semantics) | High | Define cache invalidation and revocation semantics | proposed, awaiting human review | AT-07, AT-24 |
@@ -197,6 +202,13 @@ tickets (F14); pooled connections outlived the certificate and the CRL (s1-11);
 and the claim that a replica which missed a broadcast still refuses a stale
 connection was wrong (F2). Sections 11.5, 11.6 and 4.5 are corrected. The
 connection state machine has failure exits from `InUse` (F32; row P129).
+
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** the single-use check of a user assertion rested on the `jti` of an OIDC token,
+which is not made for one request and may be missing. privacy-architecture.md
+section 6 now accepts a token exchanged for one request or a token with a DPoP
+proof for the request, and nothing else (r1-10; planned test AT-43). The line
+numbers of the probe in section 11.2 are those of today (r1-16).
 
 **Status:** proposed, awaiting human review
 
@@ -340,10 +352,10 @@ class. `crates/aegisq-policy/src/data/lint.rs` lines 556 to 591 only warn
 `confidential` explicit transform and destination policy, `restricted` no
 conventional external inference by default) and three invariants of the
 first release that accepts `pseudonymize`: no transform, pseudonymization in
-particular, declassifies `restricted`; credentials are denied or removed and
-never reversibly pseudonymized or tokenized; a DLP pass alone never lowers a
-class. data-policy.md section 5.3: the parser refuses `pseudonymize` or
-`tokenize` in `restricted`'s `declassifiable_by` and a transform flow naming
+particular, declassifies `restricted`; credentials are denied (the first text
+said "denied or removed", corrected 2026-12-24) and never reversibly
+pseudonymized or tokenized; a DLP pass alone never lowers a class.
+data-policy.md section 5.3: the parser refuses `pseudonymize` or `tokenize` in `restricted`'s `declassifiable_by` and a transform flow naming
 `credentials`, and the engine keeps `restricted` even if such a list reached
 it; section 4.3 states the DLP rule. The parser refuses both kinds today
 (W1-04), so the requirement attaches to the change that accepts them. Threat
@@ -375,6 +387,16 @@ day; a file may still list `redact`, with a lint warning and no effect (gap G75)
 Credentials
 are denied in every mode, `observe` included (s1-12), which the engine does
 already.
+
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** a flow lowered the class of a part when its transform had replaced one hit, although
+the rest of the part still held what gave it its class (P0Ab-1). The class is now
+lowered only if the transform acted on every category of the part, and unknown
+means not lowered (data-policy.md 5.3, pseudonymization-dlp.md 2.3; row P132, gap
+G84). A label that no map names is `restricted` and reported (P0Ab-11; row P133),
+and a classifier that fails denies (P0Ab-10; row P139). A request with a credential
+is denied; no text says "removed" any more. The engine of the command-line tool is
+changed in the same round by separate work; this entry does not say that it is.
 
 **Status:** proposed, awaiting human review
 
@@ -433,6 +455,12 @@ not end an authorization (F39, s1-14), a mapping did not record where its
 surrogate was sent, and clearing a kill switch was undefined (s1-13). An echoed
 surrogate retired its mapping, which ended rehydration at the second turn (F29).
 Sections 2.2.2, 2.2.5, 2.2.6 and 3.1 are corrected.
+
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** the final check of a response halted on every restored value, which would have made
+the function useless and its removal likely (P0Ab-3): pseudonymization-dlp.md 3.5
+defines the expected hit (row P134). Two flows with one transform restore only to
+the sinks that both allow (P0Ab-7).
 
 **Status:** proposed, awaiting human review
 
@@ -538,6 +566,13 @@ failure exit (F15), the memory limits added up to more than a replica has
 failure transitions, section 7.4 reserves memory at admission, and
 privacy-architecture.md section 5.1 limits requests (row P125).
 
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** fields other than message text were not inspected, and the outcome for an unknown
+response member was not stated (P0Ab-6; row P136); a secret detector without a
+longest match did not run in `window` (P0Ab-8): it now forces `buffer-full`; the
+limits exceeded the memory reservation and are corrected; the normalisation rule
+and the text that is released follow one table (adv-14).
+
 **Status:** proposed, awaiting human review
 
 ### PS-05: Strengthen identifier randomness and collision specification
@@ -582,6 +617,11 @@ remain G-CRYPTO items.
 2026-12-23):** the alphabet, the spare bits and the behaviour when the random
 source fails are specified (F30). The AI review had no objection to the
 surrogate generation itself; the human cryptographer decides.
+
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** a mapping was found by a normalised form, so that a lookalike value got the surrogate
+of another and was restored as that one (P0Ab-4). The key is the exact value now
+(pseudonymization-dlp.md 2.2.2; row P135).
 
 **Status:** proposed, awaiting human review
 
@@ -678,6 +718,14 @@ algorithm fields (F19). Sections 2.5.2 and 2.5.3 now reserve number and body
 before signing, reconcile with the anchor store at every start and add a tenth
 invariant and the states `Reserved` and `Halted` (row P126).
 
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** the signer refused every old record, so that an outage or a quiet ledger stopped it
+for good (r1-4, adv-17); it knew the number of open intents and not which they are
+(r1-6); a stream could retire with open intents (adv-18); and after a restore while a
+checkpoint waited for its anchor it could sign the same number again (r1-15). All
+four are changed in vault-and-ledger.md 2.5.2 and 2.5.3: a signature leaves the
+signer only when the anchor has the checkpoint, and every restore needs an operator.
+
 **Status:** proposed, awaiting human review
 
 ### LD-02: Durably log transmission intent before egress
@@ -727,6 +775,12 @@ late results, retries and a refused but durable intent had no rule (F37).
 Section 2.2.1 covers them; the acknowledgement comes from storage that outlives
 the replica.
 
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** the record table lacked fields that the lifecycle uses, the retry reference and the
+late outcome among them (P0Ab-12), and the difference of the times of intent and
+outcome approximated the length of an answer (adv-11). Both are changed in section
+2.2; whole seconds remain visible.
+
 **Status:** proposed, awaiting human review
 
 ### LD-03: Establish checkpoint freshness and anti-rollback verification
@@ -773,6 +827,11 @@ was not verified could pass under `basic` (F40). Section 2.8 judges by the
 longest period in force and carries a retention history; section 2.7.1 has a
 result class for the start, which makes eight classes.
 
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** the verifier said nothing about the records after the last checkpoint (r1-7). They
+have a result class of their own, and under `strong` they must be younger than the
+freshness window (2.7, 2.7.1).
+
 **Status:** proposed, awaiting human review
 
 ### LD-04: Standardize canonical encoding
@@ -815,6 +874,12 @@ domain-tag form of the hash input stays a C11 item.
 2026-12-23):** the errata of RFC 8785 were read by the AI reviewers (standards
 table). The hash input is now exact, with six literal domain tags, and two
 failure classes are added (F26).
+
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** two correct programs could have made different bytes from the same records (P0Ab-12):
+the order of lists, the first `seq`, the genesis objects, the counts, the epochs and
+the input of `policy_hash` are defined, and `stream_set_hash` is removed because it
+had no definition and protected nothing (2.2, 2.4, 2.5.1).
 
 **Status:** proposed, awaiting human review
 
@@ -892,6 +957,11 @@ exception (decision 12).
 2026-12-23):** a tag over a short list of values reveals the value through its
 frequency, without a key (F34); section 2.3 says so. For AWS the reviewers read
 a logging example (standards table).
+
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** object keys that a caller chose reached the permanent record through `field_path`
+(P0Ab-14). A path holds names of the typed model only, and every other member is
+`*` (2.2).
 
 **Status:** proposed, awaiting human review
 
@@ -1065,6 +1135,16 @@ verifies (F8, s1-4); revoked versions were recorded nowhere (F1). Section 1.3.2
 adds the revoked set and a freshness value outside the restored store (row
 P127).
 
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** the review did not accept the correction of finding F8. The reconciliation after a
+joint restore revoked only the versions that the old record did not list, so a
+version that was current or previous at the time of the backup and revoked later
+became usable again (P0Ab-2); and the order of writing the counter and the record was
+open, so that a restore after a crash in between passed (P0Ab-13). Section 1.3.2 now
+makes every version unusable until ledger and provider confirm it, before two
+operators, raises the counter first and denies on any difference. The checkpoint is
+no longer offered as the source of freshness.
+
 **Status:** proposed, awaiting human review
 
 ### VK-03: Define independently destroyable keys for erasure
@@ -1111,6 +1191,11 @@ recoverable blocks, a secret manager's keys and imported key material were
 missing from the hierarchy (F9, F28), and a refused, cancelled or unknown
 deletion had no state (F28). Sections 1.10.1 and 1.10.2 add them. The five
 lifecycle states are unchanged; two failure states are new.
+
+**Second revision of 2026-12-24 (proposal, answers the AI review of
+2026-12-24):** a restored snapshot brought back a document that had been deleted (P0Ab-9). A deletion
+journal outside the store is replayed before a restored store serves anything
+(pseudonymization-dlp.md 10.3, vault-and-ledger.md 1.10; row P138).
 
 **Status:** proposed, awaiting human review
 
