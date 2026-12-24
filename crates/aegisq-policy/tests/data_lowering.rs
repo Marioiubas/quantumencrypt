@@ -236,6 +236,20 @@ fn p0ab_1_a_binding_without_categories_counts_too() {
     assert_eq!(seen(&decide(&p, &facts("eu", vec![part("news")]))), NOT_LOWERED);
 }
 
+/// A flow that another part brings in, and that does not hold on this one,
+/// has no obligation here and removes nothing here, even when it names what
+/// this part has without a name.
+#[test]
+fn p0ab_1_a_flow_of_another_part_lowers_nothing_of_this_one() {
+    let more = "[[source]]\nid = \"all\"\nmatch = { tool = [\"news\"] }\nclass = \"confidential\"\n";
+    let flows = lower("f", "categories = [\"address\", \"uncategorised\"]", "kind = \"redact\"", Some("internal"))
+        + &lower("d", "categories = [\"uncategorised\"]", "kind = \"drop-field\"", None);
+    let p = policy(&(more.to_string() + &flows));
+    let d = decide(&p, &facts("eu", vec![part("news"), part("plain")]));
+    assert_eq!(seen(&d), NOT_LOWERED, "{d:?}");
+    assert_eq!(d.not_lowered, [NotLowered { part: 0, categories: vec!["uncategorised".into()] }]);
+}
+
 /// I-3: what matches only through a detection acts on nothing of the part.
 #[test]
 fn p0ab_1_a_flow_keyed_by_a_detection_lifts_no_deny() {
@@ -252,14 +266,32 @@ fn p0ab_1_a_flow_keyed_by_a_detection_lifts_no_deny() {
 /// longer above it, and the deny is lifted, against I-3.
 #[test]
 fn p0ab_1_a_flow_that_lowers_less_does_not_lift_a_deny() {
-    let flows = lower("f", "categories = [\"address\"]", "kind = \"redact\", categories = [\"address\"]", Some("public"))
+    let at = |m: &str| format!("class = [\"confidential\"], categories = [\"address\"]{m}");
+    let flows = lower("f", &at(""), "kind = \"redact\", categories = [\"address\"]", Some("public"))
         + &flow("u", "categories = [\"uncategorised\"]", "outcome = \"allow\"")
-        + &lower("g", "categories = [\"address\"], detected = [\"email\"]", "kind = \"redact\"", Some("internal"));
+        + &flow("i", "class = [\"internal\"]", "outcome = \"allow\"")
+        + &lower("g", &at(", detected = [\"email\"]"), "kind = \"redact\"", Some("internal"));
     let p = policy(&flows);
     let without = decide(&p, &facts("eu", vec![part("news"), part("plain")]));
     assert_eq!((without.outcome, without.rule()), (Outcome::Deny, engine::CLASS_NOT_LOWERED));
     let with = decide(&p, &facts("eu", vec![hit(part("news"), "email"), part("plain")]));
     assert_eq!((with.outcome, with.rule()), (Outcome::Deny, engine::CLASS_NOT_LOWERED), "{with:?}");
+}
+
+/// What a reroute flow does not hold on stays the matter of this
+/// destination: one more part that is rerouted lifts no deny of the first.
+#[test]
+fn p0ab_1_a_part_that_is_rerouted_does_not_lift_the_deny_of_another() {
+    let flows = lower("f", "categories = [\"pii\"], destination = [\"eu\"]", "kind = \"redact\"", Some("internal"))
+        + &flow("r", "categories = [\"address\"], destination = [\"eu\"]", "reroute_to = \"in\"\noutcome = \"reroute\"")
+        + &flow("t", "categories = [\"pii\", \"address\"], destination = [\"in\"]", "outcome = \"allow\"");
+    let p = policy(&flows);
+    let away = decide(&p, &facts("eu", vec![part("news")]));
+    assert_eq!((away.outcome, away.reroute_to.as_deref()), (Outcome::Reroute, Some("in")), "{away:?}");
+    assert_eq!(seen(&decide(&p, &facts("eu", vec![part("staff")]))), NOT_LOWERED);
+    let both = decide(&p, &facts("eu", vec![part("staff"), part("news")]));
+    assert_eq!(seen(&both), NOT_LOWERED, "{both:?}");
+    assert_eq!(both.not_lowered.iter().map(|n| n.part).collect::<Vec<_>>(), [0], "{both:?}");
 }
 
 /// Conditions 1 and 2: `restricted` data, and a kind the class does not
@@ -690,10 +722,11 @@ fn property_nothing_added_lifts_a_deny() {
 }
 
 /// E-12: every policy of one or two transform flows from a small set, with
-/// or without a flow that allows, and every request of one or two parts: the
-/// class is lowered only as the rule says, written here a third time and
-/// apart; adding a part or a detection lifts no deny; and the engine and the
-/// resolver's model agree (`decide`). `AEGISQ_BOUNDED=full` takes all shapes.
+/// a flow that allows, one that reroutes, or neither, and every request of
+/// one or two parts: the class is lowered only as the rule says, written here
+/// a third time and apart; adding a part or a detection lifts no deny; and the
+/// engine and the resolver's model agree (`decide`). `AEGISQ_BOUNDED=full`
+/// takes all shapes.
 #[test]
 fn bounded_a_class_is_lowered_only_when_all_of_the_data_is() {
     let full = std::env::var("AEGISQ_BOUNDED").is_ok_and(|v| v == "full");
@@ -727,7 +760,10 @@ fn bounded_a_class_is_lowered_only_when_all_of_the_data_is() {
     for (i, a) in kinds.iter().enumerate() {
         requests.extend(kinds[i..].iter().map(|b| vec![a.clone(), b.clone()]));
     }
-    let accept = [String::new(), flow("ok", "categories = [\"pii\", \"address\", \"uncategorised\"]", "outcome = \"allow\"")];
+    let all = "categories = [\"pii\", \"address\", \"uncategorised\"]";
+    let away = flow("away", "categories = [\"address\"], destination = [\"eu\"]", "reroute_to = \"in\"\noutcome = \"reroute\"")
+        + &flow("there", &format!("{all}, destination = [\"in\"]"), "outcome = \"allow\"");
+    let accept = [String::new(), flow("ok", all, "outcome = \"allow\""), away];
     let (mut policies, mut decisions, mut lowered, mut refused, mut pairs) = (0, 0, 0, 0, 0);
     for i in 0..shapes.len() {
         for j in i..shapes.len() {
@@ -787,6 +823,6 @@ fn bounded_a_class_is_lowered_only_when_all_of_the_data_is() {
     }
     println!("policies {policies}, decisions {decisions}, lowered {lowered}, not lowered {refused}, pairs {pairs}");
     assert_eq!(shapes.len(), if full { 96 } else { 24 });
-    assert!(policies == shapes.len() * (shapes.len() + 1) && decisions == policies * 27, "{policies} {decisions}");
+    assert!(policies == shapes.len() * (shapes.len() + 1) / 2 * 3 && decisions == policies * 27, "{policies} {decisions}");
     assert!(lowered >= 100 && refused >= 1_000 && pairs >= 1_000, "{lowered} {refused} {pairs}");
 }

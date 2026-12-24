@@ -775,11 +775,15 @@ mod model {
                     v.unnamed = Class::Restricted;
                     views.push(v);
                 }
-                views.iter_mut().filter(|v| stays(v)).all(|v| {
+                views.iter().filter(|v| stays(v)).all(|v| {
+                    // What has no name is asked for as `uncategorised`, but
+                    // a flow that holds only through that category has no
+                    // obligation on the part (S-7.2): `meets` reads the view.
+                    let mut asked = v.categories.clone();
                     if v.unnamed > to {
-                        v.categories.insert("uncategorised".into());
+                        asked.insert("uncategorised".into());
                     }
-                    v.categories.iter().all(|c| applied.iter().any(|fl| meets(fl, v) && removes(fl, c)))
+                    asked.iter().all(|c| applied.iter().any(|fl| meets(fl, v) && removes(fl, c)))
                 })
             })
         }

@@ -797,8 +797,9 @@ fn a_flow_keyed_by_one_detection_does_not_cover_another() {
     // of a whole request, which can carry several detections. A flow whose
     // match names only `email` covers a set with `email` but not one that
     // also has `phone` (mutation testing: `flow_covers_detected` replaced
-    // with `true`; in `parts_covered` each detection view holds a single
-    // detection, which the matching flows always name).
+    // with `true`; when the engine judges a request part by part, each
+    // detection view holds a single detection, which the matching flows always
+    // name).
     let p = sources_org(
         "[[detector]]\nname = \"email\"\nraises_to = \"confidential\"\n\
          [[detector]]\nname = \"phone\"\nraises_to = \"confidential\"\n\
