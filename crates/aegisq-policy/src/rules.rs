@@ -1652,8 +1652,8 @@ pub struct ReportInfo {
     /// Version of AegisQ that wrote the report.
     pub version: String,
     /// Whether the scan behind the report was complete. Absent when the
-    /// report does not say (written before AegisQ 1.1, by a live probe or by
-    /// another tool).
+    /// report does not say (written before AegisQ 1.1 or by another
+    /// tool).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<EvidenceCoverage>,
     /// Where the `aegisq.toml` that names the scopes came from. Absent when
@@ -1715,10 +1715,7 @@ impl PolicyCheck {
             warnings.push(format!("the report is from an incomplete scan, so the result is inconclusive: {}", c.why()));
         }
         if report.coverage.is_none() {
-            warnings.push(
-                "the report does not say whether its scan was complete (written before AegisQ 1.1, by a live probe or by another tool)"
-                    .into(),
-            );
+            warnings.push("the report does not say whether its scan was complete (written before AegisQ 1.1 or by another tool)".into());
         }
         let scoped = rules.scoped_rules().len();
         if scoped > 0 && report.policy_origin == Some(PolicyOrigin::ScannedTree) {

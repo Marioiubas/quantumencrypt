@@ -6,7 +6,9 @@
 //! What is masked: both values in full, and any part of at least [`PIECE`]
 //! characters, whatever the case. An encoded, reversed or otherwise changed
 //! copy is not recognised, nor is a shorter part, unless the text was cut off
-//! in the middle of the value.
+//! in the middle of the value and says so with `…` or `...`. A text cut
+//! without that mark, such as an SSH banner at its 256 bytes, can show up to
+//! seven characters of a value.
 
 use crate::socks::{self, Credentials};
 use aegisq_core::untrusted::{is_unsafe_char, REDACTED};

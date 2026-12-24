@@ -1,11 +1,11 @@
 //! `aegisq probe`: allow-listed live TLS and SSH probing.
 
-use super::{emit, now_utc, parse_priority, resolve_policy, OutputArgs, PolicyArgs};
+use super::{emit, gate, gate_status, now_utc, parse_priority, resolve_policy, Incomplete, OutputArgs, PolicyArgs};
 use aegisq_core::untrusted::{json_document, safe_name};
 use aegisq_policy::assess_all;
 use aegisq_probe::allow::{AllowList, AllowListError};
-use aegisq_probe::Contact;
-use aegisq_report::Report;
+use aegisq_probe::{Contact, Gap, GapKind};
+use aegisq_report::{Coverage, CoverageItem, Report, Scope};
 use anyhow::{bail, Context, Result};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,18 @@ pub struct ProbeArgs {
     /// before anything is contacted; see docs/ALLOWLIST.md.
     #[arg(long, value_name = "FILE")]
     audit_log: Option<PathBuf>,
+    /// Exit with status 1 if the probe is incomplete: a target that could not
+    /// be checked, or a question about it that got no answer. Implied by
+    /// --fail-on. The report says what was not determined in every format
+    /// either way.
+    #[arg(long)]
+    fail_on_incomplete: bool,
+    /// With --fail-on, do not fail because the probe is incomplete: for
+    /// advisory runs only. Findings at or above the threshold still fail.
+    /// The report still says the probe is incomplete and its evidence
+    /// inconclusive: this is never a pass.
+    #[arg(long, requires = "fail_on", conflicts_with = "fail_on_incomplete")]
+    allow_incomplete: bool,
     #[command(flatten)]
     out: OutputArgs,
     #[command(flatten)]
@@ -69,6 +81,7 @@ pub fn run(a: ProbeArgs) -> Result<ExitCode> {
         eprintln!("aegisq: warning: {w}");
     }
     let subject = a.allow_list.file_stem().map(|n| format!("live probe ({})", n.to_string_lossy())).unwrap_or_else(|| "live probe".into());
+    let coverage = coverage(targets.len(), &result.gaps);
     let assessed = assess_all(result.findings, &policy);
     let mut report = Report::new(
         subject,
@@ -80,9 +93,43 @@ pub fn run(a: ProbeArgs) -> Result<ExitCode> {
         result.warnings,
     );
     // `probe` reads only a file named with --config.
-    report = report.with_policy_origin(aegisq_policy::PolicyOrigin::NamedFile);
+    report = report.with_policy_origin(aegisq_policy::PolicyOrigin::NamedFile).with_coverage(coverage);
     report.live_probe = true;
-    emit(&report, &a.out, false)
+    let incomplete = Incomplete { fail: a.fail_on_incomplete, allow: a.allow_incomplete };
+    let gate = gate(&report, &a.out, incomplete)?;
+    report = report.with_gate(gate);
+    let code = emit(&report, &a.out, false)?;
+    Ok(gate_status(&report, code, incomplete))
+}
+
+/// What the probe asks of its `targets`, and what got no answer: one line for
+/// each target with gaps, which starts with the target, as `aegisq diff`
+/// expects.
+fn coverage(targets: usize, gaps: &[Gap]) -> Coverage {
+    let scope = Scope {
+        statement: format!(
+            "{targets} allow-listed endpoint(s), each at one address and as seen from this host. TLS: the probe's five \
+             key-exchange groups, a PQ-capable client, TLS 1.2, for `tls` targets TLS 1.0 and 1.1, and the certificates \
+             presented. SSH: the version banner and the algorithm lists. Not tested: other groups and cipher suites, \
+             SSL 3.0, and TLS 1.0 and 1.1 after STARTTLS."
+        ),
+        ..Scope::default()
+    };
+    let mut items: Vec<CoverageItem> = Vec::new();
+    // The gaps of a target follow one another.
+    for of_target in gaps.chunk_by(|a, b| a.target == b.target) {
+        let worst = of_target.iter().map(|g| g.kind).min().unwrap_or(GapKind::Target);
+        let kind = match worst {
+            GapKind::Target => "target-not-checked",
+            GapKind::Check => "check-not-determined",
+            GapKind::Certificate => "certificate-not-read",
+            GapKind::Names => "names-not-read",
+        };
+        let why: Vec<&str> = of_target.iter().map(|g| g.detail.as_str()).collect();
+        let detail = format!("{}: {}", of_target[0].target, why.join("; "));
+        items.push(CoverageItem { kind: kind.into(), count: of_target.len(), detail, declared_by: None });
+    }
+    Coverage::new(scope, items, Vec::new())
 }
 
 /// The `--audit-log` file: append-only JSON lines (docs/ALLOWLIST.md, "Audit

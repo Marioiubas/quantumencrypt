@@ -8,7 +8,7 @@
       "$ref": "#/$defs/Assumptions"
     },
     "coverage": {
-      "description": "What a file scan analysed and what it left out (`aegisq scan`).\nAbsent for live probes. When `complete` is false, the absence of a\nfinding says nothing about what was left out.",
+      "description": "What a file scan analysed and what it left out (`aegisq scan`), or\nwhat a live probe could not determine (`aegisq probe`, since 1.1).\nWhen `complete` is false, the absence of a finding says nothing about\nwhat was left out.",
       "anyOf": [
         {
           "$ref": "#/$defs/Coverage"

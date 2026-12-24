@@ -227,9 +227,10 @@ pub struct Report {
     #[schemars(extend("type" = "object"))]
     pub stats: serde_json::Value,
     pub warnings: Vec<String>,
-    /// What a file scan analysed and what it left out (`aegisq scan`).
-    /// Absent for live probes. When `complete` is false, the absence of a
-    /// finding says nothing about what was left out.
+    /// What a file scan analysed and what it left out (`aegisq scan`), or
+    /// what a live probe could not determine (`aegisq probe`, since 1.1).
+    /// When `complete` is false, the absence of a finding says nothing about
+    /// what was left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<Coverage>,
     /// The findings come from live network probes (`aegisq probe`), not files.

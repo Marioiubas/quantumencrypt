@@ -33,8 +33,8 @@
 //!
 //! The reply is read with a bound: the 5-byte record header, then at most
 //! [`MAX_RECORD`] bytes of record body, and only when the header announces no
-//! more than that. Every answer that is not a clear "accepted" or "not
-//! accepted" (an alert other than `protocol_version`, a closed or reset
+//! more than that. Every answer that is not a clear "accepted", "not
+//! accepted" or an older version instead (an alert other than `protocol_version`, a closed or reset
 //! connection, a timeout, a truncated or oversized record, anything that is
 //! not TLS) is [`Verdict::Unknown`] with a reason built from fixed text and
 //! numbers only, never from the server's bytes. One alert is read past: a
@@ -138,15 +138,49 @@ impl Version {
     }
 }
 
+/// The older version a server chose, read from its ServerHello.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Older {
+    /// On the wire: SSL 3.0 (0x0300) to TLS 1.2 (0x0303).
+    pub version: u16,
+    /// The IANA name of the cipher suite chosen, or its number if no
+    /// ClientHello of the probe offers it.
+    pub cipher: String,
+}
+
+impl Older {
+    fn new(version: u16, suite: u16) -> Self {
+        let known = OFFERED_SUITES.iter().chain(crate::tls12::OFFERED_SUITES).find(|(id, _)| *id == suite);
+        Older { version, cipher: known.map_or_else(|| format!("cipher suite 0x{suite:04x}"), |(_, n)| (*n).to_string()) }
+    }
+
+    /// "SSL 3.0" to "TLS 1.2", for text.
+    pub fn label(&self) -> String {
+        version_name(self.version)
+    }
+
+    /// The name in `ProtocolInfo::weak_versions`; none for TLS 1.2.
+    pub fn weak_name(&self) -> Option<&'static str> {
+        match self.version {
+            0x0300 => Some("SSLv3"),
+            0x0301 => Some(Version::Tls10.weak_name()),
+            0x0302 => Some(Version::Tls11.weak_name()),
+            _ => None,
+        }
+    }
+}
+
 /// What one ClientHello showed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// The server answered with a ServerHello for the offered version, choosing
     /// `cipher` (the IANA name of an offered suite).
     Accepted { cipher: String },
-    /// The server refused the version: a `protocol_version` alert, or a
-    /// ServerHello for a lower version.
+    /// The server refused what was offered with an alert that says so.
     NotAccepted(String),
+    /// The server chose an older version. It does not accept the one offered,
+    /// and it has shown that it uses the older one.
+    Older(Older),
     /// Could not tell; the reason says why.
     Unknown(String),
 }
@@ -166,6 +200,14 @@ pub struct LegacyObservation {
 impl LegacyObservation {
     pub fn verdict(&self, v: Version) -> Option<&Verdict> {
         self.results.iter().find(|(x, _)| *x == v).map(|(_, r)| r)
+    }
+
+    /// The older versions chosen, with the version offered.
+    pub fn older(&self) -> impl Iterator<Item = (Version, &Older)> {
+        self.results.iter().filter_map(|(v, r)| match r {
+            Verdict::Older(o) => Some((*v, o)),
+            _ => None,
+        })
     }
 
     /// The versions accepted, with the cipher suite each ServerHello chose.
@@ -257,6 +299,17 @@ fn alert_name(d: u8) -> &'static str {
     }
 }
 
+/// Why there was no connection for a check. The probe's own errors (its time
+/// budget, a proxy, STARTTLS) say what failed; the operating system's do not.
+pub(crate) fn no_connection(e: &std::io::Error) -> String {
+    let why = aegisq_core::finding::redact(&e.to_string());
+    if e.get_ref().is_some() {
+        why
+    } else {
+        format!("could not connect: {why}")
+    }
+}
+
 fn io_reason(e: &std::io::Error) -> String {
     match e.kind() {
         ErrorKind::TimedOut | ErrorKind::WouldBlock => "no reply within the timeout".into(),
@@ -342,36 +395,64 @@ fn read_reply(offer: &Offer, r: &mut dyn Read, warned: bool) -> Verdict {
     server_hello(offer, &body)
 }
 
-/// Judge the body of a handshake record that should start with a ServerHello.
-fn server_hello(offer: &Offer, body: &[u8]) -> Verdict {
-    let unknown = |s: String| Verdict::Unknown(s);
-    let truncated = || unknown("truncated ServerHello".into());
-    let Some(&msg_type) = body.first() else { return truncated() };
+/// The version and cipher suite of the ServerHello that `body`, the body of a
+/// handshake record, should start with; or why it cannot be read.
+fn chosen(body: &[u8]) -> Result<(u16, u16), String> {
+    let truncated = || "truncated ServerHello".to_string();
+    let &msg_type = body.first().ok_or_else(truncated)?;
     if msg_type != 2 {
-        return unknown(format!("the first handshake message (type {msg_type}) is not a ServerHello"));
+        return Err(format!("the first handshake message (type {msg_type}) is not a ServerHello"));
     }
     // type(1) length(3) version(2) random(32) session_id_len(1)
-    let Some(fixed) = body.get(..39) else { return truncated() };
+    let fixed = body.get(..39).ok_or_else(truncated)?;
     let msg_len = (usize::from(fixed[1]) << 16) | (usize::from(fixed[2]) << 8) | usize::from(fixed[3]);
     let version = u16::from_be_bytes([fixed[4], fixed[5]]);
     let sid_len = usize::from(fixed[38]);
     if sid_len > 32 {
-        return unknown(format!("malformed ServerHello (session ID of {sid_len} bytes)"));
+        return Err(format!("malformed ServerHello (session ID of {sid_len} bytes)"));
     }
     // version, random, session ID length and ID, cipher suite, compression.
     if msg_len < 2 + 32 + 1 + sid_len + 2 + 1 {
-        return unknown(format!("malformed ServerHello (length {msg_len})"));
+        return Err(format!("malformed ServerHello (length {msg_len})"));
     }
-    let Some(suite) = body.get(39 + sid_len..39 + sid_len + 2) else { return truncated() };
+    let suite = body.get(39 + sid_len..39 + sid_len + 2).ok_or_else(truncated)?;
     let suite = u16::from_be_bytes([suite[0], suite[1]]);
     if version >> 8 != 3 {
-        return unknown(format!("the ServerHello names {}, which is not TLS", version_name(version)));
+        return Err(format!("the ServerHello names {}, which is not TLS", version_name(version)));
     }
+    Ok((version, suite))
+}
+
+/// How much of a reply [`older_version`] needs: a warning alert, a record
+/// header and a ServerHello up to its cipher suite.
+pub(crate) const REPLY_START: usize = 7 + 5 + 39 + 32 + 2;
+
+/// The version up to TLS 1.2 that the server chose, from the `start` of what
+/// it sent, for a handshake that rustls gave up. rustls does not say which
+/// version it was. TLS 1.3 names 1.2 in this field, too.
+pub(crate) fn older_version(start: &[u8]) -> Option<Older> {
+    // An unrecognized_name warning, as in `read_reply`.
+    let record = match start {
+        [21, 3, _, 0, 2, 1, 112, rest @ ..] => rest,
+        _ => start,
+    };
+    let [22, 3, _, _, _, body @ ..] = record else { return None };
+    let (version, suite) = chosen(body).ok()?;
+    (version <= 0x0303).then(|| Older::new(version, suite))
+}
+
+/// Judge the body of a handshake record that should start with a ServerHello.
+fn server_hello(offer: &Offer, body: &[u8]) -> Verdict {
+    let unknown = |s: String| Verdict::Unknown(s);
+    let (version, suite) = match chosen(body) {
+        Ok(x) => x,
+        Err(why) => return unknown(why),
+    };
     if version > offer.version {
         return unknown(format!("the server chose {}, above the {} offered (a protocol violation)", version_name(version), offer.label));
     }
     if version < offer.version {
-        return Verdict::NotAccepted(format!("the server chose {} instead of {}", version_name(version), offer.label));
+        return Verdict::Older(Older::new(version, suite));
     }
     match offer.suites.iter().find(|(id, _)| *id == suite) {
         Some((_, name)) => Verdict::Accepted { cipher: (*name).to_string() },
@@ -434,7 +515,7 @@ pub(crate) fn deadline(s: &TcpStream) -> Instant {
 pub fn probe_version(version: Version, host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> Verdict {
     match connect() {
         Ok(s) => exchange(&version.offer(), host, s),
-        Err(e) => Verdict::Unknown(format!("could not connect: {}", aegisq_core::finding::redact(&e.to_string()))),
+        Err(e) => Verdict::Unknown(no_connection(&e)),
     }
 }
 
@@ -526,10 +607,10 @@ mod tests {
         rec.extend([0, 0x00, 0x2f, 0]);
         assert_eq!(judge(Version::Tls10, &rec), Verdict::Accepted { cipher: "TLS_RSA_WITH_AES_128_CBC_SHA".into() });
         // The same, offered TLS 1.1: the server chose TLS 1.0.
-        assert!(matches!(judge(Version::Tls11, &rec), Verdict::NotAccepted(w) if w == "the server chose TLS 1.0 instead of TLS 1.1"));
+        assert!(matches!(judge(Version::Tls11, &rec), Verdict::Older(o) if o.weak_name() == Some("TLSv1.0")));
         // An SSL 3.0 answer is not TLS 1.0 acceptance.
         rec[10] = 0;
-        assert!(matches!(judge(Version::Tls10, &rec), Verdict::NotAccepted(w) if w.contains("SSL 3.0")));
+        assert!(matches!(judge(Version::Tls10, &rec), Verdict::Older(o) if o.weak_name() == Some("SSLv3")));
     }
 
     #[test]

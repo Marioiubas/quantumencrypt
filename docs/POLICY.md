@@ -39,7 +39,7 @@ A report says under `coverage` whether its scan analysed everything in its decla
 
 The report's words have to agree. A report that calls its scan complete and at the same time gives an evidence status other than `complete-for-declared-scope`, or lists failures, is read as incomplete, and one whose summary counts other numbers of findings than it lists gets a warning.
 
-A report that does not say (written before AegisQ 1.1, by `aegisq probe` or by another tool) is evaluated as before. Nobody can tell from it whether the scan was complete, so every format carries a warning that says so, and the check may pass all the same.
+A report that does not say (written before AegisQ 1.1 or by another tool) is evaluated as before. Nobody can tell from it whether the scan was complete, so every format carries a warning that says so, and the check may pass all the same.
 
 ### Scopes and the scanned tree
 

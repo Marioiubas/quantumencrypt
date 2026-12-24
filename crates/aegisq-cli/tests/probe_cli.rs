@@ -266,7 +266,7 @@ fn an_unwritable_audit_log_stops_the_run_before_any_contact() {
 /// and a `failed` audit line, makes no finding, and exits 0 (a target that
 /// fails is not a gate), also with `--fail-on`.
 #[test]
-fn a_refused_smtp_starttls_is_a_warning_and_exit_0() {
+fn a_refused_smtp_starttls_is_a_warning_and_fails_the_gate() {
     let dir = tempfile::tempdir().unwrap();
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
@@ -287,7 +287,7 @@ fn a_refused_smtp_starttls_is_a_warning_and_exit_0() {
     let log = dir.path().join("audit.jsonl");
     let out = aegisq(&["probe", "--allow-list", &list, "--format", "json", "--fail-on", "low", "--audit-log", log.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert_eq!(out.status.code(), Some(1), "{err}");
     let warning = format!("warning: smtp-starttls://127.0.0.1:{port} (127.0.0.1): STARTTLS refused: not advertised in the EHLO reply");
     assert!(err.contains(&warning), "{err}");
     let r: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -368,4 +368,102 @@ fn an_error_in_the_allow_list_does_not_repeat_its_values() {
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains("allow-list") && !err.contains("tr0ub4dor"), "{err}");
     }
+}
+
+// --- U6b-6: a target that could not be checked ---------------------------------------
+
+/// `probe --fail-on` exited 0 when nothing could be checked. The flags are
+/// those of `scan`.
+#[test]
+fn an_unchecked_target_fails_the_gate_as_an_incomplete_scan_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let good = fake_sshd("mlkem768x25519-sha256");
+    let list = allow_list(dir.path(), &[(good, "ssh"), (closed, "tls")]);
+    let checked = format!("ssh://127.0.0.1:{good}");
+    let run = |more: &[&str]| {
+        let out = aegisq(&[&["probe", "--allow-list", &list, "--format", "json"], more].concat());
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (out.status.code(), report, String::from_utf8(out.stderr).unwrap())
+    };
+    for (flags, code, outcome) in [
+        (&[][..], 0, "not-gated"),
+        (&["--fail-on", "critical"], 1, "tripped"),
+        (&["--fail-on-incomplete"], 1, "tripped"),
+        (&["--fail-on", "critical", "--allow-incomplete"], 0, "inconclusive"),
+    ] {
+        let (status, r, err) = run(flags);
+        assert_eq!(status, Some(code), "{flags:?}: {err}");
+        let c = &r["coverage"];
+        assert_eq!((&c["complete"], &c["evidence_status"]), (&Value::from(false), &Value::from("inconclusive")), "{c}");
+        assert_eq!(c["gate"]["outcome"], outcome, "{flags:?}: {c}");
+        let failures = c["coverage_failures"].as_array().unwrap();
+        assert_eq!(failures.len(), 1, "{c}");
+        assert_eq!(failures[0]["kind"], "target-not-checked");
+        assert!(failures[0]["detail"].as_str().unwrap().starts_with(&format!("tls://127.0.0.1:{closed}: ")), "{c}");
+        assert!(err.contains("incomplete probe, the evidence is inconclusive"), "{err}");
+    }
+    // The control: every target checked, and the same gate passes.
+    for flags in [&["--fail-on", "critical"][..], &["--fail-on-incomplete"]] {
+        let (status, r, err) = run(&[flags, &[&checked]].concat());
+        assert_eq!(status, Some(0), "{err}");
+        assert_eq!(r["coverage"]["gate"]["outcome"], "passed-for-declared-scope", "{}", r["coverage"]);
+    }
+    // A finding still fails an advisory run.
+    assert_eq!(run(&["--fail-on", "info", "--allow-incomplete"]).0, Some(1));
+    // Advisory without a gate, and both at once, are refused as in `scan`.
+    assert_eq!(run(&["--allow-incomplete"]).0, Some(2));
+    assert_eq!(run(&["--fail-on", "low", "--allow-incomplete", "--fail-on-incomplete"]).0, Some(2));
+    // Every format says it.
+    for format in ["text", "markdown", "sarif", "cbom"] {
+        let out = aegisq(&["probe", "--allow-list", &list, "--format", format]);
+        let shown = String::from_utf8(out.stdout).unwrap();
+        // Markdown escapes the first colon.
+        assert!(shown.contains(&format!("//127.0.0.1:{closed}: ")) && shown.contains("nconclusive"), "{format}: {shown}");
+    }
+}
+
+/// `diff` called everything resolved about a target that the later probe did
+/// not reach, or was not asked about.
+#[test]
+fn diff_does_not_call_an_unchecked_target_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
+    let (a, b) = (fake_sshd("curve25519-sha256"), fake_sshd("curve25519-sha256"));
+    let probe = |entries: &[(u16, &str)], name: &str| {
+        let list = allow_list(dir.path(), entries);
+        let (json, cbom) = (path(&format!("{name}.json")), path(&format!("{name}.cbom.json")));
+        let out = aegisq(&["probe", "--allow-list", &list, "--json", &json, "--cbom", &cbom]);
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    probe(&[(a, "ssh"), (b, "ssh")], "both");
+    probe(&[(a, "ssh")], "one");
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    // The same report as if b had been down.
+    probe(&[(a, "ssh"), (gone, "ssh")], "down");
+    for kind in ["json", "cbom.json"] {
+        let down = std::fs::read_to_string(path(&format!("down.{kind}"))).unwrap();
+        std::fs::write(path(&format!("down.{kind}")), down.replace(&gone.to_string(), &b.to_string())).unwrap();
+        for after in ["one", "down"] {
+            let args = ["diff", &path(&format!("both.{kind}")), &path(&format!("{after}.{kind}")), "--format", "json"];
+            let out = aegisq(&args);
+            let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(d["counts"]["resolved"], 0, "{kind} {after}: {d}");
+            let said = format!(
+                "not counted as resolved, because it does not show that their probe targets were checked in full: ssh://127.0.0.1:{b}."
+            );
+            assert!(d["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(&said)), "{kind} {after}: {d}");
+            let gated = aegisq(&[&args[..], &["--fail-on-new", "low"]].concat());
+            assert_eq!(gated.status.code(), Some(if after == "down" { 1 } else { 0 }), "{kind} {after}");
+        }
+    }
+    // The control: b was checked, and its classical key exchange is gone.
+    let hybrid = fake_sshd("mlkem768x25519-sha256");
+    probe(&[(a, "ssh"), (hybrid, "ssh")], "migrated");
+    let migrated = std::fs::read_to_string(path("migrated.json")).unwrap();
+    std::fs::write(path("migrated.json"), migrated.replace(&hybrid.to_string(), &b.to_string())).unwrap();
+    let out = aegisq(&["diff", &path("both.json"), &path("migrated.json"), "--format", "json"]);
+    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(d["counts"]["resolved"], 1, "{d}");
+    assert!(d["warnings"].as_array().unwrap().is_empty(), "{d}");
 }

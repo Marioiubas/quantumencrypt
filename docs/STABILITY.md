@@ -40,7 +40,7 @@ feature sets is pinned in `help/<command>@<features>.txt` where it differs.
 | Code | Meaning |
 |---|---|
 | 0 | Success: nothing tripped a gate. |
-| 1 | A gate tripped: `--fail-on` (for `scan`, a finding at or above it, or an incomplete scan unless `--allow-incomplete`), `scan --fail-on-incomplete`, `diff --fail-on-new` or a `policy check` violation (for both, also an input from an incomplete scan unless `--allow-incomplete`), a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
+| 1 | A gate tripped: `--fail-on` (a finding at or above it, or an incomplete scan or probe unless `--allow-incomplete`), `--fail-on-incomplete` (`scan`, `probe`), `diff --fail-on-new` or a `policy check` violation (for both, also an input from an incomplete scan unless `--allow-incomplete`), a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
 | 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an input under `--require-signed` that is unsigned, signed by another signer than the one named, or out of order, and a rule file pinned with `--policy-sha256` whose rules select by scopes from the scanned tree. |
 
 `aegisq --help` prints this table. Enforced by `cli_contract.rs` (one case
@@ -79,6 +79,16 @@ a rule whose `scope` the scan did not have. A check that would take more than
 the limit of work in [POLICY.md](POLICY.md#limits-and-threats) exits 2 as well
 (U9b-4). Without a pin, the first two only warn. **The owner has not yet
 approved these three exceptions.**
+
+**Exception: `probe --fail-on` and targets that were not checked (1.1).**
+From 1.1, `aegisq probe --fail-on X` exits 1 when a target, or a part of it,
+could not be checked, unless `--allow-incomplete` is given; 1.0 exited 0 with
+a warning, even when no target was reached. The second AI review
+(2026-12-24, U6b-6) found it. The owner's approval of this exception is
+to be recorded here before the release.
+`crates/aegisq-cli/tests/probe_cli.rs` pins the behaviour, and
+[MIGRATING.md](MIGRATING.md#110-probe---fail-on-also-fails-on-an-incomplete-probe)
+says what to do.
 
 **Exception: known-answer tests that did not run (1.1).** `aegisq bench kat`
 exits 2 from 1.1 on, instead of 0, when a vector set that the manifest of the
