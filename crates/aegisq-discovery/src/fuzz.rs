@@ -41,7 +41,12 @@ fn check_findings(findings: &[Finding]) {
         assert!(e.chars().count() <= 160, "evidence longer than 160 characters: {e:?}");
         assert!(!has_secret_like_run(e), "evidence is not redacted: {e:?}");
         let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
-        assert_eq!(private, f.detector == "pem.private-key", "private-key finding from detector {}", f.detector);
+        assert_eq!(
+            private,
+            matches!(f.detector.as_str(), "pem.private-key" | "der.private-key"),
+            "private-key finding from detector {}",
+            f.detector
+        );
     }
 }
 
@@ -95,10 +100,9 @@ fn check_no_body_leak(text: &str, findings: &[Finding]) {
     }
 }
 
-/// `material::scan_der`: DER certificates.
+/// `material::scan_der`: DER certificates and keys.
 pub fn fuzz_der(data: &[u8]) {
     let findings = material::scan_der("fuzz.der", data, NOW);
-    assert!(findings.len() <= 1);
     check_findings(&findings);
 }
 
@@ -501,6 +505,7 @@ fn check_jar_findings(findings: &[Finding]) {
                 };
                 assert!(header.ends_with("PRIVATE KEY-----") && header.matches("-----").count() == 2, "evidence {e:?}");
             }
+            "der.private-key" => assert!(private && e.contains(" (DER), ") || e.contains(", DER), "), "evidence {e:?}"),
             "jar.keystore" => assert!(e.ends_with("at offset 0)") && private, "key store evidence {e:?}"),
             d => assert!(!private, "private-key finding from detector {d}"),
         }
@@ -875,13 +880,10 @@ mod tests {
     #[should_panic(expected = "reached a finding")]
     fn the_body_check_catches_a_leak() {
         let body = "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v";
-        let leaked = Finding::new(
-            AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format: body.into() },
-            None,
-            Usage::Unknown,
-            Location { path: "k".into(), line: Some(1) },
-            "pem.private-key",
-        );
+        let mut leaked =
+            Finding::new(AssetKind::Algorithm, None, Usage::Unknown, Location { path: "k".into(), line: Some(1) }, "pem.private-key");
+        // Set afterwards: `Finding::new` masks it.
+        leaked.asset = AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format: body.into() };
         check_no_body_leak(&format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n"), &[leaked]);
     }
 
@@ -1021,14 +1023,15 @@ mod tests {
         // bug copied into a library finding's note.
         let body = "MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v";
         let text = format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n");
-        let leaked = Finding::new(
+        let mut leaked = Finding::new(
             AssetKind::Algorithm,
             None,
             Usage::Unknown,
             Location { path: "k".into(), line: None },
             crate::binary::elf_pe::DETECTOR_LIBRARY,
-        )
-        .with_note(format!("imports: {body}"));
+        );
+        // Not through `with_note`, which masks it.
+        leaked.notes.push(format!("imports: {body}"));
         check_binary_findings(&text, &[leaked]);
     }
 

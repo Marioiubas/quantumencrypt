@@ -1,7 +1,7 @@
 //! The discovery data model: what was found, where, and with what confidence.
 
 use crate::algorithm::Algorithm;
-use crate::untrusted::{safe_field, safe_identifier, safe_message, safe_name, MAX_NAME};
+use crate::untrusted::{redact_from, safe_field, safe_identifier, safe_message, safe_name, MAX_NAME};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -254,6 +254,13 @@ impl Finding {
 
     pub fn with_evidence(mut self, e: &str) -> Self {
         self.evidence = redact(e);
+        self
+    }
+
+    /// [`Self::with_evidence`] for the part of `text` from byte `start` on,
+    /// so that a secret the excerpt would start in the middle of is seen.
+    pub fn with_evidence_from(mut self, text: &str, start: usize) -> Self {
+        self.evidence = redact_from(text, start);
         self
     }
 

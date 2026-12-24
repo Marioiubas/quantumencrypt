@@ -104,6 +104,7 @@ fn algorithms_and_code_stay_readable() {
         "token_signing_alg = \"HS256\"",
         "password_hash = hashlib.md5(password).hexdigest()",
         "secret = os.environ[\"X\"]",
+        "key customer-token-signing: kty = \"EC\", crv = \"P-256K\"",
         "customer_master_key_spec = \"ECC_NIST_P256\"",
         "key: \"AES\"",
         "const jwt = require('jsonwebtoken'); jwt.sign(claims, key, { algorithm: 'RS256' })",
@@ -140,6 +141,16 @@ fn algorithms_and_code_stay_readable() {
 }
 
 #[test]
+fn algorithm_text_is_names_and_sizes_only() {
+    for s in ["AES/GCM/NoPadding", "SHA256withECDSA", "P-256", "2048", "65537", "1.3.132.0.34", "ES256", "x25519", "ECDHE+AESGCM:!aNULL"] {
+        assert!(is_algorithm_text(s), "{s}");
+    }
+    for s in ["", "tiger-lily", "482913", "a b c d", "AES-tigerlily", "Zq7k3m9x2wF", "p4ssw0rd", "MD5 \u{202e}"] {
+        assert!(!is_algorithm_text(s), "{s}");
+    }
+}
+
+#[test]
 fn a_message_keeps_a_digest_and_an_excerpt_does_not() {
     let d = "sha256:9513247648b49a6aa22cd4a4e284e6ca381518d074b406f0c414adf4353fd51e";
     assert_eq!(safe_message(d), d);
@@ -154,6 +165,7 @@ fn an_excerpt_that_starts_inside_a_secret_shows_none_of_it() {
         let out = redact_from(s, start);
         assert_gone(&out, "QUVHSVNRLUZBS0UtS0VZLUJPRFktTk9ULUEtS0VZ", s);
     }
+    assert_eq!(redact("key mrk-0123456789abcdef0123456789abcdef: SM2"), "key mrk-[REDACTED]: SM2");
     // And one that is cut inside a secret.
     let long = format!("{} {}", "x ".repeat(2020), "QUVHSVNRLUZBS0UtS0VZLUJPRFktTk9ULUEtS0VZ".repeat(8));
     assert!(!redact_from(&long, 3900).contains("QUVH"));

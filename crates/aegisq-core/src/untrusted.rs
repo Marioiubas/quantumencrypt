@@ -39,7 +39,9 @@
 //! recognised.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 /// The most characters [`safe_name`] keeps.
 pub const MAX_NAME: usize = 256;
@@ -819,7 +821,7 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
         }
         let after_name = at;
         // A type between the name and `=`: `char key[] =`, `var key string =`.
-        if let Some(eq) = after_type(b, at) {
+        if let Some(eq) = after_type(b, at).filter(|&eq| matches!(b[at], b' ' | b'[') && !b[at..eq].contains(&b':')) {
             at = eq;
         }
         at = skip_spaces(b, at);
@@ -837,8 +839,9 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
         }
         let env = at == after_name && b[at] == b'=';
         at += op;
-        // `key: &str = "..."`, `key: string = "..."`.
-        if let Some(eq) = Some(at).filter(|_| b[at - 1] == b':').and_then(|t| after_type(b, t)) {
+        // `key: &str = "..."`, `key: string = "..."`. A name with a hyphen has
+        // no type: `key token-signing: kty = "EC"`.
+        if let Some(eq) = (b[at - 1] == b':' && !name.contains('-')).then_some(at).and_then(|t| after_type(b, t)) {
             at = eq + 1;
         }
         at = skip_spaces(b, at);
@@ -1008,7 +1011,7 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
                 at = part.end + 1;
                 let random = p.len() >= MIN_RANDOM && is_random(p);
                 if random {
-                    parts.push(part);
+                    parts.push(after_kind(s, part));
                 }
                 random || is_words(p)
             });
@@ -1042,6 +1045,18 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
                 }
             }
         }
+    }
+}
+
+/// `run` without the `mrk-` of a hexadecimal identifier, which says what the
+/// rest names.
+fn after_kind(s: &str, run: Range<usize>) -> Range<usize> {
+    let r = &s[run.clone()];
+    let kind = r.bytes().take_while(u8::is_ascii_lowercase).count();
+    let hex = |h: &str| h.len() >= 32 && h.bytes().all(|b| b.is_ascii_hexdigit());
+    match r[kind..].strip_prefix('-') {
+        Some(id) if (1..=5).contains(&kind) && hex(id) => run.start + kind + 1..run.end,
+        _ => run,
     }
 }
 
@@ -1113,449 +1128,36 @@ const MIN_RANDOM: usize = 16;
 /// Names of algorithms, protocols, modes, encodings and providers, lower
 /// case, without their sizes. A text made of these is shown whatever name it
 /// is given ([`is_algorithm_text`]).
-const ALGORITHM_WORDS: &[&str] = &[
-    "aead",
-    "aeadwith",
-    "aes",
-    "aesni",
-    "and",
-    "anon",
-    "anonymous",
-    "ansi",
-    "argon",
-    "aria",
-    "ascii",
-    "base",
-    "bc",
-    "bcfips",
-    "bcrypt",
-    "bf",
-    "bike",
-    "blake",
-    "blowfish",
-    "bouncycastle",
-    "brainpool",
-    "brainpoolp",
-    "camellia",
-    "cast",
-    "cbc",
-    "ccm",
-    "cfb",
-    "chacha",
-    "cipher",
-    "classic",
-    "cmac",
-    "conscrypt",
-    "crystals",
-    "cshake",
-    "ctr",
-    "curve",
-    "default",
-    "der",
-    "des",
-    "desede",
-    "dh",
-    "dhe",
-    "diffie",
-    "digest",
-    "dilithium",
-    "draft",
-    "dsa",
-    "dss",
-    "dtls",
-    "eax",
-    "ecb",
-    "ecc",
-    "ecdh",
-    "ecdhe",
-    "ecdsa",
-    "ecies",
-    "ec",
-    "ed",
-    "ede",
-    "eddsa",
-    "edwards",
-    "eecdh",
-    "edh",
-    "encryption",
-    "exchange",
-    "export",
-    "falcon",
-    "ffdhe",
-    "ffdh",
-    "fips",
-    "fn",
-    "fndsa",
-    "frodo",
-    "frodokem",
-    "gcm",
-    "gmac",
-    "gost",
-    "group",
-    "hash",
-    "hellman",
-    "hex",
-    "high",
-    "hkdf",
-    "hmac",
-    "hqc",
-    "hs",
-    "hss",
-    "id",
-    "idea",
-    "jce",
-    "jwk",
-    "kdf",
-    "kem",
-    "key",
-    "kmac",
-    "krb",
-    "kw",
-    "kwp",
-    "kyber",
-    "latin",
-    "lms",
-    "low",
-    "mac",
-    "mceliece",
-    "md",
-    "medium",
-    "mgf",
-    "ml",
-    "mldsa",
-    "mlkem",
-    "modp",
-    "montgomery",
-    "nist",
-    "nistp",
-    "none",
-    "nopadding",
-    "ntru",
-    "null",
-    "oaep",
-    "oaepwith",
-    "ocb",
-    "ofb",
-    "oid",
-    "openpgp",
-    "openssh",
-    "openssl",
-    "padding",
-    "parallel",
-    "pbe",
-    "pbes",
-    "pbewith",
-    "pbkdf",
-    "pem",
-    "pkcs",
-    "plus",
-    "poly",
-    "prf",
-    "prime",
-    "pss",
-    "psk",
-    "raw",
-    "rc",
-    "rijndael",
-    "ripemd",
-    "rmd",
-    "rsa",
-    "rsaes",
-    "rsassa",
-    "salsa",
-    "scrypt",
-    "seclevel",
-    "secp",
-    "secret",
-    "sect",
-    "seed",
-    "serpent",
-    "sha",
-    "shake",
-    "sig",
-    "sign",
-    "siv",
-    "slh",
-    "slhdsa",
-    "sm",
-    "sntrup",
-    "sphincs",
-    "spki",
-    "srp",
-    "ssh",
-    "ssl",
-    "strength",
-    "streebog",
-    "suite",
-    "sunec",
-    "sunjce",
-    "sunrsasign",
-    "tdea",
-    "tdes",
-    "tls",
-    "triple",
-    "tripledes",
-    "twofish",
-    "utf",
-    "whirlpool",
-    "with",
-    "withrsa",
-    "wrap",
-    "x",
-    "xchacha",
-    "xdh",
-    "xmss",
-    "xmssmt",
-    "xof",
-    "xsalsa",
-    "xts",
-    "xwing",
-    "all",
-    "any",
-    "com",
-    "org",
-    "libssh",
-    "cert",
-    "ietf",
-    "kex",
-    "strict",
-    "rsae",
-    "scsv",
-    "renegotiation",
-    "fallback",
-    "signature",
-    "public",
-    "private",
-    "crypto",
-    "pq",
-    "hybrid",
-    "alg",
-    "asn",
-    "es",
-    "ps",
-    "rs",
-    "etm",
-    "umac",
-    "sk",
-    "ike",
-    "ikev",
-    "hsm",
-    "oct",
-    "okp",
-    "verify",
-    "encrypt",
-    "decrypt",
-    "unwrap",
-    "derive",
-    "bits",
-    "bytes",
-    "simple",
-    "tuple",
-    "cts",
-    "simon",
-    "speck",
-    "threefish",
-    "skein",
-    "tiger",
-    "keccak",
-    "lea",
-    "ascon",
-    "kangaroo",
-    "turbo",
-    "turboshake",
-    "kmacxof",
-    "isap",
-    "rabbit",
-    "hc",
-    "grain",
-    "trivium",
-    "present",
-    "present",
-    "zuc",
-    "elgamal",
-    "ecmqv",
-    "mqv",
-    "hpke",
-    "noise",
-    "slip",
-    "bip",
-    "tdh",
-    "gdh",
-    "frp",
-    "wtls",
-    "curvesm",
-    "snova",
-    "mayo",
-    "uov",
-    "cross",
-    "less",
-    "hawk",
-    "faest",
-    "ryde",
-    "mirath",
-    "sqisign",
-    "perk",
-    "sdith",
-    "mqom",
-    "rainbow",
-    "saber",
-    "sike",
-    "sidh",
-    "csidh",
-    "newhope",
-    "picnic",
-];
+static ALGORITHM_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    "asymmetric symmetric usage purpose aead aeadwith aes aesni alg all and anon anonymous ansi any argon aria ascii ascon asn base bc bcfips bcrypt bf bike bip \
+     bits blake blowfish bouncycastle brainpool brainpoolp bytes camellia cast cbc ccm cert cfb chacha cipher classic cmac com \
+     conscrypt cross crypto crystals cshake csidh ctr cts curve curvesm decrypt default der derive des desede dh dhe diffie \
+     digest dilithium draft dsa dss dtls eax ec ecb ecc ecdh ecdhe ecdsa ecies ecmqv ed eddsa ede edh edwards eecdh elgamal \
+     encrypt encryption es etm exchange export faest falcon fallback ffdh ffdhe fips fn fndsa frodo frodokem frp gcm gdh gmac \
+     gost grain group hash hawk hc hellman hex high hkdf hmac hpke hqc hs hsm hss hybrid id idea ietf ike ikev isap jce jwk \
+     kangaroo kdf keccak kem kex key kmac kmacxof krb kw kwp kyber latin lea less libssh lms low mac mayo mceliece md medium mgf \
+     mirath ml mldsa mlkem modp montgomery mqom mqv newhope nist nistp noise none nopadding ntru null oaep oaepwith ocb oct ofb \
+     oid okp openpgp openssh openssl org padding parallel pbe pbes pbewith pbkdf pem perk picnic pkcs plus poly pq present prf \
+     prime private ps psk pss public rabbit rainbow raw rc renegotiation rijndael ripemd rmd rs rsa rsae rsaes rsassa ryde saber \
+     salsa scrypt scsv sdith seclevel secp secret sect seed serpent sha shake sidh sig sign signature sike simon simple siv sk \
+     skein slh slhdsa slip sm snova sntrup speck sphincs spki sqisign srp ssh ssl streebog strength strict suite sunec sunjce \
+     sunrsasign tdea tdes tdh threefish tiger tls triple tripledes trivium tuple turbo turboshake twofish umac unwrap uov utf \
+     verify whirlpool with withrsa wrap wtls x xchacha xdh xmss xmssmt xof xsalsa xts xwing zuc"
+        .split_whitespace()
+        .collect()
+});
 
 /// Words that are common in code and are short or have no vowel, so that
 /// they would look like parts of random text.
-const CODE_WORDS: &[&str] = &[
-    "algorithms",
-    "arn",
-    "aws",
-    "btn",
-    "cfg",
-    "cmd",
-    "cms",
-    "config",
-    "crl",
-    "crypt",
-    "css",
-    "csr",
-    "ctx",
-    "cvs",
-    "dev",
-    "dll",
-    "drbg",
-    "env",
-    "err",
-    "evp",
-    "exec",
-    "ext",
-    "fmt",
-    "gcp",
-    "gpg",
-    "grpc",
-    "hsm",
-    "html",
-    "http",
-    "https",
-    "ids",
-    "img",
-    "impl",
-    "init",
-    "jdbc",
-    "jose",
-    "json",
-    "jwa",
-    "jwe",
-    "jws",
-    "jwt",
-    "keys",
-    "keyspec",
-    "kms",
-    "ldap",
-    "len",
-    "lib",
-    "libs",
-    "mgr",
-    "mlx",
-    "msg",
-    "mtls",
-    "mut",
-    "npm",
-    "nsa",
-    "num",
-    "ocsp",
-    "otp",
-    "param",
-    "params",
-    "pdf",
-    "pgp",
-    "pkey",
-    "pki",
-    "pkg",
-    "pqc",
-    "prng",
-    "prod",
-    "provider",
-    "ptr",
-    "pub",
-    "pwd",
-    "pypi",
-    "req",
-    "res",
-    "rfc",
-    "rng",
-    "rpc",
-    "rsp",
-    "sql",
-    "src",
-    "srv",
-    "starttls",
-    "std",
-    "str",
-    "svc",
-    "sync",
-    "sys",
-    "tcp",
-    "tmp",
-    "tpm",
-    "txt",
-    "url",
-    "uri",
-    "usr",
-    "vec",
-    "vms",
-    "vpn",
-    "xml",
-    "yml",
-    "of",
-    "to",
-    "in",
-    "on",
-    "by",
-    "my",
-    "is",
-    "no",
-    "if",
-    "up",
-    "os",
-    "io",
-    "ip",
-    "ok",
-    "or",
-    "an",
-    "at",
-    "as",
-    "be",
-    "do",
-    "it",
-    "db",
-    "js",
-    "ts",
-    "py",
-    "rb",
-    "go",
-    "cs",
-    "rx",
-    "tx",
-    "pk",
-    "iv",
-    "ns",
-    "eq",
-    "us",
-    "eu",
-    "ui",
-    "vm",
-    "jca",
-    "jks",
-    "mldsatls",
-    "npx",
-    "pct",
-    "rustls",
-    "tostring",
-    "xhr",
-];
+static CODE_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    "algorithms an arn as at aws be btn by cfg cmd cms config crl crypt cs csr css ctx cvs db dev dll do drbg env eq err eu evp \
+     exec ext fmt gcp go gpg grpc hsm html http https ids if img impl in init io ip is it iv jca jdbc jks jose js json jwa jwe \
+     jws jwt keys keyspec kms ldap len lib libs mgr mldsatls mlx msg mtls mut my no npm npx ns nsa num ocsp of ok on or os otp \
+     param params pct pdf pgp pk pkey pkg pki pqc prng prod provider ptr pub pwd py pypi rb req res rfc rng rpc rsp rustls rx sql \
+     src srv starttls std str svc sync sys tcp tmp to tostring tpm ts tx txt ui up uri url us usr vec vm vms vpn xhr xml yml"
+        .split_whitespace()
+        .collect()
+});
 
 /// The case-separated parts of a word: `SHA`, `256`, `with`, `ECDSA`;
 /// `generate`, `Key`, `Pair`. A capital before small letters goes with them.
@@ -1595,10 +1197,8 @@ fn is_algorithm_word(word: &str) -> bool {
         if !reached[i] {
             continue;
         }
-        for w in ALGORITHM_WORDS.iter().filter(|w| w.len() >= 2) {
-            if word[i..].starts_with(w) {
-                reached[i + w.len()] = true;
-            }
+        for end in i + 2..=word.len().min(i + 16) {
+            reached[end] |= ALGORITHM_WORDS.contains(&word[i..end]);
         }
     }
     reached[word.len()]
@@ -1645,6 +1245,10 @@ pub fn is_algorithm_text(s: &str) -> bool {
     }) {
         return false;
     }
+    // Digits alone are a size; more of them can be a PIN. An OID has dots.
+    if words == 0 && s.bytes().filter(u8::is_ascii_digit).count() > 5 && s.split('.').count() < 4 {
+        return false;
+    }
     // A few single letters are parts of names; many are a random string.
     letters <= 1 + words && s.len() < 16 + 24 * words
 }
@@ -1666,7 +1270,7 @@ fn noise(s: &str) -> (usize, usize, usize) {
                 continue;
             }
             let l = seg.to_ascii_lowercase();
-            let known = CODE_WORDS.contains(&l.as_str()) || is_algorithm_word(&l);
+            let known = CODE_WORDS.contains(l.as_str()) || is_algorithm_word(&l);
             unknown_before = !known;
             mixed += usize::from(!known && digits_before);
             digits_before = false;
@@ -1700,7 +1304,7 @@ fn is_identifier(s: &str) -> bool {
     let vowel = |c: u8| matches!(c.to_ascii_lowercase(), b'a' | b'e' | b'i' | b'o' | b'u' | b'y');
     let word = |w: &str, min: usize| {
         let l = w.to_ascii_lowercase();
-        CODE_WORDS.contains(&l.as_str())
+        CODE_WORDS.contains(l.as_str())
             || (l.len() >= 2 && is_algorithm_word(&l))
             || (w.len() >= min && w.len() <= 20 && w.bytes().any(vowel) && !w.as_bytes().split(|&c| vowel(c)).any(|c| c.len() >= 5))
     };

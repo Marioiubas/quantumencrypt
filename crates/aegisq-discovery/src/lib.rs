@@ -46,11 +46,12 @@ pub mod source;
 pub mod suppress;
 mod walk;
 
-use aegisq_core::Finding;
+use aegisq_core::{AssetKind, Finding};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use time::OffsetDateTime;
 
 /// Directories that are skipped by default: VCS metadata, dependency caches
@@ -539,6 +540,65 @@ fn is_ssh_key_file(file_name: &str) -> bool {
     name.ends_with(".pub") || name.starts_with("authorized_keys") || name.starts_with("known_hosts")
 }
 
+/// A file whose name says that it holds a key, a certificate or a list of
+/// them. One of these that is not read is a coverage failure, not a binary
+/// file out of scope.
+fn is_key_file(ext: Option<&str>) -> bool {
+    matches!(
+        ext,
+        Some(
+            "pem"
+                | "der"
+                | "cer"
+                | "crt"
+                | "cert"
+                | "ca"
+                | "csr"
+                | "crl"
+                | "key"
+                | "priv"
+                | "pub"
+                | "p7b"
+                | "p7c"
+                | "p8"
+                | "pk8"
+                | "p12"
+                | "pfx"
+                | "ppk"
+        )
+    )
+}
+
+/// Whether there is a PEM header anywhere in `bytes`, or in the text they
+/// are the UTF-16 of.
+fn has_pem_header(bytes: &[u8]) -> bool {
+    static HEADER: LazyLock<regex::bytes::Regex> = LazyLock::new(|| regex::bytes::Regex::new("-----BEGIN ").unwrap());
+    HEADER.is_match(bytes) || utf16_text(bytes).is_some_and(|t| t.contains("-----BEGIN "))
+}
+
+/// A file that is PEM and does not only quote it.
+fn is_pem_file(text: &str, ext: Option<&str>) -> bool {
+    text.trim_start_matches('\u{feff}').trim_start().starts_with("-----BEGIN ")
+        || matches!(ext, Some("pem" | "der" | "cer" | "crt" | "cert" | "csr" | "crl"))
+}
+
+/// The findings of the PEM blocks in `text`, and whether all were read. A
+/// block is not read when its kind is not one AegisQ decodes (a certificate
+/// request, a CRL, DH parameters, ...) or it does not decode (C29). In a PEM
+/// file every header counts. Another file may only quote one: there a block
+/// counts when it holds data.
+fn pem_section(rel_path: &str, text: &str, ext: Option<&str>, now: OffsetDateTime, session: &mut binary::Session) -> (Vec<Finding>, bool) {
+    let read = material::read_pem_text(rel_path, text, now);
+    let unread = if is_pem_file(text, ext) { read.unread } else { read.unread_data };
+    if unread > 0 {
+        session.warn(
+            rel_path,
+            format_args!("{unread} of {} PEM blocks not analysed: of a kind AegisQ does not read, or not readable", read.blocks),
+        );
+    }
+    (read.findings, unread == 0)
+}
+
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|b| *b == 0)
 }
@@ -719,24 +779,34 @@ fn scan_bytes_xref(
         None => {}
     }
 
-    let looks_pem = bytes.starts_with(b"-----") || bytes.windows(11).take(4096).any(|w| w == b"-----BEGIN ");
-    if matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert")) && !looks_pem && !bytes.is_empty() {
-        let f = material::scan_der(rel_path, bytes, now);
-        if f.is_empty() {
+    let certificate_name = matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert"));
+    // DER whatever the name: `server.key`, `k.p8` and a file without an
+    // extension hold keys and certificates as well as `ca.der` does.
+    let der_name = certificate_name && !bytes.is_empty() && !has_pem_header(bytes);
+    if der_name || material::starts_as_der(bytes) {
+        let read = material::read_der(rel_path, bytes, now);
+        if read.findings.is_empty() && der_name {
             stats.skipped_unreadable += 1;
             session.warn(rel_path, "not a readable X.509 certificate (DER or PEM): its content was not analysed");
-        } else {
-            stats.files_scanned += 1;
-            *stats.by_kind.entry("certificate".into()).or_default() += 1;
-            if f.iter().any(material::is_undecoded_rsa_key) {
-                stats.skipped_unreadable += 1;
-                session.warn(rel_path, "the public key in this certificate is not readable: not analysed");
-            }
+            return out;
         }
-        return f;
+        if !read.findings.is_empty() {
+            stats.files_scanned += 1;
+            let certificate = read.findings.iter().any(|f| matches!(f.asset, AssetKind::Certificate(_)));
+            *stats.by_kind.entry(if certificate { "certificate" } else { "der-key" }.into()).or_default() += 1;
+            if read.unread > 0 {
+                stats.skipped_unreadable += 1;
+                session.warn(
+                    rel_path,
+                    format_args!("{} of {} DER objects not analysed, or not in full: not readable", read.unread, read.blocks),
+                );
+            }
+            return read.findings;
+        }
     }
     // Archives, executables and image layers, before the binary-file skip.
     let counted = session.not_analysed;
+    let recognised = session.recognised;
     if let Some(found) = binary::dispatch(rel_path, bytes, stats, session) {
         stats.files_scanned += 1;
         *stats.by_kind.entry(found.kind.into()).or_default() += 1;
@@ -756,6 +826,30 @@ fn scan_bytes_xref(
     // other lines (C34).
     let ssh_keys = || is_ssh_key_file(file_name) && material::has_ssh_key(&String::from_utf8_lossy(bytes));
     if utf16.is_none() && is_binary(bytes) && !ssh_keys() {
+        // Nor does it hide a PEM block: OpenSSL reads a private key with a
+        // NUL byte after it. Without the NUL bytes, UTF-16 text that has no
+        // byte-order mark is ASCII too.
+        let text: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0).collect();
+        // An artefact its reader could not read is counted there.
+        if session.recognised == recognised && has_pem_header(&text) {
+            let text = String::from_utf8_lossy(&text);
+            let (found, read) = pem_section(rel_path, &text, ext.as_deref(), now, session);
+            if !found.is_empty() || !read {
+                stats.files_scanned += usize::from(!found.is_empty());
+                if !found.is_empty() {
+                    *stats.by_kind.entry("pem".into()).or_default() += 1;
+                }
+                stats.skipped_unreadable += usize::from(!read);
+                return found;
+            }
+        }
+        // The name says that it holds a key, a certificate or a list of
+        // them, in a form AegisQ does not read (PKCS#7, a request, a CRL).
+        if material::is_der(bytes) || is_key_file(ext.as_deref()) {
+            stats.skipped_unreadable += 1;
+            session.warn(rel_path, "a key or certificate file in a format AegisQ does not read: its content was not analysed");
+            return out;
+        }
         stats.skipped_binary += 1;
         return out;
     }
@@ -877,25 +971,20 @@ fn scan_bytes_xref(
         None => {}
     }
     if text.contains("-----BEGIN ") {
-        let f = material::scan_pem_text(rel_path, &text, now);
-        // In a PEM file every block gives one finding, or it was not read:
-        // its kind is not one AegisQ decodes (a certificate request, a CRL,
-        // DH parameters, PGP, ...) or it does not decode (C29). An RSA key
-        // that does not decode is reported from its label, and not read
-        // either. Other files may only quote a header.
-        let is_pem = text.trim_start().starts_with("-----BEGIN ")
-            || matches!(ext.as_deref(), Some("pem" | "der" | "cer" | "crt" | "cert" | "csr" | "crl"));
-        let blocks = text.matches("-----BEGIN ").count();
-        let read = f.iter().filter(|f| !material::is_undecoded_rsa_key(f)).count();
-        if is_pem && read < blocks {
-            unread = true;
-            session.warn(
-                rel_path,
-                format!("{} of {blocks} PEM blocks not analysed: of a kind AegisQ does not read, or not readable", blocks - read),
-            );
-        }
-        if !is_pem || !f.is_empty() {
+        let (f, read) = pem_section(rel_path, &text, ext.as_deref(), now, session);
+        unread |= !read;
+        if !f.is_empty() || !is_pem_file(&text, ext.as_deref()) {
             kinds.push("pem");
+        }
+        out.extend(f);
+    }
+    let f = material::scan_other_private_keys(rel_path, &text);
+    if !f.is_empty() {
+        kinds.push("private-key");
+        // The reader stops there: what follows was not looked at.
+        if f.len() >= material::MAX_FINDINGS {
+            unread = true;
+            session.warn(rel_path, format!("more than {} private key headers; the rest is not listed", material::MAX_FINDINGS));
         }
         out.extend(f);
     }
@@ -1097,7 +1186,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     findings.extend(across);
     stats.artefact_parts_not_analysed += session.not_analysed;
 
-    Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings }, ai_assets))
+    Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings: safe_warnings(warnings) }, ai_assets))
 }
 
 /// Read only the files of [`ScanOptions::kms_exports`], as KMS CLI exports,
@@ -1111,7 +1200,12 @@ pub fn scan_kms_exports(opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     let mut warnings = Vec::new();
     let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
     read_kms_exports(exports.iter(), opts, &mut stats, &mut session, &mut findings, &mut warnings);
-    Ok(ScanResult { root, findings, stats, warnings })
+    Ok(ScanResult { root, findings, stats, warnings: safe_warnings(warnings) })
+}
+
+/// Warnings quote file names and parser messages, and those quote files.
+fn safe_warnings(warnings: Vec<String>) -> Vec<String> {
+    warnings.iter().map(|w| aegisq_core::untrusted::safe_warning(w)).collect()
 }
 
 /// A file named with `--kms-export`.
