@@ -59,8 +59,18 @@ pub const GATED: &[Gated] = &[
     Gated { gate: "G-SEC", path: "crates/aegisq-core/src/untrusted.rs", why: "what is masked or cleaned in untrusted text before output" },
     Gated {
         gate: "G-SEC",
+        path: "crates/aegisq-core/src/recognised.rs",
+        why: "every algorithm a name or an OID gives, for deny rules and waivers",
+    },
+    Gated {
+        gate: "G-SEC",
         path: "crates/aegisq-discovery/src/material.rs",
         why: "certificate and key parsing; private keys by header only",
+    },
+    Gated {
+        gate: "G-SEC",
+        path: "crates/aegisq-discovery/src/material/shapes.rs",
+        why: "private keys without a PEM header: known by shape, value never kept",
     },
     Gated { gate: "G-SEC", path: "crates/aegisq-discovery/src/ast/mod.rs", why: "untrusted source into the tree-sitter C parsers" },
     Gated { gate: "G-SEC", path: "crates/aegisq-discovery/src/ast/python.rs", why: "Python grammar: node kinds and constant bindings" },
@@ -176,10 +186,20 @@ pub const GATED: &[Gated] = &[
     },
     Gated {
         gate: "G-SEC",
+        path: "crates/aegisq-policy/src/data/flowset.rs",
+        why: "sets of flows by which the decision engine matches and covers",
+    },
+    Gated {
+        gate: "G-SEC",
         path: "crates/aegisq-policy/src/data/fixture.rs",
         why: "policy test fixture parser: caps, credential-shape refusal",
     },
     Gated { gate: "G-SEC", path: "crates/aegisq-policy/src/data/replay.rs", why: "policy test replay: coverage, baseline loosening gate" },
+    Gated {
+        gate: "G-CRYPTO",
+        path: "crates/aegisq-core/src/one_reading.rs",
+        why: "whether signed JSON has one reading: repeated keys, keys that differ in case",
+    },
     Gated {
         gate: "G-CRYPTO",
         path: "crates/aegisq-report/src/attest.rs",

@@ -43,7 +43,9 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-CRYPTO` | `crates/aegisq-core/tests/snapshots/classification.txt` | The full classification table: what AegisQ calls `hybrid-pq` or `quantum-resistant` |
 | `G-CRYPTO` | `crates/aegisq-core/tests/snapshots/spellings.txt` | How the names in lists AegisQ did not write are read: IANA and OpenSSL suites, SSH names, the names of the AI review |
 | `G-SEC` | `crates/aegisq-core/src/untrusted.rs` | The rules for text AegisQ did not write: which secrets are masked and which characters are cleaned before anything is stored, printed or written to a report (T3, T5) |
+| `G-SEC` | `crates/aegisq-core/src/recognised.rs` | Every algorithm that a name or an OID gives: a deny rule matches any of them, and a waiver must cover all (T26, T27) |
 | `G-SEC` | `crates/aegisq-discovery/src/material.rs` | Certificate and key parsing of scanned files; private keys recognised by header only (T1, T5) |
+| `G-SEC` | `crates/aegisq-discovery/src/material/shapes.rs` | Private keys without a PEM header (PuTTY, age, WireGuard, JSON Web Keys and others): known by their shape, their value never kept (T1, T5) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/mod.rs` | Untrusted source passed to the tree-sitter C parsers: the size cap, the parse budget, the iterative walks and call rendering (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/python.rs` | The Python grammar: which nodes are calls, strings and comments, and which assignments bind constants (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/java.rs` | The Java grammar, as for Python (T5b) |
@@ -84,8 +86,10 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-policy/src/data/format.rs` | The parser of the unified data-policy document and waiver file (`experimental-data-policy`): unknown keys, caps, exact hosts, and the refusal of waivers in project files (T37) |
 | `G-SEC` | `crates/aegisq-policy/src/data/resolve.rs` | The resolver behind `aegisq policy resolve` (`experimental-data-policy`): the closed list of changes a project may make, the merge into the effective policy, and the outcome-based check that a project only tightens its org (T40) |
 | `G-SEC` | `crates/aegisq-policy/src/data/engine.rs` | The decision engine behind `aegisq policy test` (`experimental-data-policy`), meant to be the gateway's: classification, flow matching, the built-in invariants (credential egress, kill switch, unknown destination, drift, failed reroutes and transforms), modes, waivers and limits (T42) |
+| `G-SEC` | `crates/aegisq-policy/src/data/flowset.rs` | The sets of flows by which the decision engine asks which flows match and whether one covers a value (`experimental-data-policy`) |
 | `G-SEC` | `crates/aegisq-policy/src/data/fixture.rs` | The fixture parser of `aegisq policy test`: untrusted TOML with size and count caps, and the credential-shape check that refuses a fixture carrying real secrets without quoting them (T42) |
 | `G-SEC` | `crates/aegisq-policy/src/data/replay.rs` | The replay and baseline comparison of `aegisq policy test`: case results, coverage, and the loosening gate of `--fail-on-change` (T42) |
+| `G-CRYPTO` | `crates/aegisq-core/src/one_reading.rs` | Whether a JSON document that somebody signed has one reading: repeated keys and keys that differ only in case (T28). Provider answers and vector sets use it too (T19) |
 | `G-CRYPTO` | `crates/aegisq-report/src/attest.rs` | In-toto statements over reports, SSHSIG signature verification through `ssh-key`, and the allowed-signers parser (`experimental-signing`, T28) |
 | `G-CRYPTO` | `crates/aegisq-cli/src/cmd/attest.rs` | `aegisq attest`, `aegisq verify` and the check behind `diff --require-signed`: which bytes are verified and which failures exit 1 or 2 (`experimental-signing`, T28) |
 
