@@ -713,9 +713,12 @@ mod tests {
         files.push(good.clone() + &proxy("\"p\"", &q(odd), ""));
         files.push(good.clone() + &proxy("\"p\"", "\"10.0.0.1\"", &format!("password = {}\n", q(secret))));
         files.push(good.clone() + &proxy("\"p\"", "\"10.0.0.1\"", &format!("username_env = {}\npassword_env = \"P\"\n", q(secret))));
+        // Numbers, too: a password can be one.
+        files.push(good.clone() + &proxy("\"p\"", "\"10.0.0.1\"", "username_env = \"U\"\npassword_env = 4142434445\n"));
+        files.push(entry("\"a.example\"", "4142434445", "\"tls\""));
         for f in files {
             let e = AllowList::from_toml(&f).expect_err(&f).to_string();
-            for part in ["Hunter2", "tr0ub4dor", "\n"] {
+            for part in ["Hunter2", "tr0ub4dor", "41424344", "\n"] {
                 assert!(!e.contains(part), "{f}\n{e}");
             }
         }
