@@ -647,7 +647,8 @@ fn normal_dependencies(manifest: &str) -> String {
 /// SECURITY_INVARIANTS H-3 (Noetform N-12): the probe's record-only
 /// certificate verifier is structurally unavailable to anything but the
 /// probe. Only `aegisq-cli`, behind its optional `probe` feature, depends on
-/// `aegisq-probe` (`aegisq-bench` only in its tests); the verifier type is
+/// `aegisq-probe` (`aegisq-bench` only in its tests, and the fuzz targets,
+/// which are no workspace member and are never shipped); the verifier type is
 /// private; and no other source file accepts a server certificate without
 /// validating it.
 #[test]
@@ -656,6 +657,7 @@ fn the_probes_record_only_verifier_stays_in_the_probe() {
     // whatever the dependency is called and whichever table it is in.
     let mut manifests: Vec<String> = workspace_members().iter().map(|m| format!("{m}/Cargo.toml")).collect();
     manifests.push("Cargo.toml".into());
+    manifests.push("fuzz/Cargo.toml".into());
     manifests.sort();
     let mut naming = Vec::new();
     for path in &manifests {
@@ -673,6 +675,7 @@ fn the_probes_record_only_verifier_stays_in_the_probe() {
         "crates/aegisq-cli/Cargo.toml: aegisq-probe = { workspace = true, optional = true }",
         "crates/aegisq-cli/Cargo.toml: probe = [\"dep:aegisq-probe\"]",
         "crates/aegisq-probe/Cargo.toml: name = \"aegisq-probe\"",
+        "fuzz/Cargo.toml: aegisq-probe = { path = \"../crates/aegisq-probe\" }",
     ];
     assert_eq!(naming, expected, "only the CLI's optional probe feature may depend on aegisq-probe (SECURITY_INVARIANTS H-3)");
     let tls = read("crates/aegisq-probe/src/tls.rs");
@@ -680,12 +683,12 @@ fn the_probes_record_only_verifier_stays_in_the_probe() {
     // Built at run time, so that this file does not match itself.
     let needles = [["ServerCertVerified", "::assertion"].concat(), ["HandshakeSignatureValid", "::assertion"].concat()];
     let mut accepting = Vec::new();
-    let mut stack = vec![repo_root().join("crates"), repo_root().join("xtask")];
+    let mut stack = vec![repo_root().join("crates"), repo_root().join("xtask"), repo_root().join("fuzz")];
     while let Some(dir) = stack.pop() {
         for entry in fs::read_dir(&dir).unwrap().flatten() {
             let p = entry.path();
             if p.is_dir() {
-                if p.file_name().is_some_and(|n| n != "target" && n != "fixtures" && n != "golden") {
+                if p.file_name().is_some_and(|n| n != "target" && n != "fixtures" && n != "golden" && n != "corpus") {
                     stack.push(p);
                 }
             } else if p.extension().is_some_and(|e| e == "rs")

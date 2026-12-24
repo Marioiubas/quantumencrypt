@@ -23,7 +23,7 @@ Options:
       --min-priority <MIN_PRIORITY>
           Hide findings below this priority in text output [default: low]
       --fail-on <FAIL_ON>
-          Exit with status 1 if any finding is at or above this priority. For `scan`, also if the scan is incomplete (see --allow-incomplete)
+          Exit with status 1 if any finding is at or above this priority, or if the scan or probe is incomplete (see --allow-incomplete)
   -c, --config <CONFIG>
           Policy file. `scan` defaults to <path>/aegisq.toml when present
       --data-lifetime <DATA_LIFETIME>

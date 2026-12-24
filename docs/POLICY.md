@@ -37,7 +37,7 @@ Exit codes: **0** no violation at or above `--fail-on` in the report of a comple
 
 A report says under `coverage` whether its scan analysed everything in its declared scope. What an incomplete scan did not look at is not in the report, so a check of it cannot pass: the result is `INCONCLUSIVE` (or `FAILED`, if there are violations too), `passed` is `false`, and the exit status is 1 unless `--allow-incomplete` is given. Every format gives the reasons. This is the rule `scan --fail-on` follows; [MIGRATING.md](MIGRATING.md#110-diff---fail-on-new-and-policy-check-also-fail-on-an-incomplete-scan) says what to do about it.
 
-A report that does not say (written before AegisQ 1.1, by `aegisq probe` or by another tool) is evaluated as before, with a note on stderr.
+A report that does not say (written before AegisQ 1.1 or by another tool) is evaluated as before, with a note on stderr.
 
 ### Scopes and the scanned tree
 

@@ -23,7 +23,7 @@ pub mod scan;
 
 use aegisq_core::untrusted::{safe_identifier, safe_name, terminal_document};
 use aegisq_policy::{EvidenceCoverage, Policy, PolicyOrigin, Priority};
-use aegisq_report::{cbom, markdown, pretty_json, sarif, text, Report};
+use aegisq_report::{cbom, markdown, pretty_json, sarif, text, Gate, GateOutcome, Report};
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 use std::path::{Path, PathBuf};
@@ -63,8 +63,8 @@ pub struct OutputArgs {
     /// Hide findings below this priority in text output.
     #[arg(long, default_value = "low")]
     pub min_priority: String,
-    /// Exit with status 1 if any finding is at or above this priority. For
-    /// `scan`, also if the scan is incomplete (see --allow-incomplete).
+    /// Exit with status 1 if any finding is at or above this priority, or if
+    /// the scan or probe is incomplete (see --allow-incomplete).
     #[arg(long)]
     pub fail_on: Option<String>,
 }
@@ -261,9 +261,7 @@ pub fn check_coverage(input: &str, coverage: Option<&EvidenceCoverage>, allow_in
         }
         Some(_) => true,
         None => {
-            eprintln!(
-                "aegisq: note: {input} does not say whether its scan was complete (written before AegisQ 1.1, by a live probe or by another tool)"
-            );
+            eprintln!("aegisq: note: {input} does not say whether its scan was complete (written before AegisQ 1.1 or by another tool)");
             true
         }
     }
@@ -312,6 +310,101 @@ pub fn deprecated<T>(value: Option<T>, flag: &str, since: &str, instead: Option<
         eprintln!("{}", deprecation_warning(flag, since, instead));
     }
     value
+}
+
+/// The flags of `scan` and `probe` on an incomplete result.
+#[derive(Clone, Copy)]
+pub struct Incomplete {
+    /// `--fail-on-incomplete`.
+    pub fail: bool,
+    /// `--allow-incomplete`.
+    pub allow: bool,
+}
+
+fn run_kind(report: &Report) -> &'static str {
+    if report.live_probe {
+        "probe"
+    } else {
+        "scan"
+    }
+}
+
+/// The `tripped_by` line of an incomplete scan or probe.
+fn incomplete_trip(report: &Report) -> String {
+    format!("incomplete {}: the evidence is inconclusive", run_kind(report))
+}
+
+/// The exit-status gate: `--fail-on` fails on findings at or above the
+/// threshold and, unless `--allow-incomplete`, on an incomplete result;
+/// `--fail-on-incomplete` fails on an incomplete result alone. Without
+/// either, a run is exploratory and never fails on what it found.
+pub fn gate(report: &Report, out: &OutputArgs, incomplete: Incomplete) -> Result<Gate> {
+    let threshold = out.fail_on.as_deref().map(parse_priority).transpose()?;
+    let fail_on_incomplete = (threshold.is_some() && !incomplete.allow) || incomplete.fail;
+    let mut tripped_by = Vec::new();
+    if let Some(t) = threshold {
+        let hits = report.active().filter(|f| f.assessment.priority <= t).count();
+        if hits > 0 {
+            tripped_by.push(format!("{hits} finding(s) at or above '{}'", t.label()));
+        }
+    }
+    if fail_on_incomplete && report.is_incomplete() {
+        tripped_by.push(incomplete_trip(report));
+    }
+    let outcome = if threshold.is_none() && !incomplete.fail {
+        GateOutcome::NotGated
+    } else if !tripped_by.is_empty() {
+        GateOutcome::Tripped
+    } else if report.is_incomplete() {
+        GateOutcome::Inconclusive
+    } else {
+        GateOutcome::PassedForDeclaredScope
+    };
+    Ok(Gate {
+        fail_on: threshold.map(|t| t.label().to_string()),
+        fail_on_incomplete,
+        allow_incomplete: incomplete.allow,
+        outcome,
+        tripped_by,
+    })
+}
+
+/// Say on stderr why the result is incomplete and what the gate made of it,
+/// and give the exit status: `code`, that of [`emit`], or 1 if the gate in
+/// the report tripped.
+pub fn gate_status(report: &Report, code: ExitCode, incomplete: Incomplete) -> ExitCode {
+    let kind = run_kind(report);
+    let Some(c) = &report.coverage else { return code };
+    if !c.complete {
+        // A scan has one line for each kind of gap, a probe one for each
+        // target with any.
+        const SHOWN: usize = 16;
+        let mut why: Vec<&str> = c.incomplete_because().take(SHOWN).collect();
+        let more = c.coverage_failures.len() - why.len();
+        let more = format!("and {more} more (see the report)");
+        if c.coverage_failures.len() > SHOWN {
+            why.push(&more);
+        }
+        eprintln!("aegisq: incomplete {kind}, the evidence is inconclusive: {}", why.join("; "));
+    }
+    let Some(g) = &c.gate else { return code };
+    if g.tripped_by.contains(&incomplete_trip(report)) && !incomplete.fail {
+        eprintln!(
+            "aegisq: --fail-on also fails an incomplete {kind}; --allow-incomplete exits 0 for advisory runs, \
+             without making the {kind} complete"
+        );
+    }
+    if g.outcome == GateOutcome::Inconclusive {
+        eprintln!(
+            "aegisq: --allow-incomplete: exit status 0 although the {kind} is incomplete; this is not a security \
+             pass, and the report still says the evidence is inconclusive"
+        );
+    }
+    if g.outcome == GateOutcome::Tripped {
+        ExitCode::from(1)
+    } else {
+        code
+    }
 }
 
 /// Write the report in every requested format and apply the --fail-on gate.
