@@ -1,6 +1,7 @@
 //! `aegisq probe`: allow-listed live TLS and SSH probing.
 
 use super::{emit, now_utc, parse_priority, resolve_policy, OutputArgs, PolicyArgs};
+use aegisq_core::untrusted::{json_document, safe_name};
 use aegisq_policy::assess_all;
 use aegisq_probe::allow::{AllowList, AllowListError};
 use aegisq_probe::Contact;
@@ -111,11 +112,7 @@ impl AuditLog {
             Err(e) => return Err(e).with_context(|| format!("opening the audit log {}", path.display())),
         };
         // Reported by the environment, not authenticated.
-        let user = std::env::var("USER")
-            .or_else(|_| std::env::var("USERNAME"))
-            .ok()
-            .map(|u| u.chars().filter(|c| !c.is_control()).take(64).collect::<String>())
-            .filter(|u| !u.is_empty());
+        let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).ok().map(|u| safe_name(&u)).filter(|u| !u.is_empty());
         Ok(AuditLog { file, user })
     }
 
@@ -129,7 +126,7 @@ impl AuditLog {
             o.insert("timestamp".into(), ts.into());
             o.insert("user".into(), self.user.clone().into());
         }
-        let mut line = serde_json::to_string(&v).map_err(std::io::Error::other)?;
+        let mut line = json_document(serde_json::to_string(&v).map_err(std::io::Error::other)?);
         line.push('\n');
         self.file.write_all(line.as_bytes())?;
         self.file.flush()
