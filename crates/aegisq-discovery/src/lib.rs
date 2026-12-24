@@ -678,7 +678,21 @@ fn unread_archive_format(bytes: &[u8]) -> Option<&'static str> {
         (b"MSCF\x00\x00\x00\x00", "cab"),
         (b"xar!", "xar"),
         (b"!<arch>\n", "ar"),
+        (b"\xed\xab\xee\xdb", "rpm"),
+        (b"hsqs", "squashfs"),
+        (b"sqsh", "squashfs"),
+        (b"\xc7\x71", "cpio"),
+        (b"\x71\xc7", "cpio"),
     ];
+    // The text headers of a cpio are octal or hexadecimal digits throughout,
+    // and an ISO 9660 image says what it is at its 17th sector.
+    let digits = |n: usize| bytes.get(6..n).is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit));
+    if (bytes.starts_with(b"070701") || bytes.starts_with(b"070702")) && digits(110) || bytes.starts_with(b"070707") && digits(76) {
+        return Some("cpio");
+    }
+    if bytes.get(0x8001..0x8006) == Some(b"CD001".as_slice()) {
+        return Some("iso9660");
+    }
     if bytes.len() >= 4 && bytes.starts_with(b"BZh") && bytes[3].is_ascii_digit() {
         return Some("bzip2");
     }
@@ -761,8 +775,10 @@ fn scan_bytes_xref(
     }
     .unwrap_or(rel_path);
     let ext = Path::new(file_name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-    // An extensionless script names its language in its `#!` line (DA-7).
-    let ext = ext.or_else(|| shebang_ext(bytes).map(str::to_string));
+    // An extensionless script names its language in its `#!` line (DA-7); one
+    // in front of a zip archive does whatever the archive is called.
+    let shebang = || shebang_ext(bytes).map(str::to_string);
+    let ext = if session.prefixes > 0 { shebang().or(ext) } else { ext.or_else(shebang) };
     let mut kinds: Vec<&'static str> = Vec::new();
     let mut out = Vec::new();
 
@@ -796,33 +812,32 @@ fn scan_bytes_xref(
     // A key store on disk, as in an archive: by its leading bytes, whatever
     // its name, and never opened (COMPLETENESS_MATRIX C30). Members were
     // already checked by `binary::jar::scan_member`.
-    if let Some(f) = binary::jar::key_store(rel_path, bytes) {
-        stats.files_scanned += 1;
-        *stats.by_kind.entry("key-store".into()).or_default() += 1;
-        return vec![f];
-    }
-
-    // A class file on disk, as in a JAR: its string constants (C31).
-    if let Some((found, unread)) = binary::jar::class_file(rel_path, bytes, session) {
-        match unread {
+    // So is a class file: its string constants (C31). Either may be the start
+    // of a file that holds something else as well.
+    if let Some(claim) = binary::jar::claim(rel_path, bytes, session) {
+        let claimed = claim.claimed();
+        match claim.unread {
             Some(why) => {
                 stats.skipped_unreadable += 1;
                 session.warn(rel_path, why);
             }
             None => {
                 stats.files_scanned += 1;
-                *stats.by_kind.entry("class-file".into()).or_default() += 1;
+                *stats.by_kind.entry(claim.kind.into()).or_default() += 1;
             }
         }
+        let mut found = claim.findings;
+        binary::scan_behind(rel_path, bytes, claimed, stats, session, &mut found);
         return found;
     }
 
     let certificate_name = matches!(ext.as_deref(), Some("der" | "cer" | "crt" | "cert"));
     // DER whatever the name: `server.key`, `k.p8` and a file without an
     // extension hold keys and certificates as well as `ca.der` does.
-    let der_name = certificate_name && !bytes.is_empty() && !has_pem_header(bytes);
+    // One that is an archive or an executable is read as that.
+    let der_name = certificate_name && !bytes.is_empty() && !has_pem_header(bytes) && !binary::is_artefact(bytes);
     if der_name || material::starts_as_der(bytes) {
-        let read = material::read_der(rel_path, bytes, now);
+        let mut read = material::read_der(rel_path, bytes, now);
         if read.findings.is_empty() && der_name {
             stats.skipped_unreadable += 1;
             session.warn(rel_path, "not a readable X.509 certificate (DER or PEM): its content was not analysed");
@@ -839,6 +854,9 @@ fn scan_bytes_xref(
                     format_args!("{} of {} DER objects not analysed, or not in full: not readable", read.unread, read.blocks),
                 );
             }
+            // What follows the objects is counted there.
+            let claimed = binary::archive::Claimed { end: bytes.len(), searched: false };
+            binary::scan_behind(rel_path, bytes, claimed, stats, session, &mut read.findings);
             return read.findings;
         }
     }

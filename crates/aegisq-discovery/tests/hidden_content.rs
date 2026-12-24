@@ -386,13 +386,12 @@ fn zip_entries_that_do_not_look_like_files_are_read() {
     link[central + 5] = 3;
     link[central + 38..central + 42].copy_from_slice(&(0o120777u32 << 16).to_le_bytes());
     found_and_complete("a.jar", &link);
-    // An end record that counts one entry of two.
+    // An end record that counts one entry of two: Python reads both.
     let mut short = good;
     let end = short.windows(4).rposition(|w| w == b"PK\x05\x06").unwrap();
     short[end + 8] = 1;
     short[end + 10] = 1;
-    let r = run("a.jar", &short);
-    assert!(!complete(&r), "{:?}", r.warnings);
+    found_and_complete("a.jar", &short);
 }
 
 #[test]
@@ -561,8 +560,10 @@ fn an_unreadable_pem_block_in_a_binary_is_counted() {
     for magic in [&b"\xca\xfe\xba\xbe\0\0\0\x34\0\x01"[..], b"\0\x01\x02"] {
         let with = |text: &[u8]| run("k.bin", &[magic, text].concat()).stats;
         let failures = |s: &aegisq_discovery::ScanStats| s.skipped_unreadable + s.artefact_parts_not_analysed;
-        assert_eq!(failures(&with(quoted)), 0, "{magic:?}");
-        assert_eq!(failures(&with(block)), 1, "{magic:?}");
+        // What follows an empty constant pool is no class file: counted once.
+        let rest = usize::from(magic.starts_with(b"\xca\xfe"));
+        assert_eq!(failures(&with(quoted)), rest, "{magic:?}");
+        assert_eq!(failures(&with(block)), rest + 1, "{magic:?}");
     }
 }
 
@@ -586,4 +587,528 @@ fn an_elf_without_section_headers_is_read_or_counted() {
     assert_eq!((keys(&whole).len(), keys(&r).len()), (1, 1), "{:?}", r.findings);
     let openssl = |r: &ScanResult| r.findings.iter().any(|f| f.evidence.contains("libcrypto"));
     assert!(openssl(&whole) && (openssl(&r) || !complete(&r)), "{:?} {:?}", r.findings, r.warnings);
+}
+
+// ------------------------------------------------- which entries a zip has
+
+fn crc(data: &[u8]) -> [u8; 4] {
+    let mut c = flate2::Crc::new();
+    c.update(data);
+    c.sum().to_le_bytes()
+}
+
+/// The headers and data of a stored member, and its central header for a local
+/// one at `offset`.
+fn local(name: &str, data: &[u8]) -> Vec<u8> {
+    let size = (data.len() as u32).to_le_bytes();
+    let name_len = (name.len() as u16).to_le_bytes();
+    [b"PK\x03\x04\x14\0\0\0\0\0\0\0\x21\0", &crc(data)[..], &size, &size, &name_len, &[0, 0], name.as_bytes(), data].concat()
+}
+
+fn central(name: &str, data: &[u8], offset: usize) -> Vec<u8> {
+    let size = (data.len() as u32).to_le_bytes();
+    let name_len = (name.len() as u16).to_le_bytes();
+    let offset = (offset as u32).to_le_bytes();
+    let head = b"PK\x01\x02\x14\0\x14\0\0\0\0\0\0\0\x21\0";
+    [head, &crc(data)[..], &size, &size, &name_len, &[0; 12], &offset, name.as_bytes()].concat()
+}
+
+fn end(entries: u16, size: usize, offset: usize) -> Vec<u8> {
+    let n = entries.to_le_bytes();
+    [b"PK\x05\x06\0\0\0\0", &n[..], &n, &(size as u32).to_le_bytes(), &(offset as u32).to_le_bytes(), &[0, 0]].concat()
+}
+
+/// A class file, key stores and a DER key, by the bytes their readers go by.
+const MAGICS: [&[u8]; 5] = [
+    b"\xca\xfe\xba\xbe\0\0\0\x34\0\x01",
+    b"\xfe\xed\xfe\xed\0\0\0\x02",
+    b"\xce\xce\xce\xce\0\0\0\x02",
+    b"\xfe\xed\xfe\xed\0\0\0\x02\0\0\0\0AEGISQ-FAKE-DIGEST--",
+    b"\x7fELF\x02\x01\x01\0",
+];
+
+/// `java -jar`, Python and `unzip` find a zip from its end: ten bytes in front
+/// made a class file of a JAR, and eight a key store.
+#[test]
+fn a_magic_in_front_of_a_zip_does_not_hide_it() {
+    let jar = zip(&[("k.pem", KEY)]);
+    for magic in MAGICS {
+        let bytes = [magic, &jar].concat();
+        for name in ["a.jar", "a.class", "a.jks", "a.der", "a.key", "a.bin"] {
+            found(name, &bytes);
+        }
+        found("outer.jar", &zip(&[("lib/a.jar", &bytes)]));
+        found("a.tar", &tar(&[file("a.jar", &bytes)]));
+        found("a.tar.gz", &gz(&tar(&[file("a.jar", &bytes)])));
+        assert_eq!(keys(&image(&tar(&oci(&[&tar(&[file("a.jar", &bytes)])])))).len(), 1, "{magic:?}");
+    }
+    // The readers of a tar and of a gzip stream stop before it.
+    let in_front = [tar(&[file("a.txt", b"x")]), gz(b"x"), gz(&tar(&[file("a.txt", b"x")]))];
+    for bytes in in_front.map(|front| [front, jar.clone()].concat()) {
+        found("a.jar", &bytes);
+        found("outer.jar", &zip(&[("lib/a.jar", &bytes)]));
+        assert!(!keys(&image(&tar(&oci(&[&bytes])))).is_empty(), "a layer");
+    }
+    // A zip that is a member of a tar is read once, as that.
+    found_and_complete("a.tar", &tar(&[file("a.jar", &jar)]));
+}
+
+/// What a recognised format does not account for is counted.
+#[test]
+fn data_behind_a_class_file_or_a_key_store_is_counted() {
+    let store = b"\xfe\xed\xfe\xed\0\0\0\x02\0\0\0\0AEGISQ-FAKE-DIGEST--";
+    let class = b"\xca\xfe\xba\xbe\0\0\0\x34\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    for (name, bytes) in [("a.jks", &store[..]), ("A.class", &class[..])] {
+        assert!(complete(&run(name, bytes)), "{name}");
+        assert!(complete(&run("a.jar", &zip(&[(name, bytes)]))), "{name}");
+        let more = [bytes, b"password = hunter2"].concat();
+        assert!(!complete(&run(name, &more)), "{name}");
+        assert!(!complete(&run("a.jar", &zip(&[(name, &more)]))), "{name}");
+        // A PEM block there is found: OpenSSL reads it behind any bytes.
+        found(name, &[bytes, b"\n", KEY].concat());
+    }
+}
+
+/// Bytes that do not compress.
+fn noise(len: usize) -> Vec<u8> {
+    let mut x = 1u32;
+    let next = || {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (x >> 24) as u8
+    };
+    std::iter::repeat_with(next).take(len).collect()
+}
+
+/// `java -jar` and Python read an archive with one more byte behind it, or
+/// whose end record only seems to be the last.
+#[test]
+fn a_zip_behind_a_prefix_is_read_whatever_follows_it() {
+    let jar = zip(&[("k.pem", KEY)]);
+    let line = b"#!/usr/bin/env python3\n";
+    for (front, after) in [(&line[..], &b"\n"[..]), (b"\0", b"\0"), (b"\0", b"\n"), (b"", b"\n"), (line, &noise(60_000))] {
+        let bytes = [front, &jar, after].concat();
+        found("a.pyz", &bytes);
+        found("outer.jar", &zip(&[("a.pyz", &bytes)]));
+        let zeros = after.iter().all(|&b| b == 0);
+        assert_eq!(complete(&run("a.pyz", &bytes)), zeros, "{after:?}");
+    }
+    // The comment of the real end record is another one.
+    let mut decoy = [b"#!/bin/sh\nexec java -jar \"$0\"\n", &jar[..]].concat();
+    let at = decoy.len() - 2;
+    decoy[at] = 34;
+    decoy.extend_from_slice(b"PK\x05\x06");
+    decoy.extend_from_slice(&[0; 30]);
+    found("a.jar", &decoy);
+}
+
+/// Two entries, `key` one of them, in every way that shows only the other to
+/// one reader or another.
+#[test]
+fn every_entry_that_a_reader_finds_is_read_or_counted() {
+    let (a, k) = (local("a.txt", b"x"), local("k.pem", KEY));
+    let (ca, ck) = (central("a.txt", b"x", 0), central("k.pem", KEY, a.len()));
+    let body = [&a[..], &k].concat();
+    let both = [&ca[..], &ck].concat();
+    let check = |bytes: &[u8], want_found: bool| {
+        for (name, bytes) in [("a.zip", bytes.to_vec()), ("o.zip", zip(&[("a.zip", bytes)])), ("a.tar", tar(&[file("a.zip", bytes)]))] {
+            let r = run(name, &bytes);
+            assert!(!keys(&r).is_empty() || !want_found && !complete(&r), "{name}: {:?}", r.warnings);
+        }
+    };
+    let whole = [&body[..], &both, &end(2, both.len(), body.len())].concat();
+    found_and_complete("a.zip", &whole);
+    // The size of the directory leaves the first header out (`java`, `unzip`
+    // go by it), or the offset does (Go).
+    check(&[&body[..], &both, &end(1, ca.len(), body.len())].concat(), true);
+    check(&[&body[..], &ck, &ca, &end(1, ca.len(), body.len())].concat(), true);
+    check(&[&body[..], &ck, &ca, &end(1, ca.len(), body.len() + ck.len())].concat(), false);
+    check(&[&body[..], &ca, &end(1, ca.len(), body.len())].concat(), false);
+    // The number of the disk, which `java` does not look at.
+    let mut disk = whole.clone();
+    let at = disk.len() - 18;
+    disk[at] = 1;
+    check(&disk, true);
+    let older = [&a[..], &ca, &end(1, ca.len(), a.len())].concat();
+    let newer = central("k.pem", KEY, older.len());
+    let mut last = end(1, newer.len(), older.len() + k.len());
+    last[4] = 1;
+    check(&[&older[..], &k, &newer, &last].concat(), true);
+    // The size of the first entry's data covers the second one, which the
+    // directory lists or not: its decoder stops before.
+    let mut covers = ca.clone();
+    let packed = {
+        let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(b"x").unwrap();
+        e.finish().unwrap()
+    };
+    let mut first = local("a.txt", &packed);
+    first[8] = 8;
+    first[14..18].copy_from_slice(&crc(b"x"));
+    first[22..26].copy_from_slice(&1u32.to_le_bytes());
+    covers[10] = 8;
+    covers[20..24].copy_from_slice(&((packed.len() + k.len()) as u32).to_le_bytes());
+    let at_key = central("k.pem", KEY, first.len());
+    for directory in [covers.clone(), [&covers[..], &at_key].concat()] {
+        check(&[&first[..], &k, &directory, &end(1, directory.len(), first.len() + k.len())].concat(), false);
+    }
+    // A comment that is longer than the directory: `unzip` reads the entry.
+    let mut long = ck.clone();
+    long[33] = 0x80;
+    check(&[&body[..], &long, &end(1, long.len(), body.len())].concat(), true);
+    check(&[b"\0", &body[..], &long, &end(1, long.len(), body.len())].concat(), true);
+    // A zip64 record with another directory than the plain one.
+    let mut wide = [&b"PK\x06\x06\x2c\0\0\0\0\0\0\0\x2d\0\x2d\0\0\0\0\0\0\0\0\0"[..], &1u64.to_le_bytes(), &1u64.to_le_bytes()].concat();
+    wide.extend_from_slice(&(ck.len() as u64).to_le_bytes());
+    wide.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    let directory = body.len() + ck.len();
+    wide.extend_from_slice(b"PK\x06\x07\0\0\0\0");
+    wide.extend_from_slice(&(directory as u64).to_le_bytes());
+    wide.extend_from_slice(&1u32.to_le_bytes());
+    check(&[&body[..], &ck, &wide, &end(1, ck.len(), body.len())].concat(), true);
+    let split = [&body[..], &ck, &wide, &ca, &end(1, ca.len(), directory + wide.len())].concat();
+    check(&split, false);
+    // The two headers of an entry do not agree: on the method, the name, the
+    // sizes.
+    for (at, value) in [(8, 8u8), (30, b'x'), (18, 3), (22, 3), (6, 1)] {
+        let mut bytes = whole.clone();
+        bytes[a.len() + at] = value;
+        let r = run("a.zip", &bytes);
+        assert!(!complete(&r), "{at}: {:?}", r.warnings);
+    }
+    // The directory says that the member is empty.
+    let mut empty = whole;
+    let at = body.len() + ca.len();
+    empty[at + 16..at + 28].fill(0);
+    check(&empty, false);
+}
+
+/// A PEM header in what belongs to no member: comments, extra fields, gaps.
+#[test]
+fn a_key_beside_the_members_of_a_zip_is_found() {
+    let (a, ca) = (local("a.txt", b"x"), central("a.txt", b"x", 0));
+    let len = (KEY.len() as u16).to_le_bytes();
+    let tail = |body: &[u8], directory: &[u8]| [body, directory, &end(1, directory.len(), body.len())].concat();
+    // The comment of the archive.
+    let mut comment = tail(&a, &ca);
+    let at = comment.len() - 2;
+    comment[at..].copy_from_slice(&len);
+    comment.extend_from_slice(KEY);
+    // The comment, then the extra field, of an entry.
+    let mut of_entry = [&ca[..], KEY].concat();
+    of_entry[32..34].copy_from_slice(&len);
+    let mut extra = [&ca[..], b"\xfe\xca", &len, KEY].concat();
+    extra[30..32].copy_from_slice(&(KEY.len() as u16 + 4).to_le_bytes());
+    // Between the entries and the directory.
+    let gap = tail(&[&a[..], KEY].concat(), &ca);
+    for bytes in [comment, tail(&a, &of_entry), tail(&a, &extra), gap] {
+        found("a.zip", &bytes);
+        found("o.zip", &zip(&[("a.zip", &bytes)]));
+    }
+}
+
+/// What ordinary writers make is complete: data descriptors, zip64 fields, an
+/// APK's signature, a line that names an interpreter, padding.
+#[test]
+fn ordinary_zips_are_complete() {
+    let sized = |wide: bool, signed: bool| {
+        // As written to a pipe: the local header has no sizes.
+        let mut l = local("k.pem", KEY);
+        l[6] = 8;
+        l[14..26].fill(0);
+        if signed {
+            l.extend_from_slice(b"PK\x07\x08");
+        }
+        l.extend_from_slice(&crc(KEY));
+        for _ in 0..2 {
+            l.extend_from_slice(&(KEY.len() as u64).to_le_bytes()[..if wide { 8 } else { 4 }]);
+        }
+        let mut c = central("k.pem", KEY, 0);
+        c[8] = 8;
+        [&l[..], &c, &end(1, c.len(), l.len())].concat()
+    };
+    for (wide, signed) in [(false, false), (false, true), (true, false), (true, true)] {
+        found_and_complete("a.zip", &sized(wide, signed));
+    }
+    let (l, c) = (local("k.pem", KEY), central("k.pem", KEY, 0));
+    // An APK Signing Block with a v2 signature and padding.
+    let pairs = [&24u64.to_le_bytes()[..], b"\x1a\x87\x09\x71", &[1; 20], &12u64.to_le_bytes(), b"\x77\x65\x72\x42", &[0; 8]].concat();
+    let size = (pairs.len() as u64 + 24).to_le_bytes();
+    let block = [&size[..], &pairs, &size, b"APK Sig Block 42"].concat();
+    let apk = [&l[..], &block, &c, &end(1, c.len(), l.len() + block.len())].concat();
+    let r = found("a.apk", &apk);
+    assert!(complete(&r) && r.warnings.iter().any(|w| w.contains("an APK signature")), "{:?}", r.warnings);
+    // The same with an identifier that is no known one is only a gap.
+    let mut unknown = apk;
+    unknown[l.len() + 16] ^= 1;
+    assert!(!complete(&run("a.apk", &unknown)));
+    let jar = zip(&[("k.pem", KEY)]);
+    found_and_complete("a.pyz", &[b"#!/usr/bin/env python3\n", &jar[..]].concat());
+    found_and_complete("a.jar", &[&jar[..], &[0; 100]].concat());
+}
+
+// ---------------------------------------------------------- names of a tar
+
+/// A PAX header (`x`, or `g`: for all members after it) with one record.
+fn pax(kind: u8, key: &str, value: &str) -> Vec<u8> {
+    let rest = format!(" {key}={value}\n");
+    let len = (rest.len()..).find(|n| n.to_string().len() + rest.len() == *n).unwrap();
+    let record = format!("{len}{rest}");
+    member("pax", kind, record.len(), record.as_bytes())
+}
+
+/// GNU tar and Python give every member the name of a global `path` record.
+/// Rules go by names, and Go keeps the header's own: counted.
+#[test]
+fn a_global_pax_path_names_the_members() {
+    let config = b"KexAlgorithms diffie-hellman-group1-sha1\n";
+    let plain = run("a.tar", &tar(&[file("etc/ssh/sshd_config", config)]));
+    assert!(!plain.findings.is_empty());
+    let bytes = tar(&[pax(b'g', "path", "etc/ssh/sshd_config"), file("zz.dat", config)]);
+    for r in [run("a.tar", &bytes), run("a.tar.gz", &gz(&bytes)), image(&tar(&oci(&[&bytes])))] {
+        assert!(!complete(&r), "{:?}", r.warnings);
+    }
+    let r = run("a.tar", &bytes);
+    let what = |r: &ScanResult| r.findings.iter().map(|f| (f.location.path.clone(), f.detector.clone())).collect::<Vec<_>>();
+    assert_eq!(what(&r), what(&plain));
+    // The next global header without one clears it for GNU tar, not Python.
+    let two = |second: Vec<u8>| tar(&[pax(b'g', "path", "etc/ssh/sshd_config"), second, file("zz.dat", config)]);
+    assert!(!complete(&run("a.tar", &two(pax(b'g', "comment", "x")))));
+    assert!(!complete(&run("a.tar", &two(pax(b'x', "path", "")))));
+    // A header of the member's own is before it for all of them.
+    let own = two(pax(b'x', "path", "b.txt"));
+    assert!(complete(&run("a.tar", &own)), "{:?}", run("a.tar", &own).warnings);
+    // `git archive` writes a global comment.
+    found_and_complete("a.tar", &tar(&[pax(b'g', "comment", "0123abcd"), file("k.pem", KEY)]));
+}
+
+/// One header of 64 KiB before 100,000 empty members was 6 GB of names.
+#[test]
+fn the_names_of_a_global_pax_header_are_bounded_over_all_members() {
+    for (key, kind) in [("path", b'0'), ("linkpath", b'1')] {
+        let name = format!("{}a.txt", "d/".repeat(30_000));
+        let mut link = file("f", b"");
+        link[156] = kind;
+        sum(&mut link);
+        let tar_of = |members: usize| {
+            let mut all = vec![pax(b'g', key, &name)];
+            all.resize(members + 1, link.clone());
+            all.push(file("k.pem", KEY));
+            tar(&all)
+        };
+        // The key stands behind the members: it is read only below the bound,
+        // and a scan that stopped before it says that it is incomplete.
+        let bytes = tar_of(300);
+        for r in [run("a.tar", &bytes), run("a.tar.gz", &gz(&bytes)), image(&tar(&oci(&[&bytes])))] {
+            assert!(r.findings.is_empty() && !complete(&r), "{key}: {}", r.findings.len());
+        }
+        assert!(!run("a.tar", &tar_of(50)).findings.is_empty(), "{key}");
+    }
+}
+
+#[test]
+fn a_second_pax_header_does_not_hide_that_a_member_is_sparse() {
+    let members = [pax(b'x', "GNU.sparse.major", "1"), pax(b'x', "mtime", "1"), file("k.pem", KEY)];
+    assert!(!complete(&found("a.tar", &tar(&members))));
+}
+
+/// `tar -i` reads on behind blocks of zeros, and an empty size field is 0.
+#[test]
+fn tars_that_only_look_damaged_are_read() {
+    found("a.tar", &[vec![0; 512], tar(&[file("k.pem", KEY)])].concat());
+    found("a.jar", &zip(&[("a.tar", &[vec![0; 1024], tar(&[file("k.pem", KEY)])].concat())]));
+    for fill in [0, b' '] {
+        let mut empty = file("a.txt", b"");
+        empty[124..136].fill(fill);
+        sum(&mut empty);
+        found_and_complete("a.tar", &tar(&[empty, file("k.pem", KEY)]));
+    }
+}
+
+// ------------------------------------------------------- final file systems
+
+/// The notes that say that a file is not in the final file system.
+fn hidden_notes(layers: &[Vec<Vec<u8>>]) -> Vec<bool> {
+    let layers: Vec<Vec<u8>> = layers.iter().map(|l| tar(l)).collect();
+    let layers: Vec<&[u8]> = layers.iter().map(Vec::as_slice).collect();
+    let r = image(&tar(&oci(&layers)));
+    keys(&r).iter().map(|f| f.notes.iter().any(|n| n.contains("not in the image's final file system"))).collect()
+}
+
+#[test]
+fn a_file_with_another_name_is_not_said_to_be_deleted() {
+    let link = |name: &str, target: &str| {
+        let mut h = member(name, b'1', 0, b"");
+        h[157..157 + target.len()].copy_from_slice(target.as_bytes());
+        sum(&mut h);
+        h
+    };
+    let key = || file("etc/k.pem", KEY);
+    let gone = |name: &str| file(name, b"");
+    // Deleted, by itself or with its directory.
+    assert_eq!(hidden_notes(&[vec![key()], vec![gone("etc/.wh.k.pem")]]), [true]);
+    assert_eq!(hidden_notes(&[vec![key()], vec![gone("etc/.wh..wh..opq")]]), [true]);
+    // Not under its other name, given in the same layer or a later one.
+    assert_eq!(hidden_notes(&[vec![key(), link("opt/x", "etc/k.pem")], vec![gone("etc/.wh.k.pem")]]), [false]);
+    assert_eq!(hidden_notes(&[vec![key()], vec![link("opt/x", "etc/k.pem")], vec![gone(".wh.etc")]]), [false]);
+    let long = [member("l", b'K', 10, b"etc/k.pem\0"), link("opt/x", "wrong")].concat();
+    assert_eq!(hidden_notes(&[vec![key(), long], vec![gone("etc/.wh.k.pem")]]), [false]);
+    assert_eq!(hidden_notes(&[vec![key(), pax(b'x', "linkpath", "etc/k.pem"), link("opt/x", "wrong")], vec![gone(".wh.etc")]]), [false]);
+    // Both names deleted, and a link to another file.
+    let both = vec![gone("etc/.wh.k.pem"), gone("opt/.wh.x")];
+    assert_eq!(hidden_notes(&[vec![key(), link("opt/x", "etc/k.pem")], both]), [true]);
+    assert_eq!(hidden_notes(&[vec![key(), link("opt/x", "etc/other")], vec![gone("etc/.wh.k.pem")]]), [true]);
+    // The layer that deletes the file could not be read to its end.
+    let mut cut = tar(&[gone("etc/.wh.k.pem"), file("b", b"x")]);
+    cut[512 + 150] ^= 1;
+    let r = image(&tar(&oci(&[&tar(&[key()]), &cut])));
+    assert!(!complete(&r) && keys(&r)[0].notes.iter().all(|n| !n.contains("final file system")), "{:?}", keys(&r)[0].notes);
+}
+
+/// `docker buildx` adds a manifest whose layers are JSON documents.
+#[test]
+fn an_attestation_is_read_as_a_document() {
+    let layer = tar(&[file("k.pem", KEY)]);
+    let statement = br#"{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://slsa.dev/provenance/v0.2"}"#;
+    let (one, two) = (oci_manifest(&[&layer]), oci_manifest(&[statement]));
+    let members = |attestation: &[u8]| {
+        vec![file("oci-layout", b"{\"imageLayoutVersion\":\"1.0.0\"}"), file("index.json", &index(&[&one, &two]))]
+            .into_iter()
+            .chain([blob(&one), blob(&two), blob(&layer), blob(attestation)])
+            .collect::<Vec<_>>()
+    };
+    let r = image(&tar(&members(statement)));
+    assert!(complete(&r) && keys(&r).len() == 1, "{:?}", r.warnings);
+}
+
+/// Archives that nothing here opens are counted, not taken for data.
+#[test]
+fn archives_of_other_formats_are_counted() {
+    let mut iso = vec![0; 40_000];
+    iso[0x8001..0x8006].copy_from_slice(b"CD001");
+    let cpio = [&b"070701"[..], &[b'0'; 104], b"k.pem\0"].concat();
+    for (name, bytes) in [
+        ("a.iso", &iso[..]),
+        ("initrd", &cpio),
+        ("a.rpm", b"\xed\xab\xee\xdb\x03\0"),
+        ("a.squashfs", b"hsqs\x01\0"),
+        ("a.snap", b"hsqs\x01\0"),
+    ] {
+        assert!(!complete(&run(name, bytes)), "{name}");
+        assert!(!complete(&run("a.jar", &zip(&[(name, bytes)]))), "{name}");
+    }
+    // A number is not a cpio.
+    assert!(complete(&run("n.txt", b"070701 is a number\n")));
+}
+
+// ------------------------------------------------------------------ bounds
+
+fn quick(what: &str, work: impl FnOnce()) {
+    let started = Instant::now();
+    work();
+    assert!(started.elapsed() < Duration::from_secs(20), "{what}: {:?}", started.elapsed());
+}
+
+/// Empty gzip members give no bytes, but take time: 40 KB of them, compressed
+/// once more, is a few hundred bytes.
+#[test]
+fn empty_gzip_members_are_charged() {
+    let many = gz(b"").repeat(199_990);
+    let nested: Vec<(String, Vec<u8>)> = (0..30).map(|i| (format!("{i}.gz"), many.clone())).collect();
+    let bytes = loose_zip(&[("a.zip".into(), loose_zip(&nested))]);
+    assert!(bytes.len() < 200_000, "{}", bytes.len());
+    quick("nested", || assert!(!complete(&run("a.zip", &bytes))));
+    // A few, as `pigz` and `bgzip` make, are ordinary.
+    let ordinary = [gz(&tar(&[file("k.pem", KEY)])), gz(b"").repeat(20)].concat();
+    found_and_complete("a.tar.gz", &ordinary);
+}
+
+/// A zip whose members are compressed about 60:1 at most, and so regularly
+/// that they compress again: each level of an archive stays under its cap.
+fn loose_zip(members: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let (mut body, mut directory) = (Vec::new(), Vec::new());
+    for (name, data) in members {
+        let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        for chunk in data.chunks(960) {
+            e.write_all(chunk).unwrap();
+            e.flush().unwrap();
+        }
+        let packed = e.finish().unwrap();
+        let (mut l, mut c) = (local(name, b""), central(name, b"", body.len()));
+        for (h, at) in [(&mut l, 8), (&mut c, 10)] {
+            h[at] = 8;
+            h[at + 6..at + 10].copy_from_slice(&crc(data));
+            h[at + 10..at + 14].copy_from_slice(&(packed.len() as u32).to_le_bytes());
+            h[at + 14..at + 18].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        }
+        body.extend([l, packed].concat());
+        directory.extend(c);
+    }
+    let last = end(members.len() as u16, directory.len(), body.len());
+    [body, directory, last].concat()
+}
+
+/// The ratios of nested archives do not multiply.
+#[test]
+fn what_comes_out_of_an_archive_is_bounded_by_its_own_size() {
+    let source = b"x = 1\n".repeat(340_000);
+    let inner: Vec<(String, Vec<u8>)> = (0..30).map(|i| (format!("{i}.py"), source.clone())).collect();
+    let bytes = loose_zip(&[("a.zip".into(), loose_zip(&inner))]);
+    assert!(bytes.len() < 50_000, "{}", bytes.len());
+    quick("nested", || {
+        let r = run("a.zip", &bytes);
+        assert!(!complete(&r) && r.warnings.iter().any(|w| w.contains("over all levels")), "{:?}", r.warnings);
+    });
+}
+
+/// Files, whiteouts and layers do not multiply.
+#[test]
+fn many_whiteouts_and_layers_are_quick() {
+    // Below 40 directories, each of which every layer makes opaque.
+    let below = |n: usize, name: &str| format!("{}{name}", "d/".repeat(n));
+    let keys: Vec<Vec<u8>> = (0..10_000).map(|i| file(&below(40, &i.to_string()), KEY)).collect();
+    let mut layers = vec![tar(&keys), tar(&[file("k.pem", KEY)])];
+    for l in 0..900 {
+        let opaque = (1..=40).map(|n| file(&below(n, ".wh..wh..opq"), b""));
+        layers.push(tar(&opaque.chain([file(&format!("{l}"), b"x")]).collect::<Vec<_>>()));
+    }
+    let layers: Vec<&[u8]> = layers.iter().map(Vec::as_slice).collect();
+    let bytes = tar(&oci(&layers));
+    quick("whiteouts", || {
+        let r = image(&bytes);
+        assert_eq!(r.findings.iter().filter(|f| f.notes.iter().any(|n| n.contains("final file system"))).count(), 10_000);
+        assert_eq!(r.findings.len(), 10_001);
+    });
+}
+
+/// The end of a name says which rules read a member.
+#[test]
+fn a_long_name_keeps_the_rules_of_its_end() {
+    let source = b"import hashlib\nhashlib.md5(b)\n";
+    for name in [format!("{}/a.py", "d/".repeat(600)), format!("{}/{}.py", "d".repeat(600), "f".repeat(250))] {
+        let bytes = zip(&[(&name, source)]);
+        assert!(run("a.zip", &bytes).stats.incomplete_because().is_empty());
+        for bytes in [zip(&[(&name.replace(".py", ".zip"), &bytes)]), bytes] {
+            assert_eq!(run("a.zip", &bytes).findings.len(), 1, "{} bytes", name.len());
+        }
+    }
+    // What is not kept is counted.
+    for name in [format!("{}.py", "f".repeat(300)), "-----BEGIN x.py".into()] {
+        assert!(!complete(&run("a.zip", &zip(&[(&name, source)]))));
+    }
+}
+
+/// Every finding names its member: long names three archives deep made
+/// hundreds of megabytes of report of a kilobyte of archive.
+#[test]
+fn the_bytes_of_the_findings_are_bounded_and_the_rest_is_counted() {
+    let source = b"import hashlib\n".iter().copied().chain(b"hashlib.md5(b)\n".repeat(49_000)).collect::<Vec<u8>>();
+    let bytes = [("c", "py"), ("b", "zip"), ("a", "zip")]
+        .iter()
+        .fold(source, |inner, (c, ext)| loose_zip(&[(format!("{}.{ext}", c.repeat(500)), inner)]));
+    assert!(bytes.len() < 10_000, "{}", bytes.len());
+    let r = run("a.zip", &bytes);
+    let size: usize = r.findings.iter().map(|f| serde_json::to_vec(f).unwrap().len()).sum();
+    assert!(!r.findings.is_empty() && size <= 4 * 1024 * 1024, "{size} of {}: {:?}", bytes.len(), r.warnings);
+    assert!(!complete(&r), "{:?}", r.warnings);
+    assert!(r.findings.iter().all(|f| f.location.path.len() <= 2000), "{}", r.findings[0].location.path.len());
 }

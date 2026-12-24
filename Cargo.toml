@@ -85,11 +85,9 @@ tree-sitter-javascript = "0.25"
 tree-sitter-c-sharp = "0.24"
 tree-sitter-rust = "0.24"
 x509-parser = "0.16"
-# JAR, WAR and EAR archives: stored and deflated members only, inflated by
-# flate2 (above); no bzip2, zstd, lzma, deflate64, ppmd or AES. Pinned exactly:
-# binary/archive.rs reads the central directory with zip::unstable::read::
-# ZipIterable (memory independent of the entry count), and zip's unstable API
-# may change in a patch release.
+# Tests only: builds the archives that binary/archive.rs reads, and is compared
+# with it. That module reads the structure itself, as readers do not agree on
+# which entries a zip has, and inflates members with flate2 (above).
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 # SLH-DSA signing with the small ('s') parameter sets takes minutes in an
