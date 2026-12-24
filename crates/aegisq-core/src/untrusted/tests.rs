@@ -1,5 +1,8 @@
 use super::*;
 
+mod languages;
+mod shapes;
+
 /// Lines with a secret in them, and the secret. Every value is made up; the
 /// long ones say so where their alphabet allows it.
 fn secret_lines() -> Vec<(String, Vec<String>)> {
@@ -242,7 +245,8 @@ fn markdown_text_has_no_live_link_and_no_html() {
     assert_eq!(markdown_text("[x](https://evil.example)"), "\\[x\\]\\(https\\://evil.example\\)");
     assert_eq!(markdown_text("<img src=x>|&amp;`"), "\\<img src=x\\>\\|\\&amp;\\`");
     assert_eq!(markdown_text("www.evil.example WWW.evil"), "www\\.evil.example WWW\\.evil");
-    assert_eq!(markdown_text("a@evil.example"), "a\\@evil.example");
+    assert_eq!(markdown_text("a@evil.example"), "a`@`evil.example");
+    assert_eq!(markdown_text("@@name`@\\"), "`@@`name\\``@`\\\\");
     assert_eq!(markdown_text("ratio 1:2, v1.2"), "ratio 1:2, v1.2");
 }
 
