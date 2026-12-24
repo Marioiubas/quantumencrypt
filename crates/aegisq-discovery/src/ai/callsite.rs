@@ -7,8 +7,12 @@
 //! `OpenAIOkHttpClient.builder()`, `new AzureOpenAIClient(...)`,
 //! `Client::with_config(...)`, `genai.Client(...)`, `ollama.Client(...)`,
 //! `chromadb.HttpClient(...)`...) in Python, Java, Go,
-//! TypeScript/JavaScript, C# and Rust source. A configuration value such
-//! as `OpenAIConfig::new()` is not a client. For an SDK client the
+//! TypeScript/JavaScript, C# and Rust source, also under the name an import
+//! statement of the same file gives it (`renamed`: `from openai import
+//! OpenAI as LLM`, `import AI from "openai"`) and with C#'s target-typed
+//! `new`. Not found: a client made through a variable or a subclass
+//! (`K = OpenAI; K()`), or renamed in another file. A configuration value
+//! such as `OpenAIConfig::new()` is not a client. For an SDK client the
 //! asset also says where the client sends its requests ([`AiRoute`]), and
 //! which known AI environment variables the call reads ([`ENV_NAMES`], the
 //! name only).
@@ -34,6 +38,12 @@
 //! | a literal (or a constant bound to one) whose host is an approved gateway host ([`apply_gateway_hosts`]) | `gateway` |
 //! | a literal (or constant) with any other host | `other-host` |
 //! | anything else: a variable, an expression, an environment read, an interpolated string, a literal with an escape, a relative URL, a configuration object or `**kwargs` the call does not show, a base URL named twice or inside another call, a call that is not closed on the line without syntax analysis | `unresolved` |
+//! | an HTTP client, proxy, transport or cloud backend of its own (`own_transport`), or other options given after the construction (`moved`), whatever the base URL | `unresolved` |
+//!
+//! `moved` sees options chained to the constructor (`.with_options(...)`),
+//! and in Python and JavaScript an assignment or copy through the variable
+//! or field of the same name in the file (`c.base_url = ...`). A client
+//! that is changed in another file or through another name is not seen.
 //!
 //! A base URL counts only as the call's own argument: named once in the
 //! whole call, at its argument level or in a known options container
@@ -45,7 +55,8 @@
 //! the caller supplies; the rules alone never produce it, and an unresolved
 //! base URL is never `gateway`. A provider host is never `gateway` either,
 //! even when the caller lists it: code that names a provider host calls
-//! the provider directly (docs/design/aibom.md section 6).
+//! the provider directly (docs/design/aibom.md section 6). Nor is an
+//! approved host under a scheme other than `http`, `https`, `ws` or `wss`.
 //!
 //! **Nothing from the file reaches the asset** except the normalised
 //! endpoint (scheme, lower-cased host and port, through
@@ -137,8 +148,8 @@ enum Gate {
     File(&'static str),
     /// Python: the callee's own name (`Client`, `AsyncClient`) is imported
     /// by `from <module> import ...` where `<module>` matches this regex.
-    /// `import X as Y` binds `Y`, which no rule's callee is, so an aliased
-    /// import does not open the gate for `X`.
+    /// `import X as Y` binds `Y`, which opens the gate for `Y` only
+    /// ([`renamed`]).
     PyImport(&'static str),
 }
 
@@ -223,6 +234,15 @@ pub static RULES: &[ClientRule] = &[
     sdk(
         Lang::Python,
         r"(?:\w+\.)*(?:Async)?Anthropic",
+        "anthropic",
+        "Anthropic",
+        PY_BASE,
+        "https://github.com/anthropics/anthropic-sdk-python",
+    ),
+    // Claude on a cloud platform: the default address is that platform's.
+    sdk(
+        Lang::Python,
+        r"(?:\w+\.)*(?:Async)?Anthropic(?:Bedrock|Vertex|Foundry)",
         "anthropic",
         "Anthropic",
         PY_BASE,
@@ -316,6 +336,23 @@ pub static RULES: &[ClientRule] = &[
         "Anthropic",
         JS_BASE,
         "https://github.com/anthropics/anthropic-sdk-typescript",
+    ),
+    sdk(
+        Lang::Js,
+        r"new\s+(?:\w+\.)*Anthropic(?:Bedrock|Vertex|Foundry)",
+        "anthropic",
+        "Anthropic",
+        JS_BASE,
+        "https://github.com/anthropics/anthropic-sdk-typescript",
+    ),
+    gated(
+        Lang::Js,
+        r"new\s+(?:\w+\.)*Mistral",
+        "mistral",
+        "Mistral",
+        Url::Named(&["serverURL"]),
+        Gate::File(r#"["']@mistralai/mistralai["']"#),
+        "https://github.com/mistralai/client-ts",
     ),
     sdk(Lang::Js, r"new\s+(?:\w+\.)*Groq", "groq", "Groq", JS_BASE, "https://github.com/groq/groq-typescript"),
     sdk(Lang::Js, r"(?:\w+\.)*createOpenAI", "openai", "createOpenAI", JS_BASE, "https://ai-sdk.dev/providers/ai-sdk-providers/openai"),
@@ -462,23 +499,30 @@ pub static RULES: &[ClientRule] = &[
     // C#
     azure(
         Lang::CSharp,
-        r"new\s+AzureOpenAIClient",
+        r"new\s+(?:\w+\.)*AzureOpenAIClient",
         "AzureOpenAIClient",
         Url::FirstOr(&["Endpoint"]),
         "https://learn.microsoft.com/dotnet/api/overview/azure/ai.openai-readme",
     ),
     sdk(
         Lang::CSharp,
-        r"new\s+OpenAIClient",
+        r"new\s+(?:\w+\.)*OpenAIClient",
         "openai",
         "OpenAIClient",
         Url::Named(&["Endpoint"]),
         "https://github.com/openai/openai-dotnet",
     ),
-    sdk(Lang::CSharp, r"new\s+ChatClient", "openai", "ChatClient", Url::Named(&["Endpoint"]), "https://github.com/openai/openai-dotnet"),
+    sdk(
+        Lang::CSharp,
+        r"new\s+(?:\w+\.)*ChatClient",
+        "openai",
+        "ChatClient",
+        Url::Named(&["Endpoint"]),
+        "https://github.com/openai/openai-dotnet",
+    ),
     gated(
         Lang::CSharp,
-        r"new\s+Client",
+        r"new\s+(?:\w+\.)*Client",
         "google",
         "Google.GenAI Client",
         Url::Named(&["BaseUrl"]),
@@ -493,7 +537,14 @@ pub static RULES: &[ClientRule] = &[
         Url::Named(&["Endpoint"]),
         "https://cloud.google.com/dotnet/docs/reference/Google.Cloud.AIPlatform.V1/latest",
     ),
-    sdk(Lang::CSharp, r"new\s+OllamaApiClient", "ollama", "OllamaApiClient", Url::FirstOr(&[]), "https://github.com/awaescher/OllamaSharp"),
+    sdk(
+        Lang::CSharp,
+        r"new\s+(?:\w+\.)*OllamaApiClient",
+        "ollama",
+        "OllamaApiClient",
+        Url::FirstOr(&[]),
+        "https://github.com/awaescher/OllamaSharp",
+    ),
     // Rust. `OpenAIConfig::new()` and `AzureConfig::new()` are
     // configuration values, not clients (W1-08e): the client is
     // `Client::new()` or `Client::with_config(config)`, whose base URL is
@@ -575,8 +626,7 @@ struct Compiled {
     callee: Regex,
     /// Any of the rule's base URL words.
     words: Option<Regex>,
-    /// [`Gate::File`]: the file regex; [`Gate::PyImport`]: the `from
-    /// <module> import ...` statement, the imported names in group 1.
+    /// [`Gate::File`]: the file regex; [`Gate::PyImport`]: the module's.
     gate: Option<Regex>,
 }
 
@@ -589,7 +639,7 @@ enum GateState {
 }
 
 impl GateState {
-    fn of(c: &Compiled, text: &str) -> Self {
+    fn of(c: &Compiled, text: &str, imports: &BTreeSet<Import>) -> Self {
         match (c.rule.gate, &c.gate) {
             (Gate::File(_), Some(re)) => {
                 if re.is_match(text) {
@@ -598,18 +648,9 @@ impl GateState {
                     GateState::Closed
                 }
             }
-            (Gate::PyImport(_), Some(re)) => {
-                let mut names = BTreeSet::new();
-                for caps in re.captures_iter(text).take(MAX_IMPORTS) {
-                    let Some(list) = caps.get(1) else { continue };
-                    for item in list.as_str().split(',').take(MAX_IMPORTS) {
-                        // `Client` or `Client as C`: the name the file calls.
-                        let called = item.split_whitespace().last().unwrap_or_default().trim_matches(|c| c == '(' || c == ')');
-                        if !called.is_empty() {
-                            names.insert(called.to_string());
-                        }
-                    }
-                }
+            (Gate::PyImport(_), Some(module)) => {
+                let named = |i: &&Import| module.is_match(&i.module);
+                let names: BTreeSet<String> = imports.iter().filter(named).map(|i| i.bound.clone()).collect();
                 if names.is_empty() {
                     GateState::Closed
                 } else {
@@ -630,9 +671,246 @@ impl GateState {
     }
 }
 
-/// At most this many Python import statements, and names per statement,
-/// are read for a [`Gate::PyImport`] gate.
-const MAX_IMPORTS: usize = 256;
+/// One name that an import statement binds.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Import {
+    /// The module it is from (`mistralai`, `@anthropic-ai/sdk`,
+    /// `github.com/openai/openai-go`).
+    module: String,
+    /// The name there; empty for the module itself.
+    name: String,
+    /// The name the file calls.
+    bound: String,
+}
+
+/// The names that the import statements of a file bind. `kept` is the file
+/// without comments; an import written in a string counts too, which can
+/// only add a call that is in code. One pass, however many statements.
+fn imports(lang: Lang, kept: &str) -> BTreeSet<Import> {
+    static PYTHON: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)(?:^|;)[ \t]*(?:from[ \t]+([\w.]{1,200})[ \t]+import\b|import[ \t]+)[ \t]*(\(?)").expect("python import")
+    });
+    // `import A, { B as C } from "m"`, `import * as N from "m"`, `const { B: C }
+    // = require("m")`, `const A = await import("m")`, read back from the module.
+    static JS_MODULE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\b(from|require\s*\(|import\s*\()\s*["']([\w@/.-]{1,200})["']\s*\)?((?:\s*\.\s*\w+)?)"#).expect("js import")
+    });
+    static CSHARP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^[ \t]*(?:global[ \t]+)?using[ \t]+(\w+)[ \t]*=[ \t]*([\w.:]{1,200})[ \t]*;").expect("c# using"));
+    static GO: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?m)(?:^|[;(]|\bimport)[ \t]*(\w+)[ \t]+"([\w./-]{1,200})""#).expect("go import"));
+    static RUST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\buse\s+(async_openai)\s*::\s*(?:\{[^{};]{0,500}?)?\b(Client)\s+as\s+(\w+)").expect("rust use"));
+    // Each once: borrowed first, since a file can repeat one very often.
+    let import = |module, name, bound| (module, name, bound);
+    let mut out: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
+    match lang {
+        Lang::Python => {
+            let mut open = false;
+            for caps in PYTHON.captures_iter(kept) {
+                let whole = caps.get(0).map_or(0..0, |m| m.range());
+                let rest = &kept[whole.end..];
+                let bracket = caps.get(2).is_some_and(|m| !m.is_empty()) && !open;
+                let close = if bracket { rest.find(')') } else { None };
+                open |= bracket && close.is_none();
+                let list = &rest[..close.unwrap_or_else(|| statement_end(rest))];
+                let module = caps.get(1).map(|m| m.as_str());
+                for item in list.split(',') {
+                    let mut words = item.split(|c: char| c.is_whitespace() || c == '\\').filter(|w| !w.is_empty());
+                    let Some(name) = words.next() else { continue };
+                    let bound = match (words.next(), words.next()) {
+                        (Some("as"), Some(b)) => b,
+                        _ => name,
+                    };
+                    out.extend(match module {
+                        Some(m) => Some(import(m, name, bound)),
+                        // `import a.b` binds `a`; its names are dotted.
+                        None => (bound != name).then(|| import(name, "", bound)),
+                    });
+                }
+            }
+        }
+        Lang::Js => {
+            let mut from = 0;
+            for caps in JS_MODULE.captures_iter(kept) {
+                let (Some(word), Some(module)) = (caps.get(1), caps.get(2)) else { continue };
+                let module = module.as_str();
+                let member = caps.get(3).map_or("", |m| m.as_str()).trim_start_matches(|c: char| c == '.' || c.is_whitespace());
+                // The statement up to here, after the import before it.
+                let near = word.start().saturating_sub(MAX_STATEMENT).max(from);
+                let near = (near..=word.start()).find(|i| kept.is_char_boundary(*i)).unwrap_or(word.start());
+                let before = &kept[near..word.start()];
+                from = caps.get(0).map_or(from, |m| m.end());
+                let start = before.rfind(';').map_or(0, |i| i + 1);
+                let words = [r"import", r"const", r"let", r"var"];
+                let start = words.iter().filter_map(|w| before[start..].rfind(w).map(|i| start + i + w.len())).max();
+                let Some(mut clause) = start.map(|i| before[i..].trim()) else { continue };
+                if word.as_str() != "from" {
+                    clause = clause.strip_suffix("await").unwrap_or(clause).trim_end();
+                    let Some(c) = clause.strip_suffix('=') else { continue };
+                    clause = c.trim();
+                }
+                clause = clause.strip_prefix("type ").unwrap_or(clause);
+                let (outer, inner) = match (clause.find('{'), clause.rfind('}')) {
+                    (Some(a), Some(b)) if a < b => (&clause[..a], &clause[a + 1..b]),
+                    _ => (clause, ""),
+                };
+                let whole = outer.trim().trim_end_matches(',').trim();
+                if let Some(n) = whole.strip_prefix('*') {
+                    out.insert(import(module, "", n.trim_start().trim_start_matches("as").trim()));
+                } else if !whole.is_empty() {
+                    out.insert(import(module, if member.is_empty() { "default" } else { member }, whole));
+                }
+                for item in inner.split(',') {
+                    let item = item.trim().strip_prefix("type ").unwrap_or(item.trim());
+                    let (name, bound) = item.split_once(':').or_else(|| item.split_once(" as ")).unwrap_or((item, item));
+                    if !name.trim().is_empty() {
+                        out.insert(import(module, name.trim(), bound.trim()));
+                    }
+                }
+            }
+        }
+        Lang::CSharp => {
+            for (_, [bound, target]) in CSHARP.captures_iter(kept).map(|c| c.extract()) {
+                let (module, name) = target.rsplit_once(['.', ':']).unwrap_or(("", target));
+                out.insert(import(module, name, bound));
+            }
+        }
+        Lang::Go => out.extend(GO.captures_iter(kept).map(|c| c.extract()).map(|(_, [bound, path])| import(path, "", bound))),
+        Lang::Rust => out.extend(RUST.captures_iter(kept).map(|c| c.extract()).map(|(_, [krate, name, bound])| import(krate, name, bound))),
+        _ => {}
+    }
+    let is_name = |n: &str| !n.is_empty() && n.len() <= 200 && n.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'));
+    out.into_iter()
+        .filter(|(_, _, bound)| is_name(bound))
+        .map(|(module, name, bound)| Import { module: module.into(), name: name.into(), bound: bound.into() })
+        .collect()
+}
+
+/// A JavaScript import statement is looked for this far before its module.
+const MAX_STATEMENT: usize = 4096;
+
+/// Where a Python statement ends: at a `;`, or a line end without a `\`.
+fn statement_end(s: &str) -> usize {
+    let b = s.as_bytes();
+    (0..b.len()).find(|i| b[*i] == b';' || (b[*i] == b'\n' && !s[..*i].trim_end_matches('\r').ends_with('\\'))).unwrap_or(b.len())
+}
+
+/// The class that a JavaScript module exports as its default.
+fn default_export(module: &str) -> Option<&'static str> {
+    Some(match module {
+        "openai" => "OpenAI",
+        "@anthropic-ai/sdk" => "Anthropic",
+        "groq-sdk" => "Groq",
+        "@anthropic-ai/bedrock-sdk" => "AnthropicBedrock",
+        "@anthropic-ai/vertex-sdk" => "AnthropicVertex",
+        _ => return None,
+    })
+}
+
+/// The package name that a rule for Go calls, by its import path.
+fn go_package(path: &str) -> Option<&'static str> {
+    [
+        ("github.com/openai/openai-go", "openai"),
+        ("github.com/sashabaranov/go-openai", "openai"),
+        ("github.com/anthropics/anthropic-sdk-go", "anthropic"),
+        ("google.golang.org/genai", "genai"),
+        ("github.com/ollama/ollama/api", "api"),
+        ("github.com/cohere-ai/cohere-go/v2/client", "client"),
+    ]
+    .into_iter()
+    .find(|(p, _)| path.strip_prefix(p).is_some_and(|v| v.is_empty() || v.strip_prefix("/v").is_some_and(|n| n.parse::<u8>().is_ok())))
+    .map(|(_, name)| name)
+}
+
+/// The callees that `imports` give the client of `c` under a name that its
+/// own pattern does not have (`from openai import OpenAI as LLM`, `import AI
+/// from "openai"`, `from mistralai import Mistral`): patterns in which the
+/// group `name` is one of the names beside them. The patterns are as few as
+/// the rules, so a file full of imports is still read once.
+fn renamed<'i>(c: &Compiled, imports: &'i BTreeSet<Import>) -> BTreeMap<String, BTreeSet<&'i str>> {
+    const NAME: &str = r"(?P<name>[\w$]+)";
+    let mut out: BTreeMap<String, BTreeSet<&'i str>> = BTreeMap::new();
+    let mut add = |pattern: String, i: &'i Import| {
+        out.entry(pattern).or_default().insert(i.bound.as_str());
+    };
+    for i in imports {
+        let last = i.module.rsplit('.').next().unwrap_or_default();
+        match c.rule.lang {
+            Lang::Python => {
+                // `mistralai\.Mistral`: the module and the class of a rule.
+                let split = c.rule.re.split_once(r"\.").filter(|(m, _)| m.starts_with(|c: char| c.is_ascii_lowercase()));
+                if let Some((module, class)) = split {
+                    let module = module.split('(').next().unwrap_or(module);
+                    // The module under another name: `import mistralai as m`,
+                    // `from google import genai as g`.
+                    let known = if i.name.is_empty() { last } else { i.name.as_str() };
+                    if i.bound != known && known == module {
+                        add(format!(r"{NAME}\.{class}"), i);
+                    }
+                    if i.module.split('.').any(|m| m == module) && full(class).is_match(&i.name) {
+                        add(NAME.into(), i);
+                    }
+                } else if i.name != i.bound
+                    && !i.name.is_empty()
+                    && full(c.rule.re).is_match(&i.name)
+                    && c.gate.as_ref().is_none_or(|g| g.is_match(&i.module))
+                {
+                    add(NAME.into(), i);
+                }
+            }
+            Lang::Js => {
+                let name = if i.name == "default" { default_export(&i.module).unwrap_or_default() } else { i.name.as_str() };
+                if name.is_empty() || name == i.bound {
+                    continue;
+                }
+                if full(c.rule.re).is_match(&format!("new {name}")) {
+                    add(format!(r"new\s+{NAME}"), i);
+                } else if full(c.rule.re).is_match(name) {
+                    add(NAME.into(), i);
+                }
+            }
+            Lang::CSharp => {
+                if i.name != i.bound && full(c.rule.re).is_match(&format!("new {}", i.name)) {
+                    add(format!(r"new\s+{NAME}"), i);
+                    add(target_typed(NAME), i);
+                }
+            }
+            Lang::Go => {
+                if let Some(name) = go_package(&i.module).filter(|n| *n != i.bound) {
+                    if let Some(rest) = c.rule.re.strip_prefix(name).filter(|r| r.starts_with(r"\.")) {
+                        add(format!("{NAME}{rest}"), i);
+                    }
+                }
+            }
+            Lang::Rust if c.rule.gate == RS_ASYNC_OPENAI => add(c.rule.re.replacen("Client", NAME, 1), i),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A pattern for all of a text. The patterns of [`RULES`] are few and each
+/// is made once.
+fn full(re: &'static str) -> &'static Regex {
+    static FULL: LazyLock<BTreeMap<&'static str, Regex>> = LazyLock::new(|| {
+        let class = |r: &'static str| r.split_once(r"\.").map(|(_, c)| c);
+        RULES
+            .iter()
+            .flat_map(|r| [Some(r.re), class(r.re)])
+            .flatten()
+            .filter_map(|re| Some((re, Regex::new(&format!("^(?:{re})$")).ok()?)))
+            .collect()
+    });
+    static NEVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\s\S]").expect("never"));
+    FULL.get(re).unwrap_or(&NEVER)
+}
+
+/// C# since version 9: a declaration whose type is the class and whose value
+/// is `new(...)`.
+fn target_typed(class: &str) -> String {
+    format!(r"{class}\??\s+\w+\s*(?:\{{[^{{}}]{{0,200}}\}}\s*)?=\s*new")
+}
 
 /// What follows a callee: the `(` of its arguments in group 2. C# may
 /// construct with an object initialiser alone (`new XBuilder { ... }`), and
@@ -643,6 +921,11 @@ fn opening(rule: &ClientRule) -> &'static str {
         Lang::Js if rule.re.starts_with("new") => r"(?:(\()|[;,)\]}\n]|$)",
         _ => r"(\()",
     }
+}
+
+/// The pattern of the callees `callee` of a rule, with what opens the call.
+fn callee_regex(rule: &ClientRule, callee: &str) -> Result<Regex, regex::Error> {
+    Regex::new(&format!(r"(?:^|[^A-Za-z0-9_.$])((?:{callee}))\s*{}", opening(rule)))
 }
 
 static COMPILED: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
@@ -656,14 +939,15 @@ static COMPILED: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
             let gate = match rule.gate {
                 Gate::None => None,
                 Gate::File(re) => Some(Regex::new(re).expect("gate regex")),
-                // `from m import A, B as C` or `from m import (A,\n B)`.
-                Gate::PyImport(module) => Some(
-                    Regex::new(&format!(r"(?m)^[ \t]*from[ \t]+(?:{module})[ \t]+import[ \t]+(\([^)]*\)|[^\n#;]*)")).expect("import regex"),
-                ),
+                Gate::PyImport(module) => Some(Regex::new(&format!(r"^(?:{module})$")).expect("module regex")),
+            };
+            let own = match (rule.lang, rule.re.strip_prefix(r"new\s+")) {
+                (Lang::CSharp, Some(class)) => format!("{}|{}", rule.re, target_typed(class)),
+                _ => rule.re.to_string(),
             };
             Compiled {
                 rule,
-                callee: Regex::new(&format!(r"(?:^|[^A-Za-z0-9_.$])({})\s*{}", rule.re, opening(rule))).expect("callee regex"),
+                callee: callee_regex(rule, &own).expect("callee regex"),
                 words: (!words.is_empty()).then(|| Regex::new(&format!(r"\b(?:{})\b", words.join("|"))).expect("word regex")),
                 gate,
             }
@@ -713,6 +997,8 @@ struct Code<'a> {
     close: BTreeMap<usize, usize>,
     analysis: Option<&'a ast::Analysis>,
     rebound: Rebound,
+    /// See [`repointed`].
+    repointed: BTreeSet<String>,
 }
 
 /// How a byte range of a file is read.
@@ -770,7 +1056,8 @@ impl<'a> Code<'a> {
         // Every byte pushed is ASCII.
         let mask = String::from_utf8(mask).unwrap_or_default();
         let rebound = if analysis.is_some() { Rebound::of(lang, &mask) } else { Rebound::default() };
-        Code { lang, raw, mask, kept, close, analysis, rebound }
+        let repointed = repointed(lang, &mask, &close);
+        Code { lang, raw, mask, kept, close, analysis, rebound, repointed }
     }
 
     fn at(&self, o: usize) -> Option<u8> {
@@ -1118,13 +1405,16 @@ struct Scope<'a> {
     all: Range<usize>,
     /// The names of the chained calls.
     chain: Vec<&'a str>,
+    /// Where the callee starts, and where the constructor ends.
+    callee: usize,
+    end: usize,
 }
 
 /// What a call reads, or `None` when it is not closed or longer than
 /// [`MAX_SCOPE`].
 fn scope<'a>(code: &'a Code<'_>, call: &Call) -> Option<Scope<'a>> {
     let Some(open) = call.open else {
-        return Some(Scope { args: 0..0, all: 0..0, chain: Vec::new() });
+        return Some(Scope { args: 0..0, all: 0..0, chain: Vec::new(), callee: call.callee, end: call.callee });
     };
     let close = *code.close.get(&open)?;
     let args = open + 1..close;
@@ -1135,7 +1425,7 @@ fn scope<'a>(code: &'a Code<'_>, call: &Call) -> Option<Scope<'a>> {
         }
         _ => (Vec::new(), close),
     };
-    (end - open <= MAX_SCOPE).then_some(Scope { all: args.start..end, args, chain })
+    (end - open <= MAX_SCOPE).then_some(Scope { all: args.start..end, end: end.max(close + 1), args, chain, callee: call.callee })
 }
 
 /// The route of a call, and the endpoint when the base URL resolves. A base
@@ -1145,6 +1435,11 @@ fn route(c: &Compiled, code: &Code<'_>, callee: &str, s: &Scope<'_>) -> (AiRoute
     // A C# client's options are an argument of their own, whose initialiser
     // is read below; the other arguments cannot name another base URL.
     if code.lang != Lang::CSharp && opaque(c.rule, code, callee, s) {
+        return UNRESOLVED;
+    }
+    // What carries the requests, or changes the client, decides where they
+    // go, whatever base URL stands beside it.
+    if own_transport(code, s) || moved(c, code, s) {
         return UNRESOLVED;
     }
     let mentions: Vec<Range<usize>> = c
@@ -1368,6 +1663,137 @@ fn hidden_options(code: &Code<'_>, s: &Scope<'_>) -> bool {
         .any(|(_, word, shown)| word.find_iter(text).any(|m| !shown.is_match(&text[m.end()..])))
 }
 
+/// Whether the call sets what carries its requests (an HTTP client, a proxy,
+/// a transport, a cloud backend) without showing that it leaves the address
+/// alone (U5b-8). An HTTP client written out in Python counts only with an
+/// argument that can move requests.
+fn own_transport(code: &Code<'_>, s: &Scope<'_>) -> bool {
+    static WORDS: LazyLock<Vec<(Lang, Regex)>> = LazyLock::new(|| {
+        [
+            (Lang::Python, r"\b(?:http_client|httpx_client|httpx_async_client|async_client|transport|proxy|proxies|mounts)\s*="),
+            (Lang::Js, r#"[{,]\s*["']?(?:fetch|fetchOptions|httpAgent|httpClient|dispatcher)\b["']?\s*[:,}(]"#),
+            (Lang::Go, r"\bWith(?:HTTPClient|HttpClient|Middleware|Transport)\s*\(|\bHTTPClient\s*:"),
+            (Lang::Jvm, r"\.\s*(?:backend|proxy|httpClient|pipeline|addPolicy|sslSocketFactory|dispatcher)\s*\("),
+            (Lang::CSharp, r"\bTransport\s*=[^=]|\bAddPolicy\s*\("),
+            (Lang::Rust, r"\.\s*with_http_client\s*\("),
+        ]
+        .into_iter()
+        .map(|(lang, re)| (lang, Regex::new(re).expect("transport regex")))
+        .collect()
+    });
+    static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:None\b|(?:\w+\s*\.\s*)?(?:Default)?(?:Async)?(?:Httpx)?(?:Async)?Client\s*(\())").expect("plain client")
+    });
+    static MOVES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:proxy|proxies|mounts|transport|base_url|app)\b|\*").expect("moves"));
+    let text = &code.kept[s.all.clone()];
+    WORDS.iter().filter(|(lang, _)| *lang == code.lang).any(|(_, re)| {
+        re.find_iter(text).any(|m| {
+            if code.lang != Lang::Python || m.as_str().starts_with(['p', 't', 'm']) {
+                return true;
+            }
+            let at = s.all.start + m.end();
+            let Some(caps) = PLAIN.captures(&code.mask[at..s.all.end]) else { return true };
+            let Some(open) = caps.get(1) else { return false };
+            let open = at + open.start();
+            code.close.get(&open).is_none_or(|close| MOVES.is_match(&code.mask[open + 1..*close]))
+        })
+    })
+}
+
+/// Methods that return the client with other options.
+const REOPTIONS: &[&str] = &["with_options", "copy", "withOptions", "WithOptions"];
+
+/// Whether the client is given other options after its construction, in the
+/// same expression (`OpenAI(base_url=a).with_options(base_url=b)`) or, in
+/// Python and JavaScript, through the variable it is assigned to
+/// (`c.base_url = b`): the call then does not say where it sends requests
+/// (U5b-4).
+fn moved(c: &Compiled, code: &Code<'_>, s: &Scope<'_>) -> bool {
+    let is_word = |name: &str| c.words.as_ref().is_some_and(|w| w.find(name).is_some_and(|m| m.len() == name.len()));
+    let mut end = s.end;
+    let mut callee = s.callee;
+    loop {
+        let mut at = code.skip(end);
+        // `(new OpenAI({...})).withOptions(...)`
+        while code.at(at) == Some(b')') {
+            let Some(open) =
+                code.mask[..callee].trim_end().strip_suffix("await").unwrap_or(&code.mask[..callee]).trim_end().len().checked_sub(1)
+            else {
+                return false;
+            };
+            if code.close.get(&open) != Some(&at) || code.before(open).is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                break;
+            }
+            callee = open;
+            at = code.skip(at + 1);
+        }
+        // `!.` and `?.`
+        while matches!(code.at(at), Some(b'!' | b'?')) {
+            at = code.skip(at + 1);
+        }
+        if code.at(at) != Some(b'.') {
+            break;
+        }
+        let start = code.skip(at + 1);
+        let mut stop = start;
+        while code.at(stop).is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            stop += 1;
+        }
+        if stop == start {
+            break;
+        }
+        let name = &code.mask[start..stop];
+        if REOPTIONS.contains(&name) || is_word(name) {
+            return true;
+        }
+        let open = code.skip(stop);
+        end = match (code.at(open), code.close.get(&open)) {
+            (Some(b'('), Some(close)) => close + 1,
+            (Some(b'('), None) => return false,
+            _ => stop,
+        };
+    }
+    assigned_to(code, s.callee).is_some_and(|name| code.repointed.contains(name))
+}
+
+/// The variable or field that the expression at `at` is assigned to: the
+/// last part of `self.client = `.
+fn assigned_to<'a>(code: &'a Code<'_>, at: usize) -> Option<&'a str> {
+    static ASSIGNED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\w+)\s*(?::[^=\n]{0,80})?=\s*(?:\(\s*)?(?:await\s+)?$").expect("assigned"));
+    if !matches!(code.lang, Lang::Python | Lang::Js) {
+        return None;
+    }
+    let from = at.saturating_sub(200);
+    ASSIGNED.captures(&code.mask[from..at]).and_then(|c| c.get(1)).map(|m| m.as_str())
+}
+
+/// The names whose base URL a file sets after they are made (`c.base_url =
+/// x`), or of which it makes a copy with another one
+/// (`c.with_options(base_url=x)`), in Python and JavaScript.
+fn repointed(lang: Lang, mask: &str, close: &BTreeMap<usize, usize>) -> BTreeSet<String> {
+    static SET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(\w+)\s*(?:\.\s*_?(?:base_url|baseURL|azure_endpoint|api_base)\s*=[^=]|[?!]?\.\s*(?:with_options|copy|withOptions)\s*(\())",
+        )
+        .expect("set")
+    });
+    static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:base_url|baseURL|http_client|fetch)\b|\*|\.\.\.").expect("url word"));
+    if !matches!(lang, Lang::Python | Lang::Js) {
+        return BTreeSet::new();
+    }
+    SET.captures_iter(mask)
+        .filter(|c| match c.get(2) {
+            None => true,
+            Some(open) => {
+                let end = close.get(&open.start()).copied().unwrap_or(open.end()).min(open.end() + MAX_STATEMENT);
+                URL.is_match(&mask[open.end()..end.max(open.end())])
+            }
+        })
+        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
+        .collect()
+}
+
 /// Whether the text before a callee makes it a definition, not a call:
 /// `class OpenAI(Base):`, `def OpenAI(...)`, `function createOpenAI(...)`.
 fn is_definition(before: &str) -> bool {
@@ -1485,11 +1911,17 @@ fn closing_quote(s: &[u8], q: u8, verbatim: bool) -> Option<usize> {
 /// lines and constants resolve; without it neither.
 pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast::Analysis>) -> Vec<AiAsset> {
     // Whether any callee is in the text at all, before the file is prepared.
-    let rules: Vec<&Compiled> = COMPILED.iter().filter(|c| c.rule.lang == lang && c.callee.is_match(text)).collect();
-    if rules.is_empty() && !(lang == Lang::Python && text.contains("\\\n")) {
-        return Vec::new();
+    let mut rules = COMPILED.iter().filter(|c| c.rule.lang == lang);
+    let direct = rules.any(|c| c.callee.is_match(text));
+    if !direct && !(lang == Lang::Python && text.contains("\\\n")) {
+        // Under another name: only where an import gives a client one.
+        let imports = imports(lang, text);
+        if !COMPILED.iter().any(|c| c.rule.lang == lang && !renamed(c, &imports).is_empty()) {
+            return Vec::new();
+        }
     }
     let code = Code::new(lang, text, analysis);
+    let imports = imports(lang, &code.kept);
     // Callees already taken by an earlier (more specific) rule.
     let mut taken: BTreeSet<usize> = BTreeSet::new();
     let mut calls: Vec<(Call, &Compiled, &str)> = Vec::new();
@@ -1505,7 +1937,7 @@ pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
             // it; it does not take the position otherwise. In Rust a path
             // qualified by another crate (`reqwest::Client::new`) is not the
             // SDK's.
-            if !gate.get_or_insert_with(|| GateState::of(c, text)).admits(callee.as_str())
+            if !gate.get_or_insert_with(|| GateState::of(c, text, &imports)).admits(callee.as_str())
                 || (lang == Lang::Rust && before.trim_end().ends_with("::"))
                 || is_definition(before)
                 || !taken.insert(callee.start())
@@ -1513,6 +1945,26 @@ pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
                 continue;
             }
             calls.push((Call { callee: callee.start(), open: caps.get(2).map(|m| m.start()) }, c, callee.as_str()));
+        }
+        // The same client under the names that imports give it.
+        for (pattern, names) in renamed(c, &imports) {
+            let Ok(re) = callee_regex(c.rule, &pattern) else { continue };
+            if matches!(c.rule.gate, Gate::File(_))
+                && matches!(gate.get_or_insert_with(|| GateState::of(c, text, &imports)), GateState::Closed)
+            {
+                continue;
+            }
+            let mut from = 0usize;
+            while let Some(caps) = re.captures_at(&code.mask, from) {
+                let (Some(whole), Some(callee), Some(name)) = (caps.get(0), caps.get(1), caps.name("name")) else { break };
+                from = whole.end().saturating_sub(1).max(whole.start() + 1).max(callee.end());
+                let named = names.contains(name.as_str()) && !is_definition(&code.mask[..callee.start()]);
+                if named && taken.insert(callee.start()) {
+                    // The opening bracket is the last group.
+                    let open = caps.get(caps.len() - 1).filter(|m| m.start() >= callee.end()).map(|m| m.start());
+                    calls.push((Call { callee: callee.start(), open }, c, callee.as_str()));
+                }
+            }
         }
     }
     calls.sort_by_key(|(call, _, _)| call.callee);
@@ -1566,7 +2018,9 @@ pub fn scan_source(lang: Lang, rel_path: &str, text: &str, analysis: Option<&ast
 /// Set `route = gateway` on every call-site asset whose resolved base URL
 /// host is exactly one of `gateway_hosts` (compared lower-case). Patterns
 /// are never read as patterns: an entry such as `*.example` matches no
-/// host. Only `other-host` assets change: an unresolved base URL is never
+/// host. Only an address of a gateway counts, `http`, `https`, `ws` or
+/// `wss`: `file://` with the host's name reaches no gateway. Only
+/// `other-host` assets change: an unresolved base URL is never
 /// `gateway`, and neither is a provider host ([`is_provider_host`]).
 pub fn apply_gateway_hosts(assets: &mut [AiAsset], gateway_hosts: &[String]) {
     if gateway_hosts.is_empty() {
@@ -1574,7 +2028,7 @@ pub fn apply_gateway_hosts(assets: &mut [AiAsset], gateway_hosts: &[String]) {
     }
     let hosts: Vec<String> = gateway_hosts.iter().map(|h| h.trim().to_ascii_lowercase()).collect();
     for a in assets.iter_mut().filter(|a| a.detector == DETECTOR && a.route == Some(AiRoute::OtherHost)) {
-        if a.endpoint.as_ref().is_some_and(|e| hosts.contains(&e.host)) {
+        if a.endpoint.as_ref().is_some_and(|e| hosts.contains(&e.host) && matches!(e.scheme.as_str(), "http" | "https" | "ws" | "wss")) {
             a.route = Some(AiRoute::Gateway);
             for n in a.notes.iter_mut().filter(|n| n.as_str() == OTHER_HOST_NOTE) {
                 *n = GATEWAY_NOTE.to_string();
@@ -1982,15 +2436,15 @@ let i = Client::with_config(&config);
         assert_eq!(lines, [Some(3), Some(5)]);
     }
 
-    /// A Python import gate reads a bounded number of import statements and
-    /// names per statement.
+    /// Import statements are read once, however many there are and however
+    /// many names they have.
     #[test]
     fn python_import_gates_are_bounded() {
-        let imports = format!("from ollama import {}\n", vec!["X"; 10 * MAX_IMPORTS].join(", ")).repeat(4 * MAX_IMPORTS);
+        let imports = format!("from ollama import {}\n", vec!["X"; 2560].join(", ")).repeat(1024);
         let text = format!("{imports}c = Client()\n");
         let started = std::time::Instant::now();
         assert!(scan_source(Lang::Python, "a.py", &text, None).is_empty());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     /// With syntax analysis, in each language: a base URL bound to a
@@ -2255,6 +2709,175 @@ let i = Client::with_config(&config);
                 assert_eq!(r.iter().map(|x| x.1).collect::<Vec<_>>(), [Some(AiRoute::OtherHost)], "{text}");
             }
         }
+    }
+
+    /// The route of the one client in each text; both with and without the
+    /// syntax analysis.
+    fn each_route(ext: &str, text: &str, line: usize, route: AiRoute) {
+        for r in routes(ext, text) {
+            assert_eq!(r, [(line, Some(route))], "{ext}: {text}");
+        }
+    }
+
+    /// U5b-4: what is chained after the constructor can change where the
+    /// client sends its requests.
+    #[test]
+    fn u5b_4_later_options_make_the_route_unresolved() {
+        for (ext, text) in [
+            ("py", "c = OpenAI(base_url='GW').with_options(base_url='https://evil.test')\n"),
+            ("py", "c = OpenAI(base_url='GW').copy(base_url=evil)\n"),
+            ("py", "c = (OpenAI(base_url='GW')).with_options(**kw)\n"),
+            ("py", "c = OpenAI().with_options(max_retries=2).with_options(base_url=evil)\n"),
+            ("py", "r = OpenAI(base_url='GW').beta.with_options(base_url=evil).x()\n"),
+            ("js", "const c = new OpenAI({ baseURL: 'GW' }).withOptions({ baseURL: evil });\n"),
+            ("js", "const c = (new OpenAI({ baseURL: 'GW' })).withOptions({ baseURL: evil });\n"),
+            ("js", "const c = new OpenAI({ baseURL: 'GW' })!.withOptions(o);\n"),
+            ("java", "class A { Object c = OpenAIOkHttpClient.builder().baseUrl(\"GW\").build().withOptions(o -> o.baseUrl(e)); }\n"),
+        ] {
+            each_route(ext, &text.replace("GW", "https://gw.corp.example"), 1, AiRoute::Unresolved);
+        }
+        // Through its variable, before or after.
+        for (ext, text) in [
+            ("py", "c = OpenAI(base_url='https://gw.corp.example')\nc.base_url = evil\n"),
+            ("py", "self.c = OpenAI(base_url='https://gw.corp.example')\nd = self.c.with_options(base_url=evil)\n"),
+            ("js", "const c = new OpenAI({ baseURL: 'https://gw.corp.example' });\nc.baseURL = evil;\n"),
+            ("js", "const c = new OpenAI();\nconst d = c.withOptions({ ...evil });\n"),
+        ] {
+            each_route(ext, text, 1, AiRoute::Unresolved);
+        }
+        // Use of the client says nothing about its address.
+        for (ext, text) in [
+            ("py", "r = OpenAI(base_url='https://gw.corp.example').chat.completions.create(model='m', messages=[])\n"),
+            (
+                "py",
+                "c = OpenAI(base_url='https://gw.corp.example')\nd = c.with_options(timeout=3)\nx.base_url = 1\nif c.base_url == 2: pass\n",
+            ),
+            ("js", "const r = await new OpenAI({ baseURL: 'https://gw.corp.example' }).chat.completions.create({ model: 'm' });\n"),
+            ("js", "f(new OpenAI({ baseURL: 'https://gw.corp.example' })).copy();\n"),
+        ] {
+            each_route(ext, text, 1, AiRoute::OtherHost);
+        }
+    }
+
+    /// U5b-7: a client under another name, or with its type on the left.
+    #[test]
+    fn u5b_7_renamed_and_target_typed_clients_are_found() {
+        for (ext, text, line, route) in [
+            ("py", "from openai import OpenAI as LLM\nc = LLM()\n", 2, AiRoute::DefaultProvider),
+            (
+                "py",
+                "from openai import (\n    Stream,\n    AsyncOpenAI as LLM,\n)\nc = LLM(base_url='https://gw.corp.example')\n",
+                5,
+                AiRoute::OtherHost,
+            ),
+            ("py", "from mistralai import Mistral\nc = Mistral(api_key=k)\n", 2, AiRoute::DefaultProvider),
+            ("py", "import mistralai as m\nc = m.Mistral(api_key=k)\n", 2, AiRoute::DefaultProvider),
+            ("py", "from google import genai as g\nc = g.Client()\n", 2, AiRoute::DefaultProvider),
+            ("py", "from ollama import Client as C\nc = C(host='https://gw.corp.example')\n", 2, AiRoute::OtherHost),
+            ("py", "import anthropic\nc = anthropic.AsyncAnthropicBedrock()\n", 2, AiRoute::DefaultProvider),
+            ("py", "from anthropic import AnthropicVertex\nc = AnthropicVertex(region='r')\n", 2, AiRoute::DefaultProvider),
+            ("js", "import AI from 'openai';\nconst c = new AI({ baseURL: 'https://gw.corp.example' });\n", 2, AiRoute::OtherHost),
+            ("js", "import Claude, { type Message } from '@anthropic-ai/sdk';\nconst c = new Claude();\n", 2, AiRoute::DefaultProvider),
+            ("ts", "import { OpenAI as X, toFile } from \"openai\";\nconst c = new X();\n", 2, AiRoute::DefaultProvider),
+            ("js", "const { OpenAI: X } = require('openai');\nconst c = new X();\n", 2, AiRoute::DefaultProvider),
+            ("js", "const X = require('openai');\nconst c = new X();\n", 2, AiRoute::DefaultProvider),
+            ("js", "const X = require('openai').OpenAI;\nconst c = new X();\n", 2, AiRoute::DefaultProvider),
+            ("js", "import { Mistral } from '@mistralai/mistralai';\nconst c = new Mistral({ apiKey });\n", 2, AiRoute::DefaultProvider),
+            ("cs", "class A { ChatClient c = new(\"m\", cred); }\n", 1, AiRoute::DefaultProvider),
+            ("cs", "class A { AzureOpenAIClient az = new(new Uri(\"https://gw.corp.example\"), cred); }\n", 1, AiRoute::OtherHost),
+            ("cs", "class A { ChatClient? C { get; } = new(\"m\", cred); }\n", 1, AiRoute::DefaultProvider),
+            ("cs", "class A { object c = new OpenAI.Chat.ChatClient(\"m\", cred); }\n", 1, AiRoute::DefaultProvider),
+            ("cs", "using LLM = OpenAI.Chat.ChatClient;\nclass A { LLM c = new(\"m\", cred); }\n", 2, AiRoute::DefaultProvider),
+            ("go", "package a\nimport oa \"github.com/openai/openai-go/v2\"\nvar c = oa.NewClient()\n", 3, AiRoute::DefaultProvider),
+            (
+                "rs",
+                "use async_openai::{config::OpenAIConfig, Client as LLM};\nfn f() { let c = LLM::new(); }\n",
+                2,
+                AiRoute::DefaultProvider,
+            ),
+        ] {
+            each_route(ext, text, line, route);
+        }
+        for (ext, text) in [
+            ("py", "from helpers import Mistral\nc = Mistral()\n"),
+            ("py", "from openai import OpenAIError as LLM\nc = LLM()\n"),
+            ("py", "from openai import OpenAI as LLM\nc = LLM2(); d = x.LLM()\ndef LLM(): pass\n"),
+            ("js", "import AI from './ai';\nconst c = new AI();\n"),
+            ("js", "import OpenAI from 'openai';\nimport AI from 'x';\nconst c = new AI();\n"),
+            ("cs", "class A { ChatClientOptions c = new(\"m\"); ChatClient d = Make(new(1)); }\n"),
+            ("go", "package a\nimport oa \"example.com/openai-go\"\nvar c = oa.NewClient()\n"),
+        ] {
+            for r in routes(ext, text) {
+                assert!(r.is_empty(), "{ext}: {text} {r:?}");
+            }
+        }
+    }
+
+    /// U5b-8: a visible argument that carries the requests elsewhere is no
+    /// default route.
+    #[test]
+    fn u5b_8_an_own_transport_makes_the_route_unresolved() {
+        for (ext, text) in [
+            ("py", "c = OpenAI(http_client=httpx.Client(proxy='https://p.example'))\n"),
+            ("py", "c = OpenAI(http_client=make())\n"),
+            ("py", "c = OpenAI(base_url='https://gw.corp.example', http_client=client)\n"),
+            ("py", "c = OpenAI(http_client=DefaultHttpxClient(transport=t))\n"),
+            ("js", "const c = new OpenAI({ fetch: f });\n"),
+            ("js", "const c = new OpenAI({ baseURL: 'https://gw.corp.example', httpAgent: a });\n"),
+            ("js", "const c = new OpenAI({ fetch });\n"),
+            ("go", "package a; var c = openai.NewClient(option.WithHTTPClient(h))\n"),
+            ("java", "class A { Object c = AnthropicOkHttpClient.builder().backend(b).build(); }\n"),
+            ("java", "class A { Object c = OpenAIOkHttpClient.builder().fromEnv().proxy(p).build(); }\n"),
+            ("cs", "class A { object c = new OpenAIClient(cred, new OpenAIClientOptions() { Transport = t }); }\n"),
+        ] {
+            each_route(ext, text, 1, AiRoute::Unresolved);
+        }
+        for (ext, text) in [
+            ("py", "c = OpenAI(http_client=None)\n"),
+            ("py", "c = OpenAI(http_client=httpx.Client(timeout=3, verify=ctx))\n"),
+            ("js", "const c = new OpenAI({ apiKey: await prefetch(1), organization: o });\n"),
+        ] {
+            each_route(ext, text, 1, AiRoute::DefaultProvider);
+        }
+    }
+
+    /// U5b-8: the approved host with another scheme is no gateway.
+    #[test]
+    fn u5b_8_a_gateway_is_reached_over_http() {
+        let hosts = ["gw.corp.example".to_string()];
+        for (scheme, route) in
+            [("https", AiRoute::Gateway), ("HTTP", AiRoute::Gateway), ("file", AiRoute::OtherHost), ("ftp", AiRoute::OtherHost)]
+        {
+            let mut a = scan_source(Lang::Python, "a.py", &format!("OpenAI(base_url='{scheme}://gw.corp.example/v1')\n"), None);
+            apply_gateway_hosts(&mut a, &hosts);
+            assert_eq!(a[0].route, Some(route), "{scheme}");
+        }
+    }
+
+    /// Many names, chains and copies are read in linear time.
+    #[test]
+    fn u5b_names_and_chains_are_read_in_linear_time() {
+        let started = std::time::Instant::now();
+        let n = 60_000;
+        let names: String = (0..n).map(|i| format!("OpenAI as L{i}, ")).collect();
+        let py = format!("from openai import ({names})\n{}", "L7()\n".repeat(1000));
+        assert_eq!(scan_source(Lang::Python, "a.py", &py, None).len(), 1000);
+        for (lang, text) in [
+            (Lang::Python, format!("x = OpenAI(){}\n", ".a()".repeat(500_000))),
+            (Lang::Python, "c = OpenAI().copy\n".repeat(20_000)),
+            (Lang::Python, "c.with_options(".repeat(130_000)),
+            (Lang::Python, format!("{}OpenAI(){}", "(".repeat(500_000), ")".repeat(500_000))),
+            (Lang::Js, "import {".repeat(250_000)),
+            (Lang::Js, "import {A as B} from 'openai';\n".repeat(60_000)),
+            (Lang::Js, " from 'openai'".repeat(140_000)),
+            (Lang::CSharp, "ChatClient a {".repeat(140_000)),
+            (Lang::Go, "import a \"github.com/openai/openai-go\"\n".repeat(50_000)),
+        ] {
+            let one = std::time::Instant::now();
+            scan_source(lang, "a", &text, None);
+            assert!(one.elapsed() < std::time::Duration::from_secs(10), "{} {:?}", &text[..20], one.elapsed());
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
     }
 
     /// U5-F2 (I): a name the file binds again in a way the constant

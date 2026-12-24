@@ -6,14 +6,15 @@
 //! in a comment gives nothing; without it (no grammar for the language,
 //! `--no-syntax`, or a build without tree-sitter), quoted text on lines that
 //! do not start with a comment marker. In configuration files (YAML, TOML,
-//! JSON, INI, properties, XML, `.env`), on lines that are not comments. In
-//! no other file.
+//! JSON, INI, properties, XML, `.env`), on lines that are not comments by
+//! the format's own markers (`Comments`). In the code cells of a Jupyter
+//! notebook as in source ([`super::scan_notebook`]). In no other file.
 //!
 //! **What.** An endpoint is reported only when its host is in the table
 //! ([`HOSTS`]: exact hosts, and a few patterns with a fixed suffix such as
 //! `<resource>.openai.azure.com`); AIBOM never guesses that an unknown host
 //! is an AI service. A bare host counts only when it is the whole literal
-//! or configuration value. Model identifiers ([`MODEL_RE`]) count only when
+//! or configuration value, up to a path (`api.openai.com/v1`). Model identifiers ([`MODEL_RE`]) count only when
 //! they are the whole literal or value, at low confidence (medium on a line
 //! that names a model key).
 //!
@@ -235,7 +236,7 @@ static URL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[A-Za-z][A-Za-z0
 pub static MODEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"^(?:",
-        r"(?P<openai>gpt-(?:3\.5|4|4o|4\.1|4\.5|5)(?:-[a-z0-9.]+){0,4}|o[134](?:-mini|-preview|-pro)?(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?|chatgpt-4o-latest|text-embedding-(?:3-small|3-large|ada-002))",
+        r"(?P<openai>gpt-(?:4o|[3-9](?:\.[0-9]{1,2})?|oss|image|realtime|audio)(?:-[a-z0-9.]+){0,4}|o[134](?:-mini|-preview|-pro)?(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?|chatgpt-4o-latest|text-embedding-(?:3-small|3-large|ada-002))",
         r"|(?P<anthropic>claude-[a-z0-9]+(?:[-.@][a-z0-9]+){0,6})",
         r"|(?P<google>gemini-[0-9](?:\.[0-9])?(?:-[a-z0-9.]+){0,5})",
         r"|(?P<mistral>(?:mistral|codestral|pixtral|ministral|open-mistral|open-mixtral)-[a-z0-9]+(?:-[a-z0-9.]+){0,4})",
@@ -353,7 +354,11 @@ impl<'a> Collector<'a> {
         if any_url || credential_key || v.is_empty() || v.len() > 260 {
             return;
         }
-        if let Some((host, port)) = split_host_port(v) {
+        // Also with a path and no scheme (`api.openai.com/v1`): only a host of
+        // the table is reported, and never the path.
+        let bare = v.strip_prefix("//").unwrap_or(v);
+        let authority = if bare.contains(char::is_whitespace) { bare } else { bare.split(['/', '?']).next().unwrap_or(bare) };
+        if let Some((host, port)) = split_host_port(authority) {
             if let Some(rule) = lookup(&host, port) {
                 self.endpoint(line, ctx, &host, None, rule);
                 return;
@@ -425,10 +430,59 @@ fn literal_content(lit: &str) -> &str {
 static QUOTED_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\\n]|\\.)*`"#).expect("quoted regex"));
 
-/// Line comment markers of source and configuration files.
-fn is_comment_line(line: &str) -> bool {
-    let t = line.trim_start();
-    ["#", "//", "/*", "*", "--", ";", "<!--", "%", "'"].iter().any(|m| t.starts_with(m))
+/// What starts a comment line in one kind of file. A marker of another
+/// format is content: in YAML `'` starts a quoted key and `--` an argument
+/// of a folded command, and in C `#define` holds a value.
+struct Comments {
+    line: &'static [&'static str],
+    /// `/* ... */`, with its inner lines starting with `* `.
+    block: bool,
+    /// `<!-- ... -->`.
+    markup: bool,
+}
+
+impl Comments {
+    fn of_config(rel_path: &str) -> Comments {
+        let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        let (line, block, markup): (&'static [&'static str], bool, bool) = match ext.as_str() {
+            "json" | "jsonc" => (&["//"], true, false),
+            "xml" => (&[], false, true),
+            "ini" | "cfg" => (&["#", ";"], false, false),
+            "conf" => (&["#", ";", "//"], true, false),
+            "properties" => (&["#", "!"], false, false),
+            "tfvars" => (&["#", "//"], true, false),
+            // YAML, TOML, `.env` and its variants.
+            _ => (&["#"], false, false),
+        };
+        Comments { line, block, markup }
+    }
+
+    fn of_source(rel_path: &str) -> Comments {
+        use crate::source::Lang;
+        let ext = rel_path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, e)| e);
+        match ext.and_then(Lang::from_extension) {
+            Some(Lang::Python | Lang::Ruby) => Comments { line: &["#"], block: false, markup: false },
+            Some(Lang::Php) => Comments { line: &["#", "//"], block: true, markup: false },
+            _ => Comments { line: &["//"], block: true, markup: false },
+        }
+    }
+
+    /// Whether the whole line is a comment.
+    fn is_line(&self, line: &str) -> bool {
+        let t = line.trim_start();
+        // A block that ends on its line leaves what follows it.
+        let whole = |end: &str| t.find(end).is_none_or(|p| t[p + end.len()..].trim().is_empty());
+        self.line.iter().any(|m| t.starts_with(m))
+            || (self.block && t.starts_with("/*") && whole("*/"))
+            || (self.block && (t == "*" || t.starts_with("* ") || t.starts_with("*/")) && whole("*/"))
+            || (self.markup && t.starts_with("<!--") && whole("-->"))
+    }
+
+    /// Whether ` #` ends a line's content.
+    fn hash(&self) -> bool {
+        self.line.contains(&"#")
+    }
 }
 
 static ANY_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s).+").expect("any"));
@@ -441,11 +495,12 @@ pub fn scan_source(rel_path: &str, text: &str, analysis: Option<&ast::Analysis>,
         Some(a) => scan_literals(rel_path, text, a.string_literal_matches(text, &ANY_RE), warnings),
         None => {
             let mut c = Collector::new(rel_path);
+            let comments = Comments::of_source(rel_path);
             for (i, line) in text.lines().enumerate() {
                 if c.full() {
                     break;
                 }
-                if is_comment_line(line) {
+                if comments.is_line(line) {
                     continue;
                 }
                 let model_key = names_model_key(line);
@@ -494,25 +549,27 @@ fn scan_literals(rel_path: &str, text: &str, literals: Vec<std::ops::Range<usize
 }
 
 /// The endpoint and model assets of a configuration file: on each line
-/// that is not a comment, URLs anywhere (before a ` #` comment), and the
+/// that is not a comment ([`Comments`]), URLs anywhere (before a ` #`
+/// comment, in formats that have it), and the
 /// quoted segments and the value after `=` or `:` as a whole. With
 /// `bare_values` false (an MCP client configuration, whose `env` and
 /// `headers` values may be secrets), only URLs are read. More than
 /// [`MAX_PER_FILE`] assets is a warning.
 pub fn scan_config(rel_path: &str, text: &str, bare_values: bool, warnings: &mut Vec<String>) -> Vec<AiAsset> {
     let mut c = Collector::new(rel_path);
+    let comments = Comments::of_config(rel_path);
     for (i, raw) in text.lines().enumerate() {
         if c.full() {
             break;
         }
-        if is_comment_line(raw) {
+        if comments.is_line(raw) {
             continue;
         }
         let quoted: Vec<regex::Match<'_>> = QUOTED_RE.find_iter(raw).collect();
         // A ` #` inside quotes starts no comment (`"title": "Issue #5"`).
         let comment = raw.match_indices(" #").map(|(p, _)| p).find(|p| {
             let next = quoted.partition_point(|q| q.start() <= *p);
-            next == 0 || quoted[next - 1].end() <= *p
+            comments.hash() && (next == 0 || quoted[next - 1].end() <= *p)
         });
         let line = &raw[..comment.unwrap_or(raw.len())];
         let model_key = names_model_key(line);
@@ -739,6 +796,67 @@ mod tests {
         }
         // Outside quotes, ` #` still starts a comment.
         assert!(scan_config("a.yaml", "a: \"b\" # https://api.openai.com\n", true, &mut Vec::new()).is_empty());
+    }
+
+    /// U5b-7: a marker of another format hid lines of configuration and of
+    /// source without syntax analysis.
+    #[test]
+    fn u5b_7_comment_markers_are_those_of_the_format() {
+        const URL: &str = "https://api.openai.com/v1";
+        for (path, line) in [
+            ("a.yaml", format!("'OPENAI_BASE_URL': '{URL}'")),
+            ("a.yaml", format!("      --api-base {URL}")),
+            ("a.yaml", format!("*x: {URL}")),
+            ("a.toml", format!("'base' = '{URL}'")),
+            ("a.env", format!("%X={URL}")),
+            ("a.xml", format!("<!-- a --><url>{URL}</url>")),
+            ("a.xml", format!("<a>issue #5 {URL}</a>")),
+            ("a.json", format!("/* a */ \"base\": \"{URL}\"")),
+        ] {
+            assert_eq!(scan_config(path, &line, true, &mut Vec::new()).len(), 1, "{path} {line}");
+        }
+        for (path, line) in [
+            ("a.yaml", format!("  # base: {URL}")),
+            ("a.toml", format!("base = 1 # {URL}")),
+            ("a.ini", format!("; base = {URL}")),
+            ("a.xml", format!("<!-- {URL} -->")),
+            ("a.jsonc", format!("// {URL}")),
+            ("a.jsonc", format!(" * {URL}")),
+            ("a.properties", format!("! {URL}")),
+            ("a.env", format!("#X={URL}")),
+        ] {
+            assert!(scan_config(path, &line, true, &mut Vec::new()).is_empty(), "{path} {line}");
+        }
+        for (path, line, n) in [
+            ("a.c", format!("#define BASE \"{URL}\""), 1),
+            ("a.c", format!("*p = \"{URL}\";"), 1),
+            ("a.rb", format!("'{URL}',"), 1),
+            ("a.c", format!(" * \"{URL}\""), 0),
+            ("a.php", format!("# '{URL}'"), 0),
+        ] {
+            assert_eq!(scan_source(path, &line, None, &mut Vec::new()).len(), n, "{path} {line}");
+        }
+    }
+
+    /// U5b-8: newer model names, and a host with a path and no scheme.
+    #[test]
+    fn u5b_8_model_versions_and_hosts_without_a_scheme() {
+        for id in ["gpt-5.1", "gpt-5.1-codex-mini", "gpt-5", "gpt-3.5-turbo", "gpt-oss-120b"] {
+            assert_eq!(model_provider(id), Some("openai"), "{id}");
+        }
+        for not in ["gpt-", "gpt-2", "gpt-5.", "gpt-5.1x", "gpt-x"] {
+            assert_eq!(model_provider(not), None, "{not}");
+        }
+        let hosts = |v: &str| {
+            let a = scan_config("a.yaml", &format!("h: \"{v}\"\n"), true, &mut Vec::new());
+            a.into_iter().map(|a| (a.name, a.endpoint)).collect::<Vec<_>>()
+        };
+        for v in ["api.openai.com/v1", "api.openai.com:443/v1/zqx?k=zqx", "//api.openai.com/v1", "api.openai.com"] {
+            assert_eq!(hosts(v), [("api.openai.com".to_string(), None)], "{v}");
+        }
+        for v in ["api.openai.com/v1 is down", "example.com/api.openai.com", "x/api.openai.com"] {
+            assert!(hosts(v).is_empty(), "{v}");
+        }
     }
 
     /// U5-F4: the host is all of a URL that is reported, so a key there is

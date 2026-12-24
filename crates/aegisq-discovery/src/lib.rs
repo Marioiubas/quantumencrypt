@@ -1014,13 +1014,19 @@ fn scan_bytes_xref(
     }
     if session.ai {
         let mut w = Vec::new();
-        // A notebook's AI assets are read from the file as written, so that
-        // their lines are the file's.
+        // A notebook's credentials are read from the file as written (its
+        // outputs too), the rest from the code of its cells.
         let (ai_lang, ai_analysis) = if nb.is_some() { (None, None) } else { (lang, analysis.as_ref()) };
         // One file's text must never end the scan of all the others (U5-F1).
         match guarded_quietly(|| ai::scan_text(file_name, rel_path, &text, ai_lang, ai_analysis, &mut w)) {
             Some(found) => session.ai_assets.extend(found),
             None => w.push(format!("{rel_path}: the AI rules failed on this file (a fault in AegisQ); no AI asset of it is reported")),
+        }
+        if let (Some(n), Some(l)) = (&nb, lang) {
+            match guarded_quietly(|| ai::scan_notebook(rel_path, l, code, analysis.as_ref(), &n.lines, &mut w)) {
+                Some(found) => session.ai_assets.extend(found),
+                None => w.push(format!("{rel_path}: the AI rules failed on this notebook's code (a fault in AegisQ)")),
+            }
         }
         // Every warning of the AI rules says that something was not read.
         unread |= !w.is_empty();
