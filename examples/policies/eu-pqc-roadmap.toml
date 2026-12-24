@@ -14,10 +14,25 @@
 # The roadmap is a recommendation to EU Member States, not a regulation. It
 # sorts use cases into low, medium and high quantum risk; in its words, a use
 # case is high-risk "if compromising confidentiality after 10 years or more
-# would still cause significant damage".
+# would still cause significant damage" (p. 8). That is one of two ways: "If
+# the transition effort is high (taking more than 8 years) and the impact of
+# an attack is high, for example for securing software updates, the quantum
+# risk level is high" (p. 10). Name both kinds of system when you choose the
+# scopes below.
 #
 # Text read: document 117507, 17 pages, SHA-256
-# e76b0ea3abe5606e71d49c154a2fe1422413b5c31d0cc8dbf87a74263ead00ea.
+# e76b0ea3abe5606e71d49c154a2fe1422413b5c31d0cc8dbf87a74263ead00ea, and the
+# same group's "Frequently Asked Questions" on it of 15.04.2026,
+# https://ec.europa.eu/newsroom/dae/redirection/document/132120, 15 pages,
+# SHA-256 3a9bb70e10129d08522bd4c4a2d37c1efeb51d65cc4b2a2cf1a0cdfd4ad5a43f.
+# The latter sets no other date. It says that the deadlines "apply to the
+# deployment of PQC" (4.1, p. 8), and that data "whose confidentiality must
+# stay protected after 2035" gives a high risk (2.1, p. 4).
+#
+# "Pending" does not mean allowed. Keys that are weak today, such as RSA-1024,
+# and SSL and TLS before 1.2 are pending here until 2030 or 2035 only because
+# this source does not speak of them: other rules forbid them already (NIST
+# SP 800-131A, for one). AegisQ reports them as classically broken.
 #
 # This file is an example for `aegisq policy check --policy` (docs/POLICY.md).
 # AegisQ never loads it by default. Copy it, edit it to your estate and your
@@ -39,6 +54,8 @@
 #     Name a scope so, or edit the glob: without one the rule matches nothing.
 #     The source says such upgrades "are enabled by default"; that the old
 #     signatures are gone by that date is this pack's interpretation.
+#   - Pinned copies: with `--policy-sha256`, a rule for a scope that the scan
+#     did not have is an error. Remove the scope rules that you do not use.
 #   - A key that is weak today has the status `classically-broken`, and so has
 #     a certificate signed with SHA-1. The `weaker-key` rules match these by
 #     their family, so that a weaker key does not pass where a stronger one
@@ -51,6 +68,10 @@
 #   - The source sets no severity; the severities here are the pack author's.
 #
 # Left out on purpose (see docs/research/VISION_REVIEW.md):
+#   - A server that offers only TLS 1.2. It cannot negotiate ML-KEM, which TLS
+#     has from version 1.3 on, but AegisQ reports a protocol version only
+#     below TLS 1.2, so such a configuration PASSES this pack at any date.
+#     Look for `ssl_protocols` without TLSv1.3 yourself.
 #   - The 31.12.2026 milestone (First Steps, national roadmaps, pilots):
 #     organisational steps a scan cannot see.
 #   - Low-risk use cases, which the roadmap asks to complete "as much as
@@ -60,7 +81,7 @@ name = "EU coordinated PQC roadmap timeline (example, UNREVIEWED)"
 description = """Example timeline pack: mapping, not legal advice; verify against source. \
 Maps the end-2030 (high-risk use cases, software and firmware upgrades) and end-2035 \
 (medium-risk use cases) milestones of the EU coordinated implementation roadmap \
-(Part 1, Version 1.1) to rules. No entry has been verified by a person yet."""
+(Part 1, Version 1.1) to rules. Pending does not mean allowed. No entry has been verified by a person yet."""
 
 [[rule]]
 id = "eu-roadmap-high-risk"
@@ -71,6 +92,7 @@ after = 2030-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-07
+# Roadmap p. 6.
 quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
 verified_by = ""
 
@@ -82,6 +104,7 @@ after = 2035-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-07
+# Roadmap p. 6.
 quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
 verified_by = ""
 
@@ -94,6 +117,7 @@ after = 2030-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-07
+# Roadmap p. 7.
 quote = "By 31.12.2030: [...] Quantum-safe software and firmware upgrades are enabled by default."
 verified_by = ""
 
@@ -106,6 +130,7 @@ after = 2030-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-24
+# Roadmap p. 6.
 quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
 verified_by = ""
 
@@ -118,6 +143,7 @@ after = 2030-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-24
+# Roadmap p. 6.
 quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
 verified_by = ""
 
@@ -129,6 +155,7 @@ after = 2035-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-24
+# Roadmap p. 6.
 quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
 verified_by = ""
 
@@ -140,6 +167,7 @@ after = 2035-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-24
+# Roadmap p. 6.
 quote = "For high-risk use cases, quantum-vulnerable public-key mechanisms shall not be used stand-alone after the end of 2030, analogously after the end of 2035 for medium-risk use cases."
 verified_by = ""
 
@@ -152,5 +180,6 @@ after = 2030-12-31
 severity = "high"
 source = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
 retrieved = 2026-12-24
+# Roadmap p. 7.
 quote = "By 31.12.2030: [...] Quantum-safe software and firmware upgrades are enabled by default."
 verified_by = ""
