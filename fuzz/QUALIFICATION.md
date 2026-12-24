@@ -44,7 +44,17 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 
 ## State on 2026-12-24
 
-533.74 hours are recorded and **0 of 888 qualify**. The AI review of 2026-12-23 asked for changes, and the owner approved them, so there is a third candidate, `4cfb921`, and the count starts again from zero ([docs/CANDIDATE.md](../docs/CANDIDATE.md)).
+533.74 hours are recorded and **0 of 888 qualify**. The AI review of 2026-12-23 asked for changes, and the owner approved them, so there was a third candidate, `4cfb921`, and the count started again from zero ([docs/CANDIDATE.md](../docs/CANDIDATE.md)).
+
+Short runs then tested the third candidate before the hours were spent: locally all 37 targets for two and for five minutes, and on GitHub a run of 900 s a target ([run 51558669140](https://github.com/Marioiubas/quantumencrypt/actions/runs/51558669140), not finished when this was written; a run of 18,000 s, [51555040513](https://github.com/Marioiubas/quantumencrypt/actions/runs/51555040513), was stopped after its first crash). Their hours are not recorded and count for nothing. They found:
+
+- **A panic in the product**, new in `4cfb921`: a line over 2,000 bytes that starts with a comment holding non-ASCII characters ended the whole scan, in C, C++, PHP and the other languages read without a syntax tree. Input: `corpus/suppress_apply/regression-long-line-after-a-comment`.
+- **A small fault of the product**: in Python that does not parse, a string could be missed after an empty part of another. Input: `corpus/ast_python/regression-empty-string-part`.
+- **Four checks that were out of date**, where the output was right: any 24 letters with a digit counted as a secret (nine targets on GitHub stopped on this one), DER keys in PEM blocks of executables, and masked parts in the label of a key. Inputs: `corpus/*/regression-long-word-with-a-digit`, `corpus/elf_pe/regression-der-key-in-a-pem-block`, `corpus/jar/regression-masked-word-in-a-label` and `corpus/jar/regression-header-inside-a-label`.
+
+All are fixed in the fourth candidate, `00ebf5f`. It is an interim one: a second AI review asks for more changes, so the campaign waits for the fifth.
+
+From the second candidate:
 
 - 184.09 hours are from the only run at the second candidate, `6ee797e` ([run 51435947601](https://github.com/Marioiubas/quantumencrypt/actions/runs/51435947601) at `2d38681`, 18,000 s a target). 179.84 of them qualified for it.
 - 36 targets ran without a crash. `kms_json` stopped on a check that was wrong, not on a fault of the parser: the check did not allow for the name of a member of a ZIP file in a warning. The input is `corpus/kms_json/regression-zip-member-label`.
