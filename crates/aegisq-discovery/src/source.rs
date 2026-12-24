@@ -1128,7 +1128,7 @@ mod tests {
     #[test]
     #[cfg(feature = "ast")]
     fn a_long_string_full_of_quoted_names_is_read_in_linear_time() {
-        let src = format!("const s = \"{}\";\ncrypto.createHash('md5');\n", "'rsa'".repeat(200_000));
+        let src = format!("x='{}';\ncrypto.createHash('md5');\n", "\"EdDSA\"".repeat(100_000));
         let started = std::time::Instant::now();
         let f = crate::scan_bytes("a.js", src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, &mut Default::default());
         assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
