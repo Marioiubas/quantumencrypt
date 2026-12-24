@@ -674,7 +674,10 @@ struct Part {
 /// The parts of every algorithm of a report, by name, family and OID, so that
 /// each name is classified once.
 #[derive(Default)]
-struct Parts<'a>(HashMap<(&'a str, Option<Family>, Option<&'a str>), Vec<Part>>);
+struct Parts<'a>(HashMap<Named<'a>, Vec<Part>>);
+
+/// An algorithm by name, family and OID, or a name alone.
+type Named<'a> = (&'a str, Option<Family>, Option<&'a str>);
 
 impl<'a> Parts<'a> {
     fn of(findings: impl IntoIterator<Item = &'a AssessedFinding>) -> Self {

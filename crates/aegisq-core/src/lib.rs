@@ -8,6 +8,7 @@
 //!   engine and the report writers.
 //! * [`kms_names`] maps cloud KMS key-spec names (AWS, Google Cloud, Azure,
 //!   Terraform) into the algorithm taxonomy.
+//! * [`one_reading`] checks that a JSON document repeats no key.
 //! * [`recognised`] gives every algorithm that a name and an OID stand for.
 //! * [`sizes`] holds the published key, ciphertext and signature sizes of
 //!   the ML-KEM, ML-DSA and SLH-DSA parameter sets (constants only).
@@ -22,6 +23,7 @@ pub mod ai;
 pub mod algorithm;
 pub mod finding;
 pub mod kms_names;
+pub mod one_reading;
 pub mod recognised;
 pub mod sizes;
 pub mod untrusted;

@@ -28,13 +28,16 @@
 //!
 //! The design is in docs/design/signing.md.
 
+use crate::json_in::Obj;
+use aegisq_core::one_reading::{self, folded};
 use aegisq_core::untrusted::{is_unsafe_char, json_document, safe_text};
-use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use ssh_key::public::KeyData;
+use ssh_key::public::{EcdsaPublicKey, KeyData};
 use ssh_key::{Algorithm, EcdsaCurve, HashAlg, PublicKey, SshSig};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// The SSHSIG namespace of a signature over an AegisQ report or statement.
@@ -172,28 +175,78 @@ impl Predicate {
 #[derive(Deserialize)]
 struct ReportHead {
     #[serde(default)]
-    tool: Option<serde_json::Value>,
+    tool: Short,
     #[serde(default)]
-    schema_version: Option<serde_json::Value>,
+    schema_version: Short,
     #[serde(default)]
-    version: Option<serde_json::Value>,
+    version: Short,
     #[serde(default, rename = "bomFormat")]
-    bom_format: Option<serde_json::Value>,
+    bom_format: Short,
     #[serde(default)]
-    runs: Option<serde::de::IgnoredAny>,
+    runs: Option<IgnoredAny>,
 }
 
-/// A version string copied from a report only when it is a plain version
-/// (`[0-9A-Za-z.+-]`, at most 64 characters); anything else becomes null.
-fn plain_version(v: Option<serde_json::Value>) -> Option<String> {
-    match v {
-        Some(serde_json::Value::String(s))
-            if !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-')) =>
-        {
-            Some(s)
+/// A string short enough to be one of the values looked for; any other value
+/// is passed over, not held, however large it is.
+#[derive(Default)]
+struct Short(Option<String>);
+
+/// Longest version taken over from a report.
+const MAX_VERSION: usize = 64;
+
+impl<'de> Deserialize<'de> for Short {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Short;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_unit<E>(self) -> Result<Short, E> {
+                Ok(Short(None))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Short, E> {
+                Ok(Short(None))
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<Short, E> {
+                Ok(Short(None))
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<Short, E> {
+                Ok(Short(None))
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<Short, E> {
+                Ok(Short(None))
+            }
+            fn visit_str<E>(self, s: &str) -> Result<Short, E> {
+                Ok(Short((s.len() <= MAX_VERSION).then(|| s.to_owned())))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Short, A::Error> {
+                while a.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Short(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Short, A::Error> {
+                while a.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(Short(None))
+            }
         }
-        _ => None,
+        d.deserialize_any(V)
     }
+}
+
+impl Short {
+    fn is(&self, want: &str) -> bool {
+        self.0.as_deref() == Some(want)
+    }
+
+    fn version(self) -> Option<String> {
+        self.0.filter(|s| plain_version(s))
+    }
+}
+
+/// Whether a version is copied from a report: only a plain one is
+/// (`[0-9A-Za-z.+-]`, at most 64 characters); anything else becomes null.
+fn plain_version(s: &str) -> bool {
+    !s.is_empty() && s.len() <= MAX_VERSION && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'))
 }
 
 /// The predicate of a report's exact bytes.
@@ -208,12 +261,12 @@ fn predicate(report: &[u8], policy_sha256: Option<String>, reproducible: bool) -
         reproducible,
         review: "UNREVIEWED".into(),
     };
-    if let Ok(head) = serde_json::from_slice::<ReportHead>(report) {
-        if head.tool.as_ref().and_then(|t| t.as_str()) == Some("aegisq") {
+    if let Ok(Obj(head)) = serde_json::from_slice::<Obj<ReportHead>>(report) {
+        if head.tool.is("aegisq") {
             predicate.report_format = "aegisq-json".into();
-            predicate.report_schema_version = plain_version(head.schema_version);
-            predicate.report_tool_version = plain_version(head.version);
-        } else if head.bom_format.as_ref().and_then(|b| b.as_str()) == Some("CycloneDX") {
+            predicate.report_schema_version = head.schema_version.version();
+            predicate.report_tool_version = head.version.version();
+        } else if head.bom_format.is("CycloneDX") {
             predicate.report_format = "cyclonedx".into();
         } else if head.runs.is_some() {
             predicate.report_format = "sarif".into();
@@ -247,95 +300,36 @@ pub fn dsse_envelope(statement_json: &str) -> String {
     serde_json::to_string_pretty(&envelope).expect("envelope serialises") + "\n"
 }
 
-/// A JSON value with one reading: a key that appears twice in an object, at
-/// any depth and however it is escaped, is an error. `serde_json` alone keeps
-/// the last of two equal keys, or skips both unread, where the tools of
-/// whoever signed the document may keep the first.
-enum Json {
-    /// Null, a Boolean or a number: only [`Json::Null`] and
-    /// [`Json::Bool`] are ever compared.
-    Null,
-    Bool,
-    Number,
-    String(String),
-    Array(Vec<Json>),
-    Object(BTreeMap<String, Json>),
-}
-
-impl<'de> Deserialize<'de> for Json {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = Json;
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a JSON value")
-            }
-            fn visit_unit<E>(self) -> Result<Json, E> {
-                Ok(Json::Null)
-            }
-            fn visit_bool<E>(self, _: bool) -> Result<Json, E> {
-                Ok(Json::Bool)
-            }
-            fn visit_i64<E>(self, _: i64) -> Result<Json, E> {
-                Ok(Json::Number)
-            }
-            fn visit_u64<E>(self, _: u64) -> Result<Json, E> {
-                Ok(Json::Number)
-            }
-            fn visit_f64<E>(self, _: f64) -> Result<Json, E> {
-                Ok(Json::Number)
-            }
-            fn visit_str<E>(self, s: &str) -> Result<Json, E> {
-                Ok(Json::String(s.to_owned()))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Json, A::Error> {
-                let mut out = Vec::new();
-                while let Some(v) = a.next_element()? {
-                    out.push(v);
-                }
-                Ok(Json::Array(out))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Json, A::Error> {
-                let mut out = BTreeMap::new();
-                while let Some(key) = a.next_key::<String>()? {
-                    if out.contains_key(&key) {
-                        return Err(de::Error::custom(REPEATED_KEY));
-                    }
-                    out.insert(key, a.next_value()?);
-                }
-                Ok(Json::Object(out))
-            }
-        }
-        d.deserialize_any(V)
+/// Whether `v` is the string `want`, or null for `None`.
+fn is(v: &Value, want: Option<&str>) -> bool {
+    match want {
+        Some(w) => v.as_str() == Some(w),
+        None => v.is_null(),
     }
 }
 
-const REPEATED_KEY: &str = "a key is repeated in an object, so readers may disagree about what it says";
-
-impl Json {
-    fn string(&self) -> Option<&str> {
-        match self {
-            Json::String(s) => Some(s),
-            _ => None,
+/// Whether two keys of one object in `v`, at any depth, differ only in case:
+/// a reader that ignores case, such as Go's `encoding/json`, takes them for
+/// one repeated key.
+fn repeats_by_case(v: &Value) -> bool {
+    match v {
+        Value::Array(a) => a.iter().any(repeats_by_case),
+        Value::Object(o) => {
+            let mut seen = BTreeSet::new();
+            !o.keys().all(|k| seen.insert(folded(k))) || o.values().any(repeats_by_case)
         }
-    }
-
-    fn object(&self) -> Option<&BTreeMap<String, Json>> {
-        match self {
-            Json::Object(o) => Some(o),
-            _ => None,
-        }
-    }
-
-    /// Whether this is the string `want`, or null for `None`.
-    fn is(&self, want: Option<&str>) -> bool {
-        match (self, want) {
-            (Json::Null, None) => true,
-            (Json::String(s), Some(w)) => s == w,
-            _ => false,
-        }
+        _ => false,
     }
 }
+
+/// Whether `o` has a key that differs from one of `names` only in case. A
+/// reader that ignores case would read it, and this one does not.
+fn looks_like(o: &Map<String, Value>, names: &[&str]) -> bool {
+    o.keys().any(|k| names.iter().any(|n| k != n && folded(k) == folded(n)))
+}
+
+/// The members of a DSSE envelope.
+const DSSE: [&str; 3] = ["payloadType", "payload", "signatures"];
 
 fn is_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -346,7 +340,7 @@ fn is_sha256(s: &str) -> bool {
 /// bytes. What only the operator knows (`tool_version`, `policy_sha256`,
 /// `reproducible`) has its type checked. `Err` names the first field that
 /// differs.
-fn check_predicate(p: &BTreeMap<String, Json>, report: &[u8]) -> Result<(), &'static str> {
+fn check_predicate(p: &Map<String, Value>, report: &[u8]) -> Result<(), &'static str> {
     const FIELDS: [&str; 8] = [
         "tool",
         "tool_version",
@@ -364,16 +358,16 @@ fn check_predicate(p: &BTreeMap<String, Json>, report: &[u8]) -> Result<(), &'st
         return Err(missing);
     }
     let want = predicate(report, None, false);
-    let plain = |v: &Json| v.string().is_some_and(|s| plain_version(Some(s.into())).is_some());
+    let plain = |v: &Value| v.as_str().is_some_and(plain_version);
     let checks = [
-        ("tool", p["tool"].is(Some(&want.tool))),
+        ("tool", is(&p["tool"], Some(&want.tool))),
         ("tool_version", plain(&p["tool_version"])),
-        ("report_format", p["report_format"].is(Some(&want.report_format))),
-        ("report_schema_version", p["report_schema_version"].is(want.report_schema_version.as_deref())),
-        ("report_tool_version", p["report_tool_version"].is(want.report_tool_version.as_deref())),
-        ("policy_sha256", p["policy_sha256"].is(None) || p["policy_sha256"].string().is_some_and(is_sha256)),
-        ("reproducible", matches!(p["reproducible"], Json::Bool)),
-        ("review", p["review"].is(Some(&want.review))),
+        ("report_format", is(&p["report_format"], Some(&want.report_format))),
+        ("report_schema_version", is(&p["report_schema_version"], want.report_schema_version.as_deref())),
+        ("report_tool_version", is(&p["report_tool_version"], want.report_tool_version.as_deref())),
+        ("policy_sha256", is(&p["policy_sha256"], None) || p["policy_sha256"].as_str().is_some_and(is_sha256)),
+        ("reproducible", p["reproducible"].is_boolean()),
+        ("review", is(&p["review"], Some(&want.review))),
     ];
     checks.iter().find(|(_, ok)| !ok).map_or(Ok(()), |(field, _)| Err(field))
 }
@@ -383,45 +377,54 @@ fn check_predicate(p: &BTreeMap<String, Json>, report: &[u8]) -> Result<(), &'st
 /// (untrusted text, not compared with anything). The signature over the
 /// statement's exact bytes is checked separately, and first.
 ///
-/// The document must have one reading, so a repeated key at any depth, an
-/// array for an object, a second subject, or a digest other than one
-/// `sha256` is refused. The predicate is AegisQ's own and must have exactly
+/// The document must have one reading, so a repeated key at any depth (also
+/// one that differs only in case), a key that is one of the fields read here
+/// but for its case, an array for an object, a second subject, or a digest
+/// other than one `sha256` is refused. The predicate is AegisQ's own and must have exactly
 /// the fields and values it writes. Unknown fields of the statement and of
 /// its subject are ignored, as in-toto Statement v1 requires of a consumer;
 /// they are not reported, so nobody can take them for verified.
 pub fn check_statement(statement: &[u8], report: &[u8], digest: &str) -> Result<String, String> {
     let bad = |why: &str| format!("the statement is not an AegisQ report statement: {why}");
     // JSON is UTF-8 (RFC 8259).
-    let statement = std::str::from_utf8(statement).map_err(|_| bad("it is not UTF-8"))?;
-    let s: Json = serde_json::from_str(statement).map_err(|e| {
-        // The message of a syntax error may quote the document.
-        bad(if e.to_string().starts_with(REPEATED_KEY) { REPEATED_KEY } else { "it is not JSON" })
-    })?;
-    let s = s.object().ok_or_else(|| bad("it is not a JSON object"))?;
+    std::str::from_utf8(statement).map_err(|_| bad("it is not UTF-8"))?;
+    one_reading::check(statement).map_err(|e| bad(&e.to_string()))?;
+    let s: Value = serde_json::from_slice(statement).map_err(|_| bad("it is not JSON"))?;
+    if repeats_by_case(&s) {
+        return Err(bad("two keys of an object differ only in case, so readers may disagree about what it says"));
+    }
+    let s = s.as_object().ok_or_else(|| bad("it is not a JSON object"))?;
+    const CASE: &str = "a key is one of its fields but for the case, so readers may disagree about what it says";
+    if looks_like(s, &["_type", "subject", "predicateType", "predicate"]) || looks_like(s, &DSSE) {
+        return Err(bad(CASE));
+    }
     // Also when it is a statement as well: a file with both readings has none.
-    if ["payloadType", "payload", "signatures"].iter().any(|k| s.contains_key(*k)) {
+    if DSSE.iter().any(|k| s.contains_key(*k)) {
         return Err(bad("it is a DSSE envelope, and AegisQ does not verify DSSE signatures; sign the statement itself with \
              `ssh-keygen -Y sign`, or check the envelope with the tool that signed it"));
     }
-    if !s.get("_type").is_some_and(|t| t.is(Some(STATEMENT_TYPE))) {
+    if !s.get("_type").is_some_and(|t| is(t, Some(STATEMENT_TYPE))) {
         return Err(bad("_type is not in-toto Statement v1"));
     }
-    if !s.get("predicateType").is_some_and(|t| t.is(Some(PREDICATE_TYPE))) {
+    if !s.get("predicateType").is_some_and(|t| is(t, Some(PREDICATE_TYPE))) {
         return Err(bad("predicateType is not AegisQ's report predicate"));
     }
-    let Some(Json::Array(subjects)) = s.get("subject") else { return Err(bad("it has no list of subjects")) };
+    let Some(Value::Array(subjects)) = s.get("subject") else { return Err(bad("it has no list of subjects")) };
     let [subject] = subjects.as_slice() else { return Err(bad("it must have exactly one subject")) };
-    let subject = subject.object().ok_or_else(|| bad("its subject is not an object"))?;
-    let name = subject.get("name").and_then(Json::string).filter(|n| !n.is_empty()).ok_or_else(|| bad("its subject has no name"))?;
-    let digests = subject.get("digest").and_then(Json::object).ok_or_else(|| bad("its subject has no digest"))?;
-    let named = match digests.get("sha256").and_then(Json::string) {
+    let subject = subject.as_object().ok_or_else(|| bad("its subject is not an object"))?;
+    if looks_like(subject, &["name", "digest"]) {
+        return Err(bad(CASE));
+    }
+    let name = subject.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()).ok_or_else(|| bad("its subject has no name"))?;
+    let digests = subject.get("digest").and_then(Value::as_object).ok_or_else(|| bad("its subject has no digest"))?;
+    let named = match digests.get("sha256").and_then(Value::as_str) {
         Some(d) if digests.len() == 1 && is_sha256(d) => d,
         _ => return Err(bad("the digest of its subject must be one sha256 of 64 lower-case hexadecimal digits, and nothing else")),
     };
     if named != digest {
         return Err(format!("the statement is about another file: its digest is not the report's SHA-256 ({digest})"));
     }
-    let p = s.get("predicate").and_then(Json::object).ok_or_else(|| bad("it has no predicate"))?;
+    let p = s.get("predicate").and_then(Value::as_object).ok_or_else(|| bad("it has no predicate"))?;
     check_predicate(p, report).map_err(|field| bad(&format!("its predicate does not fit the report ({field})")))?;
     Ok(name.to_owned())
 }
@@ -453,8 +456,9 @@ pub struct AllowedSigner {
 /// patterns among namespaces or principals are errors, because ignoring a
 /// restriction would widen trust. So is any line that another reader could
 /// split otherwise: a quote inside a field, a backslash, a character that is
-/// not visible. An Ed25519 key of small order, for which anyone can make
-/// signatures, is an error too.
+/// not visible. A key that is not of the type its line names, a P-256 key that
+/// is not an uncompressed point of the curve, and an Ed25519 key of small
+/// order, for which anyone can make signatures, are errors too.
 #[derive(Debug, Clone, Default)]
 pub struct AllowedSigners {
     pub entries: Vec<AllowedSigner>,
@@ -484,7 +488,17 @@ pub(crate) fn is_key_type(token: &str) -> bool {
             | "rsa-sha2-256"
             | "rsa-sha2-512"
     ) || base.starts_with("ssh-mldsa")
-        || base.starts_with("mldsa")
+}
+
+/// Whether `key` is base64 of an OpenSSH public key of the type its line
+/// names: a key begins with the name of its type (RFC 4253, section 6.6).
+fn holds_type(key: &str, key_type: &str) -> bool {
+    use base64::Engine;
+    let Ok(blob) = base64::engine::general_purpose::STANDARD.decode(key) else { return false };
+    let Some((len, rest)) = blob.split_first_chunk::<4>() else { return false };
+    // These two name a signature by an RSA key, not another kind of key.
+    let key_type = if key_type.starts_with("rsa-sha2-") { "ssh-rsa" } else { key_type };
+    rest.get(..u32::from_be_bytes(*len) as usize) == Some(key_type.as_bytes())
 }
 
 /// Whether AegisQ verifies signatures by this kind of key.
@@ -638,6 +652,18 @@ fn namespace_allowed(options: &str) -> Result<bool, String> {
     Ok(allowed)
 }
 
+/// Whether a P-256 key is written as OpenSSH does, as an uncompressed point
+/// (RFC 5656, section 3.1, leaves compression optional, and OpenSSH refuses
+/// it), and is a point of the curve. Other keys are not looked at.
+fn usual_point(key: &PublicKey) -> bool {
+    match key.key_data() {
+        KeyData::Ecdsa(k @ EcdsaPublicKey::NistP256(_)) => {
+            k.as_sec1_bytes().len() == 65 && k.as_sec1_bytes()[0] == 4 && p256::ecdsa::VerifyingKey::try_from(k).is_ok()
+        }
+        _ => true,
+    }
+}
+
 /// Whether `key` is an Ed25519 key that does not bind a signature to a
 /// signer (`ed25519-dalek` calls it weak), or is no point at all.
 fn weak(key: &PublicKey) -> bool {
@@ -674,6 +700,9 @@ impl AllowedSigners {
             let Fields { principals: names, options, key_type, key } = Fields::of(line).map_err(err)?;
             let names = principals(names).map_err(err)?;
             let namespace_ok = options.map_or(Ok(true), namespace_allowed).map_err(|e| err(&e))?;
+            if !holds_type(key, key_type) {
+                return Err(err("the key is not one of the type that the line names"));
+            }
             let key = PublicKey::from_openssh(&format!("{key_type} {key}"));
             let key = match key {
                 Ok(k) => k,
@@ -688,6 +717,9 @@ impl AllowedSigners {
             if !supported(&key.algorithm()) {
                 signers.skipped_key_types += 1;
                 continue;
+            }
+            if !usual_point(&key) {
+                return Err(err("the key is not an uncompressed point of its curve"));
             }
             if !namespace_ok {
                 signers.skipped_namespaces += 1;
@@ -1021,6 +1053,118 @@ mod tests {
         }
     }
 
+    /// The base64 of an OpenSSH public key of this type.
+    fn blob(key_type: &str, rest: &[u8]) -> String {
+        use base64::Engine;
+        let len = u32::try_from(key_type.len()).unwrap().to_be_bytes();
+        base64::engine::general_purpose::STANDARD.encode([&len, key_type.as_bytes(), rest].concat())
+    }
+
+    /// C2b-5: a line that OpenSSH calls invalid is an error here too, not a
+    /// line with another kind of key.
+    #[test]
+    fn a_key_is_of_the_type_its_line_names() {
+        let alice = String::from_utf8(read("alice.pub")).unwrap();
+        let ed25519 = alice.split(' ').nth(1).unwrap();
+        for line in [
+            format!("a@x ssh-rsa ssh-ed25519 {ed25519}"),
+            format!("a@x mldsaXX ssh-ed25519 {ed25519}"),
+            format!("a@x ssh-mldsaXX ssh-ed25519 {ed25519}"),
+            format!("a@x ssh-rsa {ed25519}"),
+            format!("a@x ssh-ed25519 {}", blob("ssh-rsa", b"")),
+            "a@x ssh-rsa AAAA".into(),
+            "a@x ssh-rsa //////////8=".into(),
+        ] {
+            let e = AllowedSigners::parse(line.as_bytes()).expect_err(&line);
+            assert!(e.starts_with("allowed-signers line 1: "), "{e}");
+        }
+    }
+
+    /// C2b-5: OpenSSH refuses a compressed P-256 key, and one that is no
+    /// point of the curve never verifies anything.
+    #[test]
+    fn a_p256_key_is_an_uncompressed_point() {
+        use base64::Engine;
+        let bob = String::from_utf8(read("bob.pub")).unwrap();
+        let good = base64::engine::general_purpose::STANDARD.decode(bob.split(' ').nth(1).unwrap()).unwrap();
+        let (head, point) = good.split_at(good.len() - 65);
+        let line = |point: &[u8]| {
+            let mut key = head[..head.len() - 4].to_vec();
+            key.extend(u32::try_from(point.len()).unwrap().to_be_bytes());
+            key.extend(point);
+            format!("a@x ecdsa-sha2-nistp256 {}", base64::engine::general_purpose::STANDARD.encode(key))
+        };
+        assert_eq!(AllowedSigners::parse(line(point).as_bytes()).unwrap().entries.len(), 1);
+        let compressed = [&[2 + (point[64] & 1)], &point[1..33]].concat();
+        let mut off = point.to_vec();
+        off[64] ^= 1;
+        for (what, point) in
+            [("compressed", compressed), ("off the curve", off), ("the identity", vec![0]), ("x only", point[1..33].to_vec())]
+        {
+            assert!(AllowedSigners::parse(line(&point).as_bytes()).is_err(), "{what}");
+        }
+    }
+
+    /// C2b-1: Go's `encoding/json` takes a key in another case for the field
+    /// itself, and the last one wins.
+    #[test]
+    fn a_key_in_another_case_is_a_second_reading() {
+        let report = br#"{"tool":"aegisq"}"#;
+        let digest = sha256_hex(report);
+        let good = statement("r.json", report, None, false).to_json();
+        let check = |doc: &str| check_statement(doc.as_bytes(), report, &digest);
+        let other = format!("[{{\"name\": \"other.json\", \"digest\": {{\"sha256\": \"{}\"}}}}]", sha256_hex(b"other"));
+        for key in [
+            "Subject",
+            "SUBJECT",
+            "\u{17f}ubject",
+            "\\u017fubject",
+            "_Type",
+            "PredicateType",
+            "predicatetype",
+            "Predicate",
+            "Payload",
+            "payloadtype",
+            "Signature\u{17f}",
+        ] {
+            let doc = good.replacen('{', &format!("{{\"{key}\": {other},"), 1);
+            let e = check(&doc).expect_err(key);
+            assert!(e.contains("differ only in case") || e.contains("but for the case"), "{key}: {e}");
+            assert!(!e.contains(key), "{e}");
+        }
+        for key in ["Name", "Digest", "dige\u{17f}t"] {
+            let doc = good.replacen("\"name\"", &format!("\"{key}\": {{}}, \"name\""), 1);
+            assert!(check(&doc).unwrap_err().contains("differ only in case"), "{key}");
+            // Also alone, where this reader finds the field missing.
+            let doc = good.replacen(&format!("\"{}\"", folded(key)), &format!("\"{key}\""), 1);
+            assert!(check(&doc).unwrap_err().contains("but for the case"), "{key}");
+        }
+        assert!(check(&good.replacen('{', "{\"note\": [{\"a\": 1, \"A\": 2}],", 1)).is_err(), "at any depth");
+        for doc in [good.replace("\"sha256\"", "\"SHA256\""), good.replace("\"tool\"", "\"Tool\"")] {
+            assert!(check(&doc).is_err());
+        }
+        assert!(check(&good.replacen('{', "{\"subjects\": 1, \"types\": {\"a\": 1, \"b\": 2},", 1)).is_ok());
+    }
+
+    /// C2b-9, C2b-10: the head of a report is read from an object, and a
+    /// value in it that is no version is not held.
+    #[test]
+    fn the_head_of_a_report_is_short_text_in_an_object() {
+        let format = |report: &str| {
+            let p = predicate(report.as_bytes(), None, false);
+            (p.report_format, p.report_schema_version, p.report_tool_version)
+        };
+        let none = |f: &str| (f.to_string(), None, None);
+        assert_eq!(format(r#"["aegisq", "1", "1.0", null, null]"#), none("other"));
+        assert_eq!(format(r#"{"tool": "aegisq", "schema_version": [{"a": "1"}], "version": {"b": 1.5}}"#), none("aegisq-json"));
+        assert_eq!(format(&format!(r#"{{"tool": "aegisq", "version": "{}"}}"#, "1".repeat(65))), none("aegisq-json"));
+        assert_eq!(format(r#"{"tool": ["aegisq"], "runs": []}"#), none("sarif"));
+        assert_eq!(format(r#"{"bomFormat": "CycloneDX", "version": 1}"#), none("cyclonedx"));
+        for odd in ["1", "true", "null", "-1", "1.5", "{}", "[]", "\"\""] {
+            assert_eq!(format(&format!(r#"{{"tool": "aegisq", "version": {odd}}}"#)), none("aegisq-json"), "{odd}");
+        }
+    }
+
     #[test]
     fn every_truncation_of_a_signature_fails_cleanly() {
         let s = signers();
@@ -1046,9 +1190,12 @@ mod tests {
             "sk-ssh-ed25519@openssh.com",
             "sk-ssh-ed25519-cert-v01@openssh.com",
             "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
+            "ecdsa-sha2-nistp384",
+            "ssh-mldsa-65",
         ] {
-            assert_eq!(ok(&format!("*@x {other} AAAAB3NzaC1yc2EAAAADAQABAAABAQ")).skipped_key_types, 1, "{other}");
+            assert_eq!(ok(&format!("*@x {other} {}", blob(other, b"\0\0\0\x03\x01\0\x01"))).skipped_key_types, 1, "{other}");
         }
+        assert_eq!(ok(&format!("*@x rsa-sha2-256 {}", blob("ssh-rsa", b"\0"))).skipped_key_types, 1);
         let line = format!("a@x {alice}\n").repeat(3);
         assert_eq!(ok(&line).entries.len(), 3);
         for bad in [

@@ -58,6 +58,9 @@ sha2 = { version = "0.11", default-features = false }
 # Only to refuse weak Ed25519 keys as signers of reports (experimental-signing):
 # the version `ssh-key` verifies with.
 ed25519-dalek = { version = "3", default-features = false }
+# Only to refuse P-256 keys of signers that are no point of the curve
+# (experimental-signing): the version `ssh-key` verifies with.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 # SSHSIG verification of reports signed outside AegisQ (experimental-signing,
 # off by default). Verification only: Ed25519 and ECDSA P-256 public keys.
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
