@@ -7,7 +7,7 @@
 mod names;
 
 use names::canonical_curve;
-pub use names::{identify_all, identify_suite, tls_group_list, GroupList};
+pub use names::{curve_oids, identify_all, identify_suite, tls_group_list, GroupList};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -395,7 +395,7 @@ fn hash_ml_dsa(set: u16) -> Algorithm {
     a
 }
 
-/// A scheme from before its standard (Kyber, Dilithium, SPHINCS+, Falcon). It
+/// A superseded draft: a scheme from before its standard (Kyber, Dilithium, SPHINCS+, Falcon). It
 /// does not interoperate with the FIPS algorithm that came of it, so it keeps
 /// its own name and gets no FIPS OID or category, and it is `reduced-margin`:
 /// no quantum attack is known, but it has to be replaced.
@@ -438,13 +438,30 @@ pub fn slh_dsa(set: Option<&str>) -> Algorithm {
                 3 => 192,
                 _ => 128,
             };
-            Algorithm::new(format!("SLH-DSA-{set}"), Family::SlhDsa, Primitive::Signature, QuantumStatus::QuantumResistant)
+            let mut a = Algorithm::new(format!("SLH-DSA-{set}"), Family::SlhDsa, Primitive::Signature, QuantumStatus::QuantumResistant)
                 .params(set.to_string())
                 .bits(bits)
-                .level(level)
+                .level(level);
+            a.oid = slh_dsa_oid(set, 20);
+            a
         }
         None => Algorithm::new("SLH-DSA", Family::SlhDsa, Primitive::Signature, QuantumStatus::QuantumResistant),
     }
+}
+
+/// HashSLH-DSA, the pre-hash version of FIPS 205, with OIDs of its own.
+fn hash_slh_dsa(set: Option<&str>) -> Algorithm {
+    let mut a = slh_dsa(set);
+    a.oid = set.and_then(|s| slh_dsa_oid(s, 35));
+    a.name = format!("Hash{}", a.name);
+    a
+}
+
+/// The OID of a FIPS 205 set, the first of which is arc `first` of the NIST
+/// signature algorithms (Computer Security Objects Register).
+fn slh_dsa_oid(set: &str, first: usize) -> Option<String> {
+    let at = SLH_DSA_SETS.iter().position(|s| *s == set)?;
+    Some(format!("2.16.840.1.101.3.4.3.{}", first + at))
 }
 
 /// FN-DSA (Falcon), selected by NIST and not yet standardised: IR 8547 says
@@ -504,26 +521,47 @@ pub fn aes(key_bits: Option<u16>, mode: Option<&str>) -> Algorithm {
         (false, Some(256)) => (QuantumStatus::QuantumResistant, 5),
         (false, _) => (QuantumStatus::Unknown, 0),
     };
-    let primitive = match mode.as_deref() {
-        Some("gcm") | Some("ccm") | Some("ocb") | Some("siv") | Some("gcm-siv") => Primitive::Ae,
-        _ => Primitive::BlockCipher,
-    };
-    let mut a = Algorithm::new(name, Family::Aes, primitive, status).level(level);
+    let mut a = Algorithm::new(name, Family::Aes, mode_primitive(mode.as_deref()), status).level(level);
     if let Some(k) = key_bits {
         a = a.params(k.to_string()).bits(k);
     }
     if let Some(m) = mode {
-        let cdx = match m.as_str() {
-            "cbc" | "ecb" | "ccm" | "gcm" | "cfb" | "ofb" | "ctr" => m.clone(),
-            _ => "other".to_string(),
-        };
-        a = a.mode(cdx);
+        a = a.mode(cdx_mode(&m));
     }
     a
 }
 
+/// What a block cipher is in `mode`.
+fn mode_primitive(mode: Option<&str>) -> Primitive {
+    match mode {
+        Some("gcm" | "ccm" | "ocb" | "siv" | "gcm-siv") => Primitive::Ae,
+        _ => Primitive::BlockCipher,
+    }
+}
+
+/// `mode` as CycloneDX names it.
+fn cdx_mode(mode: &str) -> String {
+    match mode {
+        "cbc" | "ecb" | "ccm" | "gcm" | "cfb" | "ofb" | "ctr" => mode.to_string(),
+        _ => "other".to_string(),
+    }
+}
+
 pub fn chacha20_poly1305() -> Algorithm {
     Algorithm::new("ChaCha20-Poly1305", Family::ChaCha20, Primitive::Ae, QuantumStatus::QuantumResistant).params("256").bits(256).level(5)
+}
+
+/// ChaCha20 (RFC 8439 section 2.4) without Poly1305: a stream cipher, which
+/// does not authenticate.
+pub fn chacha20() -> Algorithm {
+    Algorithm::new("ChaCha20", Family::ChaCha20, Primitive::StreamCipher, QuantumStatus::QuantumResistant).params("256").bits(256).level(5)
+}
+
+/// ChaCha with another number of rounds than the 20 of RFC 8439. ChaCha8 and
+/// ChaCha12 are in no standard AegisQ knows, so they are not rated.
+fn reduced_chacha(rounds: u32, poly1305: bool) -> Algorithm {
+    let (suffix, primitive) = if poly1305 { ("-Poly1305", Primitive::Ae) } else { ("", Primitive::StreamCipher) };
+    unknown(&format!("ChaCha{rounds}{suffix}"), Family::ChaCha20, primitive)
 }
 
 pub fn des() -> Algorithm {
@@ -546,16 +584,27 @@ fn old_cipher(name: &str, block: u16) -> Algorithm {
     Algorithm::new(name, Family::Other, Primitive::BlockCipher, QuantumStatus::ClassicallyBroken)
 }
 /// A cipher outside the NIST standards. A 128-bit key gets the status of
-/// AES-128; anything else is left to the reader.
-fn other_cipher(name: &str, key_bits: Option<u16>) -> Algorithm {
-    let label = match (name, key_bits) {
+/// AES-128; anything else is left to the reader. ECB shows equal blocks of the
+/// text under any cipher (SP 800-38A section 6.1 and appendix D), so it is
+/// broken here as for AES, and in the name.
+fn other_cipher(name: &str, key_bits: Option<u16>, mode: Option<&str>) -> Algorithm {
+    let mut label = match (name, key_bits) {
         ("Camellia" | "ARIA", Some(k)) => format!("{name}-{k}"),
         _ => name.to_string(),
     };
-    let status = if key_bits == Some(128) { QuantumStatus::ReducedMargin } else { QuantumStatus::Unknown };
-    let mut a = Algorithm::new(label, Family::Other, Primitive::BlockCipher, status);
+    let ecb = mode == Some("ecb");
+    let status = match key_bits {
+        _ if ecb => QuantumStatus::ClassicallyBroken,
+        Some(128) => QuantumStatus::ReducedMargin,
+        _ => QuantumStatus::Unknown,
+    };
+    if ecb {
+        label.push_str("-ECB");
+    }
+    let mut a = Algorithm::new(label, Family::Other, mode_primitive(mode), status);
     a.parameter_set = key_bits.map(|k| k.to_string());
     a.classical_bits = key_bits;
+    a.mode = mode.map(cdx_mode);
     a
 }
 /// A cipher suite that does not encrypt (`TLS_RSA_WITH_NULL_SHA256`).
@@ -603,23 +652,32 @@ pub fn sha512_t(bits: u16) -> Algorithm {
 
 /// SHA-3 of 224, 256, 384 or 512 bits, the sizes of FIPS 202.
 pub fn sha3(bits: u16) -> Algorithm {
-    let level = match bits {
+    let (level, oid) = match bits {
         // Collision category "<1" in NIST IR 8547 Table 8.
-        224 => 0,
-        384 => 4,
-        512 => 5,
-        _ => 2,
+        224 => (0, "2.16.840.1.101.3.4.2.7"),
+        384 => (4, "2.16.840.1.101.3.4.2.9"),
+        512 => (5, "2.16.840.1.101.3.4.2.10"),
+        _ => (2, "2.16.840.1.101.3.4.2.8"),
     };
+    let bits = if matches!(bits, 224 | 256 | 384 | 512) { bits } else { 256 };
     let status = if bits == 224 { QuantumStatus::ReducedMargin } else { QuantumStatus::QuantumResistant };
-    Algorithm::new(format!("SHA3-{bits}"), Family::Sha3, Primitive::Hash, status).params(bits.to_string()).bits(bits / 2).level(level)
+    Algorithm::new(format!("SHA3-{bits}"), Family::Sha3, Primitive::Hash, status)
+        .params(bits.to_string())
+        .bits(bits / 2)
+        .level(level)
+        .oid(oid)
 }
 
 /// Levels: NIST IR 8547 Table 8, which assumes an output that is long enough.
 /// SHAKE128 has at most 128 bits of preimage resistance (FIPS 202 Appendix
 /// A), as AES-128 has of key, and gets the same status.
 pub fn shake(bits: u16) -> Algorithm {
-    let (status, level) = if bits >= 256 { (QuantumStatus::QuantumResistant, 5) } else { (QuantumStatus::ReducedMargin, 2) };
-    Algorithm::new(format!("SHAKE{bits}"), Family::Sha3, Primitive::Xof, status).params(bits.to_string()).bits(bits).level(level)
+    let (bits, status, level, oid) = if bits >= 256 {
+        (256, QuantumStatus::QuantumResistant, 5, "2.16.840.1.101.3.4.2.12")
+    } else {
+        (128, QuantumStatus::ReducedMargin, 2, "2.16.840.1.101.3.4.2.11")
+    };
+    Algorithm::new(format!("SHAKE{bits}"), Family::Sha3, Primitive::Xof, status).params(bits.to_string()).bits(bits).level(level).oid(oid)
 }
 
 /// The status of a digest of `bits` bits by the work to find a collision,
@@ -639,26 +697,32 @@ fn ripemd(bits: Option<u16>) -> Algorithm {
     Algorithm::new(name, Family::Other, Primitive::Hash, QuantumStatus::ClassicallyBroken)
 }
 
-/// BLAKE2, with its output length when that is less than 256 bits.
-fn blake2(bits: Option<u16>) -> Algorithm {
+/// BLAKE2 and BLAKE3, with their output length when that is less than 256 bits.
+fn blake(name: &str, bits: Option<u16>) -> Algorithm {
     match bits.filter(|b| *b < 256) {
         Some(b) => {
-            Algorithm::new(format!("BLAKE2-{b}"), Family::Blake, Primitive::Hash, digest_status(b)).params(b.to_string()).bits(b / 2)
+            Algorithm::new(format!("{name}-{b}"), Family::Blake, Primitive::Hash, digest_status(b)).params(b.to_string()).bits(b / 2)
         }
-        None => Algorithm::new("BLAKE2", Family::Blake, Primitive::Hash, QuantumStatus::QuantumResistant),
+        None => Algorithm::new(name, Family::Blake, Primitive::Hash, QuantumStatus::QuantumResistant),
     }
 }
-fn blake3() -> Algorithm {
-    Algorithm::new("BLAKE3", Family::Blake, Primitive::Hash, QuantumStatus::QuantumResistant)
+fn blake2(bits: Option<u16>) -> Algorithm {
+    blake("BLAKE2", bits)
+}
+fn blake3(bits: Option<u16>) -> Algorithm {
+    blake("BLAKE3", bits)
 }
 
 pub fn hmac(hash: &Algorithm) -> Algorithm {
     // HMAC security rests on PRF properties, not collision resistance, so
     // HMAC-SHA1 is not classically broken; it is still deprecated in most
-    // policies and therefore reported as reduced-margin.
+    // policies and therefore reported as reduced-margin. RIPEMD-160 has the
+    // same length and, unlike SHA-1, no published collision (HMAC with it:
+    // RFC 2857).
     let status = match hash.family {
         Family::Md5 => QuantumStatus::ClassicallyBroken,
         Family::Sha1 => QuantumStatus::ReducedMargin,
+        _ if hash.name == "RIPEMD-160" => QuantumStatus::ReducedMargin,
         _ => hash.status,
     };
     let mut a = Algorithm::new(format!("HMAC-{}", hash.name), Family::Hmac, Primitive::Mac, status);
@@ -678,8 +742,10 @@ fn umac(tag_bits: Option<u32>) -> Algorithm {
 /// HMAC, it does not rest on collision resistance.
 fn kdf(name: &str, hash: Option<&Algorithm>) -> Algorithm {
     let Some(mac) = hash.map(hmac) else {
-        // Without a digest nothing more is known of a bare `KDF` or `PBE`.
-        let status = if matches!(name, "KDF" | "PBE") { QuantumStatus::Unknown } else { QuantumStatus::QuantumResistant };
+        // Without a digest nothing more is known. The default of PBKDF2 is
+        // HMAC-SHA-1 (RFC 8018 appendix A.2), and HKDF has none (RFC 5869).
+        let status =
+            if matches!(name, "KDF" | "PBE" | "PBKDF2" | "HKDF") { QuantumStatus::Unknown } else { QuantumStatus::QuantumResistant };
         return Algorithm::new(name, Family::Kdf, Primitive::Kdf, status);
     };
     let label = if name == "PBKDF2" { format!("{name}-{}", mac.name) } else { format!("{name}-{}", &mac.name["HMAC-".len()..]) };
@@ -768,13 +834,10 @@ pub fn from_oid(oid: &str) -> Option<Vec<Algorithm>> {
         _ => {
             // NIST sigAlgs, 2.16.840.1.101.3.4.3 (Computer Security Objects Register)
             let arc = oid.strip_prefix("2.16.840.1.101.3.4.3.")?;
-            let n: u32 = arc.parse().ok()?;
+            // `+17` and `017` are no arcs, though they parse as numbers.
+            let n: u32 = arc.parse().ok().filter(|n: &u32| n.to_string() == arc)?;
             let slh = |set: &str| vec![slh_dsa(Some(set))];
-            let prehash = |set: &str| {
-                let mut a = slh_dsa(Some(set));
-                a.name = format!("HashSLH-DSA-{set}");
-                vec![a]
-            };
+            let prehash = |set: &str| vec![hash_slh_dsa(Some(set))];
             match n {
                 1..=8 => vec![dsa()],
                 9..=12 => vec![ecdsa(None)],
@@ -1025,6 +1088,16 @@ mod tests {
         assert!(tls_group_list(&groups).names.is_empty());
         assert_eq!(status(&"sha256".repeat(20_000)), Some(QuantumStatus::QuantumResistant));
         assert!(identify(&"x".repeat(200_000)).is_none());
+        // Words that look at the rest of the name, many times over.
+        for part in
+            ["mlkem-rsa-2048-", "mldsa65-group-14-", "slhdsa-sha2-128-", "mlkem768-gcm-", "hmac-sha256-128-", "rsa-2048-pss-", "p192-"]
+        {
+            identify_all(&part.repeat(20_000));
+        }
+        let numbered = |part: &str| (0..40_000).map(|i| format!("{part}{i}-")).collect::<String>();
+        for part in ["modp", "ffdhe", "rsa", "dh-group", "blake2-", "aes", "mlkem-rsa-"] {
+            identify_all(&numbered(part));
+        }
         assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
     }
 
@@ -1076,7 +1149,7 @@ mod tests {
             let a = identify(n).unwrap();
             assert_eq!((a.name.as_str(), a.status, a.oid), (want, QuantumStatus::ReducedMargin, None), "{n}");
         }
-        for (n, want) in [("ML-KEM", "ML-KEM"), ("ML-DSA", "ML-DSA"), ("ML-KEM-999", "ML-KEM")] {
+        for (n, want) in [("ML-KEM", "ML-KEM"), ("ML-DSA", "ML-DSA")] {
             let a = identify(n).unwrap();
             assert_eq!((a.name.as_str(), a.parameter_set, a.oid, a.nist_quantum_level), (want, None, None, 0), "{n}");
         }
@@ -1152,6 +1225,194 @@ mod tests {
         assert_eq!(of("1.3.14.3.2.29"), ["RSA", "SHA-1"]);
         assert_eq!(hash_from_oid("1.3.14.3.2.26").unwrap().name, "SHA-1");
         assert!(hash_from_oid("1.2.3").is_none());
+    }
+
+    /// C1b-5: a word that says that there is a public-key part, and that no
+    /// rule used, is not left out beside the digest.
+    #[test]
+    fn a_digest_does_not_speak_for_an_unread_part() {
+        for n in [
+            "SHA256withGOST",
+            "SHA256with25519",
+            "SHA256with",
+            "25519-sha256",
+            "gost-sha512",
+            "ssh-sha256",
+            "group-sha256",
+            "MGF1withSHA256",
+            "KEM-AES-256",
+            "SHA256-sign",
+            "ES-SHA256",
+            "AES-256-export",
+        ] {
+            let found = identify_all(n);
+            assert!(!found.is_empty() && found.iter().all(|a| !a.status.is_pq_safe()), "{n}: {found:?}");
+        }
+        // PSS, OAEP and PKCS #1 are paddings of RSA (RFC 8017).
+        for n in ["SHA256withPSS", "OAEPWithSHA-256AndMGF1Padding", "SHA512withPKCS1", "pss-sha256", "rsaes-oaep-sha256"] {
+            assert_eq!(names(n), ["RSA"], "{n}");
+        }
+        // Complete names keep their status.
+        for n in ["HmacSHA256", "PBKDF2WithHmacSHA256", "HMAC_SIGN_SHA256", "PBEWithHmacSHA256AndAES_256", "AES/GCM/PKCS5Padding"] {
+            assert!(!identify_all(n).is_empty(), "{n}");
+            assert!(names(n).iter().all(|a| !a.contains("nrecognised")), "{n}: {:?}", names(n));
+        }
+    }
+
+    /// C1b-6: a parameter set that does not exist and a mark that is not
+    /// understood make no standard algorithm.
+    #[test]
+    fn a_post_quantum_set_that_does_not_exist_is_unknown() {
+        for n in [
+            "ML-KEM-2048",
+            "ML-KEM-999",
+            "ML-KEM-1",
+            "ML-DSA-2",
+            "ML-DSA-128",
+            "HashML-DSA-66",
+            "FN-DSA-256",
+            "SLH-DSA-64",
+            "ML-KEM-768-draft",
+            "ML-KEM-768-draft00",
+            "ML-DSA-65-d03",
+            "ML-KEM-768-new",
+            "mldsa65-none",
+            "ML-KEM-768-v2",
+            "ML-KEM-768-1",
+            "ML-KEM-768-export",
+            "SLH-DSA-SHA2-128s-draft",
+            "!mlkem768",
+            "-X25519MLKEM768",
+            "X25519MLKEM2048",
+        ] {
+            let found = identify_all(n);
+            assert!(!found.is_empty() && found.iter().all(|a| a.status == QuantumStatus::Unknown), "{n}: {found:?}");
+        }
+        for (n, want) in [
+            ("ML-KEM-768", "ML-KEM-768"),
+            ("id-alg-ml-kem-1024", "ML-KEM-1024"),
+            ("NID_ML_DSA_44", "ML-DSA-44"),
+            ("http://www.w3.org/2021/04/xmldsig-more#ml-dsa-65", "ML-DSA-65"),
+            ("CKM_ML_KEM", "ML-KEM"),
+            ("FIPS-203-ML-KEM-512", "ML-KEM-512"),
+            ("slh-dsa-sha2-256f", "SLH-DSA-SHA2-256f"),
+            ("NoneWithML-DSA-65", "ML-DSA-65"),
+        ] {
+            assert_eq!(names(n), [want], "{n}");
+            assert_eq!(status(n), Some(QuantumStatus::QuantumResistant), "{n}");
+        }
+        assert_eq!(names("ML-DSA-65-ipd"), ["ML-DSA-65 (unrecognised variant)"]);
+    }
+
+    /// C1b-7: a post-quantum algorithm in a name does not hide what is broken
+    /// in it, nor a second algorithm.
+    #[test]
+    fn a_post_quantum_name_hides_no_broken_part() {
+        let broken = |n: &str| -> Vec<String> {
+            identify_all(n).into_iter().filter(|a| a.status == QuantumStatus::ClassicallyBroken).map(|a| a.name).collect()
+        };
+        for (n, want) in [
+            ("ML-KEM-768-RC4", "RC4"),
+            ("ML-KEM-768-3DES", "3DES"),
+            ("ML-KEM-768-AES-ECB", "AES-ECB"),
+            ("MD5withMLDSA65", "MD5"),
+            ("SHA1withML-DSA-65", "SHA-1"),
+            ("mldsa44-sha1", "SHA-1"),
+            ("X25519MLKEM768-MD5", "MD5"),
+            ("mlkem768-modp1024", "FFDH-1024"),
+            ("mldsa65-rsa1024", "RSA-1024"),
+            ("X25519MLKEM768-secp160r1", "ECDH-secp160r1"),
+            ("mlkem768-sike", "SIKE"),
+            ("mldsa65-rainbow", "Rainbow"),
+            ("TLS_MLKEM768_WITH_RC4_128_MD5", "HMAC-MD5"),
+        ] {
+            assert!(broken(n).iter().any(|a| a == want), "{n}: {:?}", names(n));
+        }
+        // FIPS 204 asks for a digest as strong as the parameter set.
+        assert_eq!(names("MD5withMLDSA65"), ["ML-DSA-65 (unrecognised variant)", "MD5"]);
+        // The certificate of this suite is still RSA's.
+        assert_eq!(names("ECDHE-KYBER-RSA-AES256-GCM-SHA384"), ["Hybrid-EC-Kyber", "RSA"]);
+        assert_eq!(names("ML-KEM-768-BIKE"), ["ML-KEM-768", "BIKE"]);
+        // Nor does one classical part hide another.
+        assert_eq!(names("HKDF-SHA256-MD5"), ["HKDF-SHA-256", "HKDF-MD5"]);
+        assert_eq!(names("AES-256-GCM-RC4"), ["AES-256-GCM", "RC4"]);
+        assert_eq!(names("RSA-4096-RSA-1024"), ["RSA-1024"]);
+    }
+
+    /// C1b-10: ECB shows equal blocks under any cipher.
+    #[test]
+    fn ecb_is_broken_for_every_cipher() {
+        for (n, want) in [
+            ("sm4-ecb", "SM4-ECB"),
+            ("camellia-128-ecb", "Camellia-128-ECB"),
+            ("camellia-256-ecb", "Camellia-256-ECB"),
+            ("ARIA-192-ECB", "ARIA-192-ECB"),
+            ("SEED-ECB", "SEED-ECB"),
+            ("Twofish/ECB/NoPadding", "Twofish-ECB"),
+            ("AES-128-ECB", "AES-128-ECB"),
+        ] {
+            let found = identify_all(n);
+            assert_eq!(found.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), [want], "{n}");
+            assert_eq!((found[0].status, found[0].mode.as_deref()), (QuantumStatus::ClassicallyBroken, Some("ecb")), "{n}");
+        }
+        let cbc = identify("camellia-128-cbc").unwrap();
+        assert_eq!((cbc.name.as_str(), cbc.status, cbc.mode.as_deref()), ("Camellia-128", QuantumStatus::ReducedMargin, Some("cbc")));
+        assert_eq!(identify("aria-256-gcm").unwrap().primitive, Primitive::Ae);
+    }
+
+    /// C1b-12, one by one.
+    #[test]
+    fn the_smaller_classification_faults_of_the_second_review() {
+        use QuantumStatus::{ClassicallyBroken, QuantumResistant, ReducedMargin, Unknown};
+        // No document of NIST rates the older sntrup set.
+        assert_eq!(identify("sntrup4591761x25519-sha512@tinyssh.org").unwrap().nist_quantum_level, 0);
+        for (n, name, want) in [
+            // No digest named: PBKDF2's default is HMAC-SHA-1 (RFC 8018).
+            ("PBKDF2", "PBKDF2", Unknown),
+            ("HKDF", "HKDF", Unknown),
+            ("PBKDF2WithHmacSHA256", "PBKDF2-HMAC-SHA-256", QuantumResistant),
+            // The strength of a SHAKE is that of its output (FIPS 202).
+            ("SHAKE256-64", "SHAKE (unrecognised size)", Unknown),
+            ("SHAKE128/128", "SHAKE (unrecognised size)", Unknown),
+            ("SHAKE256/512", "SHAKE256", QuantumResistant),
+            ("SHA3-256/64", "SHA-3 (unrecognised size)", Unknown),
+            ("ChaCha20", "ChaCha20", QuantumResistant),
+            ("XChaCha20", "ChaCha20", QuantumResistant),
+            ("ChaCha8", "ChaCha8", Unknown),
+            ("ChaCha12", "ChaCha12", Unknown),
+            ("ChaCha8-Poly1305", "ChaCha8-Poly1305", Unknown),
+            ("chacha20-poly1305@openssh.com", "ChaCha20-Poly1305", QuantumResistant),
+            ("HMAC-RIPEMD160", "HMAC-RIPEMD-160", ReducedMargin),
+            ("RIPEMD160", "RIPEMD-160", ClassicallyBroken),
+            // Less than 112 bits (SP 800-131A Rev. 2).
+            ("secp112r1", "ECDH-secp112r1", ClassicallyBroken),
+            ("secp128r2", "ECDH-secp128r2", ClassicallyBroken),
+            ("sect113r1", "ECDH-sect113r1", ClassicallyBroken),
+            ("sect193r1", "ECDH-sect193r1", ClassicallyBroken),
+            ("prime192v3", "ECDH-P192v3", ClassicallyBroken),
+            ("c2pnb163v1", "ECDH-c2pnb163v1", ClassicallyBroken),
+            ("wap-wsg-idm-ecid-wtls1", "ECDH-wtls1", ClassicallyBroken),
+        ] {
+            let found = identify_all(n);
+            assert_eq!(found.iter().map(|a| (a.name.as_str(), a.status)).collect::<Vec<_>>(), [(name, want)], "{n}");
+        }
+        assert_eq!(names("ML-KEM-768|X25519"), ["ML-KEM-768", "X25519"]);
+        assert_eq!(names("ML-KEM-768;X25519"), ["ML-KEM-768", "X25519"]);
+        // `+17` and `017` are no arcs of an OID.
+        assert!(from_oid("2.16.840.1.101.3.4.3.17").is_some());
+        for oid in ["2.16.840.1.101.3.4.3.+17", "2.16.840.1.101.3.4.3.017"] {
+            assert!(from_oid(oid).is_none(), "{oid}");
+        }
+    }
+
+    /// The names of the Java runtime, which begin with `SSL_`.
+    #[test]
+    fn java_suite_names() {
+        assert_eq!(names("SSL_RSA_WITH_RC4_128_SHA"), ["RSA", "RC4", "HMAC-SHA-1"]);
+        assert_eq!(names("SSL_RSA_WITH_RC4_128_MD5"), ["RSA", "RC4", "HMAC-MD5"]);
+        assert_eq!(names("SSL_DHE_DSS_WITH_3DES_EDE_CBC_SHA"), ["FFDH", "DSA", "3DES", "HMAC-SHA-1"]);
+        assert_eq!(names("SSL_DH_anon_EXPORT_WITH_DES40_CBC_SHA"), ["FFDH", "DES", "HMAC-SHA-1"]);
+        assert_eq!(names("SSL_RSA_WITH_NULL_SHA"), ["RSA", "NULL cipher", "HMAC-SHA-1"]);
     }
 
     #[test]

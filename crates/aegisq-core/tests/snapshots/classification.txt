@@ -13,6 +13,7 @@
 ## Algorithms
 
 3DES | TripleDes | block-cipher | classically-broken | L0 | 112 | 168 | - | - | -
+AEGIS | Other | block-cipher | unknown | L0 | - | - | - | - | -
 AES | Aes | block-cipher | unknown | L0 | - | - | - | - | -
 AES-128 | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | - | -
 AES-128-CBC | Aes | block-cipher | reduced-margin | L1 | 128 | 128 | - | cbc | -
@@ -66,34 +67,211 @@ AES-OFB | Aes | block-cipher | unknown | L0 | - | - | - | ofb | -
 AES-SIV | Aes | ae | unknown | L0 | - | - | - | other | -
 AES-XTS | Aes | block-cipher | unknown | L0 | - | - | - | other | -
 ARGON2ID | Kdf | kdf | quantum-resistant | L0 | - | - | - | - | -
+ARIA-128 | Other | ae | reduced-margin | L0 | 128 | 128 | - | gcm | -
+ARIA-128 | Other | block-cipher | reduced-margin | L0 | 128 | 128 | - | cbc | -
+ARIA-128-ECB | Other | block-cipher | classically-broken | L0 | 128 | 128 | - | ecb | -
+ARIA-256 | Other | ae | unknown | L0 | 256 | 256 | - | gcm | -
+ARIA-256 | Other | block-cipher | unknown | L0 | 256 | 256 | - | cbc | -
+Ascon | Other | block-cipher | unknown | L0 | - | - | - | - | -
+BIKE | Other | kem | unknown | L0 | - | - | - | - | -
 BLAKE2 | Blake | hash | quantum-resistant | L0 | - | - | - | - | -
 BLAKE3 | Blake | hash | quantum-resistant | L0 | - | - | - | - | -
+BLS | Other | signature | quantum-vulnerable | L0 | - | - | - | - | -
 Blowfish | Blowfish | block-cipher | classically-broken | L0 | - | - | - | - | -
+CAST5 | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
+Camellia | Other | block-cipher | unknown | L0 | - | - | - | - | -
+Camellia-128 | Other | ae | reduced-margin | L0 | 128 | 128 | - | gcm | -
+Camellia-128 | Other | block-cipher | reduced-margin | L0 | 128 | 128 | - | - | -
+Camellia-128 | Other | block-cipher | reduced-margin | L0 | 128 | 128 | - | cbc | -
+Camellia-128-ECB | Other | block-cipher | classically-broken | L0 | 128 | 128 | - | ecb | -
+Camellia-256 | Other | ae | unknown | L0 | 256 | 256 | - | gcm | -
+Camellia-256 | Other | block-cipher | unknown | L0 | 256 | 256 | - | - | -
+Camellia-256 | Other | block-cipher | unknown | L0 | 256 | 256 | - | cbc | -
+Camellia-256-ECB | Other | block-cipher | classically-broken | L0 | 256 | 256 | - | ecb | -
+ChaCha12 | ChaCha20 | stream-cipher | unknown | L0 | - | - | - | - | -
+ChaCha20 | ChaCha20 | stream-cipher | quantum-resistant | L5 | 256 | 256 | - | - | -
 ChaCha20-Poly1305 | ChaCha20 | ae | quantum-resistant | L5 | 256 | 256 | - | - | -
+ChaCha8 | ChaCha20 | stream-cipher | unknown | L0 | - | - | - | - | -
+Classic McEliece | Other | kem | unknown | L0 | - | - | - | - | -
 DES | Des | block-cipher | classically-broken | L0 | 56 | 56 | - | - | -
+DESX | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
 DSA | Dsa | signature | classically-broken | L0 | - | - | - | - | 1.2.840.10040.4.1
+Dilithium | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
 Dilithium2 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
+Dilithium2+ECDSA-P256 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
+Dilithium2+RSA-3072 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
 Dilithium3 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
 Dilithium5 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
 EC | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | 1.2.840.10045.2.1
+ECCPWD | Ecdh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
+ECCSI | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | -
 ECDH | Ecdh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
+ECDH-FRP256v1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | other/FRP256v1 | - | -
+ECDH-P192 | Ecdh | key-agree | classically-broken | L0 | 80 | - | nist/P-192 | - | -
+ECDH-P192v2 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/prime192v2 | - | -
+ECDH-P192v3 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/prime192v3 | - | -
 ECDH-P224 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | nist/P-224 | - | -
+ECDH-P239v1 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | x962/prime239v1 | - | -
+ECDH-P239v2 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | x962/prime239v2 | - | -
+ECDH-P239v3 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | x962/prime239v3 | - | -
 ECDH-P256 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | nist/P-256 | - | -
 ECDH-P384 | Ecdh | key-agree | quantum-vulnerable | L0 | 192 | - | nist/P-384 | - | -
 ECDH-P521 | Ecdh | key-agree | quantum-vulnerable | L0 | 256 | - | nist/P-521 | - | -
+ECDH-brainpoolP160r1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | brainpool/brainpoolP160r1 | - | -
+ECDH-brainpoolP160t1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | brainpool/brainpoolP160t1 | - | -
+ECDH-brainpoolP192r1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | brainpool/brainpoolP192r1 | - | -
+ECDH-brainpoolP192t1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | brainpool/brainpoolP192t1 | - | -
+ECDH-brainpoolP224r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | brainpool/brainpoolP224r1 | - | -
+ECDH-brainpoolP224t1 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | brainpool/brainpoolP224t1 | - | -
 ECDH-brainpoolP256r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP256r1 | - | -
 ECDH-brainpoolP256t1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP256t1 | - | -
+ECDH-brainpoolP320r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP320r1 | - | -
+ECDH-brainpoolP320t1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP320t1 | - | -
 ECDH-brainpoolP384r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 192 | - | brainpool/brainpoolP384r1 | - | -
+ECDH-brainpoolP384t1 | Ecdh | key-agree | quantum-vulnerable | L0 | 192 | - | brainpool/brainpoolP384t1 | - | -
+ECDH-brainpoolP512r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 256 | - | brainpool/brainpoolP512r1 | - | -
+ECDH-brainpoolP512t1 | Ecdh | key-agree | quantum-vulnerable | L0 | 256 | - | brainpool/brainpoolP512t1 | - | -
+ECDH-c2pnb163v1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/c2pnb163v1 | - | -
+ECDH-c2pnb163v2 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/c2pnb163v2 | - | -
+ECDH-c2pnb163v3 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/c2pnb163v3 | - | -
+ECDH-c2pnb176v1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/c2pnb176v1 | - | -
+ECDH-c2pnb208w1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/c2pnb208w1 | - | -
+ECDH-c2pnb272w1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | x962/c2pnb272w1 | - | -
+ECDH-c2pnb304w1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | x962/c2pnb304w1 | - | -
+ECDH-c2pnb368w1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | x962/c2pnb368w1 | - | -
+ECDH-c2tnb191v1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/c2tnb191v1 | - | -
+ECDH-c2tnb191v2 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/c2tnb191v2 | - | -
+ECDH-c2tnb191v3 | Ecdh | key-agree | classically-broken | L0 | 80 | - | x962/c2tnb191v3 | - | -
+ECDH-c2tnb239v1 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | x962/c2tnb239v1 | - | -
+ECDH-c2tnb239v2 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | x962/c2tnb239v2 | - | -
+ECDH-c2tnb239v3 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | x962/c2tnb239v3 | - | -
+ECDH-c2tnb359v1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | x962/c2tnb359v1 | - | -
+ECDH-c2tnb431r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 192 | - | x962/c2tnb431r1 | - | -
+ECDH-secp112r1 | Ecdh | key-agree | classically-broken | L0 | 56 | - | secg/secp112r1 | - | -
+ECDH-secp112r2 | Ecdh | key-agree | classically-broken | L0 | 55 | - | secg/secp112r2 | - | -
+ECDH-secp128r1 | Ecdh | key-agree | classically-broken | L0 | 64 | - | secg/secp128r1 | - | -
+ECDH-secp128r2 | Ecdh | key-agree | classically-broken | L0 | 63 | - | secg/secp128r2 | - | -
+ECDH-secp160k1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/secp160k1 | - | -
+ECDH-secp160r1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/secp160r1 | - | -
+ECDH-secp160r2 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/secp160r2 | - | -
+ECDH-secp192k1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/secp192k1 | - | -
+ECDH-secp224k1 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | secg/secp224k1 | - | -
 ECDH-secp256k1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | secg/secp256k1 | - | -
+ECDH-sect113r1 | Ecdh | key-agree | classically-broken | L0 | 56 | - | secg/sect113r1 | - | -
+ECDH-sect113r2 | Ecdh | key-agree | classically-broken | L0 | 56 | - | secg/sect113r2 | - | -
+ECDH-sect131r1 | Ecdh | key-agree | classically-broken | L0 | 65 | - | secg/sect131r1 | - | -
+ECDH-sect131r2 | Ecdh | key-agree | classically-broken | L0 | 65 | - | secg/sect131r2 | - | -
+ECDH-sect163k1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/sect163k1 | - | -
+ECDH-sect163r1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/sect163r1 | - | -
+ECDH-sect163r2 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/sect163r2 | - | -
+ECDH-sect193r1 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/sect193r1 | - | -
+ECDH-sect193r2 | Ecdh | key-agree | classically-broken | L0 | 80 | - | secg/sect193r2 | - | -
+ECDH-sect233k1 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | secg/sect233k1 | - | -
+ECDH-sect233r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | secg/sect233r1 | - | -
+ECDH-sect239k1 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | secg/sect239k1 | - | -
+ECDH-sect283k1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | secg/sect283k1 | - | -
+ECDH-sect283r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | secg/sect283r1 | - | -
+ECDH-sect409k1 | Ecdh | key-agree | quantum-vulnerable | L0 | 192 | - | secg/sect409k1 | - | -
+ECDH-sect409r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 192 | - | secg/sect409r1 | - | -
+ECDH-sect571k1 | Ecdh | key-agree | quantum-vulnerable | L0 | 256 | - | secg/sect571k1 | - | -
+ECDH-sect571r1 | Ecdh | key-agree | quantum-vulnerable | L0 | 256 | - | secg/sect571r1 | - | -
+ECDH-sm2p256v1 | Ecdh | key-agree | quantum-vulnerable | L0 | 128 | - | other/sm2p256v1 | - | -
+ECDH-wtls1 | Ecdh | key-agree | classically-broken | L0 | 56 | - | wtls/wap-wsg-idm-ecid-wtls1 | - | -
+ECDH-wtls10 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | wtls/wap-wsg-idm-ecid-wtls10 | - | -
+ECDH-wtls11 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | wtls/wap-wsg-idm-ecid-wtls11 | - | -
+ECDH-wtls12 | Ecdh | key-agree | quantum-vulnerable | L0 | 112 | - | wtls/wap-wsg-idm-ecid-wtls12 | - | -
+ECDH-wtls3 | Ecdh | key-agree | classically-broken | L0 | 80 | - | wtls/wap-wsg-idm-ecid-wtls3 | - | -
+ECDH-wtls4 | Ecdh | key-agree | classically-broken | L0 | 56 | - | wtls/wap-wsg-idm-ecid-wtls4 | - | -
+ECDH-wtls5 | Ecdh | key-agree | classically-broken | L0 | 80 | - | wtls/wap-wsg-idm-ecid-wtls5 | - | -
+ECDH-wtls6 | Ecdh | key-agree | classically-broken | L0 | 56 | - | wtls/wap-wsg-idm-ecid-wtls6 | - | -
+ECDH-wtls7 | Ecdh | key-agree | classically-broken | L0 | 80 | - | wtls/wap-wsg-idm-ecid-wtls7 | - | -
+ECDH-wtls8 | Ecdh | key-agree | classically-broken | L0 | 56 | - | wtls/wap-wsg-idm-ecid-wtls8 | - | -
+ECDH-wtls9 | Ecdh | key-agree | classically-broken | L0 | 80 | - | wtls/wap-wsg-idm-ecid-wtls9 | - | -
 ECDSA | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | 1.2.840.10045.2.1
+ECDSA-P192 | Ecdsa | signature | classically-broken | L0 | 80 | - | nist/P-192 | - | 1.2.840.10045.2.1
+ECDSA-P192v2 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/prime192v2 | - | 1.2.840.10045.2.1
+ECDSA-P192v3 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/prime192v3 | - | 1.2.840.10045.2.1
 ECDSA-P224 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | nist/P-224 | - | 1.2.840.10045.2.1
+ECDSA-P239v1 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | x962/prime239v1 | - | 1.2.840.10045.2.1
+ECDSA-P239v2 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | x962/prime239v2 | - | 1.2.840.10045.2.1
+ECDSA-P239v3 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | x962/prime239v3 | - | 1.2.840.10045.2.1
 ECDSA-P256 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | nist/P-256 | - | 1.2.840.10045.2.1
 ECDSA-P384 | Ecdsa | signature | quantum-vulnerable | L0 | 192 | - | nist/P-384 | - | 1.2.840.10045.2.1
 ECDSA-P521 | Ecdsa | signature | quantum-vulnerable | L0 | 256 | - | nist/P-521 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP160r1 | Ecdsa | signature | classically-broken | L0 | 80 | - | brainpool/brainpoolP160r1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP160t1 | Ecdsa | signature | classically-broken | L0 | 80 | - | brainpool/brainpoolP160t1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP192r1 | Ecdsa | signature | classically-broken | L0 | 80 | - | brainpool/brainpoolP192r1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP192t1 | Ecdsa | signature | classically-broken | L0 | 80 | - | brainpool/brainpoolP192t1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP224r1 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | brainpool/brainpoolP224r1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP224t1 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | brainpool/brainpoolP224t1 | - | 1.2.840.10045.2.1
 ECDSA-brainpoolP256r1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP256r1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP256t1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP256t1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP320r1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP320r1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP320t1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | brainpool/brainpoolP320t1 | - | 1.2.840.10045.2.1
 ECDSA-brainpoolP384r1 | Ecdsa | signature | quantum-vulnerable | L0 | 192 | - | brainpool/brainpoolP384r1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP384t1 | Ecdsa | signature | quantum-vulnerable | L0 | 192 | - | brainpool/brainpoolP384t1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP512r1 | Ecdsa | signature | quantum-vulnerable | L0 | 256 | - | brainpool/brainpoolP512r1 | - | 1.2.840.10045.2.1
+ECDSA-brainpoolP512t1 | Ecdsa | signature | quantum-vulnerable | L0 | 256 | - | brainpool/brainpoolP512t1 | - | 1.2.840.10045.2.1
+ECDSA-c2pnb163v1 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/c2pnb163v1 | - | 1.2.840.10045.2.1
+ECDSA-c2pnb163v2 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/c2pnb163v2 | - | 1.2.840.10045.2.1
+ECDSA-c2pnb163v3 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/c2pnb163v3 | - | 1.2.840.10045.2.1
+ECDSA-c2pnb176v1 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/c2pnb176v1 | - | 1.2.840.10045.2.1
+ECDSA-c2pnb208w1 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/c2pnb208w1 | - | 1.2.840.10045.2.1
+ECDSA-c2pnb272w1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | x962/c2pnb272w1 | - | 1.2.840.10045.2.1
+ECDSA-c2pnb304w1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | x962/c2pnb304w1 | - | 1.2.840.10045.2.1
+ECDSA-c2pnb368w1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | x962/c2pnb368w1 | - | 1.2.840.10045.2.1
+ECDSA-c2tnb191v1 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/c2tnb191v1 | - | 1.2.840.10045.2.1
+ECDSA-c2tnb191v2 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/c2tnb191v2 | - | 1.2.840.10045.2.1
+ECDSA-c2tnb191v3 | Ecdsa | signature | classically-broken | L0 | 80 | - | x962/c2tnb191v3 | - | 1.2.840.10045.2.1
+ECDSA-c2tnb239v1 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | x962/c2tnb239v1 | - | 1.2.840.10045.2.1
+ECDSA-c2tnb239v2 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | x962/c2tnb239v2 | - | 1.2.840.10045.2.1
+ECDSA-c2tnb239v3 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | x962/c2tnb239v3 | - | 1.2.840.10045.2.1
+ECDSA-c2tnb359v1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | x962/c2tnb359v1 | - | 1.2.840.10045.2.1
+ECDSA-c2tnb431r1 | Ecdsa | signature | quantum-vulnerable | L0 | 192 | - | x962/c2tnb431r1 | - | 1.2.840.10045.2.1
+ECDSA-secp112r1 | Ecdsa | signature | classically-broken | L0 | 56 | - | secg/secp112r1 | - | 1.2.840.10045.2.1
+ECDSA-secp112r2 | Ecdsa | signature | classically-broken | L0 | 55 | - | secg/secp112r2 | - | 1.2.840.10045.2.1
+ECDSA-secp128r1 | Ecdsa | signature | classically-broken | L0 | 64 | - | secg/secp128r1 | - | 1.2.840.10045.2.1
+ECDSA-secp128r2 | Ecdsa | signature | classically-broken | L0 | 63 | - | secg/secp128r2 | - | 1.2.840.10045.2.1
+ECDSA-secp160k1 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/secp160k1 | - | 1.2.840.10045.2.1
+ECDSA-secp160r1 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/secp160r1 | - | 1.2.840.10045.2.1
+ECDSA-secp160r2 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/secp160r2 | - | 1.2.840.10045.2.1
+ECDSA-secp192k1 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/secp192k1 | - | 1.2.840.10045.2.1
+ECDSA-secp224k1 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | secg/secp224k1 | - | 1.2.840.10045.2.1
 ECDSA-secp256k1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | secg/secp256k1 | - | 1.2.840.10045.2.1
+ECDSA-sect113r1 | Ecdsa | signature | classically-broken | L0 | 56 | - | secg/sect113r1 | - | 1.2.840.10045.2.1
+ECDSA-sect113r2 | Ecdsa | signature | classically-broken | L0 | 56 | - | secg/sect113r2 | - | 1.2.840.10045.2.1
+ECDSA-sect131r1 | Ecdsa | signature | classically-broken | L0 | 65 | - | secg/sect131r1 | - | 1.2.840.10045.2.1
+ECDSA-sect131r2 | Ecdsa | signature | classically-broken | L0 | 65 | - | secg/sect131r2 | - | 1.2.840.10045.2.1
+ECDSA-sect163k1 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/sect163k1 | - | 1.2.840.10045.2.1
+ECDSA-sect163r1 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/sect163r1 | - | 1.2.840.10045.2.1
+ECDSA-sect163r2 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/sect163r2 | - | 1.2.840.10045.2.1
+ECDSA-sect193r1 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/sect193r1 | - | 1.2.840.10045.2.1
+ECDSA-sect193r2 | Ecdsa | signature | classically-broken | L0 | 80 | - | secg/sect193r2 | - | 1.2.840.10045.2.1
+ECDSA-sect233k1 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | secg/sect233k1 | - | 1.2.840.10045.2.1
+ECDSA-sect233r1 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | secg/sect233r1 | - | 1.2.840.10045.2.1
+ECDSA-sect239k1 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | secg/sect239k1 | - | 1.2.840.10045.2.1
+ECDSA-sect283k1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | secg/sect283k1 | - | 1.2.840.10045.2.1
+ECDSA-sect283r1 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | secg/sect283r1 | - | 1.2.840.10045.2.1
+ECDSA-sect409k1 | Ecdsa | signature | quantum-vulnerable | L0 | 192 | - | secg/sect409k1 | - | 1.2.840.10045.2.1
+ECDSA-sect409r1 | Ecdsa | signature | quantum-vulnerable | L0 | 192 | - | secg/sect409r1 | - | 1.2.840.10045.2.1
+ECDSA-sect571k1 | Ecdsa | signature | quantum-vulnerable | L0 | 256 | - | secg/sect571k1 | - | 1.2.840.10045.2.1
+ECDSA-sect571r1 | Ecdsa | signature | quantum-vulnerable | L0 | 256 | - | secg/sect571r1 | - | 1.2.840.10045.2.1
+ECDSA-wtls1 | Ecdsa | signature | classically-broken | L0 | 56 | - | wtls/wap-wsg-idm-ecid-wtls1 | - | 1.2.840.10045.2.1
+ECDSA-wtls10 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | wtls/wap-wsg-idm-ecid-wtls10 | - | 1.2.840.10045.2.1
+ECDSA-wtls11 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | wtls/wap-wsg-idm-ecid-wtls11 | - | 1.2.840.10045.2.1
+ECDSA-wtls12 | Ecdsa | signature | quantum-vulnerable | L0 | 112 | - | wtls/wap-wsg-idm-ecid-wtls12 | - | 1.2.840.10045.2.1
+ECDSA-wtls3 | Ecdsa | signature | classically-broken | L0 | 80 | - | wtls/wap-wsg-idm-ecid-wtls3 | - | 1.2.840.10045.2.1
+ECDSA-wtls4 | Ecdsa | signature | classically-broken | L0 | 56 | - | wtls/wap-wsg-idm-ecid-wtls4 | - | 1.2.840.10045.2.1
+ECDSA-wtls5 | Ecdsa | signature | classically-broken | L0 | 80 | - | wtls/wap-wsg-idm-ecid-wtls5 | - | 1.2.840.10045.2.1
+ECDSA-wtls6 | Ecdsa | signature | classically-broken | L0 | 56 | - | wtls/wap-wsg-idm-ecid-wtls6 | - | 1.2.840.10045.2.1
+ECDSA-wtls7 | Ecdsa | signature | classically-broken | L0 | 80 | - | wtls/wap-wsg-idm-ecid-wtls7 | - | 1.2.840.10045.2.1
+ECDSA-wtls8 | Ecdsa | signature | classically-broken | L0 | 56 | - | wtls/wap-wsg-idm-ecid-wtls8 | - | 1.2.840.10045.2.1
+ECDSA-wtls9 | Ecdsa | signature | classically-broken | L0 | 80 | - | wtls/wap-wsg-idm-ecid-wtls9 | - | 1.2.840.10045.2.1
+ECGDSA | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | -
 ECIES | Ecdh | pke | quantum-vulnerable | L0 | - | - | - | - | -
+ECKA-EG | Ecdh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
+ECMQV | Ecdh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
+ECNR | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | -
 Ed25519 | EdDsa | signature | quantum-vulnerable | L0 | 128 | - | other/Ed25519 | - | 1.3.101.112
 Ed448 | EdDsa | signature | quantum-vulnerable | L0 | 224 | - | other/Ed448 | - | 1.3.101.113
 EdDSA | EdDsa | signature | quantum-vulnerable | L0 | - | - | - | - | -
@@ -106,18 +284,31 @@ FFDH-2048 | Dh | key-agree | quantum-vulnerable | L0 | 112 | 2048 | - | - | -
 FFDH-3072 | Dh | key-agree | quantum-vulnerable | L0 | 128 | 3072 | - | - | -
 FFDH-4096 | Dh | key-agree | quantum-vulnerable | L0 | 152 | 4096 | - | - | -
 FFDH-512 | Dh | key-agree | classically-broken | L0 | - | 512 | - | - | -
+FFDH-6144 | Dh | key-agree | quantum-vulnerable | L0 | 176 | 6144 | - | - | -
+FFDH-768 | Dh | key-agree | classically-broken | L0 | - | 768 | - | - | -
 FFDH-7680 | Dh | key-agree | quantum-vulnerable | L0 | 192 | 7680 | - | - | -
 FFDH-8192 | Dh | key-agree | quantum-vulnerable | L0 | 200 | 8192 | - | - | -
 FN-DSA | FnDsa | signature | quantum-resistant | L0 | - | - | - | - | -
 FN-DSA-1024 | FnDsa | signature | quantum-resistant | L5 | - | 1024 | - | - | -
 FN-DSA-512 | FnDsa | signature | quantum-resistant | L1 | - | 512 | - | - | -
 Falcon-1024 | FnDsa | signature | reduced-margin | L0 | - | - | - | - | -
+Falcon-1024+ECDSA-P521 | FnDsa | signature | reduced-margin | L0 | - | - | - | - | -
 Falcon-512 | FnDsa | signature | reduced-margin | L0 | - | - | - | - | -
-HKDF | Kdf | kdf | quantum-resistant | L0 | - | - | - | - | -
+Falcon-512+ECDSA-P256 | FnDsa | signature | reduced-margin | L0 | - | - | - | - | -
+Falcon-512+RSA-3072 | FnDsa | signature | reduced-margin | L0 | - | - | - | - | -
+FrodoKEM | Other | kem | unknown | L0 | - | - | - | - | -
+GMAC | Other | mac | unknown | L0 | - | - | - | - | -
+GOST 28147-89 | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
+GOST R 34.10 | Ecdsa | signature | quantum-vulnerable | L0 | - | - | - | - | -
+HKDF | Kdf | kdf | unknown | L0 | - | - | - | - | -
+HKDF-MD5 | Kdf | kdf | classically-broken | L0 | - | 128 | - | - | -
+HKDF-SHA-256 | Kdf | kdf | quantum-resistant | L2 | - | 256 | - | - | -
+HKDF-SHA-512 | Kdf | kdf | quantum-resistant | L5 | - | 512 | - | - | -
 HMAC | Hmac | mac | unknown | L0 | - | - | - | - | -
 HMAC-MD2 | Hmac | mac | classically-broken | L0 | - | 128 | - | - | -
 HMAC-MD4 | Hmac | mac | classically-broken | L0 | - | 128 | - | - | -
 HMAC-MD5 | Hmac | mac | classically-broken | L0 | - | 128 | - | - | -
+HMAC-RIPEMD-160 | Hmac | mac | reduced-margin | L0 | - | - | - | - | -
 HMAC-SHA-1 | Hmac | mac | reduced-margin | L0 | - | 160 | - | - | -
 HMAC-SHA-224 | Hmac | mac | reduced-margin | L0 | - | 224 | - | - | -
 HMAC-SHA-256 | Hmac | mac | quantum-resistant | L2 | - | 256 | - | - | -
@@ -129,42 +320,88 @@ HMAC-SHA3-224 | Hmac | mac | reduced-margin | L0 | - | 224 | - | - | -
 HMAC-SHA3-256 | Hmac | mac | quantum-resistant | L2 | - | 256 | - | - | -
 HMAC-SHA3-384 | Hmac | mac | quantum-resistant | L4 | - | 384 | - | - | -
 HMAC-SHA3-512 | Hmac | mac | quantum-resistant | L5 | - | 512 | - | - | -
+HQC | Other | kem | unknown | L0 | - | - | - | - | -
+HashML-DSA | MlDsa | signature | quantum-resistant | L0 | - | - | - | - | -
 HashML-DSA-44 | MlDsa | signature | quantum-resistant | L2 | 128 | 44 | - | - | 2.16.840.1.101.3.4.3.32
 HashML-DSA-65 | MlDsa | signature | quantum-resistant | L3 | 192 | 65 | - | - | 2.16.840.1.101.3.4.3.33
 HashML-DSA-87 | MlDsa | signature | quantum-resistant | L5 | 256 | 87 | - | - | 2.16.840.1.101.3.4.3.34
-HashSLH-DSA-SHA2-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128f | - | - | -
-HashSLH-DSA-SHA2-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128s | - | - | -
-HashSLH-DSA-SHA2-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192f | - | - | -
-HashSLH-DSA-SHA2-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192s | - | - | -
-HashSLH-DSA-SHA2-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256f | - | - | -
-HashSLH-DSA-SHA2-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256s | - | - | -
-HashSLH-DSA-SHAKE-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128f | - | - | -
-HashSLH-DSA-SHAKE-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128s | - | - | -
-HashSLH-DSA-SHAKE-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192f | - | - | -
-HashSLH-DSA-SHAKE-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192s | - | - | -
-HashSLH-DSA-SHAKE-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256f | - | - | -
-HashSLH-DSA-SHAKE-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256s | - | - | -
+HashSLH-DSA | SlhDsa | signature | quantum-resistant | L0 | - | - | - | - | -
+HashSLH-DSA-SHA2-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128f | - | - | 2.16.840.1.101.3.4.3.36
+HashSLH-DSA-SHA2-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128s | - | - | 2.16.840.1.101.3.4.3.35
+HashSLH-DSA-SHA2-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192f | - | - | 2.16.840.1.101.3.4.3.38
+HashSLH-DSA-SHA2-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192s | - | - | 2.16.840.1.101.3.4.3.37
+HashSLH-DSA-SHA2-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256f | - | - | 2.16.840.1.101.3.4.3.40
+HashSLH-DSA-SHA2-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256s | - | - | 2.16.840.1.101.3.4.3.39
+HashSLH-DSA-SHAKE-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128f | - | - | 2.16.840.1.101.3.4.3.42
+HashSLH-DSA-SHAKE-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128s | - | - | 2.16.840.1.101.3.4.3.41
+HashSLH-DSA-SHAKE-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192f | - | - | 2.16.840.1.101.3.4.3.44
+HashSLH-DSA-SHAKE-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192s | - | - | 2.16.840.1.101.3.4.3.43
+HashSLH-DSA-SHAKE-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256f | - | - | 2.16.840.1.101.3.4.3.46
+HashSLH-DSA-SHAKE-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256s | - | - | 2.16.840.1.101.3.4.3.45
+Hybrid-EC-Kyber | HybridKem | kem | reduced-margin | L0 | - | - | - | - | -
+Hybrid-EC-Kyber1024 | HybridKem | kem | reduced-margin | L0 | - | - | - | - | -
+Hybrid-EC-Kyber512 | HybridKem | kem | reduced-margin | L0 | - | - | - | - | -
+Hybrid-EC-Kyber768 | HybridKem | kem | reduced-margin | L0 | - | - | - | - | -
 Hybrid-EC-MLKEM1024 | HybridKem | kem | hybrid-pq | L5 | - | - | - | - | -
+Hybrid-EC-MLKEM512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
+Hybrid-EC-MLKEM768 | HybridKem | kem | hybrid-pq | L3 | - | - | - | - | -
+Hybrid-RSA-MLKEM768 | HybridKem | kem | hybrid-pq | L3 | - | - | - | - | -
+Hybrid-X25519-Kyber512 | HybridKem | kem | reduced-margin | L0 | - | - | - | - | -
+Hybrid-X25519-MLKEM512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
+IDEA | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
+KMAC | Other | mac | unknown | L0 | - | - | - | - | -
+Keccak | Sha3 | hash | unknown | L0 | - | - | - | - | -
+Kuznyechik | Other | block-cipher | unknown | L0 | - | - | - | - | -
+Kuznyechik | Other | block-cipher | unknown | L0 | - | - | - | ctr | -
+Kyber | MlKem | kem | reduced-margin | L0 | - | - | - | - | -
 Kyber1024 | MlKem | kem | reduced-margin | L0 | - | - | - | - | -
 Kyber512 | MlKem | kem | reduced-margin | L0 | - | - | - | - | -
+Kyber768 | MlKem | kem | reduced-margin | L0 | - | - | - | - | -
+LMS | Other | signature | unknown | L0 | - | - | - | - | -
 MD2 | Md5 | hash | classically-broken | L0 | - | 128 | - | - | 1.2.840.113549.2.2
 MD4 | Md5 | hash | classically-broken | L0 | - | 128 | - | - | -
 MD5 | Md5 | hash | classically-broken | L0 | - | 128 | - | - | 1.2.840.113549.2.5
+ML-DSA (unrecognised variant) | MlDsa | signature | unknown | L0 | - | - | - | - | -
 ML-DSA | MlDsa | signature | quantum-resistant | L0 | - | - | - | - | -
 ML-DSA-44 | MlDsa | signature | quantum-resistant | L2 | 128 | 44 | - | - | 2.16.840.1.101.3.4.3.17
+ML-DSA-44+ECDSA | MlDsa | signature | hybrid-pq | L2 | 128 | 44 | - | - | -
 ML-DSA-44+ECDSA-P256 | MlDsa | signature | hybrid-pq | L2 | 128 | 44 | - | - | -
+ML-DSA-44+Ed25519 | MlDsa | signature | hybrid-pq | L2 | 128 | 44 | - | - | -
+ML-DSA-44+RSA-2048 | MlDsa | signature | hybrid-pq | L2 | 128 | 44 | - | - | -
+ML-DSA-44+RSA-3072 | MlDsa | signature | hybrid-pq | L2 | 128 | 44 | - | - | -
+ML-DSA-65 (unrecognised variant) | MlDsa | signature | unknown | L0 | - | - | - | - | -
 ML-DSA-65 | MlDsa | signature | quantum-resistant | L3 | 192 | 65 | - | - | 2.16.840.1.101.3.4.3.18
+ML-DSA-65+ECDSA | MlDsa | signature | hybrid-pq | L3 | 192 | 65 | - | - | -
+ML-DSA-65+ECDSA-P256 | MlDsa | signature | hybrid-pq | L3 | 192 | 65 | - | - | -
+ML-DSA-65+ECDSA-P384 | MlDsa | signature | hybrid-pq | L3 | 192 | 65 | - | - | -
+ML-DSA-87 (unrecognised variant) | MlDsa | signature | unknown | L0 | - | - | - | - | -
 ML-DSA-87 | MlDsa | signature | quantum-resistant | L5 | 256 | 87 | - | - | 2.16.840.1.101.3.4.3.19
+ML-DSA-87+ECDSA-P384 | MlDsa | signature | hybrid-pq | L5 | 256 | 87 | - | - | -
+ML-DSA-87+ECDSA-P521 | MlDsa | signature | hybrid-pq | L5 | 256 | 87 | - | - | -
+ML-DSA-87+Ed448 | MlDsa | signature | hybrid-pq | L5 | 256 | 87 | - | - | -
+ML-KEM (unrecognised variant) | MlKem | kem | unknown | L0 | - | - | - | - | -
 ML-KEM | MlKem | kem | quantum-resistant | L0 | - | - | - | - | -
 ML-KEM-1024 | MlKem | kem | quantum-resistant | L5 | 256 | 1024 | - | - | 2.16.840.1.101.3.4.4.3
 ML-KEM-512 | MlKem | kem | quantum-resistant | L1 | 128 | 512 | - | - | 2.16.840.1.101.3.4.4.1
 ML-KEM-768 (unrecognised variant) | MlKem | kem | unknown | L0 | - | - | - | - | -
 ML-KEM-768 | MlKem | kem | quantum-resistant | L3 | 192 | 768 | - | - | 2.16.840.1.101.3.4.4.2
+MQV | Dh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
+Magma | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
+NTRU | Other | kem | unknown | L0 | - | - | - | - | -
 NULL cipher | Other | other | classically-broken | L0 | - | - | - | - | -
-PBKDF2 | Kdf | kdf | quantum-resistant | L0 | - | - | - | - | -
+PBE-MD2 | Kdf | kdf | classically-broken | L0 | - | 128 | - | - | -
+PBE-MD5 | Kdf | kdf | classically-broken | L0 | - | 128 | - | - | -
+PBE-SHA-1 | Kdf | kdf | reduced-margin | L0 | - | 160 | - | - | -
+PBE-SHA-256 | Kdf | kdf | quantum-resistant | L2 | - | 256 | - | - | -
+PBE-SHA-512/256 | Kdf | kdf | quantum-resistant | L2 | - | 512/256 | - | - | -
+PBKDF2 | Kdf | kdf | unknown | L0 | - | - | - | - | -
 PBKDF2-HMAC-SHA-1 | Kdf | kdf | reduced-margin | L0 | - | 160 | - | - | -
+PBKDF2-HMAC-SHA-256 | Kdf | kdf | quantum-resistant | L2 | - | 256 | - | - | -
+PBKDF2-HMAC-SHA-512 | Kdf | kdf | quantum-resistant | L5 | - | 512 | - | - | -
+Poly1305 | Other | mac | unknown | L0 | - | - | - | - | -
 RC2 | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
 RC4 | Rc4 | stream-cipher | classically-broken | L0 | - | - | - | - | -
+RIPEMD-160 | Other | hash | classically-broken | L0 | - | - | - | - | -
 RSA | Rsa | pke | quantum-vulnerable | L0 | - | - | - | - | 1.2.840.113549.1.1.1
 RSA-1024 | Rsa | pke | classically-broken | L0 | 80 | 1024 | - | - | 1.2.840.113549.1.1.1
 RSA-1536 | Rsa | pke | classically-broken | L0 | 80 | 1536 | - | - | 1.2.840.113549.1.1.1
@@ -173,10 +410,15 @@ RSA-2048 | Rsa | pke | quantum-vulnerable | L0 | 112 | 2048 | - | - | 1.2.840.11
 RSA-3072 | Rsa | pke | quantum-vulnerable | L0 | 128 | 3072 | - | - | 1.2.840.113549.1.1.1
 RSA-4096 | Rsa | pke | quantum-vulnerable | L0 | 152 | 4096 | - | - | 1.2.840.113549.1.1.1
 RSA-512 | Rsa | pke | classically-broken | L0 | - | 512 | - | - | 1.2.840.113549.1.1.1
+RSA-6144 | Rsa | pke | quantum-vulnerable | L0 | 176 | 6144 | - | - | 1.2.840.113549.1.1.1
 RSA-7680 | Rsa | pke | quantum-vulnerable | L0 | 192 | 7680 | - | - | 1.2.840.113549.1.1.1
 RSA-8192 | Rsa | pke | quantum-vulnerable | L0 | 200 | 8192 | - | - | 1.2.840.113549.1.1.1
+Rainbow | Other | signature | classically-broken | L0 | - | - | - | - | -
 SCRYPT | Kdf | kdf | quantum-resistant | L0 | - | - | - | - | -
+SEED | Other | block-cipher | reduced-margin | L0 | 128 | 128 | - | - | -
+SEED | Other | block-cipher | reduced-margin | L0 | 128 | 128 | - | cbc | -
 SHA-1 | Sha1 | hash | classically-broken | L0 | - | 160 | - | - | 1.3.14.3.2.26
+SHA-2 (unrecognised size) | Sha2 | hash | unknown | L0 | - | - | - | - | -
 SHA-224 | Sha2 | hash | reduced-margin | L0 | 112 | 224 | - | - | 2.16.840.1.101.3.4.2.4
 SHA-256 | Sha2 | hash | quantum-resistant | L2 | 128 | 256 | - | - | 2.16.840.1.101.3.4.2.1
 SHA-3 (unrecognised size) | Sha3 | hash | unknown | L0 | - | - | - | - | -
@@ -184,40 +426,73 @@ SHA-384 | Sha2 | hash | quantum-resistant | L4 | 192 | 384 | - | - | 2.16.840.1.
 SHA-512 | Sha2 | hash | quantum-resistant | L5 | 256 | 512 | - | - | 2.16.840.1.101.3.4.2.3
 SHA-512/224 | Sha2 | hash | reduced-margin | L0 | 112 | 512/224 | - | - | 2.16.840.1.101.3.4.2.5
 SHA-512/256 | Sha2 | hash | quantum-resistant | L2 | 128 | 512/256 | - | - | 2.16.840.1.101.3.4.2.6
-SHA3-224 | Sha3 | hash | reduced-margin | L0 | 112 | 224 | - | - | -
-SHA3-256 | Sha3 | hash | quantum-resistant | L2 | 128 | 256 | - | - | -
-SHA3-384 | Sha3 | hash | quantum-resistant | L4 | 192 | 384 | - | - | -
-SHA3-512 | Sha3 | hash | quantum-resistant | L5 | 256 | 512 | - | - | -
-SHAKE128 | Sha3 | xof | reduced-margin | L2 | 128 | 128 | - | - | -
-SHAKE256 | Sha3 | xof | quantum-resistant | L5 | 256 | 256 | - | - | -
+SHA3-224 | Sha3 | hash | reduced-margin | L0 | 112 | 224 | - | - | 2.16.840.1.101.3.4.2.7
+SHA3-256 | Sha3 | hash | quantum-resistant | L2 | 128 | 256 | - | - | 2.16.840.1.101.3.4.2.8
+SHA3-384 | Sha3 | hash | quantum-resistant | L4 | 192 | 384 | - | - | 2.16.840.1.101.3.4.2.9
+SHA3-512 | Sha3 | hash | quantum-resistant | L5 | 256 | 512 | - | - | 2.16.840.1.101.3.4.2.10
+SHAKE (unrecognised size) | Sha3 | hash | unknown | L0 | - | - | - | - | -
+SHAKE128 | Sha3 | xof | reduced-margin | L2 | 128 | 128 | - | - | 2.16.840.1.101.3.4.2.11
+SHAKE256 | Sha3 | xof | quantum-resistant | L5 | 256 | 256 | - | - | 2.16.840.1.101.3.4.2.12
+SIKE | Other | kem | classically-broken | L0 | - | - | - | - | -
 SLH-DSA | SlhDsa | signature | quantum-resistant | L0 | - | - | - | - | -
-SLH-DSA-SHA2-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128f | - | - | -
-SLH-DSA-SHA2-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128s | - | - | -
-SLH-DSA-SHA2-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192f | - | - | -
-SLH-DSA-SHA2-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192s | - | - | -
-SLH-DSA-SHA2-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256f | - | - | -
-SLH-DSA-SHA2-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256s | - | - | -
-SLH-DSA-SHAKE-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128f | - | - | -
-SLH-DSA-SHAKE-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128s | - | - | -
-SLH-DSA-SHAKE-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192f | - | - | -
-SLH-DSA-SHAKE-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192s | - | - | -
-SLH-DSA-SHAKE-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256f | - | - | -
-SLH-DSA-SHAKE-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256s | - | - | -
+SLH-DSA-SHA2-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128f | - | - | 2.16.840.1.101.3.4.3.21
+SLH-DSA-SHA2-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHA2-128s | - | - | 2.16.840.1.101.3.4.3.20
+SLH-DSA-SHA2-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192f | - | - | 2.16.840.1.101.3.4.3.23
+SLH-DSA-SHA2-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHA2-192s | - | - | 2.16.840.1.101.3.4.3.22
+SLH-DSA-SHA2-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256f | - | - | 2.16.840.1.101.3.4.3.25
+SLH-DSA-SHA2-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHA2-256s | - | - | 2.16.840.1.101.3.4.3.24
+SLH-DSA-SHAKE-128f | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128f | - | - | 2.16.840.1.101.3.4.3.27
+SLH-DSA-SHAKE-128s | SlhDsa | signature | quantum-resistant | L1 | 128 | SHAKE-128s | - | - | 2.16.840.1.101.3.4.3.26
+SLH-DSA-SHAKE-192f | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192f | - | - | 2.16.840.1.101.3.4.3.29
+SLH-DSA-SHAKE-192s | SlhDsa | signature | quantum-resistant | L3 | 192 | SHAKE-192s | - | - | 2.16.840.1.101.3.4.3.28
+SLH-DSA-SHAKE-256f | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256f | - | - | 2.16.840.1.101.3.4.3.31
+SLH-DSA-SHAKE-256s | SlhDsa | signature | quantum-resistant | L5 | 256 | SHAKE-256s | - | - | 2.16.840.1.101.3.4.3.30
 SM2 | Ecdsa | signature | quantum-vulnerable | L0 | 128 | - | other/sm2p256v1 | - | -
+SM3 | Other | hash | unknown | L0 | - | - | - | - | -
+SM4 | Other | ae | reduced-margin | L0 | 128 | 128 | - | ccm | -
+SM4 | Other | ae | reduced-margin | L0 | 128 | 128 | - | gcm | -
+SM4 | Other | block-cipher | reduced-margin | L0 | 128 | 128 | - | - | -
+SM4-ECB | Other | block-cipher | classically-broken | L0 | 128 | 128 | - | ecb | -
+SPHINCS+ | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
+SPHINCS+-SHA2-128f | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
+SPHINCS+-SHA2-128f+RSA-3072 | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
+SPHINCS+-SHA2-128s+ECDSA-P256 | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
 SPHINCS+-SHA2-192f | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
+SPHINCS+-SHA2-192s | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
+SPHINCS+-SHA2-256f+ECDSA-P521 | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
+SPHINCS+-SHA2-256s | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
+SPHINCS+-SHAKE-128f | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
+SPHINCS+-SHAKE-256f | SlhDsa | signature | reduced-margin | L0 | - | - | - | - | -
 SRP | Dh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
+Salsa20 | Other | block-cipher | unknown | L0 | - | - | - | - | -
+Schnorr | Other | signature | quantum-vulnerable | L0 | - | - | - | - | -
+SecP256r1Kyber768Draft00 | HybridKem | kem | reduced-margin | L0 | - | - | - | - | -
 SecP256r1MLKEM768 | HybridKem | kem | hybrid-pq | L3 | - | - | - | - | -
 SecP384r1MLKEM1024 | HybridKem | kem | hybrid-pq | L5 | - | - | - | - | -
+Serpent | Other | block-cipher | unknown | L0 | - | - | - | - | -
+Serpent | Other | block-cipher | unknown | L0 | - | - | - | cbc | -
+Serpent | Other | block-cipher | unknown | L0 | - | - | - | ctr | -
 Signature (key-dependent) | Other | signature | unknown | L0 | - | - | - | - | -
+Skipjack | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
+Streamlined NTRU Prime | Other | kem | unknown | L0 | - | - | - | - | -
+Tiger | Other | hash | unknown | L0 | - | - | - | - | -
+Twofish | Other | block-cipher | unknown | L0 | - | - | - | - | -
+Twofish | Other | block-cipher | unknown | L0 | - | - | - | cbc | -
+Twofish | Other | block-cipher | unknown | L0 | - | - | - | ctr | -
 UMAC-128 | Other | mac | reduced-margin | L0 | - | - | - | - | -
 UMAC-64 | Other | mac | reduced-margin | L0 | - | - | - | - | -
 Unrecognised algorithm name | Other | unknown | unknown | L0 | - | - | - | - | -
+Unrecognised key exchange | Other | key-agree | unknown | L0 | - | - | - | - | -
+Whirlpool | Other | hash | unknown | L0 | - | - | - | - | -
+X-Wing | Other | kem | unknown | L0 | - | - | - | - | -
 X25519 | Xdh | key-agree | quantum-vulnerable | L0 | 128 | - | other/Curve25519 | - | 1.3.101.110
 X25519Kyber768Draft00 | HybridKem | kem | reduced-margin | L0 | - | - | - | - | -
 X25519MLKEM768 | HybridKem | kem | hybrid-pq | L3 | - | - | - | - | -
 X448 | Xdh | key-agree | quantum-vulnerable | L0 | 224 | - | other/Curve448 | - | 1.3.101.111
 XDH | Xdh | key-agree | quantum-vulnerable | L0 | - | - | - | - | -
-sntrup4591761x25519-sha512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
+XMSS | Other | signature | unknown | L0 | - | - | - | - | -
+curveSM2MLKEM768 | HybridKem | kem | hybrid-pq | L3 | - | - | - | - | -
+sntrup4591761x25519-sha512 | HybridKem | kem | hybrid-pq | L0 | - | - | - | - | -
 sntrup761x25519-sha512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
 
 ## identify_all: input -> algorithms
@@ -356,7 +631,7 @@ sntrup761x25519-sha512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
 "aes-192-gcm" -> AES-192-GCM
 "aes-256-gcm" -> AES-256-GCM
 "aes256" -> AES-256
-"ChaCha20" -> ChaCha20-Poly1305
+"ChaCha20" -> ChaCha20
 "3DES" -> 3DES
 "DES" -> DES
 "MD4" -> MD4
@@ -513,6 +788,122 @@ sntrup761x25519-sha512 | HybridKem | kem | hybrid-pq | L1 | - | - | - | - | -
 2.16.840.1.101.3.4.3.45 -> HashSLH-DSA-SHAKE-256s
 2.16.840.1.101.3.4.3.46 -> HashSLH-DSA-SHAKE-256f
 2.16.840.1.101.3.4.3.47 -> (none)
+
+## hash_from_oid: OID -> digest
+
+1.2.840.113549.2.2 -> MD2
+1.2.840.113549.2.4 -> MD4
+1.2.840.113549.2.5 -> MD5
+1.3.14.3.2.18 -> (none)
+1.3.14.3.2.26 -> SHA-1
+1.3.36.3.2.1 -> (none)
+1.2.156.10197.1.401 -> (none)
+1.2.643.7.1.1.2.2 -> (none)
+1.2.643.7.1.1.2.3 -> (none)
+1.2.3.4 -> (none)
+2.16.840.1.101.3.4.2.1 -> SHA-256
+2.16.840.1.101.3.4.2.2 -> SHA-384
+2.16.840.1.101.3.4.2.3 -> SHA-512
+2.16.840.1.101.3.4.2.4 -> SHA-224
+2.16.840.1.101.3.4.2.5 -> SHA-512/224
+2.16.840.1.101.3.4.2.6 -> SHA-512/256
+2.16.840.1.101.3.4.2.7 -> SHA3-224
+2.16.840.1.101.3.4.2.8 -> SHA3-256
+2.16.840.1.101.3.4.2.9 -> SHA3-384
+2.16.840.1.101.3.4.2.10 -> SHA3-512
+2.16.840.1.101.3.4.2.11 -> SHAKE128
+2.16.840.1.101.3.4.2.12 -> SHAKE256
+2.16.840.1.101.3.4.2.13 -> (none)
+2.16.840.1.101.3.4.2.14 -> (none)
+2.16.840.1.101.3.4.2.15 -> (none)
+2.16.840.1.101.3.4.2.16 -> (none)
+2.16.840.1.101.3.4.2.17 -> (none)
+2.16.840.1.101.3.4.2.18 -> (none)
+2.16.840.1.101.3.4.2.19 -> (none)
+2.16.840.1.101.3.4.2.20 -> (none)
+2.16.840.1.101.3.4.2.21 -> (none)
+
+## curves: OID -> curve
+
+1.2.840.10045.3.1.7 -> nist/P-256
+1.3.132.0.34 -> nist/P-384
+1.3.132.0.35 -> nist/P-521
+1.3.132.0.33 -> nist/P-224
+1.2.840.10045.3.1.1 -> nist/P-192
+1.2.840.10045.3.1.2 -> x962/prime192v2
+1.2.840.10045.3.1.3 -> x962/prime192v3
+1.2.840.10045.3.1.4 -> x962/prime239v1
+1.2.840.10045.3.1.5 -> x962/prime239v2
+1.2.840.10045.3.1.6 -> x962/prime239v3
+1.3.132.0.10 -> secg/secp256k1
+1.3.132.0.32 -> secg/secp224k1
+1.3.132.0.31 -> secg/secp192k1
+1.3.132.0.6 -> secg/secp112r1
+1.3.132.0.7 -> secg/secp112r2
+1.3.132.0.28 -> secg/secp128r1
+1.3.132.0.29 -> secg/secp128r2
+1.3.132.0.8 -> secg/secp160r1
+1.3.132.0.30 -> secg/secp160r2
+1.3.132.0.9 -> secg/secp160k1
+1.3.36.3.3.2.8.1.1.1 -> brainpool/brainpoolP160r1
+1.3.36.3.3.2.8.1.1.2 -> brainpool/brainpoolP160t1
+1.3.36.3.3.2.8.1.1.3 -> brainpool/brainpoolP192r1
+1.3.36.3.3.2.8.1.1.4 -> brainpool/brainpoolP192t1
+1.3.36.3.3.2.8.1.1.5 -> brainpool/brainpoolP224r1
+1.3.36.3.3.2.8.1.1.6 -> brainpool/brainpoolP224t1
+1.3.36.3.3.2.8.1.1.7 -> brainpool/brainpoolP256r1
+1.3.36.3.3.2.8.1.1.8 -> brainpool/brainpoolP256t1
+1.3.36.3.3.2.8.1.1.9 -> brainpool/brainpoolP320r1
+1.3.36.3.3.2.8.1.1.10 -> brainpool/brainpoolP320t1
+1.3.36.3.3.2.8.1.1.11 -> brainpool/brainpoolP384r1
+1.3.36.3.3.2.8.1.1.12 -> brainpool/brainpoolP384t1
+1.3.36.3.3.2.8.1.1.13 -> brainpool/brainpoolP512r1
+1.3.36.3.3.2.8.1.1.14 -> brainpool/brainpoolP512t1
+1.3.132.0.4 -> secg/sect113r1
+1.3.132.0.5 -> secg/sect113r2
+1.3.132.0.22 -> secg/sect131r1
+1.3.132.0.23 -> secg/sect131r2
+1.3.132.0.1 -> secg/sect163k1
+1.3.132.0.2 -> secg/sect163r1
+1.3.132.0.15 -> secg/sect163r2
+1.3.132.0.24 -> secg/sect193r1
+1.3.132.0.25 -> secg/sect193r2
+1.3.132.0.26 -> secg/sect233k1
+1.3.132.0.27 -> secg/sect233r1
+1.3.132.0.3 -> secg/sect239k1
+1.3.132.0.16 -> secg/sect283k1
+1.3.132.0.17 -> secg/sect283r1
+1.3.132.0.36 -> secg/sect409k1
+1.3.132.0.37 -> secg/sect409r1
+1.3.132.0.38 -> secg/sect571k1
+1.3.132.0.39 -> secg/sect571r1
+1.2.840.10045.3.0.1 -> x962/c2pnb163v1
+1.2.840.10045.3.0.2 -> x962/c2pnb163v2
+1.2.840.10045.3.0.3 -> x962/c2pnb163v3
+1.2.840.10045.3.0.4 -> x962/c2pnb176v1
+1.2.840.10045.3.0.5 -> x962/c2tnb191v1
+1.2.840.10045.3.0.6 -> x962/c2tnb191v2
+1.2.840.10045.3.0.7 -> x962/c2tnb191v3
+1.2.840.10045.3.0.10 -> x962/c2pnb208w1
+1.2.840.10045.3.0.11 -> x962/c2tnb239v1
+1.2.840.10045.3.0.12 -> x962/c2tnb239v2
+1.2.840.10045.3.0.13 -> x962/c2tnb239v3
+1.2.840.10045.3.0.16 -> x962/c2pnb272w1
+1.2.840.10045.3.0.17 -> x962/c2pnb304w1
+1.2.840.10045.3.0.18 -> x962/c2tnb359v1
+1.2.840.10045.3.0.19 -> x962/c2pnb368w1
+1.2.840.10045.3.0.20 -> x962/c2tnb431r1
+2.23.43.1.4.1 -> wtls/wap-wsg-idm-ecid-wtls1
+2.23.43.1.4.3 -> wtls/wap-wsg-idm-ecid-wtls3
+2.23.43.1.4.4 -> wtls/wap-wsg-idm-ecid-wtls4
+2.23.43.1.4.5 -> wtls/wap-wsg-idm-ecid-wtls5
+2.23.43.1.4.6 -> wtls/wap-wsg-idm-ecid-wtls6
+2.23.43.1.4.7 -> wtls/wap-wsg-idm-ecid-wtls7
+2.23.43.1.4.8 -> wtls/wap-wsg-idm-ecid-wtls8
+2.23.43.1.4.9 -> wtls/wap-wsg-idm-ecid-wtls9
+2.23.43.1.4.10 -> wtls/wap-wsg-idm-ecid-wtls10
+2.23.43.1.4.11 -> wtls/wap-wsg-idm-ecid-wtls11
+2.23.43.1.4.12 -> wtls/wap-wsg-idm-ecid-wtls12
 
 ## kms_names: provider key-spec name -> algorithm
 

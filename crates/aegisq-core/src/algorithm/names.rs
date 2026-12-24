@@ -15,11 +15,14 @@ use std::sync::LazyLock;
 enum Word {
     /// A word of the vocabulary, in its canonical spelling.
     Known(&'static str),
+    /// A word of the vocabulary that names no algorithm, as it is spelled. It
+    /// can still say that there is one: `kem`, `sign`, `export`.
+    Filler(&'static str),
     Number(u32),
     /// Text the vocabulary does not explain.
     Other,
 }
-use Word::{Known, Number, Other};
+use Word::{Filler, Known, Number, Other};
 
 impl Word {
     fn is(self, word: &str) -> bool {
@@ -188,9 +191,9 @@ const VOCABULARY: &[(&str, &str)] = &[
     // Symmetric ciphers
     ("aes", "aes"),
     ("rijndael", "rijndael"),
-    ("chacha", "chacha20"),
+    ("chacha", "chacha"),
     ("chacha20", "chacha20"),
-    ("xchacha20", "chacha20"),
+    ("xchacha20", "xchacha20"),
     ("3des", "3des"),
     ("des3", "3des"),
     ("tdes", "3des"),
@@ -220,7 +223,7 @@ const VOCABULARY: &[(&str, &str)] = &[
     ("sm4", "sm4"),
     ("28147", "gost28147"),
     ("gost28147", "gost28147"),
-    ("gost", ""),
+    ("gost", "gost"),
     ("gost89", "gost28147"),
     ("gost8912", "gost28147"),
     ("magma", "magma"),
@@ -318,7 +321,7 @@ const VOCABULARY: &[(&str, &str)] = &[
     // `x25519-kyber-512r3-sha256-d00@amazon.com`: Kyber's third round.
     ("d00", "draft"),
     ("r3", "r3"),
-    // Words that say nothing about the algorithm
+    // Words that name no algorithm ([`Filler`])
     ("none", ""),
     ("aead", ""),
     ("kem", ""),
@@ -336,16 +339,16 @@ const VOCABULARY: &[(&str, &str)] = &[
     ("exp", ""),
     ("exp1024", ""),
     ("and", ""),
-    ("mgf", ""),
-    ("mgf1", ""),
-    ("mgf1p", ""),
-    ("mgf1padding", ""),
-    ("oaep", ""),
-    ("oaeppadding", ""),
-    ("pss", ""),
+    ("mgf", "mgf"),
+    ("mgf1", "mgf"),
+    ("mgf1p", "mgf"),
+    ("mgf1padding", "mgf"),
+    ("oaep", "rsapad"),
+    ("oaeppadding", "rsapad"),
+    ("pss", "rsapad"),
     ("pkcs", ""),
-    ("pkcs1", ""),
-    ("pkcs1padding", ""),
+    ("pkcs1", "rsapad"),
+    ("pkcs1padding", "rsapad"),
     ("pkcs5", ""),
     ("pkcs5padding", ""),
     ("pkcs7", ""),
@@ -520,7 +523,8 @@ const ANYWHERE: &[&str] = &[
 ];
 
 /// Curves by any of their spellings: display name, CycloneDX name, classical
-/// bits (SP 800-57 Part 1 Rev. 5 Table 2; RFC 5480 section 4) and OID.
+/// bits (SP 800-57 Part 1 Rev. 5 Table 2; RFC 5480 section 4; half the size of
+/// the subgroup below 160 bits, which the table does not list) and OID.
 pub(super) struct Curve {
     pub display: &'static str,
     pub cdx: &'static str,
@@ -541,10 +545,18 @@ const CURVES: &[Curve] = &[
     curve("P521", "nist/P-521", 256, "1.3.132.0.35", &["p521", "curvep521", "secp521r1", "nistp521", "ecp521"]),
     curve("P224", "nist/P-224", 112, "1.3.132.0.33", &["p224", "secp224r1", "nistp224", "ecp224"]),
     curve("P192", "nist/P-192", 80, "1.2.840.10045.3.1.1", &["p192", "secp192r1", "prime192v1", "nistp192", "ecp192"]),
-    curve("P239v1", "x962/prime239v1", 112, "1.2.840.10045.3.1.4", &["prime239v1"]),
+    curve("P192v2", "x962/prime192v2", 80, "1.2.840.10045.3.1.2", &["p192v2", "prime192v2"]),
+    curve("P192v3", "x962/prime192v3", 80, "1.2.840.10045.3.1.3", &["p192v3", "prime192v3"]),
+    curve("P239v1", "x962/prime239v1", 112, "1.2.840.10045.3.1.4", &["p239v1", "prime239v1"]),
+    curve("P239v2", "x962/prime239v2", 112, "1.2.840.10045.3.1.5", &["p239v2", "prime239v2"]),
+    curve("P239v3", "x962/prime239v3", 112, "1.2.840.10045.3.1.6", &["p239v3", "prime239v3"]),
     curve("secp256k1", "secg/secp256k1", 128, "1.3.132.0.10", &["secp256k1", "k256", "p256k", "p256k1"]),
     curve("secp224k1", "secg/secp224k1", 112, "1.3.132.0.32", &["secp224k1"]),
     curve("secp192k1", "secg/secp192k1", 80, "1.3.132.0.31", &["secp192k1"]),
+    curve("secp112r1", "secg/secp112r1", 56, "1.3.132.0.6", &["secp112r1"]),
+    curve("secp112r2", "secg/secp112r2", 55, "1.3.132.0.7", &["secp112r2"]),
+    curve("secp128r1", "secg/secp128r1", 64, "1.3.132.0.28", &["secp128r1"]),
+    curve("secp128r2", "secg/secp128r2", 63, "1.3.132.0.29", &["secp128r2"]),
     curve("secp160r1", "secg/secp160r1", 80, "1.3.132.0.8", &["secp160r1"]),
     curve("secp160r2", "secg/secp160r2", 80, "1.3.132.0.30", &["secp160r2"]),
     curve("secp160k1", "secg/secp160k1", 80, "1.3.132.0.9", &["secp160k1"]),
@@ -582,9 +594,15 @@ const CURVES: &[Curve] = &[
     curve("brainpoolP512t1", "brainpool/brainpoolP512t1", 256, "1.3.36.3.3.2.8.1.1.14", &["brainpoolp512t1"]),
     curve("sm2p256v1", "other/sm2p256v1", 128, "", &["sm2p256v1", "curvesm2"]),
     curve("FRP256v1", "other/FRP256v1", 128, "", &["frp256v1"]),
+    curve("sect113r1", "secg/sect113r1", 56, "1.3.132.0.4", &["sect113r1"]),
+    curve("sect113r2", "secg/sect113r2", 56, "1.3.132.0.5", &["sect113r2"]),
+    curve("sect131r1", "secg/sect131r1", 65, "1.3.132.0.22", &["sect131r1"]),
+    curve("sect131r2", "secg/sect131r2", 65, "1.3.132.0.23", &["sect131r2"]),
     curve("sect163k1", "secg/sect163k1", 80, "1.3.132.0.1", &["sect163k1", "k163", "nistk163"]),
     curve("sect163r1", "secg/sect163r1", 80, "1.3.132.0.2", &["sect163r1"]),
     curve("sect163r2", "secg/sect163r2", 80, "1.3.132.0.15", &["sect163r2", "b163", "nistb163"]),
+    curve("sect193r1", "secg/sect193r1", 80, "1.3.132.0.24", &["sect193r1"]),
+    curve("sect193r2", "secg/sect193r2", 80, "1.3.132.0.25", &["sect193r2"]),
     curve("sect233k1", "secg/sect233k1", 112, "1.3.132.0.26", &["sect233k1", "k233", "nistk233"]),
     curve("sect233r1", "secg/sect233r1", 112, "1.3.132.0.27", &["sect233r1", "b233", "nistb233"]),
     curve("sect239k1", "secg/sect239k1", 112, "1.3.132.0.3", &["sect239k1"]),
@@ -594,6 +612,37 @@ const CURVES: &[Curve] = &[
     curve("sect409r1", "secg/sect409r1", 192, "1.3.132.0.37", &["sect409r1", "b409", "nistb409"]),
     curve("sect571k1", "secg/sect571k1", 256, "1.3.132.0.38", &["sect571k1", "k571", "nistk571"]),
     curve("sect571r1", "secg/sect571r1", 256, "1.3.132.0.39", &["sect571r1", "b571", "nistb571"]),
+    // X9.62 over binary fields, by the size of the subgroup, and WTLS.
+    curve("c2pnb163v1", "x962/c2pnb163v1", 80, "1.2.840.10045.3.0.1", &["c2pnb163v1"]),
+    curve("c2pnb163v2", "x962/c2pnb163v2", 80, "1.2.840.10045.3.0.2", &["c2pnb163v2"]),
+    curve("c2pnb163v3", "x962/c2pnb163v3", 80, "1.2.840.10045.3.0.3", &["c2pnb163v3"]),
+    curve("c2pnb176v1", "x962/c2pnb176v1", 80, "1.2.840.10045.3.0.4", &["c2pnb176v1", "c2pnb176w1"]),
+    curve("c2tnb191v1", "x962/c2tnb191v1", 80, "1.2.840.10045.3.0.5", &["c2tnb191v1"]),
+    curve("c2tnb191v2", "x962/c2tnb191v2", 80, "1.2.840.10045.3.0.6", &["c2tnb191v2"]),
+    curve("c2tnb191v3", "x962/c2tnb191v3", 80, "1.2.840.10045.3.0.7", &["c2tnb191v3"]),
+    curve("c2pnb208w1", "x962/c2pnb208w1", 80, "1.2.840.10045.3.0.10", &["c2pnb208w1"]),
+    curve("c2tnb239v1", "x962/c2tnb239v1", 112, "1.2.840.10045.3.0.11", &["c2tnb239v1"]),
+    curve("c2tnb239v2", "x962/c2tnb239v2", 112, "1.2.840.10045.3.0.12", &["c2tnb239v2"]),
+    curve("c2tnb239v3", "x962/c2tnb239v3", 112, "1.2.840.10045.3.0.13", &["c2tnb239v3"]),
+    curve("c2pnb272w1", "x962/c2pnb272w1", 128, "1.2.840.10045.3.0.16", &["c2pnb272w1"]),
+    curve("c2pnb304w1", "x962/c2pnb304w1", 128, "1.2.840.10045.3.0.17", &["c2pnb304w1"]),
+    curve("c2tnb359v1", "x962/c2tnb359v1", 128, "1.2.840.10045.3.0.18", &["c2tnb359v1"]),
+    curve("c2pnb368w1", "x962/c2pnb368w1", 128, "1.2.840.10045.3.0.19", &["c2pnb368w1"]),
+    curve("c2tnb431r1", "x962/c2tnb431r1", 192, "1.2.840.10045.3.0.20", &["c2tnb431r1"]),
+    curve("wtls1", "wtls/wap-wsg-idm-ecid-wtls1", 56, "2.23.43.1.4.1", &["wtls1"]),
+    curve("wtls3", "wtls/wap-wsg-idm-ecid-wtls3", 80, "2.23.43.1.4.3", &["wtls3"]),
+    curve("wtls4", "wtls/wap-wsg-idm-ecid-wtls4", 56, "2.23.43.1.4.4", &["wtls4"]),
+    curve("wtls5", "wtls/wap-wsg-idm-ecid-wtls5", 80, "2.23.43.1.4.5", &["wtls5"]),
+    curve("wtls6", "wtls/wap-wsg-idm-ecid-wtls6", 56, "2.23.43.1.4.6", &["wtls6"]),
+    curve("wtls7", "wtls/wap-wsg-idm-ecid-wtls7", 80, "2.23.43.1.4.7", &["wtls7"]),
+    curve("wtls8", "wtls/wap-wsg-idm-ecid-wtls8", 56, "2.23.43.1.4.8", &["wtls8"]),
+    curve("wtls9", "wtls/wap-wsg-idm-ecid-wtls9", 80, "2.23.43.1.4.9", &["wtls9"]),
+    curve("wtls10", "wtls/wap-wsg-idm-ecid-wtls10", 112, "2.23.43.1.4.10", &["wtls10"]),
+    curve("wtls11", "wtls/wap-wsg-idm-ecid-wtls11", 112, "2.23.43.1.4.11", &["wtls11"]),
+    curve("wtls12", "wtls/wap-wsg-idm-ecid-wtls12", 112, "2.23.43.1.4.12", &["wtls12"]),
+    // RFC 2409 sections 6.3 and 6.4: fields of 155 and 185 bits.
+    curve("EC2N155", "other/Oakley-EC2N-3", 75, "", &["ec2n155"]),
+    curve("EC2N185", "other/Oakley-EC2N-4", 80, "", &["ec2n185"]),
 ];
 
 /// The curve named in `raw`, or whose OID `raw` is.
@@ -604,11 +653,20 @@ pub(super) fn canonical_curve(raw: &str) -> Option<&'static Curve> {
     curve_in(&words(&normalise(raw)))
 }
 
-fn curve_in(words: &[Word]) -> Option<&'static Curve> {
-    words.iter().find_map(|w| match w {
+fn curves_in(words: &[Word]) -> impl Iterator<Item = &'static Curve> + '_ {
+    words.iter().filter_map(|w| match w {
         Known(k) => CURVES.iter().find(|c| c.spellings.contains(k)),
         _ => None,
     })
+}
+
+fn curve_in(words: &[Word]) -> Option<&'static Curve> {
+    curves_in(words).next()
+}
+
+/// The OID and the display name of every curve that has an OID.
+pub fn curve_oids() -> impl Iterator<Item = (&'static str, &'static str)> {
+    CURVES.iter().filter(|c| !c.oid.is_empty()).map(|c| (c.oid, c.display))
 }
 
 // ---------------------------------------------------------------------------
@@ -633,7 +691,8 @@ fn normalise(raw: &str) -> String {
 /// Parts that a separator splits although they are one word: `ML-KEM`,
 /// `P-256`, `Diffie-Hellman`.
 fn joined(a: &str, b: &str) -> bool {
-    match a {
+    // `SHA1withML-DSA-65`.
+    match a.rsplit_once("with").map_or(a, |(_, scheme)| scheme) {
         "ml" | "hashml" => b.starts_with("kem") || b.starts_with("dsa"),
         "slh" | "hashslh" | "fn" => b.starts_with("dsa"),
         "p" | "k" | "b" => b.starts_with(|c: char| c.is_ascii_digit()),
@@ -725,7 +784,7 @@ fn split_with(chunk: &str, allowed: impl Fn(usize, &'static str) -> bool) -> Vec
             for &(spelling, canonical) in &SPELLINGS[usize::from(bytes[i])] {
                 let end = i + spelling.len();
                 if bytes[i..].starts_with(spelling.as_bytes()) && edge(end) && allowed(i, spelling) {
-                    take(Known(canonical), end);
+                    take(if canonical.is_empty() { Filler(spelling) } else { Known(canonical) }, end);
                 }
             }
             // After the vocabulary, which has the names `25519` and `28147`.
@@ -770,12 +829,19 @@ impl Name<'_> {
     fn any(&self, words: &[&str]) -> bool {
         words.iter().any(|w| self.has(w))
     }
+    fn filler(&self, words: &[&str]) -> bool {
+        self.words.iter().any(|w| matches!(w, Filler(f) if words.contains(f)))
+    }
     fn position(&self, word: &str) -> Option<usize> {
         self.words.iter().position(|w| w.is(word))
     }
     /// The number directly after `word`.
     fn number_after(&self, word: &str) -> Option<u32> {
         self.words.iter().enumerate().filter(|(_, w)| w.is(word)).find_map(|(i, _)| self.number_at(i + 1))
+    }
+    /// The numbers directly after each `word`, `None` where there is none.
+    fn numbers_after<'b>(&'b self, word: &'b str) -> impl Iterator<Item = Option<u32>> + 'b {
+        self.words.iter().enumerate().filter(move |(_, w)| w.is(word)).map(|(i, _)| self.number_at(i + 1))
     }
     fn number_at(&self, i: usize) -> Option<u32> {
         match self.words.get(i) {
@@ -798,19 +864,35 @@ impl Name<'_> {
 /// numbers are digest sizes, such as the 512 of `RSA-OAEP-512` (DA-5).
 const MODULI: &[u32] = &[1024, 1536, 2048, 3072, 4096, 6144, 7680, 8192, 15360, 16384];
 
-/// The modulus size after `word` or anywhere else in the name.
+/// Words with a key size of their own: a number after one of them is not the
+/// size of another key in the name.
+const SIZED: &[&str] = &["rsa", "dh", "ffdhe", "modp", "dsa", "group"];
+
+/// The modulus size after `word`, before `bit`, or anywhere else in the name:
+/// the smallest, when it has several.
 fn modulus(name: &Name, word: &str) -> Option<u32> {
-    name.number_after(word).filter(|b| *b >= 512).or_else(|| name.numbers().find(|n| MODULI.contains(n)))
+    let before = |i: usize| i.checked_sub(1).and_then(|i| name.words.get(i));
+    let size = |(i, w): (usize, &Word)| {
+        let Number(n) = *w else { return None };
+        let after = |words: &[&str]| matches!(before(i), Some(Known(k)) if words.contains(k));
+        let bits = matches!(name.words.get(i + 1), Some(Filler("bit" | "bits"))) && !after(&["sha"]);
+        let is = if after(&[word]) || bits { n >= 512 } else { MODULI.contains(&n) && !after(SIZED) };
+        is.then_some(n)
+    };
+    name.words.iter().enumerate().filter_map(size).min()
 }
 
 /// The group of a numbered Diffie-Hellman group (IANA "Transform Type 4", the
-/// numbers SSH uses too): RFC 2409, RFC 3526, RFC 5114, RFC 5903, RFC 8031.
+/// numbers SSH uses too): RFC 2409, RFC 3526, RFC 5114, RFC 5903, RFC 6954
+/// (Brainpool), RFC 8031, RFC 9385 (GOST).
 fn numbered_group(n: u32) -> Algorithm {
     match n {
         1 | 2 | 22 => {
             // SSH calls the 1024-bit Oakley group 2 `group1` (RFC 4253 section 8.1).
             dh(Some(1024))
         }
+        3 => ecdh(Some("EC2N155")),
+        4 => ecdh(Some("EC2N185")),
         5 => dh(Some(1536)),
         14 | 23 | 24 => dh(Some(2048)),
         15 => dh(Some(3072)),
@@ -822,8 +904,13 @@ fn numbered_group(n: u32) -> Algorithm {
         21 => ecdh(Some("P-521")),
         25 => ecdh(Some("P-192")),
         26 => ecdh(Some("P-224")),
+        27 => ecdh(Some("brainpoolP224r1")),
+        28 => ecdh(Some("brainpoolP256r1")),
+        29 => ecdh(Some("brainpoolP384r1")),
+        30 => ecdh(Some("brainpoolP512r1")),
         31 => x25519(),
         32 => x448(),
+        33 | 34 => ecdh(None),
         _ => dh(None),
     }
 }
@@ -841,12 +928,13 @@ fn public_key(name: &Name) -> Vec<Algorithm> {
     let curve_name = curve.map(|c| c.display);
     let group = name.number_after("group").filter(|_| name.any(&["dh", "gss"]));
 
-    if let Some(n) = group {
-        push(numbered_group(n));
+    if group.is_some() {
+        name.numbers_after("group").flatten().for_each(|n| push(numbered_group(n)));
     }
     for word in ["ffdhe", "modp"] {
+        // The smallest, for a name with several.
         if name.has(word) {
-            push(dh(name.number_after(word)));
+            push(dh(name.numbers_after(word).flatten().min()));
         }
     }
     if name.has("x25519") || name.has("noise") && name.has("25519") {
@@ -893,14 +981,24 @@ fn public_key(name: &Name) -> Vec<Algorithm> {
     if name.has("dsa") {
         push(dsa());
     }
-    if out.is_empty() {
+    // A weak curve in the name must not hide behind another key.
+    let bare = out.is_empty();
+    for c in curves_in(name.words) {
         // A bare curve is most often an ECDHE group in a TLS or SSH setting.
-        if let Some(c) = curve {
-            return vec![ecdh(Some(c.display))];
+        let a = ecdh(Some(c.display));
+        let again = out.iter().any(|b| b.curve == a.curve);
+        if (bare || is_broken(&a)) && !again {
+            out.push(a);
         }
-        if name.has("ec") {
-            return vec![ec_public_key("")];
-        }
+    }
+    // PSS, OAEP and the padding of PKCS #1 (RFC 8017) belong to RSA, also in
+    // a name that leaves RSA out: `SHA256withPSS`, `OAEPWithSHA-256...`.
+    let pkcs1 = |(i, w): (usize, &Word)| *w == Filler("pkcs") && name.number_at(i + 1) == Some(1);
+    if out.is_empty() && (name.has("rsapad") || name.words.iter().enumerate().any(pkcs1)) {
+        out.push(rsa(modulus(name, "rsa")));
+    }
+    if out.is_empty() && name.has("ec") {
+        out.push(ec_public_key(""));
     }
     out
 }
@@ -931,6 +1029,11 @@ const OTHER_PUBLIC_KEY: &[(&str, &str, Family, Primitive)] = &[
 fn digests(name: &Name) -> Vec<Algorithm> {
     let mut out: Vec<Algorithm> = Vec::new();
     let unsized_sha = |family: &str, f: Family| unknown(&format!("{family} (unrecognised size)"), f, Primitive::Hash);
+    // Cut to another length (`SHA-256/64` of RFC 9054), too short to resist
+    // collisions. An HMAC can be cut without that loss, but not to less than
+    // 32 bits (SP 800-107 Rev. 1 section 5.3.3).
+    let hmac = name.has("hmac");
+    let is_cut = |size: u32, cut: u32| cut < size && !(hmac && cut >= 32);
     for (i, w) in name.words.iter().enumerate() {
         let Known(word) = w else { continue };
         let next = name.number_at(i + 1);
@@ -938,9 +1041,7 @@ fn digests(name: &Name) -> Vec<Algorithm> {
         let sha2_size = |size: Option<u32>, truncated: Option<u32>| match (size, truncated) {
             (Some(512), Some(224)) | (Some(512224), _) => sha512_t(224),
             (Some(512), Some(256)) | (Some(512256), _) => sha512_t(256),
-            // Cut to another length (`SHA-256/64` of RFC 9054), too short to
-            // resist collisions. An HMAC can be cut without that loss.
-            (Some(size), Some(cut)) if cut < size && !name.has("hmac") => unsized_sha("SHA-2", Family::Sha2),
+            (Some(size), Some(cut)) if is_cut(size, cut) => unsized_sha("SHA-2", Family::Sha2),
             (Some(b @ (224 | 256 | 384 | 512)), _) => sha2(b as u16),
             _ => unsized_sha("SHA-2", Family::Sha2),
         };
@@ -951,14 +1052,16 @@ fn digests(name: &Name) -> Vec<Algorithm> {
                 // `sha3` without a size is read as the common SHA3-256.
                 Some(3) => match after {
                     None => sha3(256),
-                    Some(b @ (224 | 256 | 384 | 512)) => sha3(b as u16),
+                    Some(b @ (224 | 256 | 384 | 512)) if !name.number_at(i + 3).is_some_and(|cut| is_cut(b, cut)) => sha3(b as u16),
                     Some(_) => unsized_sha("SHA-3", Family::Sha3),
                 },
-                Some(b @ (3224 | 3256 | 3384 | 3512)) => sha3((b - 3000) as u16),
+                Some(b @ (3224 | 3256 | 3384 | 3512)) if !after.is_some_and(|cut| is_cut(b - 3000, cut)) => sha3((b - 3000) as u16),
                 size => sha2_size(size, after),
             },
             "shake" => match next {
-                Some(b @ (128 | 256)) => shake(b as u16),
+                // The strength of a SHAKE is that of its output, up to twice
+                // the number in its name (FIPS 202 appendix A.1).
+                Some(b @ (128 | 256)) if after.is_none_or(|output| output >= 2 * b) => shake(b as u16),
                 _ => unsized_sha("SHAKE", Family::Sha3),
             },
             "md2" => md2(),
@@ -966,7 +1069,7 @@ fn digests(name: &Name) -> Vec<Algorithm> {
             "md5" => md5(),
             "ripemd" => ripemd(next.filter(|b| matches!(b, 128 | 160 | 256 | 320)).map(|b| b as u16)),
             "blake2" | "blake2b" | "blake2s" => blake2(next.and_then(|b| u16::try_from(b).ok())),
-            "blake3" => blake3(),
+            "blake3" => blake3(next.and_then(|b| u16::try_from(b).ok())),
             "cshake" | "keccak" => unknown("Keccak", Family::Sha3, Primitive::Hash),
             "whirlpool" => unknown("Whirlpool", Family::Other, Primitive::Hash),
             "tiger" => unknown("Tiger", Family::Other, Primitive::Hash),
@@ -981,74 +1084,94 @@ fn digests(name: &Name) -> Vec<Algorithm> {
     out
 }
 
-fn aes_mode(name: &Name) -> Option<&'static str> {
+/// ECB first: it is the one that is broken.
+const MODES: [&str; 11] = ["ecb", "gcm", "ccm", "cbc", "ctr", "cfb", "ofb", "ocb", "siv", "xts", "kw"];
+
+fn block_mode(name: &Name) -> Option<&'static str> {
     let siv = name.position("gcm").is_some_and(|i| name.words.get(i + 1) == Some(&Known("siv")));
     if siv {
         return Some("gcm-siv");
     }
-    ["gcm", "ccm", "cbc", "ecb", "ctr", "cfb", "ofb", "ocb", "siv", "xts", "kw"].into_iter().find(|m| name.has(m))
+    MODES.into_iter().find(|m| name.has(m))
 }
 
-/// The symmetric cipher the words name.
-fn cipher(name: &Name) -> Option<Algorithm> {
-    let key_bits = |word: &str| name.number_after(word).filter(|b| matches!(b, 128 | 192 | 256)).map(|b| b as u16);
-    let has = |w: &str| name.has(w);
-    Some(if has("chacha20") {
-        chacha20_poly1305()
-    } else if has("aes") {
-        aes(key_bits("aes"), aes_mode(name))
-    } else if has("rijndael") {
-        // Rijndael's number can be the block size, which AES does not have.
-        aes(None, aes_mode(name))
-    } else if has("3des") || has("des") && name.any(&["cbc3", "ede"]) {
-        triple_des()
-    } else if has("desx") {
-        old_cipher("DESX", 64)
-    } else if has("des") {
-        des()
-    } else if has("rc4") {
-        rc4()
-    } else if has("rc2") {
-        old_cipher("RC2", 64)
-    } else if has("blowfish") {
-        blowfish()
-    } else if has("cast5") {
-        old_cipher("CAST5", 64)
-    } else if has("idea") {
-        old_cipher("IDEA", 64)
-    } else if has("gost28147") {
-        old_cipher("GOST 28147-89", 64)
-    } else if has("magma") {
-        old_cipher("Magma", 64)
-    } else if has("skipjack") {
-        old_cipher("Skipjack", 64)
-    } else if has("seed") {
-        other_cipher("SEED", Some(128))
-    } else if has("sm4") {
-        other_cipher("SM4", Some(128))
-    } else if has("camellia") {
-        other_cipher("Camellia", key_bits("camellia"))
-    } else if has("aria") {
-        other_cipher("ARIA", key_bits("aria"))
-    } else {
-        let (_, display) = [
-            ("kuznyechik", "Kuznyechik"),
-            ("salsa20", "Salsa20"),
-            ("twofish", "Twofish"),
-            ("serpent", "Serpent"),
-            ("aegis", "AEGIS"),
-            ("ascon", "Ascon"),
-        ]
-        .into_iter()
-        .find(|(w, _)| has(w))?;
-        other_cipher(display, None)
+/// ChaCha with 20 rounds, and with Poly1305 when the name says so. The version
+/// with a longer nonce goes by the same name.
+fn chacha(name: &Name) -> Option<Algorithm> {
+    let rounds = match name.number_after("chacha") {
+        _ if name.any(&["chacha20", "xchacha20"]) => 20,
+        _ if !name.has("chacha") => return None,
+        // `ChaCha7539` of BouncyCastle is the ChaCha20 of RFC 7539, and 128
+        // and 256 are sizes of the key.
+        None | Some(20 | 128 | 256 | 7539) => 20,
+        Some(rounds) => rounds,
+    };
+    Some(match (rounds, name.has("poly1305")) {
+        (20, true) => chacha20_poly1305(),
+        (20, false) => chacha20(),
+        (_, poly1305) => reduced_chacha(rounds, poly1305),
     })
+}
+
+/// Every symmetric cipher the words name.
+fn ciphers(name: &Name) -> Vec<Algorithm> {
+    // The smallest, for a name with several.
+    let key_bits = |word: &str| name.numbers_after(word).flatten().filter(|b| matches!(b, 128 | 192 | 256)).min().map(|b| b as u16);
+    let has = |w: &str| name.has(w);
+    let mode = block_mode(name);
+    let triple = has("3des") || has("des") && name.any(&["cbc3", "ede"]);
+    let mut out: Vec<Algorithm> = [
+        chacha(name),
+        has("aes").then(|| aes(key_bits("aes"), mode)),
+        // Rijndael's number can be the block size, which AES does not have.
+        (has("rijndael") && !has("aes")).then(|| aes(None, mode)),
+        triple.then(triple_des),
+        has("desx").then(|| old_cipher("DESX", 64)),
+        (has("des") && !name.any(&["cbc3", "ede"])).then(des),
+        has("rc4").then(rc4),
+        has("rc2").then(|| old_cipher("RC2", 64)),
+        has("blowfish").then(blowfish),
+        has("cast5").then(|| old_cipher("CAST5", 64)),
+        has("idea").then(|| old_cipher("IDEA", 64)),
+        has("gost28147").then(|| old_cipher("GOST 28147-89", 64)),
+        has("magma").then(|| old_cipher("Magma", 64)),
+        has("skipjack").then(|| old_cipher("Skipjack", 64)),
+        has("sm4").then(|| other_cipher("SM4", Some(128), mode)),
+        has("camellia").then(|| other_cipher("Camellia", key_bits("camellia"), mode)),
+        has("aria").then(|| other_cipher("ARIA", key_bits("aria"), mode)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for (word, display) in
+        [("kuznyechik", "Kuznyechik"), ("salsa20", "Salsa20"), ("twofish", "Twofish"), ("serpent", "Serpent"), ("aegis", "AEGIS")]
+    {
+        if has(word) {
+            out.push(other_cipher(display, None, mode));
+        }
+    }
+    // Next to another cipher these are more likely the seed of a generator and
+    // Ascon's hash (`TLS_AES_128_GCM_ASCONHASH256`).
+    if has("seed") && out.is_empty() {
+        out.push(other_cipher("SEED", Some(128), mode));
+    }
+    if has("ascon") && out.is_empty() {
+        out.push(other_cipher("Ascon", None, mode));
+    }
+    out
+}
+
+fn is_weak(a: &Algorithm) -> bool {
+    matches!(a.status, QuantumStatus::ClassicallyBroken | QuantumStatus::ReducedMargin)
+}
+
+fn is_broken(a: &Algorithm) -> bool {
+    a.status == QuantumStatus::ClassicallyBroken
 }
 
 /// Unknown rather than one of its parts, and with what is broken in it.
 fn not_understood(parts: Vec<Algorithm>) -> Vec<Algorithm> {
-    let broken = |a: &Algorithm| a.status == QuantumStatus::ClassicallyBroken;
-    let (mut out, rest): (Vec<_>, Vec<_>) = parts.into_iter().partition(broken);
+    let (mut out, rest): (Vec<_>, Vec<_>) = parts.into_iter().partition(is_broken);
     out.push(unrecognised_name());
     out.extend(rest.into_iter().filter(|a| a.status == QuantumStatus::ReducedMargin));
     out
@@ -1092,7 +1215,8 @@ fn exact(s: &str) -> Option<Vec<Algorithm>> {
         "unrecognised algorithm name" => vec![unrecognised_name()],
         "unrecognised key exchange" => vec![unrecognised_key_exchange()],
         "null cipher" => vec![no_encryption()],
-        "gost r 34.10" => return Some(public_key(&Name { words: &[Known("gostsig")] })),
+        "gost r 34.10" => public_key(&Name { words: &[Known("gostsig")] }),
+        "gost r 34.11" => digests(&Name { words: &[Known("gosthash")] }),
         _ => return None,
     })
 }
@@ -1110,17 +1234,22 @@ fn exact(s: &str) -> Option<Vec<Algorithm>> {
 /// whole gives an algorithm of status `unknown`; a name that says nothing
 /// about it gives an empty list.
 pub fn identify_all(raw: &str) -> Vec<Algorithm> {
-    // A list of names is more than one name. `:` and `,` always separate;
-    // `/` and spaces do so in a list of TLS groups, but not in
+    // A list of names is more than one name. `:`, `,`, `;` and `|` always
+    // separate; `/` and spaces do so in a list of TLS groups, but not in
     // `AES/GCM/NoPadding`.
     let groups = raw.contains('?') || raw.contains(" / ") || {
         let s = normalise(raw);
         let words = words(&s);
         Name { words: &words }.any(POST_QUANTUM)
     };
-    let list = |c: char| matches!(c, ':' | ',' | ';') || groups && (c == '/' || c.is_whitespace());
+    let list = |c: char| matches!(c, ':' | ',' | ';' | '|') || groups && (c == '/' || c.is_whitespace());
     if raw.contains(list) {
-        let names = if groups { tls_group_list(raw).names } else { raw.split(list).map(|s| s.trim().to_string()).collect() };
+        // `;` and `|` are no part of the syntax of OpenSSL's group lists.
+        let names = if groups && !raw.contains([';', '|']) {
+            tls_group_list(raw).names
+        } else {
+            raw.split(list).map(|s| s.trim().to_string()).collect()
+        };
         let parts: Vec<Vec<Algorithm>> = names.iter().filter(|n| !n.is_empty()).map(|n| identify_one(n)).collect();
         // `rsa:3072` and `ML-KEM 768` are one name: a part of them says
         // nothing. A removed group (`-X25519`) leaves a shorter list.
@@ -1144,7 +1273,7 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
     }
     let words = words(&s);
     let name = Name { words: &words };
-    if let Some(found) = post_quantum(&s, &name) {
+    if let Some(found) = post_quantum(raw, &s, &name) {
         return found;
     }
     if let Some(found) = suite(raw, &s, &name) {
@@ -1153,7 +1282,6 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
 
     // --- Classical public key, with what is broken or weak beside it ---
     let mut out = public_key(&name);
-    let weak = |a: &Algorithm| matches!(a.status, QuantumStatus::ClassicallyBroken | QuantumStatus::ReducedMargin);
     let mut hashes = digests(&name);
     if !out.is_empty() {
         if name.any(&["kdf", "hkdf"]) {
@@ -1163,8 +1291,10 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
             // `ssh-rsa` and its certificates sign with SHA-1 (RFC 8332).
             hashes.push(sha1());
         }
-        out.extend(hashes.into_iter().filter(|h| h.status == QuantumStatus::ClassicallyBroken));
-        out.extend(cipher(&name).filter(weak));
+        out.extend(hashes.into_iter().filter(is_broken));
+        // Only the padding says RSA in `AES/CBC/PKCS1Padding`.
+        let by_padding = name.has("rsapad") && !name.has("rsa");
+        out.extend(ciphers(&name).into_iter().filter(|a| by_padding || is_weak(a)));
         return out;
     }
 
@@ -1172,16 +1302,17 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
     let hash = hashes.first();
     if name.has("pbe") {
         out.push(kdf("PBE", hash));
-        out.extend(cipher(&name));
-    } else if let Some(c) = cipher(&name) {
-        out.push(c);
+        out.extend(ciphers(&name));
+    } else if let encrypts @ [_, ..] = ciphers(&name).as_slice() {
+        out.extend_from_slice(encrypts);
         if name.has("hmac") {
-            out.extend(hashes.iter().map(hmac).filter(weak));
+            out.extend(hashes.iter().map(hmac).filter(is_weak));
         } else {
-            out.extend(hashes.into_iter().filter(|h| h.status == QuantumStatus::ClassicallyBroken));
+            out.extend(hashes.into_iter().filter(is_broken));
         }
     } else if let Some((_, display)) = KDFS.iter().find(|(w, _)| name.has(w)) {
         out.push(kdf(display, hash));
+        out.extend(hashes.iter().skip(1).map(|h| kdf(display, Some(h))).filter(is_weak));
     } else if name.has("hmac") {
         if hashes.is_empty() {
             out.push(unknown("HMAC", Family::Hmac, Primitive::Mac));
@@ -1198,12 +1329,32 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
     } else {
         out.extend(hashes);
     }
-    // `gss-` names a key exchange and `Noise_` a handshake: the public-key
-    // part is there and was not understood.
-    if !out.is_empty() && (name.unexplained() || name.any(&["gss", "noise", "krb5"])) {
+    if !out.is_empty() && (name.unexplained() || has_unread_part(&name, &out)) {
         return not_understood(out);
     }
     out
+}
+
+/// Whether a name of which only `symmetric` algorithms were read has a word
+/// that no rule used and that says that there is more: a public-key part
+/// (`SHA256withGOST`, `25519-sha256`, `KEM-AES-256`), or a cipher weakened for
+/// export.
+fn has_unread_part(name: &Name, symmetric: &[Algorithm]) -> bool {
+    // `gss-` names a key exchange and `Noise_` a handshake.
+    if name.any(&["gss", "noise", "krb5", "25519", "group", "exchange", "mgf"])
+        || name.has("gost") && !name.any(&["gosthash", "gost28147", "magma", "kuznyechik"])
+        || name.filler(&["kem", "anon", "hybrid", "composite", "pq", "prehash", "export", "export1024", "exp", "exp1024"])
+    {
+        return true;
+    }
+    let only = |primitives: &[Primitive]| symmetric.iter().all(|a| primitives.contains(&a.primitive));
+    // A MAC is a signature of a kind (`HMAC_SIGN_SHA256`).
+    if name.filler(&["sign", "signature"]) && !symmetric.iter().any(|a| a.primitive == Primitive::Mac) {
+        return true;
+    }
+    // `HMACwithSHA256` and `PBEWithSHA1AndDESede` are complete, `SHA256with`
+    // and `ssh-sha256` are not.
+    only(&[Primitive::Hash, Primitive::Xof]) && (name.any(&["with", "ssh"]) || name.filler(&["cert", "sk", "webauthn", "es", "ss"]))
 }
 
 const KDFS: &[(&str, &str)] = &[
@@ -1260,7 +1411,181 @@ const UNRATED_POST_QUANTUM: &[(&str, &str, Primitive)] = &[
     ("xmss", "XMSS", Primitive::Signature),
 ];
 
-fn post_quantum(s: &str, name: &Name) -> Option<Vec<Algorithm>> {
+/// The parameter sets that the final standards define: FIPS 203, FIPS 204 and,
+/// for FN-DSA, the sets of the submission. Any other number after one of these
+/// names is no such algorithm.
+const PARAMETER_SETS: &[(&str, &[u32])] = &[
+    ("mlkem", &[512, 768, 1024]),
+    ("mldsa", &[44, 65, 87]),
+    ("hashmldsa", &[44, 65, 87]),
+    // The sets of FIPS 205 are named by digest, size and `s` or `f`.
+    ("slhdsa", &[]),
+    ("hashslhdsa", &[]),
+    ("fndsa", &[512, 1024]),
+];
+
+/// Fillers that say nothing about which post-quantum algorithm a name means.
+/// Any other (`none`, `new`, `export`, a version) may say that it is not the
+/// standard's.
+const BESIDE_POST_QUANTUM: &[&str] = &[
+    "kem",
+    "pq",
+    "sign",
+    "signature",
+    "hybrid",
+    "composite",
+    "prehash",
+    "ph",
+    "pure",
+    "hash",
+    "digest",
+    "and",
+    "for",
+    "key",
+    "bit",
+    "bits",
+    "size",
+    "ksecattrkeytype",
+    "ckm",
+    "ckk",
+    "id",
+    "oid",
+    "nid",
+    "evp",
+    "alg",
+    "algo",
+    "algorithm",
+    "algorithms",
+    "algorithmname",
+    "crypto",
+    "encryption",
+    "openssl",
+    "openssh",
+    "bcrypt",
+    "cng",
+    "org",
+    "com",
+    "www",
+    "w3",
+    "http",
+    "https",
+    "urn",
+    "xmldsig",
+    "xmldsig11",
+    "xmlenc",
+    "xmlenc11",
+    "more",
+    "nist",
+    "fips",
+    "rfc",
+    "jca",
+    "sun",
+    "bc",
+    "pkcs",
+    "padding",
+    "cert",
+    "sk",
+];
+
+/// Whether something in the name of a post-quantum algorithm was not
+/// understood: then it may be another algorithm, a draft of it, or none.
+fn is_other_variant(raw: &str, name: &Name) -> bool {
+    let has_final = PARAMETER_SETS.iter().any(|(w, _)| name.has(w));
+    // `!mlkem768`, `-X25519MLKEM768` and `ML-KEM-768=0` do not offer it.
+    let sign = raw.trim_start().starts_with('-') || raw.contains(['|', ';', ',', '!', '~', '<', '>', '=', '&', '^', '%', '$', '\\']);
+    // Once for the whole name, so that a long one is read in linear time.
+    let hash_based = name.any(&["slhdsa", "hashslhdsa", "sphincs"]);
+    let sphincs = name.has("sphincs");
+    let grouped = name.any(&["dh", "gostsig", "gosthash"]);
+    let rsa = name.any(&["rsa", "rsapad"]);
+    let encrypts = !ciphers(name).is_empty();
+    let sizes = Sizes {
+        slh_dsa: name.any(&["slhdsa", "hashslhdsa"]),
+        modulus: rsa || name.has("dh"),
+        date_until: name.words.iter().rposition(|w| matches!(w, Filler("xmldsig" | "xmldsig11" | "xmlenc" | "xmlenc11"))).unwrap_or(0),
+    };
+    let unread = |(i, w): (usize, &Word)| {
+        let before = i.checked_sub(1).and_then(|i| name.words.get(i)).copied();
+        match *w {
+            Number(n) => !sizes.explain(name, i, n),
+            Filler("none") => name.words.get(i + 1) != Some(&Known("with")),
+            Filler("128s" | "128f" | "192s" | "192f" | "256s" | "256f") => !hash_based,
+            // `ssh-mldsa65-cert-v01`.
+            Filler("v") => before != Some(Filler("cert")),
+            // The variants of SPHINCS+ before its standard.
+            Filler("simple" | "robust") => !sphincs,
+            Filler(f) => !BESIDE_POST_QUANTUM.contains(&f),
+            Known("gost" | "group" | "exchange") => !grouped,
+            Known("mgf") => !rsa,
+            Known(mode) if MODES.contains(&mode) => !encrypts,
+            _ => false,
+        }
+    };
+    sign || name.unexplained() || has_final && name.has("draft") || name.words.iter().enumerate().any(unread)
+}
+
+/// What the numbers of a post-quantum name can belong to.
+struct Sizes {
+    slh_dsa: bool,
+    /// RSA or finite-field Diffie-Hellman is in the name.
+    modulus: bool,
+    /// The date in `http://www.w3.org/2021/04/xmldsig-more#ml-dsa-65` is
+    /// before this word.
+    date_until: usize,
+}
+
+impl Sizes {
+    /// Whether the number `n`, the word `i` of `name`, is a size or a parameter
+    /// set of the algorithm before it.
+    fn explain(&self, name: &Name, i: usize, n: u32) -> bool {
+        let digest = |n: u32| matches!(n, 224 | 256 | 384 | 512);
+        let word = |back: usize| i.checked_sub(back).and_then(|i| name.words.get(i)).copied();
+        // `SLH-DSA-SHA2-128` leaves out `s` or `f`.
+        let category = matches!(n, 128 | 192 | 256) && self.slh_dsa;
+        i < self.date_until
+            || match word(1) {
+                Some(Known("sha")) => (1..=3).contains(&n) || digest(n) || category,
+                Some(Known("shake")) => matches!(n, 128 | 256) || category,
+                Some(Known(
+                    "rsa" | "dh" | "ffdhe" | "modp" | "group" | "aes" | "camellia" | "aria" | "chacha" | "rc4" | "des" | "umac",
+                )) => true,
+                Some(Known("blake2" | "blake2b" | "blake2s" | "blake3" | "ripemd")) => true,
+                Some(Known(k)) if PARAMETER_SETS.iter().any(|(w, _)| *w == k) => {
+                    PARAMETER_SETS.iter().any(|(w, sets)| *w == k && sets.contains(&n))
+                }
+                Some(Known(k)) if POST_QUANTUM.contains(&k) => true,
+                Some(Number(2 | 3)) if word(2) == Some(Known("sha")) => digest(n) || category,
+                Some(Number(512)) if word(2) == Some(Known("sha")) => matches!(n, 224 | 256),
+                Some(Filler("fips")) => matches!(n, 203..=206),
+                Some(Filler("rfc")) => true,
+                Some(Filler("v")) => word(2) == Some(Filler("cert")),
+                // `mldsa44_pss2048`.
+                _ => MODULI.contains(&n) && self.modulus,
+            }
+    }
+}
+
+/// The broken and weak algorithms next to a post-quantum one: its name must
+/// not hide them.
+fn weak_beside(s: &str, name: &Name) -> Vec<Algorithm> {
+    let mut out: Vec<Algorithm> = ciphers(name).into_iter().filter(is_weak).collect();
+    if name.has("null") {
+        out.push(no_encryption());
+    }
+    // In a suite the digest at the end is the MAC's, as in `suite`.
+    let mac = name.has("hmac") || !ciphers(name).is_empty() && ["-sha", "-sha1", "-md5"].iter().any(|e| s.ends_with(e));
+    let hashes = digests(name);
+    if mac {
+        out.extend(hashes.iter().map(hmac).filter(is_weak));
+    } else if name.any(&["kdf", "hkdf"]) {
+        out.extend(hashes.iter().map(|h| kdf(if name.has("hkdf") { "HKDF" } else { "KDF" }, Some(h))).filter(is_weak));
+    } else {
+        out.extend(hashes.into_iter().filter(is_broken));
+    }
+    out
+}
+
+fn post_quantum(raw: &str, s: &str, name: &Name) -> Option<Vec<Algorithm>> {
     if !name.any(POST_QUANTUM) {
         return None;
     }
@@ -1272,7 +1597,7 @@ fn post_quantum(s: &str, name: &Name) -> Option<Vec<Algorithm>> {
         name.number_at(at + 1).filter(|n| sets.contains(n)).map(|n| n as u16)
     };
     // The classical half, read without the post-quantum name and its set.
-    let classical = {
+    let mut classical = {
         let mut rest: Vec<Word> = Vec::new();
         let mut skip_number = false;
         for w in name.words {
@@ -1282,89 +1607,112 @@ fn post_quantum(s: &str, name: &Name) -> Option<Vec<Algorithm>> {
             }
             skip_number = pq;
         }
-        let mut keys = public_key(&Name { words: &rest });
-        // `mldsa44_pss2048` leaves RSA out.
-        if keys.is_empty() && s.contains("pss") {
-            keys.extend(rest.iter().find_map(|w| match w {
-                Number(n) if MODULI.contains(n) => Some(rsa(Some(*n))),
-                _ => None,
-            }));
-        }
-        keys
+        public_key(&Name { words: &rest })
     };
+    let weak = weak_beside(s, name);
+    let mut out: Vec<Algorithm> = Vec::new();
     // What is not understood may be the classical half, or another scheme.
-    let checked = |a: Algorithm| {
-        let understood = !name.unexplained() && !name.has("25519");
-        if understood || !a.status.is_pq_safe() {
-            a
-        } else {
-            unrecognised_variant(a)
-        }
-    };
+    let other_variant = is_other_variant(raw, name);
+    let read = |a: Algorithm, understood: bool| if understood || !a.status.is_pq_safe() { a } else { unrecognised_variant(a) };
+    let understood = !other_variant && !name.has("25519");
 
+    // --- Key encapsulation, alone or in a hybrid ---
     for (word, draft) in [("mlkem", false), ("kyber", true)] {
-        if name.has(word) {
-            let set = set(word, &[512, 768, 1024]);
-            return Some(vec![match (classical.is_empty(), draft) {
-                (true, false) => checked(ml_kem(set.unwrap_or(0))),
-                (true, true) => checked(kyber(set)),
-                // Its other half is understood, so `25519` is explained. A name
-                // that only contains a hybrid's name (`notx25519mlkem768`) is
-                // not that hybrid (U6-F11).
-                (false, _) if name.unexplained() => unrecognised_variant(hybrid_of(set, draft, name, &classical)),
-                (false, _) => hybrid_of(set, draft, name, &classical),
-            }]);
+        if !name.has(word) {
+            continue;
+        }
+        let set = set(word, &[512, 768, 1024]);
+        if classical.is_empty() || !out.is_empty() {
+            out.push(read(if draft { kyber(set) } else { ml_kem(set.unwrap_or(0)) }, understood));
+            continue;
+        }
+        // Its other half is understood, so `25519` is explained. A name that
+        // only contains a hybrid's name (`notx25519mlkem768`) is not that
+        // hybrid (U6-F11).
+        out.push(read(hybrid_of(set, draft, name, &classical), !other_variant));
+        // The key exchange is the half of the hybrid. What else is there
+        // signs (`ECDHE-KYBER-RSA-AES256-GCM-SHA384`), and is not protected.
+        let exchange = classical.iter().position(|a| a.primitive == Primitive::KeyAgree);
+        if let Some(half) = exchange.or_else(|| classical.iter().position(|a| a.primitive == Primitive::Pke)) {
+            if !is_broken(&classical[half]) {
+                classical.remove(half);
+            }
         }
     }
     // tinyssh and OpenSSH 8.0 used sntrup4591761 before sntrup761 (RFC 9941).
-    if name.has("sntrup") && name.has("x25519") {
-        match name.number_after("sntrup") {
-            Some(761) => return Some(vec![checked(hybrid_kem("sntrup761x25519-sha512", 1))]),
-            Some(4591761) => return Some(vec![checked(hybrid_kem("sntrup4591761x25519-sha512", 1))]),
-            _ => {}
-        }
+    // No document of NIST gives the older set a category.
+    let hybrid_sntrup = name.has("sntrup") && name.has("x25519") && !name.any(&["mlkem", "kyber"]);
+    let hybrid_sntrup = match name.number_after("sntrup").filter(|_| hybrid_sntrup) {
+        Some(761) => Some(hybrid_kem("sntrup761x25519-sha512", 1)),
+        Some(4591761) => Some(hybrid_kem("sntrup4591761x25519-sha512", 0)),
+        _ => None,
+    };
+    if let Some(a) = hybrid_sntrup.clone() {
+        out.push(read(a, understood));
+        classical.retain(|a| a.family != Family::Xdh);
     }
 
+    // --- Signatures, alone or in a composite ---
     // The pre-hash versions: `HashML-DSA-65`, `id-hash-ml-dsa-65-with-sha512`,
     // `CKM_HASH_SLH_DSA_SHA256`.
     let prehash = name.any(&["hashmldsa", "hashslhdsa"]) || s.contains("hash-ml-dsa") || s.contains("hash-slh-dsa");
     let sets = [44, 65, 87];
-    let signature = if name.any(&["mldsa", "hashmldsa"]) {
+    let mut signatures = Vec::new();
+    if name.any(&["mldsa", "hashmldsa"]) {
         let set = set("mldsa", &sets).or_else(|| set("hashmldsa", &sets)).unwrap_or(0);
-        Some(if prehash { hash_ml_dsa(set) } else { ml_dsa(set) })
-    } else if name.has("dilithium") {
-        Some(dilithium(set("dilithium", &[2, 3, 5])))
-    } else if name.any(&["slhdsa", "hashslhdsa"]) {
-        let a = slh_dsa(slh_param(s).as_deref());
-        Some(if prehash { Algorithm { name: format!("Hash{}", a.name), ..a } } else { a })
-    } else if name.has("sphincs") {
-        Some(sphincs(slh_param(s).as_deref()))
-    } else if name.has("fndsa") {
-        Some(fn_dsa(set("fndsa", &[512, 1024]).unwrap_or(0)))
-    } else if name.has("falcon") {
+        signatures.push(if prehash { hash_ml_dsa(set) } else { ml_dsa(set) });
+    }
+    if name.has("dilithium") {
+        signatures.push(dilithium(set("dilithium", &[2, 3, 5])));
+    }
+    if name.any(&["slhdsa", "hashslhdsa"]) {
+        let set = slh_param(s);
+        signatures.push(if prehash { hash_slh_dsa(set.as_deref()) } else { slh_dsa(set.as_deref()) });
+    }
+    if name.has("sphincs") {
+        signatures.push(sphincs(slh_param(s).as_deref()));
+    }
+    if name.has("fndsa") {
+        signatures.push(fn_dsa(set("fndsa", &[512, 1024]).unwrap_or(0)));
+    }
+    if name.has("falcon") {
         // Falcon is also the name of other products.
-        if name.unexplained() && set("falcon", &[512, 1024]).is_none() {
-            return Some(vec![unrecognised_name()]);
-        }
-        Some(falcon(set("falcon", &[512, 1024])))
-    } else {
-        None
-    };
-    if let Some(a) = signature {
-        return Some(vec![match classical.first() {
-            Some(c) => checked(composite_signature(a, c)),
-            None => checked(a),
-        }]);
+        let set = set("falcon", &[512, 1024]);
+        signatures.push(if name.unexplained() && set.is_none() { unrecognised_name() } else { falcon(set) });
+    }
+    // FIPS 204 section 5.4 and FIPS 205 section 10.2 ask for a digest as
+    // strong as the parameter set: with MD5 or SHA-1 it is not the standard's.
+    let sound = !digests(name).iter().any(is_broken);
+    for a in signatures {
+        let a = match classical.first() {
+            Some(c) if a.primitive == Primitive::Signature => {
+                let composite = composite_signature(a, c);
+                if !is_broken(c) {
+                    classical.remove(0);
+                }
+                composite
+            }
+            _ => a,
+        };
+        out.push(read(a, understood && sound));
     }
 
-    let mut out = classical;
+    // --- What else the name says ---
+    let mut rest = classical;
     if name.has("sike") {
-        out.push(broken_post_quantum("SIKE", Primitive::Kem));
+        rest.push(broken_post_quantum("SIKE", Primitive::Kem));
     }
     if name.has("rainbow") {
-        out.push(broken_post_quantum("Rainbow", Primitive::Signature));
+        rest.push(broken_post_quantum("Rainbow", Primitive::Signature));
     }
-    out.extend(UNRATED_POST_QUANTUM.iter().filter(|(w, ..)| name.has(w)).map(|(_, n, p)| unknown(n, Family::Other, *p)));
+    let unrated = UNRATED_POST_QUANTUM.iter().filter(|(w, ..)| name.has(w) && (*w != "sntrup" || hybrid_sntrup.is_none()));
+    rest.extend(unrated.map(|(_, n, p)| unknown(n, Family::Other, *p)));
+    rest.extend(weak);
+    for a in rest {
+        if !out.iter().any(|b| b.name == a.name) {
+            out.push(a);
+        }
+    }
     Some(out)
 }
 
@@ -1383,9 +1731,12 @@ fn hybrid_of(set: Option<u16>, draft: bool, name: &Name, classical: &[Algorithm]
         };
         return draft_hybrid_kem(&label);
     }
+    let of = |family: Family| classical.iter().any(|a| a.family == family);
     let half = if x25519 {
         "X25519"
-    } else if classical.iter().any(|a| a.family == Family::Rsa) {
+    } else if of(Family::Dh) {
+        "FFDH"
+    } else if of(Family::Rsa) && !of(Family::Ecdh) && !of(Family::Xdh) {
         "RSA"
     } else {
         "EC"
@@ -1431,18 +1782,18 @@ const SUITE_KEY_EXCHANGE: &[&str] = &["ecdh", "dh", "rsa", "dsa", "ecdsa", "psk"
 /// below that starts with the cipher (`AES256-GCM-SHA384`) means RSA for both
 /// key exchange and authentication: openssl-ciphers(1) "CIPHER SUITE NAMES".
 fn suite(raw: &str, s: &str, name: &Name) -> Option<Vec<Algorithm>> {
-    let encrypts = cipher(name);
+    let encrypts = ciphers(name);
     let null = name.has("null");
     let prefixed = name.position("tls") == Some(0) || name.position("tls13") == Some(0);
     if name.has("scsv") && prefixed {
         // A signalling value such as TLS_FALLBACK_SCSV is no algorithm.
         return Some(vec![]);
     }
-    let first = name.words.iter().find(|w| **w != Known("")).copied();
+    let first = name.words.iter().find(|w| !matches!(w, Filler(_))).copied();
     let opens = matches!(first, Some(Known(w)) if SUITE_KEY_EXCHANGE.contains(&w));
     let ending = s.rsplit('-').next().unwrap_or_default();
     let mac_ending = matches!(ending, "sha" | "sha256" | "sha384" | "md5" | "ccm" | "ccm8") || ending.starts_with("gost");
-    let integrity_only = prefixed && encrypts.is_none() && matches!(name.words.get(1), Some(Known("sha")));
+    let integrity_only = prefixed && encrypts.is_empty() && matches!(name.words.get(1), Some(Known("sha")));
 
     // The form without a key exchange, `AES256-SHA`. The AES names are also
     // those of an IPsec proposal (`aes256-sha256`), written in lower case.
@@ -1458,7 +1809,7 @@ fn suite(raw: &str, s: &str, name: &Name) -> Option<Vec<Algorithm>> {
         && (digest_ending && (block || old) || cipher_first == "sm4" && ending == "sm3" || ccm && upper)
         && !name.any(&["hmac", "cmac", "cts"]);
 
-    let something = encrypts.is_some() || null;
+    let something = !encrypts.is_empty() || null;
     if !(prefixed && (something || integrity_only || name.has("with")) || (opens && s.contains('-') || bare) && something) {
         return None;
     }
@@ -1469,7 +1820,7 @@ fn suite(raw: &str, s: &str, name: &Name) -> Option<Vec<Algorithm>> {
 
     let mut out = Vec::new();
     let keys = public_key(name);
-    let (no_key_exchange, no_cipher) = (keys.is_empty(), encrypts.is_none());
+    let (no_key_exchange, no_cipher) = (keys.is_empty(), encrypts.is_empty());
     let tls13 = {
         let mode = name.any(&["gcm", "ccm", "chacha20", "aegis"]);
         prefixed && keys.is_empty() && !name.any(&["with", "psk", "krb5"]) && (mode && ending != "sha" && ending != "md5" || integrity_only)

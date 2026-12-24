@@ -382,6 +382,33 @@
                   "uri": "infra/nginx/nginx.conf"
                 },
                 "region": {
+                  "startLine": 10
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "RSA (quantum-vulnerable, key-establishment): Shor-breakable; harvest-now-decrypt-later exposure F_Z(X+Y) = 49% over a 16.0-year horizon. Replace RSA key transport with ML-KEM-768 (FIPS 203); for stored data use CMS KEMRecipientInfo envelope encryption (RFC 9936) with AES-256-GCM content encryption."
+          },
+          "partialFingerprints": {
+            "aegisqFindingHash/v1": "741c544b11477da0"
+          },
+          "properties": {
+            "detector": "config.tls.ciphers",
+            "priority": "high",
+            "score": 75
+          },
+          "ruleId": "AQ002"
+        },
+        {
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "infra/nginx/nginx.conf"
+                },
+                "region": {
                   "startLine": 11
                 }
               }

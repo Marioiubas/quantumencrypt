@@ -125,3 +125,6 @@ slhdsa_shake_192s
 slhdsa_shake_192f
 slhdsa_shake_256s
 slhdsa_shake_256f
+bign-with-hbelt
+bign-with-bash384
+bign-with-bash512

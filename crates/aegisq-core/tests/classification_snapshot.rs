@@ -26,14 +26,15 @@ use std::fs;
 use std::path::PathBuf;
 
 /// Names from lists AegisQ did not write, one per line, `#` for a comment:
-/// the IANA registries, OpenSSL's manual and a review. Their results are in
+/// the IANA registries, OpenSSL's manual and two reviews. Their results are in
 /// `tests/snapshots/spellings.txt`.
-const OUTSIDE_LISTS: [(&str, &str); 6] = [
+const OUTSIDE_LISTS: [(&str, &str); 7] = [
     ("iana-tls-suites", include_str!("names/iana-tls-suites.txt")),
     ("iana-tls-groups-and-schemes", include_str!("names/iana-tls-groups-and-schemes.txt")),
     ("iana-ssh", include_str!("names/iana-ssh.txt")),
     ("openssl-suites", include_str!("names/openssl-suites.txt")),
     ("review", include_str!("names/review.txt")),
+    ("review-2", include_str!("names/review-2.txt")),
     ("review-oids", include_str!("names/review-oids.txt")),
 ];
 
@@ -153,7 +154,9 @@ const SLH_SETS: [&str; 12] = [
 /// its result.
 fn constructed() -> Vec<Algorithm> {
     let mut out = Vec::new();
-    for bits in [None, Some(512), Some(1024), Some(1536), Some(2048), Some(3072), Some(4096), Some(7680), Some(8192), Some(15360)] {
+    for bits in
+        [None, Some(512), Some(1024), Some(1536), Some(2048), Some(3072), Some(4096), Some(6144), Some(7680), Some(8192), Some(15360)]
+    {
         out.push(alg::rsa(bits));
         out.push(alg::dh(bits));
     }
@@ -167,9 +170,11 @@ fn constructed() -> Vec<Algorithm> {
         out.push(alg::ecdsa(Some(curve)));
         out.push(alg::ecdh(Some(curve)));
     }
-    for oid in ["1.2.840.10045.3.1.7", "1.3.132.0.34", "1.3.132.0.35", "1.3.132.0.10", "1.3.132.0.33", "1.2.3.4"] {
+    for (oid, display) in alg::curve_oids() {
         out.push(alg::ec_public_key(oid));
+        out.push(alg::ecdh(Some(display)));
     }
+    out.push(alg::ec_public_key("1.2.3.4"));
     out.extend([alg::ed25519(), alg::ed448(), alg::x25519(), alg::x448()]);
     for set in [512, 768, 1024, 999] {
         out.push(alg::ml_kem(set));
@@ -188,7 +193,15 @@ fn constructed() -> Vec<Algorithm> {
             out.push(alg::aes(key, Some(mode)));
         }
     }
-    out.extend([alg::chacha20_poly1305(), alg::des(), alg::triple_des(), alg::rc4(), alg::blowfish(), alg::no_encryption()]);
+    out.extend([
+        alg::chacha20(),
+        alg::chacha20_poly1305(),
+        alg::des(),
+        alg::triple_des(),
+        alg::rc4(),
+        alg::blowfish(),
+        alg::no_encryption(),
+    ]);
     let mut hashes = vec![alg::md5(), alg::md4(), alg::md2(), alg::sha1(), alg::sha512_t(224), alg::sha512_t(256)];
     for bits in [224, 256, 384, 512] {
         hashes.push(alg::sha2(bits));
@@ -480,6 +493,29 @@ fn oids() -> Vec<String> {
     v
 }
 
+/// The OIDs of digests in use: `hash_from_oid` reads the digest of RSA-PSS and
+/// of a signed file by them. The unknown ones are in the list too, so that a
+/// new one shows. The NIST arcs run up to KMAC256 and the arc after it.
+fn hash_oids() -> Vec<String> {
+    let mut v: Vec<String> = [
+        "1.2.840.113549.2.2",
+        "1.2.840.113549.2.4",
+        "1.2.840.113549.2.5",
+        "1.3.14.3.2.18",
+        "1.3.14.3.2.26",
+        "1.3.36.3.2.1",
+        "1.2.156.10197.1.401",
+        "1.2.643.7.1.1.2.2",
+        "1.2.643.7.1.1.2.3",
+        "1.2.3.4",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    v.extend((1..=21).map(|n| format!("2.16.840.1.101.3.4.2.{n}")));
+    v
+}
+
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
@@ -529,6 +565,18 @@ fn render() -> String {
         by_oid.push(format!("{oid} -> {}", names_of(&found)));
         all.extend(found);
     }
+    let mut by_hash_oid = Vec::new();
+    for oid in hash_oids() {
+        let found: Vec<Algorithm> = alg::hash_from_oid(&oid).into_iter().collect();
+        by_hash_oid.push(format!("{oid} -> {}", names_of(&found)));
+        all.extend(found);
+    }
+    // The key of a certificate names its curve by OID.
+    let by_curve_oid: Vec<String> = alg::curve_oids()
+        .map(|(oid, _)| format!("{oid} -> {}", alg::ec_public_key(oid).curve.unwrap_or_else(|| "(none)".to_string())))
+        .collect();
+    // spellings.txt gives only a name and a status; the rest is in the table.
+    all.extend(OUTSIDE_LISTS.into_iter().flat_map(|(list, text)| entries(text).flat_map(move |name| read_entry(list, name))));
     let mut by_kms_name = Vec::new();
     for (provider, name) in kms_names::known_names() {
         let found = kms_names::identify_spelled(provider, name);
@@ -564,6 +612,16 @@ fn render() -> String {
     }
     out.push_str("\n## from_oid: OID -> algorithms\n\n");
     for l in &by_oid {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str("\n## hash_from_oid: OID -> digest\n\n");
+    for l in &by_hash_oid {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out.push_str("\n## curves: OID -> curve\n\n");
+    for l in &by_curve_oid {
         out.push_str(l);
         out.push('\n');
     }
@@ -640,16 +698,22 @@ fn newly_safe_mappings(before: &str, after: &str) -> Vec<String> {
     section(after).into_iter().filter(|l| !old.contains(l) && SAFE_LABELS.iter().any(|s| l.ends_with(&format!(" ({s})")))).collect()
 }
 
-/// Lines of the `identify_all` and `from_oid` sections (and of
-/// spellings.txt) that are new in `after` and lead to a safe algorithm.
+/// Lines of the name and OID sections (and all of spellings.txt, which has no
+/// table but gives each status) that are new in `after` and lead to a safe
+/// algorithm.
 fn newly_safe_spellings(before: &str, after: &str) -> Vec<String> {
     let table = statuses(after);
     let safe = |line: &str| {
         let Some((_, to)) = line.rsplit_once(" -> ") else { return false };
-        to.split(", ").any(|name| table.get(name).is_some_and(|s| s.iter().any(|s| SAFE_LABELS.contains(&s.as_str()))))
+        to.split(", ").any(|name| {
+            let in_line = SAFE_LABELS.iter().any(|s| name.ends_with(&format!(" ({s})")));
+            in_line || table.get(name).is_some_and(|s| s.iter().any(|s| SAFE_LABELS.contains(&s.as_str())))
+        })
     };
     let old: BTreeSet<&str> = before.lines().collect();
-    let lines = after.lines().skip_while(|l| !l.starts_with("## identify_all")).take_while(|l| !l.starts_with("## kms_names"));
+    let spellings = !after.contains("## Algorithms");
+    let lines =
+        after.lines().skip_while(|l| !spellings && !l.starts_with("## identify_all")).take_while(|l| !l.starts_with("## kms_names"));
     lines.filter(|l| !old.contains(l) && safe(l)).map(str::to_string).collect()
 }
 
@@ -698,6 +762,14 @@ fn drift_message(expected: &str, actual: &str) -> String {
 // Tests
 // ---------------------------------------------------------------------------
 
+fn read_entry(list: &str, name: &str) -> Vec<Algorithm> {
+    if list == "review-oids" {
+        alg::from_oid(name).unwrap_or_default()
+    } else {
+        alg::identify_all(name)
+    }
+}
+
 /// The result of every name of [`OUTSIDE_LISTS`].
 fn render_spellings() -> String {
     let mut out = String::from(
@@ -708,8 +780,7 @@ fn render_spellings() -> String {
     for (list, text) in OUTSIDE_LISTS {
         out.push_str(&format!("\n## {list}\n\n"));
         for name in entries(text) {
-            let found = if list == "review-oids" { alg::from_oid(name).unwrap_or_default() } else { alg::identify_all(name) };
-            let found: Vec<String> = found.iter().map(|a| format!("{} ({})", a.name, a.status.label())).collect();
+            let found: Vec<String> = read_entry(list, name).iter().map(|a| format!("{} ({})", a.name, a.status.label())).collect();
             let to = if found.is_empty() { "(none)".to_string() } else { found.join(", ") };
             out.push_str(&format!("{name} -> {to}\n"));
         }
@@ -816,6 +887,35 @@ fn a_spelling_that_becomes_safe_is_flagged_for_review() {
     assert_eq!(newly_safe_spellings(&before, &after), ["\"foo\" -> RSA-2048, ML-KEM-768"]);
     assert!(drift_message(&before, &after).contains("REVIEW NEEDED"));
     assert!(newly_safe_spellings(&after, &before).is_empty());
+}
+
+/// C1b-8, C1b-12: spellings.txt has no table, so its lines carry the status.
+#[test]
+fn a_safe_line_of_the_spellings_is_flagged_for_review() {
+    let before = "# header\n\n## openssl-suites\n\nCAMELLIA256-SHA -> RSA (quantum-vulnerable), Camellia-256 (unknown)\n";
+    let after = before.replace("Camellia-256 (unknown)", "Camellia-256 (quantum-resistant)");
+    assert_eq!(newly_safe_spellings(before, &after).len(), 1);
+    assert!(drift_message(before, &after).contains("REVIEW NEEDED"));
+    // Negative: the way back, and a change between two statuses that are not safe.
+    assert!(!drift_message(&after, before).contains("REVIEW NEEDED"));
+    assert!(!drift_message(before, &before.replace("unknown", "reduced-margin")).contains("REVIEW NEEDED"));
+    assert!(render_spellings()
+        .contains("\nDHE-RSA-AES256-SHA -> FFDH (quantum-vulnerable), RSA (quantum-vulnerable), AES-256 (quantum-resistant)"));
+}
+
+/// C1b-8: no algorithm is in spellings.txt without its full row in
+/// classification.txt, and both OID tables are there.
+#[test]
+fn every_result_has_a_full_row() {
+    let table = render();
+    for (list, text) in OUTSIDE_LISTS {
+        for a in entries(text).flat_map(|name| read_entry(list, name)) {
+            assert!(table.contains(&format!("\n{}\n", row(&a))), "{list}: {}", row(&a));
+        }
+    }
+    for line in ["1.2.840.113549.2.5 -> MD5", "2.16.840.1.101.3.4.2.4 -> SHA-224", "1.3.132.0.34 -> nist/P-384"] {
+        assert!(table.contains(&format!("\n{line}\n")), "{line}");
+    }
 }
 
 #[test]
