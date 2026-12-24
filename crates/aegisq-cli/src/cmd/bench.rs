@@ -86,6 +86,10 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
                     dir.display()
                 );
             }
+            // An emptied or damaged set looks like an unrelated file.
+            for path in &loaded.left_out {
+                eprintln!("aegisq: warning: {} is not an ACVP vector set and was left out", path.display());
+            }
             loaded.sets
         }
         None => aegisq_bench::embedded(),
@@ -132,6 +136,19 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
     }
     if t.pass == 0 {
         bail!("no known-answer test ran: every case was skipped");
+    }
+    // The passes of one provider say nothing about another. One that the
+    // user asked for and that ran nothing was not tested, so the run is no
+    // success; a built-in provider that is only there by default is named.
+    let idle: Vec<&str> = report.idle_providers().collect();
+    let (asked, default): (Vec<&str>, Vec<&str>) = idle.into_iter().partition(|n| {
+        a.providers.iter().any(|p| p == n) || external.as_ref().is_some_and(|e| aegisq_bench::provider::Provider::name(e) == *n)
+    });
+    for name in default {
+        eprintln!("aegisq: warning: no known-answer test ran for the provider {name}: every case was skipped");
+    }
+    if !asked.is_empty() {
+        bail!("no known-answer test ran for the provider {}: every case was skipped", asked.join(", "));
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -1,7 +1,8 @@
 //! libcrux-pq: an AegisQ out-of-process provider backed by libcrux, Cryspen's
-//! formally verified Rust implementations of ML-KEM (FIPS 203) and ML-DSA
-//! (FIPS 204). It speaks the provider protocol of docs/PROVIDER_PROTOCOL.md:
-//! one JSON request per line on stdin, one JSON response per line on stdout.
+//! Rust implementations of ML-KEM (FIPS 203) and ML-DSA (FIPS 204), parts of
+//! which are formally verified. It speaks the provider protocol of
+//! docs/PROVIDER_PROTOCOL.md: one JSON request per line on stdin, one JSON
+//! response per line on stdout.
 //!
 //!     aegisq bench kat --provider-cmd tools/providers/libcrux-pq/target/release/libcrux-pq
 //!
@@ -227,6 +228,21 @@ macro_rules! ml_dsa {
     }};
 }
 
+/// The backend libcrux picks on this machine. Its build scripts compile the
+/// AVX2 code on every x86-64 target and the Neon code on every AArch64 one,
+/// unless an environment variable says no, and `libcrux-platform` then
+/// decides at run time. (The dk-only key check has a portable form only.)
+fn backend() -> &'static str {
+    let off = |v: Option<&str>| matches!(v, Some("1" | "y" | "Y"));
+    if cfg!(target_arch = "x86_64") && !off(option_env!("LIBCRUX_DISABLE_SIMD256")) && libcrux_platform::simd256_support() {
+        "AVX2"
+    } else if cfg!(target_arch = "aarch64") && !off(option_env!("LIBCRUX_DISABLE_SIMD128")) && libcrux_platform::simd128_support() {
+        "Neon"
+    } else {
+        "portable"
+    }
+}
+
 fn answer(r: &Request) -> Response {
     if r.protocol != PROTOCOL_VERSION {
         return error(r.id, format!("unsupported protocol version {} (this helper speaks {PROTOCOL_VERSION})", r.protocol));
@@ -237,7 +253,7 @@ fn answer(r: &Request) -> Response {
             r.id,
             vec![
                 ("name", Value::String("libcrux-pq".into())),
-                ("about", Value::String("libcrux-ml-kem 0.0.13 and libcrux-ml-dsa 0.0.13 (portable backend)".into())),
+                ("about", Value::String(format!("libcrux-ml-kem 0.0.13 and libcrux-ml-dsa 0.0.13 ({} backend)", backend()))),
             ],
         );
     }

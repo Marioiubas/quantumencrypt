@@ -85,13 +85,35 @@ fn dsa_keygen<P: MlDsaParams>(seed: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String>
     Ok((sk.expanded_key().verifying_key().encode().to_vec(), sk.expanded_key().to_expanded().to_vec()))
 }
 
+/// Whether every coefficient of s1 and s2 in an expanded signing key is in
+/// range. FIPS 204 packs them as `eta - value` in a field that can hold more
+/// than the 2*eta + 1 values allowed (Algorithm 25, skDecode, says so), and
+/// `ExpandedSigningKey::from_expanded` panics on the others. t0 fills its
+/// field, so any bytes will do there.
+fn dsa_sk_in_range(p: DsaParam, sk: &[u8]) -> bool {
+    // rho, K and tr come first; then l + k polynomials of 256 coefficients.
+    const S1: usize = 32 + 32 + 64;
+    let (polys, eta, bits) = match p {
+        DsaParam::MlDsa44 => (4 + 4, 2u8, 3),
+        DsaParam::MlDsa65 => (5 + 6, 4, 4),
+        DsaParam::MlDsa87 => (7 + 8, 2, 3),
+    };
+    let Some(packed) = sk.get(S1..S1 + polys * 256 * bits / 8) else { return false };
+    (0..polys * 256).all(|i| {
+        let at = i * bits;
+        let value = (0..bits).fold(0u8, |v, b| v | (packed[(at + b) / 8] >> ((at + b) % 8) & 1) << b);
+        value <= 2 * eta
+    })
+}
+
 #[allow(deprecated)]
-fn dsa_sign<P: MlDsaParams>(i: &SignInput<'_>) -> Answer<Vec<u8>> {
+fn dsa_sign<P: MlDsaParams>(p: DsaParam, i: &SignInput<'_>) -> Answer<Vec<u8>> {
     if i.pre_hash.is_some() {
         return Answer::Unsupported("HashML-DSA (pre-hash) is not implemented".into());
     }
     let sk = match fixed("sk", i.sk) {
-        Ok(b) => ExpandedSigningKey::<P>::from_expanded(&b),
+        Ok(b) if dsa_sk_in_range(p, i.sk) => ExpandedSigningKey::<P>::from_expanded(&b),
+        Ok(_) => return Answer::Rejected("sk holds a value out of range in s1 or s2".into()),
         Err(e) => return Answer::Rejected(e),
     };
     let zero = [0u8; 32];
@@ -265,9 +287,9 @@ impl Provider for RustCrypto {
 
     fn ml_dsa_sign(&self, p: DsaParam, i: &SignInput<'_>) -> Answer<Vec<u8>> {
         match p {
-            DsaParam::MlDsa44 => dsa_sign::<MlDsa44>(i),
-            DsaParam::MlDsa65 => dsa_sign::<MlDsa65>(i),
-            DsaParam::MlDsa87 => dsa_sign::<MlDsa87>(i),
+            DsaParam::MlDsa44 => dsa_sign::<MlDsa44>(p, i),
+            DsaParam::MlDsa65 => dsa_sign::<MlDsa65>(p, i),
+            DsaParam::MlDsa87 => dsa_sign::<MlDsa87>(p, i),
         }
     }
 

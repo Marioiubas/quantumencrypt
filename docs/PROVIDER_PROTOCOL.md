@@ -48,7 +48,7 @@ Exactly one of three shapes, with no other fields:
 
 For key checks and signature verification, a key or signature the provider rejects is the *answer* `{"accepted":false}` or `{"valid":false}`, not an `error`: vectors that expect rejection pass only that way.
 
-Text in `reason`, `error`, `name` and `about` reaches reports with control characters replaced by `?` and cut to 240 characters.
+Text in `reason`, `error`, `name` and `about` reaches reports with control characters, bidirectional controls and other invisible characters replaced by `?`, and cut to 240 characters.
 
 ## Operations
 
@@ -86,28 +86,34 @@ Each of these is a failure of the case, and stops the provider: every later case
 - a line longer than 1 MiB, a line that is not UTF-8, or output that ends in the middle of a line;
 - a line that is not a JSON object of one of the three shapes, has a field not listed here, or answers a different `id`.
 
+A provider that answers every case *unsupported* was not tested: AegisQ writes the report and exits with status 2, whatever the built-in providers beside it passed.
+
 A well-formed `ok` response whose outputs are wrong (a missing or extra output, a value of the wrong type, invalid hex) fails that case only. AegisQ exits with status 1 when any case failed. A program that cannot be started at all is a usage error (exit 2).
 
 ## What a pass means
 
-The same as for the built-in providers: the provider produced the expected outputs for these inputs. It is not FIPS 140-3 or CAVP validation, and says nothing about side channels or the quality of the provider's randomness. AegisQ trusts the program only as far as its answers; it runs with the operator's privileges, so run only programs you would run anyway.
+The same as for the built-in providers: the provider produced the expected outputs for these inputs. It is not FIPS 140-3 or CAVP validation, and says nothing about side channels or the quality of the provider's randomness. AegisQ trusts the program only as far as its answers; it runs with the operator's privileges, so run only programs you would run anyway. In particular:
+
+- **Environment.** The program inherits AegisQ's whole environment. In CI that can include tokens. To hand it less, start AegisQ with less: `env -i PATH="$PATH" aegisq bench kat --provider-cmd …`.
+- **Run time.** The timeout is for each response. There is no limit for the whole run, so a provider that answers every request just in time can take the number of cases times the timeout. Set a limit on the CI job.
+- **Child processes.** AegisQ stops the program it started. A process that the program itself started and left behind is not stopped.
 
 ## The Go `crypto/mlkem` helper
 
-[tools/providers/go-mlkem](../tools/providers/go-mlkem) answers with Go's standard `crypto/mlkem` (Go 1.24). Its public API decides what it can run:
+[tools/providers/go-mlkem](../tools/providers/go-mlkem) answers with Go's standard `crypto/mlkem` (Go 1.24 or later) and calls no other cryptographic package. What it can run, whatever Go version builds it:
 
 | Operation | Result | Why |
 |---|---|---|
 | keyGen | **ek only**, ML-KEM-768 and ML-KEM-1024 | Decapsulation keys are created from the seed `d || z`, but held in seed form: the expanded `dk` is not exposed |
 | encapsulationKeyCheck | runs, ML-KEM-768 and ML-KEM-1024 | `NewEncapsulationKey768/1024` check length and modulus |
-| encapsulation | skipped | `Encapsulate` draws its own randomness; there is no deterministic API |
+| encapsulation | skipped | `Encapsulate` draws its own randomness; the helper calls no deterministic form |
 | decapsulation, decapsulationKeyCheck | skipped | Decapsulation keys are imported only from the 64-byte seed; ACVP vectors give the expanded form |
 | ML-KEM-512 | skipped | Not implemented by `crypto/mlkem` |
-| ML-DSA, SLH-DSA | skipped | Not in Go's standard library |
+| ML-DSA, SLH-DSA | skipped | The helper calls `crypto/mlkem` only (Go 1.24's standard library has neither) |
 
 ## The libcrux helper
 
-[tools/providers/libcrux-pq](../tools/providers/libcrux-pq/README.md) answers with [libcrux](https://github.com/cryspen/libcrux) 0.0.13, Cryspen's Rust ML-KEM and ML-DSA, a separate implementation from AegisQ's built-in RustCrypto and aws-lc-rs providers. It is outside the AegisQ workspace and AegisQ never links it.
+[tools/providers/libcrux-pq](../tools/providers/libcrux-pq/README.md) answers with [libcrux](https://github.com/cryspen/libcrux) 0.0.13, Cryspen's Rust ML-KEM and ML-DSA, a separate implementation from AegisQ's built-in RustCrypto and aws-lc-rs providers. It is outside the AegisQ workspace and AegisQ never links it. libcrux picks its backend at run time (AVX2, Neon or portable code), and `about` says which one ran.
 
 | Operation | Result | Why |
 |---|---|---|

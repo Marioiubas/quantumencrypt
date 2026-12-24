@@ -29,7 +29,8 @@ pub mod schema;
 pub mod text;
 
 use acvp::VectorSet;
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// The embedded vector sets: (file name, JSON).
 pub const EMBEDDED: &[(&str, &str)] = &[
@@ -61,59 +62,90 @@ pub fn embedded() -> Vec<(String, VectorSet)> {
 #[derive(Debug)]
 pub struct Loaded {
     pub sets: Vec<(String, VectorSet)>,
-    /// A `MANIFEST.json` was there, and every set is listed in it with its
-    /// SHA-256 (AQ-15). Without one, nothing ties the sets to a source.
+    /// A `MANIFEST.json` was there, every set it lists was loaded with the
+    /// SHA-256 it gives, and there was no other set (AQ-15). Without one,
+    /// nothing ties the sets to a source.
     pub manifest_checked: bool,
+    /// `*.json` files that do not look like a vector set and were not
+    /// loaded. An emptied or damaged set looks the same, so a caller names
+    /// them.
+    pub left_out: Vec<PathBuf>,
 }
 
 /// Load every `*.json` vector set in a directory (a file holding
-/// `internalProjection.json` content). Other JSON files, such as
-/// `MANIFEST.json`, are reported as errors only if they look like vector sets.
+/// `internalProjection.json` content).
 ///
-/// With a `MANIFEST.json` in the directory, every set must be listed under
-/// `sets.<file stem>` with its SHA-256 as `sha256` (or `trimmed_sha256`, as
-/// in the embedded manifest), and the file must match it.
+/// With a `MANIFEST.json` in the directory, the manifest says which sets
+/// there are: each one it lists under `sets.<file stem>`, with its SHA-256 as
+/// `sha256` (or `trimmed_sha256`, as in the embedded manifest), must be there
+/// and match, and a vector set it does not list is an error. The digest is
+/// compared before the file's content decides anything, so a set that was
+/// removed or emptied cannot drop out of the run unseen.
 pub fn load_dir(dir: &Path) -> Result<Loaded, String> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|e| format!("reading {}: {e}", dir.display()))?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect();
-    entries.sort();
-    let manifest = match std::fs::read_to_string(dir.join("MANIFEST.json")) {
-        Ok(text) => {
-            Some(serde_json::from_str::<serde_json::Value>(&text).map_err(|e| format!("{}: {e}", dir.join("MANIFEST.json").display()))?)
+    let reading = |e: std::io::Error| format!("reading {}: {e}", dir.display());
+    let mut entries = Vec::new();
+    for e in std::fs::read_dir(dir).map_err(reading)? {
+        let path = e.map_err(reading)?.path();
+        if path.extension().is_some_and(|x| x == "json") && path.file_name().is_some_and(|n| n != "MANIFEST.json") {
+            entries.push(path);
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("reading {}: {e}", dir.join("MANIFEST.json").display())),
-    };
-    let mut out = Vec::new();
-    for path in entries {
-        let s = std::fs::read_to_string(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
-        if !s.contains("\"testGroups\"") {
-            continue;
-        }
-        if let Some(m) = &manifest {
-            check_listed(m, &path, s.as_bytes())?;
-        }
-        let set = VectorSet::from_json(&s).map_err(|e| format!("{}: {e}", path.display()))?;
-        out.push((path.display().to_string(), set));
     }
-    if out.is_empty() {
+    let manifest_path = dir.join("MANIFEST.json");
+    let manifest = match std::fs::read_to_string(&manifest_path) {
+        Ok(text) => Some(listed_sets(&text).map_err(|e| format!("{}: {e}", manifest_path.display()))?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("reading {}: {e}", manifest_path.display())),
+    };
+    entries.sort();
+    let mut sets = Vec::new();
+    let mut left_out = Vec::new();
+    for path in &entries {
+        let bytes = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let listed = manifest.as_ref().and_then(|m| m.get(&stem));
+        if let Some(want) = listed {
+            check_digest(want, path, &bytes)?;
+        }
+        let text = std::str::from_utf8(&bytes);
+        if listed.is_none() {
+            if !text.is_ok_and(|s| s.contains("\"testGroups\"")) {
+                left_out.push(path.clone());
+                continue;
+            }
+            if manifest.is_some() {
+                return Err(format!("{} is not listed in MANIFEST.json with a sha256", path.display()));
+            }
+        }
+        let text = text.map_err(|_| format!("{} is not UTF-8", path.display()))?;
+        let set = VectorSet::from_json(text).map_err(|e| format!("{}: {e}", path.display()))?;
+        sets.push((path.display().to_string(), set));
+    }
+    for name in manifest.iter().flat_map(|m| m.keys()) {
+        let path = dir.join(format!("{name}.json"));
+        if !entries.contains(&path) {
+            return Err(format!("{} is listed in MANIFEST.json but is not there", path.display()));
+        }
+    }
+    if sets.is_empty() {
         return Err(format!("{} holds no ACVP vector sets (*.json with testGroups)", dir.display()));
     }
-    Ok(Loaded { sets: out, manifest_checked: manifest.is_some() })
+    Ok(Loaded { sets, manifest_checked: manifest.is_some(), left_out })
 }
 
-/// `path` is listed in the manifest with the SHA-256 of `bytes`.
-fn check_listed(manifest: &serde_json::Value, path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let entry = &manifest["sets"][&stem];
-    let want = entry["sha256"]
-        .as_str()
-        .or_else(|| entry["trimmed_sha256"].as_str())
-        .ok_or_else(|| format!("{} is not listed in MANIFEST.json with a sha256", path.display()))?;
+/// The sets a manifest lists: file stem and SHA-256.
+fn listed_sets(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let m: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let sets = m.get("sets").and_then(|s| s.as_object()).filter(|s| !s.is_empty()).ok_or("lists no vector sets under \"sets\"")?;
+    sets.iter()
+        .map(|(name, entry)| {
+            let sha = entry["sha256"].as_str().or_else(|| entry["trimmed_sha256"].as_str());
+            Ok((name.clone(), sha.ok_or_else(|| format!("lists {name} without a sha256"))?.to_string()))
+        })
+        .collect()
+}
+
+/// `bytes`, the content of `path`, has the SHA-256 the manifest gives.
+fn check_digest(want: &str, path: &Path, bytes: &[u8]) -> Result<(), String> {
     let got: String = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect();
     if !want.eq_ignore_ascii_case(&got) {
         return Err(format!("{} does not match MANIFEST.json (sha256 {got}, listed {want})", path.display()));

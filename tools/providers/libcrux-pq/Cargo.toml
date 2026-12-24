@@ -14,11 +14,15 @@ publish = false
 [dependencies]
 # Pinned exactly, so the provider's `about` names the version that answered.
 # Default features off: every operation is deterministic from the vector's
-# inputs, so the random-number generator features are left out. The
-# portable backend only (no simd128/simd256 features).
+# inputs, so the random-number generator features are left out. Leaving out
+# simd128 and simd256 does not choose the portable backend: the crates' build
+# scripts turn them on for AArch64 and x86-64.
 libcrux-ml-kem = { version = "=0.0.13", default-features = false, features = ["mlkem512", "mlkem768", "mlkem1024", "std"] }
 # `acvp` exposes sign_internal and verify_internal (FIPS 204 Algorithms 7 and 8).
 libcrux-ml-dsa = { version = "=0.0.13", default-features = false, features = ["mldsa44", "mldsa65", "mldsa87", "std", "acvp"] }
+# Already a dependency of both: it decides which backend runs, so `about` can
+# say which one answered.
+libcrux-platform = "=0.0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

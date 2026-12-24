@@ -23,7 +23,7 @@ pub(super) fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provide
         }
         "encapDecap" => {
             let param = KemParam::parse(&g.parameter_set).ok_or("unknown ML-KEM parameter set")?;
-            let function = g.function.as_deref().unwrap_or("");
+            let function = g.function.as_deref().ok_or("the group does not say which function it tests")?;
             let v = match function {
                 "encapsulation" => {
                     let (ek, m, c_exp, k_exp) = (c.hex("ek")?, c.hex("m")?, c.hex("c")?, c.hex("k")?);
@@ -43,7 +43,8 @@ pub(super) fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provide
                     let (dk, ok) = (c.hex("dk")?, c.flag("testPassed")?);
                     judge(p.ml_kem_accepts_dk(param, &dk), |got| expect_flag(ok, got, "decapsulation key"))
                 }
-                other => Verdict::Skip(format!("ML-KEM function '{other}' is not supported by the harness")),
+                // Refused when the set is loaded; a set built in memory fails.
+                other => return Err(format!("ML-KEM function '{other}' is not one the harness can run")),
             };
             Ok((function.to_string(), v))
         }

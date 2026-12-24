@@ -42,5 +42,5 @@ pub fn bench() -> String {
 /// did not change when the types were introduced.
 pub(crate) fn to_pretty_json<T: Serialize>(doc: &T) -> String {
     let value = serde_json::to_value(doc).expect("a bench document serialises");
-    serde_json::to_string_pretty(&value).expect("a JSON value serialises") + "\n"
+    aegisq_core::untrusted::json_document(serde_json::to_string_pretty(&value).expect("a JSON value serialises") + "\n")
 }

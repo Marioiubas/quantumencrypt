@@ -21,7 +21,11 @@ pub(super) fn run_case(set: &VectorSet, g: &Group, c: &Case<'_>, p: &dyn Provide
                 (Some("external"), Some(false)) => DsaInterface::External,
                 _ => return Err("the group does not say which interface it tests".into()),
             };
-            let pre_hash = if g.pre_hash.as_deref() == Some("preHash") { c.text("hashAlg") } else { None };
+            let pre_hash = if g.pre_hash.as_deref() == Some("preHash") {
+                Some(c.text("hashAlg").ok_or("pre-hash test case has no 'hashAlg'")?)
+            } else {
+                None
+            };
             let message = if interface == DsaInterface::ExternalMu { c.hex("mu")? } else { c.hex("message")? };
             let context = c.hex_or_empty("context")?;
             let mut op = format!(

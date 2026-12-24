@@ -50,9 +50,10 @@ impl VectorSet {
 
     /// What must hold before any case counts (code review of 2026-12-14,
     /// AQ-15): at least one group, each with a distinct `tgId` and at least
-    /// one case; every case with an integer `tcId` unique in the set; and
-    /// every ML-DSA or SLH-DSA signature group naming the interface it
-    /// tests, never left to a default.
+    /// one case; every case with an integer `tcId` unique in the set; every
+    /// ML-DSA or SLH-DSA signature group naming the interface it tests and
+    /// every ML-KEM encapDecap group its function, never left to a default;
+    /// and every pre-hash case naming its hash.
     fn check(&self) -> Result<(), String> {
         if self.groups.is_empty() {
             return Err(format!("{} has no test groups", self.label()));
@@ -74,6 +75,7 @@ impl VectorSet {
                 }
             }
             self.check_interface(g).map_err(at)?;
+            self.check_function(g).map_err(at)?;
         }
         Ok(())
     }
@@ -100,7 +102,30 @@ impl VectorSet {
         if self.mode == "sigGen" && g.deterministic.is_none() {
             return Err("has no deterministic".into());
         }
+        // Without its hash, a pre-hash case would run as a pure signature
+        // and be reported as a pre-hash one; and a hash that is named where
+        // none applies would be ignored. The published sets say "none" there.
+        for t in &g.tests {
+            let hash = t.get("hashAlg");
+            let named = hash.and_then(Value::as_str).filter(|h| !h.is_empty() && *h != "none");
+            let fits = if pre_hash == "preHash" { named.is_some() } else { named.is_none() && hash.is_none_or(Value::is_string) };
+            if !fits {
+                return Err(format!("tcId {}: hashAlg does not fit preHash '{pre_hash}'", Case(t).tc_id()));
+            }
+        }
         Ok(())
+    }
+
+    /// The function of an ML-KEM encapDecap group. A group without one, or
+    /// with one the harness does not know, would be skipped case by case.
+    fn check_function(&self, g: &Group) -> Result<(), String> {
+        if self.algorithm != "ML-KEM" || self.mode != "encapDecap" {
+            return Ok(());
+        }
+        match g.function.as_deref().ok_or("has no function")? {
+            "encapsulation" | "decapsulation" | "encapsulationKeyCheck" | "decapsulationKeyCheck" => Ok(()),
+            f => Err(format!("function '{f}' is not one the harness can run")),
+        }
     }
 
     /// `ML-KEM keyGen`, `ML-DSA sigVer`, ...

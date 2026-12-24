@@ -13,12 +13,13 @@
 //! request stops the provider, and that case and every later one is
 //! reported as a failure, never as a pass or a skip. Text from the helper
 //! (its name, skip reasons, error messages) reaches reports only with
-//! control characters replaced and a length cap.
+//! control, bidirectional and invisible characters replaced and a length cap.
 
 use crate::hex;
 use crate::provider::{
     Answer, DsaInterface, DsaParam, KemParam, Provider, SignInput, SlhInterface, SlhParam, SlhSignInput, SlhVerifyInput, VerifyInput,
 };
+use aegisq_core::untrusted::is_unsafe_char;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
@@ -248,10 +249,11 @@ impl Outputs {
     }
 }
 
-/// Replace control characters (terminal escapes, newlines) with '?' and cap
-/// the length, so helper text cannot forge report lines or rewrite a terminal.
+/// Replace control, bidirectional and invisible characters (terminal
+/// escapes, newlines) with '?' and cap the length, so helper text cannot
+/// forge report lines, rewrite a terminal or be shown in another order.
 fn clean(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).map(|c| if c.is_control() { '?' } else { c }).collect();
+    let mut out: String = s.chars().take(max).map(|c| if is_unsafe_char(c) { '?' } else { c }).collect();
     if s.chars().nth(max).is_some() {
         out.push('…');
     }
@@ -624,6 +626,7 @@ mod tests {
     #[test]
     fn cleans_text() {
         assert_eq!(clean("a\u{1b}[0m\nb", 100), "a?[0m?b");
+        assert_eq!(clean("a\u{202e}b\u{200b}c\u{85}", 100), "a?b?c?");
         assert_eq!(clean("abcdef", 3), "abc…");
         assert_eq!(sanitise_name("my helper/v2"), "my_helper_v2");
         assert_eq!(sanitise_name(""), "unnamed");

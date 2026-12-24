@@ -55,9 +55,9 @@ pub fn fuzz_acvp(data: &[u8]) {
 }
 
 /// Text from an out-of-process provider as it reaches a report: no control
-/// characters, and at most `max_chars` characters.
+/// or invisible characters, and at most `max_chars` characters.
 fn printable(what: &str, s: &str, max_chars: usize) {
-    assert!(!s.chars().any(char::is_control), "{what} has control characters: {s:?}");
+    assert!(!s.chars().any(aegisq_core::untrusted::is_unsafe_char), "{what} has control or invisible characters: {s:?}");
     assert!(s.chars().count() <= max_chars, "{what} is longer than {max_chars} characters: {s:?}");
 }
 

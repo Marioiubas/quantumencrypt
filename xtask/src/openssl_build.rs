@@ -152,6 +152,21 @@ fn step(cmd: &mut Command) -> Result<(), String> {
     }
 }
 
+/// Whether `prefix` holds the OpenSSL pinned in `pins`, as [`build`] left
+/// it: its stamp names the version and the tarball's SHA-256, and the
+/// installed program reports that version.
+pub fn check_pinned(prefix: &Path, pins: &Path) -> Result<(), String> {
+    let (version, sha256) = read_pins(pins)?;
+    let stamp = fs::read_to_string(prefix.join(STAMP_FILE)).unwrap_or_default();
+    if stamp.trim_end_matches('\n') != format!("openssl {version} {sha256}") {
+        return Err(format!("{} is not the pinned OpenSSL {version} built by cargo xtask openssl-build", prefix.display()));
+    }
+    match run_openssl(prefix, &["version"]) {
+        Some(v) if v.starts_with(&format!("OpenSSL {version} ")) => Ok(()),
+        v => Err(format!("{}/bin/openssl reports '{}', not OpenSSL {version}", prefix.display(), v.unwrap_or_default())),
+    }
+}
+
 /// Builds (or reuses) the pinned OpenSSL into `opts.prefix` and returns it.
 pub fn build(opts: &Opts, log: &mut dyn Write) -> Result<PathBuf, String> {
     let say = |log: &mut dyn Write, m: &str| {
