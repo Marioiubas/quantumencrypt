@@ -39,7 +39,7 @@ password_env = "AEGISQ_DMZ_PASS"  # never the credentials themselves
 
 | Key | Required | Meaning |
 |---|---|---|
-| `host` | yes | One host name (labels of letters, digits and inner hyphens, at most 253 characters) or one IPv4 or IPv6 address (an IPv6 address may be written in brackets). Compared in lower case; an IP address is kept in its canonical spelling (RFC 5952 for IPv6), so `2001:DB8:0:0::A` and `2001:db8::a` are one endpoint, and a request matches whichever spelling it uses. |
+| `host` | yes | One host name (labels of letters, digits and inner hyphens, at most 253 characters) or one IPv4 or IPv6 address (an IPv6 address may be written in brackets). Compared in lower case; an IP address is kept in its canonical spelling (RFC 5952 for IPv6), so `2001:DB8:0:0::A` and `2001:db8::a` are one endpoint, and a request matches whichever spelling it uses. An IPv4-mapped IPv6 address (`::ffff:10.0.0.5`) is that IPv4 address (`10.0.0.5`), which is where a connection to it goes. |
 | `port` | yes | 1 to 65535. |
 | `protocol` | yes | One of the protocol values below. |
 | `address` | no | An IPv4 or IPv6 address: the only address the probe contacts for this target (the *pin*). |
@@ -49,23 +49,31 @@ Rejected when the file is loaded (exit code 2, nothing contacted):
 - wildcards (`*`), CIDR ranges, URLs, paths, or anything else that is not one
   host name or one address;
 - port 0;
-- an `address` that is not an IP address, or is unspecified (`0.0.0.0`, `::`)
-  or multicast (and `255.255.255.255`);
+- an `address` that is not an IP address;
+- a `host` or `address` that is an IP address but does not name one host:
+  unspecified (`0.0.0.0`, `::`), multicast, or `255.255.255.255`, also when
+  written as an IPv4-mapped IPv6 address;
 - an `address` that differs from `host` when `host` is itself an IP address;
 - a `proxy` that does not name a `[[proxy]]` entry of the same file;
 - the same `protocol://host:port` listed twice with a different `address` or
   `proxy` (an identical repeat is accepted and counted once);
 - a file with no targets.
 
+The error names the entry, or the line and column, and what was expected
+there. It does not repeat the value found, since a credential written in the
+wrong place is a likely mistake. Only a proxy's name, an address that
+contradicts an address used as `host`, and an unknown key that looks like a
+key (at most 24 lower-case letters, `_` and `-`) are shown.
+
 ### Protocol values
 
 | Value | What the probe does | Since |
 |---|---|---|
-| `tls` | TLS 1.3 and 1.2 handshakes with rustls ([ARCHITECTURE.md](ARCHITECTURE.md)); since 0.8, also one fixed TLS 1.0 and one TLS 1.1 ClientHello, reading only the ServerHello | 0.1 |
+| `tls` | Six TLS handshakes with rustls ([ARCHITECTURE.md](ARCHITECTURE.md)), then one fixed TLS 1.2 ClientHello, reading only the ServerHello; since 0.8, also one fixed TLS 1.0 and one TLS 1.1 ClientHello, read the same way | 0.1 |
 | `ssh` | SSH version banner, then reads the server's KEXINIT; never completes a key exchange | 0.1 |
-| `smtp-starttls` | On every connection: reads the greeting, sends exactly `EHLO aegisq-probe\r\n` and, only if the EHLO reply advertises STARTTLS, exactly `STARTTLS\r\n`; after a `220` reply, the `tls` handshakes. Nothing else is sent in plain text | 0.8 |
-| `ldap-starttls` | On every connection: sends exactly the 31-byte StartTLS ExtendedRequest, message ID 1 (hex `30 1d 02 01 01 77 18 80 16` followed by the ASCII OID `1.3.6.1.4.1.1466.20037`), and reads one LDAPMessage with a bounded BER parser; after an ExtendedResponse to message ID 1 with result code 0, the `tls` handshakes. Any other result code, or a notice of disconnection, is reported as `STARTTLS refused`. Nothing else is sent in plain text: no bind, no search | 0.8 |
-| `postgres-starttls` | On every connection: sends exactly the 8-byte SSLRequest (hex `00 00 00 08 04 d2 16 2f`) and reads one byte; after `S`, the `tls` handshakes. `N`, or an ErrorResponse, is reported as `STARTTLS refused`. Nothing else is sent in plain text: no startup message, user or database name | 0.8 |
+| `smtp-starttls` | On every connection: reads the greeting, sends exactly `EHLO aegisq-probe\r\n` and, only if the EHLO reply advertises STARTTLS, exactly `STARTTLS\r\n`; after a `220` reply, the `tls` handshakes and TLS 1.2 ClientHello. Nothing else is sent in plain text | 0.8 |
+| `ldap-starttls` | On every connection: sends exactly the 31-byte StartTLS ExtendedRequest, message ID 1 (hex `30 1d 02 01 01 77 18 80 16` followed by the ASCII OID `1.3.6.1.4.1.1466.20037`), and reads one LDAPMessage with a bounded BER parser; after an ExtendedResponse to message ID 1 with result code 0, the `tls` handshakes and TLS 1.2 ClientHello. Any other result code, or a notice of disconnection, is reported as `STARTTLS refused`. Nothing else is sent in plain text: no bind, no search | 0.8 |
+| `postgres-starttls` | On every connection: sends exactly the 8-byte SSLRequest (hex `00 00 00 08 04 d2 16 2f`) and reads one byte; after `S`, the `tls` handshakes and TLS 1.2 ClientHello. `N`, or an ErrorResponse, is reported as `STARTTLS refused`. Nothing else is sent in plain text: no startup message, user or database name | 0.8 |
 
 For the three STARTTLS protocols, data that arrives together with the
 server's go-ahead, before the probe's ClientHello, is refused rather than
@@ -91,7 +99,12 @@ key is rejected with an error that does not repeat its value. The values of the
 named environment variables are read only when a target is about to be
 contacted through the proxy (once per target, held in memory only while that
 target is probed), and never appear in reports, warnings or the audit log;
-only the proxy's `name` does. If a named variable is unset, not UTF-8, empty
+only the proxy's `name` does. If the proxy or the target sends them back (in a
+banner, an error text, a certificate name or an algorithm name), they are
+replaced with `[REDACTED]`: each value in full, and any part of at least 8
+characters, whatever the case. A value of fewer than 4 characters is replaced
+only as a word of its own, and an encoded or reversed copy is not recognised.
+If a named variable is unset, not UTF-8, empty
 or longer than 255 bytes, the target is not contacted (outcome `skipped`) and
 nothing is sent to the proxy; the warning says which key's variable is at
 fault without naming the variable or its value. RFC 1929 sends the username
@@ -119,7 +132,19 @@ For each target the probe contacts exactly one IP address:
    `host` (`getaddrinfo` order). The name is resolved once per target, before
    the first connection, and every connection for that target goes to that
    address. When the connection to it fails, the probe reports the target as
-   unreachable; it never tries a second address.
+   unreachable; it never tries a second address. An answer that would be
+   refused as a pin (`0.0.0.0`, a multicast address) makes the target
+   `unresolved`.
+
+Everything done for one target, from resolving its name to the last reply,
+must finish within four timeouts (`--timeout`). A lookup that takes longer
+makes the target `unresolved`. The operating system's resolver cannot be
+interrupted, so the lookup goes on in the background until it returns or the
+run ends; once 64 lookups of a run are left waiting, further names are not
+looked up and their targets are `unresolved`. A target whose budget runs out
+during its TLS 1.2 and 1.3 checks is `failed` and nothing about it is
+reported; when it runs out during the TLS 1.0 and 1.1 checks, these are
+reported as not determined.
 
 `host`, not the address, is sent as the TLS server name (SNI) unless `host` is
 an IP address.
@@ -189,13 +214,13 @@ rewritten.
 |---|---|
 | `timestamp` | RFC 3339 UTC time the line was written (the real clock, also under `SOURCE_DATE_EPOCH`) |
 | `user` | The operating-system user from the `USER` (or `USERNAME`) environment variable, or `null`. Reported by the environment, not authenticated |
-| `target` | `protocol://host:port`, as in reports, or the refused request as given (redacted and capped like evidence) |
+| `target` | `protocol://host:port`, as in reports, or the refused request (known kinds of tokens masked, at most 256 characters) |
 | `address` | The IP address contacted (through a proxy: the address the proxy was asked to connect to), or `null` when none was (skipped, refused, unresolved, or resolved by a proxy) |
 | `resolved_by` | `pin`, `literal` (`host` is an address), `dns`, `proxy`, or `null` |
 | `proxy` | The proxy entry's `name`, or `null` |
 | `proxy_address` | The one IP address of the proxy the probe connected to, or `null` (since 0.8, 08-05) |
-| `outcome` | `attempt` (about to contact `address`; a final line follows unless the run was interrupted), `ok` (at least one handshake or KEXINIT succeeded), `failed` (connected, but no handshake succeeded), `unreachable` (the TCP connection failed, or the proxy did not connect to the target), `unresolved` (the name, or the proxy's name, resolved to no address), `skipped` (not contacted: the proxy's credential variables are unusable), or `refused` (not in the allow-list) |
-| `detail` | A redacted reason, or `null` |
+| `outcome` | `attempt` (about to contact `address`; a final line follows unless the run was interrupted), `ok` (at least one handshake or KEXINIT succeeded), `failed` (connected, but no handshake succeeded; a TLS 1.2 ServerHello or a certificate it did send is still reported), `unreachable` (the TCP connection failed, or the proxy did not connect to the target), `unresolved` (the name, or the proxy's name, resolved to no usable address, or not in time), `skipped` (not contacted: the proxy's credential variables are unusable), or `refused` (not in the allow-list) |
+| `detail` | The reason, with secrets masked and control characters removed, or `null` |
 
 Credentials never appear in the audit log.
 
@@ -210,4 +235,8 @@ Credentials never appear in the audit log.
   Files from earlier versions load unchanged
   (`tests/compat/v0.4.0/allow-list.toml`).
 - Unreleased: the 1 MiB, 4,096-target and 64-proxy limits (code review of
-  2026-12-14, AQ-13).
+  2026-12-14, AQ-13). A `host` that names no single host is refused, as an
+  `address` already was; an IPv4-mapped IPv6 address is its IPv4 address, in
+  findings, too; error texts do not repeat values; name resolution counts
+  towards the time budget (AI review of 2026-12-23, U6). An allow-list that
+  names real hosts loads as before.
