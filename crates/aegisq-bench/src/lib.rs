@@ -66,9 +66,10 @@ pub struct Loaded {
     /// SHA-256 it gives, and there was no other set (AQ-15). Without one,
     /// nothing ties the sets to a source.
     pub manifest_checked: bool,
-    /// `*.json` files that do not look like a vector set and were not
-    /// loaded. An emptied or damaged set looks the same, so a caller names
-    /// them.
+    /// What was not loaded: `*.json` files that do not look like a vector
+    /// set, directories that hold `.json` files, and names that end in
+    /// `.json` with other letter case. An emptied or damaged set, or one in
+    /// the wrong place, looks the same, so a caller names them.
     pub left_out: Vec<PathBuf>,
 }
 
@@ -84,10 +85,22 @@ pub struct Loaded {
 pub fn load_dir(dir: &Path) -> Result<Loaded, String> {
     let reading = |e: std::io::Error| format!("reading {}: {e}", dir.display());
     let mut entries = Vec::new();
+    let mut left_out = Vec::new();
+    let any_case = |p: &Path| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json"));
     for e in std::fs::read_dir(dir).map_err(reading)? {
         let path = e.map_err(reading)?.path();
+        if path.is_dir() {
+            // One level: sets are not looked for, only not lost in silence.
+            let inside = std::fs::read_dir(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+            if inside.filter_map(Result::ok).any(|e| any_case(&e.path())) {
+                left_out.push(path);
+            }
+            continue;
+        }
         if path.extension().is_some_and(|x| x == "json") && path.file_name().is_some_and(|n| n != "MANIFEST.json") {
             entries.push(path);
+        } else if any_case(&path) && path.extension().is_some_and(|x| x != "json") {
+            left_out.push(path);
         }
     }
     let manifest_path = dir.join("MANIFEST.json");
@@ -98,7 +111,6 @@ pub fn load_dir(dir: &Path) -> Result<Loaded, String> {
     };
     entries.sort();
     let mut sets = Vec::new();
-    let mut left_out = Vec::new();
     for path in &entries {
         let bytes = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -129,7 +141,20 @@ pub fn load_dir(dir: &Path) -> Result<Loaded, String> {
     if sets.is_empty() {
         return Err(format!("{} holds no ACVP vector sets (*.json with testGroups)", dir.display()));
     }
+    left_out.sort();
+    if let (Some(_), Some(path)) = (&manifest, left_out.iter().find(|p| holds_vectors(p))) {
+        return Err(format!("{} looks like a vector set and is not one that MANIFEST.json lists", path.display()));
+    }
     Ok(Loaded { sets, manifest_checked: manifest.is_some(), left_out })
+}
+
+/// Whether `path`, or a file in it, holds something like a vector set.
+fn holds_vectors(path: &Path) -> bool {
+    let set = |p: &Path| std::fs::read(p).is_ok_and(|b| b.windows(12).any(|w| w == b"\"testGroups\""));
+    match std::fs::read_dir(path) {
+        Ok(files) => files.filter_map(Result::ok).any(|e| e.path().is_file() && set(&e.path())),
+        Err(_) => set(path),
+    }
 }
 
 /// The sets a manifest lists: file stem and SHA-256.

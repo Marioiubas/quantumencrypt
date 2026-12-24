@@ -147,6 +147,17 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
     for name in default {
         eprintln!("aegisq: warning: no known-answer test ran for the provider {name}: every case was skipped");
     }
+    // One that passes most of its cases can leave out just those it would
+    // fail, such as the signatures that must be refused (U78b-10).
+    for (name, skipped, ran) in report.partly_run_providers() {
+        let named = a.providers.iter().any(|p| p == name) || external.as_ref().is_some_and(|e| Provider::name(e) == name);
+        if named {
+            eprintln!(
+                "aegisq: warning: the provider {name} answered {skipped} of {} case(s) as unsupported; they were not tested",
+                skipped + ran
+            );
+        }
+    }
     if !asked.is_empty() {
         bail!("no known-answer test ran for the provider {}: every case was skipped", asked.join(", "));
     }

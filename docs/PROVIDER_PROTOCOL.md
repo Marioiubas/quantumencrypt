@@ -84,9 +84,9 @@ Each of these is a failure of the case, and stops the provider: every later case
 - the program exits or closes its standard output;
 - no response within the timeout;
 - a line longer than 1 MiB, a line that is not UTF-8, or output that ends in the middle of a line;
-- a line that is not a JSON object of one of the three shapes, has a field not listed here, or answers a different `id`.
+- a line that is not a JSON object of one of the three shapes, has a field not listed here, repeats a key at any depth, or answers a different `id`.
 
-A provider that answers every case *unsupported* was not tested: AegisQ writes the report and exits with status 2, whatever the built-in providers beside it passed.
+A provider that answers every case *unsupported* was not tested: AegisQ writes the report and exits with status 2, whatever the built-in providers beside it passed. One that answers some of them so is named in a warning on standard error with their number; the exit status does not change, so look at which ones they are.
 
 A well-formed `ok` response whose outputs are wrong (a missing or extra output, a value of the wrong type, invalid hex) fails that case only. AegisQ exits with status 1 when any case failed. A program that cannot be started at all is a usage error (exit 2).
 

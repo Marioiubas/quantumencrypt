@@ -106,6 +106,34 @@ pub fn is_object(document: &[u8]) -> bool {
     document.trim_ascii_start().first() == Some(&b'{')
 }
 
+/// `e` without anything of the document. serde quotes the value it did not
+/// expect, in full: in a CBOM that can be key material in the wrong field.
+/// What it expected instead, and the names of fields, are AegisQ's own words.
+pub fn json_error(e: &serde_json::Error) -> String {
+    use serde_json::error::Category;
+    let text = e.to_string();
+    let ours = ["missing field `", "duplicate field `"].iter().any(|p| text.starts_with(p));
+    let what = match e.classify() {
+        _ if ours => return text,
+        Category::Io => "it could not be read".to_string(),
+        Category::Eof => "the JSON ends too early".to_string(),
+        Category::Syntax => "it is not valid JSON".to_string(),
+        _ if text.starts_with("unknown field `") => "a field that the format does not define".to_string(),
+        // The last ", expected " is serde's: the value it quotes comes first.
+        Category::Data => match text.rsplit_once(", expected ") {
+            Some((_, tail)) => {
+                let tail = tail.split(" at line ").next().unwrap_or_default();
+                format!("a value of another kind stands where {tail} is expected")
+            }
+            None => "a value is not of the expected kind".to_string(),
+        },
+    };
+    if e.line() == 0 {
+        return what;
+    }
+    format!("{what} at line {} column {}", e.line(), e.column())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

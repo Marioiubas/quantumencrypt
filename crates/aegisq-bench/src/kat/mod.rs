@@ -125,6 +125,16 @@ impl KatReport {
         self.providers.iter().map(|p| p.name.as_str()).filter(move |n| !ran(n))
     }
 
+    /// The providers that skipped some of their cases and ran others, with
+    /// the numbers of both.
+    pub fn partly_run_providers(&self) -> impl Iterator<Item = (&str, usize, usize)> {
+        self.providers.iter().filter_map(|p| {
+            let (skipped, ran): (Vec<&CaseResult>, Vec<_>) =
+                self.results.iter().filter(|r| r.provider == p.name).partition(|r| matches!(r.verdict, Verdict::Skip(_)));
+            (!skipped.is_empty() && !ran.is_empty()).then_some((p.name.as_str(), skipped.len(), ran.len()))
+        })
+    }
+
     pub fn failures(&self) -> impl Iterator<Item = &CaseResult> {
         self.results.iter().filter(|r| matches!(r.verdict, Verdict::Fail(_)))
     }
@@ -226,7 +236,7 @@ pub fn check_runnable(sets: &[(String, VectorSet)]) -> Result<(), String> {
     let refused: Vec<String> = sets
         .iter()
         .filter(|(_, s)| !RUNNABLE.contains(&(s.algorithm.as_str(), s.mode.as_str())))
-        .map(|(src, s)| format!("{} ({src})", s.label()))
+        .map(|(src, s)| format!("{} ({src})", s.shown_label()))
         .collect();
     if refused.is_empty() {
         Ok(())

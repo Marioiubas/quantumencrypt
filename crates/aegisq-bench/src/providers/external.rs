@@ -19,6 +19,7 @@ use crate::hex;
 use crate::provider::{
     Answer, DsaInterface, DsaParam, KemParam, Provider, SignInput, SlhInterface, SlhParam, SlhSignInput, SlhVerifyInput, VerifyInput,
 };
+use aegisq_core::one_reading;
 use aegisq_core::untrusted::is_unsafe_char;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -193,7 +194,13 @@ pub(crate) enum Reply {
 
 /// Parse one response line for request `id`.
 pub(crate) fn parse_reply(line: &str, id: u64) -> Result<Reply, String> {
-    let e: Envelope = serde_json::from_str(line).map_err(|e| format!("malformed response: {e}"))?;
+    // The derived reader would also take the fields as a list, and the last
+    // of two outputs with one name.
+    if !one_reading::is_object(line.as_bytes()) {
+        return Err("malformed response: it is not a JSON object".into());
+    }
+    one_reading::check(line.as_bytes()).map_err(|why| format!("malformed response: {why}"))?;
+    let e: Envelope = serde_json::from_str(line).map_err(|e| format!("malformed response: {}", one_reading::json_error(&e)))?;
     if e.id != id {
         return Err(format!("malformed response: answered request {} while {id} was waiting", e.id));
     }

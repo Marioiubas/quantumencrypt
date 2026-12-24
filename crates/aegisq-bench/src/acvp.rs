@@ -1,7 +1,10 @@
 //! NIST ACVP vector sets, as published in `internalProjection.json`
 //! (prompts and expected results in one file).
 
-use serde::Deserialize;
+use aegisq_core::one_reading;
+use aegisq_core::untrusted::safe_name;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
@@ -10,7 +13,7 @@ pub struct VectorSet {
     pub algorithm: String,
     pub mode: String,
     pub revision: String,
-    #[serde(rename = "testGroups")]
+    #[serde(rename = "testGroups", deserialize_with = "groups")]
     pub groups: Vec<Group>,
 }
 
@@ -40,10 +43,25 @@ pub struct Group {
     pub tests: Vec<Map<String, Value>>,
 }
 
+/// The groups, each read from an object: the derived reader would also take
+/// a list of its fields in order.
+fn groups<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Group>, D::Error> {
+    let raw = Vec::<Map<String, Value>>::deserialize(d)?;
+    raw.into_iter().map(|g| Group::deserialize(Value::Object(g)).map_err(D::Error::custom)).collect()
+}
+
 impl VectorSet {
     /// Parse and check a vector set: see [`VectorSet::check`].
     pub fn from_json(s: &str) -> Result<Self, String> {
-        let set: VectorSet = serde_json::from_str(s).map_err(|e| format!("not an ACVP internalProjection vector set: {e}"))?;
+        // A set with two readings, or with lists where the format has
+        // objects, was not published by NIST, and what the harness would
+        // test is not what a reader of the file sees.
+        let not = |why: String| format!("not an ACVP internalProjection vector set: {why}");
+        if !one_reading::is_object(s.as_bytes()) {
+            return Err(not("it is not a JSON object".into()));
+        }
+        one_reading::check(s.as_bytes()).map_err(|why| not(why.to_string()))?;
+        let set: VectorSet = serde_json::from_str(s).map_err(|e| not(one_reading::json_error(&e)))?;
         set.check()?;
         Ok(set)
     }
@@ -56,14 +74,14 @@ impl VectorSet {
     /// and every pre-hash case naming its hash.
     fn check(&self) -> Result<(), String> {
         if self.groups.is_empty() {
-            return Err(format!("{} has no test groups", self.label()));
+            return Err(format!("{} has no test groups", self.shown_label()));
         }
         let mut tg_ids = BTreeSet::new();
         let mut tc_ids = BTreeSet::new();
         for g in &self.groups {
-            let at = |m: String| format!("{} test group {}: {m}", self.label(), g.tg_id);
+            let at = |m: String| format!("{} test group {}: {m}", self.shown_label(), g.tg_id);
             if !tg_ids.insert(g.tg_id) {
-                return Err(format!("{}: tgId {} appears more than once", self.label(), g.tg_id));
+                return Err(format!("{}: tgId {} appears more than once", self.shown_label(), g.tg_id));
             }
             if g.tests.is_empty() {
                 return Err(at("has no test cases".into()));
@@ -93,8 +111,8 @@ impl VectorSet {
         let pre_hash = g.pre_hash.as_deref().ok_or("has no preHash")?;
         match (interface, pre_hash) {
             ("internal", "none") | ("external", "pure" | "preHash") => {}
-            ("internal" | "external", _) => return Err(format!("preHash '{pre_hash}' does not fit signatureInterface '{interface}'")),
-            _ => return Err(format!("signatureInterface '{interface}' is neither internal nor external")),
+            ("internal" | "external", _) => return Err("its preHash does not fit its signatureInterface".into()),
+            _ => return Err("its signatureInterface is neither internal nor external".into()),
         }
         if ml_dsa && g.external_mu.ok_or("has no externalMu")? && interface != "internal" {
             return Err("externalMu is only for the internal interface".into());
@@ -110,7 +128,7 @@ impl VectorSet {
             let named = hash.and_then(Value::as_str).filter(|h| !h.is_empty() && *h != "none");
             let fits = if pre_hash == "preHash" { named.is_some() } else { named.is_none() && hash.is_none_or(Value::is_string) };
             if !fits {
-                return Err(format!("tcId {}: hashAlg does not fit preHash '{pre_hash}'", Case(t).tc_id()));
+                return Err(format!("tcId {}: hashAlg does not fit the group's preHash", Case(t).tc_id()));
             }
         }
         Ok(())
@@ -124,13 +142,18 @@ impl VectorSet {
         }
         match g.function.as_deref().ok_or("has no function")? {
             "encapsulation" | "decapsulation" | "encapsulationKeyCheck" | "decapsulationKeyCheck" => Ok(()),
-            f => Err(format!("function '{f}' is not one the harness can run")),
+            _ => Err("its function is not one the harness can run".into()),
         }
     }
 
     /// `ML-KEM keyGen`, `ML-DSA sigVer`, ...
     pub fn label(&self) -> String {
         format!("{} {}", self.algorithm, self.mode)
+    }
+
+    /// [`VectorSet::label`] for an error: the file may be no vector set.
+    pub fn shown_label(&self) -> String {
+        safe_name(&self.label())
     }
 
     pub fn cases(&self) -> usize {

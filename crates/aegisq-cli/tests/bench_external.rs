@@ -55,6 +55,8 @@ fn go_mlkem_helper_end_to_end() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("external:go-mlkem") && text.contains("crypto/mlkem (out-of-process)"), "{text}");
     assert!(text.contains("external:go-mlkem: ML-KEM encapsulation: Encapsulate draws its own randomness"), "{text}");
+    // And standard error says that a part was not tested (U78b-10).
+    assert!(stderr(&out).contains("the provider external:go-mlkem answered"), "{}", stderr(&out));
 }
 
 #[cfg(unix)]

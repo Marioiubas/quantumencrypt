@@ -200,3 +200,65 @@ fn a_json_file_left_out_is_named() {
     let left_out: Vec<String> = loaded.left_out.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
     assert_eq!(left_out, ["b.json", "notes.json"]);
 }
+
+/// A set that names a file by another case, or lies one directory deeper,
+/// dropped out of the run unseen (U78b-10).
+#[test]
+fn a_set_in_the_wrong_place_is_named_or_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.json"), SET).unwrap();
+    std::fs::write(dir.path().join("c.JSON"), SET).unwrap();
+    std::fs::create_dir(dir.path().join("more")).unwrap();
+    std::fs::write(dir.path().join("more/b.json"), SET).unwrap();
+    std::fs::create_dir(dir.path().join("other")).unwrap();
+    std::fs::write(dir.path().join("other/readme.txt"), "text").unwrap();
+    let load = || aegisq_bench::load_dir(dir.path());
+    let loaded = load().unwrap();
+    assert_eq!(loaded.sets.len(), 1);
+    let left_out: Vec<String> = loaded.left_out.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert_eq!(left_out, ["c.JSON", "more"]);
+
+    // With a manifest, a set it does not list is refused wherever it is.
+    let sha = hex(digest(&SHA256, SET.as_bytes()).as_ref());
+    std::fs::write(dir.path().join("MANIFEST.json"), json!({"sets": {"a": {"sha256": sha}}}).to_string()).unwrap();
+    assert!(load().unwrap_err().contains("c.JSON"));
+    std::fs::remove_file(dir.path().join("c.JSON")).unwrap();
+    assert!(load().unwrap_err().contains("more"));
+    std::fs::write(dir.path().join("more/b.json"), "{}").unwrap();
+    assert_eq!(load().unwrap().sets.len(), 1);
+}
+
+/// A key given twice, or a list where the format has an object, reads as one
+/// thing here and as another elsewhere; and no error repeats the file.
+#[test]
+fn a_set_has_one_reading_and_errors_do_not_quote_it() {
+    let good = sig_ver(group(serde_json::from_str(EXTERNAL).unwrap(), json!([{"tcId": 1}])));
+    assert!(VectorSet::from_json(&good).is_ok());
+    let twice = good.replacen("\"tcId\":1", "\"tcId\":1,\"secret-a\":1,\"secret-a\":2", 1);
+    assert_ne!(twice, good);
+    let list = r#"["ML-KEM", "keyGen", "FIPS203", [{"tgId": 1, "testType": "AFT", "parameterSet": "ML-KEM-512", "tests": [{"tcId": 1}]}]]"#;
+    let group_list = r#"{"algorithm": "ML-KEM", "mode": "keyGen", "revision": "FIPS203",
+        "testGroups": [[1, "AFT", "ML-KEM-512", null, null, null, null, null, [{"tcId": 1}]]]}"#;
+    let field = |k: &str| {
+        let mut f: Value = serde_json::from_str(EXTERNAL).unwrap();
+        f[k] = json!("secret-b");
+        sig_ver(group(f, json!([{"tcId": 1}])))
+    };
+    let function = json!({"algorithm": "ML-KEM", "mode": "encapDecap", "revision": "FIPS203", "testGroups": [
+        {"tgId": 1, "testType": "AFT", "parameterSet": "ML-KEM-512", "function": "secret-c", "tests": [{"tcId": 1}]}]});
+    for text in [
+        twice.clone(),
+        list.into(),
+        group_list.into(),
+        field("signatureInterface"),
+        field("preHash"),
+        field("externalMu"),
+        function.to_string(),
+        good.replacen("\"tgId\":1", "\"tgId\":\"secret-d\"", 1),
+        format!("{good} secret-e"),
+    ] {
+        let e = VectorSet::from_json(&text).expect_err(&text);
+        assert!(!e.contains("secret"), "{e}");
+    }
+    refused(&twice, "repeat");
+}

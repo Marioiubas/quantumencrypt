@@ -359,6 +359,43 @@ fn an_error_answer_fails_and_an_unsupported_answer_skips() {
     assert!(skip.results.iter().all(|r| r.verdict == Verdict::Skip("not here".into())), "{:?}", skip.totals());
 }
 
+/// Answers the handshake, and every later request with the text of
+/// `answer(id)`, which need not be what a JSON library would write.
+struct Raw(fn(u64) -> String);
+
+impl Transport for Raw {
+    fn exchange(&mut self, request: &str) -> Result<String, String> {
+        let req: Value = serde_json::from_str(request).unwrap();
+        let id = req["id"].as_u64().unwrap();
+        Ok(if req["op"] == "hello" {
+            json!({ "id": id, "ok": true, "outputs": { "name": "raw", "about": "raw answers" } }).to_string()
+        } else {
+            (self.0)(id)
+        })
+    }
+}
+
+/// An output given twice counted with its last value, and an envelope could
+/// be a list (U78b-10). The error does not repeat the line.
+#[test]
+fn an_answer_has_one_reading() {
+    let answers: [(&str, fn(u64) -> String); 4] = [
+        ("an output twice", |id| format!(r#"{{"id":{id},"ok":true,"outputs":{{"secret-x":"00","secret-x":"01"}}}}"#)),
+        ("a field twice", |id| format!(r#"{{"id":{id},"unsupported":true,"reason":"secret-x","reason":"secret-y"}}"#)),
+        ("a list", |id| format!(r#"[{id},null,null,true,"secret-x",null]"#)),
+        ("a wrong type", |id| format!(r#"{{"id":{id},"unsupported":"secret-x","reason":"r"}}"#)),
+    ];
+    let mut sets = aegisq_bench::embedded();
+    sets.truncate(1);
+    for (what, answer) in answers {
+        let ext = External::with_transport("raw", Box::new(Raw(answer)));
+        let r = run(&sets, &[&ext]);
+        assert_eq!(r.totals().fail, r.results.len(), "{what}: {:?}", r.totals());
+        let why = ext.stopped().expect(what);
+        assert!(why.contains("malformed response") && !why.contains("secret"), "{what}: {why}");
+    }
+}
+
 /// Text from the helper reaches reports only cleaned of control characters
 /// and capped in length.
 #[test]

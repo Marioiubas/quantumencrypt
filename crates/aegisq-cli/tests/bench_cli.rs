@@ -134,3 +134,15 @@ fn a_named_provider_that_ran_nothing_is_an_error() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("no known-answer test ran for the provider aws-lc-rs"));
 }
+
+/// One that ran a part is named with the number of the others (U78b-10).
+#[test]
+fn a_named_provider_that_skipped_a_part_is_named() {
+    let out = aegisq(&["bench", "kat", "--provider", "aws-lc-rs"]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(err.contains("the provider aws-lc-rs answered") && err.contains("were not tested"), "{err}");
+    // Nobody asked for one that is there by default.
+    let out = aegisq(&["bench", "kat"]);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("were not tested"));
+}
