@@ -648,12 +648,16 @@ fn is_transport_stream(bytes: &[u8]) -> bool {
 }
 
 fn utf16_text(bytes: &[u8]) -> Option<String> {
-    let little = match bytes.get(..2)? {
-        [0xFF, 0xFE] => true,
-        [0xFE, 0xFF] => false,
+    let (little, bytes) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (true, rest),
+        [0xFE, 0xFF, rest @ ..] => (false, rest),
+        // A JSON object or list without the mark: its first two characters
+        // are ASCII, which tells the encoding (RFC 4627, section 3).
+        [b'{' | b'[', 0, 1..=0x7f, 0, ..] => (true, bytes),
+        [0, b'{' | b'[', 0, 1..=0x7f, ..] => (false, bytes),
         _ => return None,
     };
-    let units = bytes[2..].as_chunks::<2>().0.iter().map(|&c| if little { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) });
+    let units = bytes.as_chunks::<2>().0.iter().map(|&c| if little { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) });
     Some(char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect())
 }
 
@@ -870,7 +874,9 @@ fn scan_bytes_xref(
     // other lines (C34).
     let ssh_keys = || is_ssh_key_file(file_name) && material::has_ssh_key(&String::from_utf8_lossy(bytes));
     let terraform = || kms::terraform::is_source(file_name);
-    let nul = utf16_text(bytes).is_none() && is_binary(bytes) && !ssh_keys() && !terraform();
+    // Nor a JSON file: its readers say where it stops being JSON.
+    let json = || matches!(ext.as_deref(), Some("json" | "jsonc" | "jsonl" | "ndjson"));
+    let nul = utf16_text(bytes).is_none() && is_binary(bytes) && !ssh_keys() && !terraform() && !json();
     // Nor does it make a program one: interpreters and compilers take a NUL
     // in a comment. Its lines are matched, and the file is counted as not
     // read, as it may be text in an encoding AegisQ does not know.

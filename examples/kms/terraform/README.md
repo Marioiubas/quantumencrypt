@@ -15,6 +15,6 @@ aegisq scan examples/kms/terraform --include-tfstate    # also key specs from te
 | `tls.tf` | `tls_private_key`: RSA 4096 and Ed25519 |
 | `terraform.tfstate` | State holding a `tls_private_key`'s private key in three encodings, a KMS key, a database password and a sensitive output |
 
-Only allow-listed attributes are read: key spec, usage and rotation for AWS; purpose, rotation period and `version_template.algorithm` for Google Cloud; key type, size, curve and operations for Azure; and `algorithm`, `rsa_bits` and `ecdsa_curve` for `tls_private_key`. Every other value is dropped before a finding is built.
+Only allow-listed attributes are read: key spec, usage and rotation for AWS; purpose, rotation period and `version_template.algorithm` for Google Cloud (it holds for new versions of the key only, so at medium confidence), and in state the `algorithm` of a key version; key type, size, curve and operations for Azure; and `algorithm`, `rsa_bits` and `ecdsa_curve` for `tls_private_key`. Every other value is dropped before a finding is built.
 
 **No real secrets or key material.** Every secret is an `AEGISQ-FAKE-...` marker, and every private key body in the state file is the base64 of an `AEGISQ-FAKE-...-NOT-A-KEY` marker. `crates/aegisq-cli/tests/kms_terraform.rs` checks the findings, and that no marker, key body or its base64 reaches any output format, with and without `--include-tfstate`.

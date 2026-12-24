@@ -172,12 +172,17 @@ fn warnings(r: &Value) -> Vec<String> {
     r["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect()
 }
 
-const NAMES_ONLY: [&str; 2] = [
+const NAMES_ONLY: [&str; 3] = [
     "aws-list-keys.json: aws kms list-keys output names 2 keys but not their key specs; \
      run aws kms describe-key for each key to read them",
     "azure-key-list.json: az keyvault key list output names 2 keys but not their types; \
      run az keyvault key show for each key to read them",
+    PQ_TEMPLATE,
 ];
+/// `pq-pilot` has a post-quantum version template, which only new versions
+/// get: its versions may be of a classical algorithm (U4b-4).
+const PQ_TEMPLATE: &str = "gcp-keys.json: the version template of 1 key is post-quantum, which says nothing about the \
+     versions that exist; run gcloud kms keys versions list --format=json for each key to read them";
 
 #[test]
 fn fixture_exports_yield_key_spec_and_usage_findings_for_each_cloud() {
@@ -189,7 +194,13 @@ fn fixture_exports_yield_key_spec_and_usage_findings_for_each_cloud() {
     assert_eq!(r["stats"]["by_kind"]["kms-cli"], 6, "{}", r["stats"]);
 
     let f = r["findings"].as_array().unwrap();
-    let pq = f.iter().find(|f| f["algorithm"]["name"] == "ML-DSA-65").unwrap();
+    let from = |detector: &'static str| move |f: &&Value| f["algorithm"]["name"] == "ML-DSA-65" && f["detector"] == detector;
+    let template = f.iter().find(from("kms-cli.gcp")).unwrap();
+    assert_eq!(template["confidence"], "medium");
+    assert!(template["notes"].to_string().contains("only new versions get"), "{template}");
+    // The two lists of names and the post-quantum template.
+    assert_eq!(r["stats"]["skipped_unreadable"], 3, "{}", r["stats"]);
+    let pq = f.iter().find(from("kms-cli.aws")).unwrap();
     assert_eq!(pq["algorithm"]["status"], "quantum-resistant");
     assert_eq!(pq["confidence"], "high");
     let sm2 = f.iter().find(|f| f["evidence"].as_str().unwrap().contains("SM2")).unwrap();
@@ -336,7 +347,7 @@ fn exports_are_recognised_by_shape() {
     let kms: Vec<Row> = rows(&r).into_iter().filter(|r| r.1.starts_with("kms-cli.")).collect();
     assert_eq!(kms.len(), 5, "{kms:?}");
     assert!(kms.iter().all(|r| r.0 == "inventory-2026.json"), "{kms:?}");
-    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    assert_eq!(warnings(&r), [PQ_TEMPLATE.replace("gcp-keys", "inventory-2026")]);
     assert_eq!(r["stats"]["by_kind"]["kms-cli"], 1);
 }
 
