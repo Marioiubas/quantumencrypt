@@ -42,7 +42,16 @@ The record must show exactly one job `Fuzz <target>` of that run and attempt, at
 - **Hours measure effort.** They do not show that the code has no bugs.
 - **The nightly compiler and the harnesses are not part of the implementation digest.** The commit in each ledger names the harnesses; the compiler is in the job's log.
 
+## State on 2026-12-24
+
+533.74 hours are recorded and **0 of 888 qualify**. The AI review of 2026-12-23 asked for changes, and the owner approved them, so there is a third candidate, `4cfb921`, and the count starts again from zero ([docs/CANDIDATE.md](../docs/CANDIDATE.md)).
+
+- 184.09 hours are from the only run at the second candidate, `6ee797e` ([run 51435947601](https://github.com/Marioiubas/quantumencrypt/actions/runs/51435947601) at `2d38681`, 18,000 s a target). 179.84 of them qualified for it.
+- 36 targets ran without a crash. `kms_json` stopped on a check that was wrong, not on a fault of the parser: the check did not allow for the name of a member of a ZIP file in a warning. The input is `corpus/kms_json/regression-zip-member-label`.
+
 ## State on 2026-12-23
+
+This section and the next describe the first candidate and the step to the second.
 
 349.65 hours are recorded and **0 of 888 qualify**: hours count for one candidate only, and the fixes below make a new one. 325.38 of them qualified for the old candidate, `f8f01a7`. The owner listed `github-hosted` in `WORKERS.toml` on 2026-12-23.
 

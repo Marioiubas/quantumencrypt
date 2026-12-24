@@ -34,7 +34,7 @@ The check confirms that each cited test exists. It does not confirm that the tes
 | differential | Compared with an independent implementation or a reference model |
 | bounded | Every case of a stated finite universe ([FORMAL_VERIFICATION_PLAN.md](FORMAL_VERIFICATION_PLAN.md)) |
 | golden | Compared with a committed expected output |
-| fuzz | A `cargo fuzz` target. Hours run so far are in [fuzz/STATUS.md](../fuzz/STATUS.md): 349.65 hours recorded over 37 targets, of which none qualify for the new candidate ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and none has the 24 CPU-hours release 1.0 needs |
+| fuzz | A `cargo fuzz` target. Hours run so far are in [fuzz/STATUS.md](../fuzz/STATUS.md): 533.74 hours recorded over 37 targets, of which none qualify for the third candidate ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and none has the 24 CPU-hours release 1.0 needs |
 | mutation | The tests are run against generated broken versions of the code (section 2) |
 
 Paths: `cli/` is `crates/aegisq-cli`, `disc/` is `crates/aegisq-discovery`, `pol/` is `crates/aegisq-policy`, `probe/` is `crates/aegisq-probe`, `rep/` is `crates/aegisq-report`, `bench/` is `crates/aegisq-bench`, `core/` is `crates/aegisq-core`.

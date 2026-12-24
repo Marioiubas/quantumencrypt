@@ -1,14 +1,14 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the second candidate, of 2026-12-23. The owner approved fixing what the first fuzz campaign found, and then finalising this candidate. Written by the implementing agent. No independent review of it is recorded yet, and freezing it is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the third candidate, of 2026-12-24. An AI review of the second one on 2026-12-23 asked for changes in most gated files, and the owner answered: "fix everything that the reviewer found". Written by the implementing agent. This candidate has not been reviewed, and freezing it is not a review.
 
 | | |
 |---|---|
-| Implementation commit | `6ee797e44922af766a6e32a73dcf3fdc65fa283e26efb9b961a309372ea6df1f` (`dev/2.x`) |
-| Implementation digest | `beafe75adfa6105fc088ad8b4e08b84139be43a71725352a199b75c5079325b5` |
-| Files | 183 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
+| Implementation commit | `4cfb9218338a56154aec04c5b9b3787a27619890e1156a852be440da1fdd6785` (`dev/2.x`) |
+| Implementation digest | `f81f5077e57279ac19b3dd9962665214e7af5265e87837cfb83859b37626c409` |
+| Files | 191 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
 
-This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and the review packages that pin `6ee797e`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
+This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and the review packages that pin `4cfb921`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
 
 ## What is frozen
 
@@ -26,7 +26,7 @@ cargo xtask candidate
 
 It compares every frozen file with the list, and exits 1 on a changed, added or missing one. `scripts/verify.sh` and the CI lint job run it, so a change to the implementation fails both.
 
-The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-23 without the tool, from the files as committed at `6ee797e`, with `git show` and `sha256sum` only, and is the same.
+The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-24 without the tool, from the files as committed at `4cfb921`, with `git show` and `sha256sum` only, and is the same.
 
 ## Changing the implementation
 
@@ -44,7 +44,16 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | Candidate | Digest | Why it was replaced |
 |---|---|---|
 | `f8f01a7`, 2026-12-22 | `698d3d53…` | Four problems found by fuzzing and two by a search for slow inputs ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). Its 325.38 qualifying hours no longer count |
-| `6ee797e`, 2026-12-23 | `beafe75a…` | Current |
+| `6ee797e`, 2026-12-23 | `beafe75a…` | The AI review of 2026-12-23 ([its summary](review/ai/2026-12-23/SUMMARY.md)). Its 179.84 qualifying hours no longer count |
+| `4cfb921`, 2026-12-24 | `f81f5077…` | Current |
+
+## What is open in this candidate
+
+What was fixed, finding by finding, and what was not, is in [review/ai/2026-12-23/RESPONSE.md](review/ai/2026-12-23/RESPONSE.md). In short:
+
+- Four findings are not fixed here (U4-F1 to U4-F3, EXT-F3), because they also concern software of others. A small crafted `.tf` file can still keep a scan busy. Fixing them changes `vendor/`, so it makes a new candidate.
+- The corpus gate fails on two labels about the name `EdDSA`. Changing the labels or the baseline is for the owner.
+- `scripts/verify.sh`, without `--full`, passed before this pin was pushed. It does not run the corpus gate.
 
 ## Limits
 

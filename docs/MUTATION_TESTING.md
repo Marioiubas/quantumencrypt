@@ -138,7 +138,7 @@ Line numbers in the `resolve.rs` table of section 4 are those before the fix; `s
 
 ### engine.rs after the review of 2026-12-23: the changed functions only, 2026-12-24
 
-The fixes for the review rewrote much of the decision (every class, both layers, reroute targets judged as direct requests). The 162 mutants in the functions they changed (of 337 in the file) were run with `cargo mutants` directly, on `engine.rs` as of `9c99f53`, with the tests of `1710198`:
+The fixes for the review rewrote much of the decision (every class, both layers, reroute targets judged as direct requests). The 162 mutants in the functions they changed (of 337 in the file) were run with `cargo mutants` directly, on `engine.rs` as of `197d638`, with the tests of `2261bc8`:
 
 | | Mutants |
 |---|---|
