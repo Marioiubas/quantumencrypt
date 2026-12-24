@@ -89,45 +89,87 @@ fn invalid(msg: impl Into<String>) -> FixtureError {
 /// credential detector they stand for. They are deliberately broad: a
 /// false positive costs a rephrased fixture; a false negative commits a
 /// key. Every pattern is linear-time (`regex`).
+///
+/// A secret without a form of its own (the 40 characters of an AWS secret
+/// key alone, a word used as a password in a sentence, a key cut into
+/// pieces) is not recognised; a run that finds nothing says only that no
+/// known form is present.
+///
+/// Where a pattern has a group `v` it is the value assigned: one that is a
+/// class name is not a secret (a label map may say `"Secret" = "restricted"`).
 pub static CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     ("openssh-private-key", r"-----BEGIN OPENSSH PRIVATE KEY-----"),
-    ("private-key-pem", r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    (
+        "private-key-pem",
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|PuTTY-User-Key-File-[0-9]+\s*:|(?i:AGE-SECRET-KEY-1[A-Z0-9]{20,})",
+    ),
     ("aws-access-key-id", r"(?:^|[^A-Za-z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)[A-Z0-9]{16}(?:[^A-Za-z0-9]|$)"),
     ("jwt", r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     (
         "provider-api-key",
-        r"(?:^|[^A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|r8_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{35}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|xox[abprs]-[A-Za-z0-9-]{10,}|[sr]k_live_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,})",
+        concat!(
+            r"(?:^|[^A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|sk-or-v[0-9]-[A-Za-z0-9]{20,}",
+            r"|sk-[A-Za-z0-9]{32,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{40,}|r8_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{35}",
+            r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[0-9]-[A-Za-z0-9-]{10,}",
+            r"|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|pypi-AgE[A-Za-z0-9_-]{16,}",
+            r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}|ya29\.[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|dop_v1_[A-Za-z0-9]{40,}",
+            r"|hv[sbr]\.[A-Za-z0-9_-]{20,})",
+        ),
     ),
-    ("bearer-token", r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}"),
-    ("connection-string-password", r"[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@"),
+    ("bearer-token", r#"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}|\bauthorization["']?\s*[:=]\s*["']?basic\s+[A-Za-z0-9+/_-]{8,}"#),
+    ("connection-string-password", r"[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]*:[^\s@/]+@"),
     (
         "webhook-token",
         r"hooks\.slack\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+|discord(?:app)?\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+",
     ),
     (
         "code-secret-assignment",
-        r#"(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key)\s*[:=]\s*["']?[^\s"',;]{8,}"#,
+        concat!(
+            r"(?i)(?:^|[^A-Za-z0-9])(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret",
+            r#"|private[_-]?key|account[_-]?key|(?:secret|shared)[_-]?access[_-]?key)\\?["']?\s*[:=]\s*\\?["']?(?P<v>[^\s"',;\\]{8,})"#,
+        ),
     ),
-    ("dotenv", r"(?m)^\s*(?:export\s+)?[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\s*=\s*\S{8,}"),
+    ("dotenv", r"(?m)^\s*(?:export\s+)?[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)\s*[:=]\s*(?P<v>\S{8,})"),
 ];
 
 static SHAPE_RES: LazyLock<Vec<Regex>> =
     LazyLock::new(|| CREDENTIAL_SHAPES.iter().map(|(_, re)| Regex::new(re).expect("credential shape")).collect());
 
+/// Where `re`, a pattern of [`CREDENTIAL_SHAPES`], matches in `text`.
+fn shape_at<'t>(re: &'t Regex, text: &'t str) -> impl Iterator<Item = usize> + 't {
+    re.captures_iter(text).filter_map(|c| {
+        let class = c.name("v").is_some_and(|v| Class::ALL.iter().any(|k| k.label() == v.as_str().trim_matches(['"', '\''])));
+        c.get(0).filter(|_| !class).map(|m| m.start())
+    })
+}
+
+/// `text` without the characters that show as nothing, which would
+/// otherwise break a key up for the patterns but not for a reader.
+fn visible(text: &str) -> std::borrow::Cow<'_, str> {
+    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}');
+    if text.contains(hidden) {
+        text.replace(hidden, "").into()
+    } else {
+        text.into()
+    }
+}
+
 /// The names of the shapes `text` matches, in table order. Only names are
 /// returned: never the matched text.
 pub fn credential_shapes(text: &str) -> Vec<&'static str> {
-    CREDENTIAL_SHAPES.iter().zip(SHAPE_RES.iter()).filter(|(_, re)| re.is_match(text)).map(|((n, _), _)| *n).collect()
+    let text = visible(text);
+    CREDENTIAL_SHAPES.iter().zip(SHAPE_RES.iter()).filter(|(_, re)| shape_at(re, &text).next().is_some()).map(|((n, _), _)| *n).collect()
 }
 
 /// The 1-based lines of `text` where any shape matches, with the shape.
 fn credential_lines(text: &str) -> Vec<(usize, &'static str)> {
+    let text = visible(text);
     let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
     let line = |off: usize| starts.partition_point(|s| *s <= off);
     let mut out = BTreeSet::new();
     for ((name, _), re) in CREDENTIAL_SHAPES.iter().zip(SHAPE_RES.iter()) {
-        for m in re.find_iter(text).take(MAX_LIST) {
-            out.insert((line(m.start()), *name));
+        for at in shape_at(re, &text).take(MAX_LIST) {
+            out.insert((line(at), *name));
         }
     }
     out.into_iter().collect()
@@ -363,8 +405,7 @@ fn line_of(text: &str, offset: usize) -> usize {
 /// A TOML error by message and line only: `toml` would quote the source.
 fn toml_error(text: &str, e: &toml::de::Error) -> FixtureError {
     let at = e.span().map(|s| format!(" (line {})", line_of(text, s.start))).unwrap_or_default();
-    // The data-policy scrubber: a quoted piece is kept only when it comes
-    // from the schema, a number after "got" is dropped, the result capped.
+    // The texts of the data policy: chosen by the kind of the error.
     invalid(format!("{}{at}", super::format::scrub(e.message())))
 }
 
@@ -422,11 +463,7 @@ pub fn parse(bytes: &[u8]) -> Result<FixtureFile, FixtureError> {
             let list: Vec<String> = hits.iter().take(8).map(|(l, n)| format!("'{n}' on line {l}")).collect();
             format!("credential-shaped text ({})", list.join(", "))
         } else {
-            let list: Vec<String> = by_case
-                .iter()
-                .take(8)
-                .map(|(id, n)| if id == "(file)" { format!("'{n}' outside any case") } else { format!("'{n}' in case '{id}'") })
-                .collect();
+            let list: Vec<String> = by_case.iter().take(8).map(|(at, n)| format!("'{n}' {at}")).collect();
             format!("credential-shaped text ({})", list.join(", "))
         };
         return Err(FixtureError::Credential(msg));
@@ -467,7 +504,9 @@ pub fn parse(bytes: &[u8]) -> Result<FixtureFile, FixtureError> {
     Ok(FixtureFile { sha256, policy_sha256, cases })
 }
 
-/// Case ids whose string values match a credential shape, with the shape.
+/// Where a string value matches a credential shape, with the shape: a case
+/// by its id or, when that is not a valid id or is itself the match, by its
+/// number.
 fn cases_with_shapes(t: &toml::Table) -> Vec<(String, &'static str)> {
     fn strings<'a>(v: &'a toml::Value, out: &mut Vec<&'a str>) {
         match v {
@@ -490,10 +529,11 @@ fn cases_with_shapes(t: &toml::Table) -> Vec<(String, &'static str)> {
         names.extend(credential_shapes(s));
     }
     for n in names {
-        out.push(("(file)".to_string(), n));
+        out.push(("outside any case".to_string(), n));
     }
-    for c in t.get("case").and_then(toml::Value::as_array).into_iter().flatten() {
-        let id = c.get("id").and_then(toml::Value::as_str).filter(|i| valid_id(i)).unwrap_or("(no valid id)");
+    for (i, c) in t.get("case").and_then(toml::Value::as_array).into_iter().flatten().enumerate() {
+        let id = c.get("id").and_then(toml::Value::as_str).filter(|i| valid_id(i) && credential_shapes(i).is_empty());
+        let at = id.map_or_else(|| format!("in case number {}", i + 1), |id| format!("in case '{id}'"));
         let mut all = Vec::new();
         strings(c, &mut all);
         let mut names = BTreeSet::new();
@@ -501,7 +541,7 @@ fn cases_with_shapes(t: &toml::Table) -> Vec<(String, &'static str)> {
             names.extend(credential_shapes(s));
         }
         for n in names {
-            out.push((id.to_string(), n));
+            out.push((at.clone(), n));
         }
     }
     out

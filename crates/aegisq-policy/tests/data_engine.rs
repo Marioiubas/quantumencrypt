@@ -979,7 +979,13 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
             let flows = if d.rule() == engine::REROUTE_FAILED { Outcome::Deny } else { d.would_be };
             let ctx = || format!("policy {n}, case {i}: engine {d:?}\nreference {reference:?}\nfacts {f:?}");
             assert_eq!(flows, reference.outcome, "{}", ctx());
-            assert_eq!(d.waivers, reference.waivers, "{}", ctx());
+            if d.outcome == d.would_be {
+                assert_eq!(d.waivers, reference.waivers, "{}", ctx());
+            } else {
+                // `observe` and `warn` make the classes' outcomes equal, so
+                // the waivers of all of them are named.
+                assert!(reference.waivers.iter().all(|w| d.waivers.contains(w)), "{}", ctx());
+            }
             if d.outcome == d.would_be && d.rule() != engine::REROUTE_FAILED {
                 assert_eq!((&d.transforms, &d.reroute_to), (&reference.transforms, &reference.reroute_to), "{}", ctx());
             }
@@ -992,7 +998,8 @@ fn the_resolvers_reference_model_and_the_engine_agree_on_generated_facts_waivers
             }
             let unwaived =
                 resolve::reference_decision_parts(p, c.lowest_class, c.class, &parts, &f.destination, f.operation, f.as_of, None);
-            if reference.waivers.is_empty() && reference.outcome != unwaived.outcome {
+            let keeps = |id: &String| p.file.waiver.iter().any(|w| w.id == *id && w.loosens == format::Loosens::Destination);
+            if reference.outcome != unwaived.outcome && !reference.waivers.is_empty() && reference.waivers.iter().all(keeps) {
                 kept += 1;
             }
             // A flow waiver without categories that matches everything else
@@ -2386,9 +2393,16 @@ fn a_mode_waiver_that_does_not_lower_the_mode_is_not_exercised() {
 #[test]
 fn two_classes_rerouted_to_different_targets_deny_and_keep_both_rules() {
     // engine.rs:1428 `!=` → `==`: the higher class's rules were dropped from
-    // the reroute-failed decision.
-    let extra = "\n[[flow]]\nid = \"t-int-reroute\"\n\
-                 match = { class = [\"internal\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"anthropic-us\"\n\
+    // the reroute-failed decision. Each target accepts the request at both
+    // classes (F1), so that only their difference denies.
+    let extra = "\n[[destination]]\nid = \"internal-llm-2\"\nkind = \"internal-model\"\nprovider = \"self-hosted\"\napi = \"openai-chat\"\n\
+                 deployments = [\"corp-llm-8b\"]\nendpoints = [\"llm2.internal.corp.invalid:8443\"]\n\
+                 tls = { server_names = [\"llm2.internal.corp.invalid\"] }\nregion = \"eu-central\"\njurisdictions = [\"eu\"]\n\
+                 retention = \"days:0\"\ntraining_use = \"excluded-by-contract\"\ndeclared_by = \"Platform team\"\n\
+                 declared_on = 2026-11-30\nreview_by = 2027-11-30\n\
+                 \n[[flow]]\nid = \"t-any-to-2\"\nmatch = { categories = [\"pii\", \"uncategorised\"], destination = [\"internal-llm-2\"] }\noutcome = \"allow\"\n\
+                 \n[[flow]]\nid = \"t-int-reroute\"\n\
+                 match = { class = [\"internal\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm-2\"\n\
                  \n[[flow]]\nid = \"t-conf-reroute\"\n\
                  match = { class = [\"confidential\"], destination = [\"openai-eu-gpt\"] }\noutcome = \"reroute\"\nreroute_to = \"internal-llm\"\n\n[mode]";
     let p = org_with("\n[mode]", extra);
@@ -2515,7 +2529,11 @@ fn among_equal_flow_grants_the_first_applicable_waiver_in_the_file_is_recorded()
     assert_eq!(za.outcome, Outcome::Warn);
     assert_eq!(unattributed(&za), unattributed(&az));
     // Only the recorded one counts as exercised.
-    assert!(za.exercised.contains("z-warn") && !za.exercised.contains("a-warn"), "{:?}", za.exercised);
+    assert!(
+        za.exercised.contains(engine::Kind::Waiver, "z-warn") && !za.exercised.contains(engine::Kind::Waiver, "a-warn"),
+        "{:?}",
+        za.exercised
+    );
     // "First applicable": one out of scope is passed over wherever it is.
     let elsewhere = waiver("z-elsewhere", "flow", &grant("warn"), "project = \"support\"");
     for order in [[&elsewhere, &a], [&a, &elsewhere]] {

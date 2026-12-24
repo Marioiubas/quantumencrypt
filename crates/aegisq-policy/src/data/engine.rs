@@ -126,10 +126,9 @@
 //! lists the transform kind); it never feeds back into the decision.
 
 use super::format::{
-    Class, DataPolicy, Destination, Flow, Mode, OnExceed, Operation, Outcome, Tee, TransformKind, Waiver, CREDENTIALS_CATEGORY,
-    CREDENTIAL_DETECTORS, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
+    Class, DataPolicy, Destination, Flow, Mode, OnExceed, Operation, Outcome, Require, SourceBinding, Tee, TransformKind, Waiver,
+    CREDENTIALS_CATEGORY, CREDENTIAL_DETECTORS, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
-use globset::GlobBuilder;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use time::Date;
@@ -280,9 +279,65 @@ pub struct Decision {
     pub rules: Vec<String>,
     /// Waiver ids applied.
     pub waivers: Vec<String>,
-    /// Flows, limits, waivers and built-ins this decision exercised, including at a reroute target (for coverage).
+    /// What `would_be` would have carried, when `observe` or `warn` dropped a
+    /// transform or a reroute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub would_be_effects: Option<Effects>,
+    /// What this decision exercised, including at a reroute target, as
+    /// `(kind, id)` with the kinds of `Kind` (for coverage). A flow, a limit
+    /// and a waiver may share an id, so the id alone does not name one.
     #[serde(skip)]
-    pub exercised: BTreeSet<String>,
+    pub exercised: Exercised,
+}
+
+/// What a decision that `observe` or `warn` did not enforce would have
+/// carried.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Effects {
+    /// The reroute targets, sorted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reroute_to: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub obligations: Vec<Obligation>,
+}
+
+/// What an entry of [`Decision::exercised`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Flow,
+    Limit,
+    Waiver,
+    BuiltIn,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Flow => "flow",
+            Kind::Limit => "limit",
+            Kind::Waiver => "waiver",
+            Kind::BuiltIn => "built-in",
+        }
+    }
+}
+
+/// The rules, limits, waivers and built-ins one decision used.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Exercised(BTreeSet<(Kind, String)>);
+
+impl Exercised {
+    fn add(&mut self, kind: Kind, id: &str) {
+        self.0.insert((kind, id.to_string()));
+    }
+
+    /// Everything `other` used was used too.
+    pub fn extend(&mut self, other: &Exercised) {
+        self.0.extend(other.0.iter().cloned());
+    }
+
+    pub fn contains(&self, kind: Kind, id: &str) -> bool {
+        self.0.contains(&(kind, id.to_string()))
+    }
 }
 
 fn transform_label<S: serde::Serializer>(t: &[TransformKind], s: S) -> Result<S::Ok, S::Error> {
@@ -379,14 +434,9 @@ fn obligations_for(flows: &[&Flow], parts: &[ClassifiedPart]) -> Option<Vec<Obli
     Some(merge_obligations(out))
 }
 
-/// Whether `fl`'s match holds on a view of part `p`: its provenance, or one
-/// of its detections with the categories that detection adds.
+/// Whether `fl`'s match holds on a view of part `p` ([`ClassifiedPart::views`]).
 fn holds_on_part(fl: &Flow, p: &ClassifiedPart) -> bool {
-    view_matches(fl, &p.categories, &p.sources, &BTreeSet::new())
-        || p.detections.iter().any(|(d, adds)| {
-            let cats: BTreeSet<String> = p.categories.union(adds).cloned().collect();
-            view_matches(fl, &cats, &p.sources, &BTreeSet::from([d.clone()]))
-        })
+    p.views.iter().any(|v| view_matches(fl, &v.categories, &p.sources, &v.detected))
 }
 
 /// Whether flow `fl` applies to the request `r` at `d`. A flow is matched on
@@ -399,8 +449,8 @@ fn holds_on_part(fl: &Flow, p: &ClassifiedPart) -> bool {
 /// its own lifted that deny, against I-3 and I-22. A flow of any other
 /// outcome keeps matching the unions: a deny or a reroute so matched only
 /// adds restrictions.
-fn flow_applies(fl: &Flow, r: &Request, d: &Destination, op: Operation) -> bool {
-    flow_matches(fl, r, d, op) && (fl.outcome != Outcome::AllowWithTransform || r.parts.iter().any(|p| holds_on_part(fl, p)))
+fn flow_applies(fl: &Flow, r: &Request, class: Class, d: &Destination, op: Operation) -> bool {
+    flow_matches(fl, r, class, d, op) && (fl.outcome != Outcome::AllowWithTransform || r.parts.iter().any(|p| holds_on_part(fl, p)))
 }
 
 /// The kinds of `obligations`, combined.
@@ -476,16 +526,22 @@ pub fn required_builtins(policy: &DataPolicy) -> Vec<&'static str> {
 // ---------------------------------------------------------------------------
 // Classification
 
-/// The request as the flows see it at one class (see [`evaluate`]).
+/// The session taint as a detection of a part (see [`ClassifiedPart`]). It
+/// is not a detector's name, so no flow can name it: a flow that names
+/// detections matches nothing through it.
+pub const SESSION_TAINT: &str = "(session taint)";
+
+/// The request as one policy classifies it.
 #[derive(Clone, Debug)]
 struct Request {
-    /// The class the flows are judged at: a class between `provenance`
-    /// and the request's class.
+    /// The request's class: the highest of its parts and the session taint.
     class: Class,
     /// The request's class before any detector raised it.
     provenance: Class,
-    /// The lowest provenance class of a part (with the session taint's
-    /// class as a floor): the request is decided from here up.
+    /// The lowest class that bindings, labels and `default_class` alone give
+    /// a part: the request is decided from here up. An asserted label and
+    /// the session taint raise the class but not this one, so neither takes
+    /// away a class at which the policy would have denied.
     lowest: Class,
     /// The unions over the parts (the views' sets, without
     /// [`UNBOUND_SOURCE`]); used for matching, waivers, limits and the
@@ -497,22 +553,16 @@ struct Request {
     parts: Vec<ClassifiedPart>,
 }
 
-fn glob_match(globs: &[String], value: &str) -> bool {
-    globs
-        .iter()
-        .any(|g| g == value || GlobBuilder::new(g).literal_separator(false).build().is_ok_and(|g| g.compile_matcher().is_match(value)))
-}
-
-/// Whether a binding's match holds for a part's source: every key the
+/// Whether binding `b` of `p` matches a part's source: every key the
 /// binding gives is present in the source with a value one of its globs
 /// matches. A binding that gives no key matches nothing.
-fn binding_matches(m: &super::format::SourceMatch, s: &SourceFacts) -> bool {
+fn binding_matches(p: &DataPolicy, b: &SourceBinding, s: &SourceFacts) -> bool {
     let mut any = false;
-    for ((_, globs), value) in m.keys().iter().zip(s.values()) {
+    for ((_, globs), value) in b.matcher.keys().iter().zip(s.values()) {
         if let Some(globs) = globs {
             any = true;
             match value {
-                Some(v) if glob_match(globs, v) => {}
+                Some(v) if p.globs.matches(globs, v) => {}
                 _ => return false,
             }
         }
@@ -536,7 +586,7 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
     };
     let empty = [Part::default()];
     let parts: &[Part] = if f.parts.is_empty() { &empty } else { &f.parts };
-    let taint_cats: Vec<String> = f.session_taint.iter().flat_map(|t| t.categories.iter().cloned()).collect();
+    let taint: BTreeSet<String> = f.session_taint.iter().flat_map(|t| t.categories.iter().cloned()).collect();
     for part in parts {
         let mut provenance: Option<Class> = None;
         // The categories the part's provenance gives it; none makes it
@@ -544,7 +594,7 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
         let mut cats: BTreeSet<String> = BTreeSet::new();
         let mut sources: BTreeSet<String> = BTreeSet::new();
         if let Some(src) = &part.source {
-            for b in p.file.source.iter().filter(|b| binding_matches(&b.matcher, src)) {
+            for b in p.file.source.iter().filter(|b| binding_matches(p, b, src)) {
                 provenance = Some(provenance.map_or(b.class, |c| c.max(b.class)));
                 cats.extend(b.categories.iter().flatten().cloned());
                 sources.insert(b.id.clone());
@@ -554,18 +604,16 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
             provenance = Some(provenance.map_or(*c, |p| p.max(*c)));
         }
         let mut class = provenance.unwrap_or(default);
+        req.lowest = req.lowest.min(class);
         if asserter {
             if let Some(c) = part.asserted_label.as_ref().and_then(|l| map.and_then(|m| m.get(l))) {
                 class = class.max(*c);
             }
         }
         req.provenance = req.provenance.max(class);
-        req.lowest = req.lowest.min(class);
         if cats.is_empty() {
             cats.insert(UNCATEGORISED_CATEGORY.to_string());
         }
-        // The session taint colours every part of the request.
-        cats.extend(taint_cats.iter().cloned());
         req.sources.extend(sources.iter().cloned());
         if sources.is_empty() {
             sources.insert(UNBOUND_SOURCE.to_string());
@@ -586,18 +634,28 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
                 None => detections.push((d.detector.clone(), adds)),
             }
         }
+        // The session taint colours every part, as a detection does: it adds
+        // views and takes none away, so what the taint brings can never
+        // stand in for a category of the part itself (F16).
+        if !taint.is_empty() {
+            let tainted: Vec<_> = detections.iter().map(|(d, adds)| (d.clone(), adds.union(&taint).cloned().collect())).collect();
+            for t in tainted.into_iter().chain([(SESSION_TAINT.to_string(), taint.clone())]) {
+                if !detections.contains(&t) {
+                    detections.push(t);
+                }
+            }
+        }
         detections.sort();
         req.categories.extend(cats.iter().cloned());
         for (_, adds) in &detections {
             req.categories.extend(adds.iter().cloned());
         }
         req.class = req.class.max(class);
-        req.parts.push(ClassifiedPart { categories: cats, sources, detections });
+        req.parts.push(ClassifiedPart::new(cats, sources, detections));
     }
     if let Some(t) = &f.session_taint {
         req.class = req.class.max(t.class);
         req.provenance = req.provenance.max(t.class);
-        req.lowest = req.lowest.max(t.class);
         req.categories.extend(t.categories.iter().cloned());
     }
     req
@@ -608,15 +666,38 @@ fn classify(p: &DataPolicy, f: &Facts) -> Request {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassifiedPart {
     /// The categories of its source bindings, or `uncategorised` when they
-    /// give none, plus the session taint's categories. A detection never
-    /// takes `uncategorised` away.
+    /// give none. A detection never takes `uncategorised` away.
     pub categories: BTreeSet<String>,
     /// The ids of the source bindings that match it, or [`UNBOUND_SOURCE`]
     /// when none does.
     pub sources: BTreeSet<String>,
     /// Each detector that fired on it (sorted by name), with the
-    /// categories it adds (`credentials` for a credential detector).
+    /// categories it adds (`credentials` for a credential detector). A
+    /// session taint with categories is one more entry, [`SESSION_TAINT`],
+    /// and repeats each detector with the taint's categories added.
     pub detections: Vec<(String, BTreeSet<String>)>,
+    /// The part as coverage reads it: its provenance alone, then one view
+    /// for each entry of `detections`.
+    views: Vec<View>,
+}
+
+/// One view of a part; its sources are the part's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct View {
+    categories: BTreeSet<String>,
+    detected: BTreeSet<String>,
+}
+
+impl ClassifiedPart {
+    fn new(categories: BTreeSet<String>, sources: BTreeSet<String>, detections: Vec<(String, BTreeSet<String>)>) -> Self {
+        let mut views = vec![View { categories: categories.clone(), detected: BTreeSet::new() }];
+        views.extend(
+            detections
+                .iter()
+                .map(|(d, adds)| View { categories: categories.union(adds).cloned().collect(), detected: BTreeSet::from([d.clone()]) }),
+        );
+        ClassifiedPart { categories, sources, detections, views }
+    }
 }
 
 /// The request as the flows see it: its class, the class before any
@@ -629,8 +710,9 @@ pub struct Classified {
     /// `default_class`, asserted labels and the session taint, without
     /// detector raises.
     pub provenance_class: Class,
-    /// The lowest class the request is decided at: the lowest provenance
-    /// class of a part, with the session taint's class as a floor.
+    /// The lowest class the request is decided at: the lowest class that
+    /// bindings, labels and `default_class` give a part, without asserted
+    /// labels and the session taint.
     pub lowest_class: Class,
     pub categories: BTreeSet<String>,
     pub sources: BTreeSet<String>,
@@ -679,9 +761,9 @@ fn covered_by(list: &Option<Vec<String>>, set: &BTreeSet<String>) -> bool {
         }
 }
 
-fn flow_matches(fl: &Flow, r: &Request, d: &Destination, op: Operation) -> bool {
+fn flow_matches(fl: &Flow, r: &Request, class: Class, d: &Destination, op: Operation) -> bool {
     let m = &fl.matcher;
-    m.class.as_ref().is_none_or(|c| c.contains(&r.class))
+    m.class.as_ref().is_none_or(|c| c.contains(&class))
         && dest_in(&m.destination, d)
         && m.operation.as_ref().is_none_or(|o| o.contains(&op))
         && any_of(&m.categories, &r.categories)
@@ -766,21 +848,13 @@ fn view_matches(fl: &Flow, categories: &BTreeSet<String>, sources: &BTreeSet<Str
 /// detector hit can never make a request pass that would be denied
 /// without it.
 pub fn parts_covered(flows: &[(&Flow, Outcome)], parts: &[ClassifiedPart]) -> bool {
-    let view = |cats: &BTreeSet<String>, srcs: &BTreeSet<String>, dets: &BTreeSet<String>| {
-        let eligible: Vec<(&Flow, Outcome)> = flows.iter().filter(|(fl, _)| view_matches(fl, cats, srcs, dets)).copied().collect();
-        eligible.iter().any(|(_, o)| *o == Outcome::Reroute) || all_covered(&eligible, cats, srcs, dets)
-    };
     parts.iter().all(|p| {
-        view(&p.categories, &p.sources, &BTreeSet::new())
-            && p.detections.iter().all(|(d, adds)| {
-                let cats: BTreeSet<String> = p.categories.union(adds).cloned().collect();
-                view(&cats, &p.sources, &BTreeSet::from([d.clone()]))
-            })
+        p.views.iter().all(|v| {
+            let eligible: Vec<(&Flow, Outcome)> =
+                flows.iter().filter(|(fl, _)| view_matches(fl, &v.categories, &p.sources, &v.detected)).copied().collect();
+            eligible.iter().any(|(_, o)| *o == Outcome::Reroute) || all_covered(&eligible, &v.categories, &p.sources, &v.detected)
+        })
     })
-}
-
-fn permissive(o: Outcome) -> bool {
-    o.restrictiveness() <= Outcome::AllowWithTransform.restrictiveness()
 }
 
 /// Whether every view of every part is addressed by the matching flows
@@ -802,9 +876,9 @@ fn waiver_applies(w: &Waiver, f: &Facts) -> bool {
     in_scope && w.granted_on.0 <= f.as_of && f.as_of <= w.until.0
 }
 
-fn grant_matches(w: &Waiver, r: &Request, d: &Destination, op: Operation) -> bool {
+fn grant_matches(w: &Waiver, r: &Request, class: Class, d: &Destination, op: Operation) -> bool {
     let g = &w.grant;
-    g.class.as_ref().is_none_or(|c| c.contains(&r.class))
+    g.class.as_ref().is_none_or(|c| c.contains(&class))
         && dest_in(&g.destination, d)
         && g.operation.as_ref().is_none_or(|o| o.contains(&op))
         && covered_by(&g.categories, &r.categories)
@@ -830,20 +904,20 @@ struct Stage {
     transforms: Vec<TransformKind>,
     /// What each transform applies to, part by part ([`Obligation`]).
     obligations: Vec<Obligation>,
-    /// The class after the transforms, when they lower it (honoured
-    /// `declassifies_to` only).
-    declassifies_to: Option<Class>,
+    /// The class after the transforms: `Some` below the class judged when
+    /// every one of them lowers it (honoured `declassifies_to` only). For a
+    /// settled reroute, what the request is left at ([`Cells::judge`]).
+    leaves: Option<Class>,
     reroute_to: Option<String>,
     rules: Vec<String>,
     waivers: Vec<String>,
     /// What may stand in for a replaceable deny in `transform` mode (see `stage`).
     alternative: Option<Box<Stage>>,
-    /// The protections the original destination requires (I-24): the
-    /// obligations of its matching transform flows and the class they leave
-    /// the request at, or `Err(())` when one of them holds on no part. A
-    /// reroute carries them to its target beside the target's own
-    /// ([`Ctx::take_target`]); no deny or waiver removes them, since they
-    /// are read only when the request is rerouted.
+    /// The protections this destination requires, for a reroute away from it
+    /// (I-24): the obligations of its matching transform flows and the class
+    /// they leave the request at, or `Err(())` when one of them holds on no
+    /// part. No deny or waiver removes them, since they are read only when
+    /// the request is rerouted.
     origin: Result<(Vec<Obligation>, Option<Class>), ()>,
 }
 
@@ -854,7 +928,7 @@ impl Stage {
             replaceable: false,
             transforms: Vec::new(),
             obligations: Vec::new(),
-            declassifies_to: None,
+            leaves: None,
             reroute_to: None,
             rules,
             waivers: Vec::new(),
@@ -863,14 +937,36 @@ impl Stage {
         }
     }
 
-    /// Nothing of a former outcome survives a deny.
-    fn clear_effects(&mut self) {
-        self.replaceable = false;
+    /// Drop everything an outcome carries beside itself.
+    fn drop_effects(&mut self) {
         self.transforms.clear();
         self.obligations.clear();
-        self.declassifies_to = None;
+        self.leaves = None;
         self.reroute_to = None;
+    }
+
+    /// Nothing of a former outcome survives a deny.
+    fn clear_effects(&mut self) {
+        self.drop_effects();
+        self.replaceable = false;
         self.alternative = None;
+    }
+
+    /// Deny with the built-in rule `id` first.
+    fn deny_first(&mut self, id: &str) {
+        self.clear_effects();
+        self.outcome = Outcome::Deny;
+        self.rules.retain(|r| r != id);
+        self.rules.insert(0, id.to_string());
+    }
+}
+
+/// Add the ids of `more` that `ids` does not have.
+fn add_ids(ids: &mut Vec<String>, more: impl IntoIterator<Item = String>) {
+    for id in more {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
     }
 }
 
@@ -891,6 +987,12 @@ impl Matched<'_> {
     fn final_deny(&self) -> bool {
         self.outcome == Outcome::Deny && !self.flow.transformable && (self.flow.outcome == Outcome::Deny || !self.own_require)
     }
+
+    /// Whether the flow says how data is to leave: transformed, or to
+    /// another destination.
+    fn steers(&self) -> bool {
+        matches!(self.flow.outcome, Outcome::AllowWithTransform | Outcome::Reroute)
+    }
 }
 
 /// Whether the flows with outcome `reroute` among `flows` name more than one
@@ -909,58 +1011,81 @@ fn rules_with(first: &str, matched: &[Matched]) -> Vec<String> {
     out
 }
 
+/// One policy judging the request at one class.
 struct Ctx<'a> {
     p: &'a DataPolicy,
     f: &'a Facts,
-    r: Request,
-    exercised: BTreeSet<String>,
+    r: &'a Request,
+    class: Class,
+    exercised: Exercised,
+    /// Destination waivers that changed whether a `require` is met, since
+    /// the last stage began (F16).
+    kept: Vec<String>,
 }
 
-impl Ctx<'_> {
-    /// The date `d`'s declaration is read on: an org destination waiver
-    /// keeps a lapsed declaration in force, but only for a waivable class
-    /// and a request its grant matches (class, operation, categories), as
-    /// every other waiver (PR-policy-design-4).
-    fn declaration_date(&self, d: &Destination) -> Date {
-        let waived = waivable(self.p, self.r.class)
-            && self.p.file.waiver.iter().any(|w| {
-                w.loosens == super::format::Loosens::Destination
-                    && waiver_applies(w, self.f)
-                    && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id))
-                    && grant_matches(w, &self.r, d, self.f.operation)
-            });
-        if waived {
-            self.f.as_of.min(d.review_by.0)
-        } else {
-            self.f.as_of
-        }
+impl<'a> Ctx<'a> {
+    fn new(p: &'a DataPolicy, f: &'a Facts, r: &'a Request, class: Class) -> Self {
+        Ctx { p, f, r, class, exercised: Exercised::default(), kept: Vec::new() }
     }
 
-    fn flow_require_met(&self, fl: &Flow, d: &Destination) -> bool {
-        fl.require.as_ref().is_none_or(|q| q.met_by(d, self.declaration_date(d)))
+    /// The first org destination waiver that keeps `d`'s declaration in
+    /// force: only for a waivable class and a request its grant matches
+    /// (class, operation, categories), as every other waiver
+    /// (PR-policy-design-4).
+    fn destination_waiver(&self, d: &Destination) -> Option<&'a Waiver> {
+        self.p.file.waiver.iter().filter(|_| waivable(self.p, self.class)).find(|w| {
+            w.loosens == super::format::Loosens::Destination
+                && waiver_applies(w, self.f)
+                && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id))
+                && grant_matches(w, self.r, self.class, d, self.f.operation)
+        })
+    }
+
+    /// Whether `d`'s declaration meets `q`, read on the evaluation date, or
+    /// no later than `review_by` under a destination waiver. A waiver that
+    /// changes the answer is recorded.
+    fn meets(&mut self, q: &Require, d: &Destination) -> bool {
+        let plain = q.met_by(d, self.f.as_of);
+        if !d.lapsed(self.f.as_of) {
+            return plain;
+        }
+        let Some(w) = self.destination_waiver(d) else { return plain };
+        let met = q.met_by(d, d.review_by.0);
+        if met != plain {
+            self.exercised.add(Kind::Waiver, &w.id);
+            add_ids(&mut self.kept, [w.id.clone()]);
+        }
+        met
     }
 
     /// Whether `d` meets the `require` of class `c` (section 5.4): whether
     /// `c` is within the destination's ceiling.
-    fn class_require_met(&self, c: Class, d: &Destination) -> bool {
-        self.p.file.class.get(c).and_then(|s| s.require.as_ref()).is_none_or(|q| q.met_by(d, self.declaration_date(d)))
+    fn class_require_met(&mut self, c: Class, d: &Destination) -> bool {
+        let p = self.p;
+        p.file.class.get(c).and_then(|s| s.require.as_ref()).is_none_or(|q| self.meets(q, d))
     }
 
     /// The class a transform flow lowers the request to, when the class's
-    /// `declassifiable_by` lists its transform kind.
+    /// `declassifiable_by` lists its transform kind. `restricted` data is
+    /// declassified by no transform, `redact` included, whatever the policy
+    /// lists: the safe reading until the owner answers decision 6 of the
+    /// design (P0A-F43).
     fn declassified(&self, fl: &Flow) -> Option<Class> {
+        if self.class == Class::Restricted {
+            return None;
+        }
         let (to, kind) = (fl.declassifies_to?, fl.transform.as_ref()?.kind.0);
         let allowed =
-            self.p.file.class.get(self.r.class).and_then(|c| c.declassifiable_by.as_ref()).is_some_and(|l| l.iter().any(|t| t.0 == kind));
-        (to < self.r.class && allowed).then_some(to)
+            self.p.file.class.get(self.class).and_then(|c| c.declassifiable_by.as_ref()).is_some_and(|l| l.iter().any(|t| t.0 == kind));
+        (to < self.class && allowed).then_some(to)
     }
 
     /// The class after every flow of a combined decision: the highest of
     /// what each leaves (a flow without an honoured `declassifies_to`
     /// leaves the request's class), when that is below the request's class.
     fn combined_class<'f>(&self, flows: impl Iterator<Item = &'f Flow>) -> Option<Class> {
-        let c = flows.map(|fl| self.declassified(fl).unwrap_or(self.r.class)).max()?;
-        (c < self.r.class).then_some(c)
+        let c = flows.map(|fl| self.declassified(fl).unwrap_or(self.class)).max()?;
+        (c < self.class).then_some(c)
     }
 
     /// Whether every part of the request is covered by `flows` (each with
@@ -973,7 +1098,7 @@ impl Ctx<'_> {
     /// replaceable deny: a reroute or transform whose requirements hold, or,
     /// when the request's class is above the destination's ceiling, a
     /// transform whose `declassifies_to` brings it within the ceiling.
-    fn alternative_outcome(&self, m: &Matched, d: &Destination) -> Option<Outcome> {
+    fn alternative_outcome(&mut self, m: &Matched, d: &Destination) -> Option<Outcome> {
         if !m.own_require {
             return None;
         }
@@ -984,6 +1109,38 @@ impl Ctx<'_> {
             }
             _ => None,
         }
+    }
+
+    /// What may stand in for a replaceable deny in `transform` mode: the
+    /// decision of the matching transform and reroute flows, and only when
+    /// every one of them offers it ([`Ctx::alternative_outcome`]). One that
+    /// cannot (its transform does not bring the data within the
+    /// destination's ceiling, say) still asks for something the stand-in
+    /// would drop (F9). A reroute stands in before a transform. Either must
+    /// cover every part (W1-19e). Reroutes to different targets conflict,
+    /// and then nothing stands in (FP-4).
+    fn alternative(&mut self, matched: &[Matched<'a>], d: &Destination) -> Option<Box<Stage>> {
+        let mut alts: Vec<(&Flow, Outcome)> = Vec::new();
+        for m in matched.iter().filter(|m| m.steers()) {
+            alts.push((m.flow, self.alternative_outcome(m, d)?));
+        }
+        if alts.is_empty() || !self.covered(&alts) || reroute_conflict(alts.iter().copied()) {
+            return None;
+        }
+        if let Some((fl, _)) = alts.iter().find(|(_, o)| *o == Outcome::Reroute) {
+            let mut a = Stage::new(Outcome::Reroute, rules_with(&fl.id, matched));
+            a.reroute_to = fl.reroute_to.clone();
+            return Some(Box::new(a));
+        }
+        // An alternative whose transform has nowhere to apply stands in for
+        // nothing (I-20).
+        let flows: Vec<&Flow> = alts.iter().map(|(fl, _)| *fl).collect();
+        let obligations = obligations_for(&flows, &self.r.parts)?;
+        let mut a = Stage::new(Outcome::AllowWithTransform, rules_with(&flows[0].id, matched));
+        a.transforms = kinds_of(&obligations);
+        a.obligations = obligations;
+        a.leaves = self.combined_class(flows.iter().copied());
+        Some(Box::new(a))
     }
 
     /// Flows, waivers and limits for one destination (sections 5.3, 6.3,
@@ -1007,20 +1164,22 @@ impl Ctx<'_> {
     /// offer it cover every category of the request.
     fn stage(&mut self, d: &Destination) -> Stage {
         let op = self.f.operation;
-        let class_ok = self.class_require_met(self.r.class, d);
-        let mut matched: Vec<Matched> = Vec::new();
-        for fl in &self.p.file.flow {
-            if flow_applies(fl, &self.r, d, op) {
-                let own_require = self.flow_require_met(fl, d);
+        self.kept.clear();
+        let class_ok = self.class_require_met(self.class, d);
+        let mut matched: Vec<Matched<'a>> = Vec::new();
+        let p = self.p;
+        for fl in &p.file.flow {
+            if flow_applies(fl, self.r, self.class, d, op) {
+                let own_require = fl.require.as_ref().is_none_or(|q| self.meets(q, d));
                 let outcome = if own_require && class_ok { fl.outcome } else { Outcome::Deny };
                 matched.push(Matched { flow: fl, outcome, own_require });
-                self.exercised.insert(fl.id.clone());
+                self.exercised.add(Kind::Flow, &fl.id);
             }
         }
         let best = matched.iter().map(|m| m.outcome.restrictiveness()).max();
         let mut st = match best {
             None => {
-                self.exercised.insert(DEFAULT_DENY.to_string());
+                self.exercised.add(Kind::BuiltIn, DEFAULT_DENY);
                 let mut st = Stage::new(Outcome::Deny, vec![DEFAULT_DENY.to_string()]);
                 // No flow matched, so none can stand in for it either.
                 st.replaceable = true;
@@ -1029,106 +1188,71 @@ impl Ctx<'_> {
             Some(b) => {
                 let i = matched.iter().position(|m| m.outcome.restrictiveness() == b).unwrap_or(0);
                 let m = matched[i];
-                let rules = rules_with(&m.flow.id, &matched);
+                let mut st = Stage::new(m.outcome, rules_with(&m.flow.id, &matched));
                 if m.outcome != Outcome::Deny && !self.covered(&matched.iter().map(|m| (m.flow, m.outcome)).collect::<Vec<_>>()) {
                     // No matching flow denies, but some part is not covered
                     // by them: a reroute needs coverage as a permissive
                     // outcome does (W1-19e), so that a flow matching only
                     // through a detection or another part cannot turn this
                     // default deny into a reroute.
-                    self.exercised.insert(DEFAULT_DENY.to_string());
-                    let mut rules = rules;
-                    rules.insert(0, DEFAULT_DENY.to_string());
-                    Stage::new(Outcome::Deny, rules)
+                    self.exercised.add(Kind::BuiltIn, DEFAULT_DENY);
+                    st.deny_first(DEFAULT_DENY);
                 } else if m.outcome == Outcome::Reroute && reroute_conflict(matched.iter().map(|x| (x.flow, x.outcome))) {
                     // Two matching reroutes to different targets cannot both
                     // be honoured, and file order must not choose (FP-4):
                     // deny, as two classes' reroutes do (`merge_equal`).
-                    self.exercised.insert(REROUTE_FAILED.to_string());
-                    let mut rules = rules;
-                    rules.insert(0, REROUTE_FAILED.to_string());
-                    Stage::new(Outcome::Deny, rules)
-                } else if !permissive(m.outcome) {
-                    let mut st = Stage::new(m.outcome, rules);
-                    st.replaceable = m.outcome == Outcome::Deny && !matched.iter().any(Matched::final_deny);
-                    if m.outcome == Outcome::Reroute {
-                        st.reroute_to = m.flow.reroute_to.clone();
-                    }
-                    st
+                    self.exercised.add(Kind::BuiltIn, REROUTE_FAILED);
+                    st.deny_first(REROUTE_FAILED);
+                } else if m.outcome == Outcome::Reroute {
+                    st.reroute_to = m.flow.reroute_to.clone();
+                } else if m.outcome == Outcome::Deny {
+                    st.replaceable = !matched.iter().any(Matched::final_deny);
                 } else if m.outcome == Outcome::AllowWithTransform {
                     let awt: Vec<&Flow> = matched.iter().filter(|x| x.outcome == Outcome::AllowWithTransform).map(|x| x.flow).collect();
                     match obligations_for(&awt, &self.r.parts) {
                         Some(obligations) => {
-                            let mut st = Stage::new(m.outcome, rules);
                             st.transforms = kinds_of(&obligations);
                             st.obligations = obligations;
-                            st.declassifies_to = self.combined_class(matched.iter().map(|x| x.flow));
-                            st
+                            st.leaves = self.combined_class(matched.iter().map(|x| x.flow));
                         }
                         None => {
                             // A required transform with no part to apply to
                             // cannot be carried out as written: deny rather
                             // than drop it (proposed invariant I-20).
-                            self.exercised.insert(TRANSFORM_FAILED.to_string());
-                            let mut rules = rules;
-                            rules.insert(0, TRANSFORM_FAILED.to_string());
-                            Stage::new(Outcome::Deny, rules)
+                            self.exercised.add(Kind::BuiltIn, TRANSFORM_FAILED);
+                            st.deny_first(TRANSFORM_FAILED);
                         }
                     }
-                } else {
-                    Stage::new(m.outcome, rules)
                 }
+                st
             }
         };
+        let kept = std::mem::take(&mut self.kept);
         if st.outcome == Outcome::Deny && st.replaceable {
-            let alts: Vec<(&Flow, Outcome)> = matched.iter().filter_map(|m| self.alternative_outcome(m, d).map(|o| (m.flow, o))).collect();
-            // A reroute stands in before a transform, when the alternatives
-            // cover every part (W1-19e). Reroute alternatives to different
-            // targets conflict, and then nothing stands in (FP-4).
-            let reroute = alts.iter().find(|(_, o)| *o == Outcome::Reroute).filter(|_| self.covered(&alts));
-            st.alternative = if reroute.is_some() && reroute_conflict(alts.iter().copied()) {
-                None
-            } else if let Some((fl, _)) = reroute {
-                let mut a = Stage::new(Outcome::Reroute, rules_with(&fl.id, &matched));
-                a.reroute_to = fl.reroute_to.clone();
-                Some(Box::new(a))
-            } else {
-                let awt: Vec<(&Flow, Outcome)> = alts.iter().filter(|(_, o)| *o == Outcome::AllowWithTransform).copied().collect();
-                let flows: Vec<&Flow> = awt.iter().map(|(fl, _)| *fl).collect();
-                // An alternative whose transform has nowhere to apply
-                // stands in for nothing (I-20).
-                let obligations = if !awt.is_empty() && self.covered(&awt) { obligations_for(&flows, &self.r.parts) } else { None };
-                obligations.map(|obligations| {
-                    let mut a = Stage::new(Outcome::AllowWithTransform, rules_with(&awt[0].0.id, &matched));
-                    a.transforms = kinds_of(&obligations);
-                    a.obligations = obligations;
-                    a.declassifies_to = self.combined_class(awt.iter().map(|(fl, _)| *fl));
-                    Box::new(a)
-                })
-            };
+            st.alternative = self.alternative(&matched, d).map(|mut a| {
+                a.waivers = std::mem::take(&mut self.kept);
+                a
+            });
         }
 
         // The protections of this destination, for a reroute (I-24): every
         // matching transform flow whose requirements hold here.
         let protecting: Vec<&Flow> =
             matched.iter().filter(|m| m.flow.outcome == Outcome::AllowWithTransform && m.own_require).map(|m| m.flow).collect();
-        let origin = match obligations_for(&protecting, &self.r.parts) {
+        st.origin = match obligations_for(&protecting, &self.r.parts) {
             Some(o) => Ok((o, self.combined_class(protecting.iter().copied()))),
             None => Err(()),
         };
-        st.origin = origin.clone();
-        if let Some(a) = st.alternative.as_mut() {
-            a.origin = origin;
-        }
 
         // Flow waivers: the least restrictive grant that applies, and only
         // to a request every view of which some matching flow addresses
         // (FP-2): a waiver loosens what the policy's rules decide, never
         // data no rule names (a source, detection or category no matching
-        // rule covers, of any outcome).
-        if waivable(self.p, self.r.class) && addressed(&matched, &self.r.parts) {
+        // rule covers, of any outcome). Among equal grants the first in the
+        // file is named; which one it is changes nothing else (S-8.7).
+        if waivable(p, self.class) && addressed(&matched, &self.r.parts) {
             let mut grant: Option<(Outcome, &str)> = None;
-            for w in self.p.file.waiver.iter().filter(|w| w.loosens == super::format::Loosens::Flow) {
+            for w in p.file.waiver.iter().filter(|w| w.loosens == super::format::Loosens::Flow) {
                 let Some(g) = w.grant.outcome else { continue };
                 // A grant carries no transform, so it can never stand for
                 // `allow-with-transform`; validation refuses such a grant,
@@ -1137,7 +1261,7 @@ impl Ctx<'_> {
                     continue;
                 }
                 if waiver_applies(w, self.f)
-                    && grant_matches(w, &self.r, d, op)
+                    && grant_matches(w, self.r, self.class, d, op)
                     && g.restrictiveness() < st.outcome.restrictiveness()
                     && grant.is_none_or(|(o, _)| g.restrictiveness() < o.restrictiveness())
                 {
@@ -1145,22 +1269,17 @@ impl Ctx<'_> {
                 }
             }
             if let Some((g, id)) = grant {
-                self.exercised.insert(id.to_string());
+                self.exercised.add(Kind::Waiver, id);
                 st.waivers.push(id.to_string());
-                st.transforms.clear();
-                st.obligations.clear();
-                st.declassifies_to = None;
+                st.clear_effects();
                 st.outcome = g;
-                st.replaceable = false;
-                st.reroute_to = None;
-                st.alternative = None;
             }
         }
 
         // Velocity limits.
-        for l in &self.p.file.limit {
+        for l in &p.file.limit {
             let m = &l.matcher;
-            let matches = m.class.as_ref().is_none_or(|c| c.contains(&self.r.class))
+            let matches = m.class.as_ref().is_none_or(|c| c.contains(&self.class))
                 && dest_in(&m.destination, d)
                 && m.operation.as_ref().is_none_or(|o| o.contains(&op))
                 && any_of(&m.categories, &self.r.categories);
@@ -1179,18 +1298,18 @@ impl Ctx<'_> {
             if !(matches && exceeded) {
                 continue;
             }
-            let waiver = self.p.file.waiver.iter().find(|w| {
+            let waiver = p.file.waiver.iter().find(|w| {
                 w.loosens == super::format::Loosens::Limit
                     && w.grant.limit.as_deref() == Some(l.id.as_str())
                     && waiver_applies(w, self.f)
-                    && grant_matches(w, &self.r, d, op)
+                    && grant_matches(w, self.r, self.class, d, op)
             });
-            if let Some(w) = waiver.filter(|_| waivable(self.p, self.r.class)) {
-                self.exercised.insert(w.id.clone());
-                st.waivers.push(w.id.clone());
+            if let Some(w) = waiver.filter(|_| waivable(p, self.class)) {
+                self.exercised.add(Kind::Waiver, &w.id);
+                add_ids(&mut st.waivers, [w.id.clone()]);
                 continue;
             }
-            self.exercised.insert(l.id.clone());
+            self.exercised.add(Kind::Limit, &l.id);
             let o = match l.on_exceed {
                 OnExceed::Deny | OnExceed::Kill => Outcome::Deny,
                 OnExceed::Warn => Outcome::Warn,
@@ -1211,15 +1330,14 @@ impl Ctx<'_> {
             } else if o == Outcome::Reroute && st.outcome == Outcome::Reroute && st.reroute_to != l.reroute_to {
                 // A reroute limit and a reroute flow to different targets
                 // conflict as two flows do (FP-4).
-                self.exercised.insert(REROUTE_FAILED.to_string());
-                st.clear_effects();
-                st.outcome = Outcome::Deny;
+                self.exercised.add(Kind::BuiltIn, REROUTE_FAILED);
                 st.rules.insert(0, l.id.clone());
-                st.rules.insert(0, REROUTE_FAILED.to_string());
+                st.deny_first(REROUTE_FAILED);
             } else {
                 st.rules.push(l.id.clone());
             }
         }
+        add_ids(&mut st.waivers, kept);
         st
     }
 
@@ -1227,9 +1345,9 @@ impl Ctx<'_> {
         self.f.kill_switch.iter().any(|k| k == id || k == "*")
     }
 
-    /// The decision at a reroute target, one hop: `None` when the target is
-    /// not declared, killed, unreachable, requires a TEE, or would itself
-    /// deny or reroute.
+    /// This policy's decision at a reroute target at this class, one hop:
+    /// `None` when the target is not declared, killed, unreachable, requires
+    /// a TEE, or would itself deny or reroute.
     fn reroute_target(&mut self, target: &str) -> Option<Stage> {
         let p = self.p;
         let t = p.destination(target)?;
@@ -1238,69 +1356,6 @@ impl Ctx<'_> {
         }
         let st = self.stage(t);
         (!matches!(st.outcome, Outcome::Deny | Outcome::Reroute)).then_some(st)
-    }
-
-    /// Make `st` a reroute to `target` that takes the target's full decision
-    /// (PR-policy-design-3): its transforms, its declassification, its
-    /// rules and waivers. False when the target does not accept the request.
-    ///
-    /// The original destination's protections go with it (I-24): the
-    /// obligations of its transform flows join the target's, and the
-    /// request is declassified only when both sides' transforms declassify
-    /// it (the higher class left stands). A protection that holds on no
-    /// part cannot be carried out, so the reroute fails.
-    fn take_target(&mut self, st: &mut Stage, target: &str) -> bool {
-        let Ok((carried, carried_class)) = st.origin.clone() else { return false };
-        let Some(t) = self.reroute_target(target) else { return false };
-        if carried.is_empty() {
-            st.declassifies_to = t.declassifies_to;
-        } else {
-            let target_class = if t.transforms.is_empty() { None } else { t.declassifies_to };
-            st.declassifies_to = match (carried_class, target_class, t.transforms.is_empty()) {
-                (Some(a), _, true) => Some(a),
-                (Some(a), Some(b), false) => Some(a.max(b)),
-                _ => None,
-            };
-        }
-        st.obligations = merge_obligations(t.obligations.into_iter().chain(carried));
-        st.transforms = kinds_of(&st.obligations);
-        for r in t.rules {
-            if !st.rules.contains(&r) {
-                st.rules.push(r);
-            }
-        }
-        st.waivers.extend(t.waivers);
-        true
-    }
-
-    /// Whether the transforms `st` calls for fail: an `allow-with-transform`
-    /// decision, or a reroute whose target transforms.
-    fn transform_fails(&self, st: &Stage) -> bool {
-        self.f.transform_fails
-            && (st.outcome == Outcome::AllowWithTransform || (st.outcome == Outcome::Reroute && !st.transforms.is_empty()))
-    }
-
-    /// Reroute checks and transform failure, for a stage's outcome.
-    fn settle(&mut self, mut st: Stage) -> Stage {
-        if st.outcome == Outcome::Reroute {
-            let ok = match st.reroute_to.clone() {
-                Some(t) => self.take_target(&mut st, &t),
-                None => false,
-            };
-            if !ok {
-                self.exercised.insert(REROUTE_FAILED.to_string());
-                st.clear_effects();
-                st.outcome = Outcome::Deny;
-                st.rules.insert(0, REROUTE_FAILED.to_string());
-            }
-        }
-        if self.transform_fails(&st) {
-            self.exercised.insert(TRANSFORM_FAILED.to_string());
-            st.clear_effects();
-            st.outcome = Outcome::Deny;
-            st.rules.insert(0, TRANSFORM_FAILED.to_string());
-        }
-        st
     }
 }
 
@@ -1313,110 +1368,372 @@ enum Builtin {
     Always,
 }
 
-fn mode_in_force(p: &DataPolicy, f: &Facts, r: &Request, waivers: &mut Vec<String>, exercised: &mut BTreeSet<String>) -> Mode {
+/// The mode `p` puts the request in at `class`, with the mode waiver that
+/// lowered it, if one did.
+fn mode_in_force<'a>(p: &'a DataPolicy, f: &Facts, r: &Request, class: Class) -> (Mode, Option<&'a str>) {
     let settings = p.file.mode.as_ref();
     let mut mode = settings.and_then(|m| m.default).unwrap_or(Mode::Observe);
     for s in settings.and_then(|m| m.scopes.as_ref()).into_iter().flatten() {
         let hit = s.project.as_ref().is_none_or(|x| f.scope.project.as_ref() == Some(x))
             && s.env.as_ref().is_none_or(|x| f.scope.env.as_ref() == Some(x))
-            && s.class.is_none_or(|c| c == r.class)
+            && s.class.is_none_or(|c| c == class)
             && s.destination.as_ref().is_none_or(|x| *x == f.destination);
         if hit {
             mode = mode.max(s.mode);
         }
     }
     // An org mode waiver may lower it; the least strict grant that applies.
-    if let Some(d) = p.destination(&f.destination) {
-        if waivable(p, r.class) {
-            let w = p
-                .file
-                .waiver
-                .iter()
-                .filter(|w| w.loosens == super::format::Loosens::Mode && waiver_applies(w, f) && grant_matches(w, r, d, f.operation))
-                .filter_map(|w| w.grant.mode.map(|m| (m, w)))
-                .filter(|(m, _)| *m < mode)
-                .min_by_key(|(m, _)| *m);
-            if let Some((m, w)) = w {
-                mode = m;
-                waivers.push(w.id.clone());
-                exercised.insert(w.id.clone());
-            }
-        }
+    let waiver = p.destination(&f.destination).filter(|_| waivable(p, class)).and_then(|d| {
+        p.file
+            .waiver
+            .iter()
+            .filter(|w| w.loosens == super::format::Loosens::Mode && waiver_applies(w, f) && grant_matches(w, r, class, d, f.operation))
+            .filter_map(|w| w.grant.mode.map(|m| (m, w)))
+            .filter(|(m, _)| *m < mode)
+            .min_by_key(|(m, _)| *m)
+    });
+    match waiver {
+        Some((m, w)) => (m, Some(&w.id)),
+        None => (mode, None),
     }
-    mode
 }
 
 /// A built-in deny: the rule goes first, and nothing else can decide.
 fn fire(st: &mut Stage, cx: &mut Ctx, id: &str, level: Builtin) -> Builtin {
-    cx.exercised.insert(id.to_string());
-    st.rules.retain(|x| x != id);
-    st.rules.insert(0, id.to_string());
-    st.outcome = Outcome::Deny;
-    st.clear_effects();
+    cx.exercised.add(Kind::BuiltIn, id);
+    st.deny_first(id);
     // A flow waiver did not decide a built-in deny: do not report it.
     st.waivers.clear();
     level
+}
+
+/// A reroute target as the whole request finds it: accepted by every policy
+/// at every class the request is decided at.
+#[derive(Clone)]
+struct Judged {
+    /// Of every one of those decisions, and of the original destination.
+    obligations: Vec<Obligation>,
+    leaves: Class,
+    rules: Vec<String>,
+    waivers: Vec<String>,
+}
+
+/// One policy's decision of the request at one class.
+struct Cell<'a> {
+    cx: Ctx<'a>,
+    mode: Mode,
+    /// The mode waiver that lowered `mode`.
+    waiver: Option<&'a str>,
+    /// At the request's destination; `None` when the policy does not declare it.
+    stage: Option<Stage>,
+}
+
+/// Every cell the request is decided in: under each policy that binds it
+/// (an effective policy and the org policy it was resolved from), at every
+/// class from the lowest class of a part to the request's.
+struct Cells<'a> {
+    cells: Vec<Cell<'a>>,
+    judged: BTreeMap<String, Option<Judged>>,
+}
+
+impl Cells<'_> {
+    /// Judge the request at `target` as a direct request to it would be
+    /// judged: in every cell, and `None` when any of them denies or reroutes
+    /// it (F1). Before, only the policy and class that rerouted it were
+    /// asked, so a target that refuses the request's lower class accepted it.
+    ///
+    /// The obligations of all of them apply. The original destination's
+    /// protections go with them (I-24): the obligations of its transform
+    /// flows, in every cell. A protection that holds on no part cannot be
+    /// carried out, so the reroute fails.
+    ///
+    /// The class left is the highest any cell leaves, and a cell leaves less
+    /// than its class only when both sides' transforms declassify it.
+    fn judge(&mut self, target: &str) -> Option<Judged> {
+        if let Some(j) = self.judged.get(target) {
+            return j.clone();
+        }
+        let j = self.judge_cells(target);
+        self.judged.insert(target.to_string(), j.clone());
+        j
+    }
+
+    fn judge_cells(&mut self, target: &str) -> Option<Judged> {
+        let mut out = Judged { obligations: Vec::new(), leaves: Class::Public, rules: Vec::new(), waivers: Vec::new() };
+        for c in &mut self.cells {
+            let (carried, carried_class) = match &c.stage {
+                Some(st) => st.origin.clone().ok()?,
+                None => (Vec::new(), None),
+            };
+            let t = c.cx.reroute_target(target)?;
+            let left = match (carried.is_empty(), t.transforms.is_empty()) {
+                (true, _) => t.leaves,
+                (false, true) => carried_class,
+                (false, false) => carried_class.zip(t.leaves).map(|(a, b)| a.max(b)),
+            };
+            out.leaves = out.leaves.max(left.unwrap_or(c.cx.class));
+            out.obligations.extend(carried);
+            out.obligations.extend(t.obligations);
+            add_ids(&mut out.rules, t.rules);
+            add_ids(&mut out.waivers, t.waivers);
+        }
+        out.obligations = merge_obligations(out.obligations);
+        Some(out)
+    }
+
+    /// Make `st` a reroute to `target` that takes the target's full decision
+    /// (PR-policy-design-3): its transforms, its declassification, its
+    /// rules and waivers. False when the target does not accept the request.
+    fn take_target(&mut self, st: &mut Stage, target: &str) -> bool {
+        let Some(j) = self.judge(target) else { return false };
+        st.transforms = kinds_of(&j.obligations);
+        st.obligations = j.obligations;
+        st.leaves = Some(j.leaves);
+        add_ids(&mut st.rules, j.rules);
+        add_ids(&mut st.waivers, j.waivers);
+        true
+    }
+
+    /// Reroute checks and transform failure, for a stage of cell `i`.
+    fn settle(&mut self, i: usize, mut st: Stage) -> Stage {
+        if st.outcome == Outcome::Reroute {
+            let target = st.reroute_to.clone();
+            if !target.is_some_and(|t| self.take_target(&mut st, &t)) {
+                self.cells[i].cx.exercised.add(Kind::BuiltIn, REROUTE_FAILED);
+                st.deny_first(REROUTE_FAILED);
+            }
+        }
+        if transform_fails(self.cells[i].cx.f, &st) {
+            self.cells[i].cx.exercised.add(Kind::BuiltIn, TRANSFORM_FAILED);
+            st.deny_first(TRANSFORM_FAILED);
+        }
+        st
+    }
+
+    /// Decide cell `i`: its stage settled, the built-in invariants, then its
+    /// mode.
+    fn decide(&mut self, i: usize) -> Decision {
+        let (p, facts, r, class) = {
+            let cx = &self.cells[i].cx;
+            (cx.p, cx.f, cx.r, cx.class)
+        };
+        let dest = p.destination(&facts.destination);
+        let mut builtin = Builtin::None;
+        let mut st = match self.cells[i].stage.clone() {
+            Some(st) => self.settle(i, st),
+            None => Stage::new(Outcome::Deny, Vec::new()),
+        };
+        match dest {
+            None => builtin = builtin.max(fire(&mut st, &mut self.cells[i].cx, UNKNOWN_DESTINATION, Builtin::Enforcing)),
+            Some(d) => {
+                if d.tee == Tee::Required {
+                    builtin = builtin.max(fire(&mut st, &mut self.cells[i].cx, TEE_UNAVAILABLE, Builtin::Enforcing));
+                }
+                if !facts.drift.is_empty() {
+                    builtin = builtin.max(fire(&mut st, &mut self.cells[i].cx, DESTINATION_DRIFT, Builtin::Enforcing));
+                }
+            }
+        }
+        if self.cells[i].cx.killed(&facts.destination) {
+            let fallback = p
+                .file
+                .kill_switch
+                .as_ref()
+                .and_then(|k| k.fallback.as_ref())
+                .and_then(|f| f.get(&facts.destination).or_else(|| f.get("default")))
+                .cloned()
+                .unwrap_or_else(|| "deny".to_string());
+            let mut rerouted = false;
+            if st.outcome != Outcome::Deny && fallback != "deny" {
+                // The fallback takes the target's full decision, as a reroute
+                // does (PR-policy-design-3).
+                let mut fb = Stage::new(Outcome::Reroute, st.rules.clone());
+                fb.waivers = st.waivers.clone();
+                if !self.take_target(&mut fb, &fallback) {
+                    self.cells[i].cx.exercised.add(Kind::BuiltIn, REROUTE_FAILED);
+                    st.rules.insert(0, REROUTE_FAILED.to_string());
+                } else if transform_fails(facts, &fb) {
+                    self.cells[i].cx.exercised.add(Kind::BuiltIn, TRANSFORM_FAILED);
+                    st.rules.insert(0, TRANSFORM_FAILED.to_string());
+                } else {
+                    self.cells[i].cx.exercised.add(Kind::BuiltIn, KILL_SWITCH);
+                    fb.rules.retain(|x| x != KILL_SWITCH);
+                    fb.rules.insert(0, KILL_SWITCH.to_string());
+                    fb.reroute_to = Some(fallback);
+                    st = fb;
+                    rerouted = true;
+                }
+            }
+            if !rerouted {
+                fire(&mut st, &mut self.cells[i].cx, KILL_SWITCH, Builtin::Always);
+            }
+            builtin = Builtin::Always;
+        }
+        if r.categories.contains(CREDENTIALS_CATEGORY) {
+            builtin = builtin.max(fire(&mut st, &mut self.cells[i].cx, CREDENTIAL_EGRESS, Builtin::Always));
+        }
+
+        let would_be = st.outcome;
+        // What the rules leave the data at, whether or not the mode lets the
+        // transforms go undone: another cell may still require them.
+        let leaves = st.leaves.filter(|_| matches!(would_be, Outcome::AllowWithTransform | Outcome::Reroute));
+        let carried = Effects { reroute_to: st.reroute_to.iter().cloned().collect(), obligations: st.obligations.clone() };
+        let mode = self.cells[i].mode;
+        let enforced = match mode {
+            Mode::FailClosed => st,
+            Mode::Transform => match (st.replaceable, st.alternative.take()) {
+                (true, Some(mut alt)) => {
+                    add_ids(&mut alt.waivers, st.waivers);
+                    self.settle(i, *alt)
+                }
+                _ => st,
+            },
+            Mode::Warn if builtin >= Builtin::Enforcing => st,
+            Mode::Observe if builtin == Builtin::Always => st,
+            Mode::Warn => {
+                st.drop_effects();
+                if st.outcome != Outcome::Allow {
+                    st.outcome = Outcome::Warn;
+                }
+                st
+            }
+            Mode::Observe => {
+                st.drop_effects();
+                st.outcome = Outcome::Allow;
+                st
+            }
+        };
+
+        let cell = &mut self.cells[i];
+        let mut waivers = enforced.waivers;
+        if let Some(w) = cell.waiver {
+            cell.cx.exercised.add(Kind::Waiver, w);
+            waivers.push(w.to_string());
+        }
+        waivers.sort();
+        waivers.dedup();
+        // Only `observe` and `warn` let a transform or reroute go without it.
+        let dropped = matches!(would_be, Outcome::AllowWithTransform | Outcome::Reroute) && enforced.outcome.restrictiveness() < 2;
+        let carries = matches!(enforced.outcome, Outcome::AllowWithTransform | Outcome::Reroute);
+        let leaves = if carries { enforced.leaves } else { leaves };
+        Decision {
+            outcome: enforced.outcome,
+            would_be,
+            mode,
+            class,
+            // `leaves` is set only from an honoured declassification.
+            // `evaluate` puts the request's class back where nothing is
+            // transformed.
+            effective_class: leaves.unwrap_or(class),
+            categories: r.categories.iter().cloned().collect(),
+            transforms: if carries { enforced.transforms } else { Vec::new() },
+            obligations: if carries { enforced.obligations } else { Vec::new() },
+            reroute_to: if enforced.outcome == Outcome::Reroute { enforced.reroute_to } else { None },
+            rules: enforced.rules,
+            waivers,
+            would_be_effects: dropped.then_some(carried),
+            exercised: Exercised::default(),
+        }
+    }
+}
+
+/// Whether the transforms `st` calls for fail: an `allow-with-transform`
+/// decision, or a reroute whose target transforms.
+fn transform_fails(f: &Facts, st: &Stage) -> bool {
+    f.transform_fails && (st.outcome == Outcome::AllowWithTransform || (st.outcome == Outcome::Reroute && !st.transforms.is_empty()))
 }
 
 /// Decide one request. `policy` is an org or effective data policy; one
 /// without `default_class` classifies unbound data as `restricted`
 /// (callers should refuse such a policy, as `policy test` does).
 ///
-/// A detector can raise the request's class (section 4.3), and so can one
-/// more part, and flows need not be monotone in the class: a policy may
-/// allow `confidential` data where it has no rule for `internal` data. So
-/// that neither a detector hit (W1-19e) nor an added part (FORMAL_POLICY_SPEC
-/// FP-5) loosens a decision or drops an obligation the other parts carried,
-/// the request is decided at every class from the lowest provenance class
-/// of a part (without detector raises, with the session taint's class as a
-/// floor) up to its class, and the most restrictive outcome stands; among
-/// equals, the decision at the higher class with the obligations of both
-/// ([`merge_equal`]). `would_be` is the most restrictive over those classes
-/// as well. When every part has the request's class, that is the one
-/// decision at the request's class. `class` is always the request's class.
+/// The request is decided in *cells*, and the most restrictive outcome
+/// stands; among equals, the later cell's with the obligations of both
+/// ([`merge_equal`]).
+///
+/// **Every class.** A detector can raise the request's class (section 4.3),
+/// and so can one more part, the session taint or an asserted label, and
+/// flows need not be monotone in the class: a policy may allow
+/// `confidential` data where it has no rule for `internal` data. So that none
+/// of them loosens a decision or drops an obligation the other parts carried
+/// (W1-19e, FORMAL_POLICY_SPEC FP-5, F16), the request is decided at every
+/// class from the lowest that bindings, labels and `default_class` give a
+/// part up to its class.
+///
+/// **Both policies.** An effective policy carries the org policy it was
+/// resolved from ([`DataPolicy::org`]). The org policy decides the same
+/// facts by its own classification, flows, waivers, limits and modes, and
+/// its cells take part like the others: a project can therefore only add
+/// restrictions, whatever its file says (S-11.6). A cell of the effective
+/// policy is never in a laxer mode than the org's at the same class.
+///
+/// `would_be` is the most restrictive over the cells as well. `class` is
+/// always the request's class, and `effective_class` the highest class any
+/// cell leaves the data at.
 pub fn evaluate(policy: &DataPolicy, facts: &Facts) -> Decision {
-    let r = classify(policy, facts);
-    let (low, high) = (r.lowest, r.class);
-    let mut out: Option<Decision> = None;
-    let mut would_be = Outcome::Allow;
-    let mut exercised = BTreeSet::new();
-    for k in Class::ALL.into_iter().filter(|k| low <= *k && *k <= high) {
-        let mut rk = r.clone();
-        rk.class = k;
-        let d = evaluate_at(policy, facts, rk);
-        if d.would_be.restrictiveness() > would_be.restrictiveness() {
-            would_be = d.would_be;
+    let layers: Vec<(&DataPolicy, Request)> = policy.org.as_deref().into_iter().chain([policy]).map(|p| (p, classify(p, facts))).collect();
+    let mut cells = Vec::new();
+    for (p, r) in &layers {
+        for k in Class::ALL.into_iter().filter(|k| r.lowest <= *k && *k <= r.class) {
+            let mut cx = Ctx::new(p, facts, r, k);
+            let stage = p.destination(&facts.destination).map(|d| cx.stage(d));
+            let (mode, waiver) = mode_in_force(p, facts, r, k);
+            // A hidden destination takes the org's mode scopes for it out of
+            // the effective policy; the org's own answer still binds (F5).
+            let floor = mode_in_force(layers[0].0, facts, &layers[0].1, k).0;
+            cells.push(Cell { cx, mode: mode.max(floor), waiver: waiver.filter(|_| mode >= floor), stage });
         }
-        exercised.extend(d.exercised.iter().cloned());
-        out = Some(match out.take() {
-            None => d,
-            Some(o) if d.outcome.restrictiveness() > o.outcome.restrictiveness() => d,
-            Some(o) if d.outcome.restrictiveness() < o.outcome.restrictiveness() => o,
-            // Equals: the decision at the higher class, keeping what the
-            // lower one required (AQ-02).
-            Some(o) => merge_equal(o, d),
-        });
     }
-    // `low <= high` always holds, so at least one class was decided.
-    let mut d = out.unwrap_or_else(|| evaluate_at(policy, facts, r));
+    let mut cells = Cells { cells, judged: BTreeMap::new() };
+    let decisions: Vec<Decision> = (0..cells.cells.len()).map(|i| cells.decide(i)).collect();
+
+    let class = layers.iter().map(|(_, r)| r.class).max().unwrap_or(Class::Restricted);
+    let would_be = decisions.iter().map(|d| d.would_be).max_by_key(|o| o.restrictiveness()).unwrap_or(Outcome::Deny);
+    let mut would_be_effects: Option<Effects> = None;
+    for e in decisions.iter().filter(|d| d.would_be == would_be).filter_map(|d| d.would_be_effects.as_ref()) {
+        let all = would_be_effects.get_or_insert_with(Effects::default);
+        all.reroute_to.extend(e.reroute_to.iter().cloned());
+        all.obligations.extend(e.obligations.iter().cloned());
+    }
+    if let Some(e) = &mut would_be_effects {
+        e.reroute_to.sort();
+        e.reroute_to.dedup();
+        e.obligations = merge_obligations(std::mem::take(&mut e.obligations));
+    }
+    let left = decisions.iter().map(|d| d.effective_class).max().unwrap_or(class);
+    // `lowest <= class` always holds, so at least one cell was decided.
+    let mut d = decisions
+        .into_iter()
+        .reduce(|o, d| match d.outcome.restrictiveness().cmp(&o.outcome.restrictiveness()) {
+            std::cmp::Ordering::Greater => d,
+            std::cmp::Ordering::Less => o,
+            std::cmp::Ordering::Equal => merge_equal(o, d),
+        })
+        .expect("a request is decided in at least one cell");
     d.would_be = would_be;
-    d.exercised = exercised;
-    // The class the decision was made at, unless a transform declassified it.
-    if d.effective_class == d.class {
-        d.effective_class = high;
+    // A decision that enforces something carries its own effects.
+    d.would_be_effects = would_be_effects.filter(|_| d.outcome.restrictiveness() < 2);
+    d.effective_class = match d.outcome {
+        // The target was judged for the whole request ([`Cells::judge`]).
+        Outcome::Reroute => d.effective_class,
+        Outcome::AllowWithTransform => left,
+        _ => class,
+    };
+    d.class = class;
+    d.categories = layers.iter().flat_map(|(_, r)| r.categories.iter().cloned()).collect::<BTreeSet<_>>().into_iter().collect();
+    for c in &cells.cells {
+        d.exercised.extend(&c.cx.exercised);
     }
-    d.class = high;
     d
 }
 
-/// Combine two decisions of equal restrictiveness made at two classes, `hi`
-/// at the higher one. Before AQ-02 the higher decision replaced the lower
+/// Combine two decisions of equal restrictiveness made in two cells, `hi`
+/// in the later one (the higher class, or the effective policy after its
+/// org). Before AQ-02 the higher decision replaced the lower
 /// one whole, so a detector that raised the class could drop a transform the
 /// lower class required. Now the transforms of both apply, for an
-/// allow-with-transform and for two reroutes to the same target (whose
-/// transforms are the target's decisions at the two classes; before
-/// FORMAL_POLICY_SPEC finding FP-1 the reroute kept the higher one's only);
-/// two reroutes to different targets cannot both be honoured and deny
+/// allow-with-transform and for two reroutes to the same target; two
+/// reroutes to different targets cannot both be honoured and deny
 /// (`aegisq.reroute-failed`).
 fn merge_equal(lo: Decision, mut hi: Decision) -> Decision {
     match hi.outcome {
@@ -1431,146 +1748,13 @@ fn merge_equal(lo: Decision, mut hi: Decision) -> Decision {
         Outcome::AllowWithTransform | Outcome::Reroute => {
             hi.transforms = combine_transforms(lo.transforms.iter().chain(hi.transforms.iter()).copied());
             hi.obligations = merge_obligations(lo.obligations.into_iter().chain(hi.obligations.drain(..)));
-            if lo.effective_class > hi.effective_class {
-                hi.effective_class = lo.effective_class;
-            }
         }
         _ => {}
     }
-    for r in lo.rules {
-        if !hi.rules.contains(&r) {
-            hi.rules.push(r);
-        }
-    }
-    // `waivers` stays the higher decision's: the waivers that decided it.
-    // Every waiver either decision used is in `exercised` all the same.
+    add_ids(&mut hi.rules, lo.rules);
+    // Every waiver that changed one of the two is named (F16).
+    hi.waivers.extend(lo.waivers);
+    hi.waivers.sort();
+    hi.waivers.dedup();
     hi
-}
-
-/// Decide one request with its flows judged at `r.class`.
-fn evaluate_at(policy: &DataPolicy, facts: &Facts, r: Request) -> Decision {
-    let mut cx = Ctx { p: policy, f: facts, r, exercised: BTreeSet::new() };
-    let mut waivers = Vec::new();
-    let mode = mode_in_force(policy, facts, &cx.r, &mut waivers, &mut cx.exercised);
-
-    let dest = policy.destination(&facts.destination);
-    let mut builtin = Builtin::None;
-    let mut st = match dest {
-        Some(d) => {
-            let st = cx.stage(d);
-            cx.settle(st)
-        }
-        None => Stage::new(Outcome::Deny, Vec::new()),
-    };
-
-    match dest {
-        None => builtin = builtin.max(fire(&mut st, &mut cx, UNKNOWN_DESTINATION, Builtin::Enforcing)),
-        Some(d) => {
-            if d.tee == Tee::Required {
-                builtin = builtin.max(fire(&mut st, &mut cx, TEE_UNAVAILABLE, Builtin::Enforcing));
-            }
-            if !facts.drift.is_empty() {
-                builtin = builtin.max(fire(&mut st, &mut cx, DESTINATION_DRIFT, Builtin::Enforcing));
-            }
-        }
-    }
-    if cx.killed(&facts.destination) {
-        let fallback = policy
-            .file
-            .kill_switch
-            .as_ref()
-            .and_then(|k| k.fallback.as_ref())
-            .and_then(|f| f.get(&facts.destination).or_else(|| f.get("default")))
-            .cloned()
-            .unwrap_or_else(|| "deny".to_string());
-        let mut rerouted = false;
-        if st.outcome != Outcome::Deny && fallback != "deny" {
-            // The fallback takes the target's full decision, as a reroute
-            // does (PR-policy-design-3).
-            let mut fb = Stage::new(Outcome::Reroute, st.rules.clone());
-            fb.waivers = st.waivers.clone();
-            fb.origin = st.origin.clone();
-            if cx.take_target(&mut fb, &fallback) {
-                if cx.transform_fails(&fb) {
-                    cx.exercised.insert(TRANSFORM_FAILED.to_string());
-                    st.rules.insert(0, TRANSFORM_FAILED.to_string());
-                } else {
-                    cx.exercised.insert(KILL_SWITCH.to_string());
-                    fb.rules.retain(|x| x != KILL_SWITCH);
-                    fb.rules.insert(0, KILL_SWITCH.to_string());
-                    fb.reroute_to = Some(fallback);
-                    st = fb;
-                    rerouted = true;
-                }
-            } else {
-                cx.exercised.insert(REROUTE_FAILED.to_string());
-                st.rules.insert(0, REROUTE_FAILED.to_string());
-            }
-        }
-        if !rerouted {
-            fire(&mut st, &mut cx, KILL_SWITCH, Builtin::Always);
-        }
-        builtin = Builtin::Always;
-    }
-    if cx.r.categories.contains(CREDENTIALS_CATEGORY) {
-        builtin = builtin.max(fire(&mut st, &mut cx, CREDENTIAL_EGRESS, Builtin::Always));
-    }
-
-    let would_be = st.outcome;
-    let enforced = match mode {
-        Mode::FailClosed => st,
-        Mode::Transform => match (st.replaceable, st.alternative.take()) {
-            (true, Some(alt)) => {
-                let mut alt = cx.settle(*alt);
-                alt.waivers = st.waivers.clone();
-                alt
-            }
-            _ => st,
-        },
-        Mode::Warn if builtin >= Builtin::Enforcing => st,
-        Mode::Observe if builtin == Builtin::Always => st,
-        Mode::Warn => {
-            if st.outcome != Outcome::Allow {
-                st.outcome = Outcome::Warn;
-            }
-            st.transforms.clear();
-            st.obligations.clear();
-            st.reroute_to = None;
-            st.declassifies_to = None;
-            st
-        }
-        Mode::Observe => {
-            st.outcome = Outcome::Allow;
-            st.transforms.clear();
-            st.obligations.clear();
-            st.reroute_to = None;
-            st.declassifies_to = None;
-            st
-        }
-    };
-
-    let class = cx.r.class;
-    let carries = matches!(enforced.outcome, Outcome::AllowWithTransform | Outcome::Reroute);
-    // `declassifies_to` is set only from an honoured declassification.
-    let effective_class = match enforced.declassifies_to {
-        Some(to) if carries && to < class => to,
-        _ => class,
-    };
-    waivers.extend(enforced.waivers.iter().cloned());
-    waivers.sort();
-    waivers.dedup();
-    Decision {
-        outcome: enforced.outcome,
-        would_be,
-        mode,
-        class,
-        effective_class,
-        categories: cx.r.categories.iter().cloned().collect(),
-        transforms: if carries { enforced.transforms } else { Vec::new() },
-        obligations: if carries { enforced.obligations } else { Vec::new() },
-        reroute_to: if enforced.outcome == Outcome::Reroute { enforced.reroute_to } else { None },
-        rules: enforced.rules,
-        waivers,
-        exercised: cx.exercised,
-    }
 }

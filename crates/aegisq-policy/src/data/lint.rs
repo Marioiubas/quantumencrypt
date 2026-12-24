@@ -613,7 +613,8 @@ fn declassification(cx: &mut Ctx, p: &DataPolicy) {
             Severity::Warning,
             "restricted-declassifiable",
             "class.restricted",
-            "a transform may lower restricted data; the design recommends that no transform declassifies restricted (owner decision 6)",
+            "it lists a transform, but no transform lowers restricted data: the engine ignores the list, and restricted data stays \
+             restricted",
         );
     }
     let mut out = Vec::new();
@@ -642,7 +643,7 @@ fn declassification(cx: &mut Ctx, p: &DataPolicy) {
                     Severity::Warning,
                     "restricted-declassified",
                     loc,
-                    "it lowers restricted data; the design recommends never declassifying restricted by a transform".to_string(),
+                    "declassifies_to has no effect on restricted data: no transform lowers it".to_string(),
                 ));
             }
         }
@@ -667,6 +668,24 @@ fn destination_status(cx: &mut Ctx, d: &Destination) -> DestinationStatus {
         );
     } else if left <= DECLARATION_NOTE_DAYS {
         cx.push(Severity::Note, "declaration-lapses-soon", &loc, format!("the declaration lapses after {}", format_date(d.review_by.0)));
+    }
+    if d.declared_on.0 > cx.as_of {
+        cx.push(
+            Severity::Warning,
+            "declared-in-the-future",
+            &loc,
+            format!("declared_on {} is after the date of this check: nobody has declared this yet", format_date(d.declared_on.0)),
+        );
+    }
+    // An `xn--` name is exact, but it may look like another one to a reader.
+    let hosts = d.endpoints.iter().chain(&d.tls.server_names);
+    if hosts.into_iter().any(|h| h.split(['.', ':', '/']).any(|label| label.starts_with("xn--"))) {
+        cx.push(
+            Severity::Warning,
+            "internationalised-host",
+            &loc,
+            "a host has an xn-- label (an internationalised name): check that it is the name meant, since other letters may look the same",
+        );
     }
     if d.tee == super::format::Tee::Required {
         cx.push(

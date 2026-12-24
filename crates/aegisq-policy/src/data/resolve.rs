@@ -6,10 +6,24 @@
 //! [`resolve`] takes the bytes of an org policy and of a project policy that
 //! pins the org's SHA-256 in `extends`, and writes one **effective policy**:
 //! a document of `level = "effective"` with the project's tightenings applied
-//! to the org policy and the SHA-256 of both files in `resolved_from`. The
+//! to the org policy and the SHA-256 of both files in `resolved_from`, with
+//! the org file itself, word for word (`resolved_from.parent`). The
 //! parent is the file the caller read; nothing is fetched. The output is a
 //! pure function of the two inputs, so the effective policy and its SHA-256
 //! are byte-identical across runs and machines.
+//!
+//! **What keeps a project from loosening its org (P24, G9).** The decision
+//! engine, not the checks below: it decides every request by the carried
+//! org policy as well as by the merged one, and the most restrictive
+//! decision stands with the obligations of both ([`engine::evaluate`],
+//! FORMAL_POLICY_SPEC S-11.6). The checks tell an author early that a
+//! change would weaken the org's rules, and where. They are **not
+//! complete**: the review of 2026-12-23 found changes they accept whose
+//! merged rules alone are looser than the org's (a deny replaced in
+//! `transform` mode, data brought into a waiver's reach or out of a limit,
+//! requests of several parts, a redaction narrowed or a reroute moved by a
+//! class raise, a deny that two conflicting reroutes make). Such a change
+//! resolves and has no loosening effect.
 //!
 //! Nothing is resolved unless every check passes; every refusal is reported
 //! at once. The checks are in two layers.
@@ -33,12 +47,13 @@
 //! kill-switch operators in a project file are already refused by the
 //! parser (P25, G10).
 //!
-//! **Outcomes, not syntax (P24, G9).** For every set of facts, the effective
+//! **Outcomes, not syntax.** For the facts the search builds, the merged
 //! decision must be at least as restrictive as the org's (`deny > reroute >
 //! allow-with-transform > warn > allow`, and no matching flow is `deny`).
 //! Between two `allow-with-transform` decisions, the later one must apply
 //! every transform kind the earlier one did (PR-policy-design-2). Two checks
-//! establish it, both exhaustive over the facts the flows can tell apart:
+//! look for a counterexample, each for one view of one part, on the flows'
+//! own outcome (before reroute targets, waivers, limits and modes):
 //!
 //! * *Coverage.* With the same classified facts, the effective flows decide
 //!   at least as restrictively as the org's flows, on every date (a
@@ -67,8 +82,7 @@
 //!   PR-policy-engine-1 and -2): the flows do not decide those, so the
 //!   outcome comparison would not see them.
 //!
-//! Chained, the two give `effective(T_n(...T_1(F))) >= effective(F) >=
-//! org(F)` for the facts the org would have produced. The fact model is the
+//! The fact model is the
 //! one of section 3 with these semantics, which the decision engine (W1-06)
 //! must share: a flow key left out matches anything; a list matches when the
 //! fact's value is in it (class, destination, with `*external` for every
@@ -100,9 +114,10 @@
 //! include [`engine::UNBOUND_SOURCE`], and a new binding no org binding
 //! covers may take it away (as with `uncategorised`). A detector's
 //! categories are a view of their own and never take `uncategorised`
-//! away. Multi-part requests are not searched: for flows, a loosening of
-//! one is a loosening of one of its views; for classification changes the
-//! step is argued (data-policy.md 6.2, an open question for the reviewers).
+//! away. Multi-part requests are not searched. A change of classes can
+//! loosen one although it loosens none of its parts (the class it takes out
+//! of the range was the one that denied another part); the org's own
+//! decision holds there.
 //!
 //! Coverage makes matching non-monotone in the category, source and
 //! detection sets (one more value can turn an allow into a deny), so the
@@ -113,8 +128,9 @@
 //! unnamed one), at least one category, plus, for the earlier side, either
 //! a witness of one restrictive flow or a covering: covering flows chosen
 //! one uncovered value at a time, each with the witness values that make
-//! it match, which must be covered in turn. A smallest counterexample is
-//! made of such values, so the search is exact for those semantics. A
+//! it match, which must be covered in turn. Most counterexamples are made of
+//! such values; one that needs two witnesses on the earlier side (two
+//! reroutes that conflict) is not, so the search is not exact. A
 //! project binding or detector that gives categories to data the org gives
 //! none is checked both with and without `uncategorised` after the change,
 //! since that data may have been the request's only uncategorised part.
@@ -132,11 +148,10 @@
 
 use super::engine;
 use super::format::{
-    self, Class, DataPolicy, Destination, Document, Flow, FlowMatch, FormatError, Level, Mode, ModeScope, OnExceed, Operation, SourceMatch,
-    TlsVersion, TransformKind, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
+    self, literal, Class, DataPolicy, Destination, Document, Flow, FlowMatch, FormatError, Globs, Level, Mode, ModeScope, OnExceed,
+    Operation, SourceMatch, TlsVersion, TransformKind, EXTERNAL_SET, UNCATEGORISED_CATEGORY,
 };
 use crate::rules::Action;
-use globset::GlobBuilder;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use time::Date;
@@ -252,6 +267,8 @@ fn resolve_loaded(parent: &[u8], p: &DataPolicy, child: &[u8], c: &DataPolicy) -
     let Some(org_default) = p.file.default_class else { return Err(ResolveError::NoDefaultClass) };
     let default = c.file.default_class.map_or(org_default, |d| d.max(org_default));
     let mut refusals = Vec::new();
+    let mut checker = Checker { steps: 0 };
+    checker.compare_globs(p, c)?;
     closed_list(p, c, default, &mut refusals);
     if !refusals.is_empty() {
         return Err(ResolveError::Refused(refusals));
@@ -262,7 +279,8 @@ fn resolve_loaded(parent: &[u8], p: &DataPolicy, child: &[u8], c: &DataPolicy) -
         let text = std::str::from_utf8(b).map_err(|e| ResolveError::Internal(e.to_string()))?;
         toml::from_str(text).map_err(|e| ResolveError::Internal(e.to_string()))
     };
-    let effective = merge(table(parent)?, &table(child)?, p, c, default);
+    let org_text = std::str::from_utf8(parent).map_err(|e| ResolveError::Internal(e.to_string()))?;
+    let effective = merge(table(parent)?, org_text, &table(child)?, p, c, default);
     let body = toml::to_string(&effective).map_err(|e| ResolveError::Internal(e.to_string()))?;
     let text = format!("{EFFECTIVE_HEADER}{body}");
     let e = match format::parse(text.as_bytes()) {
@@ -271,7 +289,6 @@ fn resolve_loaded(parent: &[u8], p: &DataPolicy, child: &[u8], c: &DataPolicy) -
         Err(err) => return Err(ResolveError::Internal(err.to_string())),
     };
 
-    let mut checker = Checker { steps: 0 };
     flows_enter_waivers(&mut checker, p, c, &e, &mut refusals)?;
     checker.outcomes(p, c, &e, &mut refusals)?;
     if !refusals.is_empty() {
@@ -440,7 +457,7 @@ fn closed_list(p: &DataPolicy, c: &DataPolicy, default: Class, out: &mut Vec<Ref
                 );
             }
         }
-        if s.class < default && !p.file.source.iter().any(|o| covers(&o.matcher, &s.matcher)) {
+        if s.class < default && !p.file.source.iter().any(|o| covers(&p.globs, &o.matcher, &s.matcher)) {
             refuse(
                 out,
                 "binding-below-default",
@@ -670,10 +687,6 @@ fn narrow_destination(o: &Destination, d: &Destination, loc: &str, out: &mut Vec
     }
 }
 
-fn literal(g: &str) -> bool {
-    !g.contains(['*', '?', '[', ']', '{', '}', '\\'])
-}
-
 /// The kind of source a match key describes: an MCP tool, a file path, a
 /// database object, a bucket or a vector collection. A source is of one kind.
 fn source_kind(key: &str) -> u8 {
@@ -708,16 +721,12 @@ fn overlaps(a: &SourceMatch, b: &SourceMatch) -> bool {
 /// Whether every source `inner` matches is also matched by `outer`: every
 /// key `outer` names, `inner` names too, with values that are `outer`'s own
 /// globs or literals that one of them matches.
-fn covers(outer: &SourceMatch, inner: &SourceMatch) -> bool {
+/// `globs` are those of the policy `outer` is of.
+fn covers(globs: &Globs, outer: &SourceMatch, inner: &SourceMatch) -> bool {
     outer.keys().iter().zip(inner.keys().iter()).all(|((_, o), (_, i))| match (o, i) {
         (None, _) => true,
         (Some(_), None) => false,
-        (Some(o), Some(i)) => i.iter().all(|v| {
-            o.contains(v)
-                || (literal(v)
-                    && o.iter()
-                        .any(|g| GlobBuilder::new(g).literal_separator(false).build().is_ok_and(|g| g.compile_matcher().is_match(v))))
-        }),
+        (Some(o), Some(i)) => i.iter().all(|v| o.contains(v) || (literal(v) && globs.matches(o, v))),
     })
 }
 
@@ -758,7 +767,7 @@ fn prune(entry: &mut toml::Value, path: &[&str], hidden: &BTreeSet<&str>) -> boo
     !a.is_empty()
 }
 
-fn merge(mut e: toml::Table, child: &toml::Table, p: &DataPolicy, c: &DataPolicy, default: Class) -> toml::Table {
+fn merge(mut e: toml::Table, parent: &str, child: &toml::Table, p: &DataPolicy, c: &DataPolicy, default: Class) -> toml::Table {
     use toml::Value;
     let f = &c.file;
     let hidden: BTreeSet<&str> = f.hide_destinations.iter().flatten().map(String::as_str).collect();
@@ -769,6 +778,8 @@ fn merge(mut e: toml::Table, child: &toml::Table, p: &DataPolicy, c: &DataPolicy
     let mut from = toml::Table::new();
     from.insert("parent_sha256".into(), Value::String(p.sha256.clone()));
     from.insert("child_sha256".into(), Value::String(c.sha256.clone()));
+    // The org policy itself: the engine decides by it too (S-11.6).
+    from.insert("parent".into(), Value::String(parent.to_string()));
     e.insert("resolved_from".into(), Value::Table(from));
     for key in ["name", "description"] {
         if let Some(v) = child.get(key) {
@@ -1159,7 +1170,7 @@ pub fn reference_decision(
     as_of: Date,
 ) -> ReferenceDecision {
     let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
-    reference(policy, &fact, &[], dest, op, as_of, None)
+    reference(policy, &[(fact, Vec::new())], dest, op, as_of, None)
 }
 
 /// [`reference_decision`] with the policy's waivers for a request in
@@ -1186,7 +1197,7 @@ pub fn reference_decision_waived(
     scope: ReferenceScope,
 ) -> ReferenceDecision {
     let fact = Fact { class, categories: categories.clone(), sources: sources.clone(), detected: detected.clone() };
-    reference(policy, &fact, &[], dest, op, as_of, Some(scope))
+    reference(policy, &[(fact, Vec::new())], dest, op, as_of, Some(scope))
 }
 
 /// One data part for [`reference_decision_parts`] (W1-19e): the categories
@@ -1231,7 +1242,7 @@ pub fn reference_decision_parts(
     as_of: Date,
     scope: Option<ReferenceScope>,
 ) -> ReferenceDecision {
-    let mut best: Option<ReferenceDecision> = None;
+    let mut classes = Vec::new();
     for k in Class::ALL.into_iter().filter(|k| provenance_class <= *k && *k <= class) {
         let mut union = Fact { class: k, ..Fact::none() };
         let mut views = Vec::new();
@@ -1249,34 +1260,17 @@ pub fn reference_decision_parts(
             }
             views.push(base);
         }
-        let mut dec = reference(policy, &union, &views, dest, op, as_of, scope);
-        best = match best.take() {
-            Some(b) if b.outcome.restrictiveness() > dec.outcome.restrictiveness() => Some(b),
-            // Equals (AQ-02): the transforms of both apply, and two reroutes
-            // to different targets deny.
-            Some(b) if b.outcome == dec.outcome => {
-                if dec.outcome == format::Outcome::AllowWithTransform
-                    || (dec.outcome == format::Outcome::Reroute && b.reroute_to == dec.reroute_to)
-                {
-                    dec.transforms = engine::combine_transforms(b.transforms.iter().chain(dec.transforms.iter()).copied());
-                } else if dec.outcome == format::Outcome::Reroute && b.reroute_to != dec.reroute_to {
-                    dec =
-                        ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None, waivers: Vec::new() };
-                }
-                Some(dec)
-            }
-            _ => Some(dec),
-        };
+        classes.push((union, views));
     }
-    best.unwrap_or(ReferenceDecision { outcome: format::Outcome::Deny, transforms: Vec::new(), reroute_to: None, waivers: Vec::new() })
+    reference(policy, &classes, dest, op, as_of, scope)
 }
 
-/// The model's decision for the request `fact` (the unions of its parts),
-/// covered view by view (`views`; one view, `fact` itself, when empty).
+/// The model's decision for a request given at each class it is decided at,
+/// lowest first: the unions of its parts, and its views (one view, the
+/// unions themselves, when there are none).
 fn reference(
     policy: &DataPolicy,
-    fact: &Fact,
-    views: &[Fact],
+    classes: &[(Fact, Vec<Fact>)],
     dest: &str,
     op: Operation,
     as_of: Date,
@@ -1286,30 +1280,111 @@ fn reference(
     let Some(d) = policy.destination(dest) else { return deny };
     let side = Side::new(policy);
     let mut checker = Checker { steps: 0 };
-    let Ok((dec, waiver)) = decide_waived(&side, &mut checker, fact, views, d, op, as_of, scope) else { return deny };
-    if dec.rank != REROUTE {
-        return ReferenceDecision {
-            outcome: outcome_of(dec.rank),
-            transforms: dec.transforms,
-            reroute_to: None,
-            waivers: waiver.into_iter().collect(),
+    let mut best: Option<ReferenceDecision> = None;
+    for (fact, views) in classes {
+        let Ok((dec, waivers)) = decide_waived(&side, &mut checker, fact, views, d, op, as_of, scope) else { return deny };
+        let mut dec = if dec.rank == REROUTE {
+            let target = dec.reroute.and_then(|i| side.flows[i].reroute_to.as_deref()).and_then(|t| policy.destination(t));
+            let mut r = target.and_then(|t| rerouted(&side, &mut checker, classes, d, t, op, as_of, scope)).unwrap_or_else(|| deny.clone());
+            r.waivers.extend(waivers);
+            r.waivers.sort();
+            r.waivers.dedup();
+            r
+        } else {
+            ReferenceDecision { outcome: outcome_of(dec.rank), transforms: dec.transforms, reroute_to: None, waivers }
+        };
+        best = match best.take() {
+            Some(b) if b.outcome.restrictiveness() > dec.outcome.restrictiveness() => Some(b),
+            // Equals (AQ-02): the transforms of both apply, and two reroutes
+            // to different targets deny.
+            Some(b) if b.outcome == dec.outcome => {
+                dec.waivers.extend(b.waivers);
+                dec.waivers.sort();
+                dec.waivers.dedup();
+                if dec.outcome == format::Outcome::Reroute && b.reroute_to != dec.reroute_to {
+                    dec = ReferenceDecision { waivers: dec.waivers, ..deny.clone() };
+                } else {
+                    dec.transforms = engine::combine_transforms(b.transforms.iter().chain(dec.transforms.iter()).copied());
+                }
+                Some(dec)
+            }
+            _ => Some(dec),
         };
     }
-    let target = dec.reroute.and_then(|i| side.flows[i].reroute_to.as_deref()).and_then(|t| policy.destination(t));
-    match target {
-        Some(t) if t.tee != format::Tee::Required => match decide_waived(&side, &mut checker, fact, views, t, op, as_of, scope) {
-            Ok((td, tw)) if td.rank < REROUTE => ReferenceDecision {
-                outcome: format::Outcome::Reroute,
-                // The target's transforms and those the original
-                // destination requires (I-24).
-                transforms: engine::combine_transforms(td.transforms.iter().chain(dec.transforms.iter()).copied()),
-                reroute_to: Some(t.id.clone()),
-                waivers: tw.into_iter().collect(),
-            },
-            _ => deny,
-        },
-        _ => deny,
+    best.unwrap_or(deny)
+}
+
+/// A reroute from `from` to `t`: the target decides the whole request, at
+/// every class, as it would if the request were sent to it directly (F1).
+/// `None` when it denies or reroutes at one of them. The protections of `from`
+/// go with it (I-24).
+#[allow(clippy::too_many_arguments)]
+fn rerouted(
+    side: &Side,
+    checker: &mut Checker,
+    classes: &[(Fact, Vec<Fact>)],
+    from: &Destination,
+    t: &Destination,
+    op: Operation,
+    as_of: Date,
+    scope: Option<ReferenceScope>,
+) -> Option<ReferenceDecision> {
+    if t.tee == format::Tee::Required {
+        return None;
     }
+    let (mut transforms, mut waivers) = (Vec::new(), BTreeSet::new());
+    for (fact, views) in classes {
+        let (td, used) = decide_waived(side, checker, fact, views, t, op, as_of, scope).ok()?;
+        if td.rank >= REROUTE {
+            return None;
+        }
+        let lapsed = from.lapsed(as_of) && kept_by_waiver(side.policy, fact, from, op, as_of, scope).is_none();
+        transforms.extend(carried(side, fact, views, from, op, lapsed));
+        transforms.extend(td.transforms);
+        waivers.extend(used);
+    }
+    Some(ReferenceDecision {
+        outcome: format::Outcome::Reroute,
+        transforms: engine::combine_transforms(transforms),
+        reroute_to: Some(t.id.clone()),
+        waivers: waivers.into_iter().collect(),
+    })
+}
+
+/// The protections of `from` that go with a rerouted request (I-24): the
+/// transforms of every matching transform flow whose own requirements hold
+/// there.
+fn carried(side: &Side, f: &Fact, views: &[Fact], from: &Destination, op: Operation, lapsed: bool) -> Vec<TransformKind> {
+    let one = [f.clone()];
+    let views = if views.is_empty() { &one[..] } else { views };
+    let mut out = Vec::new();
+    for fl in side.flows.iter().filter(|fl| fl.outcome == format::Outcome::AllowWithTransform && side.own_met(fl, &from.id, lapsed)) {
+        // One that no part meets on its own matches nothing (FP-6).
+        if views.iter().any(|v| matches(&fl.matcher, v, from, op)) {
+            out.extend(fl.transform.as_ref().map(|t| t.kind.0));
+        }
+    }
+    out
+}
+
+/// The destination waiver that keeps `d`'s lapsed declaration in force: the
+/// first in the file, which matters to the audit only.
+fn kept_by_waiver<'a>(
+    policy: &'a DataPolicy,
+    f: &Fact,
+    d: &Destination,
+    op: Operation,
+    as_of: Date,
+    scope: Option<ReferenceScope>,
+) -> Option<&'a str> {
+    let sc = scope.filter(|_| waivable(policy, f.class))?;
+    let keeps = |w: &&format::Waiver| {
+        w.loosens == format::Loosens::Destination
+            && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id))
+            && waiver_in_force(w, sc, as_of)
+            && grant_hits(&w.grant, f, d, op)
+    };
+    policy.file.waiver.iter().find(keeps).map(|w| w.id.as_str())
 }
 
 /// The flows' decision at `d`, then the waivers when `scope` is given: a
@@ -1318,6 +1393,10 @@ fn reference(
 /// whose grant is less restrictive than the flows' decision replaces it,
 /// keeping no reroute and no transform. A grant of `allow-with-transform`
 /// is never applied: it carries no transform (AQ-01).
+///
+/// With the ids of the waivers used: the flow waiver that replaced the
+/// decision, and the destination waiver when the class's `require` or that
+/// of a matching flow holds only through it (F16).
 #[allow(clippy::too_many_arguments)]
 fn decide_waived(
     side: &Side,
@@ -1328,7 +1407,7 @@ fn decide_waived(
     op: Operation,
     as_of: Date,
     scope: Option<ReferenceScope>,
-) -> Result<(Dec, Option<String>), ResolveError> {
+) -> Result<(Dec, Vec<String>), ResolveError> {
     let policy = side.policy;
     let applying: Vec<&format::Waiver> = match scope {
         Some(sc) if waivable(policy, f.class) => {
@@ -1336,10 +1415,22 @@ fn decide_waived(
         }
         _ => Vec::new(),
     };
-    let kept = applying
-        .iter()
-        .any(|w| w.loosens == format::Loosens::Destination && w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id)));
-    let dec = checker.decide_views(side, f, views, d, op, d.lapsed(as_of) && !kept)?;
+    let kept = kept_by_waiver(policy, f, d, op, as_of, scope);
+    let dec = checker.decide_views(side, f, views, d, op, d.lapsed(as_of) && kept.is_none())?;
+    let mut used = Vec::new();
+    if let Some(id) = kept.filter(|_| d.lapsed(as_of)) {
+        let one = [f.clone()];
+        let views = if views.is_empty() { &one[..] } else { views };
+        let applies = |fl: &&&Flow| {
+            matches(&fl.matcher, f, d, op)
+                && (fl.outcome != format::Outcome::AllowWithTransform || views.iter().any(|v| matches(&fl.matcher, v, d, op)))
+        };
+        let class_require = policy.file.class.get(f.class).and_then(|c| c.require.as_ref());
+        let mut requires = side.flows.iter().filter(applies).filter_map(|fl| fl.require.as_ref()).chain(class_require);
+        if requires.any(|q| q.met_by(d, d.review_by.0) && !q.met_by(d, as_of)) {
+            used.push(id.to_string());
+        }
+    }
     let mut best: Option<(format::Outcome, &str)> = None;
     // A flow waiver reaches only a request whose every view the matching
     // flows address, whatever their outcome (FP-2).
@@ -1354,8 +1445,12 @@ fn decide_waived(
         }
     }
     Ok(match best {
-        None => (dec, None),
-        Some((g, id)) => (Dec { rank: g.restrictiveness(), transforms: Vec::new(), reroute: None }, Some(id.to_string())),
+        None => (dec, used),
+        Some((g, id)) => {
+            used.push(id.to_string());
+            used.sort();
+            (Dec { rank: g.restrictiveness(), transforms: Vec::new(), reroute: None }, used)
+        }
     })
 }
 
@@ -1464,8 +1559,22 @@ struct Violation {
 }
 
 impl Checker {
+    /// Count what comparing every source binding of the project with every
+    /// one of the org costs ([`overlaps`] and [`covers`], three times), and
+    /// refuse a pair for which it is too much (F14): each value the project
+    /// lists against each pattern the org lists.
+    fn compare_globs(&mut self, p: &DataPolicy, c: &DataPolicy) -> Result<(), ResolveError> {
+        let values = |d: &DataPolicy, count: &dyn Fn(&str) -> bool| -> u64 {
+            let lists = d.file.source.iter().flat_map(|s| s.matcher.keys().map(|(_, l)| l.iter().flatten()));
+            lists.map(|l| l.filter(|g| count(g)).count() as u64).sum()
+        };
+        let mine = values(c, &|_| true) + c.file.source.len() as u64;
+        let patterns = values(p, &|g| !literal(g)) + (values(p, &|_| true) + p.file.source.len() as u64) / VALUES_PER_STEP;
+        self.step(mine.saturating_mul(patterns).saturating_mul(3))
+    }
+
     fn step(&mut self, n: u64) -> Result<(), ResolveError> {
-        self.steps += n;
+        self.steps = self.steps.saturating_add(n);
         if self.steps > MAX_CHECK_STEPS {
             return Err(ResolveError::TooComplex);
         }
@@ -1662,7 +1771,7 @@ impl Checker {
     /// that may cover it and every choice of witness values that makes it
     /// match; a witness value is itself an element to cover. A smallest
     /// counterexample is made of such witnesses (each chosen from the
-    /// counterexample's own facts), so the search stays exact.
+    /// counterexample's own facts), so it loses no counterexample.
     fn coverings<'f>(&mut self, perm: &[(&'f Flow, u8)], t: &Fact<'f>) -> Result<Vec<Vec<Elem<'f>>>, ResolveError> {
         let mut out = Vec::new();
         let mut seen: HashSet<(BTreeSet<Elem>, Vec<usize>)> = HashSet::new();
@@ -2025,7 +2134,10 @@ fn dest_hit(l: &Option<Vec<String>>, d: &Destination) -> bool {
     l.as_ref().is_none_or(|l| l.iter().any(|x| *x == d.id || (x == EXTERNAL_SET && d.is_external())))
 }
 
-/// Whether a flow's categories can address a category the grant reaches.
+/// Whether a flow's categories can address a category the grant reaches. A
+/// flow without categories may still cover the source or detection that a
+/// grant naming only `uncategorised` was waiting for; that is not refused
+/// here, and the org's own decision holds (S-11.6).
 fn cats_meet(flow: &Option<Vec<String>>, grant: &Option<Vec<String>>) -> bool {
     let reached = |c: &str| grant.as_ref().map_or(c != UNCATEGORISED_CATEGORY, |l| l.iter().any(|x| x == c));
     match (flow, grant) {
@@ -2090,7 +2202,7 @@ fn changes<'a>(p: &'a DataPolicy, c: &'a DataPolicy) -> Vec<Change<'a>> {
             None => {
                 ch.sources = BTreeSet::from([s.id.as_str()]);
                 // Every org binding that covers it applies to the same data.
-                for o in p.file.source.iter().filter(|o| covers(&o.matcher, &s.matcher)) {
+                for o in p.file.source.iter().filter(|o| covers(&p.globs, &o.matcher, &s.matcher)) {
                     ch.pre.class = ch.pre.class.max(o.class);
                     ch.pre.categories.extend(strings(&o.categories));
                     ch.pre.sources.insert(o.id.as_str());
@@ -2152,13 +2264,17 @@ mod tests {
         let one = m(&[("mcp_server", &["crm"]), ("tool", &["get_customer"])]);
         assert!(!overlaps(&crm, &notes), "disjoint literal tools");
         assert!(overlaps(&crm, &all_crm));
-        assert!(covers(&all_crm, &notes) && covers(&crm, &one));
-        assert!(!covers(&crm, &all_crm) && !covers(&crm, &notes));
+        let mut globs = Globs::default();
+        for p in ["cards*", "card*"] {
+            globs.add("test", p).unwrap();
+        }
+        assert!(covers(&globs, &all_crm, &notes) && covers(&globs, &crm, &one));
+        assert!(!covers(&globs, &crm, &all_crm) && !covers(&globs, &crm, &notes));
         let cards = m(&[("db", &["payments"]), ("table", &["cards*"])]);
         let visa = m(&[("db", &["payments"]), ("table", &["cards_visa"])]);
         let star = m(&[("db", &["payments"]), ("table", &["card*"])]);
-        assert!(covers(&cards, &visa) && overlaps(&cards, &visa));
-        assert!(!covers(&cards, &star), "a glob is covered only by the same glob");
+        assert!(covers(&globs, &cards, &visa) && overlaps(&cards, &visa));
+        assert!(!covers(&globs, &cards, &star), "a glob is covered only by the same glob");
         assert!(overlaps(&cards, &star), "globs may always overlap");
     }
 

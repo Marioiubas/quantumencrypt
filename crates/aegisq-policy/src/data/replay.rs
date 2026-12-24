@@ -15,7 +15,10 @@
 //! a *loosening*; more restrictive, a *tightening*; a different reroute
 //! target or transform at the same restrictiveness, or one value up and
 //! the other down, is *changed*, which the order cannot rank and so counts
-//! as a loosening; a case that is gone (removed or renamed) counts as a
+//! as a loosening. A decision is a tightening only when nothing else about
+//! it got weaker: the new outcome is `deny`, or the reroute target is the
+//! same, every obligation still holds, the mode is not lower and no waiver
+//! was added; otherwise it is *changed* too (F10); a case that is gone (removed or renamed) counts as a
 //! loosening. A case that is new is *added* and gates nothing.
 //!
 //! At the same outcome, `would_be` and target, the transform obligations
@@ -24,7 +27,7 @@
 //! is a loosening, more of them a tightening, and both at once *changed*.
 
 use super::engine::transforms_label;
-use super::engine::{self, Decision, Obligation};
+use super::engine::{self, Decision, Effects, Exercised, Kind, Obligation};
 use super::fixture::{Case, FixtureFile};
 use super::format::{DataPolicy, Mode, Outcome};
 use serde::{Deserialize, Serialize};
@@ -171,6 +174,10 @@ pub struct Compared {
     /// baseline written before they were recorded, and then not compared.
     #[serde(default)]
     pub obligations: Option<Vec<Obligation>>,
+    /// What `would_be` would have carried, where the mode dropped it: in
+    /// `observe` and `warn` a different target or transform shows here only.
+    #[serde(default)]
+    pub would_be_effects: Option<Effects>,
 }
 
 impl Compared {
@@ -192,6 +199,38 @@ impl Compared {
             && held(&self.rules, &after.rules)
             && held(&self.categories, &after.categories)
             && held(&self.obligations, &after.obligations)
+            && held(&self.would_be_effects, &after.would_be_effects)
+    }
+
+    /// Whether `after`, whose outcome or `would_be` is stricter and neither
+    /// laxer, is no weaker in anything else. A deny has nothing else.
+    fn nothing_weaker(&self, after: &Compared) -> bool {
+        if after.outcome == Outcome::Deny {
+            return true;
+        }
+        let target = self.reroute_to.is_none() || self.reroute_to == after.reroute_to;
+        let protected = match (&self.obligations, &after.obligations) {
+            (Some(b), Some(a)) => engine::obligations_held(a, b),
+            _ => self.transform == "none" || self.transform == after.transform,
+        };
+        let would = match (&self.would_be_effects, &after.would_be_effects) {
+            _ if after.would_be == Outcome::Deny => true,
+            (None, _) => true,
+            (Some(b), Some(a)) => {
+                (b.reroute_to.is_empty() || b.reroute_to == a.reroute_to) && engine::obligations_held(&a.obligations, &b.obligations)
+            }
+            // The mode was raised, so the effects are in the decision itself.
+            (Some(b), None) => {
+                b.reroute_to.iter().all(|t| after.reroute_to.as_ref() == Some(t))
+                    && after.obligations.as_ref().is_some_and(|a| engine::obligations_held(a, &b.obligations))
+            }
+        };
+        let mode = self.mode.is_none() || self.mode <= after.mode;
+        let waivers = match (&self.waivers, &after.waivers) {
+            (Some(b), Some(a)) => a.iter().all(|w| b.contains(w)),
+            _ => true,
+        };
+        target && protected && would && mode && waivers
     }
 
     /// When `after` differs from this entry only in its transform and
@@ -344,6 +383,7 @@ fn compared(d: &Decision) -> Compared {
             c
         }),
         obligations: Some(d.obligations.clone()),
+        would_be_effects: d.would_be_effects.clone(),
     }
 }
 
@@ -453,18 +493,24 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
         return Err(err("too many cases"));
     }
     let mut before: BTreeMap<String, Compared> = BTreeMap::new();
+    // The baseline's decisions are copied into the report: everything in them
+    // that is text must be an id.
+    let ids = |l: &[String]| l.iter().all(|x| super::format::valid_id(x));
+    let obligations = |l: &[Obligation]| {
+        l.iter().all(|o| ids(&o.flows) && o.categories.as_ref().is_none_or(|c| c.iter().all(|x| super::format::valid_id(x))))
+    };
+    let dest = |d: &String| super::format::valid_destination_id(d);
     for c in doc.cases {
-        if !super::format::valid_id(&c.id) {
+        if !super::format::valid_id(&c.id) || !super::fixture::credential_shapes(&c.id).is_empty() {
             return Err(err("a case id is not a valid id"));
         }
-        let t = c.decision.transform.as_str();
-        let ids_ok = c.decision.obligations.iter().flatten().all(|o| {
-            o.flows.iter().all(|f| super::format::valid_id(f)) && o.categories.iter().flatten().all(|x| super::format::valid_id(x))
-        });
-        if super::engine::parse_transforms_label(t).is_none()
-            || c.decision.reroute_to.as_deref().is_some_and(|r| !super::format::valid_destination_id(r))
-            || !ids_ok
-        {
+        let d = &c.decision;
+        let well_formed = super::engine::parse_transforms_label(&d.transform).is_some()
+            && d.reroute_to.as_ref().is_none_or(dest)
+            && [&d.rules, &d.waivers, &d.categories].into_iter().flatten().all(|l| ids(l))
+            && d.obligations.as_ref().is_none_or(|l| obligations(l))
+            && d.would_be_effects.as_ref().is_none_or(|e| e.reroute_to.iter().all(dest) && obligations(&e.obligations));
+        if !well_formed {
             return Err(ReplayError::Baseline(format!("case '{}': the decision is malformed", c.id)));
         }
         if before.insert(c.id.clone(), c.decision).is_some() {
@@ -487,7 +533,11 @@ fn baseline(bytes: &[u8], current: &[CaseResult]) -> Result<Vec<Change>, ReplayE
                         ChangeKind::Loosening
                     }
                 } else if d1 > 0 || d2 > 0 {
-                    ChangeKind::Tightening
+                    if b.nothing_weaker(a) {
+                        ChangeKind::Tightening
+                    } else {
+                        ChangeKind::Changed
+                    }
                 } else {
                     match b.obligations_rank(a) {
                         Some(std::cmp::Ordering::Greater) => ChangeKind::Tightening,
@@ -542,12 +592,12 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
     }
 
     let mut cases = Vec::with_capacity(total);
-    let mut exercised: BTreeSet<String> = BTreeSet::new();
+    let mut exercised = Exercised::default();
     for (name, f) in r.fixtures {
         for c in &f.cases {
             let facts = c.facts(r.as_of);
             let d = engine::evaluate(p, &facts);
-            exercised.extend(d.exercised.iter().cloned());
+            exercised.extend(&d.exercised);
             let mismatches = check(c, &d);
             cases.push(CaseResult {
                 id: c.id.clone(),
@@ -562,18 +612,20 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
     }
 
     let mut items = Vec::new();
-    let mut add = |kind: &'static str, id: &str| items.push(CoverageItem { kind, id: id.to_string(), exercised: exercised.contains(id) });
+    let mut add = |kind: Kind, id: &str| {
+        items.push(CoverageItem { kind: kind.label(), id: id.to_string(), exercised: exercised.contains(kind, id) });
+    };
     for f in &p.file.flow {
-        add("flow", &f.id);
+        add(Kind::Flow, &f.id);
     }
     for l in &p.file.limit {
-        add("limit", &l.id);
+        add(Kind::Limit, &l.id);
     }
     for w in &p.file.waiver {
-        add("waiver", &w.id);
+        add(Kind::Waiver, &w.id);
     }
     for b in engine::required_builtins(p) {
-        add("built-in", b);
+        add(Kind::BuiltIn, b);
     }
     let uncovered = items.iter().filter(|i| !i.exercised).count();
 

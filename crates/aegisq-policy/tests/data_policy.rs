@@ -586,7 +586,18 @@ fn lint_checks_waivers() {
     assert_eq!(r.errors, 0, "{:#?}", r.findings);
     assert_eq!(r.waivers.len(), 1);
     assert_eq!(r.waivers[0].days_left, 30);
-    let r = lint_text(&inline("until = 2027-04-30"), "2027-01-01");
+    // Longer than max_days: refused where the file holds both (F15), so that
+    // `policy test` and `policy resolve` refuse it as lint does; a separate
+    // waiver file is checked against its parent.
+    let e = refused(&inline("until = 2027-04-30"));
+    assert!(e.contains("more than 90"), "{e}");
+    let long = fixture("waivers.toml").replace("until = 2027-01-31", "until = 2027-04-30");
+    let pin = |t: &str| {
+        let line = org().lines().find(|l| l.starts_with("file_sha256 = ")).unwrap().to_string();
+        org_with(&line, &format!("file_sha256 = \"{}\"", sha256_hex(t.as_bytes())))
+    };
+    let parent = format::parse(pin(&long).as_bytes()).unwrap();
+    let r = lint::lint(&format::parse(long.as_bytes()).unwrap(), Some(&parent), date("2027-01-01")).unwrap();
     assert!(codes(&r, Severity::Error).contains(&"waiver-too-long"), "{:#?}", r.findings);
     let r = lint_text(&inline("until = 2027-01-31"), "2027-02-01");
     assert!(codes(&r, Severity::Warning).contains(&"waiver-expired"));
