@@ -1,10 +1,11 @@
 //! Turn findings into prioritised, explained migration actions.
 
-use crate::config::Policy;
+use crate::config::{Policy, Scope};
 use crate::mosca::{self, Exposure, Horizon};
 use aegisq_core::{AssetKind, Confidence, Family, Finding, KeyMaterialKind, QuantumStatus, Usage};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -139,8 +140,8 @@ pub fn effective_status(f: &Finding) -> QuantumStatus {
     }
 }
 
-fn exposure_for(f: &Finding, policy: &Policy) -> (Exposure, bool) {
-    let inputs = policy.inputs_for(&f.location.path);
+fn exposure_for(f: &Finding, policy: &Policy, scope: Option<&Scope>) -> (Exposure, bool) {
+    let inputs = scope.map_or(policy.defaults, |s| s.inputs);
     let cdf = &policy.cdf;
     match f.usage {
         Usage::KeyEstablishment | Usage::DataEncryption => (mosca::confidentiality(cdf, &inputs), false),
@@ -191,8 +192,12 @@ fn score(priority: Priority, p: f64, confidence: Confidence) -> u8 {
 
 /// Assess one finding under `policy`.
 pub fn assess(f: &Finding, policy: &Policy) -> Assessment {
+    assess_in(f, policy, policy.scope_for(&f.location.path))
+}
+
+/// [`assess`] with the scope of the finding's path already looked up.
+fn assess_in(f: &Finding, policy: &Policy, scope: Option<&Scope>) -> Assessment {
     let status = effective_status(f);
-    let scope = policy.scope_for(&f.location.path).map(|s| s.name.clone());
     let mut rationale = Vec::new();
     let mut exposure = None;
 
@@ -202,7 +207,7 @@ pub fn assess(f: &Finding, policy: &Policy) -> Assessment {
             Priority::Critical
         }
         QuantumStatus::QuantumVulnerable => {
-            let (e, assumed) = exposure_for(f, policy);
+            let (e, assumed) = exposure_for(f, policy, scope);
             let what = match e.horizon {
                 Horizon::Confidentiality => "harvest-now-decrypt-later exposure F_Z(X+Y)",
                 Horizon::Authentication => "forgery exposure while the key is trusted F_Z(min(Y, L))",
@@ -279,7 +284,7 @@ pub fn assess(f: &Finding, policy: &Policy) -> Assessment {
         score: score(priority, p, f.confidence),
         status,
         exposure,
-        scope,
+        scope: scope.map(|s| s.name.clone()),
         rationale: rationale.join("; "),
         recommendation: recommend(f, status),
     }
@@ -287,10 +292,16 @@ pub fn assess(f: &Finding, policy: &Policy) -> Assessment {
 
 /// Assess and sort findings, most urgent first.
 pub fn assess_all(findings: Vec<Finding>, policy: &Policy) -> Vec<AssessedFinding> {
+    // Trying every scope is the slow part, and a file can have many findings.
+    let mut scopes: HashMap<String, Option<&Scope>> = HashMap::new();
     let mut out: Vec<AssessedFinding> = findings
         .into_iter()
         .map(|f| {
-            let assessment = assess(&f, policy);
+            let scope = match scopes.get(&f.location.path) {
+                Some(s) => *s,
+                None => *scopes.entry(f.location.path.clone()).or_insert_with_key(|path| policy.scope_for(path)),
+            };
+            let assessment = assess_in(&f, policy, scope);
             AssessedFinding { finding: f, assessment, fingerprint: String::new() }
         })
         .collect();

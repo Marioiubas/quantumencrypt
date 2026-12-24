@@ -70,7 +70,10 @@
 //! Without the `ai` feature none of these keys exist: a rule file that uses
 //! them is refused (an unknown key or value), as AegisQ 1.0 refuses it.
 
+use crate::config::{impossible_path, toml_message, unlikely_path};
+use crate::evidence::{EvidenceCoverage, PolicyOrigin};
 use crate::risk::{AssessedFinding, Priority};
+use aegisq_core::untrusted::{json_document, safe_field};
 use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, Family, KeyMaterialKind, QuantumStatus, Usage};
 use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use schemars::generate::SchemaSettings;
@@ -81,6 +84,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
 use time::{Date, Month};
 
 /// Version of the rule file format (`schema_version = 1`).
@@ -95,6 +99,11 @@ pub const MAX_RULES_BYTES: usize = 1024 * 1024;
 pub const MAX_RULES: usize = 4096;
 /// At most this many values in one list (`paths`, `family`, ...).
 pub const MAX_LIST: usize = 256;
+/// At most this many entries (a rule matching a finding) in one evaluation.
+pub const MAX_ENTRIES: usize = 500_000;
+/// At most this many bytes of text in all entries together: each is written
+/// out with its rule's description and its finding.
+pub const MAX_ENTRY_BYTES: usize = 256 * 1024 * 1024;
 /// The built-in rule that makes every private-key finding a violation.
 pub const PRIVATE_KEY_RULE_ID: &str = "aegisq.private-key";
 const PRIVATE_KEY_DESCRIPTION: &str =
@@ -419,6 +428,11 @@ pub enum RulesError {
     Parse(String),
     #[error("invalid policy rule file: {0}")]
     Invalid(String),
+    #[error(
+        "the rules match the findings more than {MAX_ENTRIES} times, or with more than {MAX_ENTRY_BYTES} bytes of text; \
+         nothing was decided (narrow the rules, or check parts of the tree on their own)"
+    )]
+    TooManyEntries,
 }
 
 /// A validated rule.
@@ -670,14 +684,6 @@ fn bad_glob(what: &str) -> RulesError {
     invalid(format!("{what}: invalid glob (check its brackets, braces and escapes)"))
 }
 
-/// A TOML error by its line and scrubbed message: `toml`'s `Display` would
-/// print the offending source line, and serde's message may quote a value.
-fn toml_error(text: &str, e: &toml::de::Error) -> RulesError {
-    let line = |o: usize| text.as_bytes()[..o.min(text.len())].iter().filter(|b| **b == b'\n').count() + 1;
-    let at = e.span().map(|s| format!(" (line {})", line(s.start))).unwrap_or_default();
-    RulesError::Parse(format!("{}{at}", crate::data::format::scrub(e.message())))
-}
-
 /// How an error names a rule: by its id when that id is valid and matches
 /// no credential shape, otherwise by its index, so a secret pasted as an id
 /// never reaches an error.
@@ -797,6 +803,9 @@ fn validate(index: usize, raw: RawRule) -> Result<Rule, RulesError> {
     let status = check_list(&ctx("match.status"), m.status)?;
     let usage = check_list(&ctx("match.usage"), m.usage)?;
 
+    if let Some(why) = paths.iter().find_map(|p| impossible_path(p)) {
+        return Err(invalid(ctx(&format!("a pattern in paths {why}, so it can match nothing"))));
+    }
     let scope = match &raw.scope {
         Some(s) => {
             check_text(&ctx("scope"), s, MAX_SHORT, false)?;
@@ -921,7 +930,7 @@ impl RuleSet {
         }
         let sha256 = sha256_hex(bytes);
         let text = std::str::from_utf8(bytes).map_err(|_| RulesError::Parse("the file is not UTF-8".into()))?;
-        let raw: RawRuleFile = toml::from_str(text).map_err(|e| toml_error(text, &e))?;
+        let raw: RawRuleFile = toml::from_str(text).map_err(|e| RulesError::Parse(toml_message(text, &e)))?;
         if raw.schema_version != RULES_SCHEMA_VERSION {
             return Err(invalid(format!(
                 "schema_version {} is not supported; this AegisQ reads schema_version {RULES_SCHEMA_VERSION}",
@@ -961,6 +970,11 @@ impl RuleSet {
     /// with entries (feature `ai`).
     pub fn uses_ai(&self) -> bool {
         self.rules.iter().any(Rule::targets_ai) || !self.approvals.hosts.is_empty() || !self.approvals.mcp_servers.is_empty()
+    }
+
+    /// The ids of the rules that select findings by policy scope.
+    pub fn scoped_rules(&self) -> Vec<&str> {
+        self.rules.iter().filter(|r| r.scope.is_some()).map(|r| r.id.as_str()).collect()
     }
 
     /// Lower-case hex SHA-256 of the exact bytes the rules were read from.
@@ -1054,21 +1068,23 @@ pub struct AiRef {
 }
 
 /// One rule matching one finding.
+// The text of a rule and of a finding is shared between the entries they are
+// part of, not copied into each.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Entry {
     pub state: State,
-    pub rule_id: String,
+    pub rule_id: Arc<str>,
     pub severity: Priority,
-    pub description: String,
+    pub description: Arc<str>,
     /// The rule's source link.
-    pub source: Option<String>,
+    pub source: Option<Arc<str>>,
     /// The rule's deadline (`after`), YYYY-MM-DD.
-    pub deadline: Option<String>,
+    pub deadline: Option<Arc<str>>,
     /// The waive rule that exempts the finding.
-    pub waived_by: Option<String>,
+    pub waived_by: Option<Arc<str>>,
     /// The `aegisq:ignore` reason, for suppressed findings (control characters replaced, capped at 200 characters).
-    pub suppression_reason: Option<String>,
-    pub finding: FindingRef,
+    pub suppression_reason: Option<Arc<str>>,
+    pub finding: Arc<FindingRef>,
 }
 
 /// Counts over the entries.
@@ -1082,6 +1098,16 @@ pub struct Summary {
     pub suppressed: usize,
 }
 
+/// A rule of the file that selected nothing in the report. For a deny rule
+/// that is often the aim; it is also what a rule with a mistake in it does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct UnmatchedRule {
+    pub id: String,
+    /// What is probably wrong with the rule, when it can be told.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
 /// The result of evaluating a rule set on one date.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Evaluation {
@@ -1090,6 +1116,8 @@ pub struct Evaluation {
     pub summary: Summary,
     /// Violations first, then pending, waived and suppressed; most severe first.
     pub entries: Vec<Entry>,
+    /// The rules, waivers included, that selected no finding, in file order.
+    pub unmatched: Vec<UnmatchedRule>,
 }
 
 const SEVERITIES: [Priority; 5] = [Priority::Critical, Priority::High, Priority::Medium, Priority::Low, Priority::Info];
@@ -1099,14 +1127,6 @@ impl Evaluation {
     pub fn violations_at_or_above(&self, threshold: Option<Priority>) -> usize {
         self.entries.iter().filter(|e| e.state == State::Violation && threshold.is_none_or(|t| e.severity <= t)).count()
     }
-}
-
-fn clean(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 fn finding_ref(f: &AssessedFinding) -> FindingRef {
@@ -1133,7 +1153,7 @@ fn ai_finding_ref(a: &AiAsset, approvals: &Approvals) -> FindingRef {
         fingerprint: a.fingerprint.clone(),
         path: a.location.path.clone(),
         line: a.location.line,
-        asset: clean(&a.display_name(), MAX_SHORT),
+        asset: safe_field(&a.display_name(), MAX_SHORT),
         asset_type: a.kind.label().to_string(),
         algorithm: None,
         family: None,
@@ -1143,8 +1163,8 @@ fn ai_finding_ref(a: &AiAsset, approvals: &Approvals) -> FindingRef {
         scope: None,
         ai: Some(AiRef {
             kind: a.kind,
-            provider: a.provider.as_deref().map(|p| clean(p, 64)),
-            host: a.endpoint.as_ref().map(|e| clean(&e.host, MAX_SHORT)),
+            provider: a.provider.as_deref().map(|p| safe_field(p, 64)),
+            host: a.endpoint.as_ref().map(|e| safe_field(&e.host, MAX_SHORT)),
             route: a.route,
             approved: approvals.approved(a),
         }),
@@ -1155,8 +1175,68 @@ fn is_private_key(f: &AssessedFinding) -> bool {
     matches!(f.finding.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. })
 }
 
-/// Evaluate `rules` over `findings` as of `as_of`.
-pub fn evaluate(rules: &RuleSet, findings: &[AssessedFinding], as_of: Date) -> Evaluation {
+/// The entries of one evaluation, within [`MAX_ENTRIES`] and
+/// [`MAX_ENTRY_BYTES`].
+#[derive(Default)]
+struct Entries {
+    list: Vec<Entry>,
+    bytes: usize,
+}
+
+impl Entries {
+    fn push(&mut self, e: Entry) -> Result<(), RulesError> {
+        let f = &e.finding;
+        let optional = [&e.source, &e.suppression_reason].into_iter().flatten().map(|s| s.len()).sum::<usize>();
+        let finding = f.path.len() + f.asset.len() + f.algorithm.as_ref().map_or(0, String::len) + f.scope.as_ref().map_or(0, String::len);
+        self.bytes += e.rule_id.len() + e.description.len() + optional + f.fingerprint.len() + finding;
+        if self.list.len() >= MAX_ENTRIES || self.bytes > MAX_ENTRY_BYTES {
+            return Err(RulesError::TooManyEntries);
+        }
+        self.list.push(e);
+        Ok(())
+    }
+}
+
+/// A rule with the text its entries share.
+struct Shared<'a> {
+    rule: &'a Rule,
+    index: usize,
+    id: Arc<str>,
+    description: Arc<str>,
+    source: Option<Arc<str>>,
+    deadline: Option<Arc<str>>,
+}
+
+impl<'a> Shared<'a> {
+    fn new(index: usize, rule: &'a Rule) -> Self {
+        Shared {
+            rule,
+            index,
+            id: rule.id.as_str().into(),
+            description: rule.description.as_str().into(),
+            source: rule.source.as_deref().map(Arc::from),
+            deadline: rule.after.map(|d| format_date(d).into()),
+        }
+    }
+
+    fn entry(&self, state: State, waived_by: Option<Arc<str>>, reason: Option<Arc<str>>, finding: &Arc<FindingRef>) -> Entry {
+        Entry {
+            state,
+            rule_id: self.id.clone(),
+            severity: self.rule.severity.unwrap_or(Priority::Info),
+            description: self.description.clone(),
+            source: self.source.clone(),
+            deadline: self.deadline.clone(),
+            waived_by,
+            suppression_reason: reason,
+            finding: finding.clone(),
+        }
+    }
+}
+
+/// Evaluate `rules` over `findings` as of `as_of`. An error means that the
+/// rules match too often to hold the result, never a partial one.
+pub fn evaluate(rules: &RuleSet, findings: &[AssessedFinding], as_of: Date) -> Result<Evaluation, RulesError> {
     evaluate_all(rules, findings, None, as_of)
 }
 
@@ -1166,33 +1246,62 @@ pub fn evaluate(rules: &RuleSet, findings: &[AssessedFinding], as_of: Date) -> E
 /// built-in [`AI_CREDENTIAL_RULE_ID`] unless an explicit `ai-credential` path
 /// waiver applies on `as_of`; an inline suppression never clears it.
 #[cfg(feature = "ai")]
-pub fn evaluate_with_ai(rules: &RuleSet, findings: &[AssessedFinding], ai_assets: Option<&[AiAsset]>, as_of: Date) -> Evaluation {
+pub fn evaluate_with_ai(
+    rules: &RuleSet,
+    findings: &[AssessedFinding],
+    ai_assets: Option<&[AiAsset]>,
+    as_of: Date,
+) -> Result<Evaluation, RulesError> {
     evaluate_all(rules, findings, ai_assets, as_of)
 }
 
-fn evaluate_all(rules: &RuleSet, findings: &[AssessedFinding], ai_assets: Option<&[AiAsset]>, as_of: Date) -> Evaluation {
-    let waivers: Vec<&Rule> = rules.rules.iter().filter(|r| r.action == Action::Waive && r.until.is_none_or(|u| as_of <= u)).collect();
-    let mut entries = Vec::new();
+fn evaluate_all(
+    rules: &RuleSet,
+    findings: &[AssessedFinding],
+    ai_assets: Option<&[AiAsset]>,
+    as_of: Date,
+) -> Result<Evaluation, RulesError> {
+    let of = |action: Action| -> Vec<Shared> {
+        rules.rules.iter().enumerate().filter(|(_, r)| r.action == action).map(|(i, r)| Shared::new(i, r)).collect()
+    };
+    let deny = of(Action::Deny);
+    let waive = of(Action::Waive);
+    let in_force = |w: &&Shared| w.rule.until.is_none_or(|u| as_of <= u);
+    let built_in = |id: &str, description: &str| -> (Arc<str>, Arc<str>) { (id.into(), description.into()) };
+    let private_key = built_in(PRIVATE_KEY_RULE_ID, PRIVATE_KEY_DESCRIPTION);
+    let ai_credential = built_in(AI_CREDENTIAL_RULE_ID, AI_CREDENTIAL_DESCRIPTION);
+    let mut matched = vec![false; rules.rules.len()];
+    let mut entries = Entries::default();
     for f in findings {
         let private = is_private_key(f);
+        // Built once, when something matches.
+        let mut shared: Option<Arc<FindingRef>> = None;
+        let mut finding = || shared.get_or_insert_with(|| Arc::new(finding_ref(f))).clone();
         if private {
             entries.push(Entry {
                 state: State::Violation,
-                rule_id: PRIVATE_KEY_RULE_ID.to_string(),
+                rule_id: private_key.0.clone(),
                 severity: Priority::Critical,
-                description: PRIVATE_KEY_DESCRIPTION.to_string(),
+                description: private_key.1.clone(),
                 source: None,
                 deadline: None,
                 waived_by: None,
                 suppression_reason: None,
-                finding: finding_ref(f),
-            });
+                finding: finding(),
+            })?;
+        } else {
+            for w in &waive {
+                if !matched[w.index] {
+                    matched[w.index] = w.rule.matches(f);
+                }
+            }
         }
-        for rule in rules.rules.iter().filter(|r| r.action == Action::Deny) {
-            if !rule.matches(f) {
+        for rule in &deny {
+            if !rule.rule.matches(f) {
                 continue;
             }
-            let due = rule.after.is_none_or(|after| as_of > after);
+            matched[rule.index] = true;
+            let due = rule.rule.after.is_none_or(|after| as_of > after);
             let mut waived_by = None;
             let mut suppression_reason = None;
             let state = if !due {
@@ -1201,51 +1310,48 @@ fn evaluate_all(rules: &RuleSet, findings: &[AssessedFinding], ai_assets: Option
                 // No suppression or waiver applies to a private key.
                 State::Violation
             } else if let Some(reason) = &f.finding.suppressed {
-                suppression_reason = Some(clean(reason, MAX_REASON));
+                suppression_reason = Some(safe_field(reason, MAX_REASON).into());
                 State::Suppressed
-            } else if let Some(w) = waivers.iter().find(|w| w.matches(f)) {
+            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.matches(f)) {
                 waived_by = Some(w.id.clone());
                 State::Waived
             } else {
                 State::Violation
             };
-            entries.push(Entry {
-                state,
-                rule_id: rule.id.clone(),
-                severity: rule.severity.unwrap_or(Priority::Info),
-                description: rule.description.clone(),
-                source: rule.source.clone(),
-                deadline: rule.after.map(format_date),
-                waived_by,
-                suppression_reason,
-                finding: finding_ref(f),
-            });
+            entries.push(rule.entry(state, waived_by, suppression_reason, &finding()))?;
         }
     }
     let approvals = &rules.approvals;
     for a in ai_assets.unwrap_or_default() {
         let credential = a.kind == AiKind::AiCredential;
+        let finding = Arc::new(ai_finding_ref(a, approvals));
+        for w in &waive {
+            if !matched[w.index] {
+                matched[w.index] = w.rule.waives_ai(a, approvals);
+            }
+        }
         // A credential is exempt only by an explicit ai-credential path
         // waiver, never by `aegisq:ignore`.
-        let credential_waiver = if credential { waivers.iter().find(|w| w.waives_ai(a, approvals)) } else { None };
+        let credential_waiver = if credential { waive.iter().filter(in_force).find(|w| w.rule.waives_ai(a, approvals)) } else { None };
         if credential {
             entries.push(Entry {
                 state: if credential_waiver.is_some() { State::Waived } else { State::Violation },
-                rule_id: AI_CREDENTIAL_RULE_ID.to_string(),
+                rule_id: ai_credential.0.clone(),
                 severity: Priority::High,
-                description: AI_CREDENTIAL_DESCRIPTION.to_string(),
+                description: ai_credential.1.clone(),
                 source: None,
                 deadline: None,
                 waived_by: credential_waiver.map(|w| w.id.clone()),
                 suppression_reason: None,
-                finding: ai_finding_ref(a, approvals),
-            });
+                finding: finding.clone(),
+            })?;
         }
-        for rule in rules.rules.iter().filter(|r| r.action == Action::Deny) {
-            if !rule.matches_ai(a, approvals) {
+        for rule in &deny {
+            if !rule.rule.matches_ai(a, approvals) {
                 continue;
             }
-            let due = rule.after.is_none_or(|after| as_of > after);
+            matched[rule.index] = true;
+            let due = rule.rule.after.is_none_or(|after| as_of > after);
             let mut waived_by = None;
             let mut suppression_reason = None;
             let state = if !due {
@@ -1259,27 +1365,28 @@ fn evaluate_all(rules: &RuleSet, findings: &[AssessedFinding], ai_assets: Option
                     None => State::Violation,
                 }
             } else if let Some(reason) = &a.suppressed {
-                suppression_reason = Some(clean(reason, MAX_REASON));
+                suppression_reason = Some(safe_field(reason, MAX_REASON).into());
                 State::Suppressed
-            } else if let Some(w) = waivers.iter().find(|w| w.waives_ai(a, approvals)) {
+            } else if let Some(w) = waive.iter().filter(in_force).find(|w| w.rule.waives_ai(a, approvals)) {
                 waived_by = Some(w.id.clone());
                 State::Waived
             } else {
                 State::Violation
             };
-            entries.push(Entry {
-                state,
-                rule_id: rule.id.clone(),
-                severity: rule.severity.unwrap_or(Priority::Info),
-                description: rule.description.clone(),
-                source: rule.source.clone(),
-                deadline: rule.after.map(format_date),
-                waived_by,
-                suppression_reason,
-                finding: ai_finding_ref(a, approvals),
-            });
+            entries.push(rule.entry(state, waived_by, suppression_reason, &finding))?;
         }
     }
+    let unmatched = rules
+        .rules
+        .iter()
+        .zip(&matched)
+        .filter(|(_, m)| !**m)
+        .map(|(r, _)| UnmatchedRule {
+            id: r.id.clone(),
+            hint: r.paths.iter().find_map(|p| unlikely_path(p)).map(|why| format!("a pattern in paths {why}")),
+        })
+        .collect();
+    let mut entries = entries.list;
     entries.sort_by(|a, b| {
         (a.state, a.severity, &a.rule_id, &a.finding.path, a.finding.line, &a.finding.fingerprint, &a.finding.asset).cmp(&(
             b.state,
@@ -1306,7 +1413,7 @@ fn evaluate_all(rules: &RuleSet, findings: &[AssessedFinding], ai_assets: Option
             State::Suppressed => summary.suppressed += 1,
         }
     }
-    Evaluation { as_of: format_date(as_of), summary, entries }
+    Ok(Evaluation { as_of: format_date(as_of), summary, entries, unmatched })
 }
 
 // ---------------------------------------------------------------------------
@@ -1344,12 +1451,21 @@ pub struct PolicyInfo {
 }
 
 /// The report that was evaluated.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize, JsonSchema)]
 pub struct ReportInfo {
     pub subject: String,
     pub generated: String,
     /// Version of AegisQ that wrote the report.
     pub version: String,
+    /// Whether the scan behind the report was complete. Absent when the
+    /// report does not say (written before AegisQ 1.1, by a live probe or by
+    /// another tool).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<EvidenceCoverage>,
+    /// Where the `aegisq.toml` that names the scopes came from. Absent when
+    /// the report does not say, or was written without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub policy_origin: Option<PolicyOrigin>,
 }
 
 /// The JSON written by `aegisq policy check --format json`.
@@ -1371,10 +1487,19 @@ pub struct PolicyCheck {
     pub as_of: String,
     /// `--fail-on`; null means any violation fails.
     pub fail_on: Option<Priority>,
-    /// No violation at or above `fail_on`.
+    /// No violation at or above `fail_on`, in the report of a scan that did
+    /// not call itself incomplete. An incomplete one never passes, also when
+    /// `--allow-incomplete` keeps the exit status 0.
     pub passed: bool,
     pub summary: Summary,
     pub entries: Vec<Entry>,
+    /// The rules, waivers included, that selected no finding; absent when
+    /// every rule did.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unmatched_rules: Vec<UnmatchedRule>,
+    /// What limits the result, for people; absent when nothing does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// The report's AI assets were evaluated (feature `ai`), so the built-in
     /// [`AI_CREDENTIAL_RULE_ID`] applied. Not written to the JSON output.
     #[serde(skip)]
@@ -1390,7 +1515,24 @@ impl PolicyCheck {
         evaluation: Evaluation,
         fail_on: Option<Priority>,
     ) -> PolicyCheck {
-        let passed = evaluation.violations_at_or_above(fail_on) == 0;
+        let mut warnings = Vec::new();
+        let incomplete = report.coverage.as_ref().filter(|c| !c.complete);
+        if let Some(c) = incomplete {
+            warnings.push(format!("the report is from an incomplete scan, so the result is inconclusive: {}", c.why()));
+        }
+        let scoped = rules.scoped_rules().len();
+        if scoped > 0 && report.policy_origin == Some(PolicyOrigin::ScannedTree) {
+            warnings.push(format!(
+                "{scoped} rule(s) select findings by scope, and the scopes come from an aegisq.toml in the scanned tree: \
+                 whoever can change that tree decides what these rules match"
+            ));
+        }
+        for r in &evaluation.unmatched {
+            if let Some(hint) = &r.hint {
+                warnings.push(format!("rule {} matched nothing: {hint}", r.id));
+            }
+        }
+        let passed = evaluation.violations_at_or_above(fail_on) == 0 && incomplete.is_none();
         PolicyCheck {
             tool: "aegisq",
             schema_version: CHECK_SCHEMA_VERSION,
@@ -1424,6 +1566,8 @@ impl PolicyCheck {
             passed,
             summary: evaluation.summary,
             entries: evaluation.entries,
+            unmatched_rules: evaluation.unmatched,
+            warnings,
             ai_evaluated: false,
         }
     }
@@ -1434,7 +1578,7 @@ impl PolicyCheck {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("a policy check serialises")
+        json_document(serde_json::to_string_pretty(self).expect("a policy check serialises"))
     }
 
     /// The built-in rule's description.

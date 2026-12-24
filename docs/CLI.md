@@ -224,7 +224,8 @@ Options:
   -f, --format <FORMAT>            Output format [default: text] [possible values: text, json, markdown]
   -o, --output <OUTPUT>            Write the output to this file instead of stdout
       --include-unchanged          Also list findings that did not change
-      --fail-on-new <FAIL_ON_NEW>  Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority
+      --fail-on-new <FAIL_ON_NEW>  Exit with status 1 if any new, worsened or unsuppressed finding is at or above this priority, or if the later scan was incomplete (see --allow-incomplete)
+      --allow-incomplete           With --fail-on-new, do not fail because the later scan was incomplete: for advisory runs. The output still says that its evidence is inconclusive
       --reproducible               Accepted for symmetry with `scan --reproducible`. Diff output holds no clock or random values, so it is always byte-identical for the same two reports
   -h, --help                       Print help
 ```
@@ -257,8 +258,10 @@ Arguments:
 Options:
       --policy <POLICY>                Policy rule file (TOML, schema_version = 1; see docs/POLICY.md)
       --as-of <AS_OF>                  Evaluate deadlines as of this date (YYYY-MM-DD). Defaults to today (UTC)
-      --fail-on <FAIL_ON>              Exit with status 1 only for violations at or above this severity. Without it, any violation fails
+      --fail-on <FAIL_ON>              Exit with status 1 only for violations at or above this severity. Without it, any violation fails. The report of an incomplete scan always fails (see --allow-incomplete)
+      --allow-incomplete               Do not fail because the report is from an incomplete scan: for advisory runs. The output still says that the result is inconclusive
       --policy-sha256 <POLICY_SHA256>  Refuse to run (exit 2) unless the rule file's SHA-256 is this (64 hex digits)
+      --trust-scanned-scopes           With --policy-sha256, also evaluate rules with a `scope` when the scopes come from an aegisq.toml in the scanned tree. Whoever can change that tree then decides what these rules match
   -f, --format <FORMAT>                Output format [default: text] [possible values: text, json, sarif, markdown]
   -o, --output <OUTPUT>                Write the output to this file instead of stdout
   -h, --help                           Print help

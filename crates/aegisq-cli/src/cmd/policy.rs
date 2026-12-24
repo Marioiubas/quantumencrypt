@@ -8,17 +8,25 @@
 //! the report reach the output. A CBOM without AegisQ's per-occurrence
 //! identity is read best effort, and a note on stderr says so.
 //!
+//! A pass says that the scan looked and found nothing against the rules. So
+//! the report of an incomplete scan fails the check, and a rule file pinned
+//! with `--policy-sha256` is not evaluated with scopes that the scanned tree
+//! declared itself, unless a flag accepts either.
+//!
 //! With the experimental-ai feature, the AI assets of a report written by
 //! `aegisq scan --ai` are evaluated too: rules with AI keys match them, and
 //! every AI credential is a violation of the built-in `aegisq.ai-credential`
 //! (docs/POLICY.md, "AI assets"). Without it they are ignored, as in 1.0.
 
-use super::{now_utc, parse_priority, read_capped, write_out, MAX_REPORT_BYTES};
+use super::{check_coverage, now_utc, parse_priority, read_capped, write_out, MAX_REPORT_BYTES};
+use aegisq_core::untrusted::{markdown_code, markdown_text, safe_text, sarif_text, terminal_document, MAX_MESSAGE};
 use aegisq_policy::rules::{self, Entry, PolicyCheck, ReportInfo, State, AI_CREDENTIAL_RULE_ID, PRIVATE_KEY_RULE_ID};
-use aegisq_policy::Priority;
-use anyhow::{Context, Result};
+use aegisq_policy::{PolicyOrigin, Priority};
+use aegisq_report::pretty_json;
+use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -57,11 +65,20 @@ pub struct CheckArgs {
     #[arg(long)]
     as_of: Option<String>,
     /// Exit with status 1 only for violations at or above this severity. Without it, any violation fails.
+    /// The report of an incomplete scan always fails (see --allow-incomplete).
     #[arg(long)]
     fail_on: Option<String>,
+    /// Do not fail because the report is from an incomplete scan: for advisory runs. The output still
+    /// says that the result is inconclusive.
+    #[arg(long)]
+    allow_incomplete: bool,
     /// Refuse to run (exit 2) unless the rule file's SHA-256 is this (64 hex digits).
     #[arg(long)]
     policy_sha256: Option<String>,
+    /// With --policy-sha256, also evaluate rules with a `scope` when the scopes come from an aegisq.toml
+    /// in the scanned tree. Whoever can change that tree then decides what these rules match.
+    #[arg(long)]
+    trust_scanned_scopes: bool,
     /// Output format.
     #[arg(long, short, value_enum, default_value = "text")]
     format: CheckFormat,
@@ -107,13 +124,21 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         eprintln!("aegisq: note: {}: {n}", a.report.display());
     }
 
+    check_scopes(&a, &ruleset, &snapshot)?;
+
     #[cfg(feature = "experimental-ai")]
     let ai_assets = ai_assets(&a.report, &bytes, &ruleset)?;
     #[cfg(feature = "experimental-ai")]
-    let evaluation = rules::evaluate_with_ai(&ruleset, &snapshot.findings, ai_assets.as_deref(), as_of);
+    let evaluation = rules::evaluate_with_ai(&ruleset, &snapshot.findings, ai_assets.as_deref(), as_of)?;
     #[cfg(not(feature = "experimental-ai"))]
-    let evaluation = rules::evaluate(&ruleset, &snapshot.findings, as_of);
-    let report = ReportInfo { subject: snapshot.subject, generated: snapshot.generated, version: snapshot.version };
+    let evaluation = rules::evaluate(&ruleset, &snapshot.findings, as_of)?;
+    let report = ReportInfo {
+        subject: snapshot.subject,
+        generated: snapshot.generated,
+        version: snapshot.version,
+        coverage: snapshot.coverage,
+        policy_origin: snapshot.policy_origin,
+    };
     #[cfg_attr(not(feature = "experimental-ai"), expect(unused_mut, reason = "set only with experimental-ai"))]
     let mut doc = PolicyCheck::new(&ruleset, Some(a.policy.display().to_string()), report, evaluation, fail_on);
     #[cfg(feature = "experimental-ai")]
@@ -122,23 +147,59 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
     }
 
     let out = match a.format {
-        CheckFormat::Text => to_text(&doc),
+        CheckFormat::Text => terminal_document(to_text(&doc)),
         CheckFormat::Json => doc.to_json(),
-        CheckFormat::Sarif => serde_json::to_string_pretty(&to_sarif(&doc)).expect("SARIF serialises"),
-        CheckFormat::Markdown => to_markdown(&doc),
+        CheckFormat::Sarif => pretty_json(&to_sarif(&doc)),
+        CheckFormat::Markdown => terminal_document(to_markdown(&doc)),
     };
     match &a.output {
         Some(p) => write_out(p, &out)?,
         None => print!("{out}"),
     }
 
+    let conclusive = check_coverage(&a.report.display().to_string(), doc.report.coverage.as_ref(), a.allow_incomplete, "`policy check`");
+    for r in doc.unmatched_rules.iter().filter(|r| r.hint.is_some()) {
+        eprintln!("aegisq: warning: rule {} matched nothing: {}", r.id, r.hint.as_deref().unwrap_or_default());
+    }
     let hits = doc.gate_hits();
     if hits > 0 {
         let at = fail_on.map(|p| format!(" at or above '{}'", p.label())).unwrap_or_default();
         eprintln!("aegisq: {hits} policy violation(s){at}");
-        return Ok(ExitCode::from(1));
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(if hits > 0 || !conclusive { ExitCode::from(1) } else { ExitCode::SUCCESS })
+}
+
+/// A rule's `scope` selects findings by the name that an `aegisq.toml` gave
+/// to their path. When that file is part of the scanned tree, a change under
+/// review can move its own files into a waived scope, or out of a denied
+/// one, and a pin on the rule file does not notice. So with a pin such rules
+/// are not evaluated unless the user accepts it.
+fn check_scopes(a: &CheckArgs, rules: &rules::RuleSet, report: &aegisq_report::diff::Snapshot) -> Result<()> {
+    let scoped = rules.scoped_rules();
+    let (Some(first), pinned) = (scoped.first(), a.policy_sha256.is_some()) else { return Ok(()) };
+    let which = match scoped.len() {
+        1 => format!("rule {first} selects"),
+        n => format!("rule {first} and {} more select", n - 1),
+    };
+    match report.policy_origin {
+        Some(PolicyOrigin::ScannedTree) if pinned && !a.trust_scanned_scopes => bail!(
+            "{which} findings by scope, and the scopes of {} come from an aegisq.toml in the scanned tree, which \
+             --policy-sha256 does not cover: whoever can change that tree decides what these rules match. Scan with \
+             --config and a file from outside the tree, or accept it with --trust-scanned-scopes",
+            a.report.display()
+        ),
+        Some(PolicyOrigin::ScannedTree) => eprintln!(
+            "aegisq: warning: {which} findings by scope, and the scopes come from an aegisq.toml in the scanned tree: \
+             whoever can change that tree decides what these rules match"
+        ),
+        None if report.findings.iter().any(|f| f.assessment.scope.is_some()) => eprintln!(
+            "aegisq: note: {} does not say where its scopes come from (written before AegisQ 1.1 or by another tool); {which} \
+             findings by scope",
+            a.report.display()
+        ),
+        _ => {}
+    }
+    Ok(())
 }
 
 /// The AI assets of a native report (`aegisq scan --ai`), or `None` when the
@@ -179,15 +240,9 @@ fn ai_assets(path: &std::path::Path, bytes: &[u8], rules: &rules::RuleSet) -> Re
 // ---------------------------------------------------------------------------
 // Rendering
 
-/// Control characters replaced, so report or rule text cannot drive a
-/// terminal.
+/// Untrusted text on one line of the text output.
 fn plain(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
-}
-
-/// A Markdown table cell.
-fn cell(s: &str) -> String {
-    plain(s).replace('|', "\\|")
+    safe_text(s, MAX_MESSAGE)
 }
 
 fn location(e: &Entry) -> String {
@@ -207,10 +262,20 @@ fn result_line(doc: &PolicyCheck) -> String {
         .iter()
         .map(|k| format!("{k} {}", s.by_severity.get(*k).copied().unwrap_or(0)))
         .collect();
-    let verdict = if doc.passed { "passed" } else { "FAILED" };
+    let incomplete = doc.report.coverage.as_ref().is_some_and(|c| !c.complete);
+    let verdict = match (doc.gate_hits() > 0, incomplete) {
+        (true, false) => "FAILED",
+        (true, true) => "FAILED (and the scan was incomplete)",
+        (false, true) => "INCONCLUSIVE, incomplete scan",
+        (false, false) => "passed",
+    };
     let gate = doc.fail_on.map(|p| format!(" (--fail-on {})", p.label())).unwrap_or_default();
     format!("{verdict}{gate}: {} violation(s) ({})", s.violations, counts.join(", "))
 }
+
+/// Rules that matched nothing listed in the text output; the other formats
+/// list them all.
+const MAX_UNMATCHED_SHOWN: usize = 20;
 
 const SECTIONS: [(State, &str); 4] = [
     (State::Violation, "Violations"),
@@ -245,6 +310,9 @@ fn to_text(doc: &PolicyCheck) -> String {
     let _ = writeln!(o, "  result    {}", result_line(doc));
     let s = &doc.summary;
     let _ = writeln!(o, "\n  violations {}   pending {}   waived {}   suppressed {}", s.violations, s.pending, s.waived, s.suppressed);
+    for w in &doc.warnings {
+        let _ = writeln!(o, "\n  WARNING: {}", plain(w));
+    }
     for (state, heading) in SECTIONS {
         let items: Vec<&Entry> = doc.entries.iter().filter(|e| e.state == state).collect();
         if items.is_empty() {
@@ -260,21 +328,34 @@ fn to_text(doc: &PolicyCheck) -> String {
             let _ = writeln!(o, "  {:<9} {:<32} {:<24} {}{n}", e.severity.label(), e.rule_id, asset, plain(&location(e)));
         }
     }
+    if !doc.unmatched_rules.is_empty() {
+        let n = doc.unmatched_rules.len();
+        let mut ids: Vec<&str> = doc.unmatched_rules.iter().take(MAX_UNMATCHED_SHOWN).map(|r| r.id.as_str()).collect();
+        let more = format!("and {} more", n.saturating_sub(MAX_UNMATCHED_SHOWN));
+        if n > MAX_UNMATCHED_SHOWN {
+            ids.push(&more);
+        }
+        let _ = writeln!(o, "\n  RULES THAT MATCHED NOTHING ({n})\n  {}", ids.join(", "));
+        let _ = writeln!(o, "  Check their scope, paths and match if you expected a finding.");
+    }
     o
 }
 
 fn to_markdown(doc: &PolicyCheck) -> String {
     let mut o = String::new();
-    let _ = writeln!(o, "# Policy check: {}\n", cell(&doc.report.subject));
+    let _ = writeln!(o, "# Policy check: {}\n", markdown_text(&doc.report.subject));
     let _ = writeln!(o, "| | |\n|---|---|");
-    let _ = writeln!(o, "| Rule set | {} |", cell(&title(doc)));
-    let _ = writeln!(o, "| Rule file | `{}` |", cell(doc.policy.path.as_deref().unwrap_or("-")));
+    let _ = writeln!(o, "| Rule set | {} |", markdown_text(&title(doc)));
+    let _ = writeln!(o, "| Rule file | {} |", markdown_code(doc.policy.path.as_deref().unwrap_or("-")));
     let _ = writeln!(o, "| Rule file SHA-256 | `{}` |", doc.policy.sha256);
-    let _ = writeln!(o, "| Report | {} ({}) |", cell(&doc.report.subject), cell(&doc.report.generated));
+    let _ = writeln!(o, "| Report | {} ({}) |", markdown_text(&doc.report.subject), markdown_text(&doc.report.generated));
     let _ = writeln!(o, "| As of | {} |", doc.as_of);
-    let _ = writeln!(o, "| Result | {} |", cell(&result_line(doc)));
+    let _ = writeln!(o, "| Result | {} |", markdown_text(&result_line(doc)));
     let s = &doc.summary;
     let _ = writeln!(o, "\n{} violation(s), {} pending, {} waived, {} suppressed.\n", s.violations, s.pending, s.waived, s.suppressed);
+    for w in &doc.warnings {
+        let _ = writeln!(o, "**Warning:** {}\n", markdown_text(w));
+    }
     for (state, heading) in SECTIONS {
         let items: Vec<&Entry> = doc.entries.iter().filter(|e| e.state == state).collect();
         if items.is_empty() {
@@ -285,25 +366,33 @@ fn to_markdown(doc: &PolicyCheck) -> String {
         for e in items {
             let _ = writeln!(
                 o,
-                "| {} | `{}` | {} | `{}` | {} |",
+                "| {} | `{}` | {} | {} | {} |",
                 e.severity.label(),
                 e.rule_id,
-                cell(&e.finding.asset),
-                cell(&location(e)),
-                cell(&note(e))
+                markdown_text(&e.finding.asset),
+                markdown_code(&location(e)),
+                markdown_text(&note(e))
             );
         }
         let _ = writeln!(o);
     }
+    if !doc.unmatched_rules.is_empty() {
+        let ids: Vec<String> = doc.unmatched_rules.iter().map(|r| format!("`{}`", r.id)).collect();
+        let _ = writeln!(o, "## Rules that matched nothing ({})\n\n{}.\n", ids.len(), ids.join(", "));
+        let _ = writeln!(o, "For a rule you expected to match, check its `scope`, `paths` and `match`.\n");
+    }
     let _ = writeln!(o, "## Rules\n");
     let _ = writeln!(o, "| Rule | Action | Severity | Date | Description | Source |\n|---|---|---|---|---|---|");
-    let _ =
-        writeln!(o, "| `{PRIVATE_KEY_RULE_ID}` | deny | critical | | {} | built in |", cell(PolicyCheck::private_key_rule_description()));
+    let _ = writeln!(
+        o,
+        "| `{PRIVATE_KEY_RULE_ID}` | deny | critical | | {} | built in |",
+        markdown_text(PolicyCheck::private_key_rule_description())
+    );
     if doc.ai_evaluated {
         let _ = writeln!(
             o,
             "| `{AI_CREDENTIAL_RULE_ID}` | deny | high | | {} | built in |",
-            cell(PolicyCheck::ai_credential_rule_description())
+            markdown_text(PolicyCheck::ai_credential_rule_description())
         );
     }
     for r in &doc.policy.rules {
@@ -316,13 +405,13 @@ fn to_markdown(doc: &PolicyCheck) -> String {
             (None, Some(u)) => format!("until {u}"),
             _ => String::new(),
         };
-        let source = r.source.as_deref().map(|u| format!("<{u}>")).unwrap_or_default();
+        let source = r.source.as_deref().map(|u| format!("<{}>", u.replace('|', "%7C"))).unwrap_or_default();
         let _ = writeln!(
             o,
             "| `{}` | {action} | {} | {date} | {} | {source} |",
             r.id,
             r.severity.map(|p| p.label()).unwrap_or(""),
-            cell(&r.description),
+            markdown_text(&r.description),
         );
     }
     let _ = writeln!(o, "\n## How to read this\n");
@@ -371,7 +460,7 @@ fn to_sarif(doc: &PolicyCheck) -> Value {
     for r in doc.policy.rules.iter().filter(|r| r.action == rules::Action::Deny) {
         let mut rule = json!({
             "id": r.id,
-            "shortDescription": {"text": plain(&r.description)},
+            "shortDescription": {"text": sarif_text(&r.description)},
             "properties": {"severity": r.severity.map(|p| p.label())},
         });
         if let Some(u) = &r.source {
@@ -382,19 +471,19 @@ fn to_sarif(doc: &PolicyCheck) -> Value {
         }
         rules.push(rule);
     }
-    let index = |id: &str| rules.iter().position(|r| r["id"] == id);
+    let index: HashMap<&str, usize> = rules.iter().enumerate().filter_map(|(i, r)| Some((r["id"].as_str()?, i))).collect();
 
     let results: Vec<Value> = doc
         .entries
         .iter()
         .filter(|e| e.state != State::Pending)
         .filter_map(|e| {
-            let rule_index = index(&e.rule_id)?;
+            let rule_index = *index.get(&*e.rule_id)?;
             let mut physical = json!({"artifactLocation": {"uri": e.finding.path}});
             if let Some(l) = e.finding.line {
                 physical["region"] = json!({"startLine": l});
             }
-            let mut text = format!("{}: {} ({})", plain(&e.description), plain(&e.finding.asset), e.finding.status.label());
+            let mut text = format!("{}: {} ({})", sarif_text(&e.description), sarif_text(&e.finding.asset), e.finding.status.label());
             if let Some(d) = &e.deadline {
                 let _ = write!(text, "; deadline {d}");
             }
@@ -415,7 +504,7 @@ fn to_sarif(doc: &PolicyCheck) -> Value {
                 }
                 State::Suppressed => {
                     let reason = e.suppression_reason.as_deref().unwrap_or("");
-                    result["suppressions"] = json!([{"kind": "inSource", "justification": reason}]);
+                    result["suppressions"] = json!([{"kind": "inSource", "justification": plain(reason)}]);
                 }
                 _ => {}
             }
@@ -438,6 +527,9 @@ fn to_sarif(doc: &PolicyCheck) -> Value {
                 "policyName": doc.policy.name,
                 "asOf": doc.as_of,
                 "passed": doc.passed,
+                "reportCoverage": doc.report.coverage,
+                "warnings": doc.warnings,
+                "rulesWithoutMatch": doc.unmatched_rules.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
             },
             "results": results,
         }],

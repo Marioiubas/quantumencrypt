@@ -173,9 +173,17 @@ fn a_policy_sha256_mismatch_exits_2_before_evaluation() {
 
     // A malformed pin is a usage error.
     run_check(&f.bank, &["--policy-sha256", "not-hex"], 2);
-    // The right pin passes, in either case.
-    run_check(&f.bank_without_secrets, &["--as-of", "2027-06-01", "--policy-sha256", &sha256_of_rules()], 0);
-    run_check(&f.bank_without_secrets, &["--as-of", "2027-06-01", "--policy-sha256", &sha256_of_rules().to_uppercase()], 0);
+    // The right pin passes, in either case. The rule selects by a scope that
+    // the scanned tree declares, which a pinned check must be told to trust.
+    let pinned = |pin: &str, extra: &[&str], code: i32| {
+        let mut args = vec!["--as-of", "2027-06-01", "--policy-sha256", pin];
+        args.extend(extra);
+        run_check(&f.bank_without_secrets, &args, code)
+    };
+    pinned(&sha256_of_rules(), &["--trust-scanned-scopes"], 0);
+    pinned(&sha256_of_rules().to_uppercase(), &["--trust-scanned-scopes"], 0);
+    let out = pinned(&sha256_of_rules(), &[], 2);
+    assert!(stderr(&out).contains("come from an aegisq.toml in the scanned tree"), "{}", stderr(&out));
 }
 
 #[test]

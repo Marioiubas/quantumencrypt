@@ -21,7 +21,7 @@ pub mod policy_test;
 pub mod probe;
 pub mod scan;
 
-use aegisq_core::untrusted::{safe_identifier, terminal_document};
+use aegisq_core::untrusted::{safe_identifier, safe_name, terminal_document};
 use aegisq_policy::{EvidenceCoverage, Policy, PolicyOrigin, Priority};
 use aegisq_report::{cbom, markdown, pretty_json, sarif, text, Report};
 use anyhow::{bail, Context, Result};
@@ -172,6 +172,11 @@ pub fn resolve_policy(p: &PolicyArgs, root: Option<&Path>) -> Result<(Policy, Op
             None => (Policy::default(), None),
         },
     };
+    for s in &policy.scopes {
+        if let Some(why) = s.patterns.iter().find_map(|p| aegisq_policy::config::unlikely_path(p)) {
+            eprintln!("aegisq: warning: scope '{}': a pattern in paths {why}", safe_name(&s.name));
+        }
+    }
     if let Some(x) = p.data_lifetime {
         if !(0.0..=200.0).contains(&x) {
             bail!("--data-lifetime must be between 0 and 200");

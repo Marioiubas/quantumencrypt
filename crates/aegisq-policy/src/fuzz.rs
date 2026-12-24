@@ -77,11 +77,11 @@ pub fn fuzz_rules(data: &[u8]) {
     let Ok(rules) = RuleSet::from_bytes(data) else { return };
     assert_eq!(rules.sha256(), rules::sha256_hex(data));
     for as_of in DATES {
-        let eval = rules::evaluate(&rules, &ASSESSED, as_of);
+        let eval = rules::evaluate(&rules, &ASSESSED, as_of).expect("a few findings stay within the limits");
         for f in ASSESSED.iter().filter(|f| is_private_key(f)) {
             let mine: Vec<_> = eval.entries.iter().filter(|e| e.finding.fingerprint == f.fingerprint).collect();
             assert!(
-                mine.iter().any(|e| e.rule_id == PRIVATE_KEY_RULE_ID && e.state == State::Violation),
+                mine.iter().any(|e| &*e.rule_id == PRIVATE_KEY_RULE_ID && e.state == State::Violation),
                 "a private key is not a violation on {as_of}"
             );
             assert!(
@@ -90,7 +90,12 @@ pub fn fuzz_rules(data: &[u8]) {
             );
         }
         assert!(eval.violations_at_or_above(None) >= 1);
-        let report = rules::ReportInfo { subject: "fuzz".into(), generated: "2026-01-01T00:00:00Z".into(), version: "0".into() };
+        let report = rules::ReportInfo {
+            subject: "fuzz".into(),
+            generated: "2026-01-01T00:00:00Z".into(),
+            version: "0".into(),
+            ..Default::default()
+        };
         let _ = rules::PolicyCheck::new(&rules, None, report, eval, None).to_json();
         #[cfg(feature = "ai")]
         ai::check(&rules, as_of);
@@ -128,10 +133,10 @@ mod ai {
     });
 
     pub(super) fn check(rules: &RuleSet, as_of: Date) {
-        let eval = rules::evaluate_with_ai(rules, &ASSESSED, Some(&ASSETS), as_of);
+        let eval = rules::evaluate_with_ai(rules, &ASSESSED, Some(&ASSETS), as_of).expect("a few findings stay within the limits");
         for a in ASSETS.iter().filter(|a| a.kind == AiKind::AiCredential) {
             let mine: Vec<_> = eval.entries.iter().filter(|e| e.finding.fingerprint == a.fingerprint).collect();
-            let builtin: Vec<_> = mine.iter().filter(|e| e.rule_id == AI_CREDENTIAL_RULE_ID).collect();
+            let builtin: Vec<_> = mine.iter().filter(|e| &*e.rule_id == AI_CREDENTIAL_RULE_ID).collect();
             assert_eq!(builtin.len(), 1, "a credential has no {AI_CREDENTIAL_RULE_ID} entry on {as_of}");
             assert!(mine.iter().all(|e| e.state != State::Suppressed), "a credential was suppressed on {as_of}");
             for e in mine.iter().filter(|e| e.state == State::Waived) {
@@ -141,7 +146,12 @@ mod ai {
                 assert!(!w.paths.is_empty() && w.until.is_some_and(|u| as_of <= u), "{by} waived a credential without paths or date");
             }
         }
-        let report = rules::ReportInfo { subject: "fuzz".into(), generated: "2026-01-01T00:00:00Z".into(), version: "0".into() };
+        let report = rules::ReportInfo {
+            subject: "fuzz".into(),
+            generated: "2026-01-01T00:00:00Z".into(),
+            version: "0".into(),
+            ..Default::default()
+        };
         let json = rules::PolicyCheck::new(rules, None, report, eval, None).to_json();
         assert!(!json.contains("waive me"), "a credential's suppression reason reached the output");
     }
@@ -400,7 +410,7 @@ action = "waive"
 paths = ["**"]
 "#;
         let rules = RuleSet::from_bytes(data).expect("a valid rule file");
-        let eval = rules::evaluate(&rules, &ASSESSED, DATES[3]);
+        let eval = rules::evaluate(&rules, &ASSESSED, DATES[3]).expect("a few findings stay within the limits");
         assert!(eval.entries.iter().any(|e| e.state == State::Waived), "the waiver applies to the other RSA finding");
         fuzz_rules(data);
     }

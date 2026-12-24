@@ -30,10 +30,24 @@ Since 1.1.0-dev, `coverage` may also carry `uncertainties` and `runtime_selectio
 
 Tools that read AegisQ reports should treat a report whose `coverage.evidence_status` is `inconclusive` as inconclusive at best, never as a pass, unless their own acceptance requirements, set independently of the scan, explicitly accept the declared scope (docs/NOETFORM_INTEGRATION_SPEC.md, I-2 and I-3).
 
+## 1.1.0: `diff --fail-on-new` and `policy check` also fail on an incomplete scan
+
+**Behaviour change.** From 1.1, `aegisq diff --fail-on-new X` exits 1 when the *later* input is from an incomplete scan, and `aegisq policy check` exits 1 when its input is, even without a new finding or a violation. In 1.0 both exited 0: a key moved into a directory the scan does not enter passed the documented pipeline. It follows the same rule as `scan --fail-on` above, and the same table says what to do. For advisory runs, both take `--allow-incomplete`; the output still calls the result inconclusive.
+
+Inputs that do not say whether their scan was complete (reports and CBOMs from before 1.1, of `aegisq probe`, or from other tools) are gated on their findings as before, with a note on stderr.
+
+Other stricter readings of the same release:
+
+- **`policy check` with a pinned rule file and scopes from the scanned tree** exits 2. If you use `--policy-sha256` with rules that have a `scope`, and your `aegisq.toml` is in the repository you scan, either scan with `--config` and a file from outside it or add `--trust-scanned-scopes`; [POLICY.md](POLICY.md#scopes-and-the-scanned-tree) explains the choice.
+- **`diff`** reports a new finding as new when an older one like it was suppressed in the same change, and a finding whose quantum status got worse at the same priority as *worsened*.
+- **Rule files and `aegisq.toml`** with a path pattern that can match nothing (empty, or ending in `/`), an `aegisq.toml` scope with an empty `paths` list, or an `aegisq.toml` over the limits in [POLICY.md](POLICY.md#limits-and-threats) are refused (exit 2) instead of silently doing nothing or stalling the scan.
+- **CBOMs from other tools**: a component takes the worst of what its name, object identifier and other properties say, never the first one recognised; asset types that CycloneDX 1.6 does not define are refused. Fingerprints of findings read *best effort* changed, so compare two such CBOMs with the same AegisQ version.
+- **`bench kat --vectors DIR`** exits 2 when a set that the directory's manifest lists is missing or altered, when a test group does not say what it tests, and when a provider you named ran no test at all.
+
 ## In short
 
 1. Re-scan with 1.0 and keep the new JSON report (`--json`) as your baseline. `aegisq diff` reads JSON reports and CBOMs from 0.4.0 on, but findings that 0.x could not see (below) appear as *new* against an older baseline.
-2. Keep your `aegisq.toml`, allow-lists and policy rule files: every file written for 0.4.0 or later loads with the same meaning.
+2. Keep your `aegisq.toml`, allow-lists and policy rule files: every file written for 0.4.0 or later loads with the same meaning, except the few that 1.1 refuses (above).
 3. If `aegisq probe` targets have names that resolve to several addresses, check the one-address rule (0.8, below).
 4. Use `--reproducible` (or set `SOURCE_DATE_EPOCH`) where you compare or sign reports.
 
@@ -60,7 +74,7 @@ Since 0.4, every file AegisQ writes (`--output`, `--json`, `--cbom`, `--sarif`, 
 | Code | Meaning |
 |---|---|
 | 0 | Success: nothing tripped a gate |
-| 1 | A gate tripped: `--fail-on` (for `scan` since 1.1, also an incomplete scan; below), `scan --fail-on-incomplete`, `diff --fail-on-new`, a `policy check` violation, a failed known-answer test or size check, or a `verify` failure |
+| 1 | A gate tripped: `--fail-on` (for `scan` since 1.1, also an incomplete scan; below), `scan --fail-on-incomplete`, `diff --fail-on-new`, a `policy check` violation (for both since 1.1, also an incomplete scan; above), a failed known-answer test or size check, or a `verify` failure |
 | 2 | A usage, configuration or allow-list error, including a refused probe target, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an output path that is a symbolic link, and an unsigned input under `--require-signed` |
 
 From 1.0 this table is part of the contract and printed by `aegisq --help`. A CI job that treats any non-zero exit as a finding should tell 1 (findings) from 2 (the job is misconfigured).
@@ -77,7 +91,7 @@ Also new in 0.8: the STARTTLS protocol values `smtp-starttls`, `ldap-starttls` a
 
 ## Policy rule files and timeline packs (0.5)
 
-`aegisq policy check` rule files carry `schema_version = 1` and are unchanged since they were introduced. The example timeline packs in `examples/policies/` are editable examples, never loaded by default and labelled UNREVIEWED; no entry has been verified by a person yet. Copy one, check it against its source, and pin your copy with `--policy-sha256`.
+`aegisq policy check` rule files carry `schema_version = 1` and are unchanged since they were introduced. The example timeline packs in `examples/policies/` are editable examples, never loaded by default and labelled UNREVIEWED; no entry has been verified by a person yet. Copy one, check it against its source, and pin your copy with `--policy-sha256`. Since 1.1 the pin does not accept scopes from the scanned tree ([above](#110-diff---fail-on-new-and-policy-check-also-fail-on-an-incomplete-scan)).
 
 ## Building
 

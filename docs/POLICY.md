@@ -13,7 +13,8 @@ The rules are the organisation's. AegisQ evaluates them as written and ships no 
 
 ```
 aegisq policy check --policy RULES.toml REPORT.json
-    [--as-of YYYY-MM-DD] [--fail-on SEVERITY] [--policy-sha256 HEX]
+    [--as-of YYYY-MM-DD] [--fail-on SEVERITY] [--allow-incomplete]
+    [--policy-sha256 HEX] [--trust-scanned-scopes]
     [--format text|json|sarif|markdown] [--output FILE]
 ```
 
@@ -22,13 +23,31 @@ aegisq policy check --policy RULES.toml REPORT.json
 | `REPORT.json` | A native JSON report from `aegisq scan --json` or `aegisq probe --json`, of any release (reports without `schema_version` are read as schema 1; another major version is refused). At most 256 MiB. Or a CycloneDX 1.6 CBOM (at most 32 MiB), told apart by content: AegisQ's own CBOMs give the same findings, and so the same result, as the JSON of the same scan; other tools' CBOMs are read best effort (classified by AegisQ, default assumptions, usage unknown), with a note on stderr. A private-key component in any CBOM is a private-key finding. |
 | `--policy` | The rule file (required). At most 1 MiB. |
 | `--as-of` | The date deadlines are evaluated on. Defaults to today (UTC). Every output states it. |
-| `--fail-on` | Exit 1 only for violations at or above this severity (`critical`, `high`, `medium`, `low`, `info`). Without it, any violation exits 1. |
+| `--fail-on` | Exit 1 only for violations at or above this severity (`critical`, `high`, `medium`, `low`, `info`). Without it, any violation exits 1. An incomplete scan exits 1 either way (next row). |
+| `--allow-incomplete` | Do not exit 1 only because the report is from an incomplete scan. For advisory runs: the result stays *inconclusive*, and `passed` stays `false`. |
 | `--policy-sha256` | The expected SHA-256 of the rule file (64 hex digits, either case). On a mismatch, AegisQ exits 2 before it reads the report or evaluates anything. |
+| `--trust-scanned-scopes` | With `--policy-sha256`, also evaluate rules that use `scope` when the scopes come from an `aegisq.toml` in the scanned tree ([below](#scopes-and-the-scanned-tree)). |
 | `--format`, `--output` | Text (default), JSON, SARIF 2.1.0 or Markdown; to stdout or a file (created 0600, never through a symbolic link). |
 
-Every output names the rule file's SHA-256, so a reader can tell exactly which rules were evaluated. Pin it in CI with `--policy-sha256` so a pull request cannot loosen the rules it is checked against.
+Every output names the rule file's SHA-256, so a reader can tell exactly which rules were evaluated. Pin it in CI with `--policy-sha256` so a pull request cannot loosen the rules it is checked against. The pin covers the rule file only, not the scopes a rule selects by; see [Scopes and the scanned tree](#scopes-and-the-scanned-tree).
 
-Exit codes: **0** no violation at or above `--fail-on`; **1** at least one; **2** a usage error, an unreadable or invalid rule file or report, or a `--policy-sha256` mismatch.
+Exit codes: **0** no violation at or above `--fail-on` in the report of a complete scan; **1** at least one, or an incomplete scan; **2** a usage error, an unreadable or invalid rule file or report, a `--policy-sha256` mismatch, a pinned rule file with scopes from the scanned tree, or rules that match too often to hold the result.
+
+### Incomplete scans
+
+A report says under `coverage` whether its scan analysed everything in its declared scope. What an incomplete scan did not look at is not in the report, so a check of it cannot pass: the result is `INCONCLUSIVE` (or `FAILED`, if there are violations too), `passed` is `false`, and the exit status is 1 unless `--allow-incomplete` is given. Every format gives the reasons. This is the rule `scan --fail-on` follows; [MIGRATING.md](MIGRATING.md#110-diff---fail-on-new-and-policy-check-also-fail-on-an-incomplete-scan) says what to do about it.
+
+A report that does not say (written before AegisQ 1.1, by `aegisq probe` or by another tool) is evaluated as before, with a note on stderr.
+
+### Scopes and the scanned tree
+
+A rule's `scope` selects findings by the scope name that an `aegisq.toml` gave their path during the scan. Without `--config`, `scan` reads that file from the scanned tree. Whoever can change the tree then decides what such a rule matches: a pull request can declare a waived scope for its own files, or leave a denied one, and the pinned rule file is still the same. So with `--policy-sha256`, a rule file that uses `scope` is refused (exit 2) when the report says its scopes came from the scanned tree. Do one of these:
+
+- keep the scopes outside the tree under review and scan with `aegisq scan . --config /path/outside/aegisq.toml`;
+- select by `paths` instead of `scope`: the rule file is pinned, and paths are facts of the scan (a pull request can still move a file);
+- if changes to the tree's `aegisq.toml` are reviewed another way (a required owner, a separate check), accept them with `--trust-scanned-scopes`.
+
+Without a pin, the check runs and prints a warning. The same `aegisq.toml` also sets data lifetimes and thresholds; these change priorities, which rules do not match on. Private-key findings do not depend on scopes.
 
 ## Rule file
 
@@ -77,8 +96,8 @@ The format is data only. There are no includes, no URLs that are fetched, no fil
 | `id` | yes | Unique; 1-64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit. `aegisq.*` is reserved. |
 | `description` | yes | What the rule requires, for people. |
 | `action` | no | `deny` (default): matching findings are violations. `waive`: matching findings are exempt from deny rules. |
-| `scope` | no | A glob over the name of the policy scope (`aegisq.toml` `[[scope]]`) the finding fell into during the scan, case-insensitive: `"Archive*"` matches *Archive protection*. A finding outside every scope never matches a rule with `scope`. |
-| `paths` | no | Globs over the finding's path relative to the scan root, as in `aegisq.toml` scopes; any may match. |
+| `scope` | no | A glob over the name of the policy scope (`aegisq.toml` `[[scope]]`) the finding fell into during the scan, case-insensitive: `"Archive*"` matches *Archive protection*. A finding outside every scope never matches a rule with `scope`. See [Scopes and the scanned tree](#scopes-and-the-scanned-tree). |
+| `paths` | no | Globs over the finding's path relative to the scan root, as in `aegisq.toml` scopes; any may match. **`*` and `?` also match `/`**: `infra/*.py` matches `infra/deep/prod/x.py`, and a waiver for it covers the whole subtree. Case matters. |
 | `match` | no | What the finding must be; see below. |
 | `after` | deny rules | The deadline. Matches are violations only on dates strictly **after** it; until then they are listed as *pending*. Without `after`, a deny rule always applies. |
 | `until` | waive rules | The last date the waiver applies. Without it, the waiver does not expire. |
@@ -87,6 +106,8 @@ The format is data only. There are no includes, no URLs that are fetched, no fil
 | `retrieved`, `quote`, `verified_by` | no | Provenance for rules taken from external documents: when the source was read, the sentence the rule rests on, and who checked it (filled in by a person, never by a tool). |
 
 A rule must have at least one of `scope`, `paths` and `match`: a rule that would match every finding is rejected. Dates are TOML local dates (`2027-06-30`) or strings of the same form; a date with a time or offset, or one that is not on the calendar, is rejected.
+
+A pattern in `paths` that no path can match is rejected too: an empty one, and one that ends with `/` (write `src/**`, not `src/`). Patterns that start with `./`, `/` or `!`, or have a space at an end, match only unusual paths and are nearly always a mistake: they load, and when the rule matches nothing the check says why. The same holds for the scopes of `aegisq.toml`. To match files in one directory only, name them; there is no wildcard that stops at `/`.
 
 ### `match`
 
@@ -117,6 +138,8 @@ For each finding and each deny rule that matches it:
 
 Every state is listed in the text, JSON and Markdown output, so exemptions stay visible. SARIF lists violations, and waived and suppressed matches as suppressed results (`external` and `inSource`); pending matches are not results until their deadline passes.
 
+Rules that matched nothing, waivers included, are listed as well. For a deny rule that is usually the aim, but it is also what a mistyped scope, path or algorithm looks like.
+
 ### Private keys
 
 Private-key findings are always a violation of the built-in rule `aegisq.private-key` (severity critical), on any date and whatever the rules say:
@@ -129,9 +152,9 @@ Rules cannot use `aegisq.*` ids, so none can pose as the built-in rule.
 
 ## Output
 
-Findings are named by path, line, asset name, algorithm and fingerprint. The report's evidence excerpts and notes are never copied into policy output. Text and Markdown replace control characters, and Markdown escapes table cells.
+Findings are named by path, line, asset name, algorithm and fingerprint. The report's evidence excerpts and notes are never copied into policy output. Control and bidirectional characters are replaced in text and Markdown and escaped in JSON and SARIF, and text from the report is escaped for the format, so a file name stays a file name.
 
-The JSON output (`--format json`) carries `tool`, `schema_version` "1" and `format` "aegisq-policy-check", the rule file's path, SHA-256 and rules, the report's subject and date, `as_of`, `fail_on`, `passed`, counts, and every entry. Its schema is `schemas/aegisq-policy-check.v1.schema.json`; `cargo xtask validate-report` validates it offline.
+The JSON output (`--format json`) carries `tool`, `schema_version` "1" and `format` "aegisq-policy-check", the rule file's path, SHA-256 and rules, the report's subject and date, `as_of`, `fail_on`, `passed`, counts, every entry, and, where there are any, `unmatched_rules` and `warnings`. `report` carries the report's `coverage` verdict and the `policy_origin` of its scopes when the report has them. Its schema is `schemas/aegisq-policy-check.v1.schema.json`; `cargo xtask validate-report` validates it offline.
 
 ## Example timeline packs
 
@@ -157,8 +180,9 @@ They are a starting point, not a ruling:
 
 ## Limits and threats
 
-- The rule file is capped at 1 MiB, 4096 rules and 256 values per list, with caps on every string; control characters are rejected in rule text. The report is capped at 256 MiB.
-- Whoever controls the rule file controls the gate. A waiver can hide any finding but a private key, so keep the rule file under review, and pin it with `--policy-sha256` where the rules must not change with the code under test. See T26 in [THREAT_MODEL.md](THREAT_MODEL.md).
+- The rule file is capped at 1 MiB, 4096 rules and 256 values per list, with caps on every string; control characters are rejected in rule text. The report is capped at 256 MiB. One check holds at most 500,000 entries (a rule matching a finding) and 256 MiB of text in them; more is an error (exit 2), never a partial result.
+- `aegisq.toml` is capped at 1 MiB, 256 scopes with names of at most 256 characters, and 4096 path patterns of at most 131,072 characters together.
+- Whoever controls the rule file controls the gate. A waiver can hide any finding but a private key, so keep the rule file under review, and pin it with `--policy-sha256` where the rules must not change with the code under test. The pin does not cover the scopes of the scanned tree ([above](#scopes-and-the-scanned-tree)). See T26 in [THREAT_MODEL.md](THREAT_MODEL.md).
 - `policy check` makes no network access and reads only the two files it is given.
 
 ## AI assets (experimental)

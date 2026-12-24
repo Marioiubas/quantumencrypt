@@ -99,7 +99,7 @@ fn one_rule(body: &str) -> String {
 }
 
 fn entries_of<'a>(e: &'a rules::Evaluation, rule: &str) -> Vec<&'a rules::Entry> {
-    e.entries.iter().filter(|x| x.rule_id == rule).collect()
+    e.entries.iter().filter(|x| &*x.rule_id == rule).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -110,7 +110,7 @@ fn archive_rule_fires_after_its_deadline_only() {
     let rs = load(ARCHIVE_RULE);
     let f = estate();
 
-    let after = evaluate(&rs, &f, date!(2027 - 07 - 01));
+    let after = evaluate(&rs, &f, date!(2027 - 07 - 01)).unwrap();
     let hits = entries_of(&after, "archive-rsa-key-transport");
     assert_eq!(hits.len(), 1, "{hits:#?}");
     assert_eq!(hits[0].state, State::Violation);
@@ -121,7 +121,7 @@ fn archive_rule_fires_after_its_deadline_only() {
     assert_eq!(after.summary.violations, 1);
     assert_eq!(after.violations_at_or_above(None), 1);
 
-    let before = evaluate(&rs, &f, date!(2027 - 06 - 01));
+    let before = evaluate(&rs, &f, date!(2027 - 06 - 01)).unwrap();
     let hits = entries_of(&before, "archive-rsa-key-transport");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].state, State::Pending, "before the deadline the match is only pending");
@@ -130,7 +130,7 @@ fn archive_rule_fires_after_its_deadline_only() {
     assert_eq!(before.violations_at_or_above(None), 0);
 
     // "after 2027-06-30" means strictly after: on the day itself it is pending.
-    let on = evaluate(&rs, &f, date!(2027 - 06 - 30));
+    let on = evaluate(&rs, &f, date!(2027 - 06 - 30)).unwrap();
     assert_eq!(on.summary.violations, 0);
     assert_eq!(on.summary.pending, 1);
 }
@@ -138,7 +138,7 @@ fn archive_rule_fires_after_its_deadline_only() {
 #[test]
 fn a_rule_without_a_deadline_always_applies() {
     let rs = load(&one_rule("id = \"no-rsa\"\ndescription = \"No RSA anywhere\"\nmatch = { family = [\"rsa\"] }\nseverity = \"medium\""));
-    let e = evaluate(&rs, &estate(), date!(2000 - 01 - 01));
+    let e = evaluate(&rs, &estate(), date!(2000 - 01 - 01)).unwrap();
     assert_eq!(e.summary.violations, 3);
     assert!(e.entries.iter().all(|x| x.state == State::Violation && x.deadline.is_none()));
 }
@@ -146,7 +146,7 @@ fn a_rule_without_a_deadline_always_applies() {
 #[test]
 fn the_fail_on_threshold_counts_violations_at_or_above_it() {
     let rs = load(ARCHIVE_RULE);
-    let e = evaluate(&rs, &estate(), date!(2027 - 07 - 01));
+    let e = evaluate(&rs, &estate(), date!(2027 - 07 - 01)).unwrap();
     assert_eq!(e.violations_at_or_above(Some(Priority::Info)), 1);
     assert_eq!(e.violations_at_or_above(Some(Priority::High)), 1);
     assert_eq!(e.violations_at_or_above(Some(Priority::Critical)), 0);
@@ -170,7 +170,7 @@ severity = "high""#,
         alg(algorithm::ecdsa(Some("P-256")), Usage::Authentication, "services/interbank/gateway.go", 40),
         alg(algorithm::rsa(None), Usage::KeyEstablishment, "services/archive/archive.py", 16),
     ]);
-    let e = evaluate(&rs, &f, date!(2026 - 01 - 01));
+    let e = evaluate(&rs, &f, date!(2026 - 01 - 01)).unwrap();
     let lines: Vec<Option<usize>> = e.entries.iter().map(|x| x.finding.line).collect();
     assert_eq!(e.summary.violations, 2, "{lines:?}");
     assert!(e.entries.iter().all(|x| x.finding.path == "services/interbank/gateway.go"));
@@ -191,7 +191,7 @@ severity = "low""#,
         alg(algorithm::rsa(Some(4096)), Usage::Authentication, "services/identity/identity.py", 9),
         alg(algorithm::rsa(Some(2048)), Usage::Authentication, "infra/x.conf", 1),
     ]);
-    let e = evaluate(&rs, &f, date!(2026 - 01 - 01));
+    let e = evaluate(&rs, &f, date!(2026 - 01 - 01)).unwrap();
     assert_eq!(e.summary.violations, 2, "{:#?}", e.entries);
 }
 
@@ -199,7 +199,7 @@ severity = "low""#,
 fn a_scope_rule_never_matches_findings_outside_every_scope() {
     let rs = load(&one_rule("id = \"any\"\ndescription = \"x\"\nscope = \"*\"\nseverity = \"low\""));
     let f = findings(vec![alg(algorithm::md5(), Usage::Integrity, "elsewhere/a.py", 1)]);
-    assert_eq!(evaluate(&rs, &f, date!(2026 - 01 - 01)).summary.violations, 0);
+    assert_eq!(evaluate(&rs, &f, date!(2026 - 01 - 01)).unwrap().summary.violations, 0);
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn certificates_match_on_their_signature_and_key_algorithms() {
     let rs = load(&one_rule(
         "id = \"sha1-certs\"\ndescription = \"No SHA-1 certificates\"\nmatch = { asset = [\"certificate\"], family = [\"sha1\"] }\nseverity = \"critical\"",
     ));
-    assert_eq!(evaluate(&rs, &f, date!(2026 - 01 - 01)).summary.violations, 1);
+    assert_eq!(evaluate(&rs, &f, date!(2026 - 01 - 01)).unwrap().summary.violations, 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -232,7 +232,7 @@ fn certificates_match_on_their_signature_and_key_algorithms() {
 fn suppressed_findings_are_listed_but_are_not_violations() {
     let mut list = vec![alg(algorithm::rsa(None), Usage::KeyEstablishment, "services/archive/archive.py", 16)];
     list[0].suppressed = Some("accepted until the 2028 archive migration".into());
-    let e = evaluate(&load(ARCHIVE_RULE), &findings(list), date!(2027 - 07 - 01));
+    let e = evaluate(&load(ARCHIVE_RULE), &findings(list), date!(2027 - 07 - 01)).unwrap();
     assert_eq!(e.summary.violations, 0);
     assert_eq!(e.summary.suppressed, 1);
     assert_eq!(e.entries[0].state, State::Suppressed);
@@ -244,7 +244,7 @@ fn a_waiver_exempts_matching_findings_until_it_expires() {
         "{ARCHIVE_RULE}\n[[rule]]\nid = \"archive-exception\"\ndescription = \"Approved exception: the archive moves in 2028\"\naction = \"waive\"\npaths = [\"services/archive/**\"]\nuntil = 2027-12-31\n"
     );
     let rs = load(&text);
-    let in_force = evaluate(&rs, &estate(), date!(2027 - 07 - 01));
+    let in_force = evaluate(&rs, &estate(), date!(2027 - 07 - 01)).unwrap();
     let hits = entries_of(&in_force, "archive-rsa-key-transport");
     assert_eq!(hits[0].state, State::Waived);
     assert_eq!(hits[0].waived_by.as_deref(), Some("archive-exception"));
@@ -252,7 +252,7 @@ fn a_waiver_exempts_matching_findings_until_it_expires() {
     assert_eq!(in_force.summary.waived, 1);
     assert_eq!(in_force.violations_at_or_above(None), 0);
 
-    let expired = evaluate(&rs, &estate(), date!(2028 - 01 - 01));
+    let expired = evaluate(&rs, &estate(), date!(2028 - 01 - 01)).unwrap();
     assert_eq!(entries_of(&expired, "archive-rsa-key-transport")[0].state, State::Violation);
     // A waiver produces no entries of its own.
     assert!(entries_of(&expired, "archive-exception").is_empty());
@@ -266,7 +266,7 @@ fn private_keys_are_always_a_violation() {
     let empty = load("schema_version = 1\n");
     let f = findings(vec![private_key("secrets/legacy-hsm-export.pem")]);
     for as_of in [date!(1990 - 01 - 01), date!(2026 - 06 - 01), date!(2100 - 01 - 01)] {
-        let e = evaluate(&empty, &f, as_of);
+        let e = evaluate(&empty, &f, as_of).unwrap();
         let hits = entries_of(&e, PRIVATE_KEY_RULE_ID);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].state, State::Violation);
@@ -285,7 +285,7 @@ fn private_keys_cannot_be_suppressed_or_waived_at_evaluation() {
     let rs = load(&one_rule(
         "id = \"waive-secrets\"\ndescription = \"Everything under secrets/ is a fixture\"\naction = \"waive\"\npaths = [\"secrets/**\"]",
     ));
-    let e = evaluate(&rs, &f, date!(2026 - 01 - 01));
+    let e = evaluate(&rs, &f, date!(2026 - 01 - 01)).unwrap();
     let hits = entries_of(&e, PRIVATE_KEY_RULE_ID);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].state, State::Violation);
@@ -390,7 +390,7 @@ fn rule_ids_are_unique() {
 #[test]
 fn a_quoted_date_is_accepted_too() {
     let rs = load(&ARCHIVE_RULE.replace("after = 2027-06-30", "after = \"2027-06-30\""));
-    assert_eq!(evaluate(&rs, &estate(), date!(2027 - 07 - 01)).summary.violations, 1);
+    assert_eq!(evaluate(&rs, &estate(), date!(2027 - 07 - 01)).unwrap().summary.violations, 1);
 }
 
 #[test]
@@ -511,13 +511,13 @@ fn entries_are_in_a_canonical_order() {
     let rs = load(&text);
     let mut f = estate();
     f.push(findings(vec![private_key("secrets/k.pem")]).remove(0));
-    let a = evaluate(&rs, &f, date!(2027 - 07 - 01));
+    let a = evaluate(&rs, &f, date!(2027 - 07 - 01)).unwrap();
     f.reverse();
-    let b = evaluate(&rs, &f, date!(2027 - 07 - 01));
+    let b = evaluate(&rs, &f, date!(2027 - 07 - 01)).unwrap();
     assert_eq!(serde_json::to_string(&a).unwrap(), serde_json::to_string(&b).unwrap());
     // Violations first, most severe first.
-    assert_eq!(a.entries[0].rule_id, PRIVATE_KEY_RULE_ID);
-    assert_eq!(a.entries[1].rule_id, "archive-rsa-key-transport");
+    assert_eq!(&*a.entries[0].rule_id, PRIVATE_KEY_RULE_ID);
+    assert_eq!(&*a.entries[1].rule_id, "archive-rsa-key-transport");
 }
 
 #[test]
@@ -525,7 +525,7 @@ fn entries_never_carry_evidence() {
     let mut f = alg(algorithm::rsa(None), Usage::KeyEstablishment, "services/archive/archive.py", 16);
     f.evidence = "EVIDENCE-MARKER-0123".into();
     f.notes.push("NOTE-MARKER-4567".into());
-    let e = evaluate(&load(ARCHIVE_RULE), &findings(vec![f]), date!(2027 - 07 - 01));
+    let e = evaluate(&load(ARCHIVE_RULE), &findings(vec![f]), date!(2027 - 07 - 01)).unwrap();
     let json = serde_json::to_string(&e).unwrap();
     assert!(!json.contains("EVIDENCE-MARKER") && !json.contains("NOTE-MARKER"), "{json}");
 }
@@ -600,4 +600,71 @@ fn ai_rule_keys_are_refused_without_the_ai_feature() {
     ] {
         assert!(matches!(RuleSet::from_bytes(text.as_bytes()), Err(RulesError::Parse(_))), "accepted without the ai feature:\n{text}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Rules that cannot work, and results that are not a pass
+
+/// U9-F6: a rule that can match nothing is an error, one that can hardly
+/// match is listed with a hint, and so is any other that matched nothing.
+#[test]
+fn a_rule_that_matches_nothing_is_not_silent() {
+    for (paths, why) in [("''", "is empty"), ("' '", "is empty"), ("'src/'", "ends with '/'"), ("'a/**', 'src/'", "ends with '/'")] {
+        for action in ["severity = 'high'", "action = 'waive'"] {
+            let e = load_err(&one_rule(&format!("id = 'r'\ndescription = 'd'\npaths = [{paths}]\n{action}")));
+            assert!(e.contains("rule 'r': a pattern in paths") && e.contains(why), "{e}");
+        }
+    }
+    let rule = |id: &str, body: &str| format!("[[rule]]\nid = '{id}'\ndescription = 'd'\n{body}\n");
+    let deny = |id: &str, body: &str| rule(id, &format!("severity = 'low'\n{body}"));
+    let rs = load(&format!(
+        "schema_version = 1\n{}{}{}{}{}",
+        deny("hit", "paths = ['services/**']"),
+        deny("dot", "paths = ['./services/**']"),
+        deny("typo", "scope = 'Archve*'"),
+        rule("waive-hit", "action = 'waive'\npaths = ['services/archive/*']\nuntil = 2020-01-01"),
+        rule("waive-typo", "action = 'waive'\nmatch = { algorithm = ['RSA_2048'] }"),
+    ));
+    let e = evaluate(&rs, &estate(), date!(2027 - 07 - 01)).unwrap();
+    let ids: Vec<(&str, bool)> = e.unmatched.iter().map(|u| (u.id.as_str(), u.hint.is_some())).collect();
+    assert_eq!(ids, [("dot", true), ("typo", false), ("waive-typo", false)]);
+    let doc = rules::PolicyCheck::new(&rs, None, Default::default(), e, None);
+    assert!(doc.warnings.iter().any(|w| w.starts_with("rule dot matched nothing: ")), "{:?}", doc.warnings);
+}
+
+/// U9-F4: 4096 rules that match everything, in a file well under its size
+/// limit, times the findings of an ordinary report.
+#[test]
+fn too_many_entries_are_an_error_not_an_abort() {
+    let mut text = "schema_version = 1\n".to_string();
+    for i in 0..4096 {
+        text += &format!("[[rule]]\nid='r{i}'\ndescription='d'\npaths=['*']\nseverity='low'\n");
+    }
+    let f = findings((1..=200).map(|i| alg(algorithm::rsa(None), Usage::Unknown, "a.py", i)).collect());
+    let e = evaluate(&load(&text), &f, date!(2027 - 07 - 01)).unwrap_err();
+    assert!(matches!(e, RulesError::TooManyEntries), "{e}");
+    // The text of the entries counts as well.
+    let long = one_rule(&format!("id='r'\ndescription='{}'\npaths=['*']\nseverity='low'", "d".repeat(4096)));
+    let f = findings((1..=70_000).map(|i| alg(algorithm::rsa(None), Usage::Unknown, "a.py", i)).collect());
+    assert!(matches!(evaluate(&load(&long), &f, date!(2027 - 07 - 01)), Err(RulesError::TooManyEntries)));
+}
+
+/// U9-F1, U9-F2: what the report says about itself decides whether "no
+/// violation" is a pass, and the output says so.
+#[test]
+fn an_incomplete_report_never_passes_and_scanned_scopes_are_named() {
+    use aegisq_policy::{EvidenceCoverage, PolicyOrigin};
+    let rs = load(ARCHIVE_RULE);
+    let check = |coverage: Option<EvidenceCoverage>, policy_origin: Option<PolicyOrigin>| {
+        let e = evaluate(&rs, &[], date!(2027 - 07 - 01)).unwrap();
+        rules::PolicyCheck::new(&rs, None, rules::ReportInfo { coverage, policy_origin, ..Default::default() }, e, None)
+    };
+    let incomplete = || Some(EvidenceCoverage::new(false, ["1 archive could not be read".to_string()]));
+    let doc = check(incomplete(), None);
+    assert!(!doc.passed && doc.gate_hits() == 0);
+    assert!(doc.warnings.iter().any(|w| w.contains("inconclusive: 1 archive could not be read")), "{:?}", doc.warnings);
+    assert!(check(Some(EvidenceCoverage::new(true, [])), Some(PolicyOrigin::NamedFile)).passed);
+    assert!(check(None, None).passed && check(None, None).warnings.is_empty());
+    let doc = check(None, Some(PolicyOrigin::ScannedTree));
+    assert!(doc.warnings.iter().any(|w| w.contains("1 rule(s) select findings by scope")), "{:?}", doc.warnings);
 }

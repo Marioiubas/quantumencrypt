@@ -20,6 +20,7 @@
 //! ```
 
 use crate::mosca::{CrqcCdf, MoscaInputs};
+use aegisq_core::untrusted::safe_name;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 use std::path::Path;
@@ -126,6 +127,16 @@ pub const MAX_POLICY_BYTES: usize = 1024 * 1024;
 /// Longest path pattern of a `[[scope]]`, in characters. The time to build a
 /// pattern can grow with the square of its length.
 pub const MAX_PATTERN_CHARS: usize = 1024;
+/// At most this many `[[scope]]` tables. The file can come from the scanned
+/// tree, and every scope is tried on the path of every finding.
+pub const MAX_SCOPES: usize = 256;
+/// Path patterns in all scopes together.
+pub const MAX_SCOPE_PATTERNS: usize = 4096;
+/// Characters in all path patterns together: what building and matching
+/// them costs grows with this, however they are spread over scopes.
+pub const MAX_SCOPE_PATTERN_CHARS: usize = 128 * 1024;
+/// Longest name of a scope, in characters. Every finding in it repeats it.
+pub const MAX_SCOPE_NAME: usize = 256;
 
 fn check_years(name: &str, v: f64) -> Result<f64, ConfigError> {
     if v.is_finite() && (0.0..=200.0).contains(&v) {
@@ -133,6 +144,62 @@ fn check_years(name: &str, v: f64) -> Result<f64, ConfigError> {
     } else {
         Err(ConfigError::Invalid(format!("{name} must be between 0 and 200 years, got {v}")))
     }
+}
+
+/// Why no path in a report can ever match the glob `pattern`, if that is so.
+/// Such a pattern is a mistake that silently turns a rule or scope off.
+pub(crate) fn impossible_path(pattern: &str) -> Option<&'static str> {
+    if pattern.trim().is_empty() {
+        Some("is empty")
+    } else if pattern.ends_with('/') {
+        Some("ends with '/', and the path of a file never does (write 'dir/**' for what is in a directory)")
+    } else {
+        None
+    }
+}
+
+/// Why the glob `pattern` probably does not mean what its author wanted, for
+/// a warning: it can match only unusual paths (a KMS export named with `./`,
+/// a file whose name starts with a space), so it is not refused.
+pub fn unlikely_path(pattern: &str) -> Option<&'static str> {
+    if pattern.starts_with("./") || pattern.starts_with('/') {
+        Some("starts with './' or '/', but the paths of a scan are relative to its root ('src/**')")
+    } else if pattern.starts_with('!') {
+        Some("starts with '!', which is an ordinary character here and does not negate")
+    } else if pattern.trim() != pattern {
+        Some("starts or ends with a space")
+    } else {
+        None
+    }
+}
+
+/// A TOML error by its line and scrubbed message: `toml`'s `Display` would
+/// print the offending source line, and serde's message may quote a value.
+pub(crate) fn toml_message(text: &str, e: &toml::de::Error) -> String {
+    let line = |o: usize| text.as_bytes()[..o.min(text.len())].iter().filter(|b| **b == b'\n').count() + 1;
+    let at = e.span().map(|s| format!(" (line {})", line(s.start))).unwrap_or_default();
+    format!("{}{at}", crate::data::format::scrub(e.message()))
+}
+
+/// The matcher of the scope called `name` in errors, which never quote a
+/// pattern (`globset`'s own message does).
+fn scope_matcher(name: &str, paths: &[String]) -> Result<GlobSet, ConfigError> {
+    let refuse = |what: String| ConfigError::Invalid(format!("{name}: {what}"));
+    if paths.is_empty() {
+        return Err(refuse("paths is an empty list, so the scope matches nothing".into()));
+    }
+    let bad = || refuse("invalid glob in paths (check its brackets, braces and escapes)".into());
+    let mut b = GlobSetBuilder::new();
+    for pat in paths {
+        if pat.chars().count() > MAX_PATTERN_CHARS {
+            return Err(refuse(format!("a path pattern is longer than {MAX_PATTERN_CHARS} characters")));
+        }
+        if let Some(why) = impossible_path(pat) {
+            return Err(refuse(format!("a path pattern {why}")));
+        }
+        b.add(Glob::new(pat).map_err(|_| bad())?);
+    }
+    b.build().map_err(|_| bad())
 }
 
 impl Policy {
@@ -156,7 +223,7 @@ impl Policy {
     }
 
     pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
-        let raw: RawConfig = toml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        let raw: RawConfig = toml::from_str(text).map_err(|e| ConfigError::Parse(toml_message(text, &e)))?;
         let mut p = Policy::default();
         if let Some(v) = raw.mosca.data_lifetime_years {
             p.defaults.data_lifetime_years = check_years("data_lifetime_years", v)?;
@@ -181,16 +248,25 @@ impl Policy {
         if !(0.0..=1.0).contains(&t.high) || !(0.0..=1.0).contains(&t.medium) || t.medium > t.high {
             return Err(ConfigError::Invalid("thresholds must satisfy 0 <= medium <= high <= 1".into()));
         }
-        for s in raw.scope {
-            let mut b = GlobSetBuilder::new();
-            for pat in &s.paths {
-                if pat.chars().count() > MAX_PATTERN_CHARS {
-                    let what = format!("scope '{}': a path pattern is longer than {MAX_PATTERN_CHARS} characters", s.name);
-                    return Err(ConfigError::Invalid(what));
-                }
-                b.add(Glob::new(pat).map_err(|e| ConfigError::Invalid(format!("scope '{}': {e}", s.name)))?);
+        if raw.scope.len() > MAX_SCOPES {
+            return Err(ConfigError::Invalid(format!("more than {MAX_SCOPES} scopes")));
+        }
+        let patterns = || raw.scope.iter().flat_map(|s| &s.paths);
+        if patterns().count() > MAX_SCOPE_PATTERNS {
+            return Err(ConfigError::Invalid(format!("more than {MAX_SCOPE_PATTERNS} path patterns in all scopes together")));
+        }
+        if patterns().map(|p| p.chars().count()).sum::<usize>() > MAX_SCOPE_PATTERN_CHARS {
+            return Err(ConfigError::Invalid(format!(
+                "the path patterns of all scopes together are longer than {MAX_SCOPE_PATTERN_CHARS} characters"
+            )));
+        }
+        for (i, s) in raw.scope.iter().enumerate() {
+            if s.name.chars().count() > MAX_SCOPE_NAME {
+                return Err(ConfigError::Invalid(format!("scope[{i}]: the name is longer than {MAX_SCOPE_NAME} characters")));
             }
-            let matcher = b.build().map_err(|e| ConfigError::Invalid(e.to_string()))?;
+        }
+        for s in raw.scope {
+            let matcher = scope_matcher(&format!("scope '{}'", safe_name(&s.name)), &s.paths)?;
             let inputs = MoscaInputs {
                 data_lifetime_years: check_years("data_lifetime_years", s.data_lifetime_years.unwrap_or(p.defaults.data_lifetime_years))?,
                 migration_years: check_years("migration_years", s.migration_years.unwrap_or(p.defaults.migration_years))?,
@@ -228,6 +304,56 @@ mod tests {
         assert!(Policy::from_toml(&policy(MAX_PATTERN_CHARS)).is_ok());
         let e = Policy::from_toml(&policy(MAX_PATTERN_CHARS + 1)).unwrap_err().to_string();
         assert_eq!(e, "invalid policy: scope 's': a path pattern is longer than 1024 characters");
+    }
+
+    /// `aegisq.toml` is loaded from the scanned tree, and every finding is
+    /// tried against every scope.
+    #[test]
+    fn the_number_and_the_size_of_scopes_are_bounded() {
+        let scopes = |n: usize, paths: &str| format!("[[scope]]\nname = \"s\"\npaths = [{paths}]\n").repeat(n);
+        let many = |n: usize, pat: &str| vec![format!("{pat:?}"); n].join(",");
+        let err = |text: &str| Policy::from_toml(text).unwrap_err().to_string();
+        assert!(Policy::from_toml(&scopes(MAX_SCOPES, "\"a\"")).is_ok());
+        assert_eq!(err(&scopes(MAX_SCOPES + 1, "\"a\"")), "invalid policy: more than 256 scopes");
+        assert!(err(&scopes(2, &many(MAX_SCOPE_PATTERNS / 2 + 1, "a"))).contains("more than 4096 path patterns"));
+        assert!(err(&scopes(2, &many(65, &"a".repeat(1024)))).contains("longer than 131072 characters"));
+        let named = |n: usize| format!("[[scope]]\nname = \"{}\"\npaths = [\"a\"]\n", "n".repeat(n));
+        assert!(Policy::from_toml(&named(MAX_SCOPE_NAME)).is_ok());
+        assert_eq!(err(&named(MAX_SCOPE_NAME + 1)), "invalid policy: scope[0]: the name is longer than 256 characters");
+    }
+
+    #[test]
+    fn a_scope_that_can_match_nothing_is_refused() {
+        for (paths, why) in [("", "empty list"), ("''", "is empty"), ("' '", "is empty"), ("'src/'", "ends with '/'")] {
+            let e = Policy::from_toml(&format!("[[scope]]\nname = 's'\npaths = [{paths}]\n")).unwrap_err().to_string();
+            assert!(e.starts_with("invalid policy: scope 's': ") && e.contains(why), "{e}");
+        }
+        // These match unusual paths only: loaded, and worth a warning.
+        for p in ["./src/**", "/src/**", "!src/**", " src/**", "src/** "] {
+            assert!(Policy::from_toml(&format!("[[scope]]\nname = 's'\npaths = ['{p}']\n")).is_ok());
+            assert!(unlikely_path(p).is_some(), "{p}");
+        }
+        assert_eq!(unlikely_path("src/**"), None);
+    }
+
+    /// The text of a file from the scanned tree reaches the terminal and CI
+    /// logs through these errors.
+    #[test]
+    fn errors_quote_neither_the_file_nor_a_glob_nor_control_characters() {
+        let marker = "MARKER";
+        for text in [
+            format!("[mosca]\ndata_lifetime_years = \"{marker}\"\n"),
+            format!("[mosca]\n{marker} = 1\n"),
+            format!("a = \"{marker}\n"),
+            format!("[[scope]]\nname = \"s\"\npaths = [\"[{marker}\"]\n"),
+        ] {
+            let e = Policy::from_toml(&text).unwrap_err().to_string();
+            assert!(!e.contains(marker) && !e.contains('\n'), "{e}");
+        }
+        let e = Policy::from_toml("[mosca]\n\nx = 1\n").unwrap_err().to_string();
+        assert!(e.contains("(line 3)"), "{e}");
+        let e = Policy::from_toml("[[scope]]\nname = \"x\\n::error::pwned\\u001b[31m\"\npaths = [\"[\"]\n").unwrap_err().to_string();
+        assert!(!e.contains('\n') && !e.contains('\u{1b}'), "{e:?}");
     }
 
     #[test]

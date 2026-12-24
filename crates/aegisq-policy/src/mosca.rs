@@ -78,13 +78,15 @@ impl CrqcCdf {
         if t <= pts[0].0 {
             return pts[0].1 * if pts[0].0 > 0.0 { t / pts[0].0 } else { 1.0 };
         }
-        for w in pts.windows(2) {
-            let ((t0, p0), (t1, p1)) = (w[0], w[1]);
-            if t <= t1 {
-                return p0 + (p1 - p0) * (t - t0) / (t1 - t0);
+        // A search, not a walk: the points come from a file and this runs
+        // for every finding.
+        match pts.partition_point(|(t1, _)| *t1 < t) {
+            i if i == pts.len() => pts[i - 1].1,
+            i => {
+                let ((t0, p0), (t1, p1)) = (pts[i - 1], pts[i]);
+                p0 + (p1 - p0) * (t - t0) / (t1 - t0)
             }
         }
-        pts.last().unwrap().1
     }
 }
 

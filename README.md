@@ -288,7 +288,7 @@ aegisq diff before.json after.json --format markdown --output progress.md
   resolved     high                 RSA-3072                           services/archive/archive.py:8
 ```
 
-In a pull request, `aegisq diff main.json pr.json --fail-on-new high` fails only on findings the change introduces or makes worse. *Resolved* means no longer detected by static analysis. It is evidence of progress, not proof that the old cryptography is gone from production. The diff warns when the two scans used different policies or AegisQ versions.
+In a pull request, `aegisq diff main.json pr.json --fail-on-new high` fails on findings the change introduces or makes worse, and when the scan of the pull request was incomplete (`--allow-incomplete` turns that off). *Resolved* means no longer detected by static analysis. It is evidence of progress, not proof that the old cryptography is gone from production. The diff warns when the two scans used different policies or AegisQ versions.
 
 Either side can also be a CycloneDX 1.6 CBOM (detected by content, up to 32 MiB). AegisQ's own CBOMs carry each finding's fingerprint and assessment (`aegisq:fingerprint` and `aegisq:occurrenceIdentity` on every component, one per occurrence), so a CBOM compares exactly like the JSON of the same scan. A CBOM from another tool, or from AegisQ before 0.5, is read *best effort*: each occurrence of a cryptographic asset is identified by the component's `bom-ref`, its algorithm and its location, classified by AegisQ and assessed with the default assumptions, and the diff says so. Key-material `value` fields are never read, so they cannot reach any output. See [examples/cbom/](examples/cbom/).
 
@@ -332,7 +332,7 @@ severity = "high"
 aegisq policy check --policy rules.toml scan.json --as-of 2027-07-01 --policy-sha256 <sha256 of rules.toml>
 ```
 
-Matches before a rule's deadline are listed as *pending*; after it they are violations and the command exits 1. Waive rules exempt matching findings, optionally until a date, and stay visible in the output. Private-key findings are always a violation: no rule can waive them, and a rule that tries is rejected. Every output (text, JSON, SARIF, Markdown) names the rule file's SHA-256, and `--policy-sha256` refuses a rule file that differs (exit 2). AegisQ ships no rules of its own; see [docs/POLICY.md](docs/POLICY.md).
+Matches before a rule's deadline are listed as *pending*; after it they are violations and the command exits 1. Waive rules exempt matching findings, optionally until a date, and stay visible in the output. Private-key findings are always a violation: no rule can waive them, and a rule that tries is rejected. Every output (text, JSON, SARIF, Markdown) names the rule file's SHA-256, and `--policy-sha256` refuses a rule file that differs (exit 2). The report of an incomplete scan does not pass (exit 1). With a pinned rule file, rules that use `scope`, like the one above, need a scan with `--config` and an `aegisq.toml` from outside the scanned tree, or `--trust-scanned-scopes`: a pull request could otherwise redefine the scopes. AegisQ ships no rules of its own; see [docs/POLICY.md](docs/POLICY.md).
 
 `examples/policies/` holds example timeline packs for NIST IR 8547, CNSA 2.0 and the EU coordinated PQC roadmap. Each is a mapping, not legal advice: every entry quotes its source sentence with a link and the date it was read, and stays UNREVIEWED until a person fills in its `verified_by`. AegisQ never loads them by default; copy one, check it against the source, and edit it to your estate.
 

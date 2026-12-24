@@ -20,4 +20,4 @@ Comparison of the AegisQ scan of **simulated-bank** (2026-01-01T00:00:00Z) with 
 
 - Findings are matched by path, detector, asset, algorithm and usage, not by line number, so moved code is not reported as changed. A renamed file appears as one resolved and one new finding.
 - *Resolved* means not detected by static analysis in the newer scan. It is evidence of progress, not proof that the cryptography is gone from production.
-- Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority changed.
+- Priorities are as assessed by each scan's own policy; `before → after` is shown where a priority or a status changed.

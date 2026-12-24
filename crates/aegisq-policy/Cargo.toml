@@ -14,7 +14,7 @@ globset.workspace = true
 # Credential shapes refused in `policy test` fixtures (linear-time).
 regex.workspace = true
 schemars.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 # SHA-256 of policy rule files (`policy check --policy-sha256`).
 sha2.workspace = true

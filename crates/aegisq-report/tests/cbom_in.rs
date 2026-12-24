@@ -267,8 +267,8 @@ severity = "low"
     );
     for date in ["2027-06-01", "2027-07-01"] {
         let as_of = rules::parse_date(date).unwrap();
-        let a = serde_json::to_value(rules::evaluate(&rules, &json.findings, as_of)).unwrap();
-        let b = serde_json::to_value(rules::evaluate(&rules, &cbom.findings, as_of)).unwrap();
+        let a = serde_json::to_value(rules::evaluate(&rules, &json.findings, as_of).unwrap()).unwrap();
+        let b = serde_json::to_value(rules::evaluate(&rules, &cbom.findings, as_of).unwrap()).unwrap();
         assert_eq!(a, b, "as of {date}");
         assert!(a["summary"]["violations"].as_u64().unwrap() >= 3, "{a:#}");
     }
