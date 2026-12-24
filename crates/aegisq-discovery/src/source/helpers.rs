@@ -45,8 +45,8 @@
 //! call sites per file.
 
 use super::imports::Imports;
-use super::Lang;
-use aegisq_core::{Confidence, Family, Finding};
+use super::{Lang, LineState};
+use aegisq_core::{Confidence, Finding};
 use std::collections::{HashMap, HashSet};
 
 /// The most distinct algorithms a helper's body may report.
@@ -192,20 +192,16 @@ pub(super) fn helpers(functions: &[crate::ast::Function], found: &[Finding]) -> 
     out
 }
 
-/// What `line` already reports, so a helper does not report it again.
+/// What each line already reports, so a helper does not report it again.
 #[derive(Default)]
-pub(super) struct Reported {
-    names: HashMap<usize, HashSet<String>>,
-    families: HashMap<usize, HashSet<Family>>,
-}
+pub(super) struct Reported(HashMap<usize, LineState>);
 
 impl Reported {
     pub(super) fn new(found: &[Finding]) -> Reported {
         let mut r = Reported::default();
         for f in found {
             if let (Some(l), Some(a)) = (f.location.line, &f.algorithm) {
-                r.names.entry(l).or_default().insert(a.name.clone());
-                r.families.entry(l).or_default().insert(a.family);
+                r.0.entry(l).or_default().names.insert(a.name.clone());
             }
         }
         r
@@ -217,18 +213,17 @@ impl Reported {
         let mut out: Vec<Finding> = Vec::new();
         // A line that names an algorithm itself is not given the helper's:
         // what the line says is more specific than what the helper may do.
-        if self.names.get(&line).is_some_and(|n| !n.is_empty()) {
+        let st = self.0.entry(line).or_default();
+        if !st.names.is_empty() {
             return out;
         }
         for f in &h.found {
             let Some(a) = &f.algorithm else { continue };
-            let names = self.names.entry(line).or_default();
-            let families = self.families.entry(line).or_default();
-            if names.contains(&a.name) || (families.contains(&a.family) && a.family != Family::Other && a.family != Family::HybridKem) {
+            if st.covers(a) {
                 continue;
             }
-            names.insert(a.name.clone());
-            families.insert(a.family);
+            st.names.insert(a.name.clone());
+            st.seen.push(a.clone());
             let mut g = f.clone().with_evidence(evidence);
             g.location.path = path.to_string();
             g.location.line = Some(line);
@@ -245,7 +240,7 @@ impl Reported {
 
 /// Follow the file's own helpers to their calls in the file, and list
 /// the bare calls of imported names for helpers elsewhere.
-pub(super) fn follow(lang: Lang, rel_path: &str, text: &str, syntax: &crate::ast::Analysis, imports: &Imports, scan: &mut SourceScan) {
+pub(super) fn follow(rel_path: &str, text: &str, syntax: &crate::ast::Analysis, imports: &Imports, scan: &mut SourceScan) {
     let helpers = helpers(&syntax.functions, &scan.findings);
     let by_name: HashMap<&str, &Helper> = helpers.iter().map(|h| (h.name.as_str(), h)).collect();
     // Every definition of each helper's name (at most MAX_DEFINITIONS:
@@ -264,11 +259,12 @@ pub(super) fn follow(lang: Lang, rel_path: &str, text: &str, syntax: &crate::ast
         let line_start = offset;
         offset += raw.len();
         let line = raw.trim_end_matches(['\n', '\r']);
-        if line.len() > 2000 || lang.is_comment(line.trim_start()) {
+        if line.len() > 2000 {
             continue;
         }
         for (name, at) in bare_calls(line) {
-            if syntax.is_inert(line_start + at) {
+            // A parameter or a local of that name is not the helper.
+            if syntax.is_inert(line_start + at) || syntax.is_shadowed(name, line_start + at) {
                 continue;
             }
             if let Some(h) = by_name.get(name) {
@@ -397,7 +393,7 @@ mod tests {
         let a = crate::ast::analyze(g, src).expect("parses");
         let mut scan = SourceScan { findings: super::super::scan_source_with(lang, path, src, Some(&a)), ..SourceScan::default() };
         let imports = Imports::read(lang, src);
-        follow(lang, path, src, &a, &imports, &mut scan);
+        follow(path, src, &a, &imports, &mut scan);
         scan
     }
 
@@ -419,6 +415,16 @@ mod tests {
         assert_eq!(f.confidence, Confidence::Medium);
         assert!(f.notes.iter().any(|n| n.contains("followed helper _sha1 (line 1)")), "{:?}", f.notes);
         assert_eq!(scan.helpers.len(), 1);
+    }
+
+    /// U2-F12: a parameter or a local of the same name is not the helper.
+    #[cfg(feature = "ast")]
+    #[test]
+    fn a_name_bound_again_around_the_call_is_not_the_helper() {
+        let src = "function h() { return forge.md.sha1.create(); }\nfunction a(h) { return h(1); }\nfunction b() { const h = other; return h(1); }\nfunction c() { return h(1); }\n";
+        assert_eq!(at(&followed("js", "a.js", src)), [(1, "SHA-1".into()), (4, "SHA-1".into())]);
+        let py = "import hashlib\ndef h(x):\n    return hashlib.md5(x)\ndef a(h):\n    return h(1)\ndef b():\n    return h(1)\n";
+        assert_eq!(at(&followed("py", "a.py", py)), [(3, "MD5".into()), (7, "MD5".into())]);
     }
 
     #[cfg(feature = "ast")]
@@ -500,7 +506,7 @@ mod tests {
         }
         let mut scan = SourceScan { findings: super::super::scan_source(Lang::Python, "big.py", &src), ..SourceScan::default() };
         let t0 = std::time::Instant::now();
-        follow(Lang::Python, "big.py", &src, &a, &Imports::read(Lang::Python, &src), &mut scan);
+        follow("big.py", &src, &a, &Imports::read(Lang::Python, &src), &mut scan);
         assert!(t0.elapsed() < std::time::Duration::from_secs(5), "{:?}", t0.elapsed());
         assert_eq!(scan.helpers.len(), MAX_HELPERS);
         assert_eq!(scan.findings.iter().filter(|f| f.notes.iter().any(|n| n.contains("followed helper"))).count(), MAX_HELPERS);

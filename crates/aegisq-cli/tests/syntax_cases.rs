@@ -43,7 +43,7 @@ fn syntax_analysis_fixes_what_line_rules_get_wrong() {
     assert!(has(&ast, "keys.py", 11, "RSA-1024"));
     assert!(has(&lines, "keys.py", 11, "RSA") && !has(&lines, "keys.py", 11, "RSA-1024"));
     assert!(has(&ast, "signer.go", 13, "RSA-1024"));
-    assert!(!lines.iter().any(|(p, l, _)| p == "signer.go" && *l == 13));
+    assert!(has(&lines, "signer.go", 13, "RSA") && !has(&lines, "signer.go", 13, "RSA-1024"));
     assert!(has(&ast, "LegacyCrypto.java", 16, "RSA-1024"));
 
     // Transformation string held in a constant, call split over two lines.

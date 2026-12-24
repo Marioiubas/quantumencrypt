@@ -130,6 +130,10 @@ pub struct Session {
     /// (`--include-tfstate`); off by default, when state files are skipped.
     pub include_tfstate: bool,
     pub budget: Budget,
+    /// The longest file read as text: one that began like an artefact but is
+    /// none can be longer than [`crate::ScanOptions::max_file_bytes`], which
+    /// the caller sets here. No limit by default.
+    pub max_text_bytes: u64,
     pub depth: u32,
     /// Files and members recognised as artefacts by [`sniff`].
     pub recognised: usize,
@@ -159,6 +163,7 @@ impl Session {
             honor_suppressions: false,
             include_tfstate: false,
             budget: Budget::new(limits),
+            max_text_bytes: u64::MAX,
             depth: 0,
             recognised: 0,
             handled: 0,

@@ -382,11 +382,12 @@ fn check_string_literal_matches(a: &ast::Analysis, text: &str) {
 /// analysis or fallback. Input that is a key store or a class file is read as
 /// one, whatever the file is called: its findings have no line.
 fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
-    let text = String::from_utf8_lossy(data);
+    let text = crate::file_text(name, data);
     let rows = text.split('\n').count();
     if let Some(a) = ast::analyze(grammar, &text) {
         check_analysis(&a, rows);
-        check_resolved(&a, &text);
+        // Java's `\u0022` is a quote to the analysis.
+        check_resolved(&a, &if name.ends_with(".java") { crate::source::java_escapes(&text) } else { (&*text).into() });
         check_string_literal_matches(&a, &text);
     }
     let mut stats = ScanStats::default();

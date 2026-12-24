@@ -9,6 +9,7 @@
 //! Lines starting with `%` or `!` (IPython magics and shell escapes) become
 //! blank lines.
 
+use crate::source::line_ends;
 use serde_json::Value;
 
 /// The code of a notebook's code cells.
@@ -124,12 +125,12 @@ pub fn code(raw: &str) -> Option<Notebook> {
                 .filter_map(Value::as_str)
                 .flat_map(|s| {
                     let line = locate(s);
-                    s.split_inclusive('\n').map(move |l| (l.to_string(), line)).collect::<Vec<_>>()
+                    line_ends(s).split_inclusive('\n').map(move |l| (l.to_string(), line)).collect::<Vec<_>>()
                 })
                 .collect(),
             Some(Value::String(s)) => {
                 let line = locate(s);
-                s.split_inclusive('\n').map(|l| (l.to_string(), line)).collect()
+                line_ends(s).split_inclusive('\n').map(|l| (l.to_string(), line)).collect()
             }
             _ => continue,
         };
@@ -203,6 +204,17 @@ mod tests {
         assert_eq!(&nb.lines[4..6], [18, 18]);
         assert!(!nb.text.contains("512"), "markdown is not code");
         assert!(!nb.text.contains("hashlib.md5()\n"), "outputs are not code");
+    }
+
+    /// U2-F11: a lone carriage return ends a line of Python in a cell too.
+    #[test]
+    fn a_lone_carriage_return_ends_a_line_of_a_cell() {
+        let nb = |source: &str| code(&format!(r#"{{"cells": [{{"cell_type": "code", "source": {source}}}]}}"#)).unwrap();
+        for n in [nb(r#""x = 1 # a\rhashlib.md5(b)""#), nb(r#"["x = 1 # a\r", "hashlib.md5(b)"]"#), nb(r#"["x = 1 # a\rhashlib.md5(b)"]"#)]
+        {
+            assert_eq!(n.text.lines().take(2).collect::<Vec<_>>(), ["x = 1 # a", "hashlib.md5(b)"]);
+            assert_eq!(n.lines.len(), n.text.lines().count());
+        }
     }
 
     #[test]

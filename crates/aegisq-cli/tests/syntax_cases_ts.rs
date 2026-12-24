@@ -125,7 +125,8 @@ fn javascript_cases_produce_exactly_the_expected_findings() {
     assert!(has("forge.js", 25, "RSA-512"));
     assert!(has("jose.mjs", 25, "RSA"));
     assert!(has("forge.js", 21, "RSA") && !has("forge.js", 21, "RSA-1536"));
-    assert!(in_file(&lines, "forge.js").iter().all(|(_, l, _)| *l != 7 && *l != 8));
+    assert!(has("forge.js", 7, "RSA") && !has("forge.js", 7, "RSA-1024"));
+    assert!(in_file(&lines, "forge.js").iter().all(|(_, l, _)| *l != 8));
     assert!(has("jose.mjs", 16, "HMAC-SHA-256") && !has("jose.mjs", 15, "HMAC-SHA-256"));
 }
 

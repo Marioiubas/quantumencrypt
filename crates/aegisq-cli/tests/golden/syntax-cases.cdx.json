@@ -1435,6 +1435,11 @@
             "location": "wrappers/KeyFactory.java"
           },
           {
+            "additionalContext": "[go.rsa.keygen.unsized] return rsa.GenerateKey(rand.Reader, bits)",
+            "line": 11,
+            "location": "wrappers/keys.go"
+          },
+          {
             "additionalContext": "[py.crypto.rsa.keygen] return rsa.generate_private_key(public_exponent=65537, key_size=bits)",
             "line": 8,
             "location": "wrappers/keys.py"
@@ -1465,6 +1470,11 @@
             "location": "rust/keys.rs"
           },
           {
+            "additionalContext": "[jvm.rsa.init.unsized] kpg.initialize(new RSAKeyGenParameterSpec(bits, RSAKeyGenParameterSpec.F4));",
+            "line": 11,
+            "location": "wrappers/KeyFactory.java"
+          },
+          {
             "additionalContext": "[js.webcrypto] crypto.subtle.generateKey({ name: \"RSA-PSS\", modulusLength: bits, publicExponent: E, hash: \"SHA-256\" }, true, [\"sign\"]);",
             "line": 10,
             "location": "wrappers/keys.ts"
@@ -1475,7 +1485,7 @@
             "location": "csharp/BouncyLegacy.cs"
           },
           {
-            "additionalContext": "[js.jose] new jose.SignJWT(payload) .setIssuedAt() .setProtectedHeader({ alg: \"RS256\" })",
+            "additionalContext": "[js.jose] new jose.SignJWT(payload).setIssuedAt().setProtectedHeader({ alg: \"RS256\" })",
             "line": 8,
             "location": "js/jose.mjs"
           },
@@ -1525,7 +1535,7 @@
         },
         {
           "name": "aegisq:occurrences",
-          "value": "21"
+          "value": "23"
         },
         {
           "name": "aegisq:breachProbability",
@@ -1605,6 +1615,14 @@
         },
         {
           "name": "aegisq:fingerprint",
+          "value": "5cb2b0be286c9974"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"5cb2b0be286c9974\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
           "value": "cccc706d699b175b"
         },
         {
@@ -1650,6 +1668,14 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"a61df305fac729ae\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+        },
+        {
+          "name": "aegisq:fingerprint",
+          "value": "77ca2b9cbadc7e03"
+        },
+        {
+          "name": "aegisq:occurrenceIdentity",
+          "value": "{\"fingerprint\":\"77ca2b9cbadc7e03\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2116,7 +2142,7 @@
             "location": "csharp/LegacyKeys.cs"
           },
           {
-            "additionalContext": "[rs.openssl.rsa.bits] Rsa::generate(2048) .expect(\"archive key generation\")",
+            "additionalContext": "[rs.openssl.rsa.bits] Rsa::generate(2048)",
             "line": 15,
             "location": "rust/keys.rs"
           },
@@ -2418,7 +2444,7 @@
             "location": "ts/node-crypto.ts"
           },
           {
-            "additionalContext": "[js.hash] createHash(\"sha1\") .update(data) .digest(\"hex\")",
+            "additionalContext": "[js.hash] createHash(\"sha1\").update(data)",
             "line": 35,
             "location": "ts/node-crypto.ts"
           },
@@ -2957,7 +2983,7 @@
       },
       {
         "name": "aegisq:summary.findings",
-        "value": "108"
+        "value": "110"
       },
       {
         "name": "aegisq:summary.critical",
@@ -2965,7 +2991,7 @@
       },
       {
         "name": "aegisq:summary.high",
-        "value": "31"
+        "value": "33"
       },
       {
         "name": "aegisq:summary.medium",
@@ -2977,7 +3003,7 @@
       },
       {
         "name": "aegisq:summary.actionRequired",
-        "value": "86"
+        "value": "88"
       },
       {
         "name": "aegisq:summary.pqSafe",

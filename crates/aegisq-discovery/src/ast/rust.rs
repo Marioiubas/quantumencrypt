@@ -231,6 +231,12 @@ impl Syntax for Rust {
         (arg.kind() == "type_cast_expression").then(|| arg.child_by_field_name("value")).flatten()
     }
 
+    /// `seen[BITS] = 1` and `cfg.bits = 1` bind no name of the file.
+    #[cfg(feature = "ast")]
+    fn place<'t>(&self, n: Node<'t>) -> Option<Option<Node<'t>>> {
+        matches!(n.kind(), "index_expression" | "field_expression" | "call_expression" | "macro_invocation").then_some(None)
+    }
+
     #[cfg(feature = "ast")]
     fn collect_bindings(&self, cx: &Ctx<'_>, n: Node<'_>, b: &mut Bindings) {
         let field = |f: &str| n.child_by_field_name(f);
@@ -257,7 +263,17 @@ impl Syntax for Rust {
                 }
             }
             // `|bits| …`: bare patterns and typed parameters.
-            "closure_parameters" | "use_declaration" => cx.poison_identifiers(n, b),
+            "closure_parameters" => {
+                for p in named_children(n) {
+                    cx.poison_identifiers(if p.kind() == "parameter" { p.child_by_field_name("pattern").unwrap_or(p) } else { p }, b);
+                }
+            }
+            "use_declaration" => cx.poison_identifiers(n, b),
+            "function_item" => {
+                if let Some(name) = field("name") {
+                    b.define(cx.text(name));
+                }
+            }
             "const_parameter" => {
                 if let Some(name) = field("name") {
                     b.poison(cx.text(name));
@@ -272,7 +288,7 @@ impl Syntax for Rust {
             }
             "assignment_expression" | "compound_assignment_expr" => {
                 if let Some(left) = field("left") {
-                    cx.poison_identifiers(left, b);
+                    cx.poison_targets(left, b);
                 }
             }
             // `Cfg { bits }` in a pattern binds `bits`.
@@ -282,8 +298,9 @@ impl Syntax for Rust {
                 }
             }
             "reference_expression" if has_mut(n) => {
-                if let Some(v) = field("value") {
-                    cx.poison_identifiers(v, b);
+                // Of `&mut &mut x`, the inner one is read on its own.
+                if let Some(v) = field("value").filter(|v| v.kind() != "reference_expression") {
+                    cx.poison_targets(v, b);
                 }
             }
             _ => {}
@@ -329,7 +346,7 @@ mod tests {
     #[test]
     fn method_chains_resolve_the_receivers_arguments() {
         let src = "const BITS: u32 = 2048;\nfn f() {\n    let k = Rsa::generate(BITS)\n        .unwrap();\n}\n";
-        assert_eq!(calls(src), vec![(2, "Rsa::generate(2048) .unwrap()".to_string()), (2, "Rsa::generate(2048)".to_string())]);
+        assert_eq!(calls(src), vec![(2, "Rsa::generate(2048).unwrap()".to_string()), (2, "Rsa::generate(2048)".to_string())]);
     }
 
     #[test]
@@ -405,7 +422,7 @@ mod tests {
         let src = "const S: &[u8] = b\"Rsa::generate(512)\";\nfn f() {\n    wrap(S)\n        .finish();\n}\n";
         let a = analyze(Grammar::Rust, src).unwrap();
         let c = &a.calls[&2][0];
-        assert_eq!(c.text, "wrap(b\"Rsa::generate(512)\") .finish()");
+        assert_eq!(c.text, "wrap(b\"Rsa::generate(512)\").finish()");
         let at = c.text.find("Rsa::").unwrap();
         assert!(at < c.callee_end);
         assert!(!c.accepts(at), "{c:?}");
@@ -524,7 +541,7 @@ mod tests {
                 // Printable ASCII and newlines, so the file is not skipped as binary.
                 match (seed % 97) as u8 {
                     0..=2 => b'\n',
-                    b => b' ' + b,
+                    b => b' ' + b % 95,
                 }
             })
             .collect();

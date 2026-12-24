@@ -39,7 +39,9 @@
 //!   local functions; Rust `fn` items.
 //! - Calls: by bare name, and in a class through `self.`/`cls.` (Python),
 //!   `this.` (Java, TypeScript, JavaScript, C#) or `Self::`/`self.` (Rust).
-//!   Arguments map to parameters by position, and by name for Python
+//!   In that case the call and the definition have to be in the same class,
+//!   or the class of the call has to name the other one in its header
+//!   (`class B(A)`, `new A() { … }`). Arguments map to parameters by position, and by name for Python
 //!   keyword arguments and C# named arguments. Mapping by position stops at
 //!   a spread or variadic argument or parameter (`*args`, `...rest`,
 //!   `params`).
@@ -52,6 +54,8 @@
 //!   itself a call the rules recognise.
 //! - A function name defined more than once in the file (overloads, methods
 //!   of the same name in two classes): ambiguous, never followed.
+//! - A function name that a parameter, a local or an import around the call
+//!   is bound to as well ([`super::Shadows`]): the call may mean that one.
 //! - A parameter that is reassigned, updated or shadowed anywhere in the
 //!   wrapper's body (`bits = bits * 2`), using the grammar's own
 //!   constant-assignment matcher: the value at the call would not be the
@@ -64,24 +68,24 @@
 //!   default parameter values.
 //! - Anything in another file. Cross-file resolution is out of scope.
 //!
-//! **Bounds.** At most [`MAX_CANDIDATES`] (wrapper, body call) pairs are
-//! considered per file, in source order; later ones are ignored. All work
-//! runs inside the file's [`PARSE_BUDGET`]: past it, the whole file falls
-//! back to line rules, as for the other passes. The budget is checked
-//! before each body call is rendered at a call site and before each place in
-//! it is matched, since one call site can reach every candidate. Parameter
+//! **Bounds.** All work runs inside the file's [`PARSE_BUDGET`], and what
+//! the calls render to counts towards [`super::MAX_RENDERED`]: past either,
+//! the whole file falls back to line rules and is counted, as for the other
+//! passes. There is no cap of its own that could drop a wrapper without a
+//! trace. Only the bodies of functions that are called with a literal or a
+//! constant are read, so a file full of calls that pass a parameter on costs
+//! little. The budget is checked before each body call is rendered at a call
+//! site and before each place in it is matched, since one call site can reach
+//! every call of a body. Parameter
 //! names are looked up in hash sets, so a definition with tens of thousands
 //! of parameters keeps the work linear in the file. Rendered lines are
 //! capped at [`super::MAX_CALL_TEXT`] bytes as everywhere else.
 
 use super::engine::{named_children, Bindings, Ctx, Lookup};
-use super::{Analysis, CallText, Grammar, Resolved, NODES_PER_CHECK, PARSE_BUDGET};
+use super::{Analysis, CallText, Grammar, Resolved, Shadows, NODES_PER_CHECK, PARSE_BUDGET};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 use tree_sitter::Node;
-
-/// The most (wrapper, body call) pairs considered in one file.
-pub(super) const MAX_CANDIDATES: usize = 256;
 
 /// One parameter position of a definition.
 #[derive(Clone, Debug, PartialEq)]
@@ -344,7 +348,7 @@ fn rebound(cx: &Ctx<'_>, body: Node<'_>, started: Instant) -> Option<Bindings> {
             return None;
         }
         let kind = n.kind();
-        if cx.spec.is_string(kind) || cx.spec.is_comment(kind) {
+        if cx.spec.is_comment(kind) || (cx.spec.is_string(kind) && cx.spec.is_text(n)) {
             continue;
         }
         cx.spec.collect_bindings(cx, n, &mut b);
@@ -376,12 +380,8 @@ fn reported(g: Grammar, call: &CallText) -> BTreeSet<String> {
     // its own `accepts`), never the text as a physical line.
     let a = Analysis {
         inert: std::iter::once(0..call.text.len().max(1)).collect(),
-        literals: vec![],
-        comments: vec![],
-        consumed: vec![],
-        calls: BTreeMap::from([(0, vec![call.clone()])]),
-        constants: BTreeMap::new(),
-        functions: vec![],
+        calls: BTreeMap::from([(0, vec![CallText { pieces: vec![], ..call.clone() }])]),
+        ..Analysis::default()
     };
     crate::source::scan_source_with(g.lang(), "", &call.text, Some(&a)).into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect()
 }
@@ -411,19 +411,82 @@ fn narrow(g: Grammar, call: CallText, plain: &BTreeSet<String>, started: Instant
     Some(Some(CallText { callee_end: if keep_callee { call.callee_end } else { 0 }, keys, ..call }))
 }
 
+/// The class around `n`: its name, or its node if it has none (an anonymous
+/// class, an object literal), and its header, which names its base classes.
+#[derive(Clone, PartialEq)]
+struct Class<'a> {
+    name: Result<&'a str, usize>,
+    header: &'a str,
+}
+
+fn class_around<'a>(cx: &Ctx<'a>, n: Node<'_>, started: Instant) -> Option<Class<'a>> {
+    let mut from = n;
+    while let Some(x) = from.parent() {
+        if started.elapsed() > PARSE_BUDGET {
+            return None;
+        }
+        let body = match x.kind() {
+            "class_definition"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "class"
+            | "enum_declaration"
+            | "interface_declaration"
+            | "record_declaration"
+            | "struct_declaration"
+            | "impl_item"
+            | "trait_item" => x.child_by_field_name("body"),
+            "object_creation_expression" if from.kind() == "class_body" => Some(from),
+            // Methods of an object literal.
+            "object" => Some(x),
+            _ => None,
+        };
+        if let Some(body) = body {
+            let name = x.child_by_field_name("name").or_else(|| x.child_by_field_name("type").filter(|_| x.kind() == "impl_item"));
+            let text = cx.text(x);
+            let header = text.get(..body.start_byte() - x.start_byte()).unwrap_or("");
+            return Some(Class { name: name.map(|n| cx.text(n)).ok_or(x.id()), header });
+        }
+        from = x;
+    }
+    None
+}
+
+/// Whether a call through the receiver (`self.f()`) in class `site` can
+/// reach a method of class `def`: the same class, or one it is based on.
+fn reaches(site: &Option<Class<'_>>, def: &Option<Class<'_>>) -> bool {
+    match (site, def) {
+        (Some(s), Some(d)) => {
+            s.name == d.name || d.name.is_ok_and(|n| s.header.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == n))
+        }
+        (s, d) => s == d,
+    }
+}
+
+/// A call to a wrapper with a literal or a constant.
+struct Site<'t, 'a> {
+    node: Node<'t>,
+    def: usize,
+    /// (parameter, value, the constant it came from).
+    values: Vec<(&'a str, String, Option<Resolved>)>,
+}
+
 /// Resolve calls to wrappers one level deep: for each call to a wrapper
 /// whose arguments for the wrapper's parameters are literals or constants,
 /// the calls in the wrapper's body that receive those parameters, rendered
 /// with the values and narrowed to what the values add. Returned as
 /// (call-site start byte, call-site 0-based row, rendered call). `None` when
-/// the budget runs out.
+/// the budget runs out, or the calls render to more than `most` bytes.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve<'t>(
     cx: &Ctx<'_>,
     g: Grammar,
     def_nodes: &[Node<'t>],
     calls: &[Node<'t>],
     bindings: &Bindings,
+    shadows: &Shadows,
     started: Instant,
+    mut most: usize,
 ) -> Option<Vec<(usize, usize, CallText)>> {
     let mut out = Vec::new();
     if def_nodes.is_empty() || calls.is_empty() {
@@ -454,8 +517,91 @@ pub(super) fn resolve<'t>(
     let mut sorted: Vec<Node> = calls.to_vec();
     sorted.sort_by_key(|c| (c.start_byte(), std::cmp::Reverse(c.end_byte())));
 
-    // Candidates: calls whose innermost enclosing definition passes them one
-    // of its parameters directly. Definitions are tree nodes, so they nest or
+    // Names defined once: a name defined again is ambiguous.
+    let mut defined: HashMap<&str, Option<usize>> = HashMap::new();
+    for (i, d) in defs.iter().enumerate() {
+        defined.entry(d.name).and_modify(|x| *x = None).or_insert(Some(i));
+    }
+
+    // Call sites: calls to one of these names that pass it a literal or a
+    // constant.
+    let mut sites: Vec<Site> = Vec::new();
+    let mut classes: HashMap<usize, Option<Class>> = HashMap::new();
+    for (i, site) in sorted.iter().enumerate() {
+        if i.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
+            return None;
+        }
+        let Some((name, own)) = callee(g, cx, *site) else { continue };
+        let Some(d) = defined.get(name).copied().flatten() else { continue };
+        let def = &defs[d];
+        // Python methods take the receiver first.
+        let receiver = matches!(def.slots.first(), Some(Slot::Name("self" | "cls"))) && g == Grammar::Python;
+        if receiver && !own {
+            continue;
+        }
+        if !own && shadows.hide(name, site.start_byte()) {
+            continue;
+        }
+        let skip = usize::from(receiver);
+        let Some(args) = site.child_by_field_name("arguments") else { continue };
+        let mut values: Vec<(&str, String, Option<Resolved>)> = Vec::new();
+        let mut assigned: HashSet<&str> = HashSet::new();
+        let mut position = Some(0usize);
+        for a in named_children(args) {
+            if cx.spec.is_comment(a.kind()) {
+                continue;
+            }
+            let Ok((keyword, value)) = argument(g, cx, a) else {
+                position = None;
+                continue;
+            };
+            let param = match keyword {
+                Some(k) => def.named.get(k).copied(),
+                None => position.and_then(|p| {
+                    position = Some(p + 1);
+                    match def.slots[..def.positional].get(skip + p) {
+                        Some(Slot::Name(n)) => Some(*n),
+                        _ => None,
+                    }
+                }),
+            };
+            let (Some(param), Some(value)) = (param, value) else { continue };
+            if assigned.contains(param) {
+                continue;
+            }
+            let entry = if let Some(lit) = cx.literal(value) {
+                Some((param, lit, None))
+            } else if value.kind() == "identifier" {
+                let ident = cx.text(value);
+                bindings
+                    .get(ident)
+                    .map(|(v, line)| (param, v.to_string(), Some(Resolved { name: ident.to_string(), value: v.to_string(), line })))
+            } else {
+                None
+            };
+            if let Some(e) = entry {
+                assigned.insert(param);
+                values.push(e);
+            }
+        }
+        if values.is_empty() {
+            continue;
+        }
+        if own {
+            let class = classes.entry(d).or_insert_with(|| class_around(cx, def.node, started));
+            if !reaches(&class_around(cx, *site, started), class) {
+                continue;
+            }
+        }
+        sites.push(Site { node: *site, def: d, values });
+    }
+    if sites.is_empty() {
+        return Some(out);
+    }
+    let called: HashSet<usize> = sites.iter().map(|s| s.def).collect();
+
+    // Candidates: calls whose innermost enclosing definition is called at one
+    // of these sites and passes them one of its parameters directly. Definitions are tree nodes, so they nest or
     // are disjoint: on a stack of the open ones, swept in source order, the
     // innermost is on top, and whatever has ended is popped from the top
     // (amortised constant time, however deep the nesting).
@@ -463,9 +609,6 @@ pub(super) fn resolve<'t>(
     let mut open: Vec<usize> = Vec::new();
     let mut next = 0;
     for (i, call) in sorted.iter().enumerate() {
-        if candidates.len() >= MAX_CANDIDATES {
-            break;
-        }
         if i.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
             return None;
         }
@@ -481,7 +624,7 @@ pub(super) fn resolve<'t>(
         while open.last().is_some_and(|d| defs[*d].node.end_byte() <= at) {
             open.pop();
         }
-        let Some(&d) = open.last() else { continue };
+        let Some(&d) = open.last().filter(|d| called.contains(d)) else { continue };
         let body = defs[d].body.byte_range();
         if !(body.start <= at && call.end_byte() <= body.end) {
             continue;
@@ -495,12 +638,7 @@ pub(super) fn resolve<'t>(
         return Some(out);
     }
 
-    // Names defined once, and each wrapper's parameters that its body never
-    // rebinds.
-    let mut defined: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, d) in defs.iter().enumerate() {
-        defined.entry(d.name).or_default().push(i);
-    }
+    // Each wrapper's parameters that its body never rebinds.
     let mut usable: HashMap<usize, HashSet<&str>> = HashMap::new();
     for c in &candidates {
         if usable.contains_key(&c.def) {
@@ -521,72 +659,24 @@ pub(super) fn resolve<'t>(
         }
     }
 
-    // Call sites.
+    // The body calls at each site.
     let mut narrowed: HashMap<(usize, String), Option<CallText>> = HashMap::new();
-    for (i, site) in sorted.iter().enumerate() {
+    for (i, Site { node: site, def: d, values }) in sites.into_iter().enumerate() {
         if i.is_multiple_of(NODES_PER_CHECK) && started.elapsed() > PARSE_BUDGET {
             return None;
         }
-        let Some((name, own)) = callee(g, cx, *site) else { continue };
-        let Some([d]) = defined.get(name).map(Vec::as_slice) else { continue };
-        let Some(cands) = by_def.get(d) else { continue };
-        let def = &defs[*d];
-        // Python methods take the receiver first.
-        let receiver = matches!(def.slots.first(), Some(Slot::Name("self" | "cls"))) && g == Grammar::Python;
-        if receiver && !own {
-            continue;
-        }
-        let skip = usize::from(receiver);
-        let Some(args) = site.child_by_field_name("arguments") else { continue };
-        // (parameter, value, the constant it came from), and where each
-        // parameter is in it.
-        let mut values: Vec<(&str, String, Option<Resolved>)> = Vec::new();
-        let mut assigned: HashMap<&str, usize> = HashMap::new();
-        let mut position = Some(0usize);
-        for a in named_children(args) {
-            if cx.spec.is_comment(a.kind()) {
-                continue;
-            }
-            let Ok((keyword, value)) = argument(g, cx, a) else {
-                position = None;
-                continue;
-            };
-            let param = match keyword {
-                Some(k) => def.named.contains(k).then_some(k),
-                None => position.and_then(|p| {
-                    position = Some(p + 1);
-                    match def.slots[..def.positional].get(skip + p) {
-                        Some(Slot::Name(n)) => Some(*n),
-                        _ => None,
-                    }
-                }),
-            };
-            let (Some(param), Some(value)) = (param, value) else { continue };
-            if !usable[d].contains(param) || assigned.contains_key(param) {
-                continue;
-            }
-            let entry = if let Some(lit) = cx.literal(value) {
-                Some((param, lit, None))
-            } else if value.kind() == "identifier" {
-                let ident = cx.text(value);
-                bindings
-                    .get(ident)
-                    .map(|(v, line)| (param, v.to_string(), Some(Resolved { name: ident.to_string(), value: v.to_string(), line })))
-            } else {
-                None
-            };
-            if let Some(e) = entry {
-                assigned.insert(param, values.len());
-                values.push(e);
-            }
-        }
+        let Some(cands) = by_def.get(&d) else { continue };
+        let def = &defs[d];
+        let values: Vec<_> = values.into_iter().filter(|(p, _, _)| usable[&d].contains(p)).collect();
+        // Where each parameter is in `values`.
+        let assigned: HashMap<&str, usize> = values.iter().enumerate().map(|(i, (p, _, _))| (*p, i)).collect();
         if values.is_empty() {
             continue;
         }
         let overlay = Overlay { base: bindings, params: values.iter().map(|(p, v, _)| (*p, (v.as_str(), def.line))).collect() };
         for &ci in cands {
-            // One call site can reach up to MAX_CANDIDATES body calls, each
-            // rendered and matched: check the budget for every one.
+            // One call site can reach every call of the body, each rendered
+            // and matched: check the budget for every one.
             if started.elapsed() > PARSE_BUDGET {
                 return None;
             }
@@ -632,6 +722,9 @@ pub(super) fn resolve<'t>(
             }
             constants.extend(resolved);
             text.resolved = constants;
+            // The finding is at the call to the wrapper.
+            text.pieces.clear();
+            most = most.checked_sub(text.text.len())?;
             out.push((site.start_byte(), site.start_position().row, text));
         }
     }
@@ -763,9 +856,9 @@ mod tests {
     #[test]
     fn java_go_csharp_rust_and_typescript_wrappers() {
         let java = "class A {\n  static final int B = 1024;\n  static void gen(int bits) throws Exception {\n    kpg.initialize(new RSAKeyGenParameterSpec(bits, RSAKeyGenParameterSpec.F4));\n  }\n  void f() throws Exception {\n    gen(B);\n    this.gen(2048);\n  }\n}\n";
-        assert_eq!(names("A.java", java), rows(&[(7, "RSA-1024"), (8, "RSA-2048")]));
+        assert_eq!(names("A.java", java), rows(&[(4, "RSA"), (7, "RSA-1024"), (8, "RSA-2048")]));
         let go = "package a\nconst b = 1024\nfunc newKey(bits int) (*rsa.PrivateKey, error) {\n\treturn rsa.GenerateKey(rand.Reader, bits)\n}\nfunc f() {\n\tnewKey(b)\n\tnewKey(3072)\n}\n";
-        assert_eq!(names("a.go", go), rows(&[(7, "RSA-1024"), (8, "RSA-3072")]));
+        assert_eq!(names("a.go", go), rows(&[(4, "RSA"), (7, "RSA-1024"), (8, "RSA-3072")]));
         let cs = "class A {\n  static RSA Make(int bits) => RSA.Create(bits);\n  void F() {\n    Make(1024);\n    this.Make(bits: 2048);\n  }\n}\n";
         assert_eq!(names("A.cs", cs), rows(&[(2, "RSA"), (4, "RSA-1024"), (5, "RSA-2048")]));
         let rs = "const B: usize = 1024;\nfn make(rng: &mut R, bits: usize) -> RsaPrivateKey {\n    RsaPrivateKey::new(rng, bits).unwrap()\n}\nfn f() { make(&mut r, B); }\n";
@@ -785,15 +878,20 @@ mod tests {
         assert!(got.iter().any(|(l, n)| *l == 3 && n.contains("P256")), "{got:?}");
     }
 
+    /// U2-F12: only the first 256 calls that pass a parameter on were
+    /// looked at, and nothing said so.
     #[test]
-    fn candidates_are_capped_per_file() {
+    fn no_wrapper_is_dropped_however_many_calls_pass_a_parameter_on() {
         let mut src = String::new();
         for i in 0..300 {
             src.push_str(&format!("def k{i}(bits):\n    return rsa.generate_private_key(key_size=bits)\n"));
         }
         src.push_str("k0(1024)\nk255(1024)\nk256(1024)\nk299(1024)\n");
         let got: Vec<usize> = calls(Grammar::Python, &src).into_iter().map(|(l, _, _)| l).collect();
-        assert_eq!(got, vec![600, 601]);
+        assert_eq!(got, vec![600, 601, 602, 603]);
+        let filler = "    print(x)\n".repeat(400);
+        let src = format!("def f(x):\n{filler}def mk(bits):\n    return RSA.generate(bits)\nk = mk(1024)\n");
+        assert!(names("a.py", &src).contains(&(404, "RSA-1024".to_string())), "{:?}", names("a.py", &src));
     }
 
     /// The adversarial inputs of the plan: 10 000 wrapper definitions, each
@@ -823,7 +921,7 @@ mod tests {
         let nested = format!("{}createECDH(c);{}\nf('P-256');\n", "function f(c) {".repeat(depth), "}".repeat(depth));
         let keys: Vec<String> = (0..150).map(|j| format!("k{j}: b")).collect();
         let call = format!("  subtle.generateKey({{ name: 'RSA-PSS', modulusLength: b, {} }}, true, ['sign']);\n", keys.join(", "));
-        let mut wide_bodies = format!("function w(b) {{\n{}}}\n", call.repeat(super::MAX_CANDIDATES));
+        let mut wide_bodies = format!("function w(b) {{\n{}}}\n", call.repeat(256));
         for i in 0..2_000 {
             wide_bodies.push_str(&format!("w({});\n", 1000 + i));
         }
@@ -835,7 +933,7 @@ mod tests {
         let many_sites =
             format!("def w({}):\n    return rsa.generate_private_key(key_size=p0)\n{}", params.join(", "), "w(1024)\n".repeat(30_000));
         let cases = [
-            ("10k definitions", "a.py", many_defs, Some(super::MAX_CANDIDATES)),
+            ("10k definitions", "a.py", many_defs, Some(10_000)),
             ("40k values", "a.py", many_values, None),
             ("nested definitions", "a.js", nested, None),
             ("256 body calls of 150 keys", "a.ts", wide_bodies, None),

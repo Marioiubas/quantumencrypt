@@ -13,8 +13,16 @@
 //! identifiers are never resolved anywhere in the file. A name is bound by a
 //! variable declarator (`const` and `static readonly` fields, locals) whose
 //! value is an integer or string literal, and poisoned by any assignment,
-//! `++`/`--`, parameter, `out`/`ref` argument, pattern or `foreach` variable,
-//! catch variable, query range variable or property of the same name.
+//! `++`/`--`, parameter (`params` included), `out`/`ref` argument, `ref`
+//! expression, address-of, pattern or `foreach` variable, catch variable,
+//! query range variable or property of the same name.
+//!
+//! **Preprocessor.** The text of `#region`, `#error` and `#warning` is a
+//! comment. Code in every branch of an `#if` is scanned. The compiler does not
+//! look for strings and comments in a branch it skips, but the grammar does, so
+//! `/*` or `@"` in one can swallow the live code after its `#endif`: a comment
+//! or string with an `#endif`, `#else` or `#elif` line in it is not taken for
+//! text.
 //!
 //! The rule table covers System.Security.Cryptography (constructor and
 //! named-argument key sizes, named curves, padding modes, legacy
@@ -198,8 +206,30 @@ impl Syntax for CSharp {
         )
     }
 
+    /// Comments, and what follows `#region`, `#error` and the like.
     fn is_comment(&self, kind: &str) -> bool {
-        kind == "comment"
+        matches!(kind, "comment" | "preproc_arg")
+    }
+
+    #[cfg(feature = "ast")]
+    fn trusts(&self, cx: &Ctx<'_>, n: Node<'_>) -> bool {
+        n.start_position().row == n.end_position().row
+            || !n.has_error()
+                && !cx.text(n).lines().skip(1).any(|l| {
+                    let d = l.trim_start().strip_prefix('#').map(str::trim_start).unwrap_or("");
+                    ["endif", "else", "elif"].iter().any(|k| d.starts_with(k))
+                })
+    }
+
+    /// `m[Bits] = 1` binds nothing; `this.bits = 1` sets a field or property,
+    /// which may be bound to a constant.
+    #[cfg(feature = "ast")]
+    fn place<'t>(&self, n: Node<'t>) -> Option<Option<Node<'t>>> {
+        match n.kind() {
+            "element_access_expression" | "invocation_expression" => Some(None),
+            "member_access_expression" => Some(n.child_by_field_name("name")),
+            _ => None,
+        }
     }
 
     fn is_integer(&self, kind: &str) -> bool {
@@ -232,24 +262,37 @@ impl Syntax for CSharp {
             },
             "assignment_expression" => {
                 if let Some(left) = field("left") {
-                    cx.poison_identifiers(left, b);
+                    cx.poison_targets(left, b);
                 }
             }
+            // `&b` too: whoever gets the address can assign to it.
             "prefix_unary_expression" | "postfix_unary_expression" => {
                 let mut c = n.walk();
-                if n.children(&mut c).any(|ch| matches!(ch.kind(), "++" | "--")) {
-                    cx.poison_identifiers(n, b);
+                if n.children(&mut c).any(|ch| matches!(ch.kind(), "++" | "--" | "&")) {
+                    cx.poison_targets(n, b);
                 }
             }
-            "argument" if has_reference_modifier(n) => cx.poison_identifiers(n, b),
+            "argument" if has_reference_modifier(n) => cx.poison_targets(n, b),
+            // `ref int r = ref b`
+            "ref_expression" => cx.poison_targets(n, b),
             "foreach_statement" => {
                 if let Some(left) = field("left") {
-                    cx.poison_identifiers(left, b);
+                    cx.poison_targets(left, b);
                 }
             }
             // `x => …`: the parameter is a leaf of its own kind.
             "implicit_parameter" => b.poison(cx.text(n)),
-            "parameter" | "catch_declaration" | "declaration_expression" | "property_declaration" | "from_clause" => {
+            // `is { } bits`, `is [1, ..] b`; the name of a `params` parameter
+            // is the list's own.
+            "parameter"
+            | "parameter_list"
+            | "bracketed_parameter_list"
+            | "catch_declaration"
+            | "declaration_expression"
+            | "property_declaration"
+            | "from_clause"
+            | "recursive_pattern"
+            | "list_pattern" => {
                 if let Some(name) = field("name") {
                     b.poison(cx.text(name));
                 }
@@ -461,7 +504,7 @@ mod tests {
                 // Printable ASCII and newlines, so the file is not skipped as binary.
                 match (seed % 97) as u8 {
                     0..=2 => b'\n',
-                    b => b' ' + b,
+                    b => b' ' + b % 95,
                 }
             })
             .collect();

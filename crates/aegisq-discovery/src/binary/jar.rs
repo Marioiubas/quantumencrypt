@@ -90,10 +90,10 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
     // (never a credential: `suppress::apply_ai`), here. A nested archive's
     // walker has already done so for each of its members.
     if session.honor_suppressions && !artefact && !found.is_empty() {
-        stats.suppressed += crate::suppress::apply(&String::from_utf8_lossy(&bytes), &mut found);
+        stats.suppressed += crate::suppress::apply(&crate::file_text(&label, &bytes), &mut found);
     }
     if session.honor_suppressions && !artefact && session.ai_assets.len() > ai_start {
-        crate::suppress::apply_ai(&String::from_utf8_lossy(&bytes), &mut session.ai_assets[ai_start..]);
+        crate::suppress::apply_ai(&crate::file_text(&label, &bytes), &mut session.ai_assets[ai_start..]);
     }
     stats.suppressed += member_stats.suppressed;
     // What the member (or, for a nested archive, its members) could not

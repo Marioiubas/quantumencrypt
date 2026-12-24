@@ -13,10 +13,12 @@
 //!
 //! What is inert: string literals, the text of template literals (but not
 //! the code in their `${…}` substitutions), regular-expression literals, JSX
-//! text, comments and `#!` lines.
+//! text, comments and `#!` lines. JSX text counts only in an element without a
+//! syntax error: these grammars read a Flow generic (`<T>(x: T) => …`) as an
+//! opening tag, and the code after it as its text.
 //!
-//! Constants: `const`, `let` and `var` declarators bound to a number or
-//! a plain string literal, also through `as const`, `satisfies` and
+//! Constants: `const`, `let` and `var` declarators bound to a number, a
+//! plain string literal or a template literal without a substitution, also through `as const`, `satisfies` and
 //! parentheses. A name is never resolved if it is also assigned, updated,
 //! destructured, imported, a function or catch parameter or a loop variable
 //! anywhere in the file.
@@ -53,6 +55,14 @@ const JS: &[Lang] = &[Lang::Js];
 use Confidence::{High as H, Medium as M};
 use Usage::{Authentication as AUTH, Integrity as INT, KeyEstablishment as KEX, Unknown as UNK};
 
+/// The shortest text between two properties of one object literal, with whole
+/// objects in it up to two levels deep.
+macro_rules! gap {
+    () => {
+        r"(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?"
+    };
+}
+
 /// WebCrypto algorithm names, as `RsaHashedKeyGenParams.name` and friends spell them.
 macro_rules! webcrypto_names {
     () => {
@@ -61,14 +71,15 @@ macro_rules! webcrypto_names {
 }
 
 /// One table for all three dialects (they share `source::Lang::Js`).
-/// Patterns that span an object literal use `[^{}]*?`, so they never reach
-/// into a nested or a neighbouring object.
+/// Patterns that span an object literal use `gap!()`, so they pass over the
+/// objects nested in it (`privateKeyEncoding: { … }`), and never reach into
+/// one of them or into a neighbouring object.
 static RULES: &[Rule] = &[
     // ---------------- Node crypto: key size and curve in the options -------
     rule!(
         "js.node.keypair.rsa.bits",
         JS,
-        r#"generateKeyPair(?:Sync)?\(\s*['"]rsa(?:-pss)?['"]\s*,\s*\{[^{}]*?\bmodulusLength\s*:\s*(?P<bits>\d{3,5})"#,
+        concat!(r#"generateKeyPair(?:Sync)?\(\s*['"]rsa(?:-pss)?['"]\s*,\s*\{"#, gap!(), r"\bmodulusLength\s*:\s*(?P<bits>\d{3,5})"),
         Algo::RsaBits,
         UNK,
         H
@@ -76,7 +87,7 @@ static RULES: &[Rule] = &[
     rule!(
         "js.node.keypair.ec.curve",
         JS,
-        r#"generateKeyPair(?:Sync)?\(\s*['"]ec['"]\s*,\s*\{[^{}]*?\bnamedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]"#,
+        concat!(r#"generateKeyPair(?:Sync)?\(\s*['"]ec['"]\s*,\s*\{"#, gap!(), r#"\bnamedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]"#),
         Algo::EcCurve,
         UNK,
         H
@@ -85,7 +96,13 @@ static RULES: &[Rule] = &[
     rule!(
         "js.webcrypto.rsa-oaep.bits",
         JS,
-        r#"\bname\s*:\s*['"]RSA-OAEP['"][^{}]*?\bmodulusLength\s*:\s*(?P<bits>\d{3,5})|\bmodulusLength\s*:\s*(?P<bits2>\d{3,5})[^{}]*?\bname\s*:\s*['"]RSA-OAEP['"]"#,
+        concat!(
+            r#"\bname\s*:\s*['"]RSA-OAEP['"]"#,
+            gap!(),
+            r"\bmodulusLength\s*:\s*(?P<bits>\d{3,5})|\bmodulusLength\s*:\s*(?P<bits2>\d{3,5})",
+            gap!(),
+            r#"\bname\s*:\s*['"]RSA-OAEP['"]"#
+        ),
         Algo::RsaBits,
         KEX,
         H
@@ -93,7 +110,13 @@ static RULES: &[Rule] = &[
     rule!(
         "js.webcrypto.rsa-sig.bits",
         JS,
-        r#"\bname\s*:\s*['"](?:RSA-PSS|RSASSA-PKCS1-v1_5)['"][^{}]*?\bmodulusLength\s*:\s*(?P<bits>\d{3,5})|\bmodulusLength\s*:\s*(?P<bits2>\d{3,5})[^{}]*?\bname\s*:\s*['"](?:RSA-PSS|RSASSA-PKCS1-v1_5)['"]"#,
+        concat!(
+            r#"\bname\s*:\s*['"](?:RSA-PSS|RSASSA-PKCS1-v1_5)['"]"#,
+            gap!(),
+            r"\bmodulusLength\s*:\s*(?P<bits>\d{3,5})|\bmodulusLength\s*:\s*(?P<bits2>\d{3,5})",
+            gap!(),
+            r#"\bname\s*:\s*['"](?:RSA-PSS|RSASSA-PKCS1-v1_5)['"]"#
+        ),
         Algo::RsaBits,
         AUTH,
         H
@@ -101,7 +124,13 @@ static RULES: &[Rule] = &[
     rule!(
         "js.webcrypto.ecdh.curve",
         JS,
-        r#"\bname\s*:\s*['"]ECDH['"][^{}]*?\bnamedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]|\bnamedCurve\s*:\s*['"](?P<alg2>[\w-]+)['"][^{}]*?\bname\s*:\s*['"]ECDH['"]"#,
+        concat!(
+            r#"\bname\s*:\s*['"]ECDH['"]"#,
+            gap!(),
+            r#"\bnamedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]|\bnamedCurve\s*:\s*['"](?P<alg2>[\w-]+)['"]"#,
+            gap!(),
+            r#"\bname\s*:\s*['"]ECDH['"]"#
+        ),
         Algo::Template("ecdh-{alg}"),
         KEX,
         H
@@ -184,15 +213,37 @@ impl Syntax for TsJs {
     }
 
     /// Template literals are not inert as a whole: their text
-    /// (`string_fragment`) is, the code in `${…}` is not.
+    /// (`string_fragment` and `escape_sequence`) is, the code in `${…}` is not.
     fn is_string(&self, kind: &str) -> bool {
-        matches!(kind, "string" | "string_fragment" | "regex" | "jsx_text")
+        matches!(kind, "string" | "string_fragment" | "escape_sequence" | "regex" | "jsx_text")
+    }
+
+    #[cfg(feature = "ast")]
+    fn trusts(&self, _cx: &Ctx<'_>, n: Node<'_>) -> bool {
+        let whole = |p: Node<'_>| !p.has_error();
+        match n.kind() {
+            "jsx_text" => n.parent().is_some_and(|p| p.kind() == "jsx_element" && whole(p)),
+            // Text of a template that spans lines.
+            "string_fragment" if n.start_position().row != n.end_position().row => n.parent().is_some_and(whole),
+            _ => true,
+        }
+    }
+
+    /// `seen[BITS] = 1` and `cfg.bits = 1` bind no name of the file.
+    #[cfg(feature = "ast")]
+    fn place<'t>(&self, n: Node<'t>) -> Option<Option<Node<'t>>> {
+        match n.kind() {
+            "subscript_expression" | "member_expression" | "computed_property_name" => Some(None),
+            // `[bits = BITS]`, `{ bits = BITS }`: the default is read.
+            "assignment_pattern" | "object_assignment_pattern" => Some(n.child_by_field_name("left")),
+            _ => None,
+        }
     }
 
     /// Regular-expression literals and JSX text are inert, but they are
     /// not string literals.
     fn is_string_literal(&self, kind: &str) -> bool {
-        matches!(kind, "string" | "string_fragment")
+        matches!(kind, "string" | "string_fragment" | "escape_sequence")
     }
 
     fn is_comment(&self, kind: &str) -> bool {
@@ -204,7 +255,7 @@ impl Syntax for TsJs {
     }
 
     fn is_bindable_string(&self, kind: &str) -> bool {
-        kind == "string"
+        matches!(kind, "string" | "template_string")
     }
 
     fn is_interpolation(&self, kind: &str) -> bool {
@@ -230,27 +281,27 @@ impl Syntax for TsJs {
         match n.kind() {
             "variable_declarator" => match field("name") {
                 Some(name) if name.kind() == "identifier" => cx.bind_or_poison(b, name, field("value").map(unwrap_value)),
-                Some(pattern) => poison_pattern(cx, pattern, b),
+                Some(pattern) => cx.poison_targets(pattern, b),
                 None => {}
             },
             "assignment_expression" | "augmented_assignment_expression" | "for_in_statement" => {
                 if let Some(left) = field("left") {
-                    poison_pattern(cx, left, b);
+                    cx.poison_targets(left, b);
                 }
             }
             "update_expression" => {
                 if let Some(arg) = field("argument") {
-                    poison_pattern(cx, arg, b);
+                    cx.poison_targets(arg, b);
                 }
             }
             "catch_clause" => {
                 if let Some(param) = field("parameter") {
-                    poison_pattern(cx, param, b);
+                    cx.poison_targets(param, b);
                 }
             }
             "arrow_function" => {
                 if let Some(param) = field("parameter") {
-                    poison_pattern(cx, param, b);
+                    cx.poison_targets(param, b);
                 }
             }
             "formal_parameters" => {
@@ -263,11 +314,26 @@ impl Syntax for TsJs {
                         _ => Some(p),
                     };
                     if let Some(pattern) = pattern {
-                        poison_pattern(cx, pattern, b);
+                        cx.poison_targets(pattern, b);
                     }
                 }
             }
-            "import_clause" | "import_require_clause" => poison_pattern(cx, n, b),
+            "import_clause" | "import_require_clause" => cx.poison_identifiers(n, b),
+            // `import B = Q.B`: the first name is bound.
+            "import_alias" => {
+                if let Some(name) = n.named_child(0) {
+                    b.poison(cx.text(name));
+                }
+            }
+            "function_declaration"
+            | "generator_function_declaration"
+            | "class_declaration"
+            | "abstract_class_declaration"
+            | "enum_declaration" => {
+                if let Some(name) = field("name") {
+                    b.define(cx.text(name));
+                }
+            }
             _ => {}
         }
     }
@@ -287,20 +353,6 @@ fn unwrap_value(mut v: Node<'_>) -> Node<'_> {
         }
     }
     v
-}
-
-/// Poison every name a binding pattern introduces (`x`, `{ a, b: c }`,
-/// `[d, ...e]`). Iterative.
-#[cfg(feature = "ast")]
-fn poison_pattern(cx: &Ctx<'_>, n: Node<'_>, b: &mut Bindings) {
-    let mut stack = vec![n];
-    while let Some(x) = stack.pop() {
-        if matches!(x.kind(), "identifier" | "shorthand_property_identifier_pattern") {
-            b.poison(cx.text(x));
-        }
-        let mut c = x.walk();
-        stack.extend(x.named_children(&mut c));
-    }
 }
 
 #[cfg(all(test, feature = "ast"))]
@@ -330,7 +382,7 @@ mod tests {
 
     #[test]
     fn names_that_are_rebound_or_parameters_are_not_resolved() {
-        let src = "let a = 1024;\na = 2048;\nf(a);\nlet b = 1024; b++;\nf(b);\nconst c = 1024;\nfunction g(c) { f(c); }\nconst d = 'md5';\nconst e = (d) => createHash(d);\nconst { x } = o; const x2 = 1;\nf(x);\nconst t = `md5`;\ncreateHash(t);\nfor (const i of xs) f(i);\nconst i = 1;\ntry {} catch (z) { f(z) } const z = 1;\nimport y from 'y'; const y = 1; f(y);\nconst u = n + 1; f(u);\nfunction h({ w = 1 }, [v], ...r) { f(w, v, r); }\nconst w = 1, v = 2, r = 3;\n";
+        let src = "let a = 1024;\na = 2048;\nf(a);\nlet b = 1024; b++;\nf(b);\nconst c = 1024;\nfunction g(c) { f(c); }\nconst d = 'md5';\nconst e = (d) => createHash(d);\nconst { x } = o; const x2 = 1;\nf(x);\nconst t = `md${n}`;\ncreateHash(t);\nfor (const i of xs) f(i);\nconst i = 1;\ntry {} catch (z) { f(z) } const z = 1;\nimport y from 'y'; const y = 1; f(y);\nconst u = n + 1; f(u);\nfunction h({ w = 1 }, [v], ...r) { f(w, v, r); }\nconst w = 1, v = 2, r = 3;\n";
         for g in [Grammar::TypeScript, Grammar::JavaScript] {
             assert!(calls(g, src).is_empty(), "{g:?}: {:?}", calls(g, src));
         }

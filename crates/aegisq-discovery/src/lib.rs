@@ -551,6 +551,37 @@ pub(crate) fn decoded_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     utf16_text(bytes).map_or_else(|| String::from_utf8_lossy(bytes), std::borrow::Cow::Owned)
 }
 
+/// [`decoded_text`] of the file or archive member `path`. In source code a
+/// lone carriage return ends a line too, as the languages have it, so that
+/// findings and `aegisq:ignore` comments count lines alike. Other formats
+/// keep the text as it is: to sshd, for one, it does not end a comment.
+pub(crate) fn file_text<'a>(path: &str, bytes: &'a [u8]) -> std::borrow::Cow<'a, str> {
+    let text = decoded_text(bytes);
+    if source_language(path, bytes).is_none() {
+        return text;
+    }
+    match source::line_ends(&text) {
+        std::borrow::Cow::Owned(t) => std::borrow::Cow::Owned(t),
+        std::borrow::Cow::Borrowed(_) => text,
+    }
+}
+
+/// The language of a source file, by its extension, or its `#!` line if it
+/// has none.
+fn source_language(path: &str, bytes: &[u8]) -> Option<source::Lang> {
+    let name = path.rsplit(['/', '!']).next()?;
+    match Path::new(name).extension() {
+        Some(ext) => source::Lang::from_extension(ext.to_str()?),
+        None => source::Lang::from_extension(shebang_ext(bytes)?),
+    }
+}
+
+/// Whether `bytes`, of a file named `*.ts`, are an MPEG transport stream
+/// (188-byte packets that start with a sync byte), not TypeScript.
+fn is_transport_stream(bytes: &[u8]) -> bool {
+    bytes.first() == Some(&0x47) && bytes.get(188) == Some(&0x47)
+}
+
 fn utf16_text(bytes: &[u8]) -> Option<String> {
     let little = match bytes.get(..2)? {
         [0xFF, 0xFE] => true,
@@ -751,19 +782,34 @@ fn scan_bytes_xref(
         );
         return out;
     }
-    let utf16 = utf16_text(bytes);
     // One NUL byte does not make an SSH key file a binary: OpenSSH reads its
     // other lines (C34).
     let ssh_keys = || is_ssh_key_file(file_name) && material::has_ssh_key(&String::from_utf8_lossy(bytes));
-    if utf16.is_none() && is_binary(bytes) && !ssh_keys() {
+    let nul = utf16_text(bytes).is_none() && is_binary(bytes) && !ssh_keys();
+    // Nor does it make a program one: interpreters and compilers take a NUL
+    // in a comment. Its lines are matched, and the file is counted as not
+    // read, as it may be text in an encoding AegisQ does not know.
+    let nul_in_source = nul && source_language(rel_path, bytes).is_some() && !is_transport_stream(bytes);
+    if nul && !nul_in_source {
         stats.skipped_binary += 1;
         return out;
     }
-    let text = utf16.map_or_else(|| String::from_utf8_lossy(bytes), std::borrow::Cow::Owned);
+    // Bytes that began like an artefact but are none got past the size limit
+    // that way: they are read as text only if they are within it. Archive
+    // members have a cap of their own.
+    if session.depth == 0 && bytes.len() as u64 > session.max_text_bytes {
+        stats.skipped_too_large += 1;
+        session.warn(rel_path, format_args!("{} bytes that are no artefact AegisQ reads: over the size limit for text", bytes.len()));
+        return out;
+    }
+    let text = file_text(rel_path, bytes);
 
     // A file in a format AegisQ reads that did not parse: a coverage
     // failure, counted once per file (DA-9).
-    let mut unread = false;
+    let mut unread = nul_in_source;
+    if nul_in_source {
+        session.warn(rel_path, "source code with NUL bytes, or in an encoding AegisQ does not know: line rules only");
+    }
     if let Some(f) = deps::scan_manifest(file_name, rel_path, &text) {
         if deps::is_unreadable(file_name, &text) {
             unread = true;
@@ -811,7 +857,7 @@ fn scan_bytes_xref(
     if let Some(lang) = lang {
         kinds.push(lang.label());
         let grammar = code_ext.as_deref().and_then(ast::Grammar::for_extension).filter(|g| g.is_enabled());
-        analysis = match grammar.filter(|_| syntax && cfg!(feature = "ast")) {
+        analysis = match grammar.filter(|_| syntax && !nul_in_source && cfg!(feature = "ast")) {
             Some(g) => {
                 let a = analyze_guarded(|| ast::analyze(g, code));
                 match a {
@@ -974,6 +1020,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
     session.honor_suppressions = opts.honor_suppressions;
     session.include_tfstate = opts.include_tfstate;
+    session.max_text_bytes = opts.max_file_bytes;
     session.ai = ai;
     let mut ai_assets = Vec::new();
     let mut xref = source::CrossFile::default();
@@ -1078,12 +1125,12 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 // An artefact's own bytes carry no `aegisq:ignore` comments:
                 // its module applies them to each text member it scans.
                 if opts.honor_suppressions && !found.is_empty() && session.handled == handled {
-                    stats.suppressed += suppress::apply(&decoded_text(&bytes), &mut found);
+                    stats.suppressed += suppress::apply(&file_text(&rel, &bytes), &mut found);
                 }
                 findings.extend(found);
                 let mut assets = std::mem::take(&mut session.ai_assets);
                 if opts.honor_suppressions && !assets.is_empty() && session.handled == handled {
-                    suppress::apply_ai(&decoded_text(&bytes), &mut assets);
+                    suppress::apply_ai(&file_text(&rel, &bytes), &mut assets);
                 }
                 ai_assets.append(&mut assets);
             }
@@ -1226,8 +1273,8 @@ fn reads_large_artefact(file: &std::fs::File, len: u64, budget: &binary::Budget,
 
 /// Run syntax analysis so that a panic in AegisQ's own analysis code (a bug)
 /// falls back to line rules for that file instead of ending the scan. It
-/// cannot catch an abort inside tree-sitter's C code: the 2 MiB size cap and
-/// the 750 ms budget are the mitigation there (THREAT_MODEL T5b).
+/// cannot catch an abort inside tree-sitter's C code: the 2 MiB size cap
+/// (`ast::MAX_SOURCE`) and the 750 ms budget are the mitigation there (THREAT_MODEL T5b).
 fn analyze_guarded(f: impl FnOnce() -> Option<ast::Analysis>) -> Option<ast::Analysis> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(None)
 }
@@ -1516,6 +1563,41 @@ mod tests {
         let small = ScanOptions { max_file_bytes: 4, ..Default::default() };
         let r = scan(root, &small).unwrap();
         assert_eq!(r.stats.skipped_too_large, 2);
+    }
+
+    /// U2-F6: a file whose first bytes look like an artefact is read past
+    /// the text size cap. If it is none, it is not scanned as text of that
+    /// size, and counted.
+    #[test]
+    fn a_text_file_that_begins_like_an_artefact_keeps_the_text_cap() {
+        let py = "k = RSA.generate(1024)\n";
+        let tar = format!("#{}ustar\n{py}", " ".repeat(256));
+        for (name, head) in [("tar.py", tar.as_str()), ("elf.py", "\u{7f}ELF\n"), ("zip.py", "PK\u{3}\u{4}\n")] {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), name, &format!("{head}{}", py.repeat(100)));
+            let r = scan(dir.path(), &ScanOptions { max_file_bytes: 1024, ..Default::default() }).unwrap();
+            assert_eq!((r.stats.skipped_too_large, r.findings.len(), r.stats.syntax_analysed), (1, 0, 0), "{name}");
+            assert!(r.warnings.iter().any(|w| w.contains("over the size limit for text")), "{name}: {:?}", r.warnings);
+            // Within the cap it is source code like any other.
+            let r = scan(dir.path(), &ScanOptions::default()).unwrap();
+            assert!(r.findings.len() >= 100 && r.stats.skipped_too_large == 0, "{name}: {:?}", r.stats);
+        }
+    }
+
+    /// U2-F11: findings and `aegisq:ignore` comments count lines alike, also
+    /// where a lone carriage return ends one.
+    #[test]
+    fn suppressions_follow_the_lines_of_the_language() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a.py", "x = 1 # a\rhashlib.md5(b) # aegisq:ignore known\rhashlib.sha1(b)\r");
+        let r = scan(dir.path(), &ScanOptions::default()).unwrap();
+        let got: Vec<(Option<usize>, bool)> = r.findings.iter().map(|f| (f.location.line, f.suppressed.is_some())).collect();
+        assert_eq!(got, [(Some(2), true), (Some(3), false)]);
+        // Not a line end to sshd: the setting is part of the comment.
+        write(dir.path(), "a.py", "");
+        write(dir.path(), "sshd_config", "# note\rCiphers aes256-gcm@openssh.com\n");
+        let r = scan(dir.path(), &ScanOptions::default()).unwrap();
+        assert!(r.findings.is_empty(), "{:?}", r.findings);
     }
 
     #[test]

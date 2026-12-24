@@ -62,6 +62,8 @@ const BODIES: &[(&str, usize, &str, &str)] = &[
     (PY, 8, "RSA", "py.crypto.rsa.keygen"),
     (PY, 18, "RSA", "py.crypto.rsa.keygen"),
     (JAVA, 10, "RSA", "jvm.keypairgen"),
+    (JAVA, 11, "RSA", "jvm.rsa.init.unsized"),
+    (GO, 11, "RSA", "go.rsa.keygen.unsized"),
     (TS, 6, "RSA", "js.keypair"),
     (TS, 10, "RSA", "js.webcrypto"),
     (TS, 10, "SHA-256", "js.webcrypto.hash"),
@@ -112,6 +114,7 @@ fn wrapper_calls_resolve_the_key_size_at_the_call() {
     #[cfg(feature = "experimental-helpers")]
     want.extend_from_slice(&[
         (CS, 12, "RSA", "cs.rsa"),
+        (GO, 16, "RSA", "go.rsa.keygen.unsized"),
         (JAVA, 17, "RSA", "jvm.keypairgen"),
         (PY, 13, "RSA", "py.crypto.rsa.keygen"),
         (PY, 25, "RSA", "py.crypto.rsa.keygen"),

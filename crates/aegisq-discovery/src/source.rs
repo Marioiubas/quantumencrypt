@@ -3,12 +3,16 @@
 //!
 //! This is deliberately simple and explainable: every finding names the rule
 //! that produced it. Rules are line-based; for the grammars in [`crate::ast`]
-//! they also run on multi-line calls rendered as one logical line.
+//! they also run on multi-line calls rendered as one logical line. The
+//! spellings of comments, numbers and strings the rules need not know are
+//! dealt with in `source/lexical.rs`, with and without a syntax tree.
 
 use aegisq_core::algorithm::{self as alg, Algorithm, Family, Primitive};
 use aegisq_core::{AssetKind, Confidence, Finding, Location, Usage};
 use regex::Regex;
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -54,15 +58,6 @@ impl Lang {
             Lang::Solidity => "solidity",
             Lang::Ruby => "ruby",
             Lang::Php => "php",
-        }
-    }
-
-    fn is_comment(self, trimmed: &str) -> bool {
-        let slashes = trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with("* ") || trimmed == "*";
-        match self {
-            Lang::Python | Lang::Ruby => trimmed.starts_with('#'),
-            Lang::Php => slashes || trimmed.starts_with('#'),
-            _ => slashes,
         }
     }
 }
@@ -228,6 +223,9 @@ static RULES: &[Rule] = &[
     rule!("py.crypto.hashes.ref.sha2", PY, r"\bhashes\.SHA(?P<alg>224|256|384|512)\b", Algo::Template("sha-{alg}"), INT, M),
     rule!("py.crypto.hashes.ref", PY, r"\bhashes\.(?P<alg>MD5|SHA1|SHA3_224|SHA3_256|SHA3_384|SHA3_512)\b", Algo::Capture, INT, M),
     rule!("py.pycryptodome.rsa", PY, r"RSA\.generate\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    // Here and in the other `.unsized` rules: a key size that is not a number
+    // the scan can read still makes an RSA key.
+    rule!("py.pycryptodome.rsa.unsized", PY, r"\bRSA\.generate\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("py.pycryptodome.pkcs1", PY, r"PKCS1_(?:OAEP|v1_5)\.new\(", Algo::Fixed(rsa_unknown), KEX, H),
     rule!("py.pycryptodome.ecc", PY, r#"ECC\.generate\(\s*curve\s*=\s*['"](?P<alg>[\w-]+)['"]"#, Algo::EcCurve, UNK, H),
     rule!("py.pycryptodome.aes.ecb", PY, r"AES\.new\([^)]*MODE_ECB", Algo::Fixed(aes_ecb), ENC, H),
@@ -266,10 +264,12 @@ static RULES: &[Rule] = &[
     ),
     rule!("jvm.ecspec", JVM, r#"ECGenParameterSpec\(\s*"(?P<alg>[^"]+)""#, Algo::EcCurve, UNK, H),
     rule!("jvm.rsa.init", JVM, r"RSAKeyGenParameterSpec\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, M),
+    rule!("jvm.rsa.init.unsized", JVM, r"\bnew\s+RSAKeyGenParameterSpec\(", Algo::Fixed(rsa_unknown), UNK, M),
     rule!("jvm.jjwt", JVM, r"SignatureAlgorithm\.(?P<alg>RS\d{3}|PS\d{3}|ES\d{3}|HS\d{3})", Algo::Capture, AUTH, H),
     rule!("jvm.web3j", JVM, r"Sign\.signMessage\(|TransactionEncoder\.signMessage\(|Credentials\.create\(", Algo::Fixed(ecdsa_k1), TX, M),
     // ---------------- Go -------------------------------------------------------
     rule!("go.rsa.keygen", GO, r"rsa\.GenerateKey\([^,]+,\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("go.rsa.keygen.unsized", GO, r"\brsa\.GenerateKey\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("go.rsa.sign", GO, r"rsa\.(?:SignPKCS1v15|SignPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
     rule!("go.rsa.verify", GO, r"rsa\.(?:VerifyPKCS1v15|VerifyPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
     rule!("go.rsa.encrypt", GO, r"rsa\.(?:EncryptOAEP|EncryptPKCS1v15|DecryptOAEP|DecryptPKCS1v15)\(", Algo::Fixed(rsa_unknown), KEX, H),
@@ -320,7 +320,7 @@ static RULES: &[Rule] = &[
     rule!(
         "js.namedcurve",
         JS,
-        r#"\bname\s*:\s*['"]ECDH['"][^{}]*?\bnamedCurve\s*:\s*['"][\w-]+['"]|\bnamedCurve\s*:\s*['"][\w-]+['"][^{}]*?\bname\s*:\s*['"]ECDH['"]|namedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]"#,
+        r#"\bname\s*:\s*['"]ECDH['"](?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\bnamedCurve\s*:\s*['"][\w-]+['"]|\bnamedCurve\s*:\s*['"][\w-]+['"](?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\bname\s*:\s*['"]ECDH['"]|namedCurve\s*:\s*['"](?P<alg>[\w-]+)['"]"#,
         Algo::EcCurve,
         UNK,
         M
@@ -351,6 +351,7 @@ static RULES: &[Rule] = &[
         H
     ),
     rule!("js.forge.rsa", JS, r"pki\.rsa\.generateKeyPair\(\s*(?:\{\s*bits\s*:\s*)?(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("js.forge.rsa.unsized", JS, r"\bpki\.rsa\.generateKeyPair\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("js.eth", JS, r"new\s+(?:ethers\.)?Wallet\(|\.signTransaction\(|\.signMessage\(", Algo::Fixed(ecdsa_k1), TX, M),
     // ---------------- Rust -----------------------------------------------------
     rule!("rs.rsa.keygen", RS, r"RsaPrivateKey::new\([^,]+,\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
@@ -378,6 +379,14 @@ static RULES: &[Rule] = &[
         C,
         r"(?:RSA_generate_key(?:_ex)?\([^,]*,|EVP_PKEY_CTX_set_rsa_keygen_bits\([^,]+,|EVP_RSA_gen\()\s*(?P<bits>\d{3,5})",
         Algo::RsaBits,
+        UNK,
+        H
+    ),
+    rule!(
+        "c.openssl.rsa.unsized",
+        C,
+        r"\b(?:RSA_generate_key(?:_ex)?|EVP_PKEY_CTX_set_rsa_keygen_bits|EVP_RSA_gen)\(",
+        Algo::Fixed(rsa_unknown),
         UNK,
         H
     ),
@@ -435,9 +444,11 @@ static RULES: &[Rule] = &[
     ),
     // ---------------- Ruby / PHP -----------------------------------------------
     rule!("rb.rsa", RB, r"OpenSSL::PKey::RSA\.(?:new|generate)\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("rb.rsa.unsized", RB, r"\bOpenSSL::PKey::RSA\.(?:new|generate)\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("rb.digest", RB, r"(?:OpenSSL::)?Digest::(?P<alg>MD5|SHA1|SHA256|SHA512)\b", Algo::Capture, INT, H),
     rule!("rb.cipher", RB, r#"OpenSSL::Cipher\.new\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
     rule!("php.rsa", PHP, r#"['"]private_key_bits['"]\s*=>\s*(?P<bits>\d{3,5})"#, Algo::RsaBits, UNK, H),
+    rule!("php.rsa.unsized", PHP, r#"['"]private_key_bits['"]\s*=>"#, Algo::Fixed(rsa_unknown), UNK, H),
     rule!("php.hash", PHP, r"\b(?P<alg>md5|sha1)\(\s*\$", Algo::Capture, INT, M),
     rule!("php.cipher", PHP, r#"openssl_(?:en|de)crypt\([^,]+,\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
 ];
@@ -450,7 +461,9 @@ struct Compiled {
 pub mod dynamic;
 mod helpers;
 mod imports;
+mod lexical;
 pub use helpers::{module_name, CallSite, CrossFile, Helper, SourceScan, MAX_ALGORITHMS};
+pub(crate) use lexical::{java_escapes, line_ends};
 mod vocab;
 
 /// The grammar modules' rule tables, then [`RULES`], then the identifier
@@ -485,7 +498,8 @@ fn usage_from_algorithm(a: &Algorithm, rule_usage: Usage) -> Usage {
     }
 }
 
-fn algorithms_for(c: &Compiled, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
+/// The algorithms that rule `c` reads from the match `caps` in `text`.
+fn algorithms_for(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
     let get = |n: &str| caps.name(n).map(|m| m.as_str());
     let cap = get("alg").or_else(|| get("alg2"));
     match c.rule.algo {
@@ -495,7 +509,11 @@ fn algorithms_for(c: &Compiled, caps: &regex::Captures) -> Vec<(Algorithm, bool)
             let s = t.replace("{alg}", cap.unwrap_or(""));
             alg::identify_all(&s).into_iter().map(|a| (a, false)).collect()
         }
-        Algo::RsaBits => vec![(alg::rsa(get("bits").or_else(|| get("bits2")).and_then(|b| b.parse().ok())), false)],
+        // `4096 / n` is not 4096 bits: the size is then unknown.
+        Algo::RsaBits => {
+            let bits = caps.name("bits").or_else(|| caps.name("bits2")).filter(|m| !lexical::continues(&text.as_bytes()[m.end()..], lang));
+            vec![(alg::rsa(bits.and_then(|m| m.as_str().parse().ok())), false)]
+        }
         Algo::EcCurve => cap.map(|c| vec![(alg::ec_public_key(c), false)]).unwrap_or_default(),
         Algo::KeyDependentSignature => {
             let v = cap.map(alg::identify_all).unwrap_or_default();
@@ -520,17 +538,54 @@ fn algorithms_for(c: &Compiled, caps: &regex::Captures) -> Vec<(Algorithm, bool)
     }
 }
 
+/// What a line reports already.
 #[derive(Default)]
 struct LineState {
-    families: HashSet<Family>,
     names: HashSet<String>,
+    /// The algorithms of rules that are done with, and of a call or option
+    /// bag the line is part of.
+    seen: Vec<Algorithm>,
+}
+
+impl LineState {
+    /// Whether the line already says all that `a` says: an algorithm of the
+    /// same family, with every size, curve and mode that `a` has. RSA after
+    /// RSA-2048 adds nothing; RSA-1024 after RSA-4096 is another key.
+    fn covers(&self, a: &Algorithm) -> bool {
+        let within = |new: &Option<String>, old: &Option<String>| new.is_none() || new == old;
+        self.names.contains(&a.name)
+            || (a.family != Family::Other
+                && a.family != Family::HybridKem
+                && self.seen.iter().any(|s| {
+                    s.family == a.family
+                        && within(&a.parameter_set, &s.parameter_set)
+                        && within(&a.curve, &s.curve)
+                        && within(&a.mode, &s.mode)
+                }))
+    }
+}
+
+/// What a file reports already.
+#[derive(Default)]
+struct Reported {
+    lines: BTreeMap<usize, LineState>,
+    /// (Byte of the file, algorithm) of what was matched in rendered calls.
+    places: HashSet<(usize, String)>,
 }
 
 struct Segment<'a> {
+    /// The text to match, with its literals normalised ([`lexical`]).
     text: &'a str,
-    line: usize,
+    /// The text to record: as long as `text`, and the same but for those
+    /// literals.
+    shown: &'a str,
+    /// The 0-based line of a match that starts at an offset of `text`.
+    line: &'a dyn Fn(usize) -> usize,
+    /// The byte of the file that an offset of `text` comes from, for text
+    /// that can hold what another segment holds (a call in a chain).
+    origin: Option<&'a dyn Fn(usize) -> Option<usize>>,
     note: Option<String>,
-    /// The evidence to record, if not `text` (a physical line rendered with
+    /// The evidence to record, if not `shown` (a physical line rendered with
     /// its imported names qualified records the line as written).
     evidence: Option<&'a str>,
     /// A window of a long line (DA-8): record as evidence the text from
@@ -582,43 +637,53 @@ fn excerpt(text: &str, at: usize) -> &str {
 }
 
 /// Run the language's rules over one segment (a physical line, or a call
-/// rendered as a logical line). `accept` filters matches by start offset and
+/// rendered as a logical line). `accept` filters matches by their range and
 /// whether the rule is an identifier rule (which may start in a string).
+/// `states` holds what is reported already.
 fn scan_segment(
     lang: Lang,
     rel_path: &str,
     seg: &Segment,
-    accept: &dyn Fn(usize, bool) -> bool,
-    st: &mut LineState,
+    accept: &dyn Fn(Range<usize>, bool) -> bool,
+    states: &mut Reported,
     out: &mut Vec<Finding>,
 ) {
     for c in COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)) {
         let algos: Vec<(Algorithm, bool, usize)> =
             c.re.captures_iter(seg.text)
-                .filter_map(|caps| caps.get(0).filter(|m| accept(m.start(), c.rule.literal)).map(|m| (m.start(), caps)))
-                .flat_map(|(at, caps)| algorithms_for(c, &caps).into_iter().map(move |(a, f)| (a, f, at)))
+                .filter_map(|caps| caps.get(0).filter(|m| accept(m.range(), c.rule.literal)).map(|m| (m.start(), caps)))
+                .flat_map(|(at, caps)| algorithms_for(c, lang, seg.text, &caps).into_iter().map(move |(a, f)| (a, f, at)))
                 .collect();
         if algos.is_empty() {
             continue;
         }
-        let mut rule_families = HashSet::new();
+        let mut reported = Vec::new();
         for (a, fallback, at) in algos {
-            if st.families.contains(&a.family) && a.family != Family::Other && a.family != Family::HybridKem {
+            let line = (seg.line)(at);
+            // The same place in the file, matched in another call around it.
+            if let Some(o) = seg.origin.and_then(|f| f(at)) {
+                if !states.places.insert((o, a.name.clone())) {
+                    continue;
+                }
+            }
+            let st = states.lines.entry(line).or_default();
+            // A fixed post-quantum parameter set is the rule's default for the
+            // API, not read from the code.
+            let default = matches!(c.rule.algo, Algo::Fixed(_)) && a.status.is_pq_safe() && st.seen.iter().any(|s| s.family == a.family);
+            if default || st.covers(&a) {
                 continue;
             }
-            if !st.names.insert(a.name.clone()) {
-                continue;
-            }
-            rule_families.insert(a.family);
+            st.names.insert(a.name.clone());
+            reported.push((line, a.clone()));
             let usage = usage_from_algorithm(&a, c.rule.usage);
             let mut f = Finding::new(
                 AssetKind::Algorithm,
                 Some(a),
                 usage,
-                Location { path: rel_path.to_string(), line: Some(seg.line + 1) },
+                Location { path: rel_path.to_string(), line: Some(line + 1) },
                 c.rule.id,
             )
-            .with_evidence(if seg.excerpt { excerpt(seg.text, at) } else { seg.evidence.unwrap_or(seg.text) })
+            .with_evidence(if seg.excerpt { excerpt(seg.shown, at) } else { seg.evidence.unwrap_or(seg.shown) })
             .with_confidence(c.rule.confidence);
             f.fallback = fallback;
             if let Some(n) = c.rule.note {
@@ -629,7 +694,9 @@ fn scan_segment(
             }
             out.push(f);
         }
-        st.families.extend(rule_families);
+        for (line, a) in reported {
+            states.lines.entry(line).or_default().seen.push(a);
+        }
     }
 }
 
@@ -655,107 +722,154 @@ pub fn scan_source_with(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
 /// and the file's helpers and its bare calls of imported names are
 /// returned for following across files.
 pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::Analysis>) -> SourceScan {
+    let text: &str = &line_ends(text);
     let mut out = Vec::new();
     let mut offset = 0;
     // Rendered calls and option bags that reported findings, with the
-    // families they reported (see `in_bag` below).
-    let mut rendered: Vec<(&str, HashSet<Family>)> = Vec::new();
+    // algorithms they reported (see `in_bag` below).
+    let mut rendered: Vec<(&str, Vec<Algorithm>)> = Vec::new();
+    // What the lines from this one on report already: a call that spans
+    // lines reports on the line its algorithm is on.
+    let mut states = Reported::default();
+    let mut starts = Vec::new();
+    if syntax.is_some() {
+        starts.push(0);
+        starts.extend(text.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i + 1));
+    }
+    let mut comments = lexical::Comments::default();
+    // The last line of the call wrapped at the dot that was read last.
+    let mut chain_end = 0;
     let imports = imports::Imports::read(lang, text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         let line_start = offset;
         offset += raw.len();
         let line = raw.trim_end_matches(['\n', '\r']);
-        let mut st = LineState::default();
+        while states.lines.first_key_value().is_some_and(|(l, _)| *l < idx) {
+            states.lines.pop_first();
+        }
 
         if let Some(calls) = syntax.and_then(|a| a.calls.get(&idx)) {
+            // Of calls that start at the same place, as in a chain, the inner
+            // one first: its text says most about a match in both.
+            let mut calls: Vec<&crate::ast::CallText> = calls.iter().collect();
+            calls.sort_by_key(|c| (c.pieces.first().map_or(usize::MAX, |p| p.1), c.text.len()));
             for call in calls {
                 let note = (!call.resolved.is_empty()).then(|| {
                     let parts: Vec<String> = call.resolved.iter().map(|r| format!("{} = {} (line {})", r.name, r.value, r.line)).collect();
                     format!("syntax analysis resolved {}", parts.join(", "))
                 });
-                let seg = Segment { text: &call.text, line: idx, note, evidence: None, excerpt: false };
+                let origin = |s: usize| call.origin(s);
+                // A match at a property key belongs to the line of the call.
+                let at = |s: usize| {
+                    let o = origin(s).filter(|_| s < call.callee_end);
+                    o.map_or(idx, |o| (starts.partition_point(|l| *l <= o) - 1).max(idx))
+                };
+                let matched = lexical::normalise(lang, &call.text);
+                let seg =
+                    Segment { text: &matched, shown: &call.text, line: &at, origin: Some(&origin), note, evidence: None, excerpt: false };
                 let before = out.len();
-                scan_segment(lang, rel_path, &seg, &|s, _| call.accepts(s), &mut st, &mut out);
-                let families: HashSet<Family> = out[before..].iter().filter_map(|f| f.algorithm.as_ref().map(|a| a.family)).collect();
-                if !families.is_empty() {
+                scan_segment(lang, rel_path, &seg, &|r, _| call.accepts(r.start), &mut states, &mut out);
+                let algorithms: Vec<Algorithm> = out[before..].iter().filter_map(|f| f.algorithm.clone()).collect();
+                if !algorithms.is_empty() {
                     if rendered.len() == 64 {
                         rendered.remove(0);
                     }
-                    rendered.push((&call.text, families));
+                    rendered.push((&call.text, algorithms));
                 }
             }
         }
 
         let trimmed = line.trim_start();
-        if trimmed.is_empty() || lang.is_comment(trimmed) {
-            continue;
-        }
-        if line.len() > MAX_LINE {
-            // DA-8: a long line is matched window by window, as the line
-            // (one finding per algorithm, comments and strings inert);
-            // imported names are not qualified in it.
-            for (ws, w) in windows(line) {
-                let seg = Segment { text: w, line: idx, note: None, evidence: None, excerpt: true };
-                let accept = |s: usize, literal: bool| match syntax {
-                    None => true,
-                    Some(a) => {
-                        let o = line_start + ws + s;
-                        !a.is_inert(o) || (literal && opens_literal(a, text.as_bytes(), o))
-                    }
-                };
-                scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
-            }
-            continue;
-        }
-        let seg = Segment { text: line, line: idx, note: None, evidence: None, excerpt: false };
-        // A line whose first token is an option-bag key that a rendered
-        // logical line was matched at instead belongs to that bag: what the
-        // bag already reported is not reported again from its lines.
         let indent = line_start + (line.len() - trimmed.len());
-        let in_bag = syntax.is_some_and(|a| a.is_inert(indent) && !a.in_string_literal(indent) && !a.in_comment(indent));
-        if in_bag {
-            let own = trimmed.trim_end_matches(',');
-            if let Some((_, families)) = rendered.iter().rev().find(|(t, _)| t.contains(own)) {
-                st.families.extend(families.iter().copied());
-            }
-        }
+        // Only what is a comment is skipped, not a line that starts with one.
+        let code = match syntax {
+            Some(a) if trimmed.is_empty() || a.is_comment(indent..indent + trimmed.trim_end().len()) => None,
+            Some(_) => Some(Cow::Borrowed(line)),
+            None => comments.strip(lang, line),
+        };
+        let Some(code) = code else { continue };
+        let matched = lexical::normalise(lang, &code);
+        let here = |_: usize| idx;
         // An identifier rule may start at the opening quote of a string
         // literal, which is where identifiers such as "RS256" live, but not
         // inside a longer literal (a template string that quotes "RS256");
         // comments and documentation stay inert for every rule.
-        let accept = |s: usize, literal: bool| match syntax {
+        let live = |s: usize, literal: bool| match syntax {
             None => true,
             Some(a) => {
                 let o = line_start + s;
                 !a.is_inert(o) || (literal && opens_literal(a, text.as_bytes(), o))
             }
         };
-        scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
+        if line.len() > MAX_LINE {
+            // DA-8: a long line is matched window by window, as the line
+            // (one finding per algorithm, comments and strings inert);
+            // imported names are not qualified in it.
+            for (ws, w) in windows(&matched) {
+                let shown = &line[ws..ws + w.len()];
+                let seg = Segment { text: w, shown, line: &here, origin: None, note: None, evidence: None, excerpt: true };
+                scan_segment(lang, rel_path, &seg, &|r, literal| live(ws + r.start, literal), &mut states, &mut out);
+            }
+            continue;
+        }
+        let seg = Segment { text: &matched, shown: line, line: &here, origin: None, note: None, evidence: None, excerpt: false };
+        // A line whose first token is an option-bag key that a rendered
+        // logical line was matched at instead belongs to that bag: what the
+        // bag already reported is not reported again from its lines.
+        let in_bag = syntax.is_some_and(|a| a.is_inert(indent) && !a.in_string_literal(indent) && !a.in_comment(indent));
+        if in_bag {
+            let own = trimmed.trim_end_matches(',');
+            if let Some((_, algorithms)) = rendered.iter().rev().find(|(t, _)| t.contains(own)) {
+                states.lines.entry(idx).or_default().seen.extend(algorithms.iter().cloned());
+            }
+        }
+        scan_segment(lang, rel_path, &seg, &|r, literal| live(r.start, literal), &mut states, &mut out);
+        // Names wrapped at the dot: the lines are read as one, once, and
+        // what lies on more than one of them counts.
+        if let Some(j) = (idx >= chain_end).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..])).flatten() {
+            chain_end = idx + j.last();
+            let matched = lexical::normalise(lang, &j.text);
+            let at = |s: usize| idx + j.origin(s).1;
+            let seg = Segment { text: &matched, shown: &j.text, line: &at, origin: None, note: None, evidence: None, excerpt: false };
+            let accept = |r: Range<usize>, literal: bool| j.spans(&r) && live(j.origin(r.start).0, literal);
+            scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
+        }
         // The same line with its imported names qualified (module
         // `imports`): a match counts only if it starts in an inserted
         // qualifier, and is accepted or not as the name it qualifies.
-        if let Some(q) = imports.qualify(line, idx) {
-            let seg = Segment { text: &q.text, line: idx, note: Some(q.note.clone()), evidence: Some(line), excerpt: false };
-            let accept = |s: usize, literal: bool| q.origin(s).is_some_and(|o| accept(o, literal));
-            scan_segment(lang, rel_path, &seg, &accept, &mut st, &mut out);
+        if let Some(q) = imports.qualify(&code, idx) {
+            let matched = lexical::normalise(lang, &q.text);
+            let seg = Segment {
+                text: &matched,
+                shown: &q.text,
+                line: &here,
+                origin: None,
+                note: Some(q.note.clone()),
+                evidence: Some(line),
+                excerpt: false,
+            };
+            let accept = |r: Range<usize>, literal: bool| q.origin(r.start).is_some_and(|o| live(o, literal));
+            scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
         }
     }
     let mut scan = SourceScan { findings: out, ..SourceScan::default() };
     if let Some(a) = syntax.filter(|a| cfg!(feature = "experimental-helpers") && (!a.functions.is_empty() || !imports.is_empty())) {
-        helpers::follow(lang, rel_path, text, a, &imports, &mut scan);
+        helpers::follow(rel_path, text, a, &imports, &mut scan);
     }
     scan
 }
 
 /// Whether byte `o` of `src` is the opening quote of a string literal: the
-/// literal starts at `o` (after a prefix such as `b`, `r`, `f`, `@` or `$`
-/// if it has one), or the quote sits just outside a literal's range.
+/// literal starts at `o` (after a prefix such as `b`, `r#`, `@` or `$`, or
+/// the other quotes of a triple-quoted string), or the quote sits just
+/// outside a literal's range.
 fn opens_literal(a: &crate::ast::Analysis, src: &[u8], o: usize) -> bool {
     if !a.in_string_literal(o) {
         return !a.is_inert(o) && a.in_string_literal(o + 1);
     }
+    let opener = |c: u8| c.is_ascii_alphabetic() || matches!(c, b'@' | b'$' | b'#') || Some(&c) == src.get(o);
     let mut k = o;
-    while k > 0 && a.in_string_literal(k - 1) && (src[k - 1].is_ascii_alphabetic() || matches!(src[k - 1], b'@' | b'$')) {
+    while k > 0 && a.in_string_literal(k - 1) && opener(src[k - 1]) {
         k -= 1;
     }
     k == 0 || !a.in_string_literal(k - 1)

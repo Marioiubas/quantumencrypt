@@ -43,13 +43,21 @@ impl Syntax for Go {
         kind == "int_literal"
     }
 
+    /// `m[Bits] = 1` and `cfg.bits = 1` bind no name of the file.
+    #[cfg(feature = "ast")]
+    fn place<'t>(&self, n: Node<'t>) -> Option<Option<Node<'t>>> {
+        matches!(n.kind(), "index_expression" | "slice_expression" | "selector_expression" | "call_expression" | "composite_literal")
+            .then_some(None)
+    }
+
     #[cfg(feature = "ast")]
     fn collect_bindings(&self, cx: &Ctx<'_>, n: Node<'_>, b: &mut Bindings) {
         let field = |f: &str| n.child_by_field_name(f);
         match n.kind() {
             "const_spec" | "var_spec" => {
                 let mut c = n.walk();
-                let names: Vec<Node> = n.children_by_field_name("name", &mut c).collect();
+                // The field holds the commas between the names as well.
+                let names: Vec<Node> = n.children_by_field_name("name", &mut c).filter(|x| x.is_named()).collect();
                 let values: Vec<Node> = field("value").map(named_children).unwrap_or_default();
                 for (i, name) in names.iter().enumerate() {
                     let v = if names.len() == values.len() { values.get(i).copied() } else { None };
@@ -64,11 +72,29 @@ impl Syntax for Go {
                     cx.bind_or_poison(b, *name, v);
                 }
             }
-            "assignment_statement" | "inc_statement" | "dec_statement" | "range_clause" => {
+            "assignment_statement" | "inc_statement" | "dec_statement" => cx.poison_targets(field("left").unwrap_or(n), b),
+            // `for i := range xs`, `case bits := <-ch`: a range or receive
+            // without a left side binds nothing.
+            "range_clause" | "receive_statement" => {
                 if let Some(left) = field("left") {
-                    cx.poison_identifiers(left, b);
-                } else {
-                    cx.poison_identifiers(n, b);
+                    cx.poison_targets(left, b);
+                }
+            }
+            // `switch bits := x.(type)`
+            "type_switch_statement" => {
+                if let Some(alias) = field("alias") {
+                    cx.poison_targets(alias, b);
+                }
+            }
+            // `&bits`: whoever gets the address can assign to it.
+            "unary_expression" if field("operator").is_some_and(|o| o.kind() == "&") => {
+                if let Some(v) = field("operand") {
+                    cx.poison_targets(v, b);
+                }
+            }
+            "function_declaration" => {
+                if let Some(name) = field("name") {
+                    b.define(cx.text(name));
                 }
             }
             "parameter_declaration" | "variadic_parameter_declaration" => {

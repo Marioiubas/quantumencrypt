@@ -13,9 +13,10 @@
 //! The patterns are a fixed list of selection APIs; a selection API not on
 //! the list is not reported (see the matrix, C16).
 
-use super::Lang;
+use super::{lexical, Lang};
 use regex::Regex;
 use serde::Serialize;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// One call that selects an algorithm at run time.
@@ -92,7 +93,7 @@ const PATTERNS: &[Pattern] = &[
 static COMPILED: LazyLock<Vec<(&'static Pattern, Regex)>> =
     LazyLock::new(|| PATTERNS.iter().map(|p| (p, Regex::new(p.re).expect("runtime-selection pattern compiles"))).collect());
 
-static WEB_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bname\s*:\s*['"`]"#).expect("compiles"));
+static WEB_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bname\s*:\s*(?:'[^']*'|"[^"]*")\s*(?:[,}]|$)"#).expect("compiles"));
 
 /// Argument `n` of the call whose list starts after `open` in `text`,
 /// trimmed: `Some("")` if the list ends first (a default, not a
@@ -130,23 +131,27 @@ fn argument(text: &str, open: usize, n: usize) -> Option<&str> {
 }
 
 /// Whether `arg`, a call's selecting argument, is a literal the line rules
-/// read or no argument at all, rather than a value chosen at run time. An
-/// interpolated string (`f"..."`, `` `${x}` ``, `"$x"` in PHP) is chosen at
-/// run time.
+/// read or no argument at all, rather than a value chosen at run time. The
+/// text is normalised (module `lexical`), so a literal is one pair of plain
+/// quotes around all of `arg`: an interpolated string (`f"..."`,
+/// `` `${x}` ``, `"$x"` in PHP), a literal with something added to it
+/// (`"AES" + mode`) and any form the rules do not read are chosen at run
+/// time.
 fn is_literal(lang: Lang, arg: &str) -> bool {
-    let mut chars = arg.chars();
-    let Some(c) = chars.next() else { return true };
+    let Some(c) = arg.chars().next() else { return true };
     match c {
-        '\'' => true,
-        '"' => !(lang == Lang::Php && arg.contains('$')),
-        '`' => !arg.contains("${"),
-        // Python byte, raw and unicode prefixes; `f` is interpolation.
-        'b' | 'r' | 'u' | 'B' | 'R' | 'U' if lang == Lang::Python => matches!(chars.next(), Some('\'' | '"')),
-        '@' if lang == Lang::CSharp => matches!(chars.next(), Some('"')),
+        '\'' | '"' => {
+            let interpolated = c == '"' && ((lang == Lang::Php && arg.contains('$')) || (lang == Lang::Ruby && arg.contains("#{")));
+            let mut escaped = false;
+            let close = arg[1..].find(|d| {
+                let end = d == c && !escaped;
+                escaped = d == '\\' && !escaped;
+                end
+            });
+            !interpolated && close == Some(arg.len() - 2)
+        }
         // WebCrypto's algorithm object: fixed when its `name` is a literal.
         '{' if lang == Lang::Js => WEB_NAME.is_match(arg),
-        // A literal type in the JCA's `getInstance("AES" + mode)` is still
-        // built at run time; only an argument that is wholly literal counts.
         _ => false,
     }
 }
@@ -158,26 +163,7 @@ fn is_definition(line: &str, start: usize) -> bool {
     ["function", "function*", "def", "fn", "func", "sub"].iter().any(|k| before.ends_with(k))
 }
 
-/// Without syntax analysis: whether the end of `before` is inside a quoted
-/// string that opened on this line (a guess: it does not see strings that
-/// span lines).
-fn in_quotes(before: &str) -> bool {
-    let mut open: Option<char> = None;
-    let mut escaped = false;
-    for c in before.chars() {
-        match open {
-            Some(_) if escaped => escaped = false,
-            Some(_) if c == '\\' => escaped = true,
-            Some(q) if c == q => open = None,
-            Some(_) => {}
-            None if matches!(c, '"' | '\'' | '`') => open = Some(c),
-            None => {}
-        }
-    }
-    open.is_some()
-}
-
-/// What the patterns decide for one segment of text: the API and offset
+/// What the patterns decide for one segment of normalised text: the API and offset
 /// of a call whose selecting argument is not a literal, `Some(None)` if every call
 /// found was decided as literal, `None` if none was found or decided.
 /// `accept(s)` says whether a match starting at byte `s` counts.
@@ -211,34 +197,42 @@ pub fn scan(
     syntax: Option<&crate::ast::Analysis>,
     lines_with_findings: &std::collections::BTreeSet<usize>,
 ) -> Vec<RuntimeSelection> {
+    let text: &str = &super::line_ends(text);
     let mut out = Vec::new();
     let mut offset = 0;
     let imports = super::imports::Imports::read(lang, text);
+    let mut comments = lexical::Comments::default();
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         let line_start = offset;
         offset += raw.len();
         let line = raw.trim_end_matches(['\n', '\r']);
         let trimmed = line.trim_start();
-        if trimmed.is_empty() || lang.is_comment(trimmed) || lines_with_findings.contains(&(idx + 1)) {
-            continue;
-        }
+        let code = match syntax {
+            Some(_) => (!trimmed.is_empty()).then_some(Cow::Borrowed(line)),
+            None => comments.strip(lang, line),
+        };
+        let Some(code) = code.filter(|_| !lines_with_findings.contains(&(idx + 1))) else { continue };
         let live = |s: usize| match syntax {
             Some(a) => !a.is_inert(line_start + s),
-            None => !in_quotes(&line[..s]),
+            None => !lexical::in_quotes(lang, &code[..s]),
         };
         let mut found = None;
+        // Whether a call that spans lines was found to pass a literal.
+        let mut literal = false;
         // Logical lines first: they hold every argument of a call that
         // spans lines, with constants resolved.
         for call in syntax.and_then(|a| a.calls.get(&idx)).into_iter().flatten() {
-            if let Some(d) = decide(lang, &call.text, &|s| call.accepts(s)) {
+            if let Some(d) = decide(lang, &lexical::normalise(lang, &call.text), &|s| call.accepts(s)) {
+                literal |= d.is_none();
                 found = found.or(d);
             }
         }
+        let matched = lexical::normalise(lang, &code);
         // A long line is read in windows (DA-8), with the evidence cut
         // around the call.
         let mut at = None;
         if found.is_none() {
-            for (ws, w) in super::windows(line) {
+            for (ws, w) in super::windows(&matched) {
                 if let Some((api, o)) = decide(lang, w, &|s| live(ws + s)).flatten() {
                     found = Some((api, ws + o));
                     at = (line.len() > super::MAX_LINE).then_some(ws + o);
@@ -246,9 +240,16 @@ pub fn scan(
                 }
             }
         }
+        if found.is_none() && !literal && line.len() <= super::MAX_LINE {
+            // Wrapped at the dot: the call starts on this line, and what
+            // starts on a later one is read there.
+            if let Some(j) = lexical::joined(lang, &code, raw.len(), &text[offset..]) {
+                found = decide(lang, &lexical::normalise(lang, &j.text), &|s| j.origin(s).1 == 0 && live(s)).flatten();
+            }
+        }
         if found.is_none() {
-            if let Some(q) = imports.qualify(line, idx) {
-                found = decide(lang, &q.text, &|s| q.origin(s).is_some_and(&live)).flatten();
+            if let Some(q) = imports.qualify(&code, idx) {
+                found = decide(lang, &lexical::normalise(lang, &q.text), &|s| q.origin(s).is_some_and(&live)).flatten();
             }
         }
         if let Some((api, _)) = found {
