@@ -31,25 +31,59 @@ review.
 
 `docs/design/data-policy.md` changed after this packet was first written: the fixes for findings AQ-01 to AQ-04 of the code review of 2026-12-14 ([aegisq-code-review-2026-12-14.md](aegisq-code-review-2026-12-14.md)) added rules on flow waiver grants, missing counters, equal decisions across classes and fixture expectations, including the categories expectation added later. The hash below is of the changed file; `git log -- docs/design/data-policy.md` shows each change.
 
+**Revision of 2026-12-24.** An AI review of 2026-12-23 read the packet at the
+hashes of the table "Earlier hashes" below and asked for changes. It was not a
+human review. Since the owner's decision of that day an independent AI review
+counts as well ([REVIEW_GATES.md](../REVIEW_GATES.md#what-counts-as-a-review)),
+through a ledger entry that only the owner writes; where this packet says "human
+reviewer", that decision applies. The review asked for changes in every document
+below except `aibom.md`, and nobody has reviewed the revised texts. Ten documents were revised and
+the hashes below are those of the revised files; this revision is not approved
+either. Two documents are byte for byte the same as before: `docs/design/aibom.md`
+and the owner's review input.
+
 PLAN_2.0.md is context, not a reviewed design: it changes with every
 workstream and is not hashed here. This handoff cannot list its own hash; the
 owner pins it by the commit id.
 
 | Document | SHA-256 | Role in the review |
 |---|---|---|
-| `docs/design/privacy-architecture.md` | `4c9457da5dd21905adc9ea7c119cfc0ec87a546737d4e9cc0dc7d67f425be83e` | Design: component map, request lifecycle (4.1 intent before egress), rehydration summary (4.3), hybrid TLS (section 11) |
-| `docs/design/data-policy.md` | `ee37fff9817e012036a6866785876b1b87e8b50c7658d8b95f0ebe6e29aa57be` | Design: classes, flows, modes, waivers, per-part coverage, declassification invariant (4.3, 5.3) |
-| `docs/design/pseudonymization-dlp.md` | `83fe0831105c1974b097c70c32742a6976aa276aaf0c37ec3604ba567ae6a8e5` | Design: surrogates, binding set, restoration pipeline, streaming limits, acceptance tests (section 14) |
-| `docs/design/vault-and-ledger.md` | `c2e06665b0cdc649a3801ea6dee7deb11746694ed384e6dfbc5be8e18dfb9652` | Design: vault (part 1) and audit ledger (part 2), G-CRYPTO items C1 to C14, acceptance tests (1.13, 2.11) |
+| `docs/design/privacy-architecture.md` | `49e820343a3cd887c821169215fdabbeae471514c3ea31884e82c62e54f16433` | Design: component map, request lifecycle (4.1 intent before egress), rehydration summary (4.3), hybrid TLS (section 11) |
+| `docs/design/data-policy.md` | `0656cd040d10383776faea4c04e549cfbaa0dd9b193ad5b9715796cfe898ca5a` | Design: classes, flows, modes, waivers, per-part coverage, declassification invariant (4.3, 5.3) |
+| `docs/design/pseudonymization-dlp.md` | `ec95329857a1c33bb16976a58d85968fa6757ea71bbe980750509d9c35f6aac9` | Design: surrogates, binding set, restoration pipeline, streaming limits, acceptance tests (section 14) |
+| `docs/design/vault-and-ledger.md` | `0f74c0892867ed48f573feab9a73391bbd7f26782740c807aa682bb95c2e39e8` | Design: vault (part 1) and audit ledger (part 2), G-CRYPTO items C1 to C14, acceptance tests (1.13, 2.11) |
 | `docs/design/aibom.md` | `2254c42f9bd5e7b9901b28c94f74447c0ad9afee769aaf6178035336e2614949` | Design: AI discovery in `aegisq scan --ai` (no P0a finding; reviewed for completeness of P0a scope) |
-| `docs/design/privacy-threat-model.md` | `1577bc7331361ebb7bc5f6159c6070c038cd1df912a80a3896c908d881256c63` | Threat model: rows P1 to P123, gaps G1 to G74 |
+| `docs/design/privacy-threat-model.md` | `00ca96771910ebe1f56183537314b96dd49b1efc9ee956a2cd3dec97d94e6e9c` | Threat model: rows P1 to P131, gaps G1 to G83, owner role and phase |
 | `docs/review/p0a-owner-design-review-2026-12-13.md` | `8e6c1a66e5a5270e4795c3cd8493e5a4989481753cad4dba128b4a3699c54e30` | Review input (changes requested), the 23 findings |
-| `docs/review/P0A_REMEDIATION_MATRIX.md` | `729556c04a5f786a5fbc97696d8b73dc0af76266294d14803ee367ad0f02c332` | Per-finding evidence, correction, acceptance test, assumptions, status; standards tables |
-| `docs/review/P0A_CRYPTO_SECURITY_REVIEW.md` | `5b5c27f1d0525aae984ee8bb97e7811644a79884ce490dd182c5d101d90c09f4` | Consolidated status of the 23 findings |
-| `docs/review/P0A_ADVERSARIAL_TEST_PLAN.md` | `e20613c47e6a7683d86f14d6799cb39692a2b46d59fe58ea4c83ec3d6c5ae112` | Planned tests AT-01 to AT-23 for review section 6 and every finding |
-| `docs/review/P0A_TEST_VECTORS.md` | `b05e4b62ea925f1a18154ad799258a18ce0b3a4e292c5a75b2850d625c8f7d5c` | Vector and interoperability formats; no vector computed |
+| `docs/review/P0A_REMEDIATION_MATRIX.md` | `bc45eca28388cf130eeb09d72b893b8f68c62c790218697d31b10a6368a3ea96` | Per-finding evidence, correction, acceptance test, assumptions, status; standards tables |
+| `docs/review/P0A_CRYPTO_SECURITY_REVIEW.md` | `104f004081bed0c4b9e9dfda4b1d0af8e09564c4f06b18750cc04ef4553b0404` | Consolidated status of the 23 findings; opinions of the AI review on C1 to C14 |
+| `docs/review/P0A_ADVERSARIAL_TEST_PLAN.md` | `8ec8d5dd9e04dcbe87b9b530b97849eafd85187a2d34cee49b78c75cdefd8e1d` | Planned tests AT-01 to AT-29 for review section 6 and every finding |
+| `docs/review/P0A_TEST_VECTORS.md` | `05dde161f20cb93f45e145d8b1aa8839d866ba49e81b9f692eef6ff872984de5` | Vector and interoperability formats; no vector computed |
+
+### Earlier hashes
+
+The files as the AI review of 2026-12-23 read them, all at commit
+`63ed8187ff8c` (`git show 63ed8187ff8c:<path>`). The commit in the last column
+is the one that wrote that version of the file.
+
+| Earlier document | Earlier SHA-256 | Written by commit |
+|---|---|---|
+| `docs/design/privacy-architecture.md` | `4c9457da5dd21905adc9ea7c119cfc0ec87a546737d4e9cc0dc7d67f425be83e` | `37622d3` |
+| `docs/design/data-policy.md` | `ee37fff9817e012036a6866785876b1b87e8b50c7658d8b95f0ebe6e29aa57be` | `17ea9b6` |
+| `docs/design/pseudonymization-dlp.md` | `83fe0831105c1974b097c70c32742a6976aa276aaf0c37ec3604ba567ae6a8e5` | `5b88773` |
+| `docs/design/vault-and-ledger.md` | `c2e06665b0cdc649a3801ea6dee7deb11746694ed384e6dfbc5be8e18dfb9652` | `11ba518` |
+| `docs/design/privacy-threat-model.md` | `1577bc7331361ebb7bc5f6159c6070c038cd1df912a80a3896c908d881256c63` | `11ba518` |
+| `docs/review/P0A_REMEDIATION_MATRIX.md` | `729556c04a5f786a5fbc97696d8b73dc0af76266294d14803ee367ad0f02c332` | `37622d3` |
+| `docs/review/P0A_CRYPTO_SECURITY_REVIEW.md` | `5b5c27f1d0525aae984ee8bb97e7811644a79884ce490dd182c5d101d90c09f4` | `37622d3` |
+| `docs/review/P0A_ADVERSARIAL_TEST_PLAN.md` | `e20613c47e6a7683d86f14d6799cb39692a2b46d59fe58ea4c83ec3d6c5ae112` | `37622d3` |
+| `docs/review/P0A_TEST_VECTORS.md` | `b05e4b62ea925f1a18154ad799258a18ce0b3a4e292c5a75b2850d625c8f7d5c` | `37622d3` |
+| `docs/review/P0A_HANDOFF.md` (this file) | `b615f7686a034d82f242a289fef09f73b1d6329d436f117bf6b1d99e5a543a8e` | `71a8fa9` |
 
 ## Questions for both reviewers
+
+- The matrix has a paragraph "Revision of 2026-12-24" per finding. Does it match
+  the design, and are the 11 findings that the AI review called partly resolved
+  resolved now?
 
 - Does every finding's proposed correction in the matrix match the design
   text it cites, at the hash you read?
@@ -58,7 +92,7 @@ owner pins it by the commit id.
   you accept the design?
 - Does any state machine (TLS connection, mapping lifecycle, response release,
   intent and outcome, checkpoint acceptance, erasure lifecycle, credential
-  cache) leave a state without a defined failure transition?
+  cache, rewrap) leave a state without a defined failure transition?
 - Is each planned adversarial test in the test plan sufficient for its review
   section 6 row, and does its negative control actually exercise the failure?
 - Does the implementation order in PLAN_2.0.md (review section 8) put any work
@@ -90,6 +124,14 @@ those marked **C**.
   complete for every leg, and do they exclude content and credentials
   (TLS-04)?
 
+- **S** Sections 4.4, 4.5 and 9: is the meaning of a confirmed write enough to
+  keep taint across a failover, and is `T_kill`, after which all traffic stops
+  in every mode, acceptable (F2 to F5)?
+- **S** Section 5.1: are the request limits complete (F45)?
+- **S** Sections 11.2 item 7, 11.5 and 11.8: does every client library fall
+  under a rule, are the server-side settings complete, and can a connection in
+  doubt return to the pool (F14, F32, F44)?
+
 ### Questions on data-policy.md
 
 - **S** Sections 4.3 and 5.3: is the PS-01 invariant (no transform
@@ -102,6 +144,9 @@ those marked **C**.
 - **S** Waivers: does the strict reading of `uncategorised` close the gap
   W1-19c and W1-19d addressed, and can a waiver from the restricted party's
   own file loosen anything?
+- **S** Section 5.3 and decision 6: is the rule in force (no transform
+  declassifies `restricted`, `redact` included) right until the owner decides,
+  and what would an answer that allows `redact` have to require (F43)?
 
 ### Questions on pseudonymization-dlp.md
 
@@ -138,7 +183,7 @@ those marked **C**.
 - **C** Section 1.11: is the job approval record an independently
   authenticated binding, and are the RFC 9180 limits recorded correctly; does
   the section stay design-only until P2 (VK-07, C8, C9)?
-- **S** Sections 2.1.1, 2.5.2 and 2.5.3: are the signer's nine invariants and
+- **S** Sections 2.1.1, 2.5.2 and 2.5.3: are the signer's ten invariants, the reservation before signing and
   the checkpoint acceptance state machine sufficient for the `strong` profile
   (LD-01)?
 - **S** Sections 2.2.1 and 2.2.2: is the intent and outcome lifecycle,
@@ -156,6 +201,18 @@ those marked **C**.
 - **C** Sections 2.5.1 and 2.5.4: are the signed agility fields and the
   archival migration path sufficient (LD-07, C12)?
 
+- **C** Section 1.8: which option for key commitment (KC1, KC2 or accepting the
+  risk, KC3)? This is undecided and needs a reviewed choice (F20, C3, C14).
+- **C** The C table, C5: no construction is proposed. Is the list of what a
+  proposal must state complete?
+- **S** Section 1.3.2: is the freshness value outside the restored store an
+  acceptable check against a joint restore (F8)?
+- **S** Section 2.2.1: which stores outlive the replica, and who may close the
+  stream of a lost one (F10)?
+- **C** Sections 1.10.1, 2.3 and 2.8.1: is it right that a wrapped epoch key is
+  never reported as erased while the CMK exists (F9), and is the format of the
+  recoverable block sound (F22)?
+
 ### Questions on aibom.md
 
 - **S** No P0a finding concerns this design. Does anything in it depend on a
@@ -164,12 +221,13 @@ those marked **C**.
 
 ### Questions on privacy-threat-model.md
 
-- **S** Do rows P101 to P123 and the corrected rows cite each finding and
+- **S** Do rows P101 to P131 and the corrected rows cite each finding and
   state the residual risk honestly? Is any review-input concern without a
   row?
-- **S** Are gaps G51 to G74 each owned by a work item or an owner decision?
+- **S** Are gaps G51 to G83 each owned by a work item or an owner decision (the
+  section "Owner role and phase")?
 - **C** Do the cryptographic rows (P12, P63, P68, P69, P82, P83, P85, P91 to
-  P93, P96, P97 and P110 to P123) describe the constructions the designs
+  P93, P96, P97, P110 to P123, P126, P127, P130 and P131) describe the constructions the designs
   propose, without claiming more than the primitives give?
 
 ## Ledger entry shape

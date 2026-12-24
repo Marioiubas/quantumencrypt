@@ -24,7 +24,7 @@
 //!   (P0A-R-ledger); vault-and-ledger.md part 2 answers each of them, with
 //!   the intent and outcome state machine and the checkpoint acceptance state
 //!   machine, RFC 8785 in place of sorted-key JSON, golden-vector
-//!   specification, the six verifier result classes, the corrected ratchet
+//!   specification, the verifier result classes, the corrected ratchet
 //!   text, the offline and online verification split, `content_tag` disabled
 //!   in the first profile and signature agility fields; privacy-architecture.md
 //!   4.1 records the intent before transmission; the threat model has rows
@@ -570,4 +570,43 @@ fn plan_lists_review_recommendations_as_proposed_defaults() {
     for name in REVIEW_DECISIONS {
         assert!(block.contains(&format!("**{name}:**")), "PLAN decisions do not list the recommendation {name:?}");
     }
+}
+
+#[test]
+fn no_transform_declassifies_restricted_until_the_owner_decides() {
+    // F43 of the AI review of 2026-12-23: the two designs disagreed about
+    // `redact`. Both must state the same rule, and the choice stays the
+    // owner's decision 6 of data-policy.md.
+    let policy = read(POLICY);
+    let rule = section(&policy, "### 5.3 ");
+    for word in ["`redact`", "`drop-field`", "decision 6"] {
+        assert!(rule.contains(word), "data-policy.md 5.3 does not name {word}");
+    }
+    let dlp = read(DLP);
+    let classes = section(&dlp, "### 2.3 ");
+    for word in ["`redact`", "`drop-field`", "decision 6"] {
+        assert!(classes.contains(word), "pseudonymization-dlp.md 2.3 does not name {word}");
+    }
+    for text in [&policy, &dlp] {
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains("No transform") || flat.contains("no transform"), "a design no longer states the rule");
+    }
+}
+
+#[test]
+fn every_planned_test_the_matrix_names_is_in_the_test_plan() {
+    let plan = read("docs/review/P0A_ADVERSARIAL_TEST_PLAN.md");
+    let matrix = read(MATRIX);
+    let mut seen = 0;
+    for (i, _) in matrix.match_indices("AT-") {
+        let digits: String = matrix[i + 3..].chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            continue;
+        }
+        seen += 1;
+        let id = format!("AT-{digits}");
+        let row = plan.lines().any(|l| l.starts_with("| ") && l.split('|').take(4).any(|c| c.trim() == id) && l.split('|').count() >= 7);
+        assert!(row, "the matrix names {id}, which has no row in the test plan");
+    }
+    assert!(seen >= 23, "found only {seen} planned tests in the matrix");
 }

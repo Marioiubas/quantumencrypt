@@ -12,6 +12,9 @@ construction and never by code written to compute them from first principles.
 Every family whose subject is a G-CRYPTO item (C1 to C14, the surrogate
 randomness source) is produced only after that item's approval is recorded.
 
+Revised 2026-12-24 after the AI review of 2026-12-23 (findings F17, F19, F21,
+F24, F26, F27, F36; not a human review, and this revision is not approved).
+
 ## Common format
 
 Every vector family lives in its own directory of the gateway repository:
@@ -42,8 +45,14 @@ Rules for every family:
    for the purpose, are labelled test keys, and their private halves are never
    committed to the CLI repository (this repository never reads or emits
    private-key material).
-2. **Agreement.** A positive vector is accepted into a family only when the
-   producers listed for it agree byte for byte. A disagreement is recorded as
+2. **Agreement.** Where the output is determined by the input (canonical forms,
+   hashes, MACs, Ed25519 signatures), a positive vector is accepted into a
+   family only when the producers listed for it agree byte for byte. Where it is
+   randomised (encryption with a fresh key and IV, KEM encapsulation, ECDSA or
+   hedged ML-DSA signatures), equal bytes are neither possible nor asked for
+   (F36): each producer's output must open or verify in every other listed
+   implementation, and the negative variants must fail in all of them. The
+   manifest states which rule applies. A disagreement is recorded as
    an open question, not resolved by choosing one output.
 3. **Negative vectors.** Each family has negative vectors, each with a named
    failure class that every consumer must report; a consumer that accepts a
@@ -69,12 +78,14 @@ modelled on PLAN_1.0 workstream 04-06.
 | `tls-negative-classical` | TLS-03 | `strict-hybrid` leg against a classical-only server | The same peers configured with classical groups only | Connection denied, zero application-data records captured at the peer |
 | `tls-negative-certs` | TLS-01 | Certificate validation | A local test CA issuing: wrong-hostname, untrusted-root, expired and CRL-revoked leaf certificates | Each rejected in every mode with zero application bytes; the test CA's private key stays in the test harness |
 | `tls-resumption` | TLS-02 | Resumption and early data disabled | Peers that issue session tickets and accept early data | Every connection is a full handshake (`HandshakeKind::Full` or `FullWithHelloRetryRequest`), no early data, no ticket stored |
+| `tls-inbound-server` | TLS-02 | The gateway as server: no ticket, no stored session, no early data, group list of the leg | A client that keeps tickets and session ids | No ticket is received and no resumption accepted; a client certificate revoked between two connections is refused |
 | `tls-hrr` | TLS-03 | HelloRetryRequest path | A peer that answers the first ClientHello with a HelloRetryRequest for an approved group, and one that asks for a classical group | The first completes with the approved group; the second is denied |
 | `tls-posture-legs` | TLS-04 | One posture record per actual connection | Each gateway leg's real or emulated endpoint | Exactly one record per connection, no content or credential canary |
 
 Unverified: the exact peer versions that support X25519MLKEM768 at the time
-the gateway repository pins them; whether rustls sends a classical key share
-with a hybrid-only list (the `tls-interop-hybrid` capture answers it).
+the gateway repository pins them. That rustls 0.23.48 sends no classical key
+share with a hybrid-only list was read in its source (matrix, TLS); the
+`tls-interop-hybrid` capture repeats it for the pinned version.
 
 ## PS families (PS-01 to PS-05)
 
@@ -97,10 +108,10 @@ the rest wait for W1-12 and W1-20.
 
 | Family | Findings | Content | Producers | Expected outcome |
 |---|---|---|---|---|
-| `ld-jcs-records` | LD-04 | Intent, outcome and event records of every phase; genesis records; checkpoints; retention evidence; property-order cases with non-ASCII keys rejected by the schema; integer edges as decimal strings including `"0"`, `"9007199254740992"` and `"18446744073709551615"`; timestamps in the one RFC 3339 form | At least two independent RFC 8785 implementations that agree, plus the record hash computed with an existing SHA-256 library | Consumers in Rust, Python and JavaScript reproduce each canonical form and hash |
-| `ld-jcs-negative` | LD-04 | Duplicate property names, lone surrogates, JSON numbers in hashed objects, `null`, non-canonical integers (`"01"`, `"-1"`, 21 digits, above 2^64-1), uppercase hexadecimal, other timestamp forms, unknown properties, oversize objects | Hand-written inputs (no computation needed) | Each rejected with its failure class; the negative control (sorted keys with JSON numbers) fails the integer vectors |
+| `ld-jcs-records` | LD-04 | Intent, outcome and event records of every phase; genesis records; checkpoints; retention evidence; property-order cases with non-ASCII keys rejected by the schema; integer edges as decimal strings including `"0"`, `"9007199254740992"` and `"18446744073709551615"`; timestamps in the one RFC 3339 form; signer state exports and the ledger's genesis object; the exact hash input with each of the six domain tags of vault-and-ledger.md 2.4, and one object body hashed under two tags | At least two independent RFC 8785 implementations that agree, plus the record hash computed with an existing SHA-256 library | Consumers in Rust, Python and JavaScript reproduce each canonical form and hash |
+| `ld-jcs-negative` | LD-04 | Duplicate property names, lone surrogates, JSON numbers in hashed objects, `null`, non-canonical integers (`"01"`, `"-1"`, 21 digits, above 2^64-1), a negative zero (`-0`, RFC 8785 erratum 7920), uppercase or wrong-length hexadecimal (`bad-hex`), unknown enumeration values (`bad-enum`), other timestamp forms, unknown properties, oversize objects | Hand-written inputs (no computation needed) | Each rejected with its failure class; the negative control (sorted keys with JSON numbers) fails the integer vectors |
 | `ld-chains` | LD-01, LD-03 | Valid chains and checkpoints, and tampered variants: one flipped byte, a removed middle interval, reordered records, a conflicting history for an anchored checkpoint, an older checkpoint presented with a newer trusted head, a truncated ledger with and without retention evidence | Produced by the reviewed ledger writer and signer using the customer KMS emulator's existing signing operation | `ledger verify` result classes and exit status as vault-and-ledger.md 2.7.1 states for each |
-| `ld-signatures` | LD-07 | Checkpoints signed with each algorithm of the strong profile's closed list, a checkpoint with a relabelled `sig_alg`, and one whose key version is outside its validity window | Existing SSHSIG or DSSE tooling and the KMS emulator | Valid ones verify; the relabelled and out-of-window ones fail check 3 |
+| `ld-signatures` | LD-07 | Checkpoints signed with each algorithm of the strong profile's closed list, a checkpoint with a relabelled `sig_alg`, one whose key version is outside its validity window, one signed with a retired key and dated back into its window (with and without evidence time), one that verifies under a key other than the one it names, and retention evidence signed in the checkpoint namespace | Existing SSHSIG or DSSE tooling and the KMS emulator | Valid ones verify; the relabelled, out-of-window, wrongly named and wrong-namespace ones fail check 3; the backdated one fails with evidence and is `not checked` without |
 | `ld-epochs` | LD-05 | Tag sets over several epochs with independent random epoch keys, with one epoch key destroyed | KMS emulator MAC operations | The destroyed epoch's tags are unverifiable, its neighbours verifiable |
 | `ld-offline` | LD-06 | A ledger directory with no key files and records of schema version 1, one carrying `content_tag` | Hand-written | Offline verification reports `tag verification: not performed`; the `content_tag` record is rejected |
 
@@ -112,16 +123,19 @@ and JavaScript consumers agree before any signer exists.
 
 | Family | Findings | Content | Producers | Expected outcome |
 |---|---|---|---|---|
-| `vk-envelope-e4` | VK-01, VK-05 | E4 objects: a KMS-wrapped data key per object or credential version, AES-256-GCM content, with associated data naming tenant key, purpose, reference id and version | The reviewed envelope implementation (candidate: the AWS Encryption SDK, unverified) against a KMS emulator | Opens only with the matching associated data; moved ciphertexts fail (substitution negative vectors) |
-| `vk-cms-kem` | VK-04, VK-05 | E1 objects as CMS AuthEnvelopedData (RFC 5083) with KEMRecipientInfo (RFC 9629) for ML-KEM (RFC 9936); experimental profile only | Two independent CMS implementations with RFC 9936 support (candidates: OpenSSL 3.5 `cms`, Bouncy Castle; support at pinned versions unverified) | Both producers' objects open in both consumers; the manifest labels the profile experimental |
-| `vk-manifests` | VK-04 | Authenticated manifests and their tampered variants: missing manifest, signer outside the allowed publishers, rolled-back version, part from another object version, missing part, recipient outside the policy, an authorized rewrap | The reviewed manifest signer (C14) | Tampered variants refused; the rewrap accepted with every part digest unchanged |
-| `vk-versions` | VK-02 | Credential version histories with an earlier record restored, and an unreadable version record | Secret-manager emulator and the version record store | The restored record refused before use; the unreadable record denies |
-| `vk-erasure` | VK-03 | Deployment inventories per granularity with backups, snapshots, KMS replicas and E1 recipients in each lifecycle state | Hand-written inventories | The reporter's state per inventory matches vault-and-ledger.md 1.10.2; never "erased" while a path remains |
+| `vk-envelope-e4` | VK-01, VK-05 | E4 objects: a KMS-wrapped data key per object or credential version, AES-256-GCM content with a 16-octet tag, with associated data naming tenant key, purpose, reference id and version; negative: a 12-octet tag, `aes-ICVlen` absent, a context and associated data that disagree | The reviewed envelope implementation (candidate: the AWS Encryption SDK, unverified) against a KMS emulator | Opens only with the matching associated data; moved ciphertexts fail (substitution negative vectors) |
+| `vk-cms-kem` | VK-04, VK-05 | E1 objects as CMS AuthEnvelopedData (RFC 5083) with KEMRecipientInfo (RFC 9629) for ML-KEM (RFC 9936); experimental profile only, one recipient; negative: an object with a KMS recipient beside it, and an authenticated object presented as EnvelopedData (RFC 9709) | Two independent CMS implementations with RFC 9936 support (candidates: OpenSSL 3.5 `cms`, Bouncy Castle; support at pinned versions unverified) | Both producers' objects open in both consumers (encapsulation is randomised, so the bytes differ); the manifest labels the profile experimental; the negative objects are refused before decryption |
+| `vk-manifests` | VK-04 | Authenticated manifests and their tampered variants: missing manifest, signer outside the allowed publishers, rolled-back version, part from another object version, missing part, recipient outside the policy, a policy signed by the publisher, another tenant's object, an unknown algorithm identifier, an old recipient inside and after a transition, a recipient removed for cause, an authorized rewrap | The reviewed manifest signer (C14) | Tampered variants refused; the rewrap accepted with every part digest unchanged |
+| `vk-versions` | VK-02 | Credential version histories with an earlier record restored, store and version record restored together, a revoked version, and an unreadable version record or freshness value | Secret-manager emulator and the version record store | The restored records and the revoked version refused before use; the unreadable ones deny |
+| `vk-erasure` | VK-03 | Deployment inventories per granularity with backups, snapshots, KMS replicas and E1 recipients in each lifecycle state and in `deletion failed` and `state unknown`; imported key material and MAC keys of the tenant | Hand-written inventories | The reporter's state per inventory matches vault-and-ledger.md 1.10.2; never "erased" while a path remains |
 | `vk-context-canary` | VK-02 | KMS request captures from the test suite | KMS emulator logs | No canary, principal name, e-mail address or prompt-derived value in any encryption context |
 | `vk-release` | VK-07 | Attestation evidence and job approval records, including the approved image in another account with copied launch fields, and a replayed release | Vendor attestation test material only (P2) | Release refused in both cases; design-only until P2 |
 
 The NIST SP 800-38D limits are tested by counting (AT-13), not by vectors: no
-family fixes nonces.
+family fixes nonces. What is counted is one message per data key, inside the
+invocation budget of the implementation's IV construction; an implementation
+that splits a message into frames makes several AES-GCM invocations under one
+key (F24).
 
 ## What the reviewer checks
 
