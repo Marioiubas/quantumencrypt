@@ -40,7 +40,7 @@ pub fn fuzz_ssh_server(data: &[u8]) {
 /// (even: TLS 1.0, odd: TLS 1.1); the rest is the reply. At most one warning
 /// alert, a record header and 16 KiB of record body are read; "accepted" means a cipher suite
 /// the probe offered; every reason is printable and bounded; and only an
-/// accepted version reaches a finding, located at the endpoint.
+/// accepted or older version reaches a finding, located at the endpoint.
 pub fn fuzz_server_hello(data: &[u8]) {
     use crate::legacy::{self, Verdict, Version};
     let Some((&selector, reply)) = data.split_first() else { return };
@@ -53,6 +53,9 @@ pub fn fuzz_server_hello(data: &[u8]) {
         Verdict::Accepted { cipher } => {
             assert!(legacy::OFFERED_SUITES.iter().any(|(_, n)| n == cipher), "accepted a suite never offered: {cipher}")
         }
+        Verdict::Older(o) => {
+            assert!(o.version < offered.wire() && o.weak_name().is_some(), "{o:?} is not older than {}", offered.label());
+        }
         Verdict::NotAccepted(why) | Verdict::Unknown(why) => {
             assert!(!why.is_empty() && why.len() <= 200, "reason {why:?}");
             assert!(!why.chars().any(is_unsafe_char), "control character in {why:?}");
@@ -60,12 +63,17 @@ pub fn fuzz_server_hello(data: &[u8]) {
     }
     let t = Target::new(Protocol::Tls, "fuzz.example", 443);
     let obs = legacy::LegacyObservation { results: vec![(offered, verdict.clone())] };
-    let fs = crate::legacy_findings(&t, &obs);
-    assert_eq!(fs.len(), usize::from(matches!(verdict, Verdict::Accepted { .. })));
+    let fs = crate::legacy_findings(&t, &Default::default(), &obs);
+    let weak = match &verdict {
+        Verdict::Accepted { .. } => Some(offered.weak_name()),
+        Verdict::Older(o) => o.weak_name(),
+        _ => None,
+    };
+    assert_eq!(fs.len(), usize::from(weak.is_some()));
     for f in fs {
         assert_eq!(f.location.path, "tls://fuzz.example:443");
         let aegisq_core::AssetKind::Protocol(p) = &f.asset else { panic!("not a protocol finding") };
-        assert_eq!(p.weak_versions, [offered.weak_name()]);
+        assert_eq!(p.weak_versions, weak.as_slice());
         for text in std::iter::once(&f.evidence).chain(&f.notes) {
             assert!(!text.chars().any(is_unsafe_char), "control character in finding text: {text:?}");
         }

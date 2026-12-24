@@ -328,6 +328,9 @@ pub fn recommend(f: &Finding, status: QuantumStatus) -> String {
             return "Remove the private key from the repository, rotate it, and move custody to an HSM/KMS (PKCS#11)".into();
         }
         AssetKind::Protocol(p) => {
+            if p.protocol == "ssh" && !p.weak_versions.is_empty() {
+                return "Disable SSH protocol 1 and accept SSH-2 only".into();
+            }
             if !p.weak_versions.is_empty() {
                 return format!("Disable {} and require TLS 1.2+ (prefer TLS 1.3 only)", p.weak_versions.join(", "));
             }
@@ -526,6 +529,14 @@ migration_years = 1
         assert_eq!(assess(&mk(true, true, vec![]), &p).priority, Priority::Low);
         assert_eq!(assess(&mk(true, false, vec![]), &p).priority, Priority::Info);
         assert_eq!(assess(&mk(false, true, vec!["TLSv1"]), &p).priority, Priority::Critical);
+        // Advice about TLS versions is of no use to an SSH server.
+        let mut ssh = mk(true, true, vec!["SSHv1"]);
+        let AssetKind::Protocol(info) = &mut ssh.asset else { unreachable!() };
+        info.protocol = "ssh".into();
+        let a = assess(&ssh, &p);
+        assert_eq!(a.priority, Priority::Critical);
+        assert!(a.recommendation.contains("SSH-2 only") && !a.recommendation.contains("TLS"), "{}", a.recommendation);
+        assert!(assess(&mk(true, true, vec!["TLSv1"]), &p).recommendation.contains("TLS 1.2+"));
     }
 
     #[test]

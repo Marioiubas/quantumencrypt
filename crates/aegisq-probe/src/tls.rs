@@ -13,20 +13,24 @@
 //!
 //! Each answer is one of three ([`Verdict`]): accepted, refused, or not
 //! determined with the reason. Only an alert that says so before the server
-//! has chosen anything is a refusal; a timeout, a closed connection or any
-//! other error shows nothing about what the server accepts.
+//! has chosen anything is a refusal; a timeout, a closed connection, a
+//! connection that was not made after the first one, or any other error shows
+//! nothing about what the server accepts. A server that chooses an older
+//! version than the ones offered has shown that it uses that version
+//! ([`Older`]).
 //!
 //! The server's certificate is recorded, not validated: the probe must work
 //! against internal CAs, and it sends nothing that needs protecting. Handshake
 //! signatures are still verified against the presented certificate. When that
 //! fails, the certificate is kept as evidence, marked as not verified.
 
-use crate::legacy::Verdict;
+use crate::legacy::{self, Older, Verdict};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{aws_lc_rs, CryptoProvider, SupportedKxGroup, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{AlertDescription, PeerIncompatible};
+use rustls::{AlertDescription, PeerIncompatible, ProtocolVersion};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, SupportedProtocolVersion};
+use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -78,7 +82,7 @@ pub struct TlsObservation {
     /// Each probed group and the answer to a TLS 1.3 handshake offering only it.
     pub groups: Vec<(String, Verdict)>,
     /// The handshake of a PQ-capable client, or why it failed.
-    pub modern: Option<Result<Handshake, String>>,
+    pub modern: Option<Result<Handshake, Failure>>,
     /// The answer to a TLS 1.2 ClientHello ([`crate::tls12`]).
     pub tls12: Option<Verdict>,
     /// From the PQ-capable client's handshake, or else from the first
@@ -150,17 +154,41 @@ fn config(
 
 /// Errors from establishing the TCP connection, as opposed to the handshake.
 #[derive(Debug)]
-pub struct Unreachable(pub String);
+pub struct Unreachable(pub io::Error);
 
 /// Why a handshake was not completed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Failure {
     pub why: String,
-    /// The server refused what was offered, rather than failing later or for
-    /// another reason.
-    pub refused: bool,
+    /// The server's refusal of what was offered, rather than a later failure
+    /// or one for another reason.
+    pub refused: Option<Refusal>,
+    /// The version older than the ones offered that the server chose.
+    pub older: Option<Older>,
+    /// The server had chosen TLS 1.2, which was offered, before the failure.
+    pub chose_tls12: bool,
     /// The certificates it had presented by then.
     pub chain: Vec<Vec<u8>>,
+}
+
+/// What the alert of a refusal says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// `protocol_version`.
+    Version,
+    /// `handshake_failure` or `insufficient_security`: nothing offered fits.
+    /// That can be the group, but also, for example, the signature algorithms
+    /// the server's certificate needs (RFC 8446 section 4.4.2.2).
+    NoCommonParameters,
+}
+
+impl Failure {
+    /// Whether the failure still shows what a client with this offer gets: a
+    /// refusal, an older version, or TLS 1.2, whose key exchange is classical
+    /// (a server that then asks for a client certificate ends there).
+    pub fn is_answer(&self) -> bool {
+        self.refused.is_some() || self.older.is_some() || (self.chose_tls12 && !self.chain.is_empty())
+    }
 }
 
 impl From<String> for Failure {
@@ -169,21 +197,36 @@ impl From<String> for Failure {
     }
 }
 
+impl From<&str> for Failure {
+    fn from(why: &str) -> Self {
+        why.to_string().into()
+    }
+}
+
 /// Whether `e` is the server's refusal of the offered version or groups
 /// (RFC 8446 sections 4.1.1 and 4.2.1), given that it has chosen neither yet.
-fn is_refusal(e: &rustls::Error) -> bool {
-    use rustls::Error::{AlertReceived, PeerIncompatible as Incompatible};
-    matches!(
-        e,
-        AlertReceived(AlertDescription::HandshakeFailure | AlertDescription::ProtocolVersion | AlertDescription::InsufficientSecurity)
-            // It answered a TLS 1.3 ClientHello with an older version.
-            | Incompatible(PeerIncompatible::ServerTlsVersionIsDisabledByOurConfig | PeerIncompatible::ServerDoesNotSupportTls12Or13)
-    )
+fn refusal(e: &rustls::Error) -> Option<Refusal> {
+    match e {
+        rustls::Error::AlertReceived(AlertDescription::ProtocolVersion) => Some(Refusal::Version),
+        rustls::Error::AlertReceived(AlertDescription::HandshakeFailure | AlertDescription::InsufficientSecurity) => {
+            Some(Refusal::NoCommonParameters)
+        }
+        _ => None,
+    }
+}
+
+/// The version older than the offered `versions` that the server chose, if
+/// that is why rustls gave up with `e`. `start` is the start of its reply. A
+/// ServerHello for TLS 1.3 names TLS 1.2 there too, so for 1.2 the error
+/// decides.
+fn older(e: &rustls::Error, start: &[u8]) -> Option<Older> {
+    let tls12 = matches!(e, rustls::Error::PeerIncompatible(PeerIncompatible::ServerTlsVersionIsDisabledByOurConfig));
+    legacy::older_version(start).filter(|o| o.version < 0x0303 || tls12)
 }
 
 /// The reason a handshake failed, for text.
-fn reason(e: &std::io::Error) -> String {
-    use std::io::ErrorKind::{TimedOut, UnexpectedEof, WouldBlock};
+fn reason(e: &io::Error) -> String {
+    use io::ErrorKind::{TimedOut, UnexpectedEof, WouldBlock};
     match e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()) {
         // rustls says "BadSignature" for a key it does not take, too.
         Some(rustls::Error::InvalidCertificate(why)) => format!(
@@ -197,10 +240,35 @@ fn reason(e: &std::io::Error) -> String {
     }
 }
 
+/// A stream that keeps the start of what the server sent.
+struct Start<S> {
+    s: S,
+    start: Vec<u8>,
+}
+
+impl<S: Read> Read for Start<S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.s.read(buf)?;
+        let room = legacy::REPLY_START.saturating_sub(self.start.len());
+        self.start.extend(&buf[..n.min(room)]);
+        Ok(n)
+    }
+}
+
+impl<S: Write> Write for Start<S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.s.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.s.flush()
+    }
+}
+
 /// Complete one handshake over a fresh connection from `connect`.
 pub fn handshake(
     host: &str,
-    connect: &mut dyn FnMut() -> std::io::Result<TcpStream>,
+    connect: &mut dyn FnMut() -> io::Result<TcpStream>,
     groups: Vec<&'static dyn SupportedKxGroup>,
     versions: &[&'static SupportedProtocolVersion],
 ) -> Result<Result<Handshake, Failure>, Unreachable> {
@@ -213,7 +281,7 @@ pub fn handshake(
         Ok(n) => n,
         Err(e) => return Ok(Err(format!("invalid server name: {e}").into())),
     };
-    let mut sock = connect().map_err(|e| Unreachable(e.to_string()))?;
+    let mut sock = connect().map_err(Unreachable)?;
     let mut conn = match ClientConnection::new(cfg, name) {
         Ok(c) => c,
         Err(e) => return Ok(Err(e.to_string().into())),
@@ -221,14 +289,18 @@ pub fn handshake(
     // The whole handshake within one timeout, not one timeout per read
     // (AQ-07).
     let until = crate::legacy::deadline(&sock);
-    let mut io = crate::legacy::ByDeadline { s: &mut sock, until };
+    let mut io = Start { s: crate::legacy::ByDeadline { s: &mut sock, until }, start: Vec::new() };
     while conn.is_handshaking() {
         if let Err(e) = conn.complete_io(&mut io) {
-            let refusal = e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()).is_some_and(is_refusal);
+            let tls = e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>());
+            // After its ServerHello an alert is about something else.
+            let open = tls.filter(|_| conn.protocol_version().is_none());
+            let older = open.and_then(|e| older(e, &io.start));
             return Ok(Err(Failure {
-                why: reason(&e),
-                // After its ServerHello an alert is about something else.
-                refused: refusal && conn.protocol_version().is_none(),
+                why: older.as_ref().map_or_else(|| reason(&e), |o| format!("the server chose {}, which was not offered", o.label())),
+                refused: open.and_then(refusal),
+                older,
+                chose_tls12: conn.protocol_version() == Some(ProtocolVersion::TLSv1_2),
                 chain: std::mem::take(&mut seen.lock().unwrap_or_else(PoisonError::into_inner)),
             }));
         }
@@ -244,8 +316,11 @@ pub fn handshake(
     Ok(Ok(hs))
 }
 
-/// Probe one endpoint. `Err` means it could not be reached at all.
-pub fn probe(host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> Result<TlsObservation, Unreachable> {
+/// Probe one endpoint. `Err` means that the first connection to it could not
+/// be made, so it could not be reached at all. A later one that is not made
+/// (a limit on connections, a restart, the end of the time budget) leaves its
+/// question open and takes nothing back of what was seen before (U6b-1).
+pub fn probe(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>) -> Result<TlsObservation, Unreachable> {
     use rustls::version::{TLS12, TLS13};
     let mut obs = TlsObservation::default();
     // Certificates of completed handshakes, and of others.
@@ -255,32 +330,52 @@ pub fn probe(host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>
         Err(f) if f.chain.is_empty() => {}
         Err(f) => unverified = unverified.take().or_else(|| Some(Presented { chain: f.chain.clone(), unverified: Some(f.why.clone()) })),
     };
-    for g in probe_groups() {
-        let r = handshake(host, connect, vec![g], &[&TLS13])?;
+    let later = |r: Result<Result<Handshake, Failure>, Unreachable>| r.unwrap_or_else(|e| Err(legacy::no_connection(&e.0).into()));
+    let mut groups = Vec::new();
+    for (i, g) in probe_groups().into_iter().enumerate() {
+        let r = handshake(host, connect, vec![g], &[&TLS13]);
+        let r = if i == 0 { r? } else { later(r) };
         keep(&r);
-        let verdict = match r {
-            Ok(hs) => Verdict::Accepted { cipher: hs.suite.unwrap_or_default() },
-            Err(f) if f.refused => Verdict::NotAccepted(f.why),
-            Err(f) => Verdict::Unknown(f.why),
-        };
-        obs.groups.push((group_name(g), verdict));
+        groups.push((group_name(g), r));
     }
-    let modern = handshake(host, connect, modern_client_groups(), &[&TLS13, &TLS12])?;
+    let modern = later(handshake(host, connect, modern_client_groups(), &[&TLS13, &TLS12]));
     keep(&modern);
+    // "Nothing offered fits" is about the group only if the server takes
+    // some group in TLS 1.3, or does not use TLS 1.3 at all (U6-r2-6).
+    let about_the_group = groups.iter().map(|(_, r)| r).chain([&modern]).any(|r| r.as_ref().map_or_else(|f| f.chose_tls12, |_| true));
+    obs.groups = groups
+        .into_iter()
+        .map(|(g, r)| {
+            let verdict = match r {
+                Ok(hs) => Verdict::Accepted { cipher: hs.suite.unwrap_or_default() },
+                Err(Failure { older: Some(o), .. }) => Verdict::Older(o),
+                Err(f) => match f.refused {
+                    Some(Refusal::Version) => Verdict::NotAccepted(f.why),
+                    Some(Refusal::NoCommonParameters) if about_the_group => Verdict::NotAccepted(f.why),
+                    Some(Refusal::NoCommonParameters) => {
+                        Verdict::Unknown(format!("{}, for every group alike, so the reason may be another than the group", f.why))
+                    }
+                    None => Verdict::Unknown(f.why),
+                },
+            };
+            (g, verdict)
+        })
+        .collect();
     obs.presented = match &modern {
         Ok(hs) => Some(Presented { chain: hs.chain.clone(), unverified: None }),
         Err(_) => verified.or(unverified),
     };
-    obs.modern = Some(modern.map_err(|f| f.why));
-    let sock = connect().map_err(|e| Unreachable(e.to_string()))?;
-    obs.tls12 = Some(crate::tls12::check(host, sock));
+    obs.modern = Some(modern);
+    obs.tls12 = Some(match connect() {
+        Ok(sock) => crate::tls12::check(host, sock),
+        Err(e) => Verdict::Unknown(legacy::no_connection(&e)),
+    });
     Ok(obs)
 }
 
 #[cfg(test)]
 mod deadline_tests {
     use super::*;
-    use std::io::{Read, Write};
     use std::time::{Duration, Instant};
 
     /// AQ-07: a server that answers the ClientHello one byte at a time is
