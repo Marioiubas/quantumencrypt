@@ -4,7 +4,7 @@
 //! `bench kat --provider-cmd` adds an out-of-process provider that speaks the
 //! provider protocol (docs/PROVIDER_PROTOCOL.md).
 
-use super::write_out;
+use super::{shown_path, write_out};
 use aegisq_bench::provider::Provider;
 use aegisq_bench::providers::{self, external::External};
 use anyhow::{bail, Context, Result};
@@ -83,12 +83,12 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
             if !loaded.manifest_checked {
                 eprintln!(
                     "aegisq: warning: {} has no MANIFEST.json; the vector sets were not checked against listed SHA-256 digests",
-                    dir.display()
+                    shown_path(dir)
                 );
             }
             // An emptied or damaged set looks like an unrelated file.
             for path in &loaded.left_out {
-                eprintln!("aegisq: warning: {} is not an ACVP vector set and was left out", path.display());
+                eprintln!("aegisq: warning: {} is not an ACVP vector set and was left out", shown_path(path));
             }
             loaded.sets
         }
@@ -109,7 +109,7 @@ fn run_kat(a: KatArgs) -> Result<ExitCode> {
     let external = match &a.provider_cmd {
         Some(cmd) => Some(
             External::spawn(cmd, &a.provider_args, Duration::from_secs(a.provider_timeout))
-                .with_context(|| format!("cannot start --provider-cmd {}", cmd.display()))?,
+                .with_context(|| format!("cannot start --provider-cmd {}", shown_path(cmd)))?,
         ),
         None => None,
     };

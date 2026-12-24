@@ -304,7 +304,15 @@ fn diff_flags_are_pinned() {
     ];
     // Outside the contract while experimental-signing is off by default.
     if cfg!(feature = "experimental-signing") {
-        expected.extend(["--require-signed", "--allowed-signers <value>"]);
+        expected.extend([
+            "--require-signed",
+            "--allowed-signers <value>",
+            "--signer <value>",
+            "--before-signer <value>",
+            "--after-signer <value>",
+            "--allow-unordered",
+            "--allow-subject-change",
+        ]);
     }
     expected.push(HELP);
     assert_interface(&["diff"], &expected);
@@ -325,7 +333,10 @@ fn attest_and_verify_flags_are_pinned() {
             HELP,
         ],
     );
-    assert_interface(&["verify"], &["arg <REPORT>", "--sig <value>", "--allowed-signers <value>", "--statement <value>", HELP]);
+    assert_interface(
+        &["verify"],
+        &["arg <REPORT>", "--sig <value>", "--allowed-signers <value>", "--signer <value>", "--statement <value>", HELP],
+    );
 }
 
 #[test]

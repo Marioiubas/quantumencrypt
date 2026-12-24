@@ -23,9 +23,11 @@ defaults and possible values, of:
 
 Builds without the default features (`ast`, `probe`, `bench`) lack the
 `probe` and `bench` subcommands; `--no-syntax` stays accepted. `attest`,
-`verify` and `diff --require-signed`/`--allowed-signers` exist only with the
-non-default `experimental-signing` feature and are outside the contract
-until a human review of the signing design is recorded
+`verify` and `diff --require-signed` with its other flags (`--allowed-signers`,
+`--signer`, `--before-signer`, `--after-signer`, `--allow-unordered`,
+`--allow-subject-change`) exist only with the non-default
+`experimental-signing` feature and are outside the contract until a human
+review of the signing design is recorded
 ([REVIEW_STATUS.md](REVIEW_STATUS.md)).
 
 Enforced by `crates/aegisq-cli/tests/cli_contract.rs`, which pins every
@@ -39,7 +41,7 @@ feature sets is pinned in `help/<command>@<features>.txt` where it differs.
 |---|---|
 | 0 | Success: nothing tripped a gate. |
 | 1 | A gate tripped: `--fail-on` (for `scan`, a finding at or above it, or an incomplete scan unless `--allow-incomplete`), `scan --fail-on-incomplete`, `diff --fail-on-new` or a `policy check` violation (for both, also an input from an incomplete scan unless `--allow-incomplete`), a failed known-answer test (`bench kat`), a provider output length that differs from the published size (`bench sizes`), or a `verify` failure. |
-| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an unsigned input under `--require-signed`, and a rule file pinned with `--policy-sha256` whose rules select by scopes from the scanned tree. |
+| 2 | A usage, configuration or allow-list error, including a probe target that is not on the allow-list, a malformed `SOURCE_DATE_EPOCH`, an input from a future major version, an input under `--require-signed` that is unsigned, signed by another signer than the one named, or out of order, and a rule file pinned with `--policy-sha256` whose rules select by scopes from the scanned tree. |
 
 `aegisq --help` prints this table. Enforced by `cli_contract.rs` (one case
 per gate and error class) and by the pinned top-level help.

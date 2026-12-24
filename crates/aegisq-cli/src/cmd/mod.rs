@@ -93,7 +93,7 @@ fn load_policy(explicit: Option<&Path>, root: &Path) -> Result<(Policy, Option<P
     }
     let candidate = if root.is_dir() { root.join("aegisq.toml") } else { root.with_file_name("aegisq.toml") };
     match read_found(&candidate, aegisq_policy::config::MAX_POLICY_BYTES as u64)? {
-        Some(bytes) => Ok((Policy::from_bytes(&candidate.display().to_string(), &bytes)?, Some(candidate))),
+        Some(bytes) => Ok((Policy::from_bytes(&shown_path(&candidate), &bytes)?, Some(candidate))),
         None => Ok((Policy::default(), None)),
     }
 }
@@ -105,7 +105,7 @@ fn load_policy(explicit: Option<&Path>, root: &Path) -> Result<(Policy, Option<P
 /// read stops one byte past `cap` (AQ-08). `None`: there is no such file.
 fn read_found(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
     use std::io::Read;
-    let shown = path.display();
+    let shown = shown_path(path);
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| format!("reading {shown}")),
@@ -141,7 +141,7 @@ fn read_found(path: &Path, cap: u64) -> Result<Option<Vec<u8>>> {
 pub fn write_out(path: &Path, content: &str) -> Result<()> {
     use std::io::Write;
     let is_link = || std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
-    let refuse = || anyhow::anyhow!("refusing to write {}: it is a symbolic link", path.display());
+    let refuse = || anyhow::anyhow!("refusing to write {}: it is a symbolic link", shown_path(path));
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -157,9 +157,9 @@ pub fn write_out(path: &Path, content: &str) -> Result<()> {
     let mut file = match opts.open(path) {
         Ok(f) => f,
         Err(_) if is_link() => return Err(refuse()),
-        Err(e) => return Err(e).with_context(|| format!("writing {}", path.display())),
+        Err(e) => return Err(e).with_context(|| format!("writing {}", shown_path(path))),
     };
-    file.write_all(content.as_bytes()).with_context(|| format!("writing {}", path.display()))
+    file.write_all(content.as_bytes()).with_context(|| format!("writing {}", shown_path(path)))
 }
 
 /// The policy for a run: `--config`, else (with a scan `root`) the
@@ -221,14 +221,20 @@ pub fn policy_origin(named: Option<&Path>, root: &Path) -> PolicyOrigin {
 /// CBOMs have their own, smaller cap ([`aegisq_report::cbom_in::MAX_CBOM_BYTES`]).
 pub const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
 
+/// A path for a message: on one line, so that a file name cannot forge
+/// another one.
+pub fn shown_path(path: &Path) -> String {
+    aegisq_core::untrusted::safe_text(&path.display().to_string(), 4096)
+}
+
 /// Read a whole file, refusing (an error, exit 2) one larger than `cap` bytes.
 pub fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>> {
     use std::io::Read;
-    let file = std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let file = std::fs::File::open(path).with_context(|| format!("reading {}", shown_path(path)))?;
     let mut bytes = Vec::new();
-    file.take(cap + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", path.display()))?;
+    file.take(cap + 1).read_to_end(&mut bytes).with_context(|| format!("reading {}", shown_path(path)))?;
     if bytes.len() as u64 > cap {
-        bail!("{} is larger than {cap} bytes", path.display());
+        bail!("{} is larger than {cap} bytes", shown_path(path));
     }
     Ok(bytes)
 }
@@ -236,7 +242,7 @@ pub fn read_capped(path: &Path, cap: u64) -> Result<Vec<u8>> {
 /// Parse the input of `diff` or `policy check`, already read from `path`: an
 /// AegisQ JSON report or a CycloneDX 1.6 CBOM, told apart by content.
 pub fn parse_snapshot(path: &Path, bytes: &[u8]) -> Result<aegisq_report::diff::Snapshot> {
-    aegisq_report::diff::Snapshot::from_bytes(bytes).with_context(|| format!("{} cannot be read", path.display()))
+    aegisq_report::diff::Snapshot::from_bytes(bytes).with_context(|| format!("{} cannot be read", shown_path(path)))
 }
 
 /// Whether a gate over a finished report may pass, as far as its coverage
@@ -336,7 +342,7 @@ pub fn emit(report: &Report, out: &OutputArgs, reproducible: bool) -> Result<Exi
     {
         if let Some(p) = path {
             write_out(p, &render(fmt))?;
-            eprintln!("wrote {}", p.display());
+            eprintln!("wrote {}", shown_path(p));
         }
     }
 

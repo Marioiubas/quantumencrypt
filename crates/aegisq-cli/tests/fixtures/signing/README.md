@@ -4,7 +4,7 @@ Fixtures for `crates/aegisq-cli/tests/attest_cli.rs` and the unit tests in
 `crates/aegisq-report/src/attest.rs` (feature `experimental-signing`).
 
 **TEST ONLY. Nothing here is a real key or a real report.** No private key is
-committed: the four key pairs were generated with `ssh-keygen` in a scratch
+committed: the key pairs were generated with `ssh-keygen` in a scratch
 directory, used once to sign the files below, and deleted. Only their public
 halves (`*.pub`, comment `TEST ONLY <name>`) are kept, so tests can build other
 allowed-signers files. AegisQ itself never generates, stores or reads a
@@ -21,7 +21,15 @@ signing key.
 | `before.statement.json` | `aegisq attest before.json` |
 | `before.statement.json.sig` | SSHSIG over `before.statement.json` by alice, namespace `aegisq-report` |
 | `allowed_signers` | alice (any namespace) and bob (`namespaces="aegisq-report"`) |
-| `alice.pub`, `bob.pub`, `mallory.pub`, `carol.pub` | The public keys |
+| `first.json`, `second.json` | `before.json` and `after.json` with other times: 08:30 UTC, written with an offset so that it sorts after the other as text, and 09:00 UTC |
+| `second-other-subject.json` | `second.json` with another `subject` |
+| `first.json.sig`, `second.json.sig`, `second-other-subject.json.sig` | SSHSIG over them by dave (Ed25519), namespace `aegisq-report` |
+| `second.json.erin.sig` | SSHSIG over `second.json` by erin (Ed25519) |
+| `first.two-digests.statement.json` | A statement written by hand that names two SHA-256 digests under one repeated key, `second.json`'s and then `first.json`'s |
+| `first.statement.dsse.json` | A DSSE envelope around a statement about `first.json` |
+| `first.two-digests.statement.json.sig`, `first.statement.dsse.json.sig` | SSHSIG over them by dave: valid signatures over documents `verify` refuses |
+| `allowed_signers_pair` | dave and erin (any namespace) |
+| `alice.pub`, `bob.pub`, `mallory.pub`, `carol.pub`, `dave.pub`, `erin.pub` | The public keys |
 
 Every signature was made with OpenSSH 9.6 as
 

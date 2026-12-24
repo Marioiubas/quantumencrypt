@@ -294,15 +294,15 @@ Either side can also be a CycloneDX 1.6 CBOM (detected by content, up to 32 MiB)
 
 ### Signed reports (experimental, UNREVIEWED)
 
-Built with `--features experimental-signing` (off by default, outside the stability contract, and not yet reviewed by an independent human, so every output says `UNREVIEWED`), AegisQ can check that a report is exactly the one someone signed. AegisQ never signs and never holds a key: sign with `ssh-keygen` (a file key, a hardware token or an agent), `cosign` or an HSM.
+Built with `--features experimental-signing` (off by default, outside the stability contract, and not yet reviewed by an independent human, so every output says `UNREVIEWED`), AegisQ can check that a report is exactly the one someone signed. AegisQ never signs and never holds a key: sign with `ssh-keygen` (a file key, a PIV token or an agent; FIDO `sk-*` keys are not accepted), `cosign` or an HSM.
 
 ```bash
 ssh-keygen -Y sign -f ~/.ssh/id_ed25519 -n aegisq-report after.json     # writes after.json.sig
-aegisq verify after.json --allowed-signers allowed_signers             # exit 0 verified, 1 not
-aegisq diff before.json after.json --require-signed --allowed-signers allowed_signers
+aegisq verify after.json --allowed-signers allowed_signers --signer ci@example.test   # exit 0 verified, 1 not
+aegisq diff before.json after.json --require-signed --allowed-signers allowed_signers --signer ci@example.test
 ```
 
-`--require-signed` refuses (exit 2) an input without a valid SSHSIG signature (Ed25519 or ECDSA P-256, namespace `aegisq-report`) at `<input>.sig` from a key in the OpenSSH allowed-signers file. `aegisq attest report.json` writes an in-toto statement naming the SHA-256 of the report's exact bytes (or an unsigned DSSE envelope, or the predicate alone for `cosign attest-blob`); sign the statement and check it with `aegisq verify report.json --statement report.statement.json --allowed-signers FILE`. Sigstore bundles are checked with `cosign verify-blob`. See [docs/design/signing.md](docs/design/signing.md).
+`--require-signed` refuses (exit 2) an input without a valid SSHSIG signature (Ed25519 or ECDSA P-256, namespace `aegisq-report`) at `<input>.sig` from a key that the OpenSSH allowed-signers file lists for the `--signer` you name, and inputs that do not declare a later time for the later one or that declare different subjects (`--before-signer` with `--after-signer`, `--allow-unordered` and `--allow-subject-change` are the explicit exceptions). Time and subject are what the signer declared, not proof of when a scan ran. `aegisq attest report.json` writes an in-toto statement naming the SHA-256 of the report's exact bytes (or an unsigned DSSE envelope, or the predicate alone for `cosign attest-blob`); sign the statement and check it with `aegisq verify report.json --statement report.statement.json --allowed-signers FILE --signer PRINCIPAL`. AegisQ does not verify DSSE signatures. Sigstore bundles are checked with `cosign verify-blob`. See [docs/design/signing.md](docs/design/signing.md).
 
 ### AI assets (experimental, UNREVIEWED)
 

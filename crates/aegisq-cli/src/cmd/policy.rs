@@ -18,7 +18,7 @@
 //! every AI credential is a violation of the built-in `aegisq.ai-credential`
 //! (docs/POLICY.md, "AI assets"). Without it they are ignored, as in 1.0.
 
-use super::{check_coverage, now_utc, parse_priority, read_capped, write_out, MAX_REPORT_BYTES};
+use super::{check_coverage, now_utc, parse_priority, read_capped, shown_path, write_out, MAX_REPORT_BYTES};
 use aegisq_core::untrusted::{markdown_code, markdown_text, safe_text, sarif_text, terminal_document, MAX_MESSAGE};
 use aegisq_policy::rules::{self, Entry, PolicyCheck, ReportInfo, State, AI_CREDENTIAL_RULE_ID, PRIVATE_KEY_RULE_ID};
 use aegisq_policy::{PolicyOrigin, Priority};
@@ -108,20 +108,20 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         None => now_utc().date(),
     };
     let ruleset =
-        rules::read_file(&a.policy, a.policy_sha256.as_deref()).with_context(|| format!("policy rule file {}", a.policy.display()))?;
+        rules::read_file(&a.policy, a.policy_sha256.as_deref()).with_context(|| format!("policy rule file {}", shown_path(&a.policy)))?;
     let bytes = read_capped(&a.report, MAX_REPORT_BYTES)?;
     let snapshot = super::parse_snapshot(&a.report, &bytes)?;
     if snapshot.best_effort {
         eprintln!(
             "aegisq: note: {} is a CBOM without AegisQ's per-occurrence identity; its findings were read best effort \
              (classified by this AegisQ, assessed with the default assumptions, usage unknown)",
-            a.report.display()
+            shown_path(&a.report)
         );
     }
     // What the CBOM reader left out, so a gate never passes silently on an
     // input it read only in part (AQ-06).
     for n in &snapshot.notes {
-        eprintln!("aegisq: note: {}: {n}", a.report.display());
+        eprintln!("aegisq: note: {}: {n}", shown_path(&a.report));
     }
 
     check_scopes(&a, &ruleset, &snapshot)?;
@@ -157,7 +157,7 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         None => print!("{out}"),
     }
 
-    let conclusive = check_coverage(&a.report.display().to_string(), doc.report.coverage.as_ref(), a.allow_incomplete, "`policy check`");
+    let conclusive = check_coverage(&shown_path(&a.report), doc.report.coverage.as_ref(), a.allow_incomplete, "`policy check`");
     for r in doc.unmatched_rules.iter().filter(|r| r.hint.is_some()) {
         eprintln!("aegisq: warning: rule {} matched nothing: {}", r.id, r.hint.as_deref().unwrap_or_default());
     }
@@ -186,7 +186,7 @@ fn check_scopes(a: &CheckArgs, rules: &rules::RuleSet, report: &aegisq_report::d
             "{which} findings by scope, and the scopes of {} come from an aegisq.toml in the scanned tree, which \
              --policy-sha256 does not cover: whoever can change that tree decides what these rules match. Scan with \
              --config and a file from outside the tree, or accept it with --trust-scanned-scopes",
-            a.report.display()
+            shown_path(&a.report)
         ),
         Some(PolicyOrigin::ScannedTree) => eprintln!(
             "aegisq: warning: {which} findings by scope, and the scopes come from an aegisq.toml in the scanned tree: \
@@ -195,7 +195,7 @@ fn check_scopes(a: &CheckArgs, rules: &rules::RuleSet, report: &aegisq_report::d
         None if report.findings.iter().any(|f| f.assessment.scope.is_some()) => eprintln!(
             "aegisq: note: {} does not say where its scopes come from (written before AegisQ 1.1 or by another tool); {which} \
              findings by scope",
-            a.report.display()
+            shown_path(&a.report)
         ),
         _ => {}
     }
@@ -216,10 +216,10 @@ fn ai_assets(path: &std::path::Path, bytes: &[u8], rules: &rules::RuleSet) -> Re
         #[serde(default)]
         ai_assets: Option<Vec<aegisq_core::AiAsset>>,
     }
-    let doc: AiOnly = serde_json::from_slice(bytes).with_context(|| format!("{}: ai_assets cannot be read", path.display()))?;
+    let doc: AiOnly = serde_json::from_slice(bytes).with_context(|| format!("{}: ai_assets cannot be read", shown_path(path)))?;
     if doc.bom_format.is_some() {
         if rules.uses_ai() {
-            eprintln!("aegisq: note: {} is a CBOM, which carries no AI assets; the AI rules matched nothing", path.display());
+            eprintln!("aegisq: note: {} is a CBOM, which carries no AI assets; the AI rules matched nothing", shown_path(path));
         }
         return Ok(None);
     }
@@ -227,7 +227,7 @@ fn ai_assets(path: &std::path::Path, bytes: &[u8], rules: &rules::RuleSet) -> Re
         if rules.uses_ai() {
             eprintln!(
                 "aegisq: note: {} has no AI assets (it was not written by `aegisq scan --ai`); the AI rules matched nothing",
-                path.display()
+                shown_path(path)
             );
         }
         return Ok(None);

@@ -123,6 +123,7 @@ dependencies = [
  "aegisq-core",
  "aegisq-policy",
  "base64",
+ "ed25519-dalek",
  "schemars",
  "serde",
  "serde_json",
