@@ -16,6 +16,7 @@
 //! silenced and why. Private-key findings can never be suppressed.
 
 use aegisq_core::{AiAsset, AssetKind, Finding, KeyMaterialKind};
+use std::collections::HashMap;
 
 pub const TOKEN: &str = "aegisq:ignore";
 /// The reason recorded on an AI asset when the comment's reason matches an
@@ -100,16 +101,34 @@ fn reason_for(lines: &[&str], line: Option<usize>, on: fn(&str) -> Option<String
     })
 }
 
+/// The answers of [`reason_for`] for one file. Each line is read once: a long
+/// line can hold thousands of findings.
+struct Reasons<'t> {
+    lines: Vec<&'t str>,
+    on: fn(&str) -> Option<String>,
+    known: HashMap<usize, Option<String>>,
+}
+
+impl<'t> Reasons<'t> {
+    fn new(text: &'t str, on: fn(&str) -> Option<String>) -> Self {
+        Reasons { lines: text.lines().collect(), on, known: HashMap::new() }
+    }
+
+    fn at(&mut self, line: Option<usize>) -> Option<String> {
+        self.known.entry(line?).or_insert_with(|| reason_for(&self.lines, line, self.on)).clone()
+    }
+}
+
 /// Mark the findings of one file that are covered by an `aegisq:ignore`.
 /// Returns the number of findings suppressed.
 pub fn apply(text: &str, findings: &mut [Finding]) -> usize {
     if !text.contains(TOKEN) {
         return 0;
     }
-    let lines: Vec<&str> = text.lines().collect();
+    let mut reasons = Reasons::new(text, reason_on);
     let mut n = 0;
     for f in findings.iter_mut() {
-        if let Some(r) = reason_for(&lines, f.location.line, reason_on) {
+        if let Some(r) = reasons.at(f.location.line) {
             if suppressible(f) {
                 f.suppressed = Some(r);
                 n += 1;
@@ -121,15 +140,12 @@ pub fn apply(text: &str, findings: &mut [Finding]) -> usize {
     n
 }
 
-/// The reason an `aegisq:ignore` gives for 1-based `line` of `text`, as
+/// The reason an `aegisq:ignore` gives for a 1-based line of `text`, as
 /// [`apply`] would record it, if one covers the line. For findings added
 /// after the file's own text is gone (helper calls across files).
-pub fn reason_at(text: &str, line: usize) -> Option<String> {
-    if !text.contains(TOKEN) {
-        return None;
-    }
-    let lines: Vec<&str> = text.lines().collect();
-    reason_for(&lines, Some(line), reason_on)
+pub fn reasons(text: &str) -> impl FnMut(usize) -> Option<String> + '_ {
+    let mut reasons = text.contains(TOKEN).then(|| Reasons::new(text, reason_on));
+    move |line| reasons.as_mut()?.at(Some(line))
 }
 
 /// Mark the AI assets of one file that are covered by an `aegisq:ignore`,
@@ -141,10 +157,10 @@ pub fn apply_ai(text: &str, assets: &mut [AiAsset]) -> usize {
     if !text.contains(TOKEN) {
         return 0;
     }
-    let lines: Vec<&str> = text.lines().collect();
+    let mut reasons = Reasons::new(text, ai_reason_on);
     let mut n = 0;
     for a in assets.iter_mut() {
-        if let Some(r) = reason_for(&lines, a.location.line, ai_reason_on) {
+        if let Some(r) = reasons.at(a.location.line) {
             if a.is_suppressible() {
                 a.suppressed = Some(r);
                 n += 1;
@@ -169,6 +185,23 @@ mod tests {
             Location { path: "a.py".into(), line: Some(line) },
             "t",
         )
+    }
+
+    /// A long line with many findings is read once, not once for each.
+    #[test]
+    fn many_findings_on_a_long_line_are_marked_in_linear_time() {
+        let started = std::time::Instant::now();
+        let text = format!("x = 1 # {TOKEN} {}", "Ab1 ".repeat(250_000));
+        let mut findings = vec![at(1); 20_000];
+        assert_eq!(apply(&text, &mut findings), findings.len());
+        let reason = findings[0].suppressed.clone();
+        let mut read = reasons(&text);
+        assert!(reason.is_some() && (0..20_000).all(|_| read(1) == reason));
+        assert_eq!((read(0), read(2)), (None, None));
+        let asset = AiAsset::new(aegisq_core::AiKind::AiSdk, "openai", at(1).location, "t", aegisq_core::Confidence::High);
+        let mut assets = vec![asset; 20_000];
+        assert_eq!(apply_ai(&text, &mut assets), assets.len());
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
     }
 
     #[test]

@@ -310,7 +310,7 @@ pub struct CrossFile {
 
 impl CrossFile {
     /// Record what one file's source scan offers and needs.
-    pub fn add(&mut self, lang: Lang, rel_path: &str, scan: &mut SourceScan, reason: impl Fn(usize) -> Option<String>) {
+    pub fn add(&mut self, lang: Lang, rel_path: &str, scan: &mut SourceScan, mut reason: impl FnMut(usize) -> Option<String>) {
         if let Some(module) = module_name(rel_path) {
             for h in std::mem::take(&mut scan.helpers) {
                 self.helpers

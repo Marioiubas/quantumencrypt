@@ -112,6 +112,16 @@ Fuzzing seldom finds an input that is only slow. On 2026-12-23 a throwaway progr
 
 Both tests fail without the fix. With it, no file of the search takes `aegisq scan` longer than 1.2 seconds, and the findings, warnings and counts for 921 published Rust packages (941 MB) are the same as before. The search is random and reaches little inside compressed archives, so a slow input can still exist.
 
+On 2026-12-24 the same search ran on the fifth candidate, 30 to 45 seconds for each target, and a second program scanned over 20,000 files made of repeated pieces of code, in 59 names of files that AegisQ reads, with the command itself. They found three more problems in our own code, all older than this candidate and fixed in it:
+
+| Where | Problem | Regression test |
+|---|---|---|
+| Source files | The time to read quotes in a row grew with the square of their number: over 25 seconds for 1 MB | `long_runs_of_quotes_are_read_in_linear_time` |
+| Names of API keys (`--ai`) | A long line of them was read again for each name: over 25 seconds for 1 MB | `a_long_line_of_names_is_read_in_linear_time` |
+| `aegisq:ignore` | A long line was read again for each finding on it: 51 seconds for 400 KB | `many_findings_on_a_long_line_are_marked_in_linear_time` |
+
+After the fixes the search finds no more, and the findings for this repository and its examples are the same. The memory that the C parsers for source files use is not limited: see [PERFORMANCE.md](../docs/PERFORMANCE.md).
+
 ## Starting a job again
 
 If a job of a campaign fails for a reason outside the fuzzer, start a new run for it. Re-running it makes a second attempt, whose ledger and job record name another attempt than the first jobs, and what does not match is refused.

@@ -38,6 +38,9 @@ pub const MAX_PER_FILE: usize = 1000;
 pub const MAX_DOTENV_LINE: usize = 16 * 1024;
 /// At most this many `.env` entries are read per file; more is a warning.
 pub const MAX_DOTENV_ENTRIES: usize = 10_000;
+/// Characters of a value without quotes that decide its class. The keys of the
+/// [`PATTERNS`] are found by themselves, wherever they stand.
+const MAX_BARE: usize = 256;
 
 /// The note of a value that looks like a placeholder or test value.
 pub const PLACEHOLDER_NOTE: &str = "the value looks like a placeholder or test value; reported at low confidence, not dropped";
@@ -394,6 +397,9 @@ pub(crate) fn static_name(name: &str) -> Option<(&'static str, &'static str)> {
 /// string's content, or, when `bare` is allowed, the run up to whitespace or
 /// a delimiter. `None` when there is no value literal (`==`, an expression,
 /// an unclosed quote).
+///
+/// Of a bare value only the first [`MAX_BARE`] characters are looked at, or a long
+/// line full of names without a delimiter would be read again for each name.
 fn value_after(rest: &str, bare: bool) -> Option<&str> {
     if rest.starts_with('=') {
         return None; // `==`
@@ -405,6 +411,7 @@ fn value_after(rest: &str, bare: bool) -> Option<&str> {
             body.find(q).map(|end| &body[..end])
         }
         Some(_) if bare => {
+            let r = r.char_indices().nth(MAX_BARE).map_or(r, |(cut, _)| &r[..cut]);
             let end = r.find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '#' | ')' | '}' | ']' | '(')).unwrap_or(r.len());
             Some(&r[..end])
         }
@@ -742,6 +749,21 @@ GEMINI_API_KEY = \"\"
                 }
             }
         }
+    }
+
+    /// A long line of names is not read to its end for each of them, and a
+    /// long value is a credential still.
+    #[test]
+    fn a_long_line_of_names_is_read_in_linear_time() {
+        let started = std::time::Instant::now();
+        for name in ["HF_TOKEN=", "OPENAI_API_KEY:"] {
+            for dotenv in [true, false] {
+                super::scan("a.yaml", &name.repeat(2 << 17), dotenv, false, &mut Vec::new());
+            }
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
+        let long = format!("HF_TOKEN={}", "q7Zé".repeat(500));
+        assert_eq!(super::scan("a.yaml", &long, false, false, &mut Vec::new()).len(), 1);
     }
 
     /// A line can hold more than one credential: the second variable on a

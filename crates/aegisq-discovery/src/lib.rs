@@ -1051,7 +1051,7 @@ fn scan_bytes_xref(
             }
             None => {
                 if let Some(x) = xref.filter(|_| session.depth == 0 && cfg!(feature = "experimental-helpers")) {
-                    x.add(lang, rel_path, &mut scanned, |line| suppress::reason_at(&text, line));
+                    x.add(lang, rel_path, &mut scanned, suppress::reasons(&text));
                 }
             }
         }

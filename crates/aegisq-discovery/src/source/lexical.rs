@@ -151,6 +151,11 @@ impl<'a> Lexer<'a> {
         None
     }
 
+    /// How many quotes like the one at `i` stand there in a row.
+    fn quotes(&self, i: usize, end: usize) -> usize {
+        self.b[i..end].iter().take_while(|c| **c == self.b[i]).count()
+    }
+
     /// Read the string literal whose prefix starts at `start` and whose
     /// opening quotes start at `quote`, give it plain quotes if it has other
     /// delimiters, and return where it ends and the code interpolated in it.
@@ -162,8 +167,11 @@ impl<'a> Lexer<'a> {
             && (self.lang == Lang::Python || (q == b'"' && matches!(self.lang, Lang::Jvm | Lang::CSharp)));
         // C# raw strings, and Rust's, close with what they opened with.
         let hashes = prefix.iter().filter(|c| **c == b'#').count();
-        let open = if triple { self.b[quote..end].iter().take_while(|c| **c == q).count() } else { 1 };
-        let open = if triple && self.lang != Lang::CSharp { 3 } else { open };
+        let open = match (triple, self.lang) {
+            (false, _) => 1,
+            (true, Lang::CSharp) => self.quotes(quote, end),
+            (true, _) => 3,
+        };
         let mut close = vec![q; open];
         close.resize(open + hashes, b'#');
         let hole: Option<&[u8]> = match self.lang {
@@ -307,6 +315,12 @@ impl<'a> Lexer<'a> {
                         Some((after, holes)) => {
                             ranges.extend(holes);
                             i = after;
+                        }
+                        // A raw string of C# that does not close: past all of
+                        // its quotes, or each of them would count the rest.
+                        None if self.lang == Lang::CSharp && c == b'"' => {
+                            let n = self.quotes(i, end);
+                            i += if n >= 3 { n } else { 1 };
                         }
                         None => i += 1,
                     },
@@ -1052,6 +1066,26 @@ mod tests {
 
     const LANGS: [Lang; 10] =
         [Lang::Python, Lang::Jvm, Lang::Go, Lang::Js, Lang::Rust, Lang::C, Lang::CSharp, Lang::Solidity, Lang::Ruby, Lang::Php];
+
+    /// Quotes in a row are counted once, not again from each of them, and
+    /// what follows a string that does not close is still read.
+    #[test]
+    fn long_runs_of_quotes_are_read_in_linear_time() {
+        let started = std::time::Instant::now();
+        for lang in LANGS {
+            for quote in ["\"", "'", "`", "$\"", "@\"", "r\"", "\"\"\"a"] {
+                let run = quote.repeat(1 << 20);
+                assert_eq!(normalise(lang, &run).len(), run.len());
+            }
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?}", started.elapsed());
+        // An open raw string of four quotes; `0x400` after it is rewritten.
+        let text = format!("{} f(0x400)", "\"".repeat(4));
+        assert_eq!(normalise(Lang::CSharp, &text), format!("{} f( 1024)", "\"".repeat(4)));
+        // One that does close, with three quotes in it.
+        let closed = "f(\"\"\"\"a\"\"\"b\"\"\"\", 0x400)";
+        assert_eq!(normalise(Lang::CSharp, closed), closed.replace("0x400", " 1024"));
+    }
 
     /// U2b-1: a call in one piece, and where each part of it stands.
     #[test]

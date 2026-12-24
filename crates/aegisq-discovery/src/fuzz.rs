@@ -80,10 +80,8 @@ fn check_findings(findings: &[Finding]) {
     }
 }
 
-/// Lines inside PEM private-key blocks that look like key material (24 or
-/// more base64 characters with both letters and digits) and occur nowhere
-/// else in the input, so that seeing one in the output means it was copied
-/// from the key body.
+/// Lines inside PEM private-key blocks that look like key material: 24 or
+/// more base64 characters with both letters and digits.
 fn private_key_body_lines(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut inside = false;
@@ -98,16 +96,17 @@ fn private_key_body_lines(text: &str) -> Vec<&str> {
         }
         let l = line.trim();
         let base64 = l.len() >= 24 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
-        if inside
-            && base64
-            && l.bytes().any(|b| b.is_ascii_digit())
-            && l.bytes().any(|b| b.is_ascii_alphabetic())
-            && text.matches(l).count() == 1
-        {
+        if inside && base64 && l.bytes().any(|b| b.is_ascii_digit()) && l.bytes().any(|b| b.is_ascii_alphabetic()) {
             out.push(l);
         }
     }
     out
+}
+
+/// The line of `body` (see [`private_key_body_lines`]) that `shown` holds. It
+/// was copied from the key, because it occurs nowhere else in the input.
+fn copied<'a>(text: &str, body: &[&'a str], shown: &str) -> Option<&'a str> {
+    body.iter().copied().find(|line| shown.contains(line) && text.matches(line).count() == 1)
 }
 
 /// `material::scan_pem_text`: PEM certificates, public keys and private-key
@@ -124,9 +123,7 @@ fn check_no_body_leak(text: &str, findings: &[Finding]) {
     let body = private_key_body_lines(text);
     for f in findings.iter().filter(|f| f.detector == "pem.private-key") {
         let rendered = format!("{} {} {:?} {:?}", f.name(), f.evidence, f.notes, f.algorithm);
-        for line in &body {
-            assert!(!rendered.contains(line), "private-key body line {line:?} reached a finding: {rendered}");
-        }
+        assert_eq!(copied(text, &body, &rendered), None, "a private-key body line reached a finding: {rendered}");
     }
 }
 
@@ -145,9 +142,7 @@ fn check_warnings(warnings: &[String], file: &str, text: &str) {
         let max = if rest.starts_with(": ") { 256 } else { 256 + 4 * LABEL };
         assert!(rest.len() <= max, "a warning of {} bytes: {w:?}", w.len());
         if rest.starts_with(": ") {
-            for line in &body {
-                assert!(!rest.contains(line), "private-key body line {line:?} reached a warning: {w:?}");
-            }
+            assert_eq!(copied(text, &body, rest), None, "a private-key body line reached a warning: {w:?}");
         }
     }
 }
@@ -224,9 +219,7 @@ fn check_binary_findings(text: &str, findings: &[Finding]) {
             assert!(!n.chars().any(char::is_control) && n.len() <= 8192, "unbounded or control characters in a note: {n:?}");
         }
         let rendered = format!("{} {} {:?} {:?}", f.name(), f.evidence, f.notes, f.algorithm);
-        for line in &body {
-            assert!(!rendered.contains(line), "private-key body line {line:?} reached a finding: {rendered}");
-        }
+        assert_eq!(copied(text, &body, &rendered), None, "a private-key body line reached a finding: {rendered}");
     }
 }
 
@@ -1028,7 +1021,8 @@ mod tests {
         // A line that also occurs outside the block is not attributed to the key.
         let twice =
             "-----BEGIN PRIVATE KEY-----\nMIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v\n-----END PRIVATE KEY-----\nMIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v\n";
-        assert!(private_key_body_lines(twice).is_empty());
+        assert_eq!(copied(twice, &private_key_body_lines(twice), twice), None);
+        assert_eq!(copied(text, &private_key_body_lines(text), text), Some("MIIEowIBAAKCAQEA7bq9x0aZ3kq2c4v"));
     }
 
     /// Negative control: a finding that did copy a body line is caught.

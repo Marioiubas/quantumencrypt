@@ -6,7 +6,7 @@ Every changed file has a new hash. The 20 approvals of this review hold only for
 
 ## Open
 
-- **U4-F1, U4-F2, U4-F3, EXT-F3 and U2b-4 are not fixed here.** They also concern published software of others, so their details stay out of this repository until the owner decides about telling the maintainers. Until then a small crafted `.tf` file can keep a scan busy, and a crafted source file can end it.
+- **U4-F1, U4-F2, U4-F3, EXT-F3 and U2b-4 are not fixed here.** They also concern published software of others, so their details stay out of this repository until the owner decides about telling the maintainers. Until then a small crafted `.tf` file can keep a scan busy, and a crafted source file can end it. The memory of the C parsers for source files is not limited by AegisQ either: scan code that you do not trust under a memory limit (docs/PERFORMANCE.md). A scan that ends this way has an error status, never a clean result.
 - **P0A-F20 (key commitment, C3)** and **how a tool definition is serialised before it is pinned** (P0A-r1-12, under P0Ab-15) need a choice by a cryptographic reviewer. The answer of 2026-12-23 called the first one C5; it is C3.
 - **The sentence for `aibom.md` is not applied.** The owner accepted that document, and it stays byte-identical until the owner says otherwise.
 - **U1b-6 has a measured rest:** some short random strings that nothing marks as a secret are still shown. The shares are in the row below and in the comment of `untrusted.rs`.
@@ -24,6 +24,10 @@ Every changed file has a new hash. The 20 approvals of this review hold only for
 - **One global PAX header could cost gigabytes.** Its name was copied for each member of a tar: 64 KiB before 99,000 empty members took 80 seconds and 5.9 GB. The names are bounded to 16 MiB per tar now (0.14 seconds, 67 MB). The change for U3b-4 had brought this in; it was never in a pinned candidate. Test: `the_names_of_a_global_pax_header_are_bounded_over_all_members` in `hidden_content.rs`, which fails without the bound.
 - **The CNSA pack missed six names** that the other changes had brought in (`ChaCha8`, `ChaCha12`, hybrids without a stated size, `PBE-SHA-256`). Test: `the_cnsa_pack_matches_every_known_name_it_does_not_name_as_passing`.
 - **`--kms-export` lost keys behind a NUL byte** that a plain scan of the same file reported. Both said that the scan was incomplete. Fuzzing found it. Test: `other_encodings_and_json_lines_are_read` in `cli_json.rs`, and a new input in the fuzz corpus.
+- **Three kinds of file took a time that grew with the square of their size.** They are older than this candidate, and no review found them; a search for slow inputs did. A test for each reads a long input within a limit:
+  - A megabyte of quotes in a row in Python, C#, Java or Kotlin source: over 25 seconds before, at most 1.3 now. `long_runs_of_quotes_are_read_in_linear_time` in `lexical.rs`.
+  - A long line of names of API keys in YAML or INI, with `--ai`: over 25 seconds for a megabyte before, 0.3 now. The class of a value without quotes is read from its first 256 characters. `a_long_line_of_names_is_read_in_linear_time` in `credentials.rs`.
+  - Thousands of findings on one long line with an `aegisq:ignore`: 51 seconds for 400 KB before. The line is read once now. `many_findings_on_a_long_line_are_marked_in_linear_time` in `suppress.rs`.
 
 ## Reading the tables
 
