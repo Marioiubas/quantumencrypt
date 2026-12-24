@@ -2303,6 +2303,27 @@ mod tests {
         (p, c)
     }
 
+    #[test]
+    fn the_step_limit_is_the_last_number_allowed() {
+        let mut c = Checker { steps: MAX_CHECK_STEPS - 1 };
+        assert!(c.step(1).is_ok(), "exactly the limit is allowed");
+        assert!(matches!(c.step(1), Err(ResolveError::TooComplex)));
+        let mut c = Checker { steps: 1 };
+        assert!(matches!(c.step(u64::MAX), Err(ResolveError::TooComplex)), "the count does not wrap");
+    }
+
+    #[test]
+    fn a_default_class_the_project_only_restates_is_no_change() {
+        // MUT-F1: `>=` here does the whole class search again for nothing. A
+        // large policy then runs into the step limit and is refused.
+        let raised = |body: &str| {
+            let (p, c) = pair("", body);
+            changes(&p, &c).len()
+        };
+        assert_eq!(raised("default_class = \"confidential\"\n"), 0);
+        assert_eq!(raised("default_class = \"restricted\"\n"), 1);
+    }
+
     /// The steps of checking the org fixture with `extra` against itself.
     fn steps(extra: &str) -> u64 {
         let (p, c) = pair(extra, "");

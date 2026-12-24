@@ -1,5 +1,5 @@
 //! Bounded exhaustive checks of the data-policy decision engine
-//! (docs/FORMAL_VERIFICATION_PLAN.md, results E-1 to E-6).
+//! (docs/FORMAL_VERIFICATION_PLAN.md, results E-1 to E-11).
 //!
 //! The property tests in `data_per_part.rs` sample a large space at random.
 //! These tests enumerate **every** policy and request inside a small, stated
@@ -26,6 +26,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use time::macros::date;
 use time::Date;
+
+mod floor_relation;
+use floor_relation::broken;
 
 const AS_OF: Date = date!(2027 - 02 - 01);
 
@@ -676,16 +679,19 @@ fn project_flows() -> Vec<String> {
 /// bound: the `transform` ones with the A2 acceptance flows) and every project
 /// of zero or one flow, with or without raising `default_class`, that the
 /// resolver accepts, the effective policy decides every request (one or
-/// two parts) at least as restrictively as the org: neither the outcome nor
-/// `would_be` is lower, and at two `allow-with-transform` decisions every
-/// transform kind of the org's is applied. Negative control: for the
+/// two parts) at least as restrictively as the org, in the sense of
+/// [`broken`]: neither the outcome nor `would_be` is lower, no obligation is
+/// dropped or narrowed, no reroute is moved, and a new reroute goes only
+/// where the org would send the request itself. A project may also raise
+/// the class of a binding, add a category or hide a destination (at the
+/// default bound without a flow beside it). Negative control: for the
 /// projects it refuses, the same project flow spliced into the org without
 /// the resolver's checks loosens some decision.
 #[test]
 fn bounded_resolved_projects_are_at_least_as_restrictive_as_the_org() {
     let rs = requests();
     let flows = project_flows();
-    let (mut resolved, mut refused, mut caught, mut compared) = (0u64, 0u64, 0u64, 0u64);
+    let (mut resolved, mut refused, mut caught, mut compared, mut unseen) = (0u64, 0u64, 0u64, 0u64, 0u64);
     // The resolver's outcome checks are costly in a debug build, so the
     // default bound takes the `transform` orgs with the A2 acceptance flows
     // only; the full bound takes every single-flow org.
@@ -698,24 +704,32 @@ fn bounded_resolved_projects_are_at_least_as_restrictive_as_the_org() {
         let po = parse_policy(&org);
         let od: Vec<Decision> = rs.iter().map(|f| engine::evaluate(&po, f)).collect();
         let sha = aegisq_policy::rules::sha256_hex(org.as_bytes());
-        for raise in ["", "default_class = \"confidential\"\n"] {
+        for (n, raise) in PROJECT_CHANGES.into_iter().enumerate() {
             for flow in std::iter::once(None).chain(flows.iter().map(Some)) {
+                if n > 1 && flow.is_some() && !full() {
+                    continue;
+                }
                 let child = format!(
                     "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"project\"\nname = \"P\"\nproject = \"support\"\n\
                      extends = {{ sha256 = \"{sha}\" }}\n{raise}{}",
                     flow.map_or("", String::as_str)
                 );
                 match resolve::resolve(org.as_bytes(), child.as_bytes()) {
-                    Ok(r) => {
+                    Ok(mut r) => {
                         resolved += 1;
                         for (f, o) in rs.iter().zip(&od) {
                             let e = engine::evaluate(&r.policy, f);
                             let ctx = || format!("org:\n{org}\nproject:\n{child}\nfacts {f:?}\norg {o:?}\neffective {e:?}");
-                            assert!(!looser(&e, o), "E-7: the effective policy loosened: {}", ctx());
-                            if e.outcome == Outcome::AllowWithTransform && o.outcome == Outcome::AllowWithTransform {
-                                assert!(o.transforms.iter().all(|t| e.transforms.contains(t)), "E-7: a transform dropped: {}", ctx());
+                            if let Some(why) = broken(o, &e, &|t| sent_to(&po, f, t)) {
+                                panic!("E-7: the effective policy loosened ({why}): {}", ctx());
                             }
                             compared += 1;
+                        }
+                        // The merged rules without the org policy they carry:
+                        // the loosenings that only the engine stops.
+                        r.policy.org = None;
+                        for (f, o) in rs.iter().zip(&od) {
+                            unseen += u64::from(broken(o, &engine::evaluate(&r.policy, f), &|t| sent_to(&po, f, t)).is_some());
                         }
                     }
                     Err(resolve::ResolveError::Refused(_)) => {
@@ -724,7 +738,7 @@ fn bounded_resolved_projects_are_at_least_as_restrictive_as_the_org() {
                         // default_class written into the org unchecked.
                         let at = org.find("[mode]").unwrap();
                         let mut naive = format!("{}{}{}", &org[..at], flow.map_or("", String::as_str), &org[at..]);
-                        if !raise.is_empty() {
+                        if n == 1 {
                             naive = naive.replacen("default_class = \"internal\"", "default_class = \"confidential\"", 1);
                         }
                         let pn = parse_policy(&naive);
@@ -737,6 +751,71 @@ fn bounded_resolved_projects_are_at_least_as_restrictive_as_the_org() {
             }
         }
     }
-    println!("E-7 resolved {resolved} (compared {compared}), refused {refused}, of which {caught} loosen when merged unchecked");
+    println!(
+        "E-7 resolved {resolved} (compared {compared}, of which {unseen} loosen without the org layer), refused {refused}, of which {caught} \
+         loosen when merged unchecked"
+    );
     assert!(resolved > 0 && refused > 0 && caught > 0);
+}
+
+/// What an E-7 project changes beside its flow.
+const PROJECT_CHANGES: [&str; 6] = [
+    "",
+    "default_class = \"confidential\"\n",
+    "hide_destinations = [\"anthropic-us\"]\n",
+    "[[source]]\nid = \"crm-records\"\nmatch = { mcp_server = [\"crm\"] }\nclass = \"restricted\"\ncategories = [\"pii\"]\n",
+    "[[source]]\nid = \"wiki-pages\"\nmatch = { mcp_server = [\"wiki\"] }\nclass = \"confidential\"\n",
+    "[[source]]\nid = \"wiki-pages\"\nmatch = { mcp_server = [\"wiki\"] }\nclass = \"internal\"\ncategories = [\"hr\"]\n",
+];
+
+/// The decision of `p` for the same request sent to `t` directly.
+fn sent_to(p: &DataPolicy, f: &Facts, t: &str) -> Decision {
+    engine::evaluate(p, &Facts { destination: t.into(), ..f.clone() })
+}
+
+/// E-11 (S-11.6): the org layer holds under any policy. For every
+/// single-flow org and every second single-flow policy (confidential
+/// detector raise and acceptance variant A2 only, in both modes), the
+/// second policy with the first as its org decides every request at least
+/// as restrictively as the first alone. No resolver is involved: the second
+/// stands for anything a project file could be made to say.
+#[test]
+fn bounded_org_layer_holds_under_every_second_policy() {
+    let rs = requests();
+    let all = single_flow_policies();
+    let seconds: Vec<&String> = all
+        .iter()
+        .filter(|t| t.contains("id = \"acc-i\"") && t.contains("raises_to = \"confidential\"\nadds"))
+        .filter(|t| full() || t.contains("default = \"transform\""))
+        .collect();
+    assert_eq!(
+        (all.len(), seconds.len()),
+        if full() { (1728, 288) } else { (180, 30) },
+        "the bound changed: update the plan's results table"
+    );
+    let (mut compared, mut looser_alone) = (0u64, 0u64);
+    let mut parsed: Vec<Box<DataPolicy>> = seconds.iter().map(|t| parse_policy(t)).collect();
+    for org in &all {
+        let po = parse_policy(org);
+        // Lent to each second policy in turn.
+        let mut lent = Some(parse_policy(org));
+        let od: Vec<Decision> = rs.iter().map(|f| engine::evaluate(&po, f)).collect();
+        for (second, p) in seconds.iter().zip(&mut parsed) {
+            p.org = lent.take();
+            for (f, o) in rs.iter().zip(&od) {
+                let direct = |t: &str| sent_to(&po, f, t);
+                let e = engine::evaluate(p, f);
+                if let Some(why) = broken(o, &e, &direct) {
+                    panic!("E-11 ({why}):\n{org}\nsecond:\n{second}\nfacts {f:?}\norg {o:#?}\nboth {e:#?}");
+                }
+                compared += 1;
+            }
+            lent = p.org.take();
+            for (f, o) in rs.iter().zip(&od) {
+                looser_alone += u64::from(broken(o, &engine::evaluate(p, f), &|t| sent_to(&po, f, t)).is_some());
+            }
+        }
+    }
+    println!("E-11 compared {compared}, of which {looser_alone} loosen without the org layer");
+    assert!(compared > 0 && looser_alone > 0);
 }

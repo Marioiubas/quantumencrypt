@@ -578,6 +578,10 @@ fn seed(w: &mut Seeds) -> R<()> {
         let data = w.read(&format!("crates/aegisq-policy/tests/data_policy/{name}"))?;
         w.write("data_policy", name, &data)?;
     }
+    // An effective policy, which carries its org policy with a digest that a
+    // mutation from nothing would not hit.
+    let data = w.read("crates/aegisq-policy/tests/data_policy/support.effective.toml")?;
+    w.write("data_policy", "support.effective.toml", &data)?;
     // A limit window ending in a multi-byte character (W1-18b: it panicked
     // before), and an unquoted value that toml would quote in its error.
     let org = w.read("crates/aegisq-policy/tests/data_policy/org.policy.toml")?;

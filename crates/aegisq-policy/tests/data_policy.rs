@@ -573,6 +573,15 @@ fn lint_reports_the_checks_of_section_14() {
     // A TEE-required destination is unreachable.
     let r = lint_text(&org_with("credential_ref = \"openai-eu-prod\"", "tee = \"required\""), "2027-01-01");
     assert!(codes(&r, Severity::Warning).contains(&"tee-unreachable"));
+    // A declaration made after the date of the check, and an internationalised
+    // host, which may look like another one (F15).
+    let r = lint_text(&org(), "2026-11-29");
+    assert!(codes(&r, Severity::Warning).contains(&"declared-in-the-future"));
+    let r = lint_text(&org(), "2026-11-30");
+    assert!(!codes(&r, Severity::Warning).contains(&"declared-in-the-future"));
+    assert!(!codes(&r, Severity::Warning).contains(&"internationalised-host"));
+    let named = org().replacen("server_names = [\"", "server_names = [\"xn--bcher-kva.invalid\", \"", 1);
+    assert!(codes(&lint_text(&named, "2027-01-01"), Severity::Warning).contains(&"internationalised-host"));
 }
 
 #[test]

@@ -1885,7 +1885,9 @@ pub fn valid_endpoint(e: &str) -> bool {
     let (host, port) = if let Some(rest) = hostport.strip_prefix('[') {
         let Some(end) = rest.find(']') else { return false };
         let (v6, tail) = (&rest[..end], &rest[end + 1..]);
-        if v6.parse::<std::net::Ipv6Addr>().is_err() {
+        // The canonical text only (RFC 5952), so that an address has one
+        // spelling here as well.
+        if !v6.parse::<std::net::Ipv6Addr>().is_ok_and(|a| a.to_string() == v6) {
             return false;
         }
         match tail.strip_prefix(':') {

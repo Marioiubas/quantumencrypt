@@ -233,3 +233,128 @@ fn a_name_that_merely_mentions_a_credential_still_parses() {
         format::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{to}: {e}"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// The review of 2026-12-23: F11, F12, F14, F15
+
+#[test]
+fn f11_no_parse_error_repeats_a_value_or_key_with_quotes_in_it() {
+    let o = org();
+    let mut checked = 0;
+    for q in ["\\\"", "`", "'", "\\\\", "\\\", expected ", "`, expected `", " expected `", ", there are no "] {
+        let v = format!("ab{q}{MARKER_ID}{q}yz");
+        for text in [
+            o.replacen("default_class = \"confidential\"", &format!("default_class = \"{v}\""), 1),
+            o.replacen("default = \"", &format!("default = \"{v}"), 1),
+            o.replacen("max_distinct_entities = 200", &format!("max_distinct_entities = \"{v}\""), 1),
+            o.replacen("max_bytes = \"50MB\"", &format!("max_bytes = \"{v}\""), 1),
+            o.replacen("declared_on = 2026-11-30", &format!("declared_on = \"{v}\""), 1),
+            o.replacen("default_class = ", &format!("\"{v}\" = 1\ndefault_class = "), 1),
+            o.replacen("default_class = ", &format!("\"{v}\" = 1\n\"{v}\" = 2\ndefault_class = "), 1),
+            o.replacen("default_class = ", &format!("\"{v}\" = 1\n\"{v}\".x = 2\ndefault_class = "), 1),
+            o.replacen("[class.public]", &format!("[class.\"{v}\"]"), 1),
+            o.replacen("severity = \"critical\"", &format!("severity = \"{v}\""), 1),
+            o.replacen("match = { family = [\"sha1\"] }", &format!("match = {{ family = [\"sha1\"], \"{v}\" = 1 }}"), 1),
+            o.replacen("[crypto.mosca]", &format!("[crypto.mosca]\n\"{v}\" = 1"), 1),
+        ] {
+            assert!(text.contains(MARKER_ID), "the case does not place the marker");
+            assert_clean(&refused(&text), MARKER_ID, &v);
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 96);
+}
+
+#[test]
+fn f11_a_table_named_like_a_credential_is_not_repeated_for_its_children() {
+    let t = token();
+    let text = format!("{}\n[\"{t}\"]\nx = \"key {t}\"\n", org());
+    let err = refused(&text);
+    assert!(err.contains("provider-api-key"), "{err}");
+    assert_clean(&err, &t, "a credential-shaped table name");
+}
+
+#[test]
+fn f12_a_long_message_is_scrubbed_in_linear_time() {
+    // The review's key: every quote in it once searched the whole message
+    // again, about 40 s for 1 MiB in a release build.
+    let quotes = "'".repeat(900_000);
+    let start = std::time::Instant::now();
+    let err = refused(&org().replacen("default_class = ", &format!("\"a` {quotes}\" = 1\ndefault_class = "), 1));
+    let took = start.elapsed();
+    assert!(err.chars().count() <= 1024 && !err.contains("''"), "{err}");
+    assert!(took.as_secs() < 30, "{took:?}");
+}
+
+#[test]
+fn f14_a_policy_with_too_many_patterns_is_refused_quickly() {
+    // 924 kB with 80,000 patterns took 1.4 s for every part of a request.
+    let mut text = org();
+    for b in 0..200 {
+        let globs: Vec<String> = (0..256).map(|i| format!("\"{b}-{i}*\"")).collect();
+        text += &format!("\n[[source]]\nid = \"many-{b}\"\nmatch = {{ db = [{}] }}\nclass = \"internal\"\n", globs.join(", "));
+    }
+    let start = std::time::Instant::now();
+    let err = refused(&text);
+    assert!(err.contains("different patterns with a wildcard"), "{err}");
+    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
+#[test]
+fn f15_an_endpoint_and_a_host_have_one_spelling() {
+    for e in [
+        "a.invalid:443/v1/..",
+        "a.invalid:443/v1/../x",
+        "a.invalid:443/./v1",
+        "a.invalid:443/v1/./x",
+        "a.invalid:443//evil",
+        "a.invalid:443//",
+        "a.invalid:443/v1//",
+        "a.invalid:443/v1/\u{202e}x",
+        "a.invalid:443/%2e%2e",
+        "a.invalid:00443",
+        "a.invalid:0443",
+        "a.invalid:+443",
+        "127.1:443",
+        "0x7f.1:443",
+        "0177.0.0.1:443",
+        "2130706433:443",
+        "999.999.999.999:443",
+        "[0:0:0:0:0:0:0:1]:443",
+        "[::0001]:443",
+    ] {
+        assert!(!format::valid_endpoint(e), "{e:?}");
+    }
+    for h in ["127.1", "0x7f.1", "0x7f000001", "2130706433", "999.1.1.1", "1.2.3", "a.1", ""] {
+        assert!(!format::valid_host(h), "{h:?}");
+    }
+    for e in
+        ["a.invalid:443", "a.invalid:443/", "a.invalid:8443/v1", "a.invalid:443/v1/", "a.invalid:443/v1/..x", "10.0.0.1:443", "[::1]:443"]
+    {
+        assert!(format::valid_endpoint(e), "{e:?}");
+    }
+    for h in ["a.invalid", "1a.invalid", "3com", "10.0.0.1", "xn--bcher-kva.invalid"] {
+        assert!(format::valid_host(h), "{h:?}");
+    }
+}
+
+#[test]
+fn f15_a_waiver_longer_than_max_days_is_refused_when_it_is_read() {
+    let waiver = |until: &str| {
+        format!(
+            "\n[[waiver]]\nid = \"long\"\nloosens = \"flow\"\ngrant = {{ outcome = \"allow\" }}\napproved_by = \"T\"\nreason = \"r\"\n\
+             granted_on = 2027-01-01\nuntil = {until}\n"
+        )
+    };
+    let o = org();
+    let max: i64 = o.lines().find_map(|l| l.strip_prefix("max_days = ")).unwrap().parse().unwrap();
+    let day = |n: i64| {
+        let d = time::macros::date!(2027 - 01 - 01) + time::Duration::days(n);
+        format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
+    };
+    format::parse((o.clone() + &waiver(&day(max))).as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+    for until in [day(max + 1), "9999-12-31".to_string()] {
+        let err = refused(&(o.clone() + &waiver(&until)));
+        assert!(err.contains(&format!("more than {max}")) && err.contains("long"), "{err}");
+    }
+}

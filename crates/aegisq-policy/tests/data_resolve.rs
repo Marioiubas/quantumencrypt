@@ -1944,3 +1944,39 @@ fn reference_a_reroute_carries_only_the_transform_flows_as_protections() {
     );
     assert_eq!((d.outcome, d.reroute_to), (format::Outcome::Reroute, Some("internal-llm".to_string())));
 }
+
+#[test]
+fn f14_the_glob_comparisons_of_bindings_are_bounded() {
+    // An org binding with 256 patterns and a project whose bindings list
+    // 15,360 literals: each literal compiled every pattern again, and 105 kB
+    // did not finish in 60 s of a release build.
+    let bind = |id: &str, values: Vec<String>, class: &str| {
+        format!("\n[[source]]\nid = \"{id}\"\nmatch = {{ path = [{}] }}\nclass = \"{class}\"\n", values.join(", "))
+    };
+    let globs = (0..256).map(|i| if i == 255 { "\"m*\"".to_string() } else { format!("\"g{i}-*\"") }).collect();
+    let o = org() + &bind("many-paths", globs, "restricted");
+    let start = std::time::Instant::now();
+    let mut body = String::new();
+    for b in 0..60 {
+        body += &bind(&format!("p{b}"), (0..256).map(|i| format!("\"m{b}-{i}\"")).collect(), "restricted");
+    }
+    // Whether it resolves or is too large to check, it says so soon.
+    let r = resolve::resolve(o.as_bytes(), project(&o, &body).as_bytes());
+    assert!(matches!(r, Ok(_) | Err(ResolveError::TooComplex)), "{:?}", r.err());
+    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
+
+    // 4,000 patterns against 400 bindings of literals: counted as steps, so
+    // refused rather than left running.
+    let mut o = org();
+    for b in 0..15 {
+        o += &bind(&format!("o{b}"), (0..256).map(|i| format!("\"{b}-{i}-*\"")).collect(), "restricted");
+    }
+    let mut body = String::new();
+    for b in 0..200 {
+        body += &bind(&format!("p{b}"), (0..100).map(|i| format!("\"z{b}-{i}\"")).collect(), "restricted");
+    }
+    let start = std::time::Instant::now();
+    let r = resolve::resolve(o.as_bytes(), project(&o, &body).as_bytes());
+    assert!(matches!(r, Ok(_) | Err(ResolveError::TooComplex)), "{:?}", r.err());
+    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
+}
