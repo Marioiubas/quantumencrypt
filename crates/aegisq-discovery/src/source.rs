@@ -835,12 +835,11 @@ fn calls_bare_function(lang: Lang, text: &str, at: Range<usize>) -> bool {
 }
 
 /// The algorithms that rule `c` reads from the match `caps` in `text`.
-/// `window` says that `text` can start anywhere in its line, also in a string.
-fn algorithms_for(c: &Compiled, lang: Lang, text: &str, window: bool, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
+fn algorithms_for(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
     if BARE_RULES.contains(&c.rule.id) && !caps.get(0).is_some_and(|m| calls_bare_function(lang, text, m.range())) {
         return Vec::new();
     }
-    let found = named_algorithms(c, lang, text, window, caps);
+    let found = named_algorithms(c, lang, text, caps);
     let Some((_, recorded)) = NAME_RULES.iter().find(|(id, _)| *id == c.rule.id) else { return found };
     let Some(all) = caps.get(0) else { return found };
     let rest = text[all.end()..].trim_start();
@@ -859,16 +858,16 @@ fn algorithms_for(c: &Compiled, lang: Lang, text: &str, window: bool, caps: &reg
 /// The key size a match captured, if it is one: `4096 / n` is not 4096 bits,
 /// and a number in a comment or a string between the call and its end
 /// (`bits  # TODO key_size=4096`) is no argument. The size is then unknown.
-fn key_size(lang: Lang, text: &str, window: bool, caps: &regex::Captures) -> Option<u32> {
+fn key_size(lang: Lang, text: &str, caps: &regex::Captures) -> Option<u32> {
     let (all, m) = (caps.get(0)?, caps.name("bits").or_else(|| caps.name("bits2"))?);
     let rest = &text[m.end()..];
     let known = !lexical::continues(rest.as_bytes(), lang)
-        && !lexical::in_text(lang, &text[if window { all.start() } else { 0 }..m.start()])
+        && !lexical::in_text(lang, &text[all.start()..m.start()])
         && !lexical::overridden(lang, rest);
     known.then(|| m.as_str().parse().ok()).flatten()
 }
 
-fn named_algorithms(c: &Compiled, lang: Lang, text: &str, window: bool, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
+fn named_algorithms(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
     let get = |n: &str| caps.name(n).map(|m| m.as_str());
     let cap = get("alg").or_else(|| get("alg2"));
     match c.rule.algo {
@@ -878,7 +877,7 @@ fn named_algorithms(c: &Compiled, lang: Lang, text: &str, window: bool, caps: &r
             let s = t.replace("{alg}", cap.unwrap_or(""));
             alg::identify_all(&s).into_iter().map(|a| (a, false)).collect()
         }
-        Algo::RsaBits => vec![(alg::rsa(key_size(lang, text, window, caps)), false)],
+        Algo::RsaBits => vec![(alg::rsa(key_size(lang, text, caps)), false)],
         Algo::EcCurve => cap.map(|c| vec![(alg::ec_public_key(c), false)]).unwrap_or_default(),
         Algo::KeyDependentSignature => {
             let v = cap.map(alg::identify_all).unwrap_or_default();
@@ -1075,7 +1074,7 @@ fn scan_segment(
                     let quoted = c.rule.id == "c.digest" && !seg.excerpt && lexical::in_text(lang, &tight.text[..m.start()]);
                     (!quoted).then_some((r.start, caps))
                 })
-                .flat_map(|(at, caps)| algorithms_for(c, lang, &tight.text, seg.excerpt, &caps).into_iter().map(move |(a, f)| (a, f, at)))
+                .flat_map(|(at, caps)| algorithms_for(c, lang, &tight.text, &caps).into_iter().map(move |(a, f)| (a, f, at)))
                 .collect();
         if algos.is_empty() {
             continue;

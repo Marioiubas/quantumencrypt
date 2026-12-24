@@ -204,7 +204,10 @@ fn a_number_that_is_not_the_argument_is_not_the_size() {
     both("a.py", "k = rsa.generate_private_key(65537, bits  # TODO key_size=4096\n)\n", &["1 RSA"]);
     both("a.py", "k = rsa.generate_private_key(e=f(key_size=4096), key_size=1024)\n", &["1 RSA-1024"]);
     let js = |options: &str| format!("crypto.generateKeyPairSync('rsa', {{ {options} }});\n");
-    both("a.js", &js("modulusLength: process.env.B || 1024, note: 'modulusLength: 4096'"), &["1 RSA"]);
+    let noted = js("modulusLength: process.env.B || 1024, note: 'modulusLength: 4096'");
+    analysed("a.js", &noted, &["1 RSA"]);
+    // Line rules alone also read strings; the key without a size is there.
+    lines_only("a.js", &noted, &["1 RSA", "1 RSA-4096"]);
     both("a.js", &js("modulusLength: 4096, ...options"), &["1 RSA"]);
     both("a.js", &js("modulusLength: 4096 && 1024"), &["1 RSA"]);
     both("a.js", &js("modulusLength: 4096 ? 1024 : 512"), &["1 RSA"]);
