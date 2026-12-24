@@ -20,7 +20,7 @@ The HCL parser behind the Terraform rules (`crates/aegisq-discovery/src/kms/terr
 
 Parsing some expressions took time that doubled with every nesting level, so a small `.tf` file could keep a scan busy without end. The cause was the same in two places: when a later part of a chain failed to parse, the parser went back and ended the chain there, and its caller then parsed that same part again, to the same error. Each place now returns the first error. The places are marked `AegisQ patch`.
 
-The change is meant to alter the time and nothing else: the same input is accepted, with the same tree, or refused, with the same error at the same position. What was checked, and how far, is in [fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md). Nobody independent has reviewed the change.
+The change is meant to alter the time and nothing else: the same input is accepted, with the same tree, or refused, with the same error at the same position. There is one exception: upstream counts the operators of a failed attempt towards its limit of 128 chained operators, so it refuses some nested chains, such as 70 operators within 70, that this copy accepts. The depth of the tree stays within the limit. What was checked, and how far, is in [fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md). Nobody independent has reviewed the change.
 
 ### What this costs
 
