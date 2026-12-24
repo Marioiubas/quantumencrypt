@@ -11,7 +11,7 @@
 //!   library by their GNU symbol version or, without one, by name; PE
 //!   import-table names), matched against the per-library rules in
 //!   [`classify_symbol`];
-//! - read-only data sections, for PEM headers.
+//! - the bytes of the file, for PEM headers.
 //!
 //! A linked library becomes a `binary.linked-library` finding (a CBOM
 //! library component) listing its imports whose algorithm is chosen at
@@ -21,28 +21,38 @@
 //! with low confidence and the note "linked, usage unknown": linking says a
 //! call is possible, not that it is made, nor with which keys.
 //!
-//! A PEM header in read-only data goes through the PEM rules
+//! A PEM header anywhere in the file goes through the PEM rules
 //! (`material::scan_pem_text`) like a PEM file: a private key as its header
 //! line only (the body is never read, so it cannot be decoded or copied:
 //! THREAT_MODEL T32), a certificate or public key as its block. Its evidence
-//! names the section and file offset.
+//! names the section, if it is in one, and the file offset. The whole file is
+//! searched, once, because the section table is only a claim: the loader does
+//! not read it, a packed or stripped file has none, and a crafted one can
+//! list the same bytes a thousand times or not at all.
+//!
+//! A zip archive at the end of the file (a JAR behind a launcher, a
+//! self-extracting archive) is walked as a JAR. Other data after the last
+//! part the headers name, a compressed section and a dynamic table that only
+//! the program headers list are counted as not analysed.
 //!
 //! Bounds (THREAT_MODEL T31): a file is read up to
 //! [`super::Limits::max_artefact_bytes`] (64 MiB; the 2 MiB text cap does not
-//! apply, because only headers, tables and read-only sections are parsed,
-//! never the whole file as text); at most [`MAX_IMPORTS`] library and symbol
-//! entries and [`MAX_PEM_HEADERS`] PEM headers per file, and [`MAX_PEM_BLOCK`]
-//! bytes per certificate block. Compressed sections are not decompressed.
+//! apply, because the file never goes through the text rules); at most
+//! [`MAX_IMPORTS`] library and symbol entries, [`MAX_LIBRARIES`] known
+//! libraries and [`MAX_PEM_HEADERS`] PEM headers per file, and
+//! [`MAX_PEM_BLOCK`] bytes per certificate block.
 //! A file `object` cannot parse is a warning and stays a skipped binary;
 //! malformed tables inside a parsed file are warnings, never panics.
 
-use super::{ArtefactKind, Scanned, Session};
+use super::{archive, jar, ArtefactKind, Scanned, Session};
 use crate::{material, ScanStats};
 use aegisq_core::algorithm::{self as alg, Algorithm};
 use aegisq_core::{AssetKind, Confidence, Finding, LibraryInfo, Location, Usage};
 use object::read::{Import, ImportFlags};
-use object::{Object, ObjectSection, SectionKind};
+use object::{Object, ObjectSection};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::LazyLock;
 
 /// Whether an executable larger than the text size cap is read (see
 /// [`super::ArtefactKind::reads_large_files`]): yes, up to
@@ -51,6 +61,9 @@ pub(crate) const READS_LARGE_FILES: bool = true;
 
 /// Library and imported-symbol entries read per file.
 pub const MAX_IMPORTS: usize = 200_000;
+/// Cryptographic libraries kept per file. A real one links a handful; names
+/// that differ only in a version can be made without end.
+pub const MAX_LIBRARIES: usize = 256;
 /// PEM headers reported per file.
 pub const MAX_PEM_HEADERS: usize = 64;
 /// Bytes from a certificate or public-key header to its END line.
@@ -415,11 +428,16 @@ struct Libraries {
     kind: ArtefactKind,
     order: Vec<String>,
     by_key: BTreeMap<String, Linked>,
+    /// The first library of each family, in the file's order: the only ones
+    /// an import that names no library can go to.
+    first_of_family: Vec<(Family, String)>,
+    /// A library past [`MAX_LIBRARIES`] was left out.
+    capped: bool,
 }
 
 impl Libraries {
     fn new(kind: ArtefactKind) -> Self {
-        Libraries { kind, order: Vec::new(), by_key: BTreeMap::new() }
+        Libraries { kind, order: Vec::new(), by_key: BTreeMap::new(), first_of_family: Vec::new(), capped: false }
     }
 
     /// Record a linked library; returns its key when it is a known one.
@@ -429,7 +447,14 @@ impl Libraries {
         // Windows resolves DLL names without regard to case.
         let name = if self.kind == ArtefactKind::Pe { name.to_ascii_lowercase() } else { name.to_string() };
         if !self.by_key.contains_key(&name) {
+            if self.order.len() >= MAX_LIBRARIES {
+                self.capped = true;
+                return None;
+            }
             self.order.push(name.clone());
+            if !self.first_of_family.iter().any(|(f, _)| *f == family) {
+                self.first_of_family.push((family, name.clone()));
+            }
             let linked = Linked {
                 name: name.clone(),
                 family,
@@ -454,7 +479,7 @@ impl Libraries {
         let key = if import.library().is_empty() {
             // ELF without symbol versions: the first linked library whose
             // rules know the name.
-            self.order.iter().find(|k| classify_symbol(self.by_key[*k].family, symbol).is_some()).cloned()
+            self.first_of_family.iter().find(|(f, _)| classify_symbol(*f, symbol).is_some()).map(|(_, k)| k.clone())
         } else {
             self.link(import.library())
         };
@@ -480,7 +505,7 @@ impl Libraries {
     }
 
     fn into_findings(self, rel_path: &str) -> Vec<Finding> {
-        let Libraries { kind, order, mut by_key } = self;
+        let Libraries { kind, order, mut by_key, .. } = self;
         let mut out = Vec::new();
         for key in order {
             let Some(lib) = by_key.remove(&key) else { continue };
@@ -565,7 +590,8 @@ fn read_imports(file: &object::File<'_>, libs: &mut Libraries, rel_path: &str, s
                 }
             }
         }
-        Err(e) => session.not_analysed(rel_path, 1, format_args!("could not read the linked library list: {e}")),
+        // `object`'s own text may quote the file, so it is not repeated.
+        Err(_) => session.not_analysed(rel_path, 1, "could not read the linked library list"),
     }
     match file.imports() {
         Ok(entries) => {
@@ -581,13 +607,16 @@ fn read_imports(file: &object::File<'_>, libs: &mut Libraries, rel_path: &str, s
                 }
             }
         }
-        Err(e) => session.not_analysed(rel_path, 1, format_args!("could not read the imported symbols: {e}")),
+        Err(_) => session.not_analysed(rel_path, 1, "could not read the imported symbols"),
     }
     if malformed > 0 {
         session.not_analysed(rel_path, malformed, format_args!("{malformed} malformed library or import entries skipped"));
     }
     if capped {
         session.not_analysed(rel_path, 1, format_args!("stopped after {max_imports} library and import entries"));
+    }
+    if libs.capped {
+        session.not_analysed(rel_path, 1, format_args!("stopped after {MAX_LIBRARIES} cryptographic libraries"));
     }
 }
 
@@ -604,70 +633,186 @@ fn pem_label(rest: &[u8]) -> Option<&str> {
     ok.then(|| std::str::from_utf8(label).ok()).flatten()
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
+/// `-----BEGIN ` and the END lines of the blocks read here. (A regular
+/// expression of plain text is searched for as fast as memory is read.)
+static MARKS: LazyLock<[regex::bytes::Regex; 4]> = LazyLock::new(|| {
+    ["-----BEGIN ", "-----END CERTIFICATE-----", "-----END PUBLIC KEY-----", "-----END RSA PUBLIC KEY-----"]
+        .map(|mark| regex::bytes::Regex::new(mark).expect("plain text"))
+});
 
-/// The text a PEM header at `start` of `data` is scanned as: the header
-/// line alone for a private key (its body is never read), the whole block
-/// for a certificate or public key (up to [`MAX_PEM_BLOCK`] bytes), nothing
-/// for other labels.
-fn pem_text<'a>(data: &'a [u8], start: usize, label: &str, header: &'a str) -> Option<&'a str> {
-    if label.ends_with("PRIVATE KEY") {
-        return Some(header);
-    }
-    if !matches!(label, "CERTIFICATE" | "PUBLIC KEY" | "RSA PUBLIC KEY") {
-        return None;
-    }
-    let end = format!("-----END {label}-----");
-    let window = &data[start..data.len().min(start.saturating_add(MAX_PEM_BLOCK))];
-    let stop = find(window, end.as_bytes())? + end.len();
-    std::str::from_utf8(&window[..stop]).ok()
-}
+/// The end of the next END line of each kind, searched forward once however
+/// many headers have none: `bytes[..searched]` holds no other.
+#[derive(Default)]
+struct Ends([Option<usize>; 3], [usize; 3]);
 
-/// PEM headers in the read-only data sections of `file`, through the PEM
-/// rules; at most `max_headers`.
-fn pem_findings(file: &object::File<'_>, rel_path: &str, session: &mut Session, max_headers: usize) -> Vec<Finding> {
-    const BEGIN: &[u8] = b"-----BEGIN ";
-    let mut out = Vec::new();
-    let mut seen = 0usize;
-    for section in file.sections() {
-        if !matches!(section.kind(), SectionKind::ReadOnlyData | SectionKind::ReadOnlyString | SectionKind::ReadOnlyDataWithRel) {
-            continue;
-        }
-        let Ok(data) = section.data() else {
-            session.not_analysed(rel_path, 1, "a read-only section lies outside the file; not searched for PEM headers");
-            continue;
+impl Ends {
+    /// The end of the first END line for `label` after `start`.
+    fn after(&mut self, bytes: &[u8], start: usize, label: &str) -> Option<usize> {
+        let kind = match label {
+            "CERTIFICATE" => 0,
+            "PUBLIC KEY" => 1,
+            "RSA PUBLIC KEY" => 2,
+            _ => return None,
         };
-        let name = section_label(section.name_bytes().ok());
-        let base = section.file_range().map_or(0, |(offset, _)| offset);
-        let mut from = 0usize;
-        while let Some(i) = find(&data[from..], BEGIN) {
-            let start = from + i;
-            from = start + BEGIN.len();
-            let Some(label) = pem_label(&data[from..]) else { continue };
-            let header = format!("-----BEGIN {label}-----");
-            let Some(text) = pem_text(data, start, label, &header) else { continue };
-            if seen == max_headers {
-                session.not_analysed(rel_path, 1, format_args!("stopped after {max_headers} PEM headers"));
-                return out;
-            }
-            seen += 1;
-            let offset = base.saturating_add(start as u64);
-            for mut f in material::scan_pem_text(rel_path, text, session.now) {
-                f.location.line = None;
-                let evidence = format!("{name} at offset 0x{offset:x}: {}", f.evidence);
-                out.push(f.with_evidence(&evidence));
-            }
+        let (found, searched) = (&mut self.0[kind], &mut self.1[kind]);
+        if found.is_none_or(|end| end <= start) && *searched < bytes.len() {
+            let from = start.max(*searched);
+            *found = MARKS[kind + 1].find_at(bytes, from).map(|m| m.end());
+            *searched = found.unwrap_or(bytes.len());
+        }
+        found.filter(|&end| end > start)
+    }
+}
+
+/// PEM headers in the binary file `bytes`, through the PEM rules; at most
+/// `max_headers`. `place` names where an offset is.
+fn pem_findings(
+    place: &dyn Fn(u64) -> Option<String>,
+    bytes: &[u8],
+    rel_path: &str,
+    session: &mut Session,
+    max_headers: usize,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let (mut seen, mut from) = (0usize, 0usize);
+    let mut ends = Ends::default();
+    while let Some(begin) = MARKS[0].find_at(bytes, from) {
+        let start = begin.start();
+        from = begin.end();
+        let Some(label) = pem_label(&bytes[from..]) else { continue };
+        let header = format!("-----BEGIN {label}-----");
+        // The header line alone for a private key (its body is never read),
+        // the whole block for a certificate or public key, nothing for others.
+        let text = if label.ends_with("PRIVATE KEY") {
+            Some(header.as_str())
+        } else {
+            let end = ends.after(bytes, start, label).filter(|end| end - start <= MAX_PEM_BLOCK);
+            end.and_then(|end| std::str::from_utf8(&bytes[start..end]).ok())
+        };
+        let Some(text) = text else { continue };
+        if seen == max_headers {
+            session.not_analysed(rel_path, 1, format_args!("stopped after {max_headers} PEM headers"));
+            return out;
+        }
+        seen += 1;
+        let place = place(start as u64).map(|name| name + " ").unwrap_or_default();
+        for mut f in material::scan_pem_text(rel_path, text, session.now) {
+            f.location.line = None;
+            let evidence = format!("{place}at offset 0x{start:x}: {}", f.evidence);
+            out.push(f.with_evidence(&evidence));
         }
     }
     out
 }
 
-/// Scan an ELF or PE file (`kind` says which). `None`: not handled (too
-/// large, or not a file `object` can parse; both are warnings).
-pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], _stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
-    scan_with(kind, rel_path, bytes, session, MAX_IMPORTS, MAX_PEM_HEADERS)
+/// PEM headers in a binary file of a format that is not read otherwise.
+pub(crate) fn pem_in_binary(rel_path: &str, bytes: &[u8], session: &mut Session) -> Vec<Finding> {
+    pem_findings(&|_| None, bytes, rel_path, session, MAX_PEM_HEADERS)
+}
+
+/// An unsigned integer of `size` bytes at `at`.
+fn uint(b: &[u8], at: u64, size: usize, big_endian: bool) -> Option<u64> {
+    let at = usize::try_from(at).ok()?;
+    let b = b.get(at..at.checked_add(size)?)?;
+    let add = |n: u64, x: &u8| (n << 8) | u64::from(*x);
+    Some(if big_endian { b.iter().fold(0, add) } else { b.iter().rev().fold(0, add) })
+}
+
+/// What an ELF file's header tables say, read apart from `object`, which
+/// reads the dynamic table through the section headers only.
+#[derive(Default)]
+struct ElfTables {
+    /// Where the dynamic table is: by the program headers, which the loader
+    /// uses, and by the section headers.
+    loaded_dynamic: Option<u64>,
+    section_dynamic: Option<u64>,
+    /// Allocated sections stored compressed.
+    compressed: usize,
+    /// The end of the two header tables.
+    end: u64,
+}
+
+fn elf_tables(b: &[u8]) -> Option<ElfTables> {
+    let (wide, big) = (*b.get(4)? == 2, *b.get(5)? == 2);
+    let word = if wide { 8 } else { 4 };
+    let int = |at: u64, size: usize| uint(b, at, size, big);
+    let at = |wide_at: u64, narrow_at: u64| if wide { wide_at } else { narrow_at };
+    let (phoff, shoff) = (int(at(32, 28), word)?, int(at(40, 32), word)?);
+    let (phentsize, phnum) = (int(at(54, 42), 2)?, int(at(56, 44), 2)?);
+    let (shentsize, mut shnum) = (int(at(58, 46), 2)?, int(at(60, 48), 2)?);
+    if shnum == 0 && shoff > 0 {
+        // More than 65,279 sections: the count is in the first one's size.
+        shnum = int(shoff.checked_add(at(32, 20))?, word).unwrap_or(0);
+    }
+    let mut t = ElfTables { end: phoff.saturating_add(phentsize * phnum), ..ElfTables::default() };
+    for i in 0..phnum {
+        let h = phoff.saturating_add(i * phentsize);
+        let size = int(h.saturating_add(at(32, 16)), word).unwrap_or(0);
+        if int(h, 4) == Some(2) && size > 0 {
+            t.loaded_dynamic = int(h.saturating_add(at(8, 4)), word);
+        }
+    }
+    if shoff > 0 && shentsize > 0 {
+        t.end = t.end.max(shoff.saturating_add(shentsize.saturating_mul(shnum)));
+        // The table lies in the file, so its length bounds the loop.
+        for i in 0..shnum.min(b.len() as u64 / shentsize) {
+            let h = shoff.saturating_add(i * shentsize);
+            let Some(kind) = int(h.saturating_add(4), 4) else { break };
+            if kind == 6 {
+                t.section_dynamic = int(h.saturating_add(at(24, 16)), word);
+            }
+            // SHF_ALLOC and SHF_COMPRESSED.
+            let flags = int(h.saturating_add(8), word).unwrap_or(0);
+            t.compressed += usize::from(flags & 0x802 == 0x802);
+        }
+    }
+    Some(t)
+}
+
+/// The end of what a PE file's headers name outside its sections: the COFF
+/// symbols with their string table, and the certificates of its signature.
+fn pe_end(b: &[u8]) -> Option<u64> {
+    let int = |at: u64, size: usize| uint(b, at, size, false);
+    let coff = int(0x3c, 4)? + 4;
+    let mut end = 0;
+    let (symbols, count) = (int(coff + 8, 4)?, int(coff + 12, 4)?);
+    if symbols > 0 {
+        let strings = symbols + 18 * count;
+        end = strings + int(strings, 4).unwrap_or(0);
+    }
+    let optional = coff + 20;
+    let directories = optional + if int(optional, 2)? == 0x20b { 112 } else { 96 };
+    if int(directories - 4, 4)? > 4 {
+        end = end.max(int(directories + 32, 4)? + int(directories + 36, 4)?);
+    }
+    Some(end)
+}
+
+/// The data after the last part of the file that its headers name.
+fn overlay(kind: ArtefactKind, file: &object::File<'_>, bytes: &[u8], tables_end: u64) -> Range<usize> {
+    use object::ObjectSegment;
+    let sections = file.sections().filter_map(|s| s.file_range());
+    let ends = sections.chain(file.segments().map(|s| s.file_range())).map(|(at, size)| at.saturating_add(size));
+    let end = ends.max().unwrap_or(0).max(tables_end).max(if kind == ArtefactKind::Pe { pe_end(bytes).unwrap_or(0) } else { 0 });
+    usize::try_from(end).map_or(bytes.len(), |end| end.min(bytes.len()))..bytes.len()
+}
+
+/// Scan an ELF or PE file (`kind` says which), and a zip archive appended to
+/// it. `None`: not handled (too large, or not a file `object` can parse; both
+/// are warnings).
+pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session) -> Option<Scanned> {
+    let own = scan_with(kind, rel_path, bytes, session, MAX_IMPORTS, MAX_PEM_HEADERS);
+    if !archive::ends_with_zip(bytes) {
+        return own;
+    }
+    let appended = jar::scan_appended(rel_path, bytes, stats, session);
+    match (own, appended) {
+        (Some(mut own), Some(appended)) => {
+            session.keep(&mut own.findings, appended.findings);
+            Some(own)
+        }
+        (own, appended) => own.or(appended),
+    }
 }
 
 fn scan_with(
@@ -685,15 +830,39 @@ fn scan_with(
     let what = if kind == ArtefactKind::Elf { "ELF" } else { "PE" };
     let file = match object::File::parse(bytes) {
         Ok(file) => file,
-        Err(e) => {
-            session.not_analysed(rel_path, 1, format_args!("not a readable {what} file ({e}); skipped"));
+        Err(_) => {
+            session.not_analysed(rel_path, 1, format_args!("not a readable {what} file; skipped"));
             return None;
         }
     };
     let mut libs = Libraries::new(kind);
     read_imports(&file, &mut libs, rel_path, session, max_imports);
     let mut findings = libs.into_findings(rel_path);
-    findings.extend(pem_findings(&file, rel_path, session, max_headers));
+    // By start, so that an offset is looked up without walking them all.
+    let mut sections: Vec<_> = file.sections().filter_map(|s| s.file_range().map(|range| (range, s.index()))).collect();
+    sections.sort_unstable_by_key(|(range, _)| *range);
+    let place = |offset: u64| {
+        let nearest = sections[..sections.partition_point(|((at, _), _)| *at <= offset)].last();
+        let nearest = nearest.filter(|((at, size), _)| offset - at < *size);
+        let section = nearest.and_then(|(_, index)| file.section_by_index(*index).ok());
+        Some(section.map_or_else(|| "(no section)".to_string(), |s| section_label(s.name_bytes().ok())))
+    };
+    findings.extend(pem_findings(&place, bytes, rel_path, session, max_headers));
+    let tables = if kind == ArtefactKind::Elf { elf_tables(bytes).unwrap_or_default() } else { ElfTables::default() };
+    if tables.loaded_dynamic.is_some() && tables.loaded_dynamic != tables.section_dynamic {
+        session.not_analysed(rel_path, 1, "the section headers do not list the dynamic table that is loaded: linked libraries not read");
+    }
+    if tables.compressed > 0 {
+        session.not_analysed(rel_path, tables.compressed, format_args!("{} compressed sections were not read", tables.compressed));
+    }
+    let rest = overlay(kind, &file, bytes, tables.end);
+    if bytes[rest.clone()].iter().any(|&b| b != 0) && !archive::ends_with_zip(bytes) {
+        session.not_analysed(
+            rel_path,
+            1,
+            format_args!("{} bytes after the end of the {what} file were searched for PEM headers only", rest.len()),
+        );
+    }
     Some(Scanned { kind: kind.label(), findings })
 }
 

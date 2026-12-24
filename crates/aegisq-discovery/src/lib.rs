@@ -320,7 +320,8 @@ pub const LANGUAGES_WITH_RULES: &[&str] = &["c", "csharp", "go", "javascript", "
 impl ScanStats {
     /// Add an archive member's coverage failures (`member`, the stats it
     /// was scanned with) to this scan's: its language when AegisQ has no
-    /// rules for it, and a syntax-analysis fallback. Its other counts
+    /// rules for it, a syntax-analysis fallback, content that was not read,
+    /// and a binary or Terraform state that is out of scope. Its other counts
     /// describe the member, not the files of the scan, and are not added.
     pub(crate) fn add_member_failures(&mut self, member: &ScanStats) {
         for (lang, n) in &member.unsupported_languages {
@@ -328,6 +329,10 @@ impl ScanStats {
         }
         self.syntax_fallbacks += member.syntax_fallbacks;
         self.skipped_unreadable += member.skipped_unreadable;
+        // Not failures, but out of the scan's scope as they are on disk.
+        self.skipped_binary += member.skipped_binary;
+        self.skipped_excluded += member.skipped_tfstate;
+        self.skipped_tfstate += member.skipped_tfstate;
         for (format, n) in &member.unread_archives {
             *self.unread_archives.entry(format.clone()).or_default() += n;
         }
@@ -705,18 +710,18 @@ fn scan_bytes_xref(
     }
 
     // A class file on disk, as in a JAR: its string constants (C31).
-    match binary::jar::class_file(rel_path, bytes, session) {
-        Some(Ok(found)) => {
-            stats.files_scanned += 1;
-            *stats.by_kind.entry("class-file".into()).or_default() += 1;
-            return found;
+    if let Some((found, unread)) = binary::jar::class_file(rel_path, bytes, session) {
+        match unread {
+            Some(why) => {
+                stats.skipped_unreadable += 1;
+                session.warn(rel_path, why);
+            }
+            None => {
+                stats.files_scanned += 1;
+                *stats.by_kind.entry("class-file".into()).or_default() += 1;
+            }
         }
-        Some(Err(why)) => {
-            stats.skipped_unreadable += 1;
-            session.warn(rel_path, why);
-            return out;
-        }
-        None => {}
+        return found;
     }
 
     let looks_pem = bytes.starts_with(b"-----") || bytes.windows(11).take(4096).any(|w| w == b"-----BEGIN ");
@@ -751,13 +756,26 @@ fn scan_bytes_xref(
         );
         return out;
     }
+    // A file or member read past the text cap because it looked like an
+    // artefact, and is not one: its first bytes are no reason to give the
+    // text rules more than they take from any other file.
+    let max_text = if session.depth == 0 { session.max_text_bytes } else { session.budget.limits().max_text_member_bytes };
+    if bytes.len() as u64 > max_text && binary::sniff(bytes).is_some() {
+        if session.not_analysed == counted {
+            let e = binary::LimitExceeded::Size { limit: max_text, size: bytes.len() as u64 };
+            session.not_analysed(rel_path, 1, e);
+        }
+        return out;
+    }
     let utf16 = utf16_text(bytes);
     // One NUL byte does not make an SSH key file a binary: OpenSSH reads its
     // other lines (C34).
     let ssh_keys = || is_ssh_key_file(file_name) && material::has_ssh_key(&String::from_utf8_lossy(bytes));
     if utf16.is_none() && is_binary(bytes) && !ssh_keys() {
         stats.skipped_binary += 1;
-        return out;
+        // Nothing else is read from it, but a NUL byte must not hide a key
+        // that OpenSSL still finds.
+        return binary::elf_pe::pem_in_binary(rel_path, bytes, session);
     }
     let text = utf16.map_or_else(|| String::from_utf8_lossy(bytes), std::borrow::Cow::Owned);
 
@@ -974,6 +992,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
     session.honor_suppressions = opts.honor_suppressions;
     session.include_tfstate = opts.include_tfstate;
+    session.max_text_bytes = opts.max_file_bytes;
     session.ai = ai;
     let mut ai_assets = Vec::new();
     let mut xref = source::CrossFile::default();
@@ -1025,11 +1044,12 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
         stats.files_seen += 1;
         if take_kms_export(&mut exports, &entry.path) {
             let read = read_kms_export(&entry.path, &rel, opts, &mut stats, &mut session);
-            warnings.append(&mut session.warnings);
             if let Some(found) = read {
-                findings.extend(found);
+                session.report(&rel, &mut findings, found);
+                warnings.append(&mut session.warnings);
                 return;
             }
+            warnings.append(&mut session.warnings);
         }
         if excludes.is_match(&rel) {
             stats.skipped_excluded += 1;
@@ -1080,12 +1100,13 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
                 if opts.honor_suppressions && !found.is_empty() && session.handled == handled {
                     stats.suppressed += suppress::apply(&decoded_text(&bytes), &mut found);
                 }
-                findings.extend(found);
+                session.report(&rel, &mut findings, found);
                 let mut assets = std::mem::take(&mut session.ai_assets);
                 if opts.honor_suppressions && !assets.is_empty() && session.handled == handled {
                     suppress::apply_ai(&decoded_text(&bytes), &mut assets);
                 }
-                ai_assets.append(&mut assets);
+                session.report(&rel, &mut ai_assets, assets);
+                warnings.append(&mut session.warnings);
             }
         }
     });
@@ -1094,7 +1115,8 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanResult, 
     // `experimental-helpers` only), once every file has been read.
     let across = xref.follow(&findings, opts.honor_suppressions);
     stats.suppressed += across.iter().filter(|f| f.suppressed.is_some()).count();
-    findings.extend(across);
+    session.report("helpers called across files", &mut findings, across);
+    warnings.append(&mut session.warnings);
     stats.artefact_parts_not_analysed += session.not_analysed;
 
     Ok((ScanResult { root: root.to_path_buf(), findings, stats, warnings }, ai_assets))
@@ -1111,6 +1133,7 @@ pub fn scan_kms_exports(opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     let mut warnings = Vec::new();
     let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
     read_kms_exports(exports.iter(), opts, &mut stats, &mut session, &mut findings, &mut warnings);
+    stats.artefact_parts_not_analysed += session.not_analysed;
     Ok(ScanResult { root, findings, stats, warnings })
 }
 
@@ -1162,7 +1185,8 @@ fn read_kms_exports<'a>(
 ) {
     for x in exports {
         stats.files_seen += 1;
-        findings.extend(read_kms_export(&x.canonical, &x.display, opts, stats, session).unwrap_or_default());
+        let found = read_kms_export(&x.canonical, &x.display, opts, stats, session).unwrap_or_default();
+        session.report(&x.display, findings, found);
         warnings.append(&mut session.warnings);
     }
 }
@@ -1472,8 +1496,10 @@ mod tests {
             let mut session = binary::Session::new(OffsetDateTime::UNIX_EPOCH, true, binary::Limits::default());
             let found = scan_bytes_in(name, &bytes, &mut stats, &mut session);
             assert_eq!(session.recognised, 1, "{name}: the hook saw it");
-            // Bare headers that their modules cannot read: a skipped binary file.
-            assert!(found.is_empty(), "{name}: {found:?}");
+            // Bare headers that their modules cannot read: a skipped binary
+            // file, searched for PEM headers only (the zip sample has one).
+            let found: Vec<&str> = found.iter().map(|f| f.detector.as_str()).collect();
+            assert_eq!(found, if name == "app.jar" { vec!["pem.private-key"] } else { vec![] }, "{name}");
             assert_eq!(stats.skipped_binary, 1, "{name}");
             assert_eq!(stats.files_scanned, 0, "{name}");
         }
@@ -1496,7 +1522,7 @@ mod tests {
         let r = scan(root, &ScanOptions::default()).unwrap();
         // 07-04 reads Terraform and 07-05 cloud CLI exports: one key each.
         let found: Vec<(&str, &str)> = r.findings.iter().map(|f| (f.location.path.as_str(), f.detector.as_str())).collect();
-        assert_eq!(found, [("key.json", "kms-cli.aws"), ("main.tf", "terraform.aws_kms_key")]);
+        assert_eq!(found, [("app.jar", "pem.private-key"), ("key.json", "kms-cli.aws"), ("main.tf", "terraform.aws_kms_key")]);
         // The zip sample is a bare local header (07-01 reads zip archives),
         // the ELF and PE samples are bare headers (07-02 reads executables),
         // and the tar and gzip samples are a header without a checksum and a

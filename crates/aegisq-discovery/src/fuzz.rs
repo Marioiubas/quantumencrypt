@@ -416,8 +416,8 @@ fn check_syntax_scan(grammar: ast::Grammar, name: &str, data: &[u8]) {
         assert!(findings.len() == 1 && findings[0].detector == "jar.keystore" && findings[0].location.line.is_none(), "{findings:?}");
         return;
     }
-    let session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
-    if crate::binary::jar::class_file(name, data, &session).is_some() {
+    let mut session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
+    if crate::binary::jar::class_file(name, data, &mut session).is_some() {
         check_jar_findings(&findings);
         for f in &findings {
             assert!(f.location.line.is_none(), "class-file finding with a line: {f:?}");
@@ -440,6 +440,8 @@ const JAR_LIMITS: binary::Limits = binary::Limits {
     max_depth: 3,
     max_text_member_bytes: 256 * 1024,
     max_artefact_bytes: 4 * 1024 * 1024,
+    max_findings_per_artefact: 500,
+    max_findings: 5_000,
 };
 
 /// The in-memory zip walker and the JAR member rules (`binary::jar`): class
@@ -450,7 +452,7 @@ pub fn fuzz_jar(data: &[u8]) {
     session.honor_suppressions = true;
     if data.starts_with(&[0xca, 0xfe, 0xba, 0xbe]) {
         if let Ok(pool) = binary::jar::ConstantPool::parse(data) {
-            check_jar_findings(&binary::jar::class_findings("fuzz.jar!A.class", &pool, &session));
+            check_jar_findings(&binary::jar::class_findings("fuzz.jar!A.class", &pool));
         }
     }
     let mut stats = ScanStats::default();
@@ -459,7 +461,8 @@ pub fn fuzz_jar(data: &[u8]) {
     assert_eq!(session.depth, 0, "depth restored after the walk");
     assert!(session.budget.decompressed() <= JAR_LIMITS.max_decompressed_bytes);
     check_warnings(&session.warnings, "fuzz.jar", &String::from_utf8_lossy(data));
-    if session.handled > 0 {
+    // An executable's own findings are the file's, not a member's.
+    if session.handled > 0 && !matches!(binary::sniff(data), Some(binary::ArtefactKind::Elf | binary::ArtefactKind::Pe)) {
         for f in &findings {
             let p = &f.location.path;
             assert!(p.starts_with("fuzz.jar!"), "member finding outside the archive: {p:?}");
@@ -508,11 +511,12 @@ fn check_jar_findings(findings: &[Finding]) {
         let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
         match f.detector.as_str() {
             "pem.private-key" => {
-                // The header line; from an executable member (binary::elf_pe),
-                // after `<section> at offset 0x<hex>: `.
+                // The header line; from a binary member (binary::elf_pe),
+                // after `<section> at offset 0x<hex>: `, the section only in
+                // an executable.
                 let header = match e.find("-----BEGIN ") {
                     Some(0) => e.as_str(),
-                    Some(i) if e[..i].contains(" at offset 0x") && e[..i].ends_with(": ") => &e[i..],
+                    Some(i) if e[..i].contains("at offset 0x") && e[..i].ends_with(": ") => &e[i..],
                     _ => panic!("evidence {e:?}"),
                 };
                 assert!(header.ends_with("PRIVATE KEY-----") && header.matches("-----").count() == 2, "evidence {e:?}");
@@ -949,8 +953,8 @@ mod tests {
 
     #[test]
     fn entry_points_accept_empty_and_arbitrary_input() {
-        let session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
-        assert_eq!(crate::binary::jar::class_file("A.class", CLASS, &session).unwrap().unwrap().len(), 1);
+        let mut session = crate::binary::Session::new(NOW, false, JAR_LIMITS);
+        assert_eq!(crate::binary::jar::class_file("A.class", CLASS, &mut session).unwrap().0.len(), 1);
         for data in [
             &b""[..],
             b"\0",
