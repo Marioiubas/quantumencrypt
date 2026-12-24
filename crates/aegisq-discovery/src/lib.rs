@@ -971,6 +971,11 @@ fn scan_bytes_xref(
             None => None,
         };
         let mut scanned = source::scan_source_full(lang, rel_path, code, analysis.as_ref());
+        if scanned.incomplete {
+            unread = true;
+            session
+                .warn(rel_path, "not every imported name was followed on every line: there are too many, or they stand for too much text");
+        }
         let resolved: std::collections::BTreeSet<usize> = scanned.findings.iter().filter_map(|f| f.location.line).collect();
         let mut selections = source::dynamic::scan(lang, rel_path, code, analysis.as_ref(), &resolved);
         if let Some(n) = &nb {

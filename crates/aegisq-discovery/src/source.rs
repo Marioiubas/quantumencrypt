@@ -9,11 +9,11 @@
 
 use aegisq_core::algorithm::{self as alg, Algorithm, Family, Primitive};
 use aegisq_core::{AssetKind, Confidence, Finding, Location, Usage};
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
@@ -77,6 +77,8 @@ pub(crate) enum Algo {
     EcCurve,
     /// An OpenSSL list of TLS groups in the `list` capture group.
     GroupList,
+    /// An OpenSSL list of TLS cipher suites in the `list` capture group.
+    CipherList,
     /// Like `Capture`, but a bare hash means "signature chosen by the key".
     KeyDependentSignature,
 }
@@ -124,6 +126,22 @@ macro_rules! rule {
 #[allow(unused_imports)] // For the grammar rule tables in crate::ast.
 pub(crate) use rule;
 
+/// Text with any parentheses in it closed, up to three deep: what stands before
+/// an argument of a call that is matched by its name, so that
+/// `new(key.encode("utf-8"), MODE_ECB)` is read to its end and
+/// `keygen(f(key_size=1), n)` does not lend its number to the outer call.
+macro_rules! args {
+    () => {
+        r"(?:[^()]|\((?:[^()]|\([^()]*\))*\))*?"
+    };
+}
+/// One such argument, up to its comma.
+macro_rules! arg {
+    () => {
+        r"(?:[^(),]|\((?:[^()]|\([^()]*\))*\))*,"
+    };
+}
+
 fn rsa_unknown() -> Algorithm {
     alg::rsa(None)
 }
@@ -154,7 +172,14 @@ fn ml_kem_unknown() -> Algorithm {
 /// algorithm family wins.
 static RULES: &[Rule] = &[
     // ---------------- Python (cryptography, PyCryptodome, stdlib, PyJWT) ----
-    rule!("py.crypto.rsa.keygen.bits", PY, r"rsa\.generate_private_key\([^)]*key_size\s*=\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!(
+        "py.crypto.rsa.keygen.bits",
+        PY,
+        concat!(r"rsa\.generate_private_key\(", args!(), r"\bkey_size\s*=\s*(?P<bits>\d{3,5})"),
+        Algo::RsaBits,
+        UNK,
+        H
+    ),
     rule!("py.crypto.rsa.keygen", PY, r"rsa\.generate_private_key\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("py.crypto.rsa.oaep", PY, r"padding\.OAEP\(", Algo::Fixed(rsa_unknown), KEX, M),
     // PSS is a signature padding only; PKCS1v15 pads RSA signatures and RSA
@@ -191,7 +216,11 @@ static RULES: &[Rule] = &[
     rule!(
         "py.hmac.hash",
         PY,
-        r#"\bhmac\.(?:new|digest)\([^)]*?(?:hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512)\b|['"](?P<alg2>md5|sha1|sha224|sha256|sha384|sha512)['"])"#,
+        concat!(
+            r"\bhmac\.(?:new|digest)\(",
+            args!(),
+            r#"(?:hashlib\.(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_384|sha3_512)\b|['"](?P<alg2>md5|sha1|sha224|sha256|sha384|sha512)['"])"#
+        ),
         Algo::Template("hmac-{alg}"),
         INT,
         H
@@ -233,10 +262,36 @@ static RULES: &[Rule] = &[
     rule!("py.pycryptodome.rsa.unsized", PY, r"\bRSA\.generate\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("py.pycryptodome.pkcs1", PY, r"PKCS1_(?:OAEP|v1_5)\.new\(", Algo::Fixed(rsa_unknown), KEX, H),
     rule!("py.pycryptodome.ecc", PY, r#"ECC\.generate\(\s*curve\s*=\s*['"](?P<alg>[\w-]+)['"]"#, Algo::EcCurve, UNK, H),
-    rule!("py.pycryptodome.aes.ecb", PY, r"AES\.new\([^)]*MODE_ECB", Algo::Fixed(aes_ecb), ENC, H),
-    rule!("py.pycryptodome.aes", PY, r"AES\.new\([^)]*MODE_(?P<alg>GCM|CBC|CTR|CCM|CFB|OFB|EAX|SIV)", Algo::Template("aes-{alg}"), ENC, H),
+    rule!("py.pycryptodome.aes.ecb", PY, concat!(r"AES\.new\(", args!(), "MODE_ECB"), Algo::Fixed(aes_ecb), ENC, H),
+    rule!(
+        "py.pycryptodome.aes",
+        PY,
+        concat!(r"AES\.new\(", args!(), "MODE_(?P<alg>GCM|CBC|CTR|CCM|CFB|OFB|EAX|SIV)"),
+        Algo::Template("aes-{alg}"),
+        ENC,
+        H
+    ),
     rule!("py.pycryptodome.des", PY, r"\b(?P<alg>DES3|DES|ARC4|Blowfish)\.new\(", Algo::Capture, ENC, H),
-    rule!("py.jwt", PY, r#"jwt\.encode\([^)]*algorithm\s*=\s*['"](?P<alg>\w+)['"]"#, Algo::Capture, AUTH, H),
+    rule!("py.pycryptodome.rc2", PY, r"\bARC2\.new\(", Algo::Template("rc2"), ENC, H),
+    rule!(
+        "py.pycryptodome.hash",
+        PY,
+        r"\b(?P<alg>MD2|MD4|MD5|SHA|SHA1|SHA224|SHA256|SHA384|SHA512|RIPEMD160)\.new\(",
+        Algo::Capture,
+        INT,
+        H
+    ),
+    rule!(
+        "py.pycryptodome.hmac.hash",
+        PY,
+        concat!(r"\bHMAC\.new\(", args!(), r"\b(?P<alg>MD5|SHA|SHA1|SHA224|SHA256|SHA384|SHA512)\s*[,)]"),
+        Algo::Template("hmac-{alg}"),
+        INT,
+        H
+    ),
+    rule!("py.pycryptodome.hmac", PY, r"\bHMAC\.new\(", Algo::Template("hmac"), INT, M),
+    rule!("py.ssl.ciphers", PY, r#"\.set_ciphers\(\s*['"](?P<list>[^'"]+)['"]"#, Algo::CipherList, UNK, H),
+    rule!("py.jwt", PY, concat!(r"jwt\.encode\(", args!(), r#"algorithm\s*=\s*['"](?P<alg>\w+)['"]"#), Algo::Capture, AUTH, H),
     rule!("py.paramiko", PY, r"paramiko\.(?P<alg>RSAKey|ECDSAKey|Ed25519Key|DSSKey)", Algo::Capture, AUTH, M),
     rule!("py.oqs.kem", PY, r#"oqs\.KeyEncapsulation\(\s*['"](?P<alg>[\w+-]+)['"]"#, Algo::Capture, KEX, H),
     rule!("py.oqs.sig", PY, r#"oqs\.Signature\(\s*['"](?P<alg>[\w+-]+)['"]"#, Algo::Capture, AUTH, H),
@@ -258,11 +313,13 @@ static RULES: &[Rule] = &[
     rule!("jvm.keypairgen", JVM, r#"KeyPairGenerator\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, UNK, H),
     rule!("jvm.keygen", JVM, r#"KeyGenerator\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, ENC, M),
     rule!("jvm.digest", JVM, r#"MessageDigest\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, INT, H),
+    // Password-based encryption names its digest and cipher.
+    rule!("jvm.secretkeyfactory", JVM, r#"SecretKeyFactory\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, UNK, H),
     rule!("jvm.mac", JVM, r#"Mac\.getInstance\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, INT, H),
     rule!(
         "jvm.cipher.unwrap",
         JVM,
-        r#"\.unwrap\([^)]*?"(?P<alg>[^"]+)"\s*,\s*Cipher\.(?:SECRET|PRIVATE|PUBLIC)_KEY\b"#,
+        concat!(r"\.unwrap\(", args!(), r#""(?P<alg>[^"]+)"\s*,\s*Cipher\.(?:SECRET|PRIVATE|PUBLIC)_KEY\b"#),
         Algo::Capture,
         UNK,
         M
@@ -273,7 +330,7 @@ static RULES: &[Rule] = &[
     rule!("jvm.jjwt", JVM, r"SignatureAlgorithm\.(?P<alg>RS\d{3}|PS\d{3}|ES\d{3}|HS\d{3})", Algo::Capture, AUTH, H),
     rule!("jvm.web3j", JVM, r"Sign\.signMessage\(|TransactionEncoder\.signMessage\(|Credentials\.create\(", Algo::Fixed(ecdsa_k1), TX, M),
     // ---------------- Go -------------------------------------------------------
-    rule!("go.rsa.keygen", GO, r"rsa\.GenerateKey\([^,]+,\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("go.rsa.keygen", GO, concat!(r"rsa\.GenerateKey\(", arg!(), r"\s*(?P<bits>\d{3,5})"), Algo::RsaBits, UNK, H),
     rule!("go.rsa.keygen.unsized", GO, r"\brsa\.GenerateKey\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("go.rsa.sign", GO, r"rsa\.(?:SignPKCS1v15|SignPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
     rule!("go.rsa.verify", GO, r"rsa\.(?:VerifyPKCS1v15|VerifyPSS)\(", Algo::Fixed(rsa_unknown), AUTH, H),
@@ -304,7 +361,7 @@ static RULES: &[Rule] = &[
         INT,
         H
     ),
-    rule!("go.hash", GO, r"\b(?P<alg>md5|sha1|sha256|sha512)\.(?:New|Sum(?:256|512)?)\(", Algo::Capture, INT, H),
+    rule!("go.hash", GO, r"\b(?P<alg>md4|md5|sha1|ripemd160|sha256|sha512)\.(?:New|Sum(?:256|512)?)\(", Algo::Capture, INT, H),
     rule!(
         "go.hmac.variant",
         GO,
@@ -315,6 +372,33 @@ static RULES: &[Rule] = &[
     ),
     rule!("go.hmac.hash", GO, r"hmac\.New\(\s*(?P<alg>md5|sha1|sha256|sha512)\.New\b", Algo::Template("hmac-{alg}"), INT, H),
     rule!("go.hmac", GO, r"hmac\.New\(", Algo::Template("hmac"), INT, M),
+    // The digest of a key derivation, before it is read as one on its own.
+    rule!(
+        "go.pbkdf2.hash",
+        GO,
+        concat!(r"\bpbkdf2\.Key\(", args!(), r"\b(?P<alg>md5|sha1|sha256|sha512)\.New\b"),
+        Algo::Template("pbkdf2-hmac-{alg}"),
+        UNK,
+        H
+    ),
+    rule!(
+        "go.hkdf.hash",
+        GO,
+        concat!(r"\bhkdf\.(?:New|Key|Extract|Expand)\(", args!(), r"\b(?P<alg>md5|sha1|sha256|sha512)\.New\b"),
+        Algo::Template("hkdf-{alg}"),
+        UNK,
+        H
+    ),
+    // A broken digest passed or stored as a value (`newMAC(md5.New, key)`). In
+    // the calls that are named here it is an HMAC's.
+    rule!(
+        "go.hash.value",
+        GO,
+        concat!(r"\b(?:hmac\.New|hkdf\.\w+|pbkdf2\.Key)\(", args!(), r"\b\w+\.New\b|\b(?P<alg>md4|md5|sha1|ripemd160)\.New\b"),
+        Algo::Capture,
+        INT,
+        M
+    ),
     rule!("go.3des", GO, r"des\.NewTripleDESCipher\(", Algo::Fixed(alg::triple_des), ENC, H),
     rule!("go.des", GO, r"des\.NewCipher\(", Algo::Fixed(alg::des), ENC, H),
     rule!("go.rc4", GO, r"rc4\.NewCipher\(", Algo::Fixed(alg::rc4), ENC, H),
@@ -343,6 +427,9 @@ static RULES: &[Rule] = &[
     ),
     rule!("js.sign", JS, r#"create(?:Sign|Verify)\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::KeyDependentSignature, AUTH, H),
     rule!("js.hash", JS, r#"createHash\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, INT, H),
+    // `crypto.hash('md5', data)`, only with its module: the name says little.
+    rule!("js.hash.oneshot", JS, r#"\bcrypto\.hash\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, INT, H),
+    rule!("js.tls.ciphers", JS, r#"\bciphers['"]?\s*[:=]\s*['"](?P<list>[^'"]+)['"]"#, Algo::CipherList, UNK, M),
     rule!("js.hmac", JS, r#"createHmac\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hmac-{alg}"), INT, H),
     rule!("js.pbkdf2", JS, r"\bpbkdf2(?:Sync)?\(", Algo::Template("pbkdf2"), UNK, M),
     rule!("js.forge.hmac", JS, r"\bhmac\.create\(\)", Algo::Template("hmac"), INT, M),
@@ -370,7 +457,7 @@ static RULES: &[Rule] = &[
     rule!("js.forge.rsa.unsized", JS, r"\bpki\.rsa\.generateKeyPair\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("js.eth", JS, r"new\s+(?:ethers\.)?Wallet\(|\.signTransaction\(|\.signMessage\(", Algo::Fixed(ecdsa_k1), TX, M),
     // ---------------- Rust -----------------------------------------------------
-    rule!("rs.rsa.keygen", RS, r"RsaPrivateKey::new\([^,]+,\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
+    rule!("rs.rsa.keygen", RS, concat!(r"RsaPrivateKey::new\(", arg!(), r"\s*(?P<bits>\d{3,5})"), Algo::RsaBits, UNK, H),
     rule!("rs.rsa", RS, r"\b(?:RsaPrivateKey|RsaPublicKey|Pkcs1v15Sign|Oaep)\b", Algo::Fixed(rsa_unknown), UNK, M),
     rule!("rs.ecdsa", RS, r"\b(?P<alg>p256|p384|p521)::ecdsa\b", Algo::Template("ecdsa-{alg}"), AUTH, H),
     rule!("rs.ecdh", RS, r"\b(?P<alg>p256|p384|p521)::ecdh\b", Algo::Template("ecdh-{alg}"), KEX, H),
@@ -395,13 +482,24 @@ static RULES: &[Rule] = &[
     rule!("rs.mldsa", RS, r"\b(?P<alg>MlDsa44|MlDsa65|MlDsa87)\b", Algo::Capture, AUTH, H),
     rule!("rs.aesgcm", RS, r"\bAes(?P<alg>128|256)Gcm\b", Algo::Template("aes-{alg}-gcm"), ENC, H),
     rule!("rs.chacha", RS, r"\bChaCha20Poly1305\b", Algo::Fixed(alg::chacha20_poly1305), ENC, H),
-    rule!("rs.hash", RS, r"\b(?:(?P<alg>Md5|Sha1|Sha256|Sha512)::(?:new|digest)|(?P<alg2>md5)::compute)\(", Algo::Capture, INT, H),
+    rule!(
+        "rs.hash",
+        RS,
+        r"\b(?:(?P<alg>Md2|Md4|Md5|Ripemd160|Sha1|Sha256|Sha512)::(?:new|new_with_prefix|digest|default)|(?P<alg2>md5)::compute)\(",
+        Algo::Capture,
+        INT,
+        H
+    ),
     rule!("rs.des", RS, r"des::(?:TdesEde3|Des)\b", Algo::Fixed(alg::triple_des), ENC, H),
     // ---------------- C / C++ (OpenSSL) ---------------------------------------
     rule!(
         "c.openssl.rsa.bits",
         C,
-        r"(?:RSA_generate_key(?:_ex)?\([^,]*,|EVP_PKEY_CTX_set_rsa_keygen_bits\([^,]+,|EVP_RSA_gen\()\s*(?P<bits>\d{3,5})",
+        concat!(
+            r"(?:(?:RSA_generate_key_ex|EVP_PKEY_CTX_set_rsa_keygen_bits)\(",
+            arg!(),
+            r"|(?:RSA_generate_key|EVP_RSA_gen)\()\s*(?P<bits>\d{3,5})"
+        ),
         Algo::RsaBits,
         UNK,
         H
@@ -418,16 +516,51 @@ static RULES: &[Rule] = &[
     rule!("c.openssl.pkey.ec", C, r"\bEVP_PKEY_EC\b", Algo::Fixed(ecdsa_unknown), UNK, M),
     rule!("c.openssl.pkey", C, r"\bEVP_PKEY_(?P<alg>RSA|ED25519|ED448|X25519|X448|DH|DSA)\b", Algo::Capture, UNK, M),
     rule!("c.openssl.nid", C, r"\bNID_(?P<alg>X9_62_prime256v1|secp384r1|secp521r1|secp256k1)\b", Algo::EcCurve, UNK, H),
-    rule!("c.openssl.md", C, r"\bEVP_(?P<alg>md5|sha1|sha224|sha256|sha384|sha512|sha3_256|sha3_512)\(\)", Algo::Capture, INT, H),
+    rule!(
+        "c.openssl.md",
+        C,
+        r"\bEVP_(?P<alg>md2|md4|md5|md5_sha1|mdc2|ripemd160|sha1|sha224|sha256|sha384|sha512|sha3_224|sha3_256|sha3_384|sha3_512)\(\)",
+        Algo::Capture,
+        INT,
+        H
+    ),
+    // OpenSSL's one-shot and streaming digests, and CommonCrypto's.
+    rule!("c.digest", C, r"\b(?:CC_)?(?P<alg>MD2|MD4|MD5|RIPEMD160|SHA1|SHA224|SHA256|SHA384|SHA512)(?:_Init)?\(", Algo::Capture, INT, M),
+    rule!(
+        "c.openssl.legacy.des",
+        C,
+        r"\bDES_(?:set_key(?:_checked|_unchecked)?|ecb_encrypt|ncbc_encrypt)\(",
+        Algo::Fixed(alg::des),
+        ENC,
+        H
+    ),
+    rule!("c.openssl.legacy.3des", C, r"\bDES_e(?:cb3|de3_c[bf][cb]\d*)_encrypt\(", Algo::Fixed(alg::triple_des), ENC, H),
+    rule!("c.openssl.legacy", C, r"\b(?P<alg>RC2|RC4|BF)_set_key\(", Algo::Capture, ENC, H),
+    rule!(
+        "c.openssl.name",
+        C,
+        r#"\b(?:EVP_get_(?:digest|cipher)byname\(|EVP_(?:MD|CIPHER)_fetch\([^,]*,)\s*"(?P<alg>[^"]+)""#,
+        Algo::Capture,
+        UNK,
+        H
+    ),
     rule!(
         "c.openssl.cipher",
         C,
-        r"\bEVP_(?P<alg>aes_(?:128|192|256)_(?:gcm|cbc|ecb|ctr|ccm|cfb\d*|ofb)|des_ede3_cbc|des_cbc|des_ecb|rc4|bf_cbc|chacha20_poly1305)\(\)",
+        r"\bEVP_(?P<alg>aes_(?:128|192|256)_(?:gcm|cbc|ecb|ctr|ccm|cfb\d*|ofb)|(?:des_ede3|des_ede|des|desx|rc2|rc2_40|rc2_64|bf|cast5|idea|seed)_(?:cbc|ecb|cfb\d*|ofb)|des_ede3?|rc4|rc4_40|rc4_hmac_md5|chacha20_poly1305)\(\)",
         Algo::Capture,
         ENC,
         H
     ),
     rule!("c.openssl.groups", C, r#"SSL(?:_CTX)?_set1_(?:groups|curves)_list\([^,]+,\s*"(?P<list>[^"]+)""#, Algo::GroupList, KEX, H),
+    rule!(
+        "c.openssl.ciphers",
+        C,
+        r#"\bSSL(?:_CTX)?_set_(?:cipher_list|ciphersuites)\([^,]+,\s*"(?P<list>[^"]+)""#,
+        Algo::CipherList,
+        UNK,
+        H
+    ),
     // ---------------- C# / .NET -----------------------------------------------
     rule!("cs.rsa.bits", CS, r"(?:RSA\.Create|new\s+RSACryptoServiceProvider)\(\s*(?P<bits>\d{3,5})\s*\)", Algo::RsaBits, UNK, H),
     rule!("cs.rsa", CS, r"\bRSA\.Create\(|new\s+RSACryptoServiceProvider\(", Algo::Fixed(rsa_unknown), UNK, H),
@@ -452,6 +585,14 @@ static RULES: &[Rule] = &[
         INT,
         H
     ),
+    rule!(
+        "cs.create.name",
+        CS,
+        r#"\b(?:(?:HashAlgorithm|KeyedHashAlgorithm|HMAC|SymmetricAlgorithm|AsymmetricAlgorithm)\.Create|CryptoConfig\.CreateFromName)\(\s*"(?:System\.Security\.Cryptography\.)?(?P<alg>[^"]+)""#,
+        Algo::Capture,
+        UNK,
+        H
+    ),
     rule!("cs.symmetric", CS, r"\b(?P<alg>TripleDES|DES|RC2)\.Create\(", Algo::Capture, ENC, H),
     rule!("cs.ecb", CS, r"CipherMode\.ECB\b", Algo::Fixed(aes_ecb), ENC, M),
     rule!("cs.aes", CS, r"\bAes\.Create\(|\bnew\s+AesGcm\(", Algo::Fixed(aes_unknown), ENC, M),
@@ -469,12 +610,49 @@ static RULES: &[Rule] = &[
     // ---------------- Ruby / PHP -----------------------------------------------
     rule!("rb.rsa", RB, r"OpenSSL::PKey::RSA\.(?:new|generate)\(\s*(?P<bits>\d{3,5})", Algo::RsaBits, UNK, H),
     rule!("rb.rsa.unsized", RB, r"\bOpenSSL::PKey::RSA\.(?:new|generate)\(", Algo::Fixed(rsa_unknown), UNK, H),
-    rule!("rb.digest", RB, r"(?:OpenSSL::)?Digest::(?P<alg>MD5|SHA1|SHA256|SHA512)\b", Algo::Capture, INT, H),
+    rule!("rb.digest", RB, r"(?:OpenSSL::)?Digest::(?P<alg>MD4|MD5|RMD160|SHA1|SHA256|SHA384|SHA512)\b", Algo::Capture, INT, H),
+    rule!(
+        "rb.digest.name",
+        RB,
+        r#"OpenSSL::Digest(?:::Digest)?\.(?:new|digest|hexdigest)\(\s*['"](?P<alg>[^'"]+)['"]"#,
+        Algo::Capture,
+        INT,
+        H
+    ),
+    rule!(
+        "rb.hmac.name",
+        RB,
+        r#"OpenSSL::HMAC\.(?:digest|hexdigest|base64digest)\(\s*['"](?P<alg>[^'"]+)['"]"#,
+        Algo::Template("hmac-{alg}"),
+        INT,
+        H
+    ),
     rule!("rb.cipher", RB, r#"OpenSSL::Cipher\.new\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
     rule!("php.rsa", PHP, r#"['"]private_key_bits['"]\s*=>\s*(?P<bits>\d{3,5})"#, Algo::RsaBits, UNK, H),
     rule!("php.rsa.unsized", PHP, r#"['"]private_key_bits['"]\s*=>"#, Algo::Fixed(rsa_unknown), UNK, H),
-    rule!("php.hash", PHP, r"\b(?P<alg>md5|sha1)\(\s*\$", Algo::Capture, INT, M),
-    rule!("php.cipher", PHP, r#"openssl_(?:en|de)crypt\([^,]+,\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Capture, ENC, H),
+    // Any argument but none; the function's own definition is left out below.
+    rule!("php.hash", PHP, r"\b(?P<alg>md5|sha1)(?:_file)?\(\s*[^\s)]", Algo::Capture, INT, M),
+    rule!(
+        "php.hash.name",
+        PHP,
+        concat!(
+            r"\b(?:hash|hash_init|hash_file)\(\s*['\x22](?P<alg>[^'\x22]+)['\x22]|\bopenssl_digest\(",
+            arg!(),
+            r"\s*['\x22](?P<alg2>[^'\x22]+)['\x22]"
+        ),
+        Algo::Capture,
+        INT,
+        H
+    ),
+    rule!("php.hmac.name", PHP, r#"\bhash_hmac(?:_file)?\(\s*['"](?P<alg>[^'"]+)['"]"#, Algo::Template("hmac-{alg}"), INT, H),
+    rule!(
+        "php.cipher",
+        PHP,
+        r#"openssl_(?:en|de)crypt\((?:[^(),]|\((?:[^()]|\([^()]*\))*\))*,\s*['"](?P<alg>[^'"]+)['"]"#,
+        Algo::Capture,
+        ENC,
+        H
+    ),
 ];
 
 struct Compiled {
@@ -488,6 +666,7 @@ mod imports;
 mod lexical;
 pub use helpers::{module_name, CallSite, CrossFile, Helper, SourceScan, MAX_ALGORITHMS};
 pub(crate) use lexical::{java_escapes, line_ends};
+mod versions;
 mod vocab;
 
 /// The grammar modules' rule tables, then [`RULES`], then the identifier
@@ -502,6 +681,46 @@ static COMPILED: LazyLock<Vec<Compiled>> = LazyLock::new(|| {
         .map(|rule| Compiled { rule, re: Regex::new(rule.pattern).unwrap_or_else(|e| panic!("rule {}: {e}", rule.id)) })
         .collect()
 });
+
+/// The rules of one language, and all of them as one pattern set.
+struct LangRules {
+    rules: Vec<&'static Compiled>,
+    set: RegexSet,
+}
+
+impl LangRules {
+    fn of(lang: Lang) -> &'static LangRules {
+        static ALL: [OnceLock<LangRules>; 10] = [const { OnceLock::new() }; 10];
+        ALL[lang as usize].get_or_init(|| {
+            let rules: Vec<&Compiled> = COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)).collect();
+            let set = RegexSet::new(rules.iter().map(|c| c.rule.pattern)).expect("the rules compile, each and together");
+            LangRules { rules, set }
+        })
+    }
+
+    /// The rules that match somewhere in `text`, in order. A file of a million
+    /// short lines would spend its time on starting every rule on each.
+    fn matching(&'static self, text: &str) -> impl Iterator<Item = &'static Compiled> {
+        self.set.matches(&in_ascii(text)).into_iter().map(|i| self.rules[i])
+    }
+}
+
+/// `text` with an ASCII character of the same class for every other one: `\b`
+/// makes a large pattern set slow on text that is not ASCII. No rule names a
+/// character outside ASCII, so what matches `text` matches this too.
+fn in_ascii(text: &str) -> Cow<'_, str> {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w").expect("compiles"));
+    if text.is_ascii() {
+        return Cow::Borrowed(text);
+    }
+    let class = |c: char| match c {
+        _ if c.is_ascii() => c,
+        _ if c.is_whitespace() => ' ',
+        _ if WORD.is_match(c.encode_utf8(&mut [0; 4])) => 'x',
+        _ => '\u{1}',
+    };
+    text.chars().map(class).collect()
+}
 
 /// Usage implied by the algorithm itself, used when the rule does not know.
 fn usage_from_algorithm(a: &Algorithm, rule_usage: Usage) -> Usage {
@@ -540,10 +759,15 @@ const NAME_RULES: &[(&str, bool)] = &[
     ("jvm.keygen", true),
     ("jvm.digest", true),
     ("jvm.mac", true),
+    ("jvm.secretkeyfactory", true),
     ("jvm.cipher.unwrap", false),
     ("js.hash", true),
+    ("js.hash.oneshot", true),
     ("js.cipher", true),
     ("c.openssl.pkey.name", false),
+    ("c.openssl.name", true),
+    ("c.openssl.md", false),
+    ("cs.create.name", true),
     ("cs.bc.keypairgen", false),
     ("cs.bc.keygen", false),
     ("cs.bc.cipher", false),
@@ -551,7 +775,9 @@ const NAME_RULES: &[(&str, bool)] = &[
     ("cs.bc.digest", false),
     ("cs.bc.agreement", false),
     ("rb.cipher", true),
+    ("rb.digest.name", true),
     ("php.cipher", true),
+    ("php.hash.name", true),
 ];
 
 const UNRECOGNISED: &str = "AegisQ does not know the algorithm name in this call, so it is unknown what the call uses";
@@ -569,9 +795,52 @@ fn is_crypto_api(rule: &str, before: &str) -> bool {
         || module().is_some_and(|b| b.get(b.len().saturating_sub(6)..).is_some_and(|w| w.eq_ignore_ascii_case("crypto")))
 }
 
+/// The rules for functions that have a short name and no module: a project can
+/// have its own, and C code declares them.
+const BARE_RULES: &[&str] = &["c.digest", "php.hash", "php.hash.name", "php.hmac.name"];
+
+/// Whether `text[at..]`, a match of a [`BARE_RULES`] rule that ends at `end`, is a
+/// call of that function and not of a method, its definition or, in C, its
+/// declaration (`int MD5_Init(MD5_CTX *c);`).
+fn calls_bare_function(lang: Lang, text: &str, at: Range<usize>) -> bool {
+    let before = text[..at.start].trim_end();
+    if dynamic::is_definition(text, at.start) || before.ends_with("->") || before.ends_with("::") {
+        return false;
+    }
+    if lang != Lang::C {
+        return !before.ends_with('$');
+    }
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let last = before.rsplit(|c: char| !word(c)).next().unwrap_or("");
+    let spaced = before.len() < at.start;
+    let declared = |s: &str| s.ends_with(word) && !matches!(s.rsplit(|c| !word(c)).next(), Some("return" | "else" | "do"));
+    if last.is_empty() {
+        // `unsigned char *MD5(…)`, but not `x = *MD5(…)`.
+        let pointer = before.trim_end_matches(['*', ' ']);
+        if before.ends_with('*') && declared(pointer) && !pointer.contains(['=', '(', ',']) {
+            return false;
+        }
+    } else if spaced && declared(before) {
+        return false;
+    }
+    // The parameters of a declaration start with a type; `SHA1()` declares or
+    // creates an object of a class of that name.
+    let first = text[at.end..].trim_start();
+    let word = first.split(|c| !word(c)).next().unwrap_or("");
+    !first.starts_with(')')
+        && !matches!(
+            word,
+            "const" | "unsigned" | "struct" | "void" | "MD5_CTX" | "SHA_CTX" | "SHA256_CTX" | "SHA512_CTX" | "MD4_CTX" | "MD2_CTX"
+        )
+}
+
 /// The algorithms that rule `c` reads from the match `caps` in `text`.
-fn algorithms_for(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
-    let found = named_algorithms(c, lang, text, caps);
+/// `window` says that `text` can start anywhere in its line, also in a string.
+fn algorithms_for(c: &Compiled, lang: Lang, text: &str, window: bool, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
+    if BARE_RULES.contains(&c.rule.id) && !caps.get(0).is_some_and(|m| calls_bare_function(lang, text, m.range())) {
+        return Vec::new();
+    }
+    let found = named_algorithms(c, lang, text, window, caps);
     let Some((_, recorded)) = NAME_RULES.iter().find(|(id, _)| *id == c.rule.id) else { return found };
     let Some(all) = caps.get(0) else { return found };
     let rest = text[all.end()..].trim_start();
@@ -587,7 +856,19 @@ fn algorithms_for(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) 
     vec![(alg::unrecognised_name(), false)]
 }
 
-fn named_algorithms(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
+/// The key size a match captured, if it is one: `4096 / n` is not 4096 bits,
+/// and a number in a comment or a string between the call and its end
+/// (`bits  # TODO key_size=4096`) is no argument. The size is then unknown.
+fn key_size(lang: Lang, text: &str, window: bool, caps: &regex::Captures) -> Option<u32> {
+    let (all, m) = (caps.get(0)?, caps.name("bits").or_else(|| caps.name("bits2"))?);
+    let rest = &text[m.end()..];
+    let known = !lexical::continues(rest.as_bytes(), lang)
+        && !lexical::in_text(lang, &text[if window { all.start() } else { 0 }..m.start()])
+        && !lexical::overridden(lang, rest);
+    known.then(|| m.as_str().parse().ok()).flatten()
+}
+
+fn named_algorithms(c: &Compiled, lang: Lang, text: &str, window: bool, caps: &regex::Captures) -> Vec<(Algorithm, bool)> {
     let get = |n: &str| caps.name(n).map(|m| m.as_str());
     let cap = get("alg").or_else(|| get("alg2"));
     match c.rule.algo {
@@ -597,11 +878,7 @@ fn named_algorithms(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures
             let s = t.replace("{alg}", cap.unwrap_or(""));
             alg::identify_all(&s).into_iter().map(|a| (a, false)).collect()
         }
-        // `4096 / n` is not 4096 bits: the size is then unknown.
-        Algo::RsaBits => {
-            let bits = caps.name("bits").or_else(|| caps.name("bits2")).filter(|m| !lexical::continues(&text.as_bytes()[m.end()..], lang));
-            vec![(alg::rsa(bits.and_then(|m| m.as_str().parse().ok())), false)]
-        }
+        Algo::RsaBits => vec![(alg::rsa(key_size(lang, text, window, caps)), false)],
         Algo::EcCurve => cap.map(|c| vec![(alg::ec_public_key(c), false)]).unwrap_or_default(),
         Algo::KeyDependentSignature => {
             let v = cap.map(alg::identify_all).unwrap_or_default();
@@ -610,6 +887,13 @@ fn named_algorithms(c: &Compiled, lang: Lang, text: &str, caps: &regex::Captures
             } else {
                 vec![(alg::key_dependent_signature(), false)]
             }
+        }
+        Algo::CipherList => {
+            // As the server's configuration is read; keywords that select suites
+            // by a property (`HIGH`) say nothing about which.
+            let entries = get("list").unwrap_or("").split([':', ',', ' ', ';']);
+            let offered = entries.filter(|e| !e.starts_with(['!', '-', '@'])).map(|e| e.trim_start_matches('+'));
+            offered.filter(|e| !e.is_empty()).flat_map(crate::protocols::cipher_list_entry).map(|a| (a, false)).collect()
         }
         Algo::GroupList => {
             let mut seen_pq = false;
@@ -770,11 +1054,28 @@ fn scan_segment(
     states: &mut Reported,
     out: &mut Vec<Finding>,
 ) {
-    for c in COMPILED.iter().filter(|c| c.rule.langs.contains(&lang)) {
+    // The rules read each call in one piece; places are those of `seg.text`.
+    let tight = lexical::tight(lang, seg.text);
+    for (at, version, mut f) in versions::scan(lang, rel_path, &tight.text) {
+        let r = tight.range(at..at + 1);
+        let line = (seg.line)(r.start);
+        if accept(r.clone(), false) && states.lines.entry(line).or_default().names.insert(version.into()) {
+            f.location.line = Some(line + 1);
+            out.push(f.with_evidence_from(seg.shown, if seg.excerpt { excerpt_start(r.start) } else { 0 }));
+        }
+    }
+    for c in LangRules::of(lang).matching(&tight.text) {
         let algos: Vec<(Algorithm, bool, usize)> =
-            c.re.captures_iter(seg.text)
-                .filter_map(|caps| caps.get(0).filter(|m| accept(m.range(), c.rule.literal)).map(|m| (m.start(), caps)))
-                .flat_map(|(at, caps)| algorithms_for(c, lang, seg.text, &caps).into_iter().map(move |(a, f)| (a, f, at)))
+            c.re.captures_iter(&tight.text)
+                .filter_map(|caps| {
+                    let m = caps.get(0)?;
+                    let r = Some(tight.range(m.range())).filter(|r| accept(r.clone(), c.rule.literal))?;
+                    // C is read without a grammar, and prints `"MD5(%s)= %s"`. In a
+                    // window it is not known where a string starts.
+                    let quoted = c.rule.id == "c.digest" && !seg.excerpt && lexical::in_text(lang, &tight.text[..m.start()]);
+                    (!quoted).then_some((r.start, caps))
+                })
+                .flat_map(|(at, caps)| algorithms_for(c, lang, &tight.text, seg.excerpt, &caps).into_iter().map(move |(a, f)| (a, f, at)))
                 .collect();
         if algos.is_empty() {
             continue;
@@ -906,6 +1207,21 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                 };
                 let before = out.len();
                 scan_segment(lang, rel_path, &seg, &|r, _| call.accepts(r.start), &mut states, &mut out);
+                if let Some(q) = imports.qualify_call(&call.text) {
+                    let matched = lexical::normalise(lang, &q.text);
+                    let place = |s: usize| q.place(s);
+                    let seg = Segment {
+                        text: &matched,
+                        shown: &q.text,
+                        line: &|s| place(s).map_or(idx, at),
+                        origin: Some(&|s| place(s).and_then(origin)),
+                        note: Some(seg.note.iter().chain([&q.note]).cloned().collect::<Vec<_>>().join("; ")),
+                        evidence: Some(&evidence),
+                        excerpt: false,
+                    };
+                    let accept = |r: Range<usize>, _: bool| place(r.start).is_some_and(|o| call.accepts(o));
+                    scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
+                }
                 let algorithms: Vec<Algorithm> = out[before..].iter().filter_map(|f| f.algorithm.clone()).collect();
                 if !algorithms.is_empty() {
                     if rendered.len() == 64 {
@@ -921,6 +1237,8 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         // Only what is a comment is skipped, not a line that starts with one.
         let code = match syntax {
             Some(a) if trimmed.is_empty() || a.is_comment(indent..indent + trimmed.trim_end().len()) => None,
+            // The grammar reads `#pragma warning disable A.B()` as code.
+            Some(_) if lexical::is_label(lang, trimmed) => None,
             Some(_) => Some(Cow::Borrowed(line)),
             None => comments.strip(lang, line),
         };
@@ -940,14 +1258,28 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         };
         if line.len() > MAX_LINE {
             // DA-8: a long line is matched window by window, as the line
-            // (one finding per algorithm, comments and strings inert);
-            // imported names are not qualified in it. The windows are cut from
-            // `code`: where a comment before it was blanked, `line` can have
-            // its character boundaries elsewhere.
-            for (ws, w) in windows(&matched) {
-                let shown = &code[ws..ws + w.len()];
+            // (one finding per algorithm, comments and strings inert). The
+            // windows are cut from `code`: where a comment before it was
+            // blanked, `line` can have its character boundaries elsewhere.
+            // What stands between the parts of a call goes first, or it could
+            // fill a window.
+            let tight = lexical::tight(lang, &matched);
+            let written = tight.cut(&code);
+            for (ws, w) in windows(&tight.text) {
+                let shown = &written[ws..ws + w.len()];
                 let seg = Segment { text: w, shown, line: &here, origin: None, note: None, evidence: None, excerpt: true };
-                scan_segment(lang, rel_path, &seg, &|r, literal| live(ws + r.start, literal), &mut states, &mut out);
+                let accept = |r: Range<usize>, literal: bool| live(tight.origin(ws + r.start), literal);
+                scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
+            }
+            if let Some(q) = imports.qualify(&code, idx) {
+                let matched = lexical::normalise(lang, &q.text);
+                for (ws, w) in windows(&matched) {
+                    let shown = &q.text[ws..ws + w.len()];
+                    let note = Some(q.note.clone());
+                    let seg = Segment { text: w, shown, line: &here, origin: None, note, evidence: None, excerpt: true };
+                    let accept = |r: Range<usize>, literal: bool| q.place(ws + r.start).is_some_and(|o| live(o, literal));
+                    scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
+                }
             }
             continue;
         }
@@ -972,6 +1304,14 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             let seg = Segment { text: &matched, shown: &j.text, line: &at, origin: None, note: None, evidence: None, excerpt: false };
             let accept = |r: Range<usize>, literal: bool| j.spans(&r) && live(j.origin(r.start).0, literal);
             scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
+            if let Some(q) = imports.qualify_call(&j.text) {
+                let matched = lexical::normalise(lang, &q.text);
+                let at = |s: usize| q.place(s).map_or(idx, &at);
+                let note = Some(q.note.clone());
+                let seg = Segment { text: &matched, shown: &q.text, line: &at, origin: None, note, evidence: None, excerpt: false };
+                let accept = |r: Range<usize>, literal: bool| q.place(r.start).is_some_and(|o| live(j.origin(o).0, literal));
+                scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
+            }
         }
         // The same line with its imported names qualified (module
         // `imports`): a match counts only if it starts in or right after an
@@ -988,12 +1328,11 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
                 evidence: Some(line),
                 excerpt: false,
             };
-            let accept =
-                |r: Range<usize>, literal: bool| q.origin(r.start).or_else(|| q.qualified(r.start)).is_some_and(|o| live(o, literal));
+            let accept = |r: Range<usize>, literal: bool| q.place(r.start).is_some_and(|o| live(o, literal));
             scan_segment(lang, rel_path, &seg, &accept, &mut states, &mut out);
         }
     }
-    let mut scan = SourceScan { findings: out, ..SourceScan::default() };
+    let mut scan = SourceScan { findings: out, incomplete: imports.ran_out(), ..SourceScan::default() };
     if let Some(a) = syntax.filter(|a| cfg!(feature = "experimental-helpers") && (!a.functions.is_empty() || !imports.is_empty())) {
         helpers::follow(rel_path, text, a, &imports, &mut scan);
     }
@@ -1039,6 +1378,27 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), n, "rule ids are unique across all tables");
+    }
+
+    /// The pattern set that finds the rules to try leaves none out, also on text
+    /// outside ASCII.
+    #[test]
+    fn the_rules_that_match_are_found_together() {
+        let texts = [
+            "hashlib.md5(x); MD5.Create(); md5.New(); EVP_md5(); md5($a); Md5::new()",
+            "\u{e9}hashlib.md5(x) \u{65e5}MD5.new(x) \u{301}md5($a) \u{bd}md5.New() \u{a0}RSA.generate(\u{a0}1024)",
+            "crypto.createHash('md5')\u{2028}Cipher.getInstance(\"\u{65e5}\") \"RS256\" TLS_RSA_WITH_RC4_128_MD5",
+            "new RSACng(1024) { modulusLength: 1024 } // \u{1f600}",
+        ];
+        for lang in (0..10).map(|i| [PY, JVM, GO, JS, RS, C, CS, SOL, RB, PHP][i][0]) {
+            for text in texts {
+                let each: Vec<&str> =
+                    COMPILED.iter().filter(|c| c.rule.langs.contains(&lang) && c.re.is_match(text)).map(|c| c.rule.id).collect();
+                let set: Vec<&str> = LangRules::of(lang).matching(text).map(|c| c.rule.id).collect();
+                assert!(each.iter().all(|id| set.contains(id)), "{lang:?} {text}: {each:?} {set:?}");
+                assert_eq!(set.iter().filter(|id| each.contains(id)).copied().collect::<Vec<_>>(), each, "in order");
+            }
+        }
     }
 
     /// A constant's value is evidence only when it names an algorithm or a

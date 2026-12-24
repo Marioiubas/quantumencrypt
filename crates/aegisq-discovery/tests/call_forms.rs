@@ -1,0 +1,418 @@
+//! How a call is written must not decide whether it is found, and a value that
+//! is not the call's must not be read as its key size: review findings U2b-1,
+//! U2b-3, U2b-5 to U2b-11 and C1b-11. Each case is a whole file, scanned with
+//! syntax analysis and with line rules alone.
+
+use aegisq_discovery::{scan_bytes_with, ScanStats};
+
+fn scanned(path: &str, src: &str, syntax: bool) -> (Vec<String>, ScanStats) {
+    let mut stats = ScanStats::default();
+    let found = scan_bytes_with(path, src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, syntax, &mut stats);
+    let mut out: Vec<(usize, String)> = found.into_iter().filter_map(|f| Some((f.location.line?, f.algorithm?.name))).collect();
+    out.extend(stats.runtime_selections.iter().map(|r| (r.line, "?".to_string())));
+    out.sort();
+    (out.into_iter().map(|(l, n)| format!("{l} {n}")).collect(), stats)
+}
+
+/// The findings with syntax analysis, which the `ast` feature turns on.
+#[track_caller]
+fn analysed(path: &str, src: &str, want: &[&str]) {
+    if cfg!(feature = "ast") {
+        let (found, stats) = scanned(path, src, true);
+        assert_eq!(found, want, "with syntax analysis, {path}: {src}");
+        assert_eq!(stats.syntax_fallbacks, 0, "{path}: {src}");
+    }
+}
+
+#[track_caller]
+fn lines_only(path: &str, src: &str, want: &[&str]) {
+    assert_eq!(scanned(path, src, false).0, want, "line rules only, {path}: {src}");
+}
+
+#[track_caller]
+fn both(path: &str, src: &str, want: &[&str]) {
+    analysed(path, src, want);
+    lines_only(path, src, want);
+}
+
+/// U2b-1. `@` marks each place of a call where the languages allow a space.
+#[test]
+fn a_gap_between_the_parts_of_a_call_hides_nothing() {
+    // (file, code around the call, the call, what it is)
+    let java = ("A.java", "class A { void f() throws Exception {\n", ";\n}}\n");
+    let cs = ("A.cs", "class A { void F() {\n", ";\n}}\n");
+    let go = ("a.go", "package a\nfunc f() {\n", "\n}\n");
+    let rs = ("a.rs", "fn f() {\n", ";\n}\n");
+    let c = ("a.c", "void f(void) {\n", ";\n}\n");
+    let kt = ("a.kt", "fun f() {\n", "\n}\n");
+    let js = ("a.js", "\n", ";\n");
+    let py = ("a.py", "\n", "\n");
+    let php = ("a.php", "<?php\n", ";\n");
+    let rb = ("a.rb", "\n", "\n");
+    let cases = [
+        (java, "MessageDigest@.@getInstance@(\"MD5\")", "MD5"),
+        (java, "MessageDigest@.@getInstance@(name)", "?"),
+        (kt, "MessageDigest@.@getInstance@(\"MD5\")", "MD5"),
+        (kt, "MessageDigest@.@getInstance@(name)", "?"),
+        (cs, "MD5@.@Create@()", "MD5"),
+        (cs, "new RSACryptoServiceProvider@(1024)", "RSA-1024"),
+        (cs, "new RSACng@(1024)", "RSA-1024"),
+        (cs, "new HMACMD5@(key)", "HMAC-MD5"),
+        (cs, "HashAlgorithm@.@Create@(name)", "?"),
+        (go, "h := md5.@New@()", "MD5"),
+        (go, "c, _ := des.@NewCipher@(k)", "DES"),
+        (js, "crypto@.@createHash@('md5')", "MD5"),
+        (js, "crypto@.@createHash@(name)", "?"),
+        (js, "crypto@.@subtle@.@digest@('SHA-1', d)", "SHA-1"),
+        (rs, "Rsa@::@generate@(1024)", "RSA-1024"),
+        (rs, "MessageDigest@::@md5@()", "MD5"),
+        (c, "EVP_md5@()", "MD5"),
+        (c, "RSA_generate_key_ex@(r, 1024, e, 0)", "RSA-1024"),
+        (c, "EVP_get_digestbyname@(name)", "?"),
+        (php, "$h = md5@($a)", "MD5"),
+        (php, "$h = hash@($name, $a)", "?"),
+        (rb, "k = OpenSSL::PKey::RSA.new@(1024)", "RSA-1024"),
+        (py, "h = hashlib@.@new@('md5')", "MD5"),
+        (py, "h = hashlib@.@md5@(x)", "MD5"),
+        (py, "k = RSA@.@generate@(1024)", "RSA-1024"),
+        (py, "h = hashlib@.@new@(name)", "?"),
+    ];
+    for ((path, before, after), call, want) in cases {
+        let line = before.matches('\n').count() + 1;
+        let want = format!("{line} {want}");
+        for gap in ["", " ", "\t ", " /* why */ "] {
+            if gap.contains('*') && matches!(path, "a.py" | "a.rb") {
+                continue;
+            }
+            both(path, &format!("{before}{}{after}", call.replace('@', gap)), &[&want]);
+        }
+        // A line break before the bracket. In Go, Kotlin and Ruby it ends the
+        // statement, and in Python too, outside brackets.
+        if matches!(path, "a.go" | "a.kt" | "a.rb" | "a.py") {
+            continue;
+        }
+        let broken = call.replace("@(", "\n  (").replace('@', "");
+        both(path, &format!("{before}{broken}{after}"), &[&want]);
+        let broken = call.replace("@(", " // (\n  (").replace('@', "");
+        both(path, &format!("{before}{broken}{after}"), &[&want]);
+    }
+    both("a.py", "h = hashlib.new \\\n  ('md5')\n", &["1 MD5"]);
+}
+
+/// U2b-1: what is joined is a call, and nothing else.
+#[test]
+fn a_gap_makes_no_call_of_other_text() {
+    both("a.py", "x = 'hashlib . md5 (x)'\n# hashlib . md5 (x)\n", &[]);
+    both("a.js", "// createHash ('md5')\nconst s = \"crypto . createHash\"\n('md5')\n", &[]);
+    analysed("a.js", "log('crypto.createHash (x)');\n", &[]);
+    // PHP's dot joins strings: this is the project's own function.
+    both("a.php", "<?php\n$x = $o->md5 ($a);\n", &[]);
+}
+
+/// U2b-1, on a line that is read in windows: a comment longer than a window
+/// stands between a callee and its bracket.
+#[test]
+fn a_gap_wider_than_a_window_hides_nothing() {
+    let filler = "a();".repeat(600);
+    let comment = format!("/*{}*/", " x".repeat(1500));
+    both("a.js", &format!("{filler}crypto.createHash {comment} ('md5');{filler}\n"), &["1 MD5"]);
+    both("a.js", &format!("{filler}crypto.createHash {comment} (name);{filler}\n"), &["1 ?"]);
+    lines_only("a.php", &format!("<?php {filler}$h = md5 {comment} ($a);{filler}\n"), &["1 MD5"]);
+}
+
+/// U2b-5: a constant is used only where it is in scope.
+#[test]
+fn a_constant_of_another_scope_is_not_the_size_of_a_key() {
+    let go = "package a\nfunc demo() {\n\tbits := 4096\n\t_ = bits\n}\nfunc f() {\n\trsa.GenerateKey(rand.Reader, bits)\n}\n";
+    analysed("a.go", go, &["7 RSA"]);
+    analysed("a.go", "package a\nfunc f() {\n\tif b := 4096; b > 1 {\n\t}\n\trsa.GenerateKey(r, b)\n}\n", &["5 RSA"]);
+    analysed("a.go", "package a\nfunc f() {\n\trsa.GenerateKey(r, b)\n\tb := 4096\n}\n", &["3 RSA"]);
+    let java = "class A extends Base {\n  void d() { int bits = 4096; }\n  void f() { new RSAKeyGenParameterSpec(bits, e); }\n}\n";
+    analysed("A.java", java, &["3 RSA"]);
+    let java = "class B {\n  static final int BITS = 4096;\n  class I extends Base {\n    void f() { new RSAKeyGenParameterSpec(BITS, e); }\n  }\n}\n";
+    analysed("A.java", java, &["4 RSA"]);
+    analysed("A.cs", "class C { const int B = 4096; }\nclass A : Base { void F() { RSA.Create(B); } }\n", &["2 RSA"]);
+    analysed("A.cs", "partial class A { void F() { RSA.Create(B); } }\nclass C { const int B = 4096; }\n", &["1 RSA"]);
+    analysed("a.py", "from settings import *\ndef d():\n    BITS = 4096\ndef f():\n    RSA.generate(BITS)\n", &["5 RSA"]);
+    analysed("a.py", "class A:\n    BITS = 4096\n    def f(self):\n        RSA.generate(BITS)\n", &["4 RSA"]);
+    analysed("a.rs", "use cfg::*;\nfn d() { const B: u32 = 4096; }\nfn f() { Rsa::generate(B); }\n", &["3 RSA"]);
+    analysed("a.rs", "const B: u32 = 4096;\nmod m {\n    fn f() { Rsa::generate(B); }\n}\n", &["3 RSA"]);
+    analysed("a.rs", "impl A {\n    const B: u32 = 4096;\n    fn f() { Rsa::generate(B); }\n}\n", &["3 RSA"]);
+    let js = "{ const B = 4096; }\nfunction f() { crypto.generateKeyPairSync('rsa', { modulusLength: B }); }\n";
+    analysed("a.js", js, &["2 RSA"]);
+}
+
+/// U2b-5, the other way round: a constant that is in scope is still read.
+#[test]
+fn a_constant_in_scope_is_the_size_of_a_key() {
+    analysed("a.go", "package a\nfunc f() {\n\trsa.GenerateKey(r, bits)\n}\nconst bits = 1024\n", &["3 RSA-1024"]);
+    analysed("a.go", "package a\nfunc f() {\n\tb := 1024\n\tgo func() { rsa.GenerateKey(r, b) }()\n}\n", &["4 RSA-1024"]);
+    let java = "class A extends Base {\n  void f() { new RSAKeyGenParameterSpec(B, e); }\n  static final int B = 1024;\n}\n";
+    analysed("A.java", java, &["2 RSA-1024"]);
+    analysed("A.cs", "class A { const int B = 1024; void F() { RSA.Create(B); } }\n", &["1 RSA-1024"]);
+    analysed("a.py", "def f():\n    RSA.generate(BITS)\nBITS = 1024\n", &["2 RSA-1024"]);
+    analysed("a.py", "def f():\n    B = 1024\n    def g():\n        return RSA.generate(B)\n", &["4 RSA-1024"]);
+    analysed("a.rs", "const B: u32 = 1024;\nmod t {\n    use super::*;\n    fn f() { Rsa::generate(B); }\n}\n", &["4 RSA-1024"]);
+    analysed("a.rs", "fn f() {\n    Rsa::generate(B);\n    const B: u32 = 1024;\n}\n", &["2 RSA-1024"]);
+    let js = "function f() {\n  if (x) { var B = 1024; }\n  crypto.generateKeyPairSync('rsa', { modulusLength: B });\n}\n";
+    analysed("a.js", js, &["3 RSA-1024"]);
+}
+
+/// U2b-6: the receiver of a method is no argument, however it is written.
+#[test]
+fn a_receiver_does_not_shift_the_arguments_of_a_wrapper() {
+    let rs = "impl K {\n    fn make(self: Arc<Self>, bits: u32, cache: u32) { Rsa::generate(bits); }\n    fn g(self: Arc<Self>) { self.make(1024, 4096); }\n}\n";
+    analysed("a.rs", rs, &["2 RSA", "3 RSA-1024"]);
+    let rs =
+        "impl K {\n    fn make(&self, a: u32, bits: u32) { Rsa::generate(bits); }\n    fn g(&self) { Self::make(self, 4096, 1024); }\n}\n";
+    analysed("a.rs", rs, &["2 RSA", "3 RSA-1024"]);
+    let py = "class A:\n    def k(s, bits, e):\n        return RSA.generate(bits, e)\n    def g(self):\n        self.k(1024, 65537)\n";
+    analysed("a.py", py, &["3 RSA", "5 RSA-1024"]);
+    let py = "class A:\n    @staticmethod\n    def k(bits, e):\n        return RSA.generate(bits, e)\n    def g(self):\n        self.k(1024, 65537)\n";
+    analysed("a.py", py, &["4 RSA", "6 RSA-1024"]);
+}
+
+/// U2b-7: optional chaining.
+#[test]
+fn an_optional_call_is_a_call() {
+    both("a.js", "crypto.subtle?.digest('SHA-1', d);\n", &["1 SHA-1"]);
+    both("a.js", "crypto?.subtle?.digest('SHA-1', d);\n", &["1 SHA-1"]);
+    both("a.js", "crypto.subtle.digest?.('SHA-1', d);\n", &["1 SHA-1"]);
+    both("a.js", "crypto.subtle\n  ?.digest('SHA-1', d);\n", &["1 SHA-1"]);
+    both("a.js", "const m = forge.md.sha1?.create();\n", &["1 SHA-1"]);
+    both("a.js", "crypto.subtle?.digest(alg, d);\n", &["1 ?"]);
+    both("a.ts", "crypto!.createHash('md5');\n", &["1 MD5"]);
+    both("a.php", "<?php\n$k = $o?->hash('md5');\n", &[]);
+}
+
+/// U2b-8: C# leaves out the class that the declaration names.
+#[test]
+fn a_target_typed_new_creates_what_the_declaration_names() {
+    both("A.cs", "class A { void F() {\nRSACryptoServiceProvider r = new(1024);\n}}\n", &["2 RSA-1024"]);
+    both("A.cs", "class A {\nprivate readonly HMACMD5 h = new(key);\n}\n", &["2 HMAC-MD5"]);
+    both("A.cs", "class A {\nMD5CryptoServiceProvider M { get; } = new();\n}\n", &["2 MD5"]);
+    both("A.cs", "class A {\nRSACng K => new(1024);\nRSACng G() => new(2048);\n}\n", &["2 RSA-1024", "3 RSA-2048"]);
+    analysed("A.cs", "class A {\nRSACng r\n  = new(\n  1024);\n}\n", &["3 RSA-1024"]);
+    analysed("A.cs", "class A { RSACng G() {\nreturn new(1024);\n}}\n", &["2 RSA-1024"]);
+    // Another class, and one that is not named here.
+    both("A.cs", "class A { void F() {\nList<int> l = new(1024);\nvar x = Use(new(1024));\n}}\n", &[]);
+}
+
+/// U2b-9: a number that is not the argument is not the size.
+#[test]
+fn a_number_that_is_not_the_argument_is_not_the_size() {
+    both("a.py", "k = rsa.generate_private_key(65537, bits  # TODO key_size=4096\n)\n", &["1 RSA"]);
+    both("a.py", "k = rsa.generate_private_key(e=f(key_size=4096), key_size=1024)\n", &["1 RSA-1024"]);
+    let js = |options: &str| format!("crypto.generateKeyPairSync('rsa', {{ {options} }});\n");
+    both("a.js", &js("modulusLength: process.env.B || 1024, note: 'modulusLength: 4096'"), &["1 RSA"]);
+    both("a.js", &js("modulusLength: 4096, ...options"), &["1 RSA"]);
+    both("a.js", &js("modulusLength: 4096 && 1024"), &["1 RSA"]);
+    both("a.js", &js("modulusLength: 4096 ? 1024 : 512"), &["1 RSA"]);
+    both("a.js", &js("...options, modulusLength: 1024"), &["1 RSA-1024"]);
+    both("a.go", "package a\nfunc f() {\n\trsa.GenerateKey(source(a, 4096), 1024)\n}\n", &["3 RSA-1024"]);
+    both("a.rs", "fn f() {\n    RsaPrivateKey::new(&mut rng(a, 4096), 1024);\n}\n", &["2 RSA-1024"]);
+    // The size is the first argument here, the exponent the second.
+    lines_only("a.c", "r = RSA_generate_key(1024, 65537, NULL, NULL);\n", &["1 RSA-1024"]);
+}
+
+/// U2b-10: imports that rename, and calls with a call among their arguments.
+#[test]
+fn an_import_under_another_name_is_followed() {
+    both("a.go", "package a\nimport md \"crypto/md5\"\nfunc f() {\n\tmd.New()\n}\n", &["4 MD5"]);
+    both("a.go", "package a\nimport (\n\t\"fmt\"\n\t. \"crypto/md5\"\n)\nfunc f() {\n\th := New()\n}\n", &["7 MD5"]);
+    both("A.cs", "using H = System.Security.Cryptography.MD5;\nclass A { void F() {\nH.Create();\n}}\n", &["3 MD5"]);
+    both("A.cs", "using H = System.Security.Cryptography.HMACMD5;\nclass A { void F() {\nnew H(key);\n}}\n", &["3 HMAC-MD5"]);
+    both("A.cs", "using static System.Security.Cryptography.MD5;\nclass A { void F() {\nHashData(x);\n}}\n", &["3 MD5"]);
+    both("a.kt", "import java.security.MessageDigest as MD\nval m = MD.getInstance(\"MD5\")\n", &["2 MD5"]);
+    both("a.py", "import os as o, hashlib as h\nh.md5(x)\n", &["2 MD5"]);
+    both("a.py", "import sys; from hashlib import md5\nmd5(x)\n", &["2 MD5"]);
+    both("a.py", "from hashlib import md5; md5(x)\n", &["1 MD5"]);
+    both("a.py", "try: from hashlib import md5\nexcept ImportError: pass\nmd5(x)\n", &["3 MD5"]);
+    both("a.py", "from hashlib import (md5,  # was sha1)\n    sha1)\nsha1(x)\n", &["3 SHA-1"]);
+    both("a.js", "const c = 1, n = require('crypto');\nn.createHash('md5');\n", &["2 MD5"]);
+    // In a call that spans lines too.
+    analysed("a.js", "import { createHash as h } from 'crypto';\nh(\n  'md5');\n", &["2 MD5"]);
+    analysed("a.js", "import { createHash } from 'crypto';\ncreateHash(\n  name);\n", &["2 ?"]);
+    // A name that was not imported stays the project's.
+    both("a.go", "package a\nfunc f() {\n\th := New()\n}\n", &[]);
+    both("A.cs", "class A { void F() {\nHashData(x);\n}}\n", &[]);
+}
+
+/// U2b-10.
+#[test]
+fn a_call_among_the_arguments_does_not_end_them() {
+    both("a.py", "c = AES.new(key.encode('utf-8'), AES.MODE_ECB)\n", &["1 AES-ECB"]);
+    both("a.py", "c = AES.new(pad(key.encode('utf-8')), AES.MODE_CBC, iv)\n", &["1 AES-CBC"]);
+    both("a.py", "t = hmac.new(key.encode('utf-8'), m.encode(), 'md5')\n", &["1 HMAC-MD5"]);
+    both("a.py", "t = jwt.encode(dict(a=1), key(), algorithm='HS256')\n", &["1 HMAC-SHA-256"]);
+    both("a.go", "package a\nfunc f() {\n\tm := newMAC(md5.New, key)\n}\n", &["3 MD5"]);
+    both("a.go", "package a\nfunc f() {\n\tm := hmac.New(sha1.New, key)\n}\n", &["3 HMAC-SHA-1"]);
+    both("a.rs", "fn f() {\n    let h = Md5::default();\n}\n", &["2 MD5"]);
+}
+
+/// U2b-11: other spellings of a name, and bindings that are easy to miss.
+#[test]
+fn a_name_that_is_bound_again_in_another_spelling_has_no_value() {
+    let java = |rebind: &str| format!("class A {{ void f() {{\nint bits = 4096;\n{rebind}\nnew RSAKeyGenParameterSpec(bits, e);\n}}}}\n");
+    for rebind in ["(bits) = 1024;", "((bits)) >>= 2;", "(bits)--;", "--(bits);", "b\\u0069ts = 1024;", "b\\uu0069ts = 1024;"] {
+        analysed("A.java", &java(rebind), &["4 RSA"]);
+    }
+    analysed("A.java", &java("(a) = 1; b = (bits) == 2; s = \"\\u0069\";"), &["4 RSA-4096"]);
+    analysed("A.cs", "class A { void F() {\nint bits = 4096;\n@bits = 1024;\nRSA.Create(bits);\n}}\n", &["4 RSA"]);
+    let js = "let bits = 4096;\nb\\u0069ts = 1024;\ncrypto.generateKeyPairSync('rsa', { modulusLength: bits });\n";
+    analysed("a.js", js, &["3 RSA"]);
+    analysed("a.py", "bits = 4096\n\u{ff42}its = 1024\nRSA.generate(bits)\n", &["3 RSA"]);
+    analysed("a.py", "B = 4096\ntry:\n    pass\nexcept E, B:\n    pass\nRSA.generate(B)\n", &["6 RSA"]);
+    analysed("a.rs", "const B: u32 = 4096;\nfn f() {\n    rebind!(B);\n    Rsa::generate(B);\n}\n", &["4 RSA"]);
+    analysed("a.rs", "const r#B: u32 = 1024;\nfn f() {\n    println!(\"{}\", B);\n    Rsa::generate(B);\n}\n", &["4 RSA-1024"]);
+}
+
+/// U2b-11: what a wrapper passes on is known only if nothing changes it.
+#[test]
+fn a_wrapper_that_can_change_its_arguments_is_not_followed() {
+    analysed("a.py", "@swap\ndef k(bits, e):\n    return RSA.generate(bits, e)\nk(4096, 1024)\n", &["3 RSA"]);
+    analysed(
+        "a.py",
+        "@functools.lru_cache(maxsize=None)\ndef k(bits):\n    return RSA.generate(bits)\nk(1024)\n",
+        &["3 RSA", "4 RSA-1024"],
+    );
+    let js = "function k(bits, e) {\n  arguments[0] = e;\n  return crypto.generateKeyPairSync('rsa', { modulusLength: bits });\n}\nk(4096, 1024);\n";
+    analysed("a.js", js, &["3 RSA"]);
+}
+
+/// U2b-11: preprocessor text is not code.
+#[test]
+fn csharp_directives_are_text() {
+    for directive in ["#pragma warning disable MD5.Create()", "#nullable MD5.Create()", "#region MD5.Create()"] {
+        both("A.cs", &format!("class A {{\n{directive}\n}}\n"), &[]);
+    }
+    both("A.cs", "class A { void F() {\n#pragma warning disable CA5351\nMD5.Create();\n}}\n", &["3 MD5"]);
+}
+
+/// U2b-11: a long call is still a call.
+#[test]
+fn a_call_with_long_arguments_is_found() {
+    let args = "  'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',\n".repeat(80);
+    analysed("a.py", &format!("h = hashlib.new(\n  'md5',\n{args})\n"), &["1 MD5"]);
+    let key = "k".repeat(2100);
+    analysed("a.js", &format!("const ALG = 'md5';\ncrypto.createHmac(\n  ALG,\n  '{key}');\n"), &["2 HMAC-MD5"]);
+    // The literal does not fit and is not shown.
+    let mut stats = ScanStats::default();
+    let src = format!("const ALG = 'md5';\ncrypto.createHmac(\n  ALG,\n  '{key}');\n");
+    let found = scan_bytes_with("a.js", src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, true, &mut stats);
+    assert!(found.iter().all(|f| !f.evidence.contains("kkkk")), "{found:?}");
+}
+
+/// C1b-11: calls to broken algorithms that were silent.
+#[test]
+fn calls_to_broken_algorithms_are_found() {
+    let java = |code: &str| format!("class A {{ void f() throws Exception {{\n{code};\n}}}}\n");
+    let suite = |name: &str| java(&format!("s.setEnabledCipherSuites(new String[] {{\"{name}\"}})"));
+    both("A.java", &suite("SSL_RSA_WITH_RC4_128_SHA"), &["2 HMAC-SHA-1", "2 RC4", "2 RSA"]);
+    both("A.java", &suite("SSL_RSA_WITH_3DES_EDE_CBC_SHA"), &["2 3DES", "2 HMAC-SHA-1", "2 RSA"]);
+    both("A.java", &suite("SSL_RSA_WITH_DES_CBC_SHA"), &["2 DES", "2 HMAC-SHA-1", "2 RSA"]);
+    both("A.java", &suite("SSL_RSA_WITH_RC4_128_MD5"), &["2 HMAC-MD5", "2 RC4", "2 RSA"]);
+    both("A.java", &suite("TLS_RSA_WITH_RC4_128_MD5"), &["2 HMAC-MD5", "2 RC4", "2 RSA"]);
+    both("A.java", &java("SecretKeyFactory.getInstance(\"PBEWithMD5AndDES\")"), &["2 DES", "2 PBE-MD5"]);
+    for (code, want) in [
+        ("EVP_des_ede3_ecb()", "3DES"),
+        ("EVP_des_ede3()", "3DES"),
+        ("EVP_rc2_cbc()", "RC2"),
+        ("EVP_md4()", "MD4"),
+        ("MD5_Init(&c)", "MD5"),
+        ("p = SHA1(d, n, md)", "SHA-1"),
+        ("return MD5(d, n, md)", "MD5"),
+        ("CC_MD5(d, n, md)", "MD5"),
+        ("EVP_get_digestbyname(\"md5\")", "MD5"),
+        ("EVP_get_cipherbyname(\"des-ede3-cbc\")", "3DES"),
+        ("EVP_MD_fetch(NULL, \"MD5\", NULL)", "MD5"),
+        ("RC4_set_key(&k, 16, d)", "RC4"),
+        ("DES_set_key(&k, &s)", "DES"),
+        ("EVP_get_digestbyname(\"no-such-digest\")", "Unrecognised algorithm name"),
+    ] {
+        both("a.c", &format!("void f(void) {{\n  {code};\n}}\n"), &[&format!("2 {want}")]);
+    }
+    both("a.c", "m = EVP_md5_sha1();\n", &["1 MD5", "1 SHA-1"]);
+    both("a.c", "SSL_CTX_set_cipher_list(c, \"RC4-SHA:!aNULL\");\n", &["1 HMAC-SHA-1", "1 RC4", "1 RSA"]);
+    for (code, want) in [
+        ("hash('md5', $a)", "MD5"),
+        ("md5(\"a\" . $a)", "MD5"),
+        ("'x' . sha1('a')", "SHA-1"),
+        ("md5_file($path)", "MD5"),
+        ("hash_hmac('md5', $a, $k)", "HMAC-MD5"),
+        ("openssl_digest(f($a, 1), 'md5')", "MD5"),
+    ] {
+        both("a.php", &format!("<?php\n$h = {code};\n"), &[&format!("2 {want}")]);
+    }
+    both("a.rb", "d = OpenSSL::Digest.new('MD5')\nh = OpenSSL::HMAC.hexdigest('md5', k, d)\n", &["1 MD5", "2 HMAC-MD5"]);
+    both("a.py", "h = MD5.new(x)\ng = SHA1.new()\nc = ARC2.new(k)\n", &["1 MD5", "2 SHA-1", "3 RC2"]);
+    both("a.py", "t = HMAC.new(k, digestmod=MD5)\n", &["1 HMAC-MD5"]);
+    both("a.py", "context.set_ciphers('RC4-SHA')\n", &["1 HMAC-SHA-1", "1 RC4", "1 RSA"]);
+    both("a.go", "package a\nvar h = md4.New()\n", &["2 MD4"]);
+    both("a.js", "crypto.hash('md5', b);\n", &["1 MD5"]);
+    both("a.js", "crypto.hash(name, b);\n", &["1 ?"]);
+    both("a.js", "https.createServer({ ciphers: 'RC4-SHA' });\n", &["1 HMAC-SHA-1", "1 RC4", "1 RSA"]);
+    both("A.cs", "class A { void F() {\nHashAlgorithm.Create(\"MD5\");\n}}\n", &["2 MD5"]);
+    both("A.cs", "class A { void F() {\nCryptoConfig.CreateFromName(\"System.Security.Cryptography.MD5\");\n}}\n", &["2 MD5"]);
+}
+
+/// C1b-11: names that look the same and are no call of the algorithm.
+#[test]
+fn declarations_messages_and_methods_are_no_calls() {
+    both("a.c", "int MD5_Init(MD5_CTX *c);\n", &[]);
+    both("a.c", "extern unsigned char *SHA1(const unsigned char *d, size_t n, unsigned char *md);\n", &[]);
+    both("a.c", "void MD5(uint8_t *d) {\n", &[]);
+    both("a.c", "#define MD5(x) md5_impl(x)\n", &[]);
+    both("a.c", "printf(\"MD5 (%s) = %s\\n\", name, hex);\nprintf(\"MD5(%s)= %s\\n\", name, hex);\n", &[]);
+    both("a.cpp", "class SHA1 {\n  SHA1();\n  ~SHA1();\n};\no->MD5(x);\n", &[]);
+    both("a.c", "/* MD5_Init(&c) */\n", &[]);
+    both("a.c", "SSL_CTX_set_cipher_list(c, \"HIGH:!RC4-SHA:-DES-CBC3-SHA\");\n", &[]);
+    both("a.php", "<?php\nfunction md5(string $x) {}\n$this->hash('md5');\n$o->md5('x');\nX::sha1('x');\nmd5();\n", &[]);
+    both("a.php", "<?php\n$h = hash('crc32b', $a);\n$h = $rehash('md5');\n", &["2 Unrecognised algorithm name"]);
+    both("a.js", "hash('md5', b);\nobject.hash('md5');\n", &[]);
+    both("a.js", "const o = { ciphers: 'none' };\n", &[]);
+    both("a.py", "x = MD5.newer(y)\nMyMD5.new(x)\n", &[]);
+    both("a.go", "package a\nvar x = cmd5.New\n", &[]);
+    both("A.java", "class A {\nString s = \"SSL_CERT_WITH_NAME\";\nString t = \"TLS_CHECK_MD5\";\n}\n", &[]);
+}
+
+/// U2b-3. What is matched for one byte of input stays bounded, on one line and
+/// on many. The bound is generous, for a slow machine and an unoptimised build;
+/// before, each of these took minutes.
+#[test]
+fn a_hostile_file_does_not_take_long() {
+    let size = 400_000;
+    let of = |unit: &str| unit.repeat(size / unit.len());
+    let cases = [
+        ("a.py", of("from a import (\n")),
+        ("a.py", of("from a import (")),
+        ("a.rs", format!("use {}{{{}}};\n", "a::".repeat(size / 6), "b,".repeat(size / 4))),
+        ("a.php", format!("<?php {}", of("hash($a);"))),
+        ("a.c", of("EVP_get_digestbyname(a);")),
+        ("a.c", of("MD5(")),
+        ("a.kt", of("Cipher.getInstance(a);")),
+        ("A.cs", of("<\n")),
+        ("A.java", of("a /* */ . ")),
+        ("a.js", of("modulusLength:4096,...a,")),
+    ];
+    for (path, src) in cases {
+        let started = std::time::Instant::now();
+        scanned(path, &src, false);
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(15), "{path} {:?}: {took:?}", &src[..20]);
+    }
+}
+
+/// U2b-3: a short name for a long one cannot make the text to match grow
+/// without end, and the scan says that it stopped.
+#[test]
+fn imported_names_that_make_a_file_grow_are_a_coverage_failure() {
+    let long = "m".repeat(200);
+    let src = format!("import {{ x }} from '{long}';\n{}", "x;x;x;x;x;x;x;x;x;x;\n".repeat(20_000));
+    let (_, stats) = scanned("a.js", &src, false);
+    assert_eq!(stats.skipped_unreadable, 1, "{stats:?}");
+    // An ordinary file that names its imports on every line is read in full.
+    let src = format!("import {{ createHash }} from 'crypto';\n{}", "const h = createHash('md5').update(data);\n".repeat(5_000));
+    let (found, stats) = scanned("a.js", &src, false);
+    assert_eq!((found.len(), stats.skipped_unreadable), (5_000, 0));
+}

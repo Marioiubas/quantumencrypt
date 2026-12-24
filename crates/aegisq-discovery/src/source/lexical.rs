@@ -11,6 +11,14 @@
 //! byte is where it was, so an offset in one is an offset in the other.
 //! Only what the rules match changes, never the evidence of a finding.
 //!
+//! Every language also allows spaces, line breaks and comments between the
+//! parts of a call (`MessageDigest . getInstance ("MD5")`, `md5.New ()`, GNU C's
+//! `EVP_md5 ()`), and some read a member only if its object is not null
+//! (`crypto?.subtle`). The rules are written for a call in one piece, so
+//! [`tight`] gives them the text without what is between the parts, and the way
+//! back to the offsets of the text as written. It is the one place for this: no
+//! rule has to allow for a space.
+//!
 //! This is a scanner for one line (or one rendered call), not a parser: it
 //! does not know whether the line starts inside a string that an earlier
 //! line opened. When it misjudges one, a literal keeps its own form, and a
@@ -62,9 +70,16 @@ struct Lexer<'a> {
     out: Option<Vec<u8>>,
     /// Bytes that may still be read.
     work: usize,
+    /// The strings (without the code interpolated in them) and the comments
+    /// read so far, and whether each is a comment.
+    texts: Vec<(Range<usize>, bool)>,
 }
 
-impl Lexer<'_> {
+impl<'a> Lexer<'a> {
+    fn new(lang: Lang, text: &'a str) -> Lexer<'a> {
+        Lexer { lang, b: text.as_bytes(), out: None, work: text.len().saturating_mul(WORK), texts: Vec::new() }
+    }
+
     /// Replace `r`, which holds ASCII only, by `with`, padded with spaces:
     /// in front if `right`, else behind. Leaves `r` alone if it is too short.
     fn put(&mut self, r: Range<usize>, with: &[u8], right: bool) {
@@ -180,6 +195,12 @@ impl Lexer<'_> {
             self.put(start..body, &to, true);
             self.put(at..after, &to, false);
         }
+        let mut from = start;
+        for h in &holes {
+            self.texts.push((from..h.start, false));
+            from = h.end;
+        }
+        self.texts.push((from..after, false));
         Some((after, holes))
     }
 
@@ -317,6 +338,10 @@ impl Lexer<'_> {
                     }
                     _ => i += 1,
                 }
+                let comment = c == b'#' || (c == b'/' && matches!(next, b'/' | b'*'));
+                if comment && i - from > 1 {
+                    self.texts.push((from..i, true));
+                }
                 if c != b' ' && c != b'\t' {
                     before = if i - from > 1 { self.b[i - 2] } else { prev };
                     prev = self.b[i - 1];
@@ -385,13 +410,31 @@ fn operator(rest: &[u8], lang: Lang) -> Option<&'static str> {
 
 /// Whether the expression a number belongs to goes on in `rest`, the text
 /// just after it: more digits, a member, an operator. What the whole is worth
-/// is then not known.
+/// is then not known. `4096 && 1024` is 1024 and `1024 ? a : b` is neither;
+/// `4096 || x` and `4096 ?? x` are 4096.
 pub(super) fn continues(rest: &[u8], lang: Lang) -> bool {
     match rest.first() {
         Some(c) if is_ident(*c) || *c == b'.' => true,
         Some(b'\'') => lang == Lang::C && rest.get(1).is_some_and(u8::is_ascii_digit),
         _ => {
-            let at = rest.iter().take_while(|c| **c == b' ').count();
+            let mut at = 0;
+            loop {
+                at += rest[at..].iter().take_while(|c| c.is_ascii_whitespace()).count();
+                match (slashes(lang) && rest[at..].starts_with(b"/*")).then(|| find(rest, at + 2, rest.len(), b"*/")).flatten() {
+                    Some(end) => at = end + 2,
+                    None => break,
+                }
+            }
+            let after = rest.get(at + 1);
+            let logic = match rest.get(at) {
+                Some(b'&' | b'=') => after == rest.get(at),
+                Some(b'!') => after == Some(&b'='),
+                Some(b'?') => !matches!(after, Some(b'?' | b'>' | b'.')),
+                _ => false,
+            };
+            if logic {
+                return true;
+            }
             // `2048 if strong else 1024`
             let word =
                 matches!(lang, Lang::Python | Lang::Ruby) && [&b"if "[..], b"or ", b"and "].iter().any(|w| rest[at..].starts_with(w));
@@ -447,13 +490,180 @@ pub(crate) fn normalise(lang: Lang, text: &str) -> Cow<'_, str> {
             return Cow::Owned(normalise(lang, &t).into_owned());
         }
     }
-    let mut l = Lexer { lang, b: text.as_bytes(), out: None, work: text.len().saturating_mul(WORK) };
+    let mut l = Lexer::new(lang, text);
     l.run();
     match l.out.map(String::from_utf8) {
         Some(Ok(s)) => Cow::Owned(s),
         // Only whole ASCII ranges are rewritten, so the bytes stay UTF-8.
         _ => Cow::Borrowed(text),
     }
+}
+
+/// Text without what stands between the parts of its calls: see [`tight`].
+pub(super) struct Tight<'a> {
+    pub(super) text: Cow<'a, str>,
+    /// Where something was left out: the offset in `text` of what follows it,
+    /// and how many bytes were left out up to there.
+    cuts: Vec<(usize, usize)>,
+}
+
+impl Tight<'_> {
+    /// The offset in the text as written of offset `at` of `text`.
+    pub(super) fn origin(&self, at: usize) -> usize {
+        let i = self.cuts.partition_point(|c| c.0 <= at);
+        at + i.checked_sub(1).map_or(0, |i| self.cuts[i].1)
+    }
+
+    /// The same for a range that is not empty.
+    pub(super) fn range(&self, r: Range<usize>) -> Range<usize> {
+        let end = if r.end > r.start { self.origin(r.end - 1) + 1 } else { self.origin(r.start) };
+        self.origin(r.start)..end
+    }
+
+    /// `other`, which is as long as the text as written and has its character
+    /// boundaries at the same places, with the same parts left out.
+    pub(super) fn cut<'b>(&self, other: &'b str) -> Cow<'b, str> {
+        if self.cuts.is_empty() {
+            return Cow::Borrowed(other);
+        }
+        let mut out = String::with_capacity(other.len());
+        let (mut from, mut before) = (0, 0);
+        for (at, cut) in &self.cuts {
+            let start = at + before;
+            out.push_str(&other[from..start]);
+            from = at + cut;
+            before = *cut;
+        }
+        out.push_str(&other[from..]);
+        Cow::Owned(out)
+    }
+}
+
+/// How many bytes at the start of `rest` join a receiver, type or module and
+/// its member, with what marks the receiver as possibly null: the number of
+/// bytes of that mark, and of the joint after it.
+fn joint(rest: &[u8], lang: Lang) -> Option<(usize, usize)> {
+    let mark = match (rest, lang) {
+        // `a?.b`, but not `a?.5:1`.
+        ([b'?', b'.', c, ..], Lang::Js | Lang::Jvm | Lang::CSharp) if !c.is_ascii_digit() => 1,
+        ([b'?', b'-', b'>', ..], Lang::Php) | ([b'&', b'.', ..], Lang::Ruby) => 1,
+        ([b'!', b'!', b'.', ..], Lang::Jvm) => 2,
+        ([b'!', b'.', ..], Lang::Js | Lang::CSharp) => 1,
+        _ => 0,
+    };
+    let len = match rest.get(mark..).unwrap_or_default() {
+        [b'.', b'.', ..] => return None,
+        // `x ? .5 : 1`
+        [b'.', c, ..] if c.is_ascii_digit() => return None,
+        // PHP joins strings with one dot.
+        [b'.', ..] if lang != Lang::Php => 1,
+        [b':', b':', ..] => 2,
+        [b'-', b'>', ..] if matches!(lang, Lang::C | Lang::Php) => 2,
+        _ => return None,
+    };
+    Some((mark, len))
+}
+
+/// Whether [`tight`] can have something to leave out of `b`. One look at
+/// every byte, since most lines have nothing.
+fn has_gap(b: &[u8]) -> bool {
+    let gap = |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_whitespace() || *c == b'/');
+    b.iter().enumerate().any(|(i, c)| match c {
+        b'(' => i > 0 && (gap(b.get(i - 1)) || b[i - 1] == b'!'),
+        b'.' => gap(b.get(i + 1)) || (i > 0 && (gap(b.get(i - 1)) || matches!(b[i - 1], b'?' | b'!' | b'&'))),
+        b':' => b.get(i + 1) == Some(&b':') && (gap(b.get(i + 2)) || (i > 0 && gap(b.get(i - 1)))),
+        b'>' => i > 0 && b[i - 1] == b'-' && (gap(b.get(i + 1)) || (i > 1 && (gap(b.get(i - 2)) || b[i - 2] == b'?'))),
+        _ => false,
+    })
+}
+
+/// `text` (a line, or a call rendered as one) with its calls in one piece: the
+/// spaces, line breaks and comments around the joint of a receiver and its
+/// member and in front of an argument list are left out, and so is the mark of
+/// a receiver that may be null (`?.` reads as `.`, `f?.(x)` as `f(x)`). Strings
+/// and comments keep their text.
+pub(super) fn tight(lang: Lang, text: &str) -> Tight<'_> {
+    let b = text.as_bytes();
+    if !has_gap(b) {
+        return Tight { text: Cow::Borrowed(text), cuts: Vec::new() };
+    }
+    let mut lexer = Lexer::new(lang, text);
+    lexer.run();
+    let mut texts = lexer.texts;
+    texts.sort_by_key(|(r, _)| (r.start, r.end));
+    let mut texts = texts.into_iter().peekable();
+    let mut drop: Vec<Range<usize>> = Vec::new();
+    let (mut i, mut gap) = (0, None::<usize>);
+    // The end of the last part of the code, and whether it was a joint.
+    let (mut end, mut joined) = (0, false);
+    while i < b.len() {
+        while texts.next_if(|(r, _)| r.end <= i).is_some() {}
+        if let Some((r, comment)) = texts.peek().filter(|(r, _)| r.start <= i) {
+            if *comment {
+                gap.get_or_insert(i);
+            } else {
+                (gap, joined) = (None, false);
+                end = r.end;
+            }
+            i = r.end;
+            continue;
+        }
+        if b[i].is_ascii_whitespace() {
+            gap.get_or_insert(i);
+            i += 1;
+            continue;
+        }
+        let here = joint(&b[i..], lang);
+        // `f (x)`, `new F<T> (x)`; not `=> (x)`.
+        let callee = end > 0 && (is_ident(b[end - 1]) || (b[end - 1] == b'>' && !(end > 1 && matches!(b[end - 2], b'=' | b'-' | b'>'))));
+        if let Some(g) = gap.take().filter(|_| end > 0) {
+            // Python's `from . import x` names no member.
+            let word = b[..end].iter().rev().take_while(|c| is_ident(**c)).count();
+            let relative = lang == Lang::Python && (b[end - word..end] == *b"from" || b[i..].starts_with(b"import"));
+            if !relative && (here.is_some() || (joined && is_ident(b[i])) || (b[i] == b'(' && callee)) {
+                drop.push(g..i);
+            }
+        }
+        match here {
+            Some((mark, len)) => {
+                // `f?.(x)`
+                let all = mark > 0 && len == 1 && b.get(i + mark + len) == Some(&b'(');
+                if mark > 0 {
+                    drop.push(i..i + mark + if all { len } else { 0 });
+                }
+                i += mark + len;
+                joined = !all;
+            }
+            None => {
+                // TypeScript's `f!(x)`
+                if lang == Lang::Js && end == i && b[i..].starts_with(b"!(") && i > 0 && is_ident(b[i - 1]) {
+                    drop.push(i..i + 1);
+                    i += 1;
+                    continue;
+                }
+                i += 1;
+                joined = false;
+            }
+        }
+        end = i;
+    }
+    if drop.is_empty() {
+        return Tight { text: Cow::Borrowed(text), cuts: Vec::new() };
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut cuts: Vec<(usize, usize)> = Vec::with_capacity(drop.len());
+    let (mut from, mut cut) = (0, 0);
+    for r in drop {
+        out.push_str(&text[from..r.start]);
+        cut += r.len();
+        match cuts.last_mut().filter(|c| c.0 == out.len()) {
+            Some(c) => c.1 = cut,
+            None => cuts.push((out.len(), cut)),
+        }
+        from = r.end;
+    }
+    out.push_str(&text[from..]);
+    Tight { text: Cow::Owned(out), cuts }
 }
 
 /// Java reads `\u0022` as a quote and `\u000a` as a line break before it
@@ -523,10 +733,10 @@ pub(crate) fn line_ends(text: &str) -> Cow<'_, str> {
 /// Whether `rest`, the start of a line of code, is a C# preprocessor line
 /// that holds only text (`#region`, `#error`). Not if it has a quote: it may
 /// then end a string that spans lines, with code after it.
-fn is_label(lang: Lang, rest: &str) -> bool {
+pub(super) fn is_label(lang: Lang, rest: &str) -> bool {
     let Some(d) = rest.strip_prefix('#').filter(|_| lang == Lang::CSharp && !rest.contains('"')) else { return false };
     let word: &str = d.trim_start().split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
-    matches!(word, "region" | "endregion" | "error" | "warning" | "pragma")
+    matches!(word, "region" | "endregion" | "error" | "warning" | "pragma" | "nullable" | "line")
 }
 
 /// Tracks block comments from line to line, for files scanned without a
@@ -604,28 +814,84 @@ impl Comments {
 /// a quoted string that opened on this line (a guess: it does not see
 /// strings that span lines). Code interpolated in a string is not its text.
 pub(super) fn in_quotes(lang: Lang, before: &str) -> bool {
-    let b = before.as_bytes();
+    let mut inside = false;
+    quoted(lang, before.as_bytes(), false, &mut |_, now| inside = now);
+    inside
+}
+
+/// The same, but also whether it is inside a comment that starts in `before`.
+pub(super) fn in_text(lang: Lang, before: &str) -> bool {
+    let mut inside = false;
+    quoted(lang, before.as_bytes(), true, &mut |_, now| inside = now);
+    inside
+}
+
+/// Which bytes of one line are inside the text of a quoted string, as
+/// [`in_quotes`] says for each: read once, however many places are asked for.
+pub(super) struct Quotes {
+    /// Where the answer changes. Outside before the first.
+    turns: Vec<usize>,
+}
+
+impl Quotes {
+    pub(super) fn new(lang: Lang, line: &str) -> Quotes {
+        let mut turns = Vec::new();
+        quoted(lang, line.as_bytes(), false, &mut |at, _| turns.push(at));
+        Quotes { turns }
+    }
+
+    /// Whether offset `at` of the line is inside.
+    pub(super) fn inside(&self, at: usize) -> bool {
+        self.turns.partition_point(|t| *t <= at) % 2 == 1
+    }
+}
+
+/// Reads `b` once and calls `turn` with each offset from which on the text is
+/// inside a quoted string (or, with `comments`, a comment), or no longer is.
+fn quoted(lang: Lang, b: &[u8], comments: bool, turn: &mut dyn FnMut(usize, bool)) {
     // The open strings: quote, what opens interpolated code, and how many
     // braces are open in the code being read (0 in the text itself).
     let mut open: Vec<(u8, &[u8], usize)> = Vec::new();
     let mut i = 0;
+    let mut was = false;
     while i < b.len() {
         let c = b[i];
         match open.last_mut() {
-            Some((_, hole, 0)) if !hole.is_empty() && b[i..].starts_with(hole) => {
+            Some((_, hole, n @ 0)) if !hole.is_empty() && b[i..].starts_with(hole) => {
                 if *hole == b"{" && b.get(i + 1) == Some(&b'{') {
-                    i += 2;
-                    continue;
+                    i += 1;
+                } else {
+                    i += hole.len() - 1;
+                    *n = 1;
                 }
-                i += hole.len();
-                open.last_mut().expect("just seen").2 = 1;
-                continue;
             }
             Some((_, _, 0)) if c == b'\\' => i += 1,
             Some((q, _, 0)) if *q == c => _ = open.pop(),
             Some((_, _, 0)) => {}
             Some((_, _, n)) if c == b'{' => *n += 1,
             Some((_, _, n)) if c == b'}' => *n -= 1,
+            _ if comments && (b[i..].starts_with(b"//") && slashes(lang) || c == b'#' && !slashes(lang)) => {
+                turn(i + 1, true);
+                match find(b, i, b.len(), b"\n") {
+                    Some(end) => {
+                        turn(end, false);
+                        i = end;
+                    }
+                    None => return,
+                }
+            }
+            _ if comments && slashes(lang) && b[i..].starts_with(b"/*") => {
+                turn(i + 1, true);
+                match find(b, i + 2, b.len(), b"*/") {
+                    Some(end) => {
+                        turn(end + 2, false);
+                        i = end + 1;
+                    }
+                    None => return,
+                }
+            }
+            // A lifetime or a label, not a character.
+            _ if c == b'\'' && lang == Lang::Rust && b.get(i + 1) != Some(&b'\\') && b.get(i + 2) != Some(&b'\'') => {}
             _ if matches!(c, b'"' | b'\'' | b'`') => {
                 let word = b[..i].iter().rev().take_while(|c| is_ident(**c) || **c == b'@').count();
                 let prefix = &b[i - word..i];
@@ -644,15 +910,43 @@ pub(super) fn in_quotes(lang: Lang, before: &str) -> bool {
             _ => {}
         }
         i += 1;
+        let now = open.last().is_some_and(|(_, _, n)| *n == 0);
+        if now != was {
+            turn(i, now);
+            was = now;
+        }
     }
-    open.last().is_some_and(|(_, _, n)| *n == 0)
+}
+
+/// Whether the key size that ends just before `rest` can be replaced by what
+/// follows it in the same option bag: `{ modulusLength: 4096, ...opts }`.
+pub(super) fn overridden(lang: Lang, rest: &str) -> bool {
+    if !matches!(lang, Lang::Js | Lang::Php) || !rest.contains("...") {
+        return false;
+    }
+    let quotes = Quotes::new(lang, rest);
+    let b = rest.as_bytes();
+    let mut depth = 0usize;
+    for (i, c) in b.iter().enumerate() {
+        match c {
+            _ if quotes.inside(i) => {}
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => return false,
+            b')' | b']' | b'}' => depth -= 1,
+            b'.' if depth == 0 && b[i..].starts_with(b"...") => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// What a line ends or the next one starts with when a call is wrapped
-/// between a receiver and its member.
-fn joins(before: &str, after: &str) -> bool {
+/// between a receiver and its member, or before its argument list.
+fn joins(lang: Lang, before: &str, after: &str) -> bool {
+    let before = without_comment(lang, before);
+    let after = after.strip_prefix("/*").and_then(|a| a.split_once("*/")).map_or(after, |(_, a)| a.trim_start());
     let member = |s: &str| s.starts_with('.') && !s.starts_with("..");
-    member(after)
+    member(after.trim_start_matches('!'))
         || after.starts_with("?.")
         || after.starts_with("::")
         || after.starts_with("->")
@@ -660,14 +954,32 @@ fn joins(before: &str, after: &str) -> bool {
         || (before.ends_with('.') && !before.ends_with(".."))
         || before.ends_with("::")
         || before.ends_with("->")
+        || (after.starts_with('(') && before.bytes().last().is_some_and(is_ident))
+}
+
+/// `line` without a block comment at its end, closed or not.
+fn without_comment(lang: Lang, line: &str) -> &str {
+    let mut line = line.trim_end();
+    if open_comment(lang, line) || line.ends_with("*/") {
+        line = line.rfind("/*").map_or(line, |at| line[..at].trim_end());
+    }
+    line
+}
+
+/// Whether a block comment that `line` opens goes on after it.
+fn open_comment(lang: Lang, line: &str) -> bool {
+    slashes(lang) && line.rfind("/*").is_some_and(|at| !line[at + 2..].contains("*/") && !in_quotes(lang, &line[..at]))
 }
 
 /// A line without a comment at its end, or the backslash that continues it.
 fn without_tail(lang: Lang, line: &str) -> &str {
     let mark = if slashes(lang) { "//" } else { "#" };
     let mut line = line;
-    if let Some((at, _)) = line.match_indices(mark).find(|(at, _)| !in_quotes(lang, &line[..*at])) {
-        line = &line[..at];
+    if line.contains(mark) {
+        let quotes = Quotes::new(lang, line);
+        if let Some((at, _)) = line.match_indices(mark).find(|(at, _)| !quotes.inside(*at)) {
+            line = &line[..at];
+        }
     }
     line.trim_end().trim_end_matches('\\').trim_end()
 }
@@ -708,13 +1020,18 @@ impl Joined {
 ///     .getInstance("MD5")
 /// ```
 ///
-/// It serves files without a syntax tree, and names that are not calls in the
-/// others. `None` if the line is not wrapped.
+/// or before the argument list, as GNU C does. It serves files without a syntax
+/// tree, and names that are not calls in the others. `None` if the line is not
+/// wrapped.
 pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str) -> Option<Joined> {
     let next = rest.split_inclusive('\n').next()?.trim();
     // Cheap for the many lines that are not wrapped.
+    let commented = open_comment(lang, line);
     if next.is_empty()
-        || !(b".?:-&/#".contains(&next.as_bytes()[0]) || line.trim_end().ends_with(['.', ':', '>', '\\']) || line.contains("//"))
+        || !(b".?:-&/#(!".contains(&next.as_bytes()[0])
+            || line.trim_end().ends_with(['.', ':', '>', '\\'])
+            || line.contains("//")
+            || commented)
     {
         return None;
     }
@@ -728,15 +1045,17 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str) -> Option<J
         if raw.len() > super::MAX_LINE {
             break;
         }
-        let next = without_tail(lang, raw);
+        // The rest of a comment between the parts, up to its line's code.
+        let inside = open_comment(lang, &out.text);
+        let next = if inside { raw.trim_end() } else { without_tail(lang, raw) };
         let from = offset + (next.len() - next.trim_start().len());
         let next = next.trim_start();
         offset += raw.len();
         // A comment between the parts.
-        if next.is_empty() && !raw.trim().is_empty() {
+        if next.is_empty() && (inside || !raw.trim().is_empty()) {
             continue;
         }
-        if next.is_empty() || out.text.len() + next.len() > super::MAX_LINE || !joins(&out.text, next) {
+        if next.is_empty() || out.text.len() + next.len() > super::MAX_LINE || !(inside || joins(lang, &out.text, next)) {
             break;
         }
         out.parts.push((out.text.len(), from, i + 1));
@@ -751,6 +1070,41 @@ mod tests {
 
     const LANGS: [Lang; 10] =
         [Lang::Python, Lang::Jvm, Lang::Go, Lang::Js, Lang::Rust, Lang::C, Lang::CSharp, Lang::Solidity, Lang::Ruby, Lang::Php];
+
+    /// U2b-1: a call in one piece, and where each part of it stands.
+    #[test]
+    fn what_stands_between_the_parts_of_a_call_is_left_out() {
+        let cases = [
+            (Lang::Jvm, "a . b /* ( */ (c d)", "a.b(c d)"),
+            (Lang::Js, "a?.b?.(c) ? .5 : (d)", "a.b(c) ? .5 : (d)"),
+            (Lang::Js, "f('a . b (c)') // a . b", "f('a . b (c)') // a . b"),
+            (Lang::Rust, "A :: b (c)", "A::b(c)"),
+            (Lang::Python, "from . import x (y)", "from . import x(y)"),
+            // String concatenation.
+            (Lang::Php, "$a . $b . md5 ($c)", "$a . $b . md5($c)"),
+            (Lang::C, "a -> b (c)", "a->b(c)"),
+        ];
+        for (lang, text, want) in cases {
+            let t = tight(lang, text);
+            assert_eq!(t.text, want, "{lang:?}");
+            for (at, c) in t.text.char_indices().filter(|(_, c)| c.is_alphanumeric()) {
+                assert!(text[t.origin(at)..].starts_with(c), "{lang:?} {text:?} at {at}");
+            }
+        }
+    }
+
+    /// One pass over a line gives the same answers as a pass for each place.
+    #[test]
+    fn quotes_agree_with_a_reading_up_to_each_place() {
+        // Rust's `'a` is a lifetime until its end is seen.
+        for lang in LANGS.into_iter().filter(|l| *l != Lang::Rust) {
+            let line = r#"f('a\'b', "c${d('e')}", g) /* 'x */ + `h` + it's("i"#;
+            let quotes = Quotes::new(lang, line);
+            for at in 0..line.len() {
+                assert_eq!(quotes.inside(at), in_quotes(lang, &line[..at]), "{lang:?} at {at}");
+            }
+        }
+    }
 
     #[test]
     fn literals_are_rewritten_in_place() {
