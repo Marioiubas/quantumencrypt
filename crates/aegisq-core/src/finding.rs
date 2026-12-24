@@ -1,8 +1,11 @@
 //! The discovery data model: what was found, where, and with what confidence.
 
 use crate::algorithm::Algorithm;
+use crate::untrusted::{redact_from, safe_field, safe_identifier, safe_message, safe_name, MAX_NAME};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+pub use crate::untrusted::redact;
 
 /// What the cryptography is *used for*. This, not the algorithm alone,
 /// decides which quantum threat applies:
@@ -157,6 +160,48 @@ impl AssetKind {
     }
 }
 
+/// The most characters kept of one value a configuration offers, which can
+/// be a whole list of cipher suites.
+const MAX_OFFERED: usize = 4096;
+
+impl AssetKind {
+    /// The same asset with every text that may come from the scanned file or
+    /// the probed server made safe to store and show ([`crate::untrusted`]).
+    fn made_safe(mut self) -> Self {
+        let id = |s: &mut String| *s = safe_identifier(s, MAX_NAME);
+        match &mut self {
+            AssetKind::Algorithm => {}
+            AssetKind::Certificate(c) => {
+                // A distinguished name can be longer than a name.
+                for s in [&mut c.subject, &mut c.issuer] {
+                    *s = safe_identifier(s, 4 * MAX_NAME);
+                }
+                c.signature_algorithm = c.signature_algorithm.take().map(safe_algorithm);
+                c.public_key_algorithm = c.public_key_algorithm.take().map(safe_algorithm);
+            }
+            AssetKind::Protocol(p) => {
+                p.directive = safe_name(&p.directive);
+                for s in p.offered.iter_mut().chain(&mut p.weak_versions) {
+                    *s = safe_field(s, MAX_OFFERED);
+                }
+            }
+            AssetKind::KeyMaterial { format, .. } => *format = safe_name(format),
+            AssetKind::Library(l) => {
+                id(&mut l.name);
+                l.version.iter_mut().chain(&mut l.purl).for_each(id);
+                l.description = safe_message(&l.description);
+            }
+        }
+        self
+    }
+}
+
+/// An algorithm's name can be one a file or a server gave.
+fn safe_algorithm(mut a: Algorithm) -> Algorithm {
+    a.name = safe_name(&a.name);
+    a
+}
+
 /// A single discovered cryptographic asset occurrence.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Finding {
@@ -188,10 +233,13 @@ pub struct Finding {
 }
 
 impl Finding {
+    /// Text in `asset` and `algorithm` is made safe to show here, so that no
+    /// parser has to. The path stays exact: it names a file, and the writers
+    /// clean it where they show it.
     pub fn new(asset: AssetKind, algorithm: Option<Algorithm>, usage: Usage, location: Location, detector: &str) -> Self {
         Finding {
-            asset,
-            algorithm,
+            asset: asset.made_safe(),
+            algorithm: algorithm.map(safe_algorithm),
             usage,
             location,
             evidence: String::new(),
@@ -209,13 +257,20 @@ impl Finding {
         self
     }
 
+    /// [`Self::with_evidence`] for the part of `text` from byte `start` on,
+    /// so that a secret the excerpt would start in the middle of is seen.
+    pub fn with_evidence_from(mut self, text: &str, start: usize) -> Self {
+        self.evidence = redact_from(text, start);
+        self
+    }
+
     pub fn with_confidence(mut self, c: Confidence) -> Self {
         self.confidence = c;
         self
     }
 
     pub fn with_note(mut self, n: impl Into<String>) -> Self {
-        self.notes.push(n.into());
+        self.notes.push(safe_message(&n.into()));
         self
     }
 
@@ -269,38 +324,6 @@ fn short_dn(dn: &str) -> String {
         .unwrap_or_else(|| dn.to_string())
 }
 
-/// Redact an evidence excerpt: trim, cap its length and mask long runs of
-/// base64 / hex that could be embedded keys or secrets.
-pub fn redact(s: &str) -> String {
-    let s = s.trim();
-    let mut out = String::with_capacity(s.len().min(200));
-    let mut run = String::new();
-    let flush = |run: &mut String, out: &mut String| {
-        if run.len() >= 24 && run.chars().any(|c| c.is_ascii_digit()) && run.chars().any(|c| c.is_ascii_alphabetic()) {
-            out.push_str("[REDACTED]");
-        } else {
-            out.push_str(run);
-        }
-        run.clear();
-    };
-    for c in s.chars() {
-        // Evidence comes from untrusted files: drop control characters so an
-        // excerpt cannot inject terminal escape sequences into reports.
-        let c = if c.is_control() { ' ' } else { c };
-        if c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=' {
-            run.push(c);
-        } else {
-            flush(&mut run, &mut out);
-            out.push(c);
-        }
-    }
-    flush(&mut run, &mut out);
-    if out.chars().count() > 160 {
-        out = out.chars().take(157).collect::<String>() + "...";
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +351,52 @@ mod tests {
     fn caps_length() {
         let long = "x ".repeat(200);
         assert!(redact(&long).chars().count() <= 160);
+    }
+
+    #[test]
+    fn names_from_outside_are_made_safe_when_stored() {
+        let at = || Location { path: "a.pem".into(), line: None };
+        let hostile = "CN=a\u{1b}]0;x\u{7}\u{202e}b, O=https://u:tigerlily@h.example";
+        let cert = CertificateInfo {
+            subject: hostile.into(),
+            issuer: hostile.into(),
+            not_before: String::new(),
+            not_after: String::new(),
+            remaining_years: 1.0,
+            is_ca: false,
+            self_signed: true,
+            signature_algorithm: None,
+            public_key_algorithm: None,
+            public_key_bits: None,
+            format: "PEM".into(),
+        };
+        let protocol = ProtocolInfo {
+            protocol: "tls".into(),
+            directive: hostile.into(),
+            offered: vec![hostile.into()],
+            pq_offered: false,
+            classical_offered: true,
+            weak_versions: vec![],
+        };
+        let library = LibraryInfo {
+            ecosystem: "npm".into(),
+            name: hostile.into(),
+            version: Some(hostile.into()),
+            purl: Some(hostile.into()),
+            description: hostile.into(),
+            experimental: false,
+        };
+        for asset in [
+            AssetKind::Certificate(Box::new(cert)),
+            AssetKind::Protocol(protocol),
+            AssetKind::Library(library),
+            AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: hostile.into() },
+        ] {
+            let f = Finding::new(asset, None, Usage::Unknown, at(), "t").with_note(hostile).with_evidence(hostile);
+            let json = serde_json::to_string(&f).unwrap();
+            assert!(!json.contains("\\u001b") && !json.contains('\u{202e}') && !json.contains("tigerlily"), "{json}");
+            assert!(!f.name().contains(crate::untrusted::is_unsafe_char), "{:?}", f.name());
+        }
     }
 
     #[test]

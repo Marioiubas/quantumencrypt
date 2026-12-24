@@ -543,6 +543,35 @@ struct LineState {
     names: HashSet<String>,
 }
 
+/// Whether the value of a constant can be shown: a size, or a string that
+/// only names algorithms. Any other value can be the key of the call it is
+/// an argument of (a call of `hmac.new(SIGNING_KEY, ...)` is a finding).
+fn shown_value(value: &str) -> bool {
+    let quote = |c: char| matches!(c, '"' | '\'' | '`');
+    let text = value.find(quote).map_or(value, |i| value[i..].trim_matches(quote));
+    aegisq_core::untrusted::is_algorithm_text(text)
+}
+
+/// The rendered call as evidence, with the name of each constant whose
+/// value is not shown in place of the value.
+fn call_evidence(call: &crate::ast::CallText) -> std::borrow::Cow<'_, str> {
+    let mut text = std::borrow::Cow::Borrowed(call.text.as_str());
+    for r in call.resolved.iter().filter(|r| !r.value.is_empty() && !shown_value(&r.value)) {
+        // `make_key(bits)` names a wrapper's parameter.
+        let name = r.name.rsplit('(').next().unwrap_or_default().trim_end_matches(')');
+        text = text.replace(r.value.as_str(), name).into();
+    }
+    text
+}
+
+fn resolved_note(r: &crate::ast::Resolved) -> String {
+    if shown_value(&r.value) {
+        format!("{} = {} (line {})", r.name, r.value, r.line)
+    } else {
+        format!("{} (line {}; its value is not shown)", r.name, r.line)
+    }
+}
+
 struct Segment<'a> {
     text: &'a str,
     line: usize,
@@ -589,13 +618,10 @@ pub(crate) fn windows(line: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-/// About 40 bytes of `text` before `at`, cut at a character boundary.
-fn excerpt(text: &str, at: usize) -> &str {
-    let mut s = at.saturating_sub(40);
-    while !text.is_char_boundary(s) {
-        s += 1;
-    }
-    &text[s..]
+/// Where an excerpt of a long line starts for a match at `at`: about 40
+/// bytes before it.
+fn excerpt_start(at: usize) -> usize {
+    at.saturating_sub(40)
 }
 
 /// Run the language's rules over one segment (a physical line, or a call
@@ -635,8 +661,11 @@ fn scan_segment(
                 Location { path: rel_path.to_string(), line: Some(seg.line + 1) },
                 c.rule.id,
             )
-            .with_evidence(if seg.excerpt { excerpt(seg.text, at) } else { seg.evidence.unwrap_or(seg.text) })
             .with_confidence(c.rule.confidence);
+            f = match seg.evidence {
+                Some(e) => f.with_evidence(e),
+                None => f.with_evidence_from(seg.text, if seg.excerpt { excerpt_start(at) } else { 0 }),
+            };
             f.fallback = fallback;
             if let Some(n) = c.rule.note {
                 f = f.with_note(n);
@@ -687,10 +716,11 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
         if let Some(calls) = syntax.and_then(|a| a.calls.get(&idx)) {
             for call in calls {
                 let note = (!call.resolved.is_empty()).then(|| {
-                    let parts: Vec<String> = call.resolved.iter().map(|r| format!("{} = {} (line {})", r.name, r.value, r.line)).collect();
+                    let parts: Vec<String> = call.resolved.iter().map(resolved_note).collect();
                     format!("syntax analysis resolved {}", parts.join(", "))
                 });
-                let seg = Segment { text: &call.text, line: idx, note, evidence: None, excerpt: false };
+                let evidence = call_evidence(call);
+                let seg = Segment { text: &call.text, line: idx, note, evidence: Some(&evidence), excerpt: false };
                 let before = out.len();
                 scan_segment(lang, rel_path, &seg, &|s, _| call.accepts(s), &mut st, &mut out);
                 let families: HashSet<Family> = out[before..].iter().filter_map(|f| f.algorithm.as_ref().map(|a| a.family)).collect();
@@ -800,6 +830,55 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), n, "rule ids are unique across all tables");
+    }
+
+    /// A constant's value is evidence only when it names an algorithm or a
+    /// size (AI review of 2026-12-23, U2-F1).
+    #[cfg(feature = "ast")]
+    #[test]
+    fn u2_f1_the_value_of_a_key_constant_is_not_copied() {
+        for (lang, grammar, text) in [
+            (
+                Lang::Python,
+                "py",
+                "import hmac, hashlib\nSIGNING_KEY = \"tigerlilycorrecthorse\"\n\n\ndef f(m):\n    return hmac.new(SIGNING_KEY, m, hashlib.md5)\n",
+            ),
+            (
+                Lang::Js,
+                "js",
+                "const crypto = require('crypto');\nconst signing = 'tigerlilycorrecthorse';\nmodule.exports = (m) => crypto.createHmac('md5', signing).update(m);\n",
+            ),
+        ] {
+            let a = crate::ast::analyze(crate::ast::Grammar::for_extension(grammar).unwrap(), text).unwrap();
+            let scan = scan_source_full(lang, "a", text, Some(&a));
+            assert!(!scan.findings.is_empty(), "{text}");
+            let all = format!("{:?} {:?}", scan.findings, dynamic::scan(lang, "a", text, Some(&a), &Default::default()));
+            for piece in ["tigerlil", "ycorrect", "cthorse"] {
+                assert!(!all.contains(piece), "{all}");
+            }
+        }
+        // A size and an algorithm stay in the note and in the evidence.
+        let text = "BITS = 1024\nk = rsa.generate_private_key(public_exponent=65537, key_size=BITS)\n";
+        let a = crate::ast::analyze(crate::ast::Grammar::for_extension("py").unwrap(), text).unwrap();
+        let f = scan_source_full(Lang::Python, "a", text, Some(&a)).findings;
+        assert!(f[0].evidence.contains("key_size=1024") && f[0].notes[0].contains("BITS = 1024 (line 1)"), "{f:?}");
+    }
+
+    /// Nor does the line of a runtime selection carry a secret, or a long
+    /// line's excerpt the end of one.
+    #[test]
+    fn u2_f1_the_evidence_of_a_line_is_redacted() {
+        let line = "sig = hmac.new(b\"tiger-lily\", m, hashlib.new(alg, b\"x\"))\n";
+        let r = dynamic::scan(Lang::Python, "a.py", line, None, &Default::default());
+        assert_eq!(r.len(), 1);
+        assert!(!r[0].evidence.contains("tiger"), "{}", r[0].evidence);
+        let long = format!(
+            "{};k=\"QUVHSVNRLUZBS0UtS0VZLUJPRFktTk9ULUEtS0VZ\";h=crypto.createHash('md5');{}",
+            "a=1;".repeat(500),
+            "b=2;".repeat(500)
+        );
+        let f = scan_source(Lang::Js, "a.js", &long);
+        assert!(!f.is_empty() && f.iter().all(|f| !f.evidence.contains("S0VZ") && f.evidence.contains("md5")), "{f:?}");
     }
 
     /// DA-8: a line over MAX_LINE bytes (a minified bundle) was skipped by

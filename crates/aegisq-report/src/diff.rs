@@ -608,7 +608,7 @@ impl Diff {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("diff serialises")
+        crate::pretty_json(self)
     }
 }
 

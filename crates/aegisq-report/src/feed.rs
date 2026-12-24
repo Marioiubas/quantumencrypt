@@ -24,6 +24,7 @@
 //! Each line is described by `schemas/experimental/aegisq-inventory.v1.schema.json`.
 
 use crate::Report;
+use aegisq_core::untrusted::json_document;
 use aegisq_core::{AiAsset, Confidence, QuantumStatus, Usage};
 use aegisq_policy::AssessedFinding;
 use schemars::JsonSchema;
@@ -186,7 +187,7 @@ pub fn records(report: &Report, subject: Option<&str>) -> Vec<Record> {
 pub fn to_feed(report: &Report, subject: Option<&str>) -> String {
     let mut out = String::new();
     for r in records(report, subject) {
-        out.push_str(&serde_json::to_string(&r).expect("a feed record serialises"));
+        out.push_str(&json_document(serde_json::to_string(&r).expect("a feed record serialises")));
         out.push('\n');
     }
     out

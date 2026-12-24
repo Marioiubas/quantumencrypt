@@ -37,6 +37,7 @@ pub mod sarif;
 pub mod schema;
 pub mod text;
 
+use aegisq_core::untrusted::{json_document, safe_message, safe_text, safe_warning, MAX_MESSAGE};
 use aegisq_core::{AiAsset, QuantumStatus};
 use aegisq_policy::{AssessedFinding, Policy, Priority};
 use schemars::JsonSchema;
@@ -334,7 +335,7 @@ pub struct RuntimeSelection {
     pub line: usize,
     /// The selection API (`hashlib.new`, `JCA getInstance`...).
     pub api: String,
-    /// The line, trimmed and cut at 200 characters.
+    /// The line, trimmed, with secrets masked and cut at 160 characters.
     pub evidence: String,
 }
 
@@ -430,13 +431,13 @@ impl Report {
             schema_version: SCHEMA_VERSION,
             version: aegisq_core::VERSION,
             generated,
-            subject,
-            policy_source,
+            subject: safe_text(&subject, MAX_MESSAGE),
+            policy_source: policy_source.map(|p| safe_text(&p, MAX_MESSAGE)),
             assumptions: Assumptions::from_policy(policy),
             summary: Summary::of(&findings),
             findings,
             stats,
-            warnings,
+            warnings: warnings.iter().map(|w| safe_warning(w)).collect(),
             coverage: None,
             live_probe: false,
             ai_assets: None,
@@ -445,7 +446,11 @@ impl Report {
     }
 
     /// Attach what the scan analysed and left out.
-    pub fn with_coverage(mut self, coverage: Coverage) -> Self {
+    pub fn with_coverage(mut self, mut coverage: Coverage) -> Self {
+        coverage.scope.statement = safe_message(&coverage.scope.statement);
+        for c in [&mut coverage.coverage_failures, &mut coverage.scope_exclusions, &mut coverage.uncertainties].into_iter().flatten() {
+            c.detail = safe_message(&c.detail);
+        }
         self.coverage = Some(coverage);
         self
     }
@@ -493,8 +498,14 @@ impl Report {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("report serialises")
+        pretty_json(self)
     }
+}
+
+/// `doc` as indented JSON, with the invisible characters that JSON lets
+/// through escaped ([`json_document`]): how every JSON report is written.
+pub fn pretty_json(doc: &impl Serialize) -> String {
+    json_document(serde_json::to_string_pretty(doc).expect("a report serialises"))
 }
 
 /// Most urgent first, as [`aegisq_policy::assess_all`] sorts, with ties
