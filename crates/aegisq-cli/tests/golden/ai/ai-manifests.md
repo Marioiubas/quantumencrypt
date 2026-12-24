@@ -68,11 +68,11 @@ Exposure follows Mosca's inequality. For confidentiality (key establishment, enc
 | agent-framework | langchain-openai | — | python/requirements.txt:4 | high | no |
 | vector-db | qdrant-client | qdrant | python/requirements.txt:6 | high | yes: approved for the batch-summary job, RISK-311 |
 | ai-sdk | async-openai | openai | rust-svc/Cargo.toml:7 | high | no |
-| ai-sdk | \@anthropic-ai/sdk | anthropic | web/package.json:4 | high | no |
-| agent-framework | \@langchain/openai | — | web/package.json:5 | high | no |
+| ai-sdk | `@`anthropic-ai/sdk | anthropic | web/package.json:4 | high | no |
+| agent-framework | `@`langchain/openai | — | web/package.json:5 | high | no |
 | agent-framework | ai | — | web/package.json:6 | medium | no |
 | ai-sdk | openai | openai | web/package.json:9 | high | no |
-| ai-sdk | \@aws-sdk/client-bedrock-runtime | aws | web/package.json:12 | high | no |
+| ai-sdk | `@`aws-sdk/client-bedrock-runtime | aws | web/package.json:12 | high | no |
 
 ### Limits of AI discovery
 

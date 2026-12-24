@@ -11,10 +11,12 @@
 //!
 //! * `name` is the table's own name for an exact match; for a family match
 //!   (`@langchain/`, `dev.langchain4j:`) it is the declared name, kept only
-//!   when it is a plain package name ([`plausible_package_name`]);
+//!   when it is a plain package name ([`plausible_package_name`]). A key or
+//!   token in it is not kept: the asset then has the family's name;
 //! * `version` is kept only when it looks like a version or requirement
-//!   ([`plausible_version`]), so a git URL with a token, a path or a key
-//!   written in a version field never reaches a report;
+//!   ([`plausible_version`]), so a git URL with a token, a path, or a key
+//!   written in a version field (also after an operator, `=sk-...`, or after
+//!   a version, `1.0+hf_...`) does not reach a report;
 //! * `evidence` is the kind's fixed string, never manifest text.
 //!
 //! AI packages never become crypto `library` findings: the two tables are
@@ -22,6 +24,7 @@
 
 use crate::deps::{self, Dependency};
 use aegisq_core::ai::clean_field;
+use aegisq_core::untrusted::mask_secrets;
 use aegisq_core::{AiAsset, AiKind, Confidence, Location};
 
 /// The detector of every manifest rule.
@@ -247,18 +250,30 @@ fn lookup(d: &Dependency) -> Option<&'static AiPackage> {
 }
 
 /// A declared package name that may be reported for a family match:
-/// letters, digits and `@/._:-` only, at most 128 characters.
+/// letters, digits and `@/._:-` only, at most 128 characters, and nothing
+/// like a credential in it.
 pub fn plausible_package_name(name: &str) -> bool {
+    is_package_name(name) && !holds_credential(name)
+}
+
+fn is_package_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | '/' | '.' | '_' | ':' | '-'))
 }
 
+/// Whether `s` holds a token by its form, or a random-looking part. A hash is
+/// neither: a version may carry one (`1.0.0+4d1f...`).
+fn holds_credential(s: &str) -> bool {
+    let random = |p: &str| !p.bytes().all(|c| c.is_ascii_hexdigit()) && mask_secrets(p) != p;
+    super::mcp::holds_token(s) || s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(random)
+}
+
 /// A declared version that may be reported: at most 64 characters, starting
 /// with a digit, `v` followed by a digit, or a requirement operator
 /// (`^ ~ = > < * !`), and made only of letters, digits, spaces and
-/// `. - + ~ ^ = > < * ! , _`. A URL, a path, a git reference or a key-like
-/// string written in a version field is dropped.
+/// `. - + ~ ^ = > < * ! , _`, and with nothing like a credential in it. A URL,
+/// a path, a git reference or a key written in a version field is dropped.
 pub fn plausible_version(v: &str) -> bool {
     let v = v.trim();
     let mut chars = v.chars();
@@ -271,20 +286,27 @@ pub fn plausible_version(v: &str) -> bool {
         && v.len() <= 64
         && v.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '+' | '~' | '^' | '=' | '>' | '<' | '*' | '!' | ',' | '_'))
+        && !holds_credential(v)
 }
 
 fn asset(path: &str, d: &Dependency, p: &AiPackage) -> Option<AiAsset> {
     let name = match p.matching {
         Match::Exact => p.name.to_string(),
         Match::Prefix if plausible_package_name(d.name.trim()) => d.name.trim().to_string(),
+        // The package is there, whatever its name holds.
+        Match::Prefix if is_package_name(d.name.trim()) => p.name.trim_end_matches(['/', ':', '-']).to_string(),
         Match::Prefix => return None,
     };
+    let hidden = p.matching == Match::Prefix && holds_credential(d.name.trim());
     let version = d.version.as_deref().map(str::trim).filter(|v| plausible_version(v));
     let mut a = AiAsset::new(p.kind, &name, Location { path: path.into(), line: d.line }, DETECTOR, p.confidence);
     a.provider = p.provider.map(str::to_string);
     a.ecosystem = Some(d.ecosystem.to_string());
     a.version = version.map(|v| clean_field(v, 64));
-    a.purl = deps::purl(d.ecosystem, &name, version);
+    a.purl = deps::purl(d.ecosystem, &name, version).filter(|_| !hidden);
+    if hidden {
+        a.notes.push("the declared name holds what looks like a credential: the name shown is the one of the package family".to_string());
+    }
     if let Some(n) = p.note {
         a.notes.push(n.to_string());
     }
@@ -587,6 +609,53 @@ mod tests {
         let f = scan("package.json", r#"{"dependencies":{"openai":"git+https://u:ghp_TOKENTOKEN@github.com/o/p.git"}}"#);
         assert_eq!(f[0].version, None);
         assert_eq!(f[0].purl.as_deref(), Some("pkg:npm/openai"));
+    }
+
+    /// U5b-6: a key in place of a version, after one, or in a family name.
+    #[test]
+    fn a_key_in_a_version_or_a_name_reaches_no_field() {
+        let body = "Zq9Xw7Lk3Vb5Nm1Pr8Td6Gh2Js4Fa0Yc";
+        for (file, text, name) in [
+            ("package.json", format!(r#"{{"dependencies":{{"openai":"=sk-ant-api03-{body}"}}}}"#), "openai"),
+            ("package.json", format!(r#"{{"dependencies":{{"langchain":"1.0.0-hf_{body}"}}}}"#), "langchain"),
+            ("package.json", format!(r#"{{"dependencies":{{"openai":"^{body}"}}}}"#), "openai"),
+            ("requirements.txt", format!("openai==1.0+hf_{body}\n"), "openai"),
+            ("package.json", format!(r#"{{"dependencies":{{"@langchain/hf_{body}":"1.0.0"}}}}"#), "@langchain"),
+            ("requirements.txt", format!("langchain-hf_{body}==1.0\n"), "langchain"),
+            ("requirements.txt", format!("langchain-{body}==1.0\n"), "langchain"),
+        ] {
+            let f = scan(file, &text);
+            assert_eq!(f.len(), 1, "{text}");
+            let json = serde_json::to_string(&f[0]).unwrap();
+            assert!(!json.contains(&body[..6]) && !json.contains(&body.to_lowercase()[..6]), "{text}: {json}");
+            assert_eq!(f[0].name, name, "{text}");
+            assert!(plausible_package_name(&f[0].name));
+            // What is around a key in the version's place is not a version.
+            let whole = f[0].version.is_none() && f[0].purl.as_deref().is_none_or(|p| !p.contains("@1"));
+            assert!(whole || !name.contains("openai"), "{text}: {json}");
+        }
+    }
+
+    #[test]
+    fn versions_and_names_with_a_hash_or_a_date_stay() {
+        for v in [
+            "0.0.0-20210921155107-089bfa567519",
+            "1.0.0+4d1f9ac07be25d8836b1c4e97a02f35d11223344",
+            "0.0.0-experimental-4d1f9ac07be2-20241105",
+            "2.0.0-alpha.1+build.20241105.linux.x86_64",
+            ">=1.40.0,<2.0.0,!=1.41.1",
+            "1.2.3.RELEASE",
+            "1.0.0-next-20241105143022",
+        ] {
+            assert!(plausible_version(v), "{v}");
+        }
+        for n in [
+            "@langchain/google-genai",
+            "dev.langchain4j:langchain4j-embeddings-all-minilm-l6-v2-q",
+            "llama-index-vector-stores-azurecosmosmongo",
+        ] {
+            assert!(plausible_package_name(n), "{n}");
+        }
     }
 
     #[test]
