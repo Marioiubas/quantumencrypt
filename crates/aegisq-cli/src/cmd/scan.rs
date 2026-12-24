@@ -271,7 +271,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
     #[cfg(feature = "experimental-ai")]
     if a.ai.feed_subject.as_deref().is_some_and(|s| !aegisq_report::feed::valid_subject(s)) {
         bail!(
-            "--feed-subject must be 1 to {} characters, not only whitespace, without control characters",
+            "--feed-subject must be 1 to {} characters, not only whitespace, without control characters or a credential",
             aegisq_report::feed::MAX_SUBJECT
         );
     }

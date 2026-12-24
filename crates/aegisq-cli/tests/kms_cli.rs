@@ -144,13 +144,24 @@ fn auto_rows() -> Vec<Row> {
             "key-establishment",
             r#"key payments/hybrid-kem: purpose = "KEY_ENCAPSULATION", algorithm = "KEM_XWING", protectionLevel = "SOFTWARE""#,
         ),
+        // The fake private members of the key above (U1b-10).
+        row("azure-key-show.json", "pem.private-key", "RSA", "unknown", "JSON Web Key of type RSA with the member d"),
     ];
     v.sort();
     v
 }
 
+/// The fake private parts of the keys in it (U1b-10), which are reported
+/// whether the file is named as an export or not.
+fn private_rows() -> [Row; 2] {
+    [
+        row("azure-keys.txt", "pem.private-key", "", "unknown", "JSON Web Key of type oct with the member k"),
+        row("azure-keys.txt", "pem.private-key", "ECDSA-secp256k1", "unknown", "JSON Web Key of type EC with the member d"),
+    ]
+}
+
 fn export_rows() -> Vec<Row> {
-    vec![
+    let mut v = vec![
         row(
             "azure-keys.txt",
             "kms-cli.azure",
@@ -165,7 +176,10 @@ fn export_rows() -> Vec<Row> {
             "authentication",
             r#"key customer-token-signing: kty = "EC", crv = "P-256K", key_ops = ["sign", "verify"]"#,
         ),
-    ]
+    ];
+    v.extend(private_rows());
+    v.sort();
+    v
 }
 
 fn warnings(r: &Value) -> Vec<String> {
@@ -182,7 +196,10 @@ const NAMES_ONLY: [&str; 2] = [
 #[test]
 fn fixture_exports_yield_key_spec_and_usage_findings_for_each_cloud() {
     let r = scan_json(&[fixture().to_str().unwrap()]);
-    assert_eq!(rows(&r), auto_rows());
+    let mut want = auto_rows();
+    want.extend(private_rows());
+    want.sort();
+    assert_eq!(rows(&r), want);
     assert_eq!(warnings(&r), NAMES_ONLY);
     // Six exports are recognised by shape; the .txt export and the runbook
     // that only mentions exports are not.
@@ -234,7 +251,7 @@ fn kms_export_reads_a_file_that_is_not_auto_detected() {
         "--kms-export",
         txt.to_str().unwrap(),
     ]);
-    assert_eq!(r["findings"].as_array().unwrap().len(), 3, "{}", r["findings"]);
+    assert_eq!(r["findings"].as_array().unwrap().len(), 5, "{}", r["findings"]);
 }
 
 #[test]

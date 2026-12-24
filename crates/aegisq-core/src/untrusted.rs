@@ -24,21 +24,51 @@
 //!
 //! 1. what follows a private key's PEM header;
 //! 2. API keys and tokens with a known prefix, JSON web tokens, and the user
-//!    and password of a URL;
+//!    and password of a URL or of a connection string; in an identifier that
+//!    is a URL also the values of its query ([`safe_identifier`]);
 //! 3. the value given to a name that says it is secret (`password = "x"`,
-//!    `"d": "..."` in a JWK), whatever it looks like;
+//!    `"d": "..."` in a JWK, `--password x`, `getenv("DB_PASSWORD", "x")`),
+//!    also on a later line, whatever it looks like;
 //! 4. literals in the arguments of a call that takes a key (`hmac.new("x"`),
-//!    unless they name an algorithm or an encoding;
+//!    unless they name an algorithm, an encoding, a file or a setting;
 //! 5. random-looking text of 16 or more characters: base64, base64url,
-//!    base32, hexadecimal with and without separators, lists of byte values,
-//!    also when quotes, concatenation or escaped line ends split it.
+//!    base32, hexadecimal with and without separators, lists of byte values
+//!    and of 32- and 64-bit words, also when quotes, casts, concatenation or
+//!    escaped line ends split it; and a literal that looks random as a whole
+//!    (base85, generated passwords).
+//!
+//! Rules 3 and 4 read code of any of the languages that AegisQ scans without
+//! a parser. A finding on one line of a call over several is read with what
+//! is open around that line ([`Context`]).
 //!
 //! Text made of algorithm names, words and sizes stays, since hiding the
-//! algorithm of a finding would be a fault too. The limit: a short or
-//! word-like secret that nothing marks as one (rules 1 to 4) is not
-//! recognised.
+//! algorithm of a finding would be a fault too.
+//!
+//! # Limits
+//!
+//! A short or word-like secret that nothing marks as one (rules 1 to 4) is
+//! not recognised: `connect("tiger-lily")`, `password tiger-lily` in a
+//! sentence, a key that only a comment calls one.
+//!
+//! Rule 5 misses some random text. Of 4000 random strings each, this share
+//! was shown (the last three as a whole quoted literal; elsewhere in a text
+//! their symbols split them, and only the pieces are judged):
+//!
+//! | Characters | 16 | 20 | 24 | 32 | 40 |
+//! |---|---|---|---|---|---|
+//! | hexadecimal | 0.03 % | 0 | 0 | 0 | 0 |
+//! | base64, base64url | 1.8 % | 0.8 % | 0.2 % | 0.2 % | 0.1 % |
+//! | base32 | 1.7 % | 0.4 % | 0.1 % | 0 | 0 |
+//! | small letters and digits | 0.8 % | 0.2 % | 0 | 0 | 0 |
+//! | small letters | 1.8 % | 1.3 % | 0.1 % | 0.1 % | 0 |
+//! | Z85 | 22 % | 12 % | 5 % | 2 % | 1 % |
+//! | base85 | 15 % | 9 % | 3 % | 1 % | 1 % |
+//! | ascii85 | 22 % | 16 % | 7 % | 3 % | 2 % |
+//!
+//! The test `the_documented_limits_of_random_text_hold` measures it.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -58,13 +88,22 @@ const MAX_READ: usize = 4096;
 const CONTEXT: usize = 512;
 
 /// Whether `c` can change how the text around it is shown: a control
-/// character (terminal escapes, line breaks), a bidirectional control or
-/// another invisible format character.
+/// character (terminal escapes, line breaks), a bidirectional control, or a
+/// character that shows nothing where it is not supported
+/// (`Default_Ignorable_Code_Point` of Unicode, with the blank braille
+/// pattern and the interlinear annotation marks).
 pub fn is_unsafe_char(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    c.is_control() || is_invisible(c)
+}
+
+/// [`is_unsafe_char`] without the control characters, which end a line or a
+/// word; these do not, so they can stand inside one.
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// `s` with a space for every [`is_unsafe_char`], cut at `max` characters
@@ -94,19 +133,25 @@ pub fn safe_name(s: &str) -> String {
 /// [`safe_name`] with another length limit, for a field that can hold more
 /// than a name (a list of cipher suites).
 pub fn safe_field(s: &str, max: usize) -> String {
-    let head = head(s, max.saturating_mul(4).max(MAX_READ));
-    safe_text(&mask_secrets(head), max)
+    safe_text(&mask_secrets(words_head(s, max.saturating_mul(4).max(MAX_READ))), max)
 }
 
 /// An untrusted identifier in which a hash or another random-looking part is
 /// expected and no secret: the subject of a certificate, a package's version
-/// or address. As [`safe_field`], but only rule 2 applies (known tokens, and
-/// credentials in a URL), so that two identifiers stay two.
+/// or address. As [`safe_field`], but only rules 1 and 2 apply, so that two
+/// identifiers stay two. In an address, the values of its query are masked
+/// too, but for those that say which version is meant ([`PUBLIC_QUERY`]), and
+/// so are random parts of its path that are no commit or digest.
 pub fn safe_identifier(s: &str, max: usize) -> String {
-    let head = head(s, max.saturating_mul(4).max(MAX_READ));
+    let head = words_head(s, max.saturating_mul(4).max(MAX_READ));
+    let visible = Visible::of(head);
+    let head = visible.text();
+    let runs = runs(head);
     let mut spans = Vec::new();
-    known_tokens(head, &runs(head), &mut spans);
+    after_private_headers(head, &runs, &mut spans);
+    known_tokens(head, &runs, &mut spans);
     url_credentials(head, &mut spans);
+    url_secrets(head, &runs, &mut spans);
     safe_text(&render(head, 0, &merged(spans)), max)
 }
 
@@ -114,7 +159,7 @@ pub fn safe_identifier(s: &str, max: usize) -> String {
 /// [`safe_name`], but it keeps `sha256:` digests, which name an image layer
 /// or a policy file, and up to [`MAX_MESSAGE`] characters.
 pub fn safe_message(s: &str) -> String {
-    let head = head(s, MAX_MESSAGE * 4);
+    let head = words_head(s, MAX_MESSAGE * 4);
     safe_text(&mask(head, true), MAX_MESSAGE)
 }
 
@@ -123,7 +168,8 @@ pub fn safe_message(s: &str) -> String {
 /// message is a [`safe_message`].
 pub fn safe_warning(s: &str) -> String {
     match s.split_once(": ") {
-        Some((path, message)) if !path.contains("://") && !path.contains("-----") => {
+        // `sha256:...` is what a manifest gives as a digest, and no path.
+        Some((path, message)) if !path.contains("://") && !path.contains("-----") && !path.starts_with("sha") => {
             format!("{}: {}", safe_text(path, MAX_MESSAGE), safe_message(message))
         }
         _ => safe_message(s),
@@ -140,6 +186,53 @@ pub fn redact(s: &str) -> String {
 /// boundary). What stands before `start` decides with it: when the excerpt
 /// begins in the middle of a secret, the rest of the secret is masked too.
 pub fn redact_from(s: &str, start: usize) -> String {
+    excerpt("", s, start)
+}
+
+/// What is open at each place of a file: the call or the secret name that the
+/// text there belongs to can stand many lines before it. Reads the file once,
+/// for the first excerpt.
+pub struct Context<'a> {
+    s: &'a str,
+    places: LazyCell<Vec<Place>, Box<dyn FnOnce() -> Vec<Place> + 'a>>,
+}
+
+impl<'a> Context<'a> {
+    pub fn new(s: &'a str) -> Self {
+        let read = move || {
+            let mut reader = Reader::new(s, true);
+            reader.read(Pass::default());
+            reader.places.unwrap_or_default()
+        };
+        Context { s, places: LazyCell::new(Box::new(read)) }
+    }
+
+    /// [`redact_from`] for a text that is, or was made from, the part of the
+    /// file from byte `origin` on. Masks all that [`redact_from`] does, and
+    /// the literals that what stands before `origin` marks as secret.
+    pub fn redact(&self, shown: &str, origin: usize, start: usize) -> String {
+        // The rules read the text from here on.
+        let from = clip_at(shown, start.min(shown.len()), CONTEXT);
+        excerpt(&self.before(origin + from), shown, start)
+    }
+
+    /// A text that opens what is open at `at`.
+    fn before(&self, at: usize) -> String {
+        let at = boundary(self.s, at.min(self.s.len()));
+        let Some(place) = self.places[..self.places.partition_point(|p| p.at <= at)].last() else { return String::new() };
+        let mut before = place.before.clone();
+        match &place.literal {
+            Some((end, quote)) if at < *end => before.push_str(quote),
+            Some((end, _)) if at - end <= MAX_READ => before.push_str(&self.s[*end..at]),
+            None if !before.is_empty() && at - place.at <= MAX_READ => before.push_str(&self.s[place.at..at]),
+            _ => {}
+        }
+        before
+    }
+}
+
+/// The excerpt of `s` from `start` on, where `before` stands before `s`.
+fn excerpt(before: &str, s: &str, start: usize) -> String {
     let start = boundary(s, start.min(s.len()));
     let start = start + (s[start..].len() - s[start..].trim_start().len());
     let from = boundary(s, start.saturating_sub(CONTEXT));
@@ -153,7 +246,13 @@ pub fn redact_from(s: &str, start: usize) -> String {
             return REDACTED.to_string();
         }
     }
-    let spans = secret_spans(read, false);
+    let mut spans = secret_spans(read, false);
+    if !before.is_empty() {
+        let whole = secret_spans(&format!("{before}{read}"), false);
+        let inside = whole.into_iter().filter(|r| r.end > before.len());
+        spans.extend(inside.map(|r| r.start.saturating_sub(before.len())..r.end - before.len()));
+        spans = merged(spans);
+    }
     let out = render(read, start - from, &spans);
     let out = out.trim_end();
     let mut out = safe_text(out, usize::MAX);
@@ -186,12 +285,20 @@ pub fn markdown_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     let mut before = "";
     for (i, c) in s.char_indices() {
+        // GitHub looks for addresses and names (`a@b`, `@name`) after it has
+        // taken the escapes out, but not in code.
+        if c == '@' {
+            let (first, last) = (!before.ends_with('@'), !s[i + 1..].starts_with('@'));
+            out.push_str(if first { "`@" } else { "@" });
+            out.push_str(if last { "`" } else { "" });
+            before = &s[..=i];
+            continue;
+        }
         let escape = match c {
             '\\' | '`' | '*' | '_' | '[' | ']' | '(' | ')' | '<' | '>' | '#' | '!' | '|' | '~' | '&' => true,
-            // GitHub makes a link of `https://…`, `www.…` and `a@b` alone.
+            // GitHub makes a link of `https://…` and `www.…` alone.
             ':' => s[i..].starts_with("://"),
             '.' => before.len() >= 3 && before.as_bytes()[before.len() - 3..].eq_ignore_ascii_case(b"www"),
-            '@' => true,
             _ => false,
         };
         if escape {
@@ -256,6 +363,20 @@ pub fn terminal_document(s: String) -> String {
     s.chars().map(|c| if c != '\n' && is_unsafe_char(c) { ' ' } else { c }).collect()
 }
 
+/// [`head`], and when it cuts a word, without the part that is left: it could
+/// be the start of a secret, too short to be recognised.
+fn words_head(s: &str, max: usize) -> &str {
+    let head = head(s, max);
+    if head.len() == s.len() {
+        return s;
+    }
+    match head.trim_end_matches(is_run_char) {
+        // One word: long enough to be recognised as it is.
+        "" => head,
+        words => words,
+    }
+}
+
 /// The first `max` bytes of `s`, or a little less.
 fn head(s: &str, max: usize) -> &str {
     if s.len() <= max {
@@ -292,6 +413,51 @@ fn render(s: &str, from: usize, spans: &[Range<usize>]) -> String {
 
 // ------------------------------------------------------------ secret rules
 
+/// A text without its invisible characters, which could split a secret in
+/// parts too short to be recognised, and where they stood.
+enum Visible<'a> {
+    /// There are none.
+    All(&'a str),
+    /// The text, and for each character left out the length of the text
+    /// before it and the bytes left out up to there, itself included.
+    Some(String, Vec<(usize, usize)>),
+}
+
+impl<'a> Visible<'a> {
+    fn of(s: &'a str) -> Self {
+        if s.is_ascii() || !s.contains(is_invisible) {
+            return Visible::All(s);
+        }
+        let (mut out, mut gaps, mut gone) = (String::with_capacity(s.len()), Vec::new(), 0);
+        for c in s.chars() {
+            if is_invisible(c) {
+                gone += c.len_utf8();
+                gaps.push((out.len(), gone));
+            } else {
+                out.push(c);
+            }
+        }
+        Visible::Some(out, gaps)
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Visible::All(s) => s,
+            Visible::Some(s, _) => s,
+        }
+    }
+
+    /// The range of the whole text that `r` of [`Self::text`] is from.
+    fn whole(&self, r: Range<usize>) -> Range<usize> {
+        let Visible::Some(_, gaps) = self else { return r };
+        // A gap at the start of the range is before it, one at its end after.
+        let before = |n: usize| n.checked_sub(1).map_or(0, |i| gaps[i].1);
+        let start = r.start + before(gaps.partition_point(|g| g.0 <= r.start));
+        let end = r.end + before(gaps.partition_point(|g| g.0 < r.end));
+        start..end.max(start)
+    }
+}
+
 /// A character of base64, base64url, hexadecimal or an identifier. `=` ends
 /// a run, except as padding ([`runs`]).
 fn is_run_char(c: char) -> bool {
@@ -306,6 +472,8 @@ fn is_run_byte(b: u8) -> bool {
 /// ends are next to ASCII characters or at a literal's quote, so they are
 /// character boundaries. Linear in the length of `s`.
 fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
+    let visible = Visible::of(s);
+    let s = visible.text();
     let mut spans = Vec::new();
     // Every rule needs one of these: most names have none and stop here.
     if s.len() < 4 {
@@ -316,10 +484,19 @@ fn secret_spans(s: &str, keep_digests: bool) -> Vec<Range<usize>> {
     known_tokens(s, &runs, &mut spans);
     url_credentials(s, &mut spans);
     named_values(s, &mut spans);
-    key_arguments(s, &mut spans);
+    code_literals(s, &mut spans);
+    if let Some(inner) = escaped_quotes(s) {
+        let mut inside = Vec::new();
+        named_values(&inner, &mut inside);
+        code_literals(&inner, &mut inside);
+        // The backslash of the closing quote is no part of the value.
+        let b = s.as_bytes();
+        spans.extend(inside.into_iter().map(|r| r.start..r.end - b[r.clone()].iter().rev().take_while(|c| **c == b'\\').count()));
+    }
+    command_values(s, &mut spans);
     random_runs(s, &runs, keep_digests, &mut spans);
     byte_lists(s, &mut spans);
-    merged(spans)
+    merged(spans.into_iter().map(|r| visible.whole(r)).collect())
 }
 
 /// `spans` in order, with those that touch made one.
@@ -335,8 +512,32 @@ fn merged(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
     out
 }
 
-/// The runs of [`is_run_char`] in `s`, each with its `=` padding. An escaped
-/// `\/`, as JSON may write it, is part of a run.
+/// The length of an escaped `+`, `/` or `=` of base64 at the start of `b`: as
+/// JSON may write it (`\/`, `\u002b`), or an address (`%2B`).
+fn escaped(b: &[u8]) -> usize {
+    let hex = |b: &[u8]| matches!(b, [b'2', b'b' | b'B' | b'f' | b'F'] | [b'3', b'd' | b'D']);
+    match b {
+        [b'\\', b'/', ..] => 2,
+        [b'%', x, y, ..] if hex(&[*x, *y]) => 3,
+        [b'\\', b'u' | b'U', b'0', b'0', x, y, ..] if hex(&[*x, *y]) => 6,
+        _ => 0,
+    }
+}
+
+/// A run without its escapes: `/` for each ([`escaped`]).
+fn unescaped(run: &str) -> String {
+    let b = run.as_bytes();
+    let (mut out, mut i) = (String::with_capacity(run.len()), 0);
+    while i < b.len() {
+        let n = escaped(&b[i..]);
+        out.push(if n > 0 { '/' } else { char::from(b[i]) });
+        i += n.max(1);
+    }
+    out
+}
+
+/// The runs of [`is_run_char`] in `s`, each with its `=` padding. What
+/// [`escaped`] finds is part of a run.
 fn runs(s: &str) -> Vec<Range<usize>> {
     let b = s.as_bytes();
     let (mut out, mut i) = (Vec::new(), 0);
@@ -357,8 +558,11 @@ fn runs(s: &str) -> Vec<Range<usize>> {
             continue;
         }
         let start = i;
-        while i < b.len() && (is_run_byte(b[i]) || (b[i] == b'\\' && b.get(i + 1) == Some(&b'/'))) {
-            i += 1;
+        while i < b.len() {
+            i += match escaped(&b[i..]) {
+                0 if !is_run_byte(b[i]) => break,
+                n => n.max(1),
+            };
         }
         let pad = b[i..].iter().take_while(|&&c| c == b'=').count();
         if (1..=2).contains(&pad)
@@ -558,11 +762,11 @@ fn known_tokens(s: &str, runs: &[Range<usize>], spans: &mut Vec<Range<usize>>) {
     while i < runs.len() {
         let r = runs[i].clone();
         i += 1;
-        // A key can follow a path or an operator inside its run (`/sk-…`),
-        // however deep the path is.
+        // A key can follow a path, an operator or a name inside its run
+        // (`/sk-…`, `1.0.0-hf_…`), however deep the path is.
         let text = &s[r.clone()];
         let hit = std::iter::once(0)
-            .chain(text.match_indices(['/', '+']).map(|(k, _)| k + 1))
+            .chain(text.match_indices(['/', '+', '-', '_']).map(|(k, _)| k + 1))
             .find(|&k| TOKEN_PREFIXES.iter().any(|(p, words)| is_token(s, &text[k..], r.end, p, *words)));
         let bearer = || {
             let before = s[..r.start].trim_end_matches(' ');
@@ -605,20 +809,132 @@ fn is_token(s: &str, text: &str, end: usize, prefix: &str, words: bool) -> bool 
 }
 
 /// Rule 2, second part: `scheme://user:password@host`, and a long user name
-/// alone, which is a token (`https://ghp_…@github.com`).
+/// alone, which is a token (`https://ghp_…@github.com`). Also the forms of
+/// database drivers that have no scheme (`user:password@tcp(host)`).
 fn url_credentials(s: &str, spans: &mut Vec<Range<usize>>) {
+    let ends = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | '<' | '>');
     let mut from = 0;
+    // The end of the address, and the last `@` in it: they hold for an
+    // address inside an address as well.
+    let (mut end, mut last_at) = (0, None);
     while let Some(at) = s[from..].find("://").map(|i| i + from + 3) {
-        let len = s[at..]
-            .find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '/' | '"' | '\'' | '`' | '<' | '>'))
-            .unwrap_or(s.len() - at);
+        if at > end {
+            end = at + s[at..].find(ends).unwrap_or(s.len() - at);
+            last_at = s[at..end].rfind('@').map(|i| i + at);
+        }
+        let len = s[at..end].find('/').unwrap_or(end - at);
         if let Some(user) = s[at..at + len].rfind('@') {
             let info = &s[at..at + user];
             if info.contains(':') || info.contains("%3") || info.len() >= 16 {
                 spans.push(at..at + user);
             }
+        } else if let Some(colon) = s[at..at + len].find(':') {
+            // A password with a `/`, which should be written `%2F`. After a
+            // host there is a port and nothing but digits.
+            let port = s[at + colon + 1..at + len].bytes().all(|c| c.is_ascii_digit());
+            if let Some(user) = last_at.filter(|&u| u > at && !port) {
+                spans.push(at..user);
+            }
         }
         from = at + len;
+    }
+    for driver in ["@tcp(", "@unix(", "@udp("] {
+        for (at, _) in s.match_indices(driver) {
+            let from = clip_at(s, at, 256);
+            let start = from + s[from..at].rfind(|c: char| ends(c) || c == '=').map_or(0, |i| i + 1);
+            if let Some(colon) = s[start..at].find(':') {
+                spans.push(start + colon + 1..at);
+            }
+        }
+    }
+    for (at, scheme) in s.match_indices(":thin:") {
+        let start = at + scheme.len();
+        let account = &s[start..boundary(s, s.len().min(start + 256))];
+        if let (Some(slash), Some(end)) = (account.find('/'), account.find('@')) {
+            if slash + 1 < end && !account[..end].contains(ends) {
+                spans.push(start + slash + 1..start + end);
+            }
+        }
+    }
+}
+
+/// Parameters of an address that say which version is meant, or what is in
+/// it, and hold no secret.
+const PUBLIC_QUERY: &[&str] = &[
+    "arch",
+    "branch",
+    "checksum",
+    "classifier",
+    "commit",
+    "distro",
+    "egg",
+    "ext",
+    "extension",
+    "file",
+    "filename",
+    "format",
+    "hash",
+    "integrity",
+    "md5",
+    "name",
+    "package",
+    "path",
+    "platform",
+    "protocol",
+    "ref",
+    "release",
+    "rev",
+    "revision",
+    "semver",
+    "sha1",
+    "sha256",
+    "sha512",
+    "subdirectory",
+    "subdir",
+    "tag",
+    "target",
+    "type",
+    "v",
+    "version",
+    "workspace",
+];
+
+/// The values of an address's query and fragment, and the random parts of its
+/// path. A commit or a digest stays.
+fn url_secrets(s: &str, runs: &[Range<usize>], spans: &mut Vec<Range<usize>>) {
+    let digest = |p: &str| p.len() >= 40 && p.bytes().all(|c| c.is_ascii_hexdigit());
+    let mut from = 0;
+    while let Some(at) = s[from..].find("://").map(|i| i + from + 3) {
+        let end =
+            at + s[at..].find(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '`' | '<' | '>')).unwrap_or(s.len() - at);
+        from = end;
+        let path = at + s[at..end].find(['?', '#']).unwrap_or(end - at);
+        // The slashes before the host are part of its run.
+        for r in &runs[runs.partition_point(|r| r.end <= at)..] {
+            if r.start >= path {
+                break;
+            }
+            let mut start = r.start.max(at);
+            for part in s[start..r.end].split('/') {
+                if part.len() >= MIN_RANDOM && !digest(part) && is_random(part) {
+                    spans.push(start..start + part.len());
+                }
+                start += part.len() + 1;
+            }
+        }
+        let mut start = path;
+        for part in s[path..end].split(['?', '#', '&', ';']) {
+            // Where `part` is: each is one separator after the one before it.
+            let here = start;
+            start += part.len() + 1;
+            match part.split_once('=') {
+                Some((name, value)) if !value.is_empty() && !PUBLIC_QUERY.contains(&name.to_ascii_lowercase().as_str()) => {
+                    spans.push(here + name.len() + 1..here + part.len());
+                }
+                None if !digest(part) && is_random(part) => spans.push(here..here + part.len()),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -697,6 +1013,7 @@ const ABOUT_WORDS: &[&str] = &[
     "exchange",
     "endpoint",
     "encoding",
+    "encryption",
     "field",
     "label",
     "provider",
@@ -717,17 +1034,27 @@ const OPEN_KEY_WORDS: &[&str] = &["public", "pub", "primary", "foreign", "sort",
 /// The private members of a JSON Web Key (RFC 7518, RFC 8037, RFC 9964).
 const JWK_PRIVATE: &[&str] = &["d", "p", "q", "dp", "dq", "qi", "k", "priv"];
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Named {
+    #[default]
     No,
     /// `key`, or a JWK member: a literal that only names an algorithm stays.
     Key,
     Secret,
 }
 
+/// Parts of which every secret name has one: most names have none, and are
+/// done with before they are split into words.
+const SECRET_PARTS: &[&str] =
+    &["key", "pass", "pw", "secret", "token", "credential", "mnemonic", "seed", "pin", "auth", "cookie", "pepper"];
+
 fn named_secret(name: &str) -> Named {
     if JWK_PRIVATE.contains(&name) {
         return Named::Key;
+    }
+    let lower = name.to_ascii_lowercase();
+    if !SECRET_PARTS.iter().any(|p| lower.contains(p)) {
+        return Named::No;
     }
     let words = name_words(name);
     let Some(last) = words.iter().rev().find(|w| !w.bytes().all(|b| b.is_ascii_digit())) else { return Named::No };
@@ -736,9 +1063,14 @@ fn named_secret(name: &str) -> Named {
         return Named::No;
     }
     let flat = words.concat();
-    if words.iter().any(|w| SECRET_WORDS.contains(&w.as_str()))
+    if last == "pw"
+        || words.iter().any(|w| SECRET_WORDS.contains(&w.as_str()))
         || ["password", "passwd", "secret", "apikey"].iter().any(|w| flat.contains(w))
     {
+        return Named::Secret;
+    }
+    // `storepass`, `keypass`.
+    if last.ends_with("pass") && !["bypass", "compass", "encompass", "surpass", "trespass"].contains(&last.as_str()) {
         return Named::Secret;
     }
     let key = matches!(last.as_str(), "key" | "keys") || last.ends_with("key");
@@ -787,7 +1119,8 @@ fn skip_spaces(b: &[u8], mut i: usize) -> usize {
 fn pem_header(s: &str) -> usize {
     let Some(label) = s.strip_prefix("-----BEGIN ").and_then(|t| t[..boundary(t, t.len().min(128))].find("-----")) else { return 0 };
     let end = "-----BEGIN ".len() + label + "-----".len();
-    end + if s[end..].starts_with("\\n") { 2 } else { 0 }
+    let rest = s[end..].trim_start_matches('\\');
+    end + if rest.len() < s.len() - end && rest.starts_with('n') { s.len() - end - rest.len() + 1 } else { 0 }
 }
 
 /// Mask the literal that opens at `open`, and the ones concatenated to it.
@@ -800,7 +1133,8 @@ fn mask_literals(s: &str, open: usize, named: Named, spans: &mut Vec<Range<usize
         // A PEM header says what the literal is and holds nothing of it.
         let content = content + pem_header(&s[content..end]);
         let text = &s[content..end];
-        if !text.is_empty() && !(named == Named::Key && is_algorithm_text(text)) {
+        let address = text.starts_with("https://") || text.starts_with("http://");
+        if !text.is_empty() && !(named == Named::Key && (address || is_algorithm_text(text))) {
             spans.push(content..end);
         }
         let after = end + b[end..].iter().take_while(|&&c| c == b[open]).count().min(3);
@@ -836,7 +1170,8 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
             continue;
         }
         // The name can be quoted or indexed (`"d":`, `cfg["secret"] =`).
-        let mut at = i;
+        // In `escaped_quotes` a space stands before the quote.
+        let mut at = if matches!(b.get(skip_spaces(b, i)), Some(b'"' | b'\'')) { skip_spaces(b, i) } else { i };
         while matches!(b.get(at), Some(b'"' | b'\'' | b'`' | b']')) {
             at += 1;
         }
@@ -859,15 +1194,18 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
             continue;
         }
         let env = at == after_name && b[at] == b'=';
+        let mut colon = &b[at..at + op] == b":";
         at += op;
         // `key: &str = "..."`, `key: string = "..."`. A name with a hyphen has
         // no type: `key token-signing: kty = "EC"`.
         if let Some(eq) = (b[at - 1] == b':' && !name.contains('-')).then_some(at).and_then(|t| after_type(b, t)) {
             at = eq + 1;
+            colon = false;
         }
         at = skip_spaces(b, at);
         // Around a literal: `[]byte("x")`, `new SecretKeySpec("x"`, `Some("x")`.
         let mut value = at;
+        let mut looks_up = false;
         for _ in 0..3 {
             if literal_at(b, value).is_some() {
                 break;
@@ -877,14 +1215,29 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
             if b.get(call) != Some(&b'(') {
                 break;
             }
+            let of = last_name(s[value..call].trim_end()).to_ascii_lowercase();
+            looks_up = ["getenv", "lookupenv", "getproperty", "getstring"].contains(&of.as_str());
             value = skip_spaces(b, call + 1);
         }
         if let Some(open) = literal_at(b, value) {
+            // `getenv("NAME", "default")`: `code_literals` tells them apart.
+            if looks_up {
+                i = open;
+                continue;
+            }
             // A dot after `name` or a `key` word: `k = "aes"` stays.
             i = mask_literals(s, open, named, spans).max(i);
             continue;
         }
-        if named != Named::Secret && !(env && name.len() > 1 && !name.bytes().any(|c| c.is_ascii_lowercase())) {
+        let upper = name.len() > 1 && !name.bytes().any(|c| c.is_ascii_lowercase());
+        // Any key in an environment file; one in YAML when its name says what
+        // it is for (`encryption_key: ...`).
+        let words = if named == Named::Key { name_words(name).len() } else { 2 };
+        if named == Named::Key && !(env && upper) && !(colon && words > 1) {
+            continue;
+        }
+        // In a literal of its own, which `escaped_quotes` is for.
+        if b.get(at) == Some(&b'\\') {
             continue;
         }
         // An unquoted value, as in an environment file or YAML. Code has
@@ -893,16 +1246,227 @@ fn named_values(s: &str, spans: &mut Vec<Range<usize>>) {
             let stop = |c: char| c.is_whitespace() || c.is_control() || matches!(c, ',' | ';' | ')' | '}' | '"' | '\'' | '<');
             value_end = at + s[at..].find(stop).unwrap_or(s.len() - at);
         }
-        let end = value_end;
+        let mut end = value_end;
+        if env && upper && of_environment(&s[..start]) {
+            // Only white space ends it, and it is no code.
+            let len = b[at..].iter().take(MAX_READ).take_while(|c| !c.is_ascii_whitespace() && **c != b'"').count();
+            end = boundary(s, at + len);
+            if end > at && !is_reference(&s[at..end]) {
+                spans.push(at..end);
+                i = end;
+                value_end = end;
+            }
+            continue;
+        }
+        let schemes = ["basic", "bearer", "digest", "token", "key", "apikey", "negotiate", "ntlm", "jwt"];
+        if name.to_ascii_lowercase().ends_with("authorization") && schemes.contains(&s[at..end].to_ascii_lowercase().as_str()) {
+            // `Authorization: Token x`: the scheme, and the rest of the line.
+            let line = b[at..].iter().take(MAX_READ).take_while(|c| !matches!(c, b'\n' | b'\r' | b'"' | b'\'' | b'`' | b',')).count();
+            let rest = skip_spaces(b, end);
+            if s[rest..boundary(s, at + line)].contains(char::is_alphanumeric) && !is_reference(&s[rest..boundary(s, at + line)]) {
+                spans.push(rest..boundary(s, at + line));
+                i = at + line;
+                value_end = i;
+                continue;
+            }
+        }
+        let line_end = line_value(b, at);
+        if named == Named::Secret && at_line_start(&b[..start]) && is_phrase(&s[at..boundary(s, line_end)]) {
+            spans.push(at..line_end);
+            i = line_end;
+            value_end = line_end;
+            continue;
+        }
         let text = &s[at..end];
-        let expression = text.contains(['(', '[', '{']) || text.contains("::") || text.starts_with(['$', '&', '*', '@', '.']);
         let alone = s[end..].trim_start_matches([' ', '\t']).starts_with(['\r', '\n', '#']) || s[end..].trim_start().is_empty();
+        // `@name`, `*name` and `$name` are no values, `@dmin123xyz` is one.
+        let sigil = text.starts_with(['$', '&', '*', '@']);
+        let plain = |t: &str| t.bytes().all(|c| c.is_ascii_alphabetic() || matches!(c, b'_' | b'.' | b'-'));
+        let expression = text.contains(['(', '[', '{'])
+            || text.starts_with('.')
+            || text.contains("::")
+            || (sigil && !(colon && alone && !plain(&text[1..])));
         let word = text.bytes().all(|c| c.is_ascii_alphabetic() || matches!(c, b'_' | b'.'));
-        if text.is_empty() || expression || (word && !(env || alone && !is_type_word(text))) || is_algorithm_text(text) {
+        // `{password: tigerlily, cipher: des}`, `# password: tigerlily, new`.
+        let listed = matches!(b.get(end), Some(b',' | b'}'));
+        let odd = colon
+            && listed
+            && text.len() >= 6
+            && text.bytes().all(|c| c.is_ascii_lowercase())
+            && !CODE_WORDS.contains(text)
+            && !is_type_word(text);
+        let snake = colon && text.contains('_') && !text.contains('.') && !text.ends_with("_t") && named_secret(text) == Named::No;
+        let shown = word && !odd && !(env || alone && (snake || !is_type_word(text)));
+        // Of a key, a name stays: that is a type or a variable.
+        let name_of_key =
+            named == Named::Key && !upper && (word || !alone || is_identifier(text) && text.starts_with(|c: char| c.is_ascii_uppercase()));
+        if text.is_empty()
+            || expression
+            || shown
+            || name_of_key
+            || (is_algorithm_text(text) && !(named == Named::Secret && is_plain_text(text)))
+        {
             continue;
         }
         spans.push(at..end);
         i = end;
+    }
+}
+
+/// Whether `before`, the text before a name in capitals and `=`, makes it one
+/// of an environment: the start of a line, `export`, `ENV`, `-e`.
+fn of_environment(before: &str) -> bool {
+    let line = &before[clip_at(before, before.len(), 128)..];
+    let line = line.rsplit('\n').next().unwrap_or_default().trim();
+    line.is_empty() || line == "-" || ["export", "ENV", "ARG", "set", "env", "-e", "--env", "--build-arg"].iter().any(|w| line.ends_with(w))
+}
+
+/// Whether `value` refers to another one: `$NAME`, `${name}`, `$(command)`,
+/// `%NAME%`, a call.
+fn is_reference(value: &str) -> bool {
+    let name = |t: &str| t.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') && !t.is_empty();
+    let shell = value.strip_prefix('$').is_some_and(|t| {
+        t.starts_with(['{', '(']) || (name(t) && (!t.bytes().any(|c| c.is_ascii_lowercase()) || !t.bytes().any(|c| c.is_ascii_digit())))
+    });
+    let call = value
+        .split_once('(')
+        .is_some_and(|(f, rest)| rest.contains(')') && f.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':')));
+    shell || call || value.starts_with(['`', '<', '{']) || (value.len() > 2 && value.starts_with('%') && value.ends_with('%'))
+}
+
+fn at_line_start(before: &[u8]) -> bool {
+    let lead = before.iter().rev().take(64).take_while(|c| matches!(c, b' ' | b'\t' | b'-' | b'#' | b'/' | b'*')).count();
+    lead == before.len() || before[before.len() - lead - 1] == b'\n'
+}
+
+/// The end of an unquoted value at `at` that goes to the end of its line, or
+/// to a comment.
+fn line_value(b: &[u8], at: usize) -> usize {
+    let len = b[at..].iter().take(256).take_while(|c| !matches!(c, b'\n' | b'\r')).count();
+    let line = &b[at..at + len];
+    let end = line.windows(2).position(|w| w[0].is_ascii_whitespace() && matches!(w[1], b'#' | b';')).unwrap_or(len);
+    at + line[..end].trim_ascii_end().len()
+}
+
+/// Two words or more and nothing of code: a passphrase.
+fn is_phrase(value: &str) -> bool {
+    let code = [
+        "if", "else", "or", "and", "not", "await", "new", "return", "for", "in", "is", "lambda", "as", "then", "str", "string", "none",
+        "null", "must", "from", "to",
+    ];
+    value.len() < 200
+        && value.split(' ').count() > 1
+        && value.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '!' | '.' | '\''))
+        && !value.split(' ').any(|w| w.is_empty() || code.contains(&w.to_ascii_lowercase().as_str()))
+        && !is_algorithm_text(value)
+}
+
+/// Rule 3 where no operator stands between the name and its value: options
+/// of a command (`--password x`, `-pass pass:x`, `curl -u user:x`), XML
+/// (`<password>x</password>`), and a sentence (`password is hunter2`).
+fn command_values(s: &str, spans: &mut Vec<Range<usize>>) {
+    let b = s.as_bytes();
+    let word_end = |at: usize| {
+        let stop = |c: &u8| c.is_ascii_whitespace() || matches!(c, b'"' | b'\'' | b'`' | b',' | b';' | b')' | b'<' | b'|');
+        boundary(s, at + b[at..].iter().take(1024).position(stop).unwrap_or((b.len() - at).min(1024)))
+    };
+    let name_byte = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b':');
+    let (openssl, curl) = (s.contains("openssl"), s.contains("curl"));
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        let before = if i == 0 { b' ' } else { b[i - 1] };
+        if b[i] == b'<' {
+            let len = b[i + 1..].iter().take(128).take_while(|c| name_byte(c)).count();
+            i += 1 + len;
+            let own = s[start + 1..i].rsplit(':').next().unwrap_or_default();
+            let named = named_region(own);
+            if len == 0 || named == Named::No || !matches!(b.get(i), Some(b'>' | b' ')) {
+                continue;
+            }
+            // The value goes up to the closing tag: `Vec<Secret> f()` has none.
+            let Some(open) = b[i..].iter().take(256).position(|c| *c == b'>').map(|n| n + i + 1) else { continue };
+            let end = open + b[open..].iter().take(MAX_READ).position(|c| *c == b'<').unwrap_or(0);
+            if b[end.min(b.len())..].starts_with(b"</")
+                && !(named == Named::Key && is_algorithm_text(&s[open..end]))
+                && !s[open..end].trim().is_empty()
+            {
+                spans.push(open..end);
+                i = end;
+            }
+            continue;
+        }
+        let of_word = before.is_ascii_whitespace() || matches!(before, b'"' | b'\'' | b'(' | b'`' | b'=');
+        if b[i] == b'-' && of_word {
+            let len = b[i..].iter().take(64).take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')).count();
+            i += len.max(1);
+            let option = &s[start..i];
+            let at = skip_spaces(b, i);
+            if at == i || at >= b.len() || matches!(b[at], b'-' | b'"' | b'\'' | b'$' | b'<' | b'=' | b':') {
+                continue;
+            }
+            let end = word_end(at);
+            let value = &s[at..end];
+            let user = value.find(':').filter(|n| value[n + 1..].bytes().any(|c| !c.is_ascii_digit()));
+            match option {
+                "-u" | "--user" | "--proxy-user" | "-U" if curl => spans.extend(user.map(|n| at + n + 1..end)),
+                "-k" | "-K" | "-hmac" if openssl => spans.push(at..end),
+                "-macopt" if openssl => spans.extend(value.find("key:").map(|n| at + n + 4..end)),
+                _ => {
+                    let named = named_secret(option.trim_start_matches('-'));
+                    let shown =
+                        is_key_path(value) || is_algorithm_text(value) || value.contains(['(', '[']) || value.starts_with(['.', '/', '~']);
+                    let text = value.contains(char::is_alphanumeric);
+                    // `--key FILE` of a manual.
+                    let blank = value.len() <= 8
+                        && ["file", "path", "value", "name", "option", "needs"].contains(&value.to_ascii_lowercase().as_str());
+                    let shown = shown || blank;
+                    if named != Named::No && option.len() > 3 && text && !shown && !CODE_WORDS.contains(value) {
+                        spans.push(at..end);
+                    }
+                }
+            }
+            continue;
+        }
+        if b[i].is_ascii_alphanumeric() {
+            let len = b[i..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            i += len;
+            let word = &s[start..i];
+            // The password sources of `openssl` (openssl-passphrase-options).
+            if word == "pass"
+                && b.get(i) == Some(&b':')
+                && of_word
+                && b.get(i + 1).is_some_and(|c| !c.is_ascii_whitespace() && !matches!(c, b':' | b'*' | b'"' | b'\''))
+            {
+                let end = word_end(i + 1);
+                spans.push(i + 1..end);
+                i = end;
+                continue;
+            }
+            if len > 128 || b.get(i) != Some(&b' ') || named_secret(word) != Named::Secret {
+                continue;
+            }
+            let mut at = i + 1;
+            for link in ["is ", "was ", "of ", "to "] {
+                at += if s[at..].starts_with(link) { link.len() } else { 0 };
+            }
+            let end = word_end(at);
+            let value = s[at..end].trim_end_matches(['.', ':']);
+            let mixed = value.bytes().any(|c| c.is_ascii_digit()) && value.bytes().any(|c| c.is_ascii_alphabetic());
+            let name = |w: &str| is_algorithm_text(w) || w.bytes().all(|c| c.is_ascii_alphabetic());
+            if mixed
+                && value.len() >= 6
+                && !value.contains(['(', '[', '=', '/', '{', '@'])
+                && !value.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).all(name)
+            {
+                spans.push(at..at + value.len());
+            }
+            continue;
+        }
+        i += 1;
+        while !s.is_char_boundary(i) {
+            i += 1;
+        }
     }
 }
 
@@ -912,7 +1476,10 @@ fn after_type(b: &[u8], at: usize) -> Option<usize> {
         c.is_ascii_alphanumeric() || matches!(c, b'_' | b'[' | b']' | b' ' | b'&' | b'*' | b'<' | b'>' | b'?' | b'.' | b':' | b'|' | b'\'')
     };
     let eq = at + b[at..].iter().take(48).take_while(|&&c| of_type(c)).count();
-    (eq > at && b.get(eq) == Some(&b'=') && !matches!(b.get(eq + 1), Some(b'=' | b'>')) && !b[at..eq].ends_with(b":")).then_some(eq)
+    // `pass >= 1` is a comparison.
+    let compares = matches!(b[at..eq].trim_ascii_start().first(), Some(b'<' | b'>'));
+    (eq > at && !compares && b.get(eq) == Some(&b'=') && !matches!(b.get(eq + 1), Some(b'=' | b'>')) && !b[at..eq].ends_with(b":"))
+        .then_some(eq)
 }
 
 fn is_type_word(s: &str) -> bool {
@@ -937,86 +1504,1395 @@ fn is_type_word(s: &str) -> bool {
         || s.contains(['_', '.'])
 }
 
-/// Parts of the names of calls that take a key as a literal.
+/// How a call treats the literals in its arguments.
+#[derive(Clone, Copy, Default)]
+struct Callee {
+    /// What its literals are.
+    mark: Named,
+    /// Its first argument names an algorithm (`Cipher.getInstance("...")`).
+    selects: bool,
+    /// Its first argument is the name of a setting (`getenv("X", "...")`).
+    looks_up: bool,
+    /// It compares its arguments (`strcmp(password, "...")`).
+    compares: bool,
+    /// It takes a text for a person.
+    message: bool,
+    /// Each of its literals is a name (`EVP_PKEY_CTX_set_group_name`).
+    names: bool,
+}
+
+/// Parts of the names of calls that take a key or a password as a literal.
 const KEYED_CALLS: &[&str] = &[
     "hmac",
+    "cmac",
+    "gmac",
+    "kmac",
+    "poly1305",
+    "siphash",
     "jwt",
     "cipher",
     "encrypt",
     "decrypt",
+    "mcrypt",
+    "pkey",
+    "privatekey",
+    "private_key",
+    "private_bytes",
     "secretkey",
+    "securitykey",
+    "encodingkey",
+    "decodingkey",
+    "encryptionkey",
+    "signingkey",
+    "from_secret",
     "fernet",
     "pbkdf",
     "scrypt",
     "hkdf",
     "argon",
     "bcrypt",
+    "pwhash",
+    "hashpw",
+    "bytestokey",
+    "derivebytes",
+    "derivekey",
+    "derive_key",
+    "keyivgen",
     "signwith",
+    "signedstring",
     "importkey",
+    "import_key",
     "keyspec",
+    "keystore",
+    "pkcs12",
+    "x509certificate2",
+    "loadkey",
+    "setkey",
+    "set_key",
     "blowfish",
+    "twofish",
+    "tripledes",
     "chacha",
-    "aes",
-    "des",
+    "salsa20",
+    "camellia",
+    "aria128",
+    "aria256",
+    "cast5",
+    "cast6",
+    "idea::new",
+    "sm4",
+    "arcfour",
+    "arc4",
+    "rc4",
+    "rc2",
     "hs256",
     "hs384",
     "hs512",
     "secretbox",
+    "secretstream",
+    "aead",
     "unseal",
-    "derivekey",
+    "safeserializer",
+    "timedserializer",
+    "cookieparser",
+];
+/// Whole words that say the same, too short to look for inside others
+/// (`describe` holds `des`).
+const KEYED_WORDS: &[&str] = &["aes", "des", "tdes", "desede", "crypt", "jws", "jwe"];
+/// Ciphers whose names are other words when they are not in capitals.
+const KEYED_CAPITALS: &[&str] = &["IDEA", "CAST", "SEED", "ARIA", "MAC", "SM4"];
+/// Methods that go on with the key material of the object they are called on
+/// (`KeyStore.getInstance("JKS").load(in, "...")`). Not `update`: that is the
+/// message.
+const KEYED_METHODS: &[&str] = &["init", "load", "store", "getkey", "setkeyentry", "setentry", "getentry"];
+/// Calls whose first argument names an algorithm. Not `pbkdf2_hmac`: in Rust
+/// it is the password, in Python the hash, of which the known names stay.
+const SELECTING_CALLS: &[&str] = &[
+    "getinstance",
+    "createcipheriv",
+    "createdecipheriv",
+    "createcipher",
+    "createdecipher",
+    "createhmac",
+    "createhash",
+    "hash_hmac",
+    "hash_pbkdf2",
+    "getcipher",
+    "getmac",
+    "getdigest",
+    "getalgorithm",
+    "get_cipher",
+    "cipher_fetch",
+    "openssl::hmac.hexdigest",
+    "openssl::hmac.digest",
+    "openssl::cipher.new",
+];
+/// Calls whose first argument is the name of a value and not the value.
+const LOOKUP_CALLS: &[&str] = &[
+    "get",
+    "getenv",
+    "lookupenv",
+    "getproperty",
+    "getstring",
+    "getparameter",
+    "getheader",
+    "getorelse",
+    "getordefault",
+    "env",
+    "var",
+    "fetch",
+    "input",
+    "prompt",
+    "getpass",
+    "readline",
+    "readpassword",
+    "open",
+    "join",
+    "path",
+    "file",
+    "readfile",
+    "readfilesync",
+    "read_text",
+    "read_to_string",
+    "include_str",
+    "include_bytes",
+    "resolve",
 ];
 
-/// Rule 4: literals in the arguments of a call that takes a key. A literal
-/// that names an algorithm, an encoding or a provider stays, and so do
-/// property names.
-fn key_arguments(s: &str, spans: &mut Vec<Range<usize>>) {
-    let b = s.as_bytes();
-    let (mut i, mut name) = (0, 0);
-    // The depth of the innermost keyed call that is still open.
-    let (mut depth, mut keyed) = (0usize, None::<usize>);
-    while i < b.len() {
-        match b[i] {
-            // A Rust lifetime.
-            b'\'' if i > 0 && matches!(b[i - 1], b'&' | b'<') => {}
-            b'"' | b'\'' | b'`' => {
-                let end = literal_end(b, i);
-                if keyed.is_some() {
-                    let content = (i + b[i..end].iter().take_while(|&&c| c == b[i]).count().clamp(1, 3)).min(end);
-                    let text = &s[content..end];
-                    let after = skip_spaces(b, (end + 1).min(b.len()));
-                    let property = b.get(after) == Some(&b':') || (b.get(after) == Some(&b'=') && b.get(after + 1) == Some(&b'>'));
-                    if text.len() >= 4 && !property && !is_algorithm_text(text) {
-                        spans.push(content..end);
-                    }
+/// Whether a name with a secret word in it has one that means nothing else:
+/// `pass`, `token` and `seed` do.
+fn is_sure(name: &str) -> bool {
+    let flat = name.replace(['_', '-', '.'], "").to_ascii_lowercase();
+    ["password", "passwd", "passwort", "pwd", "passphrase", "passcode", "secret", "apikey", "mnemonic", "pepper"]
+        .iter()
+        .any(|w| flat.contains(w))
+}
+
+/// Calls that take a text for a person, or a pattern to look for.
+const MESSAGE_CALLS: &[&str] = &[
+    "ok_or",
+    "expect",
+    "context",
+    "with_context",
+    "map_err",
+    "bail",
+    "panic",
+    "ensure",
+    "anyhow",
+    "println",
+    "eprintln",
+    "print",
+    "printf",
+    "puts",
+    "echo",
+    "contains",
+    "starts_with",
+    "startswith",
+    "ends_with",
+    "endswith",
+    "split",
+    "strip_prefix",
+    "strip_suffix",
+    "trim_end_matches",
+    "trim_start_matches",
+    "replace",
+    "replacen",
+    "indexof",
+    "matches",
+    "compile",
+    "regex",
+    "regexp",
+    "log",
+    "info",
+    "warn",
+    "warning",
+    "debug",
+    "trace",
+    "fatal",
+    "fatalf",
+    "errorf",
+    "assert",
+    "unreachable",
+    "todo",
+    "describe",
+    "it",
+    "test",
+];
+
+/// The last name of a callee, `load` of `keystore.load`.
+fn last_name(callee: &str) -> &str {
+    callee.rsplit(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$'))).find(|w| !w.is_empty()).unwrap_or_default()
+}
+
+/// What the call `callee` does with its literals. `before` is the word before
+/// it (`new`, or a type in `HMAC<SHA256> h("...")`), `base` the first call of
+/// the chain that it goes on.
+fn callee(callee: &str, before: &str, base: &str) -> Callee {
+    let name = last_name(callee);
+    let lower = callee.to_ascii_lowercase();
+    let last = name.to_ascii_lowercase();
+    let part = |text: &str| {
+        let lower = text.to_ascii_lowercase();
+        KEYED_CALLS.iter().any(|k| lower.contains(k))
+            || name_words(text).iter().any(|w| KEYED_WORDS.contains(&w.as_str()))
+            || KEYED_CAPITALS.iter().any(|k| text.contains(k))
+    };
+    let selects = SELECTING_CALLS.iter().any(|c| lower.ends_with(c));
+    let looks_up = LOOKUP_CALLS.contains(&last.as_str());
+    // Nor do those that look at a text take a key: `refuse_private_key(text)`.
+    let first = name_words(name).into_iter().next().unwrap_or_default();
+    if ["refuse", "reject", "parse", "scan", "print", "log", "test", "count", "mask", "redact", "is", "has", "find"]
+        .contains(&first.as_str())
+    {
+        return Callee { looks_up, ..Callee::default() };
+    }
+    // What a message says is no key, wherever it stands.
+    if MESSAGE_CALLS.contains(&last.as_str()) || lower.ends_with("regex::new") || last.ends_with("error") || last.ends_with("exception") {
+        return Callee { message: true, ..Callee::default() };
+    }
+    // `HMAC<SHA1> h("...")`: a type, and not a word of a sentence.
+    let type_before = before.contains(|c: char| c.is_ascii_uppercase()) && {
+        let lower = before.to_ascii_lowercase();
+        KEYED_CALLS.iter().any(|k| lower.contains(k))
+    };
+    let keyed = part(callee) || type_before || (KEYED_METHODS.contains(&last.as_str()) && part(base));
+    // `.setPassword("...")`, `password.equals("...")`, but not `getSecret("name")`.
+    let of_secret = match last.as_str() {
+        "equals" | "equalsignorecase" | "contentequals" | "compareto" | "eq" => {
+            let receiver = callee[..callee.len() - name.len()].trim_end_matches(['.', ':', '?', '-', '>']);
+            named_secret(last_name(receiver)) == Named::Secret
+        }
+        _ => {
+            let words = name_words(name);
+            let first = words.first().map_or("", String::as_str);
+            let reads = [
+                "get", "read", "load", "fetch", "next", "prompt", "input", "delete", "remove", "list", "describe", "require", "ensure",
+                "no",
+            ];
+            // `token("ident")` and `parse_pin("...")` are no setters.
+            !reads.contains(&first)
+                && named_secret(name) == Named::Secret
+                && (is_sure(name) || (words.len() > 1 && matches!(first, "set" | "with" | "use" | "add")))
+        }
+    };
+    let mark = match (of_secret, keyed) {
+        (true, _) => Named::Secret,
+        (_, true) => Named::Key,
+        _ => Named::No,
+    };
+    let compares = ["cmp", "compare", "equal", "verify"].iter().any(|c| last.contains(c));
+    let names = last.ends_with("name");
+    Callee { mark, selects, looks_up, compares, names, message: false }
+}
+
+/// An open bracket, or the text outside of all.
+#[derive(Clone, Default)]
+struct Frame {
+    open: u8,
+    /// What the literals in it are, from the call or the name before it.
+    mark: Named,
+    /// What the value being read is, from the name before it in this frame.
+    named: Named,
+    /// `named` is from the name `key` alone, which can be that of a map: it
+    /// does not hold in brackets.
+    weak: bool,
+    /// The value is that of `key`, `name` or `id`.
+    of_name: bool,
+    /// The next literal is compared with something else.
+    other: bool,
+    /// Its literals count in the first argument only: `key = f("...", "...")`.
+    weak_call: bool,
+    /// `named` holds only for a literal right after this place, unless it is 0:
+    /// `` `crypto_key`: one of `A` and `B` `` is a sentence. A secret name lets
+    /// go of what is in backticks only.
+    direct: usize,
+    /// `named` holds for the next argument only.
+    one_argument: bool,
+    /// `named` holds for the next literal only (a comparison).
+    one_literal: bool,
+    /// The next argument is the value of a name given as a literal.
+    next: Named,
+    /// Names before a comma: `user, password = "a", "b"`.
+    listed: Named,
+    callee: Callee,
+    /// The text of the callee, for a call that goes on after the bracket.
+    name: Range<usize>,
+    /// Still in the first argument.
+    first: bool,
+    /// `?` without its `:`.
+    conditions: u32,
+    /// The name before the value says that it is one of an algorithm.
+    about: bool,
+    /// An earlier literal named an algorithm.
+    algorithm: bool,
+    /// `key="password"` was read: this is what the `value` after it is.
+    value: Named,
+    /// The body of a function or a block: what is around it does not count.
+    block: bool,
+    /// An index (`cfg["secret"]`): its literal is a name.
+    index: bool,
+    line: usize,
+}
+
+/// Brackets deeper than this are not told apart.
+const MAX_DEPTH: usize = 1024;
+/// A call that is still open after so many lines was misread.
+const MAX_CALL_LINES: usize = 200;
+
+/// The literal that opens at `i`: its content, and where the text goes on.
+struct Literal {
+    content: Range<usize>,
+    end: usize,
+    closed: bool,
+    lines: bool,
+}
+
+/// Finds literals, and remembers where the next closing mark is, so that a
+/// text of opening ones is not searched to its end for each.
+struct Literals<'a> {
+    s: &'a str,
+    /// By the kind of the closing mark: where the last search began, and what
+    /// it found.
+    found: [(usize, Option<usize>); 12],
+}
+
+impl<'a> Literals<'a> {
+    fn new(s: &'a str) -> Self {
+        Literals { s, found: [(usize::MAX, None); 12] }
+    }
+
+    fn find(&mut self, kind: usize, mark: &str, from: usize) -> Option<usize> {
+        let (at, hit) = self.found[kind];
+        if at <= from && hit.is_none_or(|h| h >= from) {
+            return hit;
+        }
+        let hit = self.s[from..].find(mark).map(|i| i + from);
+        self.found[kind] = (from, hit);
+        hit
+    }
+
+    /// The literal at `i`, if one opens there. `prefix` is the word that ends
+    /// at `i`.
+    fn at(&mut self, i: usize, prefix: &str) -> Option<Literal> {
+        let b = self.s.as_bytes();
+        let q = b[i];
+        // `r"..."` and `r#"..."#`.
+        if q == b'#' {
+            let hashes = b[i..].iter().take(8).take_while(|&&c| c == b'#').count();
+            if !matches!(prefix, "r" | "br" | "cr") || b.get(i + hashes) != Some(&b'"') || hashes > 7 {
+                return None;
+            }
+            let start = i + hashes + 1;
+            let end = self.find(3 + hashes, &format!("\"{}", &"########"[..hashes]), start)?;
+            return Some(Literal { content: start..end, end: end + 1 + hashes, closed: true, lines: true });
+        }
+        if q == b'\'' {
+            let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
+            // `it's`; a prefix as in `b'...'` is not one.
+            let prefixes = ["b", "r", "u", "f", "l", "x", "n", "e", "rb", "br", "fr", "rf", "ur", "u8", "q"];
+            if !prefix.is_empty() && !prefixes.contains(&prefix.to_ascii_lowercase().as_str()) {
+                return None;
+            }
+            // A lifetime of Rust: `&'a str`, `<'a, 'static>`.
+            let name = b[i + 1..].iter().take(32).take_while(|c| word(c)).count();
+            let after = b.get(i + 1 + name);
+            let before = b[..i].iter().rev().find(|c| **c != b' ');
+            // `quote!('a)`, `dyn 'a + T`.
+            let bound = name < 3 && matches!(after, Some(b')' | b'}' | b';')) || b[(i + 1 + name).min(b.len())..].starts_with(b" + ");
+            if name > 0 && bound && name < 8 {
+                return None;
+            }
+            if name > 0
+                && after != Some(&b'\'')
+                && (matches!(before, Some(b'&' | b'<' | b'+'))
+                    || (matches!(after, Some(b'>' | b',' | b':')) && (name == 1 || &b[i + 1..i + 1 + name] == b"static")))
+            {
+                return None;
+            }
+        }
+        if q != b'`' && b[i..].starts_with(&[q, q, q]) {
+            let kind = usize::from(q == b'"');
+            return self.find(kind, if q == b'"' { "\"\"\"" } else { "'''" }, i + 3).map(|end| Literal {
+                content: i + 3..end,
+                end: end + 3,
+                closed: true,
+                lines: true,
+            });
+        }
+        if q == b'`' {
+            return self.find(2, "`", i + 1).map(|end| Literal { content: i + 1..end, end: end + 1, closed: true, lines: true });
+        }
+        let mut at = i + 1;
+        while at < b.len() && b[at] != b'\n' {
+            match b[at] {
+                b'\\' => at += 2,
+                c if c == q => return Some(Literal { content: i + 1..at, end: at + 1, closed: true, lines: false }),
+                _ => at += 1,
+            }
+        }
+        let end = boundary(self.s, at.min(b.len()));
+        Some(Literal { content: i + 1..end, end, closed: false, lines: false })
+    }
+}
+
+/// The text of a literal that may stay in a call that takes a key.
+fn is_plain_name(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 64
+        && text.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'/' | b'+' | b'-'))
+        && !is_random(text)
+}
+
+/// Whether `text` is only made of the values of others: `{prefix}{body}`,
+/// `${NAME}`.
+fn is_template(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        let Some(close) = rest[open..].find('}').map(|i| i + open) else { return false };
+        let name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '?' | '#');
+        if rest[..open].contains(char::is_alphanumeric) || !rest[open + 1..close].chars().all(name) {
+            return false;
+        }
+        rest = &rest[close + 1..];
+    }
+    rest.len() < text.len() && !rest.contains(char::is_alphanumeric)
+}
+
+/// Whether `text` names a file, which a key can be in.
+fn is_key_path(text: &str) -> bool {
+    let part = |p: &str| p.len() < MIN_RANDOM && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    if text.matches('/').count() > 1 && text.split('/').all(part) && !is_random(text) {
+        return true;
+    }
+    let ends = [
+        ".toml",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".txt",
+        ".env",
+        ".conf",
+        ".cfg",
+        ".ini",
+        ".xml",
+        ".cnf",
+        ".properties",
+        ".pem",
+        ".key",
+        ".crt",
+        ".cer",
+        ".der",
+        ".pfx",
+        ".p12",
+        ".jks",
+        ".pub",
+        ".keystore",
+        ".bks",
+        ".jceks",
+    ];
+    ends.iter().any(|e| text.len() > e.len() && text.ends_with(e)) && !text.contains(char::is_whitespace) && !is_random(text)
+}
+
+/// The place of [`Context`] after which the text is read with `before` in
+/// front.
+#[derive(Clone, Debug)]
+struct Place {
+    at: usize,
+    /// Text that opens what is open here.
+    before: String,
+    /// The end of a long literal that starts here, and its quotes.
+    literal: Option<(usize, String)>,
+}
+
+/// Which quotation marks to pass over: the first `'` or `"` of a line has no
+/// partner when a comment or a regular expression holds it.
+#[derive(Clone, Copy, Default)]
+struct Pass {
+    single: bool,
+    double: bool,
+}
+
+/// Rules 3 and 4 in code: the literals that are the value of a name that says
+/// it is secret, up to the end of the statement, and those in the arguments of
+/// a call that takes a key. It knows no language, only what quotation marks,
+/// brackets and operators mean in most; what it misreads, it masks.
+struct Reader<'a> {
+    s: &'a str,
+    stack: Vec<Frame>,
+    /// Brackets open beyond [`MAX_DEPTH`].
+    too_deep: usize,
+    open: [usize; 3],
+    line: usize,
+    spans: Vec<Range<usize>>,
+    /// A quotation mark had no partner in its line.
+    odd: bool,
+    places: Option<Vec<Place>>,
+    /// The last long literal that is masked: its end, what is open around
+    /// it, and what opens it.
+    within: (usize, String, String),
+}
+
+/// The most places a [`Context`] keeps.
+const MAX_PLACES: usize = 1 << 16;
+/// The distance between two places in one long line.
+const PLACE_STEP: usize = 256;
+
+impl<'a> Reader<'a> {
+    fn new(s: &'a str, record: bool) -> Self {
+        Reader {
+            s,
+            stack: vec![Frame { first: true, ..Frame::default() }],
+            too_deep: 0,
+            open: [0; 3],
+            line: 0,
+            spans: Vec::new(),
+            odd: false,
+            places: record.then(Vec::new),
+            within: Default::default(),
+        }
+    }
+
+    fn top(&mut self) -> &mut Frame {
+        self.stack.last_mut().expect("the text outside of all brackets")
+    }
+
+    fn push(&mut self, mut f: Frame) {
+        if self.stack.len() >= MAX_DEPTH {
+            self.too_deep += 1;
+            return;
+        }
+        self.open[kind(f.open)] += 1;
+        f.line = self.line;
+        f.first = true;
+        self.stack.push(f);
+    }
+
+    /// Closes the innermost bracket that `close` closes, and those in it.
+    /// `floor` brackets stay open: a comment does not close what is outside.
+    fn pop(&mut self, close: u8, floor: usize) -> Option<Frame> {
+        if self.too_deep > 0 {
+            self.too_deep -= 1;
+            return None;
+        }
+        let open = match close {
+            b')' => b'(',
+            b']' => b'[',
+            _ => b'{',
+        };
+        if self.open[kind(open)] == 0 {
+            return None;
+        }
+        while self.stack.len() > floor.max(1) {
+            let f = self.stack.pop()?;
+            self.open[kind(f.open)] -= 1;
+            if f.open == open {
+                return Some(f);
+            }
+        }
+        None
+    }
+
+    fn truncate(&mut self, len: usize) {
+        while self.stack.len() > len.max(1) {
+            if let Some(f) = self.stack.pop() {
+                self.open[kind(f.open)] -= 1;
+            }
+        }
+        self.too_deep = 0;
+    }
+
+    fn marked(&self) -> bool {
+        self.stack.last().is_some_and(|f| f.mark.max(f.named) != Named::No)
+    }
+
+    /// A text that opens the brackets around, and says what they and the names
+    /// before them mark.
+    fn around(&self) -> String {
+        let mut before = String::new();
+        let name = |n: Named| match n {
+            Named::No => "",
+            Named::Key => "signing_key=",
+            Named::Secret => "password=",
+        };
+        let from = self.stack.iter().position(|f| f.mark.max(f.named) != Named::No).unwrap_or(0);
+        let mut around = Named::No;
+        // The innermost ones, when there are too many to write down.
+        for f in &self.stack[from.max(self.stack.len().saturating_sub(16))..] {
+            if f.open != 0 {
+                let own = &self.s[f.name.clone()];
+                let plain = own.len() <= 64 && own.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':'));
+                if f.block {
+                    before.push_str("x=>");
+                } else if f.mark > around {
+                    // The call itself says which of its arguments is a name.
+                    let known = f.open == b'(' && plain && callee(own, "", "").mark == f.mark;
+                    before.push_str(if known { own } else { name(f.mark) });
                 }
-                i = end + 1;
+                before.push(char::from(f.open));
+                if !f.first {
+                    before.push_str("0,");
+                }
+                around = f.mark;
+            }
+            if f.named > around {
+                before.push_str(name(f.named));
+            }
+        }
+        before
+    }
+
+    /// Keeps what is open at `at`, if a literal there would be masked.
+    fn place(&mut self, at: usize) {
+        let inside = at < self.within.0;
+        let marked = inside || self.marked() || self.stack.iter().any(|f| f.mark != Named::No);
+        let known = self.places.as_ref().and_then(|p| p.last()).is_some_and(|p| !p.before.is_empty());
+        if self.places.as_ref().is_none_or(|p| p.len() >= MAX_PLACES) || !(marked || known) {
+            return;
+        }
+        let (before, literal) = if inside {
+            (self.within.1.clone(), Some((self.within.0, self.within.2.clone())))
+        } else {
+            let mut before = if marked { self.around() } else { String::new() };
+            // After a comma no word is the name's value, only a literal is:
+            // `cookie: None,` and then `signature_schemes: ...`.
+            let last = self.s.as_bytes()[at.saturating_sub(64)..at].iter().rfind(|c| !c.is_ascii_whitespace());
+            if before.ends_with('=') && last == Some(&b',') {
+                before.push_str("0,");
+            }
+            (before, None)
+        };
+        if let Some(places) = &mut self.places {
+            places.push(Place { at, before, literal });
+        }
+    }
+
+    /// Reads the text. Linear: every byte is passed once, but for the
+    /// literals over more than one line, whose content is read as code too.
+    fn read(&mut self, pass: Pass) {
+        let s = self.s;
+        let b = s.as_bytes();
+        let mut literals = Literals::new(s);
+        let mut skipped = pass;
+        // The current name, with what it is a member of; the word before it;
+        // the first call of a chain that goes on.
+        let (mut name, mut word, mut base) = (0usize, 0..0, 0..0);
+        // The last thing that can be a name before an operator.
+        let mut last: Option<Range<usize>> = None;
+        let mut last_literal = false;
+        // `name type =`: where the `=` is, and what the name says.
+        let mut typed: Option<(usize, Named)> = None;
+        // Literals that a comparison follows.
+        let mut compared: Option<Range<usize>> = None;
+        // The ends of literals over more than one line.
+        let mut closers: Vec<(usize, usize)> = Vec::new();
+        // Where a comment starts, no bracket outside of it closes.
+        let (mut floor, mut block_comment) = (0usize, false);
+        let mut line_start = 0;
+        // The last character that is not white space.
+        let mut before = 0u8;
+        let mut placed = 0;
+        let mut i = 0;
+        while i < b.len() {
+            if closers.last().is_some_and(|c| c.0 <= i) {
+                let c = closers.pop().unwrap_or_default();
+                i = i.max(c.1);
                 name = i;
                 continue;
             }
-            b'(' => {
-                depth += 1;
-                let callee = s[name.min(i)..i].to_ascii_lowercase();
-                if keyed.is_none() && KEYED_CALLS.iter().any(|k| callee.contains(k)) {
-                    keyed = Some(depth);
-                }
-                name = i + 1;
+            if self.places.is_some() && i - line_start >= PLACE_STEP && i - placed >= PLACE_STEP && self.marked() {
+                placed = i;
+                self.place(i);
             }
-            b')' => {
-                if keyed == Some(depth) {
-                    keyed = None;
+            let c = b[i];
+            match c {
+                b'\n' => {
+                    if !block_comment && floor > 0 {
+                        self.truncate(floor);
+                        floor = 0;
+                    }
+                    self.line += 1;
+                    i += 1;
+                    line_start = i;
+                    placed = i;
+                    skipped = pass;
+                    self.end_of_line(i, before, &s[word.clone()]);
+                    compared = None;
+                    typed = None;
+                    self.place(i);
+                    // `name\n.method(` goes on.
+                    if !matches!(b.get(skip_spaces(b, i)), Some(b'.' | b'-' | b':')) {
+                        name = i;
+                    }
+                    continue;
                 }
-                depth = depth.saturating_sub(1);
+                b' ' | b'\t' | b'\r' => {
+                    let end = i;
+                    i = skip_spaces(b, i + 1);
+                    // `JWT.encode payload, "..."`, as Ruby has it.
+                    let next = b.get(i).copied().unwrap_or(b'\n');
+                    let argument = next.is_ascii_alphanumeric() || matches!(next, b'"' | b'\'' | b':' | b'$' | b'@');
+                    if before == b'a' && argument && name < end && self.top().open != b'(' && !self.marked() {
+                        let own = clip(&s[name..end]);
+                        let c = if own.contains(['.', ':']) && !own.contains(' ') { callee(own, "", "") } else { Callee::default() };
+                        if c.mark != Named::No {
+                            let f = self.top();
+                            (f.named, f.callee, f.first) = (Named::Key, c, true);
+                        }
+                    }
+                    // `HMAC <SHA256>`, `hmac (`: the name goes on.
+                    if !matches!(b.get(i), Some(b'(' | b'.' | b'\r' | b'\n')) && before != b'.' {
+                        name = i;
+                    }
+                    continue;
+                }
+                // Not the division of Python (`n // 2`), nor an address.
+                b'/' if b.get(i + 1) == Some(&b'/')
+                    && floor == 0
+                    && (!matches!(before, b':' | b'a' | b')' | b']') || b[line_start..i].iter().all(u8::is_ascii_whitespace)) =>
+                {
+                    floor = self.stack.len();
+                    i += 2;
+                    name = i;
+                    continue;
+                }
+                b'/' if b.get(i + 1) == Some(&b'*') && floor == 0 => {
+                    (floor, block_comment) = (self.stack.len(), true);
+                    i += 2;
+                    name = i;
+                    continue;
+                }
+                b'*' if block_comment && b.get(i + 1) == Some(&b'/') => {
+                    self.truncate(floor);
+                    (floor, block_comment) = (0, false);
+                    i += 2;
+                    name = i;
+                    continue;
+                }
+                b'#' if floor == 0 && matches!(b.get(i + 1), Some(b' ')) && b[line_start..i].iter().all(|c| *c == b' ' || *c == b'\t') => {
+                    floor = self.stack.len();
+                }
+                b'"' | b'\'' | b'`' | b'#' => {
+                    // A quote after a backslash is inside a literal that was
+                    // not recognised.
+                    let escaped = i > 0 && b[i - 1] == b'\\';
+                    let first = match c {
+                        b'\'' => &mut skipped.single,
+                        b'"' => &mut skipped.double,
+                        _ => &mut false,
+                    };
+                    let prefix = if word.end == i { word.clone() } else { i..i };
+                    let after_word = literal_name(b, &word, i);
+                    let literal = if escaped || std::mem::take(first) { None } else { literals.at(i, &s[prefix.clone()]) };
+                    let Some(l) = literal else {
+                        // Not the apostrophe of `it's`.
+                        let inside = !prefix.is_empty() && b.get(i + 1).is_some_and(u8::is_ascii_alphanumeric);
+                        self.odd |= c != b'#' && !escaped && !inside;
+                        i += 1;
+                        name = i;
+                        continue;
+                    };
+                    self.odd |= !l.closed;
+                    let long = l.end - i >= PLACE_STEP || l.lines && s[l.content.clone()].contains('\n');
+                    if self.places.is_some() && self.within.0 <= i && long && self.marked() {
+                        self.within = (l.end, self.around(), s[i..l.content.start].to_string());
+                        placed = i;
+                        self.place(i);
+                    }
+                    // `password "..."`, `#define AES_KEY "..."`, `IDENTIFIED BY '...'`.
+                    // Not in backticks: that is a word of a sentence.
+                    if !last_literal && c != b'`' && !self.marked() && after_word.end > after_word.start {
+                        let of = &s[after_word.clone()];
+                        let by = of.eq_ignore_ascii_case("by")
+                            && s[clip_at(s, after_word.start, 16)..after_word.start].to_ascii_lowercase().ends_with("identified ");
+                        let named = if by { Named::Secret } else { named_secret(clip(of)) };
+                        let option = after_word.start > 0 && b[after_word.start - 1] == b'-';
+                        let sure = by || option || is_sure(of);
+                        if (named == Named::Secret && sure) || (named == Named::Key && !of.contains('-') && name_words(clip(of)).len() > 1)
+                        {
+                            let f = self.top();
+                            (f.named, f.one_literal) = (named, true);
+                        }
+                    }
+                    self.literal(&l);
+                    if l.closed && !l.content.is_empty() {
+                        compared = Some(l.content.clone());
+                    }
+                    last = Some(l.content.clone());
+                    last_literal = true;
+                    before = c;
+                    // Quotation marks over lines can be misread: the content
+                    // is read as code as well, and so are the expressions of
+                    // `f"{sign('...')}"`.
+                    let lines = l.lines && s[l.content.clone()].contains('\n');
+                    let code = if lines { Some(l.content.start) } else { interpolation(s, &l) };
+                    if let Some(from) = code {
+                        closers.push((l.content.end, l.end));
+                        i = from;
+                        (last, last_literal, compared) = (None, false, None);
+                    } else {
+                        i = l.end;
+                    }
+                    name = i;
+                    word = i..i;
+                    continue;
+                }
+                // `%q(...)`, `%{...}` of Ruby, where a value stands.
+                b'%' if self.marked() && !matches!(before, b'a' | b')' | b']') && percent_literal(&b[i..]).is_some() => {
+                    let (open, len) = percent_literal(&b[i..]).unwrap_or_default();
+                    let l = Literal { content: i + open..i + open + len, end: i + open + len + 1, closed: true, lines: false };
+                    self.literal(&l);
+                    (last, last_literal) = (Some(l.content), true);
+                    before = b'"';
+                    i = l.end;
+                    name = i;
+                    word = i..i;
+                    continue;
+                }
+                b'(' | b'[' | b'{' => {
+                    let index =
+                        c == b'[' && i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b')' | b']' | b'"' | b'\''));
+                    let mut f = Frame { open: c, index, ..Frame::default() };
+                    let around = self.stack.last().map_or(Named::No, |f| {
+                        // Of a key, `{` opens a map: `"private_key": {"algorithm": ...`.
+                        let named = if (f.weak && c != b'(') || (f.named == Named::Key && c == b'{') { Named::No } else { f.named };
+                        f.mark.max(named)
+                    });
+                    f.weak_call = self.stack.last().is_some_and(|f| f.weak_call || (f.weak && f.mark == Named::No && c == b'('));
+                    if c == b'(' && i > name {
+                        let end = name + s[name..i].trim_end().len();
+                        let own = clip(&s[name..end]);
+                        // `the secret (a label ...`: a sentence.
+                        let text = end < i && !matches!(b.get(i + 1), Some(b'"' | b'\'')) && !own.contains(['.', ':', '_']);
+                        if !text {
+                            f.callee = callee(own, clip(&s[word_before(b, name)]), &s[base.clone()]);
+                        }
+                        f.name = if text {
+                            i..i
+                        } else if base.is_empty() {
+                            end - own.len()..end
+                        } else {
+                            base.clone()
+                        };
+                    }
+                    // `=> {` and `) {` open a block, `'key' => {` does not.
+                    f.block = c == b'{' && (matches!(before, b')' | b'{' | b'}' | b';' | 0) || (before == b'>' && !last_literal));
+                    f.mark = if index || f.block || f.callee.message { Named::No } else { f.callee.mark.max(around) };
+                    // `std::string secret{"..."}`.
+                    if c == b'{' && i > 0 && word.end == i && matches!(b.get(i + 1), Some(b'"' | b'\'')) {
+                        f.mark = f.mark.max(named_secret(clip(&s[word.clone()])));
+                    }
+                    self.push(f);
+                    i += 1;
+                    name = i;
+                    base = 0..0;
+                    last = None;
+                    last_literal = false;
+                    typed = None;
+                    before = c;
+                    continue;
+                }
+                b')' | b']' | b'}' => {
+                    let closed = self.pop(c, floor);
+                    i += 1;
+                    base = 0..0;
+                    match closed {
+                        Some(f) if c == b')' => base = f.name,
+                        // `cfg["secret"] =`.
+                        Some(f) if f.index && last_literal => {}
+                        _ => last = None,
+                    }
+                    if c != b']' {
+                        last = None;
+                    }
+                    name = i;
+                    before = c;
+                    continue;
+                }
+                b';' => {
+                    // No call goes on after it: a bracket was misread.
+                    if floor == 0 {
+                        while self.stack.len() > 1 && self.stack.last().is_some_and(|f| f.open != b'{') {
+                            self.truncate(self.stack.len() - 1);
+                        }
+                    }
+                    let f = self.top();
+                    (f.named, f.next, f.listed, f.conditions) = (Named::No, Named::No, Named::No, 0);
+                    (last, last_literal, typed, compared) = (None, false, None, None);
+                }
+                b',' => {
+                    let named = last.clone().filter(|_| !last_literal).map_or(Named::No, |r| named_secret(clip(&s[r])));
+                    let f = self.top();
+                    f.first = false;
+                    f.conditions = 0;
+                    if f.one_argument {
+                        (f.named, f.one_argument) = (Named::No, false);
+                    }
+                    if f.next != Named::No {
+                        (f.named, f.one_argument, f.next) = (f.next, true, Named::No);
+                    }
+                    if named == Named::Secret && f.open != b'(' {
+                        f.listed = named;
+                    } else if named == Named::Secret && f.callee.compares {
+                        (f.named, f.one_argument) = (named, true);
+                    }
+                    f.about = false;
+                    (last, last_literal, compared) = (None, false, None);
+                }
+                b'?' => {
+                    // `a?.b`, `a ?? b`, `a ?: b` and the type `name?: T` are no
+                    // choice.
+                    if matches!(b.get(i + 1), Some(b'.' | b'?' | b':')) {
+                        let of_type = b[i + 1] == b':' && i > 0 && b[i - 1] != b' ';
+                        i += 1 + usize::from(!of_type);
+                        name = i;
+                        continue;
+                    }
+                    // `f()?;` of Rust is none either.
+                    if !matches!(b.get(i + 1), Some(b';' | b')' | b',' | b'>' | b'=')) {
+                        self.top().conditions += 1;
+                    }
+                }
+                b'<' => {
+                    // `Hmac::<Sha1>::new(`, `<Hmac<Md5>>::new(`: what is in it
+                    // is part of the name.
+                    if let Some(len) = generic(&b[i..]).filter(|&len| i > name || b[i + len..].starts_with(b"::")) {
+                        i += len;
+                        before = b'a';
+                        continue;
+                    }
+                }
+                b'-' if i > name && b.get(i + 1) == Some(&b'>') => {
+                    i += 2;
+                    continue;
+                }
+                b':' if b.get(i + 1) == Some(&b':') => {
+                    i += 2;
+                    continue;
+                }
+                b'.' => {
+                    i += 1;
+                    before = c;
+                    continue;
+                }
+                // `format!(` of Rust.
+                b'!' if before == b'a' && matches!(b.get(i + 1), Some(b'(' | b'[' | b'{')) => {
+                    i += 1;
+                    continue;
+                }
+                b'=' | b':' | b'!' | b'~' => {
+                    let op = b[i..].iter().take(4).take_while(|&&c| matches!(c, b'=' | b':' | b'>' | b'!' | b'~')).count();
+                    self.operator(i, &b[i..i + op], last.take(), last_literal, typed);
+                    if !matches!(&b[i..i + op], b"==" | b"===" | b"!=" | b"!==") {
+                        compared = None;
+                    }
+                    // The type of `=>` needs to know what stood before it.
+                    if &b[i..i + op] != b"=>" {
+                        last_literal = false;
+                    }
+                    i += op;
+                    name = i;
+                    before = b[i - 1];
+                    continue;
+                }
+                c if c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'@') || c >= 0x80 => {
+                    let start = i;
+                    let of_word = |i: usize| {
+                        b[i].is_ascii_alphanumeric()
+                            || matches!(b[i], b'_' | b'$')
+                            || b[i] >= 0x80
+                            || (b[i] == b'-' && b.get(i + 1).is_some_and(u8::is_ascii_alphanumeric))
+                    };
+                    i += 1;
+                    while i < b.len() && of_word(i) {
+                        i += 1;
+                    }
+                    word = start..i;
+                    last = Some(start..i);
+                    last_literal = false;
+                    before = b'a';
+                    let text = &s[start..i];
+                    if text.len() <= 128 {
+                        let named = named_region(text);
+                        // A name with a hyphen has no type: `key token-signing: kty = "EC"`.
+                        if named != Named::No && !text.contains('-') && matches!(b.get(i), Some(b' ' | b'[' | b':' | b'?' | b'!')) {
+                            typed = after_type(b, i).map(|eq| (eq, named));
+                        }
+                        // `"..." == password`.
+                        if named == Named::Secret {
+                            if let Some(r) = compared.take().filter(|r| {
+                                b[r.end..start].contains(&b'=')
+                                    && b[r.end + 1..start].iter().all(|c| matches!(c, b'=' | b'!' | b' ' | b'"'))
+                            }) {
+                                self.mask(r);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                _ => {}
             }
-            c if c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':' | b'>' | b'-' | b'$') || !c.is_ascii() => {}
-            _ => name = i + 1,
+            if !c.is_ascii_whitespace() {
+                before = c;
+            }
+            i += 1;
+            name = i;
+            base = 0..0;
         }
-        i += 1;
+    }
+
+    /// At the start of a line, after one that ends with `last`: is the
+    /// statement over?
+    fn end_of_line(&mut self, at: usize, last: u8, word: &str) {
+        let b = self.s.as_bytes();
+        let next = b.get(skip_spaces(b, at)).copied().unwrap_or(b'\n');
+        let goes_on = matches!(last, b'=' | b'(' | b'+' | b'\\' | b',' | b'|' | b'&' | b'?' | b'.' | b'[' | b'{' | b'<')
+            || matches!(next, b'+' | b'.' | b'|' | b'&' | b'?' | b'"' | b'\'' | b'`')
+            || (last == b':' && next == b'-')
+            || matches!(word, "or" | "and" | "if" | "else" | "unless");
+        let line = self.line;
+        let f = self.top();
+        if f.open != b'(' && f.open != b'[' && !goes_on {
+            (f.named, f.listed, f.next, f.one_argument, f.one_literal) = (Named::No, Named::No, Named::No, false, false);
+        }
+        // A definition at the margin is in no call, and no call is this long.
+        let margin = ["def ", "class ", "func ", "fn ", "pub ", "public ", "import ", "from ", "function ", "export ", "package "];
+        let long = self.stack.iter().skip(1).find(|f| f.mark != Named::No).is_some_and(|f| line - f.line > MAX_CALL_LINES);
+        if self.stack.len() > 1 && (long || margin.iter().any(|m| self.s[at..].starts_with(m))) {
+            self.truncate(1);
+        }
+    }
+
+    fn mask(&mut self, r: Range<usize>) {
+        // A PEM header says what the literal is and holds nothing of it.
+        let start = r.start + pem_header(&self.s[r.clone()]);
+        let text = &self.s[start..r.end];
+        // `key: ", "` is a separator.
+        if text.len() >= 8 || text.contains(char::is_alphanumeric) {
+            self.spans.push(start..r.end);
+        }
+    }
+
+    /// A name (or a literal in its place) before the operator at `at`.
+    fn operator(&mut self, at: usize, op: &[u8], last: Option<Range<usize>>, literal: bool, typed: Option<(usize, Named)>) {
+        let s = self.s;
+        // Nothing but a quote, a bracket or a `?` stands between the two.
+        let next = |r: &Range<usize>| {
+            r.end <= at && s.as_bytes()[r.end..at].iter().all(|c| matches!(c, b' ' | b'\t' | b'"' | b'\'' | b'`' | b']' | b'?' | b'#'))
+        };
+        let last = last.filter(next);
+        // `Kind::Password => "..."` and `PrivateKey => ...` are arms of a match,
+        // `:password => "..."` and `'password' => "..."` are values.
+        let arm = op == b"=>" && !literal && last.as_ref().is_some_and(|r| !s[..r.start].ends_with(':') || s[..r.start].ends_with("::"));
+        let name = last.filter(|_| !arm).map_or("", |r| clip(&s[r]));
+        let f = self.top();
+        if matches!(op, b"!" | b"~") {
+            return;
+        }
+        if op == b":" && f.conditions > 0 {
+            f.conditions -= 1;
+            return;
+        }
+        let name = name.trim();
+        let of_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '@' | '$');
+        let name = if literal && !name.chars().all(of_name) { "" } else { name };
+        let mut named = match typed {
+            Some((eq, n)) if eq == at => n,
+            _ => named_region(name),
+        };
+        f.weak = name.eq_ignore_ascii_case("key");
+        // `password: str = "..."` keeps what the name said.
+        if op != b":" {
+            named = named.max(std::mem::take(&mut f.listed));
+        }
+        let compares = op.len() > 1 && op.ends_with(b"=") && op != b":=";
+        if compares && named == Named::No {
+            // `f.kind == "..."`: what it is compared with is no key either.
+            f.other = true;
+            return;
+        }
+        (f.named, f.one_literal, f.one_argument, f.next) = (named, compares, false, Named::No);
+        f.conditions = 0;
+        f.direct = if named != Named::No && op == b":" && f.open == 0 { at + 1 } else { 0 };
+        f.of_name = matches!(name.to_ascii_lowercase().as_str(), "key" | "name" | "id" | "variable");
+        let words = name_words(name);
+        // `<add key="Password" value="..."/>`, `{"name": "PASSWORD", "value": "..."}`.
+        if name.eq_ignore_ascii_case("value") {
+            f.named = f.named.max(std::mem::take(&mut f.value));
+        }
+        f.about = words.last().is_some_and(|w| {
+            matches!(
+                w.as_str(),
+                "algorithm"
+                    | "algorithms"
+                    | "alg"
+                    | "algo"
+                    | "hash"
+                    | "digest"
+                    | "curve"
+                    | "cipher"
+                    | "mode"
+                    | "padding"
+                    | "encoding"
+                    | "format"
+                    | "type"
+                    | "name"
+                    | "provider"
+            )
+        });
+    }
+
+    fn literal(&mut self, l: &Literal) {
+        let s = self.s;
+        let b = s.as_bytes();
+        // The backslash of a quote that `escaped_quotes` read is a space here.
+        let text = s[l.content.clone()].trim_end();
+        let fixed = if interpolation(s, l).is_some() { Cow::Owned(without_braces(text)) } else { Cow::Borrowed(text) };
+        if l.closed && !l.lines && is_random_literal(&fixed) {
+            self.spans.push(l.content.clone());
+        }
+        let after = skip_spaces(b, l.end);
+        let rest = &b[after.min(b.len())..];
+        let f = self.top();
+        let property = rest.starts_with(b"=>") || (rest.first() == Some(&b':') && rest.get(1) != Some(&b':') && f.conditions == 0);
+        if property || f.index {
+            return;
+        }
+        let next_name = rest.iter().take(8).position(u8::is_ascii_alphabetic).map_or(&rest[..0], |i| &rest[i..]);
+        if std::mem::take(&mut f.other) {
+            return;
+        }
+        if f.of_name && next_name.len() > 5 && next_name[..5].eq_ignore_ascii_case(b"value") {
+            f.value = if is_sure(text) || name_words(last_name(text)).len() > 1 { named_secret(last_name(text)) } else { Named::No };
+            if f.value != Named::No {
+                return;
+            }
+        }
+        if f.direct > 0 {
+            let ticks = b[l.end - 1] == b'`';
+            let between = b[f.direct..l.content.start].iter().filter(|c| c.is_ascii_alphanumeric()).count();
+            if (ticks && between > 0) || (f.named == Named::Key && between > 2) {
+                f.named = Named::No;
+            }
+            // `key: "a"` in a sentence with more words in backticks.
+            f.one_literal |= ticks;
+            f.direct = 0;
+        }
+        let mark = f.mark.max(f.named);
+        let shown = is_algorithm_text(text) && !(f.algorithm && is_plain_text(text));
+        let direct = f.named;
+        let first = f.first;
+        if f.one_literal {
+            (f.named, f.one_literal) = (Named::No, false);
+        }
+        f.algorithm |= shown;
+        // `put("password", "...")`, `["--password", "..."]`: a value follows.
+        let flag = text.starts_with('-');
+        let call = f.open == b'(' && !f.name.is_empty();
+        if rest.first() == Some(&b',') && (flag || call) && text.len() > 2 && text.len() <= 64 && !text.contains(char::is_whitespace) {
+            let sets = ["set", "put", "add", "append", "insert", "define", "option", "attr", "param", "env", "header", "with"];
+            let setter = flag || sets.iter().any(|w| last_name(clip(&s[f.name.clone()])).to_ascii_lowercase().starts_with(w));
+            let name = if text.contains('/') { "" } else { last_name(text) };
+            f.next = Some(if flag { named_secret(text.trim_start_matches('-')) } else { named_secret(name) })
+                .filter(|n| setter || (*n == Named::Secret && is_sure(name)))
+                .unwrap_or_default();
+        }
+        let chars = rest.starts_with(b".toCharArray(");
+        if mark == Named::No && !(chars && call && !shown) {
+            return;
+        }
+        if f.weak_call && !first && f.callee.mark == Named::No && f.named == Named::No {
+            return;
+        }
+        if text.is_empty() {
+            return;
+        }
+        let secret = direct == Named::Secret;
+        if !secret {
+            let named = f.callee.looks_up || (f.next != Named::No && f.callee.mark == Named::No);
+            if is_plain_name(text) && (f.callee.names || (first && (f.callee.selects || named)) || (f.about && f.mark != Named::Secret)) {
+                return;
+            }
+            let weak = f.weak || f.weak_call;
+            if is_template(text) || (weak && text.contains('{') && text.contains('}') && !is_random_literal(text)) {
+                return;
+            }
+            // One letter after the other is no name.
+            let letters = text.len() == 1 && f.open != b'(' && f.open != 0;
+            if (shown && !letters) || (f.mark == Named::Key && text.len() < 4 && direct == Named::No) || is_key_path(text) {
+                return;
+            }
+        } else if (first && f.callee.looks_up && is_plain_name(text)) || (text.contains("${") && is_template(text)) {
+            return;
+        }
+        self.mask(l.content.clone());
+    }
+}
+
+/// Where the first expression in a one-line literal starts: `f"{...}"`,
+/// `$"{...}"`, `` `${...}` ``, `"#{...}"`.
+fn interpolation(s: &str, l: &Literal) -> Option<usize> {
+    let content = &s[l.content.clone()];
+    let open = content.find('{')?;
+    let quote = s.as_bytes()[l.end - 1];
+    let prefix = s[..l.content.start].trim_end_matches(char::from(quote));
+    let marked = quote == b'`' || content[..open].ends_with(['#', '$']) || prefix.ends_with(['f', 'F', '$', '@']);
+    (marked && l.closed && content[open..].contains('}')).then_some(l.content.start + open)
+}
+
+/// `text` without its `{...}`.
+fn without_braces(text: &str) -> String {
+    let mut depth = 0usize;
+    let kept = text.chars().filter(|c| {
+        depth += usize::from(*c == '{');
+        let keep = depth == 0;
+        depth = depth.saturating_sub(usize::from(*c == '}'));
+        keep
+    });
+    kept.collect()
+}
+
+/// The word before a literal at `at`, with nothing but spaces and the prefix
+/// of the literal between them; `word` is the last word before `at`.
+fn literal_name(b: &[u8], word: &Range<usize>, at: usize) -> Range<usize> {
+    let spaces = |end: usize| b[..end].iter().rev().take(16).take_while(|c| **c == b' ').count();
+    if word.end < at {
+        return if word.end + spaces(at) == at { word.clone() } else { at..at };
+    }
+    // `password b"..."`.
+    let end = word.start - spaces(word.start);
+    if word.len() > 2 || end == word.start {
+        return at..at;
+    }
+    let len = b[..end].iter().rev().take(64).take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+    end - len..end
+}
+
+/// `at` less `len`, on a character boundary.
+fn clip_at(s: &str, at: usize, len: usize) -> usize {
+    boundary(s, at.saturating_sub(len))
+}
+
+/// Where the text of a `%q(...)` at the start of `b` begins, and its length.
+fn percent_literal(b: &[u8]) -> Option<(usize, usize)> {
+    let open = 1 + usize::from(matches!(b.get(1), Some(b'q' | b'Q')));
+    let close = match b.get(open)? {
+        b'(' => b')',
+        b'{' => b'}',
+        b'[' => b']',
+        b'<' => b'>',
+        b'|' => b'|',
+        b'!' => b'!',
+        _ => return None,
+    };
+    let len = b[open + 1..].iter().take(1024).take_while(|c| **c != b'\n').position(|c| *c == close)?;
+    Some((open + 1, len))
+}
+
+/// [`named_secret`] for a name whose value can be more than one literal. The
+/// `k` of a JWK holds for its own literal only ([`named_values`]), and
+/// `keys: ["a", "b"]` is mostly a list of names.
+fn named_region(name: &str) -> Named {
+    if JWK_PRIVATE.contains(&name) || name.eq_ignore_ascii_case("keys") {
+        return Named::No;
+    }
+    named_secret(name)
+}
+
+fn kind(open: u8) -> usize {
+    match open {
+        b'(' => 0,
+        b'[' => 1,
+        _ => 2,
+    }
+}
+
+/// The last 128 bytes of a name: more is not one.
+fn clip(s: &str) -> &str {
+    &s[boundary(s, s.len().saturating_sub(128))..]
+}
+
+/// The word that ends just before the spaces before `at`.
+fn word_before(b: &[u8], at: usize) -> Range<usize> {
+    let end = at - b[..at].iter().rev().take(4).take_while(|c| **c == b' ').count();
+    if end == at {
+        return at..at;
+    }
+    let len = b[..end].iter().rev().take(64).take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b':' | b'<' | b'>')).count();
+    end - len..end
+}
+
+/// The length of `<...>` at the start of `b` when it holds types only.
+fn generic(b: &[u8]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in b.iter().enumerate().take(96) {
+        match c {
+            b'<' => depth += 1,
+            b'>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            c if c.is_ascii_alphanumeric() || matches!(c, b'_' | b':' | b',' | b' ' | b'&' | b'\'' | b'[' | b']' | b'.' | b'*') => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Code or JSON inside a literal: `s` with its escaped quotation marks as
+/// plain ones and the others as spaces, at the same places.
+fn escaped_quotes(s: &str) -> Option<String> {
+    if !s.contains("\\\"") && !s.contains("\\'") {
+        return None;
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut slashes = 0;
+    for c in s.chars() {
+        match c {
+            '\\' => {
+                slashes += 1;
+                continue;
+            }
+            '"' | '\'' if slashes > 0 => {
+                out.extend(std::iter::repeat_n(' ', slashes));
+                out.push(c);
+            }
+            '"' | '\'' => out.push(' '),
+            c => {
+                out.extend(std::iter::repeat_n('\\', slashes));
+                out.push(c);
+            }
+        }
+        slashes = 0;
+    }
+    out.extend(std::iter::repeat_n('\\', slashes));
+    Some(out)
+}
+
+/// Rules 3 and 4 in code, see [`Reader`]. A second and a third reading pass
+/// over the first quotation mark of each line when one of them has no partner,
+/// or when a literal holds what may be a call; the results count together.
+fn code_literals(s: &str, spans: &mut Vec<Range<usize>>) {
+    let mut first = Reader::new(s, false);
+    first.read(Pass::default());
+    spans.append(&mut first.spans);
+    if !first.odd {
+        return;
+    }
+    let (single, double) = (s.contains('\''), s.contains('"'));
+    for pass in [Pass { single, double: false }, Pass { single: false, double }, Pass { single, double }] {
+        let mut again = Reader::new(s, false);
+        again.read(pass);
+        // What starts like the text between two literals is just that.
+        let between = |r: &Range<usize>| s[r.clone()].starts_with([',', ')', ' ', '+', '.', ';', ']', '}', ':', '(']);
+        spans.extend(again.spans.into_iter().filter(|r| !between(r)));
     }
 }
 
 /// Rule 5: random-looking runs, alone or in parts.
 fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut Vec<Range<usize>>) {
-    let plain = |r: &Range<usize>| s[r.clone()].replace('\\', "");
+    let plain = |r: &Range<usize>| unescaped(&s[r.clone()]);
     let digest = |r: &Range<usize>| {
         keep_digests
             && [("sha256:", 64), ("sha384:", 96), ("sha512:", 128), ("sha256/", 64)]
@@ -1024,7 +2900,7 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
                 .any(|(p, n)| (s[..r.start].ends_with(p) && r.len() == *n) || (r.len() == n + p.len() && s[r.clone()].starts_with(p)))
     };
     for r in runs {
-        if r.len() >= MIN_RANDOM && !digest(r) && is_random(&plain(r)) {
+        if r.len() >= MIN_RANDOM && !digest(r) && !is_go_version(&s[r.clone()]) && is_random(&plain(r)) {
             // In a path of words with one random part, only that part.
             let (mut at, mut parts) = (r.start, Vec::new());
             let path = s[r.clone()].split('/').all(|p| {
@@ -1069,6 +2945,17 @@ fn random_runs(s: &str, runs: &[Range<usize>], keep_digests: bool, spans: &mut V
     }
 }
 
+/// Whether a run is the end of a version that Go makes of a commit's time and
+/// hash: `v0.0.0-20210921155107-089bfa567519`.
+fn is_go_version(run: &str) -> bool {
+    let b = run.strip_prefix("0-").unwrap_or(run).as_bytes();
+    b.len() == 27
+        && b.starts_with(b"20")
+        && b[..14].iter().all(u8::is_ascii_digit)
+        && b[14] == b'-'
+        && b[15..].iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// `run` without the `mrk-` of a hexadecimal identifier, which says what the
 /// rest names.
 fn after_kind(s: &str, run: Range<usize>) -> Range<usize> {
@@ -1081,64 +2968,201 @@ fn after_kind(s: &str, run: Range<usize>) -> Range<usize> {
     }
 }
 
-/// Rule 5 for key bytes written one by one: `07:08:09…`, `0x07, 0x08…`,
-/// `\x07\x08…`, `7, 8, 9…`. Eight or more in a row, two of them with a
-/// digit; six are a hardware address.
+/// Rule 5 for key bytes written one by one or in words: `07:08:09…`,
+/// `0x07, 0x08…`, `\x07\x08…`, `7, 8, 9…`, `(byte)0x07, (byte)0x88…`,
+/// `0x07u8, …`, `{0x2b7e1516, 0x28aed2a6}`, `2b7e 1516 28ae d2a6`. Eight bytes
+/// or more in a row, two of them with a digit; six are a hardware address.
+/// Lists of 16-bit numbers stay: those are code points of TLS.
 fn byte_lists(s: &str, spans: &mut Vec<Range<usize>>) {
     let b = s.as_bytes();
     let mut i = 0;
-    // The list so far: its start, end, bytes, and the bytes with a digit.
-    let mut list: Option<(usize, usize, usize, usize)> = None;
-    let mut close = |l: Option<(usize, usize, usize, usize)>| {
-        if let Some((start, end, n, digits)) = l {
-            if n >= 8 && digits >= 2 {
-                spans.push(start..end);
-            }
-        }
-    };
+    let mut list: Option<ByteList> = None;
     while i < b.len() {
-        let word_before = i > 0 && b[i - 1].is_ascii_alphanumeric() && !(b[i] == b'\\');
-        let item = if word_before { None } else { byte_item(&b[i..]) };
-        match item {
-            Some(len) => {
-                let digits = usize::from(b[i..i + len].iter().any(u8::is_ascii_digit));
-                list = Some(match list {
-                    Some((start, _, n, d)) => (start, i + len, n + 1, d + digits),
-                    None => (i, i + len, 1, digits),
-                });
-                i += len;
+        let inside = i > 0 && b[i - 1].is_ascii_alphanumeric() && b[i] != b'\\';
+        let item = if inside { None } else { byte_item(&b[i..]) };
+        if let Some(item) = item {
+            let same = list.as_ref().is_some_and(|l| l.takes(&item, &b[l.end..i]));
+            if !same {
+                spans.extend(list.take().and_then(|l| l.secret(b)));
             }
-            None => {
-                let separator = matches!(b[i], b',' | b':' | b' ' | b'-' | b'\n' | b'\r' | b'\t');
-                let goes_on = list.is_some_and(|(_, end, ..)| separator && i - end < 4);
-                if !goes_on {
-                    close(list.take());
-                }
-                i += 1;
-            }
+            let l = list.get_or_insert(ByteList {
+                start: i,
+                end: i,
+                group: item.group,
+                bytes: 0,
+                words: 0,
+                digits: 0,
+                letters: 0,
+                suites: 0,
+                decimal: item.decimal,
+                changes: 0,
+                last: i..i,
+                items: 0,
+            });
+            l.changes += usize::from(b[l.last.clone()] != b[i..i + item.len]);
+            l.last = i..i + item.len;
+            l.add(&item, &b[i..i + item.len]);
+            i += item.len;
+            l.end = i;
+            continue;
         }
+        // A cast, a suffix, quotes and spaces between two values.
+        let word = if inside { 0 } else { b[i..].iter().take(16).take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count() };
+        let cast = |w: &[u8]| {
+            let casts = [
+                "byte", "sbyte", "char", "unsigned", "signed", "uchar", "u8", "i8", "u32", "u64", "as", "tobyte", "toubyte", "toint", "std",
+            ];
+            let w = String::from_utf8_lossy(w).to_ascii_lowercase();
+            casts.contains(&w.as_str()) || (w.ends_with("_t") && w.contains("int"))
+        };
+        let step = match b[i] {
+            _ if word > 0 => usize::from(cast(&b[i..i + word])) * word,
+            b',' | b':' | b' ' | b'-' | b'\n' | b'\r' | b'\t' | b'(' | b')' | b'{' | b'}' | b'"' | b'\'' | b'.' => 1,
+            _ => 0,
+        };
+        if step == 0 || list.as_ref().is_some_and(|l| i - l.end > 32) {
+            spans.extend(list.take().and_then(|l| l.secret(b)));
+        }
+        i += step.max(1);
     }
-    close(list);
+    spans.extend(list.take().and_then(|l| l.secret(b)));
 }
 
-/// The length of the byte value at the start of `b`: `0x7f`, `\x7f`, two hex
-/// digits, or a decimal number up to 255.
-fn byte_item(b: &[u8]) -> Option<usize> {
-    let hex = |b: &[u8]| b.iter().take(4).take_while(|c| c.is_ascii_hexdigit()).count();
-    if b.starts_with(b"\\x") {
-        return (hex(&b[2..]) >= 2).then_some(4);
+/// One value of a list.
+struct ByteItem {
+    /// How long it is written.
+    len: usize,
+    bytes: usize,
+    /// Bare hexadecimal of this many digits (4 or 8), which only spaces and
+    /// colons join; 0 for any other form.
+    group: usize,
+    /// Written in decimal.
+    decimal: bool,
+}
+
+/// Values in a row.
+struct ByteList {
+    start: usize,
+    end: usize,
+    group: usize,
+    /// Values of one byte, and those of four or eight that look random.
+    bytes: usize,
+    words: usize,
+    /// Values with a digit, and with a letter of hexadecimal.
+    digits: usize,
+    letters: usize,
+    /// Groups of four digits that a TLS cipher suite can have.
+    suites: usize,
+    decimal: bool,
+    /// How often a value differs from the one before it: `0, 0, 0` is no key.
+    changes: usize,
+    last: Range<usize>,
+    items: usize,
+}
+
+impl ByteList {
+    /// Whether `item`, after `gap`, goes on with the list.
+    fn takes(&self, item: &ByteItem, gap: &[u8]) -> bool {
+        // As `(1, 2), (3, 4)` is a table and `"1", "2"` a list of names, only
+        // plain separators stand between decimal numbers, or casts.
+        let casts = gap.iter().any(u8::is_ascii_alphabetic);
+        let plain = gap.iter().all(|c| matches!(c, b',' | b':' | b' ' | b'-' | b'\n' | b'\r' | b'\t'));
+        // `68-71, 76-83` are ranges.
+        if item.decimal && gap == b"-" {
+            return false;
+        }
+        self.group == item.group
+            && gap.len() <= 32
+            && if item.group > 0 { gap == b" " || gap == b":" } else { plain || casts || !item.decimal }
     }
-    let ends = |n: usize| !b.get(n).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.'));
-    if b.starts_with(b"0x") || b.starts_with(b"0X") {
-        let n = 2 + hex(&b[2..]);
-        let suffix = usize::from(matches!(b.get(n), Some(b'u' | b'U')));
-        return ((3..=4).contains(&n) && ends(n + suffix)).then_some(n + suffix);
+
+    fn add(&mut self, item: &ByteItem, text: &[u8]) {
+        let hex = text.strip_prefix(b"0x").or_else(|| text.strip_prefix(b"0X")).unwrap_or(text);
+        self.items += 1;
+        self.digits += usize::from(hex.iter().any(u8::is_ascii_digit));
+        self.letters += usize::from(!item.decimal && hex.iter().any(|c| matches!(c, b'a'..=b'f' | b'A'..=b'F')));
+        self.bytes += usize::from(item.bytes == 1);
+        self.suites += usize::from(item.group == 4 && [b"00", b"13", b"c0", b"cc", b"C0", b"CC"].iter().any(|p| text.starts_with(*p)));
+        if item.bytes >= 4 {
+            let distinct = (0..16u32).filter(|d| hex.iter().any(|c| char::from(*c).to_digit(16) == Some(*d))).count();
+            self.words += usize::from(distinct >= 5);
+        }
     }
-    let digits = b.iter().take(4).take_while(|c| c.is_ascii_digit()).count();
-    if (1..=3).contains(&digits) && ends(digits) && b[..digits].iter().fold(0u32, |v, c| v * 10 + u32::from(c - b'0')) <= 255 {
-        return Some(digits);
+
+    /// The range, if it is key material.
+    fn secret(self, b: &[u8]) -> Option<Range<usize>> {
+        // An address of IPv6 starts with one of these (IANA's assignments); of
+        // 128-bit keys in the same notation, one in 50 does.
+        let first = b[self.start..].iter().take(4).map(u8::to_ascii_lowercase).collect::<Vec<u8>>();
+        let nets: [&[u8]; 12] = [b"2001", b"2002", b"2003", b"24", b"26", b"28", b"2a0", b"2a1", b"2c0f", b"fc", b"fd", b"fe8"];
+        if self.group == 4 && self.items <= 8 && b.get(self.start + 4) == Some(&b':') && nets.iter().any(|n| first.starts_with(n)) {
+            return None;
+        }
+        let hit = if self.group > 0 {
+            // `1024 2048 3072 4096` are sizes, `c02b c02f 009c` suites of TLS.
+            let mixed = self.letters * 2 >= self.items && self.digits * 2 >= self.items && self.suites * 2 < self.items;
+            self.items * self.group >= 16 && mixed && (self.group == 4 || self.words * 2 > self.items)
+        } else {
+            (self.bytes >= 8 && self.digits >= 2) || (self.words >= if self.decimal { 4 } else { 2 } && self.words * 2 >= self.items)
+        };
+        (hit && self.changes > 3).then_some(self.start..self.end)
     }
-    (hex(b) == 2 && ends(2)).then_some(2)
+}
+
+/// The value at the start of `b`: `0x7f`, `0x7fu8`, `\x7f`, two hex digits, a
+/// decimal number up to 255; `0x2b7e1516UL`; a decimal number of nine digits
+/// or more; bare groups of four or eight hex digits.
+fn byte_item(b: &[u8]) -> Option<ByteItem> {
+    let word = |c: &u8| c.is_ascii_alphanumeric() || *c == b'_';
+    let item = |len, bytes| Some(ByteItem { len, bytes, group: 0, decimal: false });
+    if let [b'\\', b'x', x, y, ..] = b {
+        return if x.is_ascii_hexdigit() && y.is_ascii_hexdigit() { item(4, 1) } else { None };
+    }
+    if let [b'\\', b'u', b'0', b'0', x, y, ..] = b {
+        return if x.is_ascii_hexdigit() && y.is_ascii_hexdigit() { item(6, 1) } else { None };
+    }
+    let len = b.iter().take(33).take_while(|c| word(c)).count();
+    if len == 0 || len > 32 || b[0] == b'_' {
+        return None;
+    }
+    let text = &b[..len];
+    // `0x7fu8`, `0x7f_u8`, `0x7fUL`: the suffix is no part of the value.
+    let bare = |digits: &[u8]| {
+        let suffix = digits.iter().position(|c| matches!(c, b'u' | b'U' | b'l' | b'L' | b'i')).unwrap_or(digits.len());
+        let (value, rest) = digits.split_at(suffix);
+        let known = rest.iter().all(|c| matches!(c, b'u' | b'U' | b'l' | b'L' | b'i' | b'z' | b's' | b'e') || c.is_ascii_digit())
+            && rest.len() <= 5;
+        known.then(|| value.iter().filter(|c| **c != b'_').copied().collect::<Vec<u8>>())
+    };
+    if text.starts_with(b"0x") || text.starts_with(b"0X") {
+        let hex = bare(&text[2..]).filter(|h| (1..=16).contains(&h.len()) && h.iter().all(u8::is_ascii_hexdigit))?;
+        return item(
+            len,
+            match hex.len() {
+                1 | 2 => 1,
+                3 | 4 => 2,
+                5..=8 => 4,
+                _ => 8,
+            },
+        );
+    }
+    // `0b01001101`, not `0b`.
+    if text.starts_with(b"0b") && text[2..].iter().filter(|c| matches!(c, b'0' | b'1')).count() == 8 {
+        return item(len, 1);
+    }
+    let point = b.get(len) == Some(&b'.') && b.get(len + 1).is_some_and(u8::is_ascii_digit);
+    if let Some(n) = bare(text).filter(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit) && !point) {
+        let small = n.len() <= 3 && n.iter().fold(0u32, |v, c| v * 10 + u32::from(c - b'0')) <= 255;
+        if small || n.len() >= 9 {
+            return Some(ByteItem { len, bytes: if small { 1 } else { 4 }, group: 0, decimal: true });
+        }
+    }
+    let hex = text.iter().all(u8::is_ascii_hexdigit);
+    match len {
+        2 if hex => item(2, 1),
+        4 | 8 if hex => Some(ByteItem { len, bytes: len / 2, group: len, decimal: false }),
+        _ => None,
+    }
 }
 
 // --------------------------------------------------- words and algorithms
@@ -1151,7 +3175,7 @@ const MIN_RANDOM: usize = 16;
 /// is given ([`is_algorithm_text`]). `confcmd` ends a directive of
 /// Apache httpd, `SSLOpenSSLConfCmd`, that looks random without it.
 static ALGORITHM_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-    "asymmetric symmetric usage purpose aead aeadwith aes aesni alg all and anon anonymous ansi any argon aria ascii ascon asn base bc bcfips bcrypt bf bike bip \
+    "algorithm nid cc asymmetric symmetric usage purpose aead aeadwith aes aesni alg all and anon anonymous ansi any argon aria ascii ascon asn base bc bcfips bcrypt bf bike bip \
      bits blake blowfish bouncycastle brainpool brainpoolp bytes camellia cast cbc ccm cert cfb chacha cipher classic cmac com \
      conscrypt cross crypto crystals cshake csidh ctr cts curve curvesm decrypt default der derive des desede dh dhe diffie \
      digest dilithium draft dsa dss dtls eax ec ecb ecc ecdh ecdhe ecdsa ecies ecmqv ed eddsa ede edh edwards eecdh elgamal \
@@ -1168,6 +3192,42 @@ static ALGORITHM_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
         .split_whitespace()
         .collect()
 });
+
+/// Those of [`ALGORITHM_WORDS`] that are ordinary words as well. Alone they
+/// name an algorithm; with digits only when those are a size
+/// (`falcon512`, not `rabbit42`).
+static ORDINARY_WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| {
+    "all any base bike cast classic cross crypto curve default draft exchange export falcon grain group hash hawk high id idea \
+     kangaroo key low mac medium noise padding picnic present prime private public purpose rabbit rainbow raw saber secret seed \
+     serpent sign signature simon simple speck strength strict suite tiger triple turbo usage verify with wrap"
+        .split_whitespace()
+        .collect()
+});
+
+/// Whether `digits` after an ordinary word are a size, a level or a version.
+fn is_size(digits: &str) -> bool {
+    digits.len() == 1
+        || digits.parse::<u32>().is_ok_and(|n| {
+            (n <= 16384 && n % 8 == 0) || matches!(n, 12 | 14 | 15 | 18 | 20 | 163 | 191 | 233 | 239 | 283 | 409 | 521 | 571 | 25519)
+        })
+}
+
+/// Whether `s` names no algorithm that is not an ordinary word too: such a
+/// text can be a password as well.
+fn is_plain_text(s: &str) -> bool {
+    let mut words = s.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| w.len() > 1).peekable();
+    words.peek().is_some() && words.all(|w| ORDINARY_WORDS.contains(w.to_ascii_lowercase().as_str()))
+}
+
+/// Whether the value of the constant `name` can be shown: it only names
+/// algorithms or is a size, and the name does not say that it is a secret.
+pub fn is_shown_constant(name: &str, value: &str) -> bool {
+    match named_secret(last_name(name)) {
+        Named::Secret => false,
+        Named::Key => is_algorithm_text(value) && !is_plain_text(value),
+        Named::No => is_algorithm_text(value),
+    }
+}
 
 /// Words that are common in code and are short or have no vowel, so that
 /// they would look like parts of random text.
@@ -1237,7 +3297,7 @@ pub fn is_algorithm_text(s: &str) -> bool {
     for token in s.split(|c: char| !c.is_ascii_alphanumeric()) {
         // Letters and digits in turn, whatever the case (`X25519MLKEM768`).
         let b = token.as_bytes();
-        let mut i = 0;
+        let (mut i, mut ordinary) = (0, false);
         while i < b.len() {
             let start = i;
             let digit = b[i].is_ascii_digit();
@@ -1245,12 +3305,14 @@ pub fn is_algorithm_text(s: &str) -> bool {
                 i += 1;
             }
             if digit {
-                if i - start > 7 {
+                if i - start > 7 || (ordinary && !is_size(&token[start..i])) {
                     return false;
                 }
+                ordinary = false;
             } else if i - start == 1 {
                 // `P-256`, `r1`, `v1`, `128f`.
                 letters += 1;
+                ordinary = false;
             } else {
                 // `aNULL`, `kRSA`, `eNULL`: OpenSSL's class letters.
                 let w = token[start..i].to_ascii_lowercase();
@@ -1259,6 +3321,7 @@ pub fn is_algorithm_text(s: &str) -> bool {
                     return false;
                 }
                 words += 1;
+                ordinary = ORDINARY_WORDS.contains(w.as_str());
             }
         }
     }
@@ -1273,6 +3336,150 @@ pub fn is_algorithm_text(s: &str) -> bool {
     }
     // A few single letters are parts of names; many are a random string.
     letters <= 1 + words && s.len() < 16 + 24 * words
+}
+
+/// For each first letter, the letters that follow it in the words of English
+/// and of code: those of the pairs that make up at least 1 in 5000 pairs of
+/// the 32 000 words that occur in five or more files of the sources of about
+/// 900 Rust crates. A third of all pairs is in no such word.
+const COMMON_PAIRS: [&str; 26] = [
+    "abcdefghiklmnprstuvwxyz",
+    "abcdefijlmoprstuy",
+    "abcdefghiklmnoprstuvy",
+    "abcdefghilmnopqrstuvwy",
+    "abcdefghiklmnopqrstuvwxy",
+    "abcdefgilmnoprstuy",
+    "abcdefghilmnoprstu",
+    "acdehilmoprstuwy",
+    "abcdefgiklmnoprstuvwxz",
+    "aeosu",
+    "abdeilnoprstu",
+    "abcdefgiklmnoprstuvy",
+    "abcdefilmnoprstu",
+    "abcdefghiklmnoprstuvwy",
+    "abcdefghiklmnoprstuvwxy",
+    "abcdefghiklmnoprstuvwy",
+    "u",
+    "abcdefgiklmnoprstuvwy",
+    "abcdefghiklmnopqrstuvwyz",
+    "abcdefghiklmnoprstuvwxyz",
+    "abcdefgilmnoprstx",
+    "acdefilmnoprst",
+    "acdefhilmnoprst",
+    "abcdefiopstx",
+    "aceilmnopst",
+    "aeioz",
+];
+static PAIRS: LazyLock<[u32; 26]> = LazyLock::new(|| COMMON_PAIRS.map(|next| next.bytes().fold(0, |bits, c| bits | 1 << (c - b'a'))));
+
+/// Whether the letters `a` and `b` hardly ever stand together in a word.
+fn is_rare_pair(a: u8, b: u8) -> bool {
+    let (a, b) = (a.to_ascii_lowercase(), b.to_ascii_lowercase());
+    a.is_ascii_lowercase() && b.is_ascii_lowercase() && PAIRS[usize::from(a - b'a')] & (1 << (b - b'a')) == 0
+}
+
+/// Whether `s`, letters of one case with or without digits and nothing else
+/// (base32, a generated password), does not read as words run together.
+fn is_random_word(s: &str) -> bool {
+    let b = s.as_bytes();
+    let one_case =
+        b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) || b.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    if !one_case || s.len() > 256 {
+        return false;
+    }
+    let (mut rare, mut groups, mut unknown) = (0, 0, 0);
+    for seg in segments(s) {
+        let l = seg.to_ascii_lowercase();
+        if l.as_bytes()[0].is_ascii_digit() {
+            groups += 1;
+        } else if !CODE_WORDS.contains(l.as_str()) && !is_algorithm_word(&l) {
+            unknown += l.len();
+            rare += l.as_bytes().windows(2).filter(|w| is_rare_pair(w[0], w[1])).count();
+        }
+    }
+    // `yyyyyyyyyyyyyyyy` is a placeholder.
+    let distinct = (b'0'..=b'z').filter(|c| b.contains(c)).count();
+    distinct >= 8 && unknown * 2 >= s.len() && (rare * 8 >= s.len() || (groups >= 2 && rare + groups >= 3))
+}
+
+/// Whether the text of a literal, without white space, is random as a whole:
+/// base85, or a generated password. Its symbols end the runs that the other
+/// tests look at. Not an expression, a pattern, a path or a format, whose
+/// symbols repeat and stand between words.
+fn is_random_literal(s: &str) -> bool {
+    if !(MIN_RANDOM..=1024).contains(&s.len()) || !s.bytes().all(|c| c.is_ascii_graphic()) || is_algorithm_text(s) {
+        return false;
+    }
+    // Without its escapes, and without the names of algorithms.
+    let mut text = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        let word = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        let mut cut = if c == '\\' { escape(rest.as_bytes()) } else { word };
+        // The rest of a colour of a terminal, `[1;32m`.
+        if c == '\\' && rest[cut..].starts_with('[') {
+            cut += 1 + rest.bytes().skip(cut + 1).take_while(|c| c.is_ascii_digit() || *c == b';').count();
+            cut += usize::from(rest[cut..].starts_with(|c: char| c.is_ascii_alphabetic()));
+        }
+        if c != '\\' && (word < 4 || !is_algorithm_text(&rest[..word])) {
+            text.push_str(&rest[..word.max(1)]);
+        }
+        rest = &rest[cut.max(1)..];
+    }
+    // Regular expressions and formats.
+    if ["0-9", "a-z", "A-Z", "a-f", "A-F", "{:"].iter().any(|p| text.contains(p)) {
+        return false;
+    }
+    let b = text.as_bytes();
+    if b.len() < MIN_RANDOM {
+        return false;
+    }
+    let class = |c: u8| match c {
+        b'a'..=b'z' => 0u8,
+        b'A'..=b'Z' => 1,
+        b'0'..=b'9' => 2,
+        _ => 3,
+    };
+    let mut counts = [0usize; 4];
+    let mut seen = [false; 128];
+    for &c in b {
+        counts[usize::from(class(c))] += 1;
+        seen[usize::from(c)] = true;
+    }
+    let distinct = seen.iter().filter(|s| **s).count();
+    // Symbols that names, paths, addresses and lists have none of.
+    let strange = (0..128u8).filter(|c| seen[usize::from(*c)] && class(*c) == 3 && !b"/.-_:,@=".contains(c)).count();
+    if counts.iter().filter(|n| **n > 0).count() < 3 || strange < 2 || counts[3] * 5 > b.len() * 3 {
+        return false;
+    }
+    // Pairs that no word and no name has: a change between small letters and
+    // capitals, letters and digits, or letters that do not stand together.
+    let odd = b
+        .windows(2)
+        .filter(|w| match (class(w[0]), class(w[1])) {
+            (3, _) | (_, 3) => false,
+            (1, 0) => is_rare_pair(w[0], w[1]),
+            (x, y) => x != y || (x < 2 && is_rare_pair(w[0], w[1])),
+        })
+        .count();
+    let next_to_symbols = b.windows(2).filter(|w| (class(w[0]) == 3) != (class(w[1]) == 3)).count();
+    let enough = if b.len() < 32 { distinct * 10 >= b.len() * 6 } else { distinct >= 20 };
+    enough && odd * 8 >= b.len() && (odd + next_to_symbols) * 9 >= b.len() * 4
+}
+
+/// The length of the escape at the start of `b`, which is a backslash, or more
+/// of them in a literal inside another.
+fn escape(b: &[u8]) -> usize {
+    let hex = |from: usize, max: usize| b.iter().skip(from).take(max).take_while(|c| c.is_ascii_hexdigit()).count();
+    let n = b.iter().take_while(|c| **c == b'\\').count();
+    match b.get(n) {
+        Some(b'x') => n + 1 + hex(n + 1, 2),
+        Some(b'u') if b.get(n + 1) == Some(&b'{') => n + 3 + hex(n + 2, 6),
+        Some(b'u') => n + 1 + hex(n + 1, 4),
+        Some(c) if c.is_ascii() => n + 1,
+        _ => n,
+    }
+    .min(b.len())
 }
 
 /// How many parts of `s` are not words, and how many there are; the last is
@@ -1389,6 +3596,9 @@ fn is_random(s: &str) -> bool {
     }
     if is_algorithm_text(s) {
         return false;
+    }
+    if is_random_word(s) {
+        return true;
     }
     if is_identifier(s) {
         return false;

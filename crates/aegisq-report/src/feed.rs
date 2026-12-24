@@ -24,7 +24,7 @@
 //! Each line is described by `schemas/experimental/aegisq-inventory.v1.schema.json`.
 
 use crate::Report;
-use aegisq_core::untrusted::json_document;
+use aegisq_core::untrusted::{json_document, safe_identifier};
 use aegisq_core::{AiAsset, Confidence, QuantumStatus, Usage};
 use aegisq_policy::AssessedFinding;
 use schemars::JsonSchema;
@@ -114,9 +114,11 @@ pub struct Record {
 pub const MAX_SUBJECT: usize = 256;
 
 /// Whether `s` may be a feed subject: 1 to [`MAX_SUBJECT`] characters, no
-/// control characters, not only whitespace.
+/// control characters, not only whitespace, and no credential in it (the
+/// address of a repository can hold one): every record repeats the subject.
 pub fn valid_subject(s: &str) -> bool {
-    !s.trim().is_empty() && s.chars().count() <= MAX_SUBJECT && !s.chars().any(char::is_control)
+    let chars = s.chars().count();
+    !s.trim().is_empty() && chars <= MAX_SUBJECT && !s.chars().any(char::is_control) && safe_identifier(s, MAX_SUBJECT) == s
 }
 
 /// The subject records carry, and whether it was given explicitly.
@@ -281,6 +283,20 @@ mod tests {
             assert!(!valid_subject(bad), "{bad:?}");
         }
         assert!(!valid_subject(&"x".repeat(MAX_SUBJECT + 1)));
+        // U1b-13: an address with a password or a token in it.
+        let token = format!("{}_{}", "ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+        for bad in [
+            "https://bob:tigerlily@git.example/o/r".to_string(),
+            format!("https://{token}@github.com/o/r"),
+            "https://git.example/o/r?access_token=tigerlily7".into(),
+        ] {
+            assert!(!valid_subject(&bad), "{bad}");
+        }
+        for good in
+            ["https://git.example/o/r.git", "git@git.example:o/r", "registry.example:5000/a/b@sha256", "Zahlungen \u{fc}ber alles", "a  b"]
+        {
+            assert!(valid_subject(good), "{good}");
+        }
     }
 
     #[test]

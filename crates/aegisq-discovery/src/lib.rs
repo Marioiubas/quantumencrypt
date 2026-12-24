@@ -838,6 +838,15 @@ fn scan_bytes_xref(
             return read.findings;
         }
     }
+    if let Some(read) = material::read_openpgp(rel_path, bytes) {
+        stats.files_scanned += 1;
+        *stats.by_kind.entry("private-key".into()).or_default() += 1;
+        if read.unread > 0 {
+            stats.skipped_unreadable += 1;
+            session.warn(rel_path, "OpenPGP keys: not all of the file was analysed");
+        }
+        return read.findings;
+    }
     // Archives, executables and image layers, before the binary-file skip.
     let counted = session.not_analysed;
     let recognised = session.recognised;
@@ -895,7 +904,7 @@ fn scan_bytes_xref(
         }
         // The name says that it holds a key, a certificate or a list of
         // them, in a form AegisQ does not read (PKCS#7, a request, a CRL).
-        if material::is_der(bytes) || is_key_file(ext.as_deref()) {
+        if material::is_der(bytes) || material::is_ber(bytes) || is_key_file(ext.as_deref()) {
             stats.skipped_unreadable += 1;
             session.warn(rel_path, "a key or certificate file in a format AegisQ does not read: its content was not analysed");
             return out;
@@ -950,7 +959,7 @@ fn scan_bytes_xref(
         *stats.unsupported_languages.entry(l.into()).or_default() += 1;
     }
     if let Some(n) = nb.as_ref().filter(|n| n.ext.is_none()) {
-        *stats.unsupported_languages.entry(format!("notebook kernel {}", n.kernel)).or_default() += 1;
+        *stats.unsupported_languages.entry(format!("notebook kernel {}", aegisq_core::untrusted::safe_name(&n.kernel))).or_default() += 1;
     }
     let mut analysis = None;
     if let Some(lang) = lang {
@@ -1029,7 +1038,7 @@ fn scan_bytes_xref(
         }
         out.extend(config.findings);
     }
-    if text.contains("-----BEGIN ") {
+    if material::has_pem_header(&text) {
         let (f, read) = pem_section(rel_path, &text, ext.as_deref(), now, session);
         unread |= !read;
         if !f.is_empty() || !is_pem_file(&text, ext.as_deref()) {
@@ -1037,15 +1046,23 @@ fn scan_bytes_xref(
         }
         out.extend(f);
     }
-    let f = material::scan_other_private_keys(rel_path, &text);
-    if !f.is_empty() {
-        kinds.push("private-key");
-        // The reader stops there: what follows was not looked at.
-        if f.len() >= material::MAX_FINDINGS {
-            unread = true;
-            session.warn(rel_path, format!("more than {} private key headers; the rest is not listed", material::MAX_FINDINGS));
-        }
-        out.extend(f);
+    let other = material::read_other_keys(rel_path, &text, now);
+    if !other.findings.is_empty() {
+        let private = |f: &&Finding| matches!(f.asset, AssetKind::KeyMaterial { kind: aegisq_core::KeyMaterialKind::PrivateKey, .. });
+        let keys = other.findings.iter().filter(private).count();
+        kinds.extend((keys > 0).then_some("private-key"));
+        kinds.extend((keys < other.findings.len() && !kinds.contains(&"pem")).then_some("pem"));
+        out.extend(other.findings);
+    }
+    if other.unread > 0 {
+        unread = true;
+        session.warn(
+            rel_path,
+            format_args!(
+                "{} of {} keys and certificates not analysed: not readable, or more than AegisQ lists",
+                other.unread, other.blocks
+            ),
+        );
     }
     if is_ssh_key_file(file_name) {
         kinds.push("ssh-keys");
@@ -1061,6 +1078,20 @@ fn scan_bytes_xref(
         out.extend(f);
     }
 
+    // The name says that it holds a key or a certificate, and no rule found
+    // one: in base64 without a header, in hexadecimal, as raw bytes, in the
+    // format of a tool AegisQ does not know. The lines of a `.pub` file were
+    // read as SSH keys: one with comments or words only holds none.
+    let is_material = |f: &Finding| matches!(f.asset, AssetKind::KeyMaterial { .. } | AssetKind::Certificate(_));
+    if is_key_file(ext.as_deref())
+        && !unread
+        && !text.trim().is_empty()
+        && !out.iter().any(is_material)
+        && !(is_ssh_key_file(file_name) && !material::may_hold_key(&text))
+    {
+        unread = true;
+        session.warn(rel_path, "a key or certificate file in which AegisQ found neither: its content was not analysed");
+    }
     if !kinds.is_empty() {
         stats.files_scanned += 1;
         for k in kinds {
@@ -1350,7 +1381,7 @@ fn read_kms_exports<'a>(
 }
 
 /// Read one named export, within the text size cap, through
-/// [`kms::cli_json::scan_export`] only. `None`: the file was read but is not
+/// [`kms::cli_json::scan_export`] and the rules for JSON Web Keys. `None`: the file was read but is not
 /// an export, so the caller may give it the ordinary rules instead.
 fn read_kms_export(
     path: &Path,
@@ -1378,9 +1409,16 @@ fn read_kms_export(
     if export.unread {
         stats.skipped_unreadable += 1;
     }
-    export.scanned.map(|found| {
+    export.scanned.map(|mut found| {
         stats.files_scanned += 1;
         *stats.by_kind.entry(found.kind.into()).or_default() += 1;
+        // A private key in it is reported as in a file that nobody named.
+        let keys = material::read_other_keys(rel, &file_text(rel, &bytes), opts.now);
+        if keys.unread > 0 && !export.unread {
+            stats.skipped_unreadable += 1;
+            session.warn(rel, "a KMS export with keys that were not analysed, or more than AegisQ lists");
+        }
+        found.findings.extend(keys.findings);
         found.findings
     })
 }

@@ -775,7 +775,7 @@ impl<'a> Index<'a> {
 /// Whether text holds an API key or token by its form: an AI provider's
 /// ([`credentials::PATTERNS`]) or any other known one, or the credentials of
 /// a URL. A hash is not one: a package or an image may carry a digest.
-fn holds_token(s: &str) -> bool {
+pub(super) fn holds_token(s: &str) -> bool {
     credentials::value_pattern(s).is_some() || untrusted::safe_identifier(s, MAX_STRING) != s
 }
 

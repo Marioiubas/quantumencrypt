@@ -70,6 +70,24 @@ fn secret_lines() -> Vec<(&'static str, String, Vec<String>)> {
         one("login.py", "h = hashlib.md5(get(\"https://bot:hyacinth@db.example/x\"))".into(), "hyacinth"),
         one("ignored.py", format!("h = hashlib.md5(m)  # aegisq:ignore token {url}"), &url),
         one("nginx.conf", format!("ssl_protocols TLSv1 {b64};"), &b64),
+        // U1b-1 to U1b-7: a key on another line than its call, keys of common
+        // calls, numbers, addresses, a named constant, other alphabets.
+        one("lines.py", "h = hmac.new(\n    b\"periwinkle\", m, hashlib.md5)".into(), "periwinkle"),
+        one("concat.py", "h = hmac.new(key=(\n    \"open \"\n    \"honeysuckle\"), msg=m, digestmod=\"md5\")".into(), "honeysuckle"),
+        one("jwt.py", "import jwt\nt = jwt.encode(\n    body,\n    \"larkspur\", algorithm=\"HS256\")".into(), "larkspur"),
+        one("continued.py", "password = \\\n    \"wisteria\"; h = hashlib.md5(m)".into(), "wisteria"),
+        one("signing.py", "SIGNING_KEY = \"rainbow42\"\nh = hmac.new(SIGNING_KEY, m, hashlib.md5)".into(), "rainbow42"),
+        one("literal.js", "const h = crypto.createHmac('md5', 'bluebell');".into(), "bluebell"),
+        one("literal.go", "h := hmac.New(md5.New, []byte(\"buttercup\"))".into(), "buttercup"),
+        one(
+            "Literal.java",
+            "h = Mac.getInstance(\"HmacMD5\"); h.init(new SecretKeySpec(\"chrysanthemum\".getBytes(), \"HmacMD5\"));".into(),
+            "chrysanthemum",
+        ),
+        one("numbers.py", "h = hmac.new(bytes([0x9f, 0x3a, 0xc7, 0xe1, 0x5b, 0x08, 0xd2, 0x64]), m, hashlib.md5)".into(), "0xc7, 0xe1"),
+        one("token.py", "h = hashlib.md5(get(\"https://db.example/x?token=hydrangea7\"))".into(), "hydrangea7"),
+        one("base85.py", "h = hashlib.md5(m); k = \"wmIH)PaA8vNk{Qs*ZT0cR%yLb2Gd+Jx=\"".into(), "wmIH)PaA8vNk{Qs*ZT0cR%yLb2Gd+Jx="),
+        one("invisible.py", "h = hashlib.md5(m); pass\u{200b}word = \"tiger\u{200b}iris\"".into(), "iris"),
     ]
 }
 
@@ -105,8 +123,65 @@ fn no_piece_of_a_secret_is_in_any_output() {
         let of: Vec<_> = findings.iter().filter(|f| f["location"]["path"] == *file).collect();
         assert!(!of.is_empty(), "{file} has no finding");
         let shown = format!("{of:?}").to_lowercase();
-        assert!(["md5", "tlsv1", "hmac"].iter().any(|a| shown.contains(a)), "{file}: {shown}");
+        assert!(["md5", "tlsv1", "hmac", "hs256"].iter().any(|a| shown.contains(a)), "{file}: {shown}");
     }
+}
+
+/// U1b-6, U1b-7, U1b-13, U5b-6: a secret in a dependency, a notebook's kernel
+/// and an image's or package's place, none of them source code.
+#[test]
+fn no_credential_of_a_declared_name_or_version_is_in_any_output() {
+    let t = tempfile::tempdir().unwrap();
+    let body = "Zq9Xw7Lk3Vb5Nm1Pr8Td6Gh2Js4Fa0Yc";
+    write(
+        t.path(),
+        "package.json",
+        format!(
+            r#"{{"dependencies":{{"jose":"https://h.example/x.tgz?token={body}","elliptic":"https://bob:{body}@h.example/x.tgz",
+            "openai":"=sk-{body}","@langchain/hf_{body}":"1.0.0","langchain":"1.0.0-hf_{body}"}}}}"#
+        ),
+    );
+    write(t.path(), "requirements.txt", format!("cryptography @ https://ghp_{body}0a1b@h.example/c.whl\nlangchain-hf_{body}==1.0\n"));
+    write(t.path(), "n.ipynb", format!(r#"{{"cells": [], "metadata": {{"kernelspec": {{"language": "hf_{body}00"}}}}}}"#));
+    for (name, out) in outputs(t.path()) {
+        assert_gone(&out.to_lowercase(), &body.to_lowercase(), name);
+        assert!(name == "stderr" || name == "sarif" || !out.is_empty(), "{name}");
+    }
+}
+
+/// U1b-9 and U1b-10: a private key without a PEM header is a finding in every
+/// output, and nothing of its value is in any; a key file that nothing could
+/// read fails the gate.
+#[test]
+fn a_private_key_in_another_form_is_reported_and_not_shown() {
+    let t = tempfile::tempdir().unwrap();
+    let url = "Zk3qT9-Lw2VbR_Py7HsDcGf-5mKa8QeUv_0tXiOl4Y";
+    let b64 = "Zk3qT9xLw2VbRnPy7HsDcGfJ5mKa8QeU+/0tXiOl4Yc=";
+    write(t.path(), "key.jwk", format!(r#"{{"kty":"EC","crv":"P-256","d":"{url}"}}"#));
+    write(t.path(), "wg0.conf", format!("[Interface]\nPrivateKey = {b64}\n"));
+    // `-----BEGIN PRIVATE KEY-----` and a body, as base64.
+    let secret = "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JRkFLRUZBS0VGQUtF";
+    write(t.path(), "secret.yaml", format!("kind: Secret\ndata:\n  tls.key: {secret}\n"));
+    for (name, out) in outputs(t.path()) {
+        for s in [url, b64, &secret[40..]] {
+            assert_gone(&out, s, name);
+        }
+        if matches!(name, "json" | "cbom" | "sarif" | "markdown") {
+            for file in ["key.jwk", "wg0.conf", "secret.yaml"] {
+                assert!(out.contains(file), "{file} is not in {name}");
+            }
+        }
+    }
+    let gate = |file: &str, body: &str| {
+        let t = tempfile::tempdir().unwrap();
+        write(t.path(), "main.py", "print(1)\n");
+        write(t.path(), file, body);
+        let run = Command::new(env!("CARGO_BIN_EXE_aegisq")).arg("scan").arg(t.path()).args(["--fail-on", "info"]).output().unwrap();
+        run.status.code()
+    };
+    assert_eq!(gate("notes.txt", "words\n"), Some(0));
+    assert_ne!(gate("server.key", b64), Some(0));
+    assert_ne!(gate("key.json", &format!(r#"{{"kty":"EC","d":"{url}"}}"#)), Some(0));
 }
 
 /// `markdown` without its inline code, in which HTML and links are inert.

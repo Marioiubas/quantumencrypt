@@ -519,24 +519,6 @@ impl Tight<'_> {
         let end = if r.end > r.start { self.origin(r.end - 1) + 1 } else { self.origin(r.start) };
         self.origin(r.start)..end
     }
-
-    /// `other`, which is as long as the text as written and has its character
-    /// boundaries at the same places, with the same parts left out.
-    pub(super) fn cut<'b>(&self, other: &'b str) -> Cow<'b, str> {
-        if self.cuts.is_empty() {
-            return Cow::Borrowed(other);
-        }
-        let mut out = String::with_capacity(other.len());
-        let (mut from, mut before) = (0, 0);
-        for (at, cut) in &self.cuts {
-            let start = at + before;
-            out.push_str(&other[from..start]);
-            from = at + cut;
-            before = *cut;
-        }
-        out.push_str(&other[from..]);
-        Cow::Owned(out)
-    }
 }
 
 /// How many bytes at the start of `rest` join a receiver, type or module and

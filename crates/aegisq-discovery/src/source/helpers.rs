@@ -46,6 +46,7 @@
 
 use super::imports::Imports;
 use super::{Lang, LineState};
+use aegisq_core::untrusted::Context;
 use aegisq_core::{Confidence, Finding};
 use std::collections::{HashMap, HashSet};
 
@@ -77,7 +78,7 @@ pub struct CallSite {
     pub qualifier: String,
     /// 1-based line of the call.
     pub line: usize,
-    /// The line as written.
+    /// The line as written, less its secrets.
     pub evidence: String,
 }
 
@@ -244,6 +245,7 @@ impl Reported {
 /// Follow the file's own helpers to their calls in the file, and list
 /// the bare calls of imported names for helpers elsewhere.
 pub(super) fn follow(rel_path: &str, text: &str, syntax: &crate::ast::Analysis, imports: &Imports, scan: &mut SourceScan) {
+    let context = Context::new(text);
     let helpers = helpers(&syntax.functions, &scan.findings);
     let by_name: HashMap<&str, &Helper> = helpers.iter().map(|h| (h.name.as_str(), h)).collect();
     // Every definition of each helper's name (at most MAX_DEFINITIONS:
@@ -277,14 +279,14 @@ pub(super) fn follow(rel_path: &str, text: &str, syntax: &crate::ast::Analysis, 
                     continue;
                 }
                 let note = format!("syntax analysis followed helper {} (line {}), one level", h.name, h.line);
-                added.extend(reported.through(h, rel_path, idx + 1, line, &note));
+                added.extend(reported.through(h, rel_path, idx + 1, &context.redact(line, line_start, 0), &note));
             } else if !defined.contains(name) && scan.calls.len() < MAX_CALLS {
                 if let Some((qualifier, original)) = imports.imported(name) {
                     scan.calls.push(CallSite {
                         name: original.to_string(),
                         qualifier: qualifier.to_string(),
                         line: idx + 1,
-                        evidence: line.to_string(),
+                        evidence: context.redact(line, line_start, 0),
                     });
                 }
             }

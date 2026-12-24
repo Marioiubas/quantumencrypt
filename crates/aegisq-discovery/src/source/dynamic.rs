@@ -208,6 +208,7 @@ pub fn scan(
     let mut offset = 0;
     let imports = super::imports::Imports::read(lang, text);
     let mut comments = lexical::Comments::default();
+    let context = aegisq_core::untrusted::Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         let line_start = offset;
         offset += raw.len();
@@ -281,7 +282,7 @@ pub fn scan(
             }
         }
         if let Some((api, _)) = found {
-            let evidence = aegisq_core::untrusted::redact_from(line, at.map_or(0, super::excerpt_start));
+            let evidence = context.redact(line, line_start, at.map_or(0, super::excerpt_start));
             out.push(RuntimeSelection { kind: KIND, path: rel_path.to_string(), line: idx + 1, api, evidence });
         }
     }
