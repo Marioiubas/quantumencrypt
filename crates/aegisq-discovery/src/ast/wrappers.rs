@@ -42,7 +42,10 @@
 //!   In that case the call and the definition have to be in the same class,
 //!   or the class of the call has to name the other one in its header
 //!   (`class B(A)`, `new A() { … }`). Arguments map to parameters by position, and by name for Python
-//!   keyword arguments and C# named arguments. Mapping by position stops at
+//!   keyword arguments and C# named arguments. The receiver of a method is no
+//!   parameter, in whatever form it is declared (`self: Arc<Self>`, a Python
+//!   method's first parameter), and neither is the argument that passes it
+//!   (`Self::make(self, 1024)`). Mapping by position stops at
 //!   a spread or variadic argument or parameter (`*args`, `...rest`,
 //!   `params`).
 //! - Values: integer and plain string literals, and constants of the file as
@@ -60,6 +63,10 @@
 //!   wrapper's body (`bits = bits * 2`), using the grammar's own
 //!   constant-assignment matcher: the value at the call would not be the
 //!   value in the body.
+//! - A Python function with a decorator that is not known to pass its
+//!   arguments on as they are, a JavaScript function that names `arguments`,
+//!   and any function in a file with names that are spelled in a way that is
+//!   not read (`Syntax::is_respelled`).
 //! - A parameter used in the body other than as a direct argument of a call
 //!   or as a property value of an option bag passed directly to a call (for
 //!   example, an options object built in one statement and passed in
@@ -83,6 +90,7 @@
 
 use super::engine::{named_children, Bindings, Ctx, Lookup};
 use super::{Analysis, CallText, Grammar, Resolved, Shadows, NODES_PER_CHECK, PARSE_BUDGET};
+use crate::source::Lang;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::Instant;
 use tree_sitter::Node;
@@ -100,6 +108,21 @@ enum Slot<'a> {
     Rest,
 }
 
+/// The receiver a method declares among its parameters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Receiver {
+    /// None that a call could pass.
+    None,
+    /// Rust's `self` in any form; the first parameter of a Python method,
+    /// whatever its name.
+    First,
+    /// The first parameter of a Python class method (the class).
+    Class,
+    /// A Python static method, which is called through its class all the
+    /// same.
+    Static,
+}
+
 /// A function definition that may be a wrapper.
 struct Def<'t, 'a> {
     node: Node<'t>,
@@ -111,6 +134,10 @@ struct Def<'t, 'a> {
     /// How many leading slots take positional arguments: up to the first
     /// [`Slot::Rest`].
     positional: usize,
+    /// How the definition takes its receiver, which `slots` leaves out.
+    receiver: Receiver,
+    /// The name of a Python receiver.
+    first: Option<&'a str>,
     body: Node<'t>,
     /// 1-based line of the definition.
     line: usize,
@@ -179,11 +206,11 @@ pub(super) fn is_definition(g: Grammar, n: Node<'_>) -> bool {
 /// The parameter positions of a definition, in order.
 fn slots<'a>(g: Grammar, cx: &Ctx<'a>, params: Node<'_>) -> Vec<Slot<'a>> {
     let name = |n: Option<Node<'_>>| match n {
-        Some(x) if x.kind() == "identifier" => Slot::Name(cx.text(x)),
+        Some(x) if x.kind() == "identifier" => Slot::Name(cx.name(x)),
         _ => Slot::Other,
     };
     if params.kind() == "identifier" {
-        return vec![Slot::Name(cx.text(params))];
+        return vec![Slot::Name(cx.name(params))];
     }
     let mut out = Vec::new();
     for p in named_children(params) {
@@ -193,9 +220,9 @@ fn slots<'a>(g: Grammar, cx: &Ctx<'a>, params: Node<'_>) -> Vec<Slot<'a>> {
         }
         let field = |f: &str| p.child_by_field_name(f);
         let slot = match (g, kind) {
-            (Grammar::Python, "identifier") => Slot::Name(cx.text(p)),
+            (Grammar::Python, "identifier") => Slot::Name(cx.name(p)),
             (Grammar::Python, "typed_parameter") => match p.named_child(0) {
-                Some(x) if x.kind() == "identifier" => Slot::Name(cx.text(x)),
+                Some(x) if x.kind() == "identifier" => Slot::Name(cx.name(x)),
                 _ => Slot::Rest,
             },
             (Grammar::Python, "default_parameter" | "typed_default_parameter") => name(field("name")),
@@ -222,7 +249,7 @@ fn slots<'a>(g: Grammar, cx: &Ctx<'a>, params: Node<'_>) -> Vec<Slot<'a>> {
                     x => name(x),
                 }
             }
-            (Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript, "identifier") => Slot::Name(cx.text(p)),
+            (Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript, "identifier") => Slot::Name(cx.name(p)),
             (Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript, "assignment_pattern") => name(field("left")),
             (Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript, "rest_pattern") => Slot::Rest,
             (Grammar::CSharp, "parameter") => {
@@ -234,6 +261,8 @@ fn slots<'a>(g: Grammar, cx: &Ctx<'a>, params: Node<'_>) -> Vec<Slot<'a>> {
                 }
             }
             (Grammar::CSharp, "attribute_list") => continue,
+            // `self: Arc<Self>`
+            (Grammar::Rust, "parameter") if field("pattern").is_some_and(|p| p.kind() == "self") => continue,
             (Grammar::Rust, "parameter") => name(field("pattern")),
             (Grammar::Rust, "self_parameter" | "attribute_item") => continue,
             (Grammar::Rust, "variadic_parameter") => Slot::Rest,
@@ -244,11 +273,56 @@ fn slots<'a>(g: Grammar, cx: &Ctx<'a>, params: Node<'_>) -> Vec<Slot<'a>> {
     out
 }
 
+/// How definition `n` with parameters `params` takes a receiver. `None` if a
+/// decorator can change what a call passes on.
+fn receiver(g: Grammar, cx: &Ctx<'_>, n: Node<'_>, params: Node<'_>) -> Option<Receiver> {
+    if g == Grammar::Rust {
+        let method = named_children(params).into_iter().any(|p| {
+            p.kind() == "self_parameter" || p.child_by_field_name("pattern").is_some_and(|x| p.kind() == "parameter" && x.kind() == "self")
+        });
+        return Some(if method { Receiver::First } else { Receiver::None });
+    }
+    if g != Grammar::Python {
+        return Some(Receiver::None);
+    }
+    let mut kind = Receiver::First;
+    let mut around = n.parent();
+    if let Some(d) = around.filter(|d| d.kind() == "decorated_definition") {
+        for decorator in named_children(d).into_iter().filter(|c| c.kind() == "decorator") {
+            let name = cx.text(decorator).trim_start_matches('@').split('(').next().unwrap_or("").trim();
+            match name.rsplit('.').next().unwrap_or("") {
+                "staticmethod" => kind = Receiver::Static,
+                "classmethod" => kind = Receiver::Class,
+                "abstractmethod" | "override" | "final" | "cache" | "lru_cache" => {}
+                _ => return None,
+            }
+        }
+        around = d.parent();
+    }
+    let method = around.is_some_and(|b| b.kind() == "block" && b.parent().is_some_and(|c| c.kind() == "class_definition"));
+    Some(if method { kind } else { Receiver::None })
+}
+
+/// Whether call `site`, through the receiver, passes the receiver of `def` as
+/// an argument: `Self::make(self, 1024)`, `cls.make(obj, 1024)`.
+fn passes_receiver(g: Grammar, cx: &Ctx<'_>, site: Node<'_>, def: &Def<'_, '_>) -> bool {
+    let Some(f) = site.child_by_field_name("function").filter(|_| def.receiver == Receiver::First) else { return false };
+    match g {
+        Grammar::Rust => f.kind() == "scoped_identifier",
+        // `cls` can be the name of an instance's first parameter as well.
+        Grammar::Python => {
+            let object = f.child_by_field_name("object").map(|o| cx.text(o));
+            object == Some("cls") && def.first != Some("cls")
+        }
+        _ => false,
+    }
+}
+
 /// The name a call calls, and whether it goes through the receiver of the
 /// enclosing class (`self.f`, `this.f`, `Self::f`). `None` for any other
 /// callee.
 fn callee<'a>(g: Grammar, cx: &Ctx<'a>, call: Node<'_>) -> Option<(&'a str, bool)> {
-    let ident = |n: Node<'_>| (n.kind() == "identifier").then(|| cx.text(n));
+    let ident = |n: Node<'_>| (n.kind() == "identifier").then(|| cx.name(n));
     if g == Grammar::Java {
         if call.kind() != "method_invocation" {
             return None;
@@ -278,7 +352,7 @@ fn callee<'a>(g: Grammar, cx: &Ctx<'a>, call: Node<'_>) -> Option<(&'a str, bool
         Grammar::Rust => matches!(cx.text(receiver), "self" | "Self"),
         _ => receiver.kind() == "this",
     };
-    let name = cx.text(member);
+    let name = cx.name(member);
     (own && matches!(member.kind(), "identifier" | "property_identifier" | "field_identifier")).then_some((name, true))
 }
 
@@ -306,7 +380,7 @@ fn argument<'t, 'a>(g: Grammar, cx: &Ctx<'a>, a: Node<'t>) -> Result<(Option<&'a
 /// properties) of option bags passed as arguments.
 fn passed_params(cx: &Ctx<'_>, def: &Def<'_, '_>, call: Node<'_>) -> Vec<String> {
     let Some(seg) = cx.call_segment(call) else { return vec![] };
-    let Some(args) = call.child_by_field_name("arguments") else { return vec![] };
+    let Some(args) = cx.spec.arguments(call) else { return vec![] };
     let mut idents = Vec::new();
     for a in named_children(args) {
         if a.kind() == "identifier" {
@@ -327,7 +401,7 @@ fn passed_params(cx: &Ctx<'_>, def: &Def<'_, '_>, call: Node<'_>) -> Vec<String>
     let mut seen: HashSet<&str> = HashSet::new();
     let mut out: Vec<String> = Vec::new();
     for i in idents {
-        let t = cx.text(i);
+        let t = cx.name(i);
         if def.named.contains(t) && seen.insert(t) {
             out.push(t.to_string());
         }
@@ -337,9 +411,12 @@ fn passed_params(cx: &Ctx<'_>, def: &Def<'_, '_>, call: Node<'_>) -> Vec<String>
 
 /// Parameter names that are rebound anywhere in `body` (assigned, updated,
 /// shadowed by a local of the same name, the parameter of a nested
-/// function): never substituted.
-fn rebound(cx: &Ctx<'_>, body: Node<'_>, started: Instant) -> Option<Bindings> {
+/// function): never substituted. JavaScript's `arguments` reaches every
+/// parameter, so none is if the body names it.
+fn rebound(g: Grammar, cx: &Ctx<'_>, body: Node<'_>, started: Instant) -> Option<Bindings> {
+    let lang = g.lang();
     let mut b = Bindings::default();
+    cx.spec.collect_from_text(cx.text(body), &mut b);
     let mut stack = vec![body];
     let mut visited = 0usize;
     while let Some(n) = stack.pop() {
@@ -352,6 +429,9 @@ fn rebound(cx: &Ctx<'_>, body: Node<'_>, started: Instant) -> Option<Bindings> {
             continue;
         }
         cx.spec.collect_bindings(cx, n, &mut b);
+        if kind == "identifier" && lang == Lang::Js && cx.text(n) == "arguments" {
+            b.unreadable();
+        }
         let mut c = n.walk();
         stack.extend(n.children(&mut c));
     }
@@ -366,10 +446,10 @@ struct Overlay<'b> {
 }
 
 impl Lookup for Overlay<'_> {
-    fn lookup(&self, name: &str) -> Option<(&str, usize)> {
+    fn lookup(&self, name: &str, at: usize) -> Option<(&str, usize)> {
         match self.params.get(name) {
             Some((v, l)) => Some((v, *l)),
-            None => self.base.lookup(name),
+            None => self.base.lookup(name, at),
         }
     }
 }
@@ -489,14 +569,27 @@ pub(super) fn resolve<'t>(
     mut most: usize,
 ) -> Option<Vec<(usize, usize, CallText)>> {
     let mut out = Vec::new();
-    if def_nodes.is_empty() || calls.is_empty() {
+    if def_nodes.is_empty() || calls.is_empty() || bindings.is_unreadable() {
         return Some(out);
     }
     let mut defs: Vec<Def> = def_nodes
         .iter()
         .filter_map(|n| {
             let (name, params, body) = parts(g, *n)?;
-            let slots = slots(g, cx, params);
+            // Of a name that is defined again, both count below.
+            let receiver = receiver(g, cx, *n, params);
+            let mut slots = slots(g, cx, params);
+            let first = match (slots.first(), receiver) {
+                (Some(Slot::Name(n)), _) => Some(*n),
+                _ => None,
+            };
+            if g == Grammar::Python && matches!(receiver, Some(Receiver::First | Receiver::Class)) && slots.first() != Some(&Slot::Rest) {
+                slots.drain(..1.min(slots.len()));
+            }
+            if receiver.is_none() {
+                slots.clear();
+            }
+            let receiver = receiver.unwrap_or(Receiver::None);
             let named = slots
                 .iter()
                 .filter_map(|s| match s {
@@ -505,12 +598,12 @@ pub(super) fn resolve<'t>(
                 })
                 .collect();
             let positional = slots.iter().position(|s| *s == Slot::Rest).unwrap_or(slots.len());
-            let name = cx.text(name);
+            let name = cx.name(name);
             // An identifier the parser filled in for a damaged file.
             if name.is_empty() {
                 return None;
             }
-            Some(Def { node: *n, name, slots, named, positional, body, line: n.start_position().row + 1 })
+            Some(Def { node: *n, name, slots, named, positional, receiver, first, body, line: n.start_position().row + 1 })
         })
         .collect();
     defs.sort_by_key(|d| d.node.start_byte());
@@ -534,16 +627,15 @@ pub(super) fn resolve<'t>(
         let Some((name, own)) = callee(g, cx, *site) else { continue };
         let Some(d) = defined.get(name).copied().flatten() else { continue };
         let def = &defs[d];
-        // Python methods take the receiver first.
-        let receiver = matches!(def.slots.first(), Some(Slot::Name("self" | "cls"))) && g == Grammar::Python;
-        if receiver && !own {
+        // A Python method is not reached by its bare name.
+        if g == Grammar::Python && def.receiver != Receiver::None && !own {
             continue;
         }
         if !own && shadows.hide(name, site.start_byte()) {
             continue;
         }
-        let skip = usize::from(receiver);
-        let Some(args) = site.child_by_field_name("arguments") else { continue };
+        let mut skip = usize::from(passes_receiver(g, cx, *site, def));
+        let Some(args) = cx.spec.arguments(*site) else { continue };
         let mut values: Vec<(&str, String, Option<Resolved>)> = Vec::new();
         let mut assigned: HashSet<&str> = HashSet::new();
         let mut position = Some(0usize);
@@ -555,11 +647,15 @@ pub(super) fn resolve<'t>(
                 position = None;
                 continue;
             };
+            if keyword.is_none() && position.is_some() && skip > 0 {
+                skip -= 1;
+                continue;
+            }
             let param = match keyword {
                 Some(k) => def.named.get(k).copied(),
                 None => position.and_then(|p| {
                     position = Some(p + 1);
-                    match def.slots[..def.positional].get(skip + p) {
+                    match def.slots[..def.positional].get(p) {
                         Some(Slot::Name(n)) => Some(*n),
                         _ => None,
                     }
@@ -572,9 +668,9 @@ pub(super) fn resolve<'t>(
             let entry = if let Some(lit) = cx.literal(value) {
                 Some((param, lit, None))
             } else if value.kind() == "identifier" {
-                let ident = cx.text(value);
+                let ident = cx.name(value);
                 bindings
-                    .get(ident)
+                    .lookup(ident, value.start_byte())
                     .map(|(v, line)| (param, v.to_string(), Some(Resolved { name: ident.to_string(), value: v.to_string(), line })))
             } else {
                 None
@@ -645,7 +741,7 @@ pub(super) fn resolve<'t>(
             continue;
         }
         let def = &defs[c.def];
-        let b = rebound(cx, def.body, started)?;
+        let b = rebound(g, cx, def.body, started)?;
         let names = def.slots.iter().filter_map(|s| match s {
             Slot::Name(n) if !n.is_empty() && !b.mentions(n) => Some(*n),
             _ => None,

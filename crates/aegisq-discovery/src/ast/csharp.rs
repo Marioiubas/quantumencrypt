@@ -1,8 +1,10 @@
 //! C# (tree-sitter-c-sharp).
 //!
 //! Calls are invocations (`RSA.Create(…)`) and object creations
-//! (`new RSACryptoServiceProvider(…)`); target-typed `new(…)` has no type to
-//! match and is left to line rules. Inert: regular, verbatim (`@"…"`), raw
+//! (`new RSACryptoServiceProvider(…)`). A target-typed `new(…)` is rendered with
+//! the type of the variable, field or property it initialises, or that the
+//! member around it returns; one that is assigned later or passed as an argument
+//! has no type here and is not matched. Inert: regular, verbatim (`@"…"`), raw
 //! (`"""…"""`) and character literals, comments, and the text of interpolated
 //! strings (`$"…"`, `$@"…"`). The holes of an interpolated string
 //! (`{SHA1.Create()}`) are code and are scanned.
@@ -17,8 +19,10 @@
 //! expression, address-of, pattern or `foreach` variable, catch variable,
 //! query range variable or property of the same name.
 //!
-//! **Preprocessor.** The text of `#region`, `#error` and `#warning` is a
-//! comment. Code in every branch of an `#if` is scanned. The compiler does not
+//! **Preprocessor.** The text of `#region`, `#error`, `#warning`, `#pragma`,
+//! `#nullable` and `#line` is a comment. Code in every branch of an `#if` is
+//! scanned, `#if false` included: which branch is compiled is not known here, and
+//! the other way round it would be hidden. The compiler does not
 //! look for strings and comments in a branch it skips, but the grammar does, so
 //! `/*` or `@"` in one can swallow the live code after its `#endif`: a comment
 //! or string with an `#endif`, `#else` or `#elif` line in it is not taken for
@@ -34,7 +38,7 @@
 
 use super::Syntax;
 #[cfg(feature = "ast")]
-use super::{engine::named_children, Bindings, Ctx};
+use super::{engine::named_children, Bindings, Ctx, Scope};
 use crate::source::{rule, Algo, Lang, Rule};
 use aegisq_core::algorithm::{self as alg, Algorithm};
 use aegisq_core::Confidence::{High as H, Medium as M};
@@ -180,7 +184,68 @@ impl Syntax for CSharp {
     }
 
     fn is_call(&self, kind: &str) -> bool {
-        matches!(kind, "invocation_expression" | "object_creation_expression")
+        matches!(kind, "invocation_expression" | "object_creation_expression" | "implicit_object_creation_expression")
+    }
+
+    /// `new(1024)` has its list without a field name.
+    #[cfg(feature = "ast")]
+    fn arguments<'t>(&self, n: Node<'t>) -> Option<Node<'t>> {
+        let list = || named_children(n).into_iter().find(|c| c.kind() == "argument_list");
+        n.child_by_field_name("arguments").or_else(|| (n.kind() == "implicit_object_creation_expression").then(list).flatten())
+    }
+
+    #[cfg(feature = "ast")]
+    fn created_type<'t>(&self, n: Node<'t>) -> Option<Node<'t>> {
+        if n.kind() != "implicit_object_creation_expression" {
+            return None;
+        }
+        let mut from = n.parent()?;
+        // `=> new(…)`, `return new(…);`: the member around it.
+        let returned = matches!(from.kind(), "arrow_expression_clause" | "return_statement");
+        for _ in 0..if returned { super::MAX_SCOPES } else { 2 } {
+            match from.kind() {
+                "variable_declaration" | "property_declaration" | "local_function_statement" => {
+                    return from.child_by_field_name("type").filter(|t| t.kind() != "implicit_type");
+                }
+                "method_declaration" => return from.child_by_field_name("returns"),
+                "lambda_expression" | "anonymous_method_expression" => return None,
+                _ => from = from.parent()?,
+            }
+        }
+        None
+    }
+
+    #[cfg(feature = "ast")]
+    fn scope<'t>(&self, cx: &Ctx<'_>, n: Node<'t>) -> Option<(Node<'t>, Scope)> {
+        match n.kind() {
+            // Another part of a partial class can hold the name.
+            "class_declaration" | "struct_declaration" | "record_declaration" | "interface_declaration" => {
+                let based = |c: Node<'_>| c.kind() == "base_list" || (c.kind() == "modifier" && cx.text(c) == "partial");
+                Some((n, Scope::Class { inherits: named_children(n).into_iter().any(based) }))
+            }
+            "block"
+            | "method_declaration"
+            | "constructor_declaration"
+            | "local_function_statement"
+            | "accessor_declaration"
+            | "lambda_expression"
+            | "anonymous_method_expression"
+            | "for_statement"
+            | "foreach_statement"
+            | "using_statement"
+            | "fixed_statement"
+            | "switch_section" => Some((n, Scope::Sequence)),
+            _ => None,
+        }
+    }
+
+    fn plain_name<'a>(&self, text: &'a str) -> &'a str {
+        text.strip_prefix('@').unwrap_or(text)
+    }
+
+    /// A name can hold `\u0041` escapes.
+    fn has_escaped_names(&self) -> bool {
+        true
     }
 
     fn is_argument_list(&self, kind: &str) -> bool {
@@ -208,7 +273,7 @@ impl Syntax for CSharp {
 
     /// Comments, and what follows `#region`, `#error` and the like.
     fn is_comment(&self, kind: &str) -> bool {
-        matches!(kind, "comment" | "preproc_arg")
+        matches!(kind, "comment" | "preproc_arg" | "preproc_pragma" | "preproc_nullable" | "preproc_line")
     }
 
     #[cfg(feature = "ast")]
@@ -281,7 +346,7 @@ impl Syntax for CSharp {
                 }
             }
             // `x => …`: the parameter is a leaf of its own kind.
-            "implicit_parameter" => b.poison(cx.text(n)),
+            "implicit_parameter" => b.poison(cx.name(n)),
             // `is { } bits`, `is [1, ..] b`; the name of a `params` parameter
             // is the list's own.
             "parameter"
@@ -294,7 +359,7 @@ impl Syntax for CSharp {
             | "recursive_pattern"
             | "list_pattern" => {
                 if let Some(name) = field("name") {
-                    b.poison(cx.text(name));
+                    b.poison(cx.name(name));
                 }
             }
             // `is int x`, `is var (x, y)`: the designations may be nested.
@@ -302,7 +367,7 @@ impl Syntax for CSharp {
             // `let x = …`, `join x in …`, `into x`: the first identifier.
             "let_clause" | "join_clause" | "join_into_clause" => {
                 if let Some(name) = named_children(n).into_iter().find(|c| c.kind() == "identifier") {
-                    b.poison(cx.text(name));
+                    b.poison(cx.name(name));
                 }
             }
             _ => {}
