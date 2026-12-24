@@ -616,6 +616,20 @@ pub(crate) fn decoded_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     utf16_text(bytes).map_or_else(|| String::from_utf8_lossy(bytes), std::borrow::Cow::Owned)
 }
 
+/// [`decoded_text`] of a JSON file, without the NUL bytes that make it look
+/// binary, and whether there were any. UTF-16 that starts with something else
+/// than an object is ASCII then; with NUL bytes it is not JSON.
+pub(crate) fn json_text(bytes: &[u8]) -> (std::borrow::Cow<'_, str>, bool) {
+    let text = decoded_text(bytes);
+    if utf16_text(bytes).is_none() && is_binary(bytes) {
+        return (text.replace('\0', "").into(), true);
+    }
+    (text, false)
+}
+
+/// The warning for a file that [`json_text`] took NUL bytes out of.
+pub(crate) const NUL_IN_JSON: &str = "JSON with NUL bytes, or in an encoding AegisQ does not know: read without them";
+
 /// [`decoded_text`] of the file or archive member `path`. In source code a
 /// lone carriage return ends a line too, as the languages have it, so that
 /// findings and `aegisq:ignore` comments count lines alike. Other formats
@@ -939,10 +953,7 @@ fn scan_bytes_xref(
         // could not read must not hide a key that OpenSSL still finds.
         return binary::elf_pe::pem_in_binary(rel_path, bytes, session);
     }
-    let text = match file_text(rel_path, bytes) {
-        text if nul_in_json => text.replace('\0', "").into(),
-        text => text,
-    };
+    let text = if nul_in_json { json_text(bytes).0 } else { file_text(rel_path, bytes) };
 
     // A file in a format AegisQ reads that did not parse: a coverage
     // failure, counted once per file (DA-9).
@@ -951,7 +962,7 @@ fn scan_bytes_xref(
         session.warn(rel_path, "source code with NUL bytes, or in an encoding AegisQ does not know: line rules only");
     }
     if nul_in_json {
-        session.warn(rel_path, "JSON with NUL bytes, or in an encoding AegisQ does not know: read without them");
+        session.warn(rel_path, NUL_IN_JSON);
     }
     if let Some(f) = deps::scan_manifest(file_name, rel_path, &text) {
         if deps::is_unreadable(file_name, &text) {
@@ -1450,7 +1461,7 @@ fn read_kms_export(
         stats.files_scanned += 1;
         *stats.by_kind.entry(found.kind.into()).or_default() += 1;
         // A private key in it is reported as in a file that nobody named.
-        let keys = material::read_other_keys(rel, &file_text(rel, &bytes), opts.now);
+        let keys = material::read_other_keys(rel, &json_text(&bytes).0, opts.now);
         if keys.unread > 0 && !export.unread {
             stats.skipped_unreadable += 1;
             session.warn(rel, "a KMS export with keys that were not analysed, or more than AegisQ lists");
