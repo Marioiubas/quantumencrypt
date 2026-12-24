@@ -204,8 +204,42 @@ pub fn scan_ssh(path: &str, text: &str) -> Vec<Finding> {
 fn ssh_name(directive: &str) -> impl Fn(&str) -> Vec<Algorithm> + '_ {
     move |name| match name {
         "none" if directive == "Ciphers" => vec![alg::no_encryption()],
-        _ => alg::identify_all(name),
+        _ => {
+            let found = alg::identify_all(name);
+            if found.iter().any(|a| a.status.is_pq_safe()) && directive == "KexAlgorithms" && !is_pq_kex_name(name) {
+                return vec![alg::unrecognised_name()];
+            }
+            found
+        }
     }
+}
+
+/// The words that the names of post-quantum key exchange methods of SSH are
+/// made of (IANA SSH parameters, OpenSSH, tinyssh, and the drafts that AWS
+/// and Open Quantum Safe shipped), longest first where one starts another.
+const PQ_KEX_WORDS: &str = "mceliece curve25519 frodokem nistp256 nistp384 nistp521 classic x25519 hybrid sntrup ntruprime \
+     shake mlkem kyber frodo x448 ecdh bike ntru hrss hqc hps sha aes kem ml l r d x";
+
+/// Whether a method with a post-quantum algorithm in its name is one, as far
+/// as its name can say: it holds nothing but the known words and numbers.
+/// `notmlkem768x25519-sha256` names no known method, so it proves nothing
+/// about the server (U6-F11).
+fn is_pq_kex_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    // `@openssh.com`: who defined the name.
+    let mut rest = name.split('@').next().unwrap_or("");
+    while !rest.is_empty() {
+        let number = rest.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '_'));
+        rest = if number.len() < rest.len() {
+            number
+        } else {
+            match PQ_KEX_WORDS.split(' ').find_map(|w| rest.strip_prefix(w)) {
+                Some(r) => r,
+                None => return false,
+            }
+        };
+    }
+    true
 }
 
 /// The findings of name lists that a peer sent (RFC 4253 section 7.1).
@@ -431,6 +465,32 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// U6-F11: a name that merely contains a hybrid's name was that hybrid.
+    #[test]
+    fn a_look_alike_of_a_hybrid_kex_name_is_unknown() {
+        let pq = |name: &str| ssh_name("KexAlgorithms")(name).iter().any(|a| a.status.is_pq_safe());
+        for name in [
+            "sntrup761x25519-sha512",
+            "sntrup761x25519-sha512@openssh.com",
+            "sntrup4591761x25519-sha512@tinyssh.org",
+            "mlkem768x25519-sha256",
+            "MLKEM768x25519-SHA256",
+            "mlkem768nistp256-sha256",
+            "mlkem1024nistp384-sha384",
+            "x25519-kyber-512r3-sha256-d00@amazon.com",
+            "ecdh-nistp384-kyber-768r3-sha384-d00@openquantumsafe.org",
+        ] {
+            assert!(is_pq_kex_name(name), "{name}");
+            assert_eq!(pq(name), alg::identify_all(name).iter().any(|a| a.status.is_pq_safe()), "{name}");
+        }
+        for name in
+            ["notmlkem768x25519-sha256", "x-kyber-sidh-broken", "mlkem768x25519-sha256-broken", "no-mlkem768x25519-sha256@x.example"]
+        {
+            assert!(!pq(name), "{name}");
+            assert!(!ssh_name("KexAlgorithms")(name).is_empty(), "{name} is still reported");
+        }
     }
 
     #[test]
