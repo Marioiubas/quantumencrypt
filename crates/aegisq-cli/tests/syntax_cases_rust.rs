@@ -173,14 +173,14 @@ fn line_rules_alone_get_these_wrong() {
 /// The discovery crate's sources name crypto APIs only in strings (rule
 /// patterns, test inputs) and comments, so with syntax analysis none of them
 /// is an algorithm finding; with line rules alone (the negative control)
-/// they are. Private-key PEM headers are a different detector and are kept
+/// they are. PEM blocks are a different detector and are kept
 /// on purpose: a private key pasted into a string literal is still a leak.
 #[test]
 fn scanning_this_repository_ignores_fixtures_in_rust_string_literals() {
     let crates = repo().join("crates");
-    // Source-rule findings (not the private-key header detector) in the discovery crate.
+    // Source-rule findings (not those of PEM blocks) in the discovery crate.
     let in_discovery = |rows: &[Row]| -> Vec<Row> {
-        rows.iter().filter(|r| r.0.starts_with("aegisq-discovery/") && r.3 != "pem.private-key").cloned().collect()
+        rows.iter().filter(|r| r.0.starts_with("aegisq-discovery/") && !r.3.starts_with("pem.")).cloned().collect()
     };
 
     let with = scan(&crates, &[]);

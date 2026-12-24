@@ -21,8 +21,9 @@ pub mod policy_test;
 pub mod probe;
 pub mod scan;
 
+use aegisq_core::untrusted::{safe_identifier, terminal_document};
 use aegisq_policy::{Policy, Priority};
-use aegisq_report::{cbom, markdown, sarif, text, Report};
+use aegisq_report::{cbom, markdown, pretty_json, sarif, text, Report};
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 use std::path::{Path, PathBuf};
@@ -222,6 +223,14 @@ pub fn deprecation_warning(flag: &str, since: &str, instead: Option<&str>) -> St
     w
 }
 
+/// `message` as it is written to stderr, line by line.
+pub fn terminal_message(message: &str) -> String {
+    message.split('\n').map(|l| safe_identifier(l, MAX_STDERR_LINE)).collect::<Vec<_>>().join("\n")
+}
+
+/// The most characters of one line on stderr.
+const MAX_STDERR_LINE: usize = 8000;
+
 /// Pass a deprecated flag's value through, warning on stderr when it was
 /// given (docs/STABILITY.md, "Deprecating a flag"). A flag that is renamed
 /// or removed keeps working, listed in `--help` and in the pinned flag
@@ -254,12 +263,12 @@ pub fn emit(report: &Report, out: &OutputArgs, reproducible: bool) -> Result<Exi
     let serial = uuid::Uuid::new_v4().to_string();
     let render = |f: Format| -> String {
         match f {
-            Format::Text => text::to_text(report, min),
+            Format::Text => terminal_document(text::to_text(report, min)),
             Format::Json => report.to_json(),
-            Format::Cbom if reproducible => serde_json::to_string_pretty(&cbom::to_cbom_reproducible(report)).unwrap(),
-            Format::Cbom => serde_json::to_string_pretty(&cbom::to_cbom(report, &serial)).unwrap(),
-            Format::Sarif => serde_json::to_string_pretty(&sarif::to_sarif(report)).unwrap(),
-            Format::Markdown => markdown::to_markdown(report),
+            Format::Cbom if reproducible => pretty_json(&cbom::to_cbom_reproducible(report)),
+            Format::Cbom => pretty_json(&cbom::to_cbom(report, &serial)),
+            Format::Sarif => pretty_json(&sarif::to_sarif(report)),
+            Format::Markdown => terminal_document(markdown::to_markdown(report)),
         }
     };
 

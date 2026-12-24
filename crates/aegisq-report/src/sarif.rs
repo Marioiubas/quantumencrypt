@@ -10,6 +10,7 @@
 //! without `--ai` is unchanged.
 
 use crate::Report;
+use aegisq_core::untrusted::sarif_text;
 use aegisq_core::{AiAsset, AiKind, QuantumStatus};
 use aegisq_policy::Priority;
 use serde_json::{json, Value};
@@ -63,7 +64,7 @@ fn ai_result(a: &AiAsset) -> Value {
     let mut result = json!({
         "ruleId": id,
         "level": level,
-        "message": {"text": msg},
+        "message": {"text": sarif_text(&msg)},
         "locations": [{"physicalLocation": {"artifactLocation": {"uri": a.location.path}, "region": region}}],
         "partialFingerprints": {"aegisqFindingHash/v1": a.fingerprint},
         "properties": {"aiKind": a.kind.label(), "confidence": a.confidence, "detector": a.detector},
@@ -116,7 +117,7 @@ pub fn to_sarif(report: &Report) -> Value {
             let mut result = json!({
                 "ruleId": id,
                 "level": level(f.assessment.priority),
-                "message": {"text": msg},
+                "message": {"text": sarif_text(&msg)},
                 "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.finding.location.path}, "region": region}}],
                 "partialFingerprints": {"aegisqFindingHash/v1": f.fingerprint},
                 "properties": {"priority": f.assessment.priority.label(), "score": f.assessment.score, "detector": f.finding.detector},
@@ -142,7 +143,7 @@ pub fn to_sarif(report: &Report) -> Value {
     if let Some(c) = &report.coverage {
         let notes: Vec<Value> = c
             .incomplete_because()
-            .map(|r| json!({"level": "warning", "message": {"text": format!("Incomplete scan (evidence inconclusive): {r}")}}))
+            .map(|r| json!({"level": "warning", "message": {"text": sarif_text(&format!("Incomplete scan (evidence inconclusive): {r}"))}}))
             .collect();
         run["invocations"] = json!([{"executionSuccessful": true, "toolExecutionNotifications": notes}]);
         run["properties"] = json!({"aegisq:coverage": c});

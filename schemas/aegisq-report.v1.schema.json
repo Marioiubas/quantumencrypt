@@ -950,7 +950,7 @@
           "type": "string"
         },
         "evidence": {
-          "description": "The line, trimmed and cut at 200 characters.",
+          "description": "The line, trimmed, with secrets masked and cut at 160 characters.",
           "type": "string"
         },
         "kind": {
