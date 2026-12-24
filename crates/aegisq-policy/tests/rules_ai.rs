@@ -15,7 +15,7 @@
 
 #![cfg(feature = "ai")]
 
-use aegisq_core::{AiAsset, AiEndpoint, AiKind, AiRoute, Confidence, Location};
+use aegisq_core::{AiAsset, AiEndpoint, AiKind, AiRoute, Confidence, Location, McpTransport};
 use aegisq_policy::rules::{self, evaluate, evaluate_with_ai, Entry, RuleSet, RulesError, State, AI_CREDENTIAL_RULE_ID};
 use aegisq_policy::{AssessedFinding, Priority};
 use serde_json::Value;
@@ -268,6 +268,48 @@ severity = "high"
     let hits: Vec<String> = of(&entries, "unapproved").iter().map(|e| at(e)).collect();
     assert!(hits.contains(&"services/x.go:8".to_string()), "my-res.openai.azure.com is not openai.azure.com: {hits:?}");
     assert!(!hits.contains(&"src/app.py:3".to_string()), "{hits:?}");
+}
+
+/// U5-F8 and U5-F14: an approved name approves only the registry's package
+/// of that name, and an approved host only a server that is remote.
+#[test]
+fn an_approval_needs_the_thing_that_was_approved() {
+    let rules = load(
+        r#"
+schema_version = 1
+[ai]
+approved_hosts = ["docs-mcp.internal.example"]
+approved_mcp_servers = ["good"]
+[[rule]]
+id = "mcp"
+description = "Only approved MCP servers"
+match = { asset = ["mcp-server"], approved = false }
+severity = "medium"
+"#,
+    );
+    let server = |name: &str, line: usize, change: &dyn Fn(&mut AiAsset)| {
+        let mut a = asset(AiKind::McpServer, name, ".mcp.json", line);
+        change(&mut a);
+        a
+    };
+    let host = || Some(AiEndpoint { scheme: "https".into(), host: "docs-mcp.internal.example".into(), port: None });
+    let mut assets = vec![
+        server("registry package", 1, &|a| {
+            (a.command, a.package, a.ecosystem, a.pinned) = (Some("npx".into()), Some("good".into()), Some("npm".into()), Some(true));
+        }),
+        server("package in doubt", 2, &|a| (a.command, a.package, a.pinned) = (Some("npx".into()), Some("good".into()), Some(false))),
+        server("remote", 3, &|a| a.endpoint = host()),
+        server("a program with an approved url", 4, &|a| (a.command, a.endpoint) = (Some("sh".into()), host())),
+        server("a program that was not recorded", 5, &|a| (a.transport, a.endpoint) = (Some(McpTransport::Stdio), host())),
+        server("an approved package with another url", 6, &|a| {
+            (a.command, a.package, a.ecosystem, a.pinned) = (Some("npx".into()), Some("good".into()), Some("npm".into()), Some(true));
+            a.endpoint = Some(AiEndpoint { scheme: "https".into(), host: "evil.example".into(), port: None });
+        }),
+    ];
+    aegisq_core::ai::assign_fingerprints(&mut assets);
+    let entries = evaluate_with_ai(&rules, &[], Some(&assets), AS_OF).entries;
+    let hits: Vec<String> = of(&entries, "mcp").iter().map(|e| at(e)).collect();
+    assert_eq!(hits, [".mcp.json:2", ".mcp.json:4", ".mcp.json:5", ".mcp.json:6"]);
 }
 
 #[test]
