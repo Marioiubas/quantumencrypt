@@ -1,0 +1,205 @@
+# Proposed ledger entries from the AI review of 2026-12-24.
+#
+# PROPOSED ONLY. Nothing here is recorded: only the owner adds entries to
+# docs/reviews/LEDGER.toml. Each entry is an AI review, not a human one, and
+# holds for the exact SHA-256 only. Paths with changes requested have no entry.
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/python.rs"
+sha256 = "9c5a250e4f275c03bab0edecaed2c6c7774327a41c9b54c291c552cd82bfb8f6"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U2-syntax-analysis.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/java.rs"
+sha256 = "8b78a3c42f56bcccb25cc0d336951c9fa60f1bd12751a5bb1e215ff5d802fb6e"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U2-syntax-analysis.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ast/go.rs"
+sha256 = "04f16f14486e7b35a4f64f3d4cac22b218f6c61d0ac476dcfc39d7a730a0995a"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U2-syntax-analysis.md. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/binary/elf_pe.rs"
+sha256 = "7d4003c5fb57c7917fff1f26e066e06a629a798d6a47e8e8906ba44183082cd3"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U3-archives-images.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-discovery/src/ai/user_configs.rs"
+sha256 = "5000e67046abe1361231a0c566717df6759772f325923be0808b9097ccdf0d20"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U5-ai-discovery.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/allow.rs"
+sha256 = "064b230892f4df0a6a839a77c82c9d43cd600d24bbe2f50d453890a8543a0028"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/ssh.rs"
+sha256 = "ed31205e4de61dadfcfb7ae59c28e1205f891288dba05ec8dc780fce934c64d3"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. The file is unchanged since the AI review of 2026-12-23, whose approval is carried over after a check of the hash; an adversary attacked the unit again. The adversary asked for changes to this file; the lead holds that finding against lib.rs, see Dissent in the report. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/tls12.rs"
+sha256 = "374841c2d83b28ed35fee960f2564dc9cc3576be617b8406e64e978dc86f7352"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/mask.rs"
+sha256 = "02bd29255a68de78b1e8ec8a182aee5090a90a7179d5de6e0aa641b0d70de370"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/socks.rs"
+sha256 = "6d79f20da7ecfdd3192cf07c4e8992575ba52a44fa436609150fb98d102c6b28"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. The file is unchanged since the AI review of 2026-12-23, whose approval is carried over after a check of the hash; an adversary attacked the unit again. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/starttls/mod.rs"
+sha256 = "3c4f2dbb3cfc4815981aa5ea3ad67bbb0c621e6d7a3876c1e153ec3f0661916b"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/starttls/smtp.rs"
+sha256 = "c15abdaa1a4844e7f83ba888fe1b27a2a92748c9228f3a7a285ecf8a2406505a"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. The file is unchanged since the AI review of 2026-12-23, whose approval is carried over after a check of the hash; an adversary attacked the unit again. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/starttls/ldap.rs"
+sha256 = "612b5a104660acb8e6caded52e2d806b3fadb626ac82104c17b98cfd9b78d226"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. The file is unchanged since the AI review of 2026-12-23, whose approval is carried over after a check of the hash; an adversary attacked the unit again. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-probe/src/starttls/postgres.rs"
+sha256 = "bca6da0c9f6b0228ff01c7f0dfc42f08eb8092b1aff92f79402da7cf041a6122"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U6-probe.md. The file is unchanged since the AI review of 2026-12-23, whose approval is carried over after a check of the hash; an adversary attacked the unit again. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-bench/src/acvp.rs"
+sha256 = "3683fe323062ce60b96fd25085b409262fa185fd2b328547540a8ce1e91f1634"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U7-U8-vectors-reports.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-report/src/json_in.rs"
+sha256 = "b25e37c94d577ba919e14d44588c5ddbe4b4996f9aafa11930296e4d6a0c3e43"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U7-U8-vectors-reports.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-bench/src/providers/external.rs"
+sha256 = "0752f602ae639da309933ec20440cc2d37629d5de7a437cf4dd1979675570a80"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U7-U8-vectors-reports.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/evidence.rs"
+sha256 = "0dd838578294d0af25c04600a8f60d4739e0030fa04f3349e693f1b7b566cdef"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U9-policy-rules.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/data/resolve.rs"
+sha256 = "c11b7664ae7d931b71525c7320ec55f73df45f57c02835c9f20cf7bf2354bfc0"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U10-data-policy.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
+
+[[review]]
+path = "crates/aegisq-policy/src/data/fixture.rs"
+sha256 = "c5e8d7f9e039e2a53a91b167946cda4c455686461731781586dbfaba3b5dcec6"
+gate = "G-SEC"
+reviewer_kind = "ai"
+reviewer = "Independent AI review session, 2026-12-24 (branch claude/ai-review-2026-12-24)"
+date = 2026-12-24
+scope = "Source of this file at this hash, against its rows in docs/THREAT_MODEL.md and docs/REVIEW_GATES.md. Excludes third-party libraries, long fuzzing, platforms other than Linux x86-64, and side channels."
+notes = "Report: docs/review/ai/2026-12-24/U10-data-policy.md. Low or info findings are open there. Reviewer and author are AI models, possibly of the same family."
