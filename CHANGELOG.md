@@ -76,9 +76,15 @@ What to do is in [docs/MIGRATING.md](docs/MIGRATING.md); docs/STABILITY.md lists
 
 - **`diff --fail-on-new` and `policy check` exit 1 for an incomplete scan.** `--allow-incomplete` restores the exit status.
 - **`policy check --policy-sha256` exits 2 when rules use `scope` and the scopes come from the scanned tree.** Scan with `--config` outside the tree, or accept it with `--trust-scanned-scopes`. This breaks pinned gates with an in-tree `aegisq.toml` and scope rules.
-- `diff` reports a new finding hidden behind a new suppression, and a worse status at the same priority.
+- `diff` reports a new finding hidden behind a new suppression, also when another suppressed one went away, and a worse status at the same priority.
+- **`diff --fail-on-new` exits 1 when the later scan covered less than the earlier one** (a new `--exclude`, for example), unless `--allow-incomplete` is given. Proposed: the owner has not approved it yet.
+- **`diff` matches findings by their identity**, not by a 64-bit fingerprint that whoever names a file can choose.
+- **A rule matches every algorithm in a name**: `sha1` matches `SHA1withRSA`. A waiver must cover all of them.
+- Output that cannot be written ends in exit status 2, not 101.
 - `aegisq.toml` and rule files: path patterns that are empty or end in `/`, an empty `paths` list, and files over the limits are refused.
 - `bench kat` exits 2 when a listed vector set is missing or altered, a group does not say what it tests, or a named provider ran no test. It no longer panics on a damaged ML-DSA key.
+- CBOMs of AegisQ hold every finding, also those without a recognised algorithm, a digest of its evidence and one of the policy assumptions. A diff against an older CBOM can show the former as new.
+- `scan --subject` names what is scanned.
 - CBOMs from other tools: the worst reading counts, undefined asset types are refused, and best-effort fingerprints changed.
 - A certificate with an algorithm AegisQ does not know is `unknown`.
 - Reports, vector files and file names cannot put control characters, links or extra lines into `diff`, `policy check`, `bench` or messages. Crafted CBOMs, `aegisq.toml` and rule files no longer exhaust memory or time, and errors do not quote the input.
@@ -86,8 +92,8 @@ What to do is in [docs/MIGRATING.md](docs/MIGRATING.md); docs/STABILITY.md lists
 ### Signed reports after the review (experimental)
 
 - `verify` needs `--signer`, and `diff --require-signed` needs `--signer`, or `--before-signer` with `--after-signer`. Existing calls without them exit 2.
-- A signed diff refuses inputs out of order or about different subjects.
-- Statements with repeated keys, several subjects or digests, or another predicate, and DSSE envelopes, are refused.
+- A signed diff refuses inputs out of order, whatever the flags, or about different subjects. It says in every format who signed what and what the signatures do not show. New: `--after-sha256`, `--after-not-before` and `--subject`.
+- Statements with repeated keys, keys that differ only in case, several subjects or digests, or another predicate, and DSSE envelopes, are refused.
 - Allowed-signers files with quotes inside principals, spaces in lists, patterns or weak keys are refused.
 
 ### AI discovery after the review (experimental)

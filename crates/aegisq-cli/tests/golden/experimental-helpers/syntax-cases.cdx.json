@@ -77,7 +77,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"60578074fee6f5e6\",\"usage\":\"data-encryption\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/3des\"}"
+          "value": "{\"fingerprint\":\"60578074fee6f5e6\",\"usage\":\"data-encryption\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/3des\",\"evidence\":\"54e8df62e5d2642470cedbbe29882c9d\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -85,7 +85,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"abfa272f7490da1f\",\"usage\":\"data-encryption\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/3des\"}"
+          "value": "{\"fingerprint\":\"abfa272f7490da1f\",\"usage\":\"data-encryption\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/3des\",\"evidence\":\"a7306ae9f8d6a54df2a6805102e47cc9\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -93,7 +93,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"c8d575bfa5518163\",\"usage\":\"data-encryption\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/3des\"}"
+          "value": "{\"fingerprint\":\"c8d575bfa5518163\",\"usage\":\"data-encryption\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/3des\",\"evidence\":\"87fe8831169bf9f3c25a24259a6c3e5b\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -163,7 +163,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"7a9e4a347089c515\",\"usage\":\"data-encryption\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/chacha20-poly1305\"}"
+          "value": "{\"fingerprint\":\"7a9e4a347089c515\",\"usage\":\"data-encryption\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/chacha20-poly1305\",\"evidence\":\"e289c0e288ce7fd81e0dc773ae62b6a6\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -251,7 +251,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"bef5a6821d1b3f0d\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-p256\"}"
+          "value": "{\"fingerprint\":\"bef5a6821d1b3f0d\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-p256\",\"evidence\":\"12f99439a0fb964c68a2a2e85e5b1076\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -259,7 +259,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"9c20ceb5124b61b5\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-p256\"}"
+          "value": "{\"fingerprint\":\"9c20ceb5124b61b5\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-p256\",\"evidence\":\"2eab142ebdf2212b1d270a3e2d95e64b\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -267,7 +267,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"90bae4b3243ca600\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-p256\"}"
+          "value": "{\"fingerprint\":\"90bae4b3243ca600\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-p256\",\"evidence\":\"7eef2610c5abd39b5b2e021c9c3fe177\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -350,7 +350,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"a7be3bc15a008753\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-secp256k1\"}"
+          "value": "{\"fingerprint\":\"a7be3bc15a008753\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-secp256k1\",\"evidence\":\"4ed4f5fa770e6124dbbf7539b57e1ff2\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -358,7 +358,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"6a91b856a99351a2\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-secp256k1\"}"
+          "value": "{\"fingerprint\":\"6a91b856a99351a2\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdh-secp256k1\",\"evidence\":\"4ed4f5fa770e6124dbbf7539b57e1ff2\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -435,7 +435,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"0f5c707c104a7a43\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa\"}"
+          "value": "{\"fingerprint\":\"0f5c707c104a7a43\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa\",\"evidence\":\"b86adee980f6c51682ff46c03cb7799b\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -534,7 +534,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"84ce21036fd99572\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
+          "value": "{\"fingerprint\":\"84ce21036fd99572\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\",\"evidence\":\"658fc6c061b519ede15bc35bcdde361d\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -542,7 +542,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"1f6c765ead7c4824\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
+          "value": "{\"fingerprint\":\"1f6c765ead7c4824\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\",\"evidence\":\"ca1c0e4768d8ad6c5107d8ab718caccd\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -550,7 +550,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"1f6c775ead7c49d7\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
+          "value": "{\"fingerprint\":\"1f6c775ead7c49d7\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\",\"evidence\":\"2cbe539b438c0b8799556398ba25aedf\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -558,7 +558,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"1f6c785ead7c4b8a\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
+          "value": "{\"fingerprint\":\"1f6c785ead7c4b8a\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\",\"evidence\":\"9537d9b012007b0d6b122a2dbb176183\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -566,7 +566,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"e14e98ec55cf12dc\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\"}"
+          "value": "{\"fingerprint\":\"e14e98ec55cf12dc\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p256\",\"evidence\":\"6f06ee1038b0524bfa78ce2e0e3a5757\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -650,7 +650,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"3b506a1a3ce158a4\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p384\"}"
+          "value": "{\"fingerprint\":\"3b506a1a3ce158a4\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p384\",\"evidence\":\"99001b5a71db65b85e069ceda1e3af07\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -658,7 +658,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"52b6bd47bf17d133\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":10,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p384\"}"
+          "value": "{\"fingerprint\":\"52b6bd47bf17d133\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":10,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-p384\",\"evidence\":\"438b34964207b01ecafa789b3ac750b9\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -747,7 +747,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"d7b8786cf00bd8a9\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\"}"
+          "value": "{\"fingerprint\":\"d7b8786cf00bd8a9\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\",\"evidence\":\"c37e67fe59e093c5e0ee4b6056dfc7cc\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -755,7 +755,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"b38892d8fcaa3e8f\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\"}"
+          "value": "{\"fingerprint\":\"b38892d8fcaa3e8f\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\",\"evidence\":\"f7696fd1cc800f88143e4a96406d4242\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -763,7 +763,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"029d89dab3649108\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\"}"
+          "value": "{\"fingerprint\":\"029d89dab3649108\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ecdsa-secp256k1\",\"evidence\":\"1faf3ef4abe244447b8f6878c267ba4e\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -842,7 +842,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"9776dc7cedcf0daf\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ed25519\"}"
+          "value": "{\"fingerprint\":\"9776dc7cedcf0daf\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/ed25519\",\"evidence\":\"2bc0100f2d1f7a5e478bad7aaec34d60\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -915,7 +915,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"7b468517a22ccbc4\",\"usage\":\"integrity\",\"priority\":\"low\",\"score\":10,\"status\":\"reduced-margin\",\"algorithm\":\"crypto/algorithm/hmac-sha-1\"}"
+          "value": "{\"fingerprint\":\"7b468517a22ccbc4\",\"usage\":\"integrity\",\"priority\":\"low\",\"score\":10,\"status\":\"reduced-margin\",\"algorithm\":\"crypto/algorithm/hmac-sha-1\",\"evidence\":\"a29bf9afcfa63889b8096f13243abb3f\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -923,7 +923,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"7b468617a22ccd77\",\"usage\":\"integrity\",\"priority\":\"low\",\"score\":10,\"status\":\"reduced-margin\",\"algorithm\":\"crypto/algorithm/hmac-sha-1\"}"
+          "value": "{\"fingerprint\":\"7b468617a22ccd77\",\"usage\":\"integrity\",\"priority\":\"low\",\"score\":10,\"status\":\"reduced-margin\",\"algorithm\":\"crypto/algorithm/hmac-sha-1\",\"evidence\":\"ab1a3ecd3d635a878124485281a8d1db\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -991,7 +991,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"8846c80bc9a0552d\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/hmac-sha-256\"}"
+          "value": "{\"fingerprint\":\"8846c80bc9a0552d\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/hmac-sha-256\",\"evidence\":\"79fc94c263e706cb83a1e7b89658bc1d\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1065,7 +1065,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"d3593c5419d210ca\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/md5\"}"
+          "value": "{\"fingerprint\":\"d3593c5419d210ca\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/md5\",\"evidence\":\"a93e7b47b7bd39a8099d5b7e2498c15b\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1073,7 +1073,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"ed3aba3ddf33a69b\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/md5\"}"
+          "value": "{\"fingerprint\":\"ed3aba3ddf33a69b\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/md5\",\"evidence\":\"60b746d3990f88bdfc231654f1885c6f\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1154,7 +1154,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"ef503fd78da0b8e5\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\"}"
+          "value": "{\"fingerprint\":\"ef503fd78da0b8e5\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\",\"evidence\":\"a2542a0e58f576ff7ae6bfab6877ad52\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1162,7 +1162,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"41ff188b1620ed65\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\"}"
+          "value": "{\"fingerprint\":\"41ff188b1620ed65\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\",\"evidence\":\"c61832e69561f61bfa4340e5da61c6c7\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1170,7 +1170,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"41ff178b1620ebb2\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\"}"
+          "value": "{\"fingerprint\":\"41ff178b1620ebb2\",\"usage\":\"authentication\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-dsa-65\",\"evidence\":\"e04ffcff1177fb2d92676c93bafccd01\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1257,7 +1257,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"5e41adca31b1bdf9\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+          "value": "{\"fingerprint\":\"5e41adca31b1bdf9\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\",\"evidence\":\"ae78a68ac7344fe76a87e60b45f9524b\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1265,7 +1265,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"4e86324b6637f7bb\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+          "value": "{\"fingerprint\":\"4e86324b6637f7bb\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\",\"evidence\":\"3be2f8b0163a980a97edc748bc911a55\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1273,7 +1273,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"2d70feb7233843c3\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+          "value": "{\"fingerprint\":\"2d70feb7233843c3\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\",\"evidence\":\"34dd31d55514a3036bfc8f19bdf04b96\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1281,7 +1281,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"2d70fdb723384210\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\"}"
+          "value": "{\"fingerprint\":\"2d70fdb723384210\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-1024\",\"evidence\":\"3237b834ee713ee2d1f870216cf2c472\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1358,7 +1358,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"a5512df19f500ae7\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-768\"}"
+          "value": "{\"fingerprint\":\"a5512df19f500ae7\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-768\",\"evidence\":\"a6d2bedad86c856a8831da29f8d819d6\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1366,7 +1366,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"90462c1cbd895775\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-768\"}"
+          "value": "{\"fingerprint\":\"90462c1cbd895775\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/ml-kem-768\",\"evidence\":\"0c6cd9a85d14ce07459c00e0970cd94d\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1590,7 +1590,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"30c79a1cc414a3ac\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"30c79a1cc414a3ac\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"ca8ec9f5bb17399d6871d052ca86a504\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1598,7 +1598,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"5a309c6bc6cd639d\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"5a309c6bc6cd639d\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"4ad03742eab69671bd66af7d0e6436c2\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1606,7 +1606,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"ad38b2fd28e26393\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"ad38b2fd28e26393\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"d81a94e02714f574668ee4ceae38bb35\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1614,7 +1614,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"47d672aabaafcf47\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"47d672aabaafcf47\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"ed12df5b194856ea88557b85bd8e1cb1\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1622,7 +1622,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"1127e388dd7c69cd\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"1127e388dd7c69cd\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"7c12dc86065ab72d500f98a72326c628\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1630,7 +1630,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"1127e288dd7c681a\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"1127e288dd7c681a\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"68ca20c4d0779a5b7a29a850972e8c9b\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1638,7 +1638,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"906d83e57ba08f26\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"906d83e57ba08f26\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"7a40955119467a32d5219909a521acd5\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1646,7 +1646,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"63775f5108879682\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"63775f5108879682\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"ca8ec9f5bb17399d6871d052ca86a504\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1654,7 +1654,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"5cb2b0be286c9974\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"5cb2b0be286c9974\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"4621632f3da56404dcb9bc5a33e68f72\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1662,7 +1662,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"cccc706d699b175b\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"cccc706d699b175b\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"814492c68c6fc961658ef97efe700ce3\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1670,7 +1670,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"cccc726d699b1ac1\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"cccc726d699b1ac1\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"814492c68c6fc961658ef97efe700ce3\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1678,7 +1678,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"eb9e3eef369a4aeb\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"eb9e3eef369a4aeb\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"1283b4204d010f8fb77e1079f2ae3576\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1686,7 +1686,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"d092a2b8fa5106e8\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"d092a2b8fa5106e8\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"9cbd11ce1469589f5a2adf3c2165d3a1\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1694,7 +1694,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"a61df405fac72b61\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"a61df405fac72b61\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"e2f2bfccf40d54d85d646029d7a48998\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1702,7 +1702,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"a61df305fac729ae\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"a61df305fac729ae\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"260ffdc5788e3aac38d01208074765e7\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1710,7 +1710,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"906d84e57ba090d9\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"906d84e57ba090d9\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"0d0a1e1b735d817f2916c89bd35df67d\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1718,7 +1718,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"77ca2b9cbadc7e03\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"77ca2b9cbadc7e03\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"92c7a363d94035c72b72a75d23c33212\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1726,7 +1726,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"6377605108879835\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"6377605108879835\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"aa17af1514158dfa0385d3e2d6e2405b\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1734,7 +1734,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"5cb2b1be286c9b27\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"5cb2b1be286c9b27\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"1fc062088a3fac1bf6881e537b8a3b16\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1742,7 +1742,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"cccc6f6d699b15a8\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"cccc6f6d699b15a8\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"6623a9e086ce84f5d2eb65c799b2bf28\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1750,7 +1750,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"cccc716d699b190e\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"cccc716d699b190e\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"b55413ebb0d2849bd27517c3ba4bdf7d\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1758,7 +1758,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"eb9e3def369a4938\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"eb9e3def369a4938\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"ce98f0f9470e7740167c06a6e692d2f3\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1766,7 +1766,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"b4a0897ebac1cf80\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"b4a0897ebac1cf80\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"4ec74e0c50eb9e038ccc6d4cd7630de7\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1774,7 +1774,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"d092a3b8fa51089b\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"d092a3b8fa51089b\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"c9d4fe11ad89ca051acb85fbe1f11306\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1782,7 +1782,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"475f3e77fdf9086c\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"475f3e77fdf9086c\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"4ce7dcfe25ecb0d985485da880b4654f\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1790,7 +1790,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"91374acd0047da21\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"91374acd0047da21\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"219fd5f1a979336ede2773901be090ce\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1798,7 +1798,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"e96c413ecb3c7e8c\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"e96c413ecb3c7e8c\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"8851726ae8966ad8dc77c0b0c39e5451\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1806,7 +1806,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"1d937bd33e33304a\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"1d937bd33e33304a\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"2cbe539b438c0b8799556398ba25aedf\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1814,7 +1814,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"6cfdef1269ff2b51\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"6cfdef1269ff2b51\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"85a1ebced784b6743cbf721fa57a9ad8\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1822,7 +1822,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"9c611a3f34f8da9e\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":10,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\"}"
+          "value": "{\"fingerprint\":\"9c611a3f34f8da9e\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":10,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa\",\"evidence\":\"605c95814aee4b6558b8a5616dd5f3d0\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -1983,7 +1983,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"536b8f8b9fc31d80\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"536b8f8b9fc31d80\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"35b452c461c31fc003290f5f2affac10\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1991,7 +1991,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"8a9b2dad0a7b9e75\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"8a9b2dad0a7b9e75\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"07834a905f9d173ad7228c412447f278\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -1999,7 +1999,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"8a9b2cad0a7b9cc2\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"8a9b2cad0a7b9cc2\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"4d69c6cb8800cbf69d5775c7aea3e84a\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2007,7 +2007,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"04b46b95a263d12a\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"04b46b95a263d12a\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"cdef3a28090b628d2e43bacf7f067e3c\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2015,7 +2015,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"591d3ac61bae35ec\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"591d3ac61bae35ec\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"92195570e1935970c0605ef878aa1d04\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2023,7 +2023,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"e9c2d0fde635082c\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"e9c2d0fde635082c\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"d18e1d887adff27224bceb265a02d04f\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2031,7 +2031,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"e9c2d1fde63509df\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"e9c2d1fde63509df\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"c89c21291a915c627f772a09fb9abe3e\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2039,7 +2039,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"b91a32aea2955fc3\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"b91a32aea2955fc3\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"c330391c2e667c4a27d9858d52543843\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2047,7 +2047,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"b9086dabfd08d493\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"b9086dabfd08d493\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"6f2a6a9e0970c132c3b94deb7263a0f7\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2055,7 +2055,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"82ef447bdaecd8a9\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"82ef447bdaecd8a9\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"cd953e5d9522c9d90c5ea80b9e02fcf9\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2063,7 +2063,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"ee94bc07b0acf826\",\"usage\":\"authentication\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"ee94bc07b0acf826\",\"usage\":\"authentication\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"6b3d00aa4bb84c5739ccdae751441e72\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2071,7 +2071,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"1ef58178a1581472\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"1ef58178a1581472\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"07834a905f9d173ad7228c412447f278\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2079,7 +2079,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"f299d17fa4cbc7a4\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"f299d17fa4cbc7a4\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"aee88d7df37131983ad85c77f982930a\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2087,7 +2087,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"65b371aa2cf84881\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"65b371aa2cf84881\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"43ca5c55872a66b85f31e2dfeb212988\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2095,7 +2095,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"65b370aa2cf846ce\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"65b370aa2cf846ce\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"43ca5c55872a66b85f31e2dfeb212988\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2103,7 +2103,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"f1e10a5bcfbec5f1\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"f1e10a5bcfbec5f1\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"660a85a410c62b02cade80f358e00df9\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2111,7 +2111,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"e521d27a6fc72066\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"e521d27a6fc72066\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"2fe6c90c5583c157cdc07e77e5d69a25\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2119,7 +2119,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"d2115d1a58eda851\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":90,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"d2115d1a58eda851\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":90,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"4a81b3f6947925c183eade71e7df787e\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2127,7 +2127,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"4e6a712759fd9077\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":90,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\"}"
+          "value": "{\"fingerprint\":\"4e6a712759fd9077\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":90,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1024\",\"evidence\":\"4a81b3f6947925c183eade71e7df787e\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2197,7 +2197,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"3b1f43c0fcf52fc4\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1536\"}"
+          "value": "{\"fingerprint\":\"3b1f43c0fcf52fc4\",\"usage\":\"unknown\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/rsa-1536\",\"evidence\":\"a9a1fe3d20c45f0ad6da7383ed775085\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2313,7 +2313,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"bdff663631d0abdc\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+          "value": "{\"fingerprint\":\"bdff663631d0abdc\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\",\"evidence\":\"1c45aa1f60e15c09bee9daa65ee461a1\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2321,7 +2321,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"e988ac1357379d09\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+          "value": "{\"fingerprint\":\"e988ac1357379d09\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\",\"evidence\":\"2c8b860404d8bda85c4175d9565185b0\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2329,7 +2329,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"10c2d793e8628268\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+          "value": "{\"fingerprint\":\"10c2d793e8628268\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\",\"evidence\":\"4e0885b2c4822a8234833a3bf03e07fd\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2337,7 +2337,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"a631c3c9fe204d47\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+          "value": "{\"fingerprint\":\"a631c3c9fe204d47\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\",\"evidence\":\"4f66f5043ed0b93754a48410c3fcd858\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2345,7 +2345,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"9a5c3a4c9df6c03c\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+          "value": "{\"fingerprint\":\"9a5c3a4c9df6c03c\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\",\"evidence\":\"5650ecde7ee5a62fbddd3097042a0916\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2353,7 +2353,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"6e263dfaed125756\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+          "value": "{\"fingerprint\":\"6e263dfaed125756\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\",\"evidence\":\"16dc945df36eb6e23453eda0e0590a82\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2361,7 +2361,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"cd684480ef2b7e3d\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+          "value": "{\"fingerprint\":\"cd684480ef2b7e3d\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":66,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\",\"evidence\":\"59a7c3846d59a306ae0f2d6d2201aa02\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2369,7 +2369,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"ad2a3757c01c0b7e\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\"}"
+          "value": "{\"fingerprint\":\"ad2a3757c01c0b7e\",\"usage\":\"authentication\",\"priority\":\"low\",\"score\":11,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-2048\",\"evidence\":\"8c36faaf03cf28e5964962a79cc297a9\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2457,7 +2457,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"57363885081b369a\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\"}"
+          "value": "{\"fingerprint\":\"57363885081b369a\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\",\"evidence\":\"22ddc991f6118442a78a408b64fed3f4\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2465,7 +2465,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"38806df3712b9fe3\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\"}"
+          "value": "{\"fingerprint\":\"38806df3712b9fe3\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\",\"evidence\":\"a99631057b256f7eb92f35d5104efb32\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2473,7 +2473,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"6f858ea59779fb53\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\"}"
+          "value": "{\"fingerprint\":\"6f858ea59779fb53\",\"usage\":\"unknown\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/rsa-3072\",\"evidence\":\"5b3a99bd1b319300b5d6dab59c89dc0d\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2587,7 +2587,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"8e7fcf426c8f72e5\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"8e7fcf426c8f72e5\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"4ce7dcfe25ecb0d985485da880b4654f\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2595,7 +2595,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"6be65920e2f326a8\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"6be65920e2f326a8\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"86c2c134fcd69c343388711327819eba\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2603,7 +2603,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"d28c7533cd783b13\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"d28c7533cd783b13\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"2ef551b4cd72cc8f756dc6c4b6fc72e7\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2611,7 +2611,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"b1c67bac8672b283\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"b1c67bac8672b283\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"2cbe539b438c0b8799556398ba25aedf\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2619,7 +2619,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"6898a95c67bc21db\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"6898a95c67bc21db\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"170396d50387536fa8ed3241deb09644\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2627,7 +2627,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"b2eb880ce9aa9125\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"b2eb880ce9aa9125\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"2d3e7c11ca0495eda44c6ea0d3cc2a8c\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2635,7 +2635,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"fdee51459e6c9ac2\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"fdee51459e6c9ac2\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"85a1ebced784b6743cbf721fa57a9ad8\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2643,7 +2643,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"bb240c96282257ab\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"bb240c96282257ab\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"5235b9b68fb6e80dbb49e2ee8042962b\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2651,7 +2651,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"4e43e5215818dc7b\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"4e43e5215818dc7b\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"1292b9bae8bf2783d807c426ad88198a\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2659,7 +2659,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"de30309a8c24184b\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":90,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\"}"
+          "value": "{\"fingerprint\":\"de30309a8c24184b\",\"usage\":\"integrity\",\"priority\":\"critical\",\"score\":90,\"status\":\"classically-broken\",\"algorithm\":\"crypto/algorithm/sha-1\",\"evidence\":\"6b3d00aa4bb84c5739ccdae751441e72\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2754,7 +2754,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"7228a3cccae76257\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\"}"
+          "value": "{\"fingerprint\":\"7228a3cccae76257\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\",\"evidence\":\"d85c2f2d28f88b39c710997823d37369\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2762,7 +2762,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"914bc89091680fe8\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\"}"
+          "value": "{\"fingerprint\":\"914bc89091680fe8\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\",\"evidence\":\"9ef06e18aa46c1679d9c4aca648f9f52\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2770,7 +2770,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"94cab05077349b10\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\"}"
+          "value": "{\"fingerprint\":\"94cab05077349b10\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\",\"evidence\":\"a217a2ed175eaa46f00656b9dd79ccf6\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2778,7 +2778,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"c2bc3ec56b8f9f2d\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\"}"
+          "value": "{\"fingerprint\":\"c2bc3ec56b8f9f2d\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\",\"evidence\":\"319097e4a57f66d846b12f0f28ce39c8\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2786,7 +2786,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"f2710009d1ef2dfb\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\"}"
+          "value": "{\"fingerprint\":\"f2710009d1ef2dfb\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\",\"evidence\":\"4f66f5043ed0b93754a48410c3fcd858\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2794,7 +2794,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"5a1b94ef4810accd\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\"}"
+          "value": "{\"fingerprint\":\"5a1b94ef4810accd\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-256\",\"evidence\":\"4ec74e0c50eb9e038ccc6d4cd7630de7\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2864,7 +2864,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"fa9e7c4e807db607\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-384\"}"
+          "value": "{\"fingerprint\":\"fa9e7c4e807db607\",\"usage\":\"integrity\",\"priority\":\"info\",\"score\":0,\"status\":\"quantum-resistant\",\"algorithm\":\"crypto/algorithm/sha-384\",\"evidence\":\"c340d48b3ad66469fbe88211f867816e\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -2948,7 +2948,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"0b3326a76532b67d\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/x25519\"}"
+          "value": "{\"fingerprint\":\"0b3326a76532b67d\",\"usage\":\"key-establishment\",\"priority\":\"high\",\"score\":74,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/x25519\",\"evidence\":\"b4cde3d781a9a2b88627c859f5b05668\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -2956,7 +2956,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"a68277c70ecbbd23\",\"usage\":\"key-establishment\",\"priority\":\"medium\",\"score\":46,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/x25519\"}"
+          "value": "{\"fingerprint\":\"a68277c70ecbbd23\",\"usage\":\"key-establishment\",\"priority\":\"medium\",\"score\":46,\"status\":\"quantum-vulnerable\",\"algorithm\":\"crypto/algorithm/x25519\",\"evidence\":\"993e59d7e35c6c7ef1016983dd509a58\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -3030,7 +3030,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"d9dd49b998afe903\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"hybrid-pq\",\"algorithm\":\"crypto/algorithm/x25519mlkem768\"}"
+          "value": "{\"fingerprint\":\"d9dd49b998afe903\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"hybrid-pq\",\"algorithm\":\"crypto/algorithm/x25519mlkem768\",\"evidence\":\"38715df6c3a9f5324bafc032f7127df8\"}"
         },
         {
           "name": "aegisq:fingerprint",
@@ -3038,7 +3038,7 @@
         },
         {
           "name": "aegisq:occurrenceIdentity",
-          "value": "{\"fingerprint\":\"82c170e38f065de9\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"hybrid-pq\",\"algorithm\":\"crypto/algorithm/x25519mlkem768\"}"
+          "value": "{\"fingerprint\":\"82c170e38f065de9\",\"usage\":\"key-establishment\",\"priority\":\"info\",\"score\":0,\"status\":\"hybrid-pq\",\"algorithm\":\"crypto/algorithm/x25519mlkem768\",\"evidence\":\"993e59d7e35c6c7ef1016983dd509a58\"}"
         }
       ],
       "type": "cryptographic-asset"
@@ -3071,6 +3071,10 @@
       {
         "name": "aegisq:mosca.crqcCdfIsIllustrativeDefault",
         "value": "true"
+      },
+      {
+        "name": "aegisq:mosca.assumptionsSha256",
+        "value": "bfbe04734ef482beacb1957cf480b216e846c4e32ffeb6b4a921c2f284225a55"
       },
       {
         "name": "aegisq:summary.findings",
