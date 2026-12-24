@@ -55,6 +55,11 @@ Finding fingerprints (`aegisq_core::fingerprint`) use FNV-1a, which is not crypt
 
 Changes that moved an algorithm into `hybrid-pq` or `quantum-resistant`, or otherwise changed the G-CRYPTO snapshot, with their review state. Each entry names the commit (with its `REVIEW-NEEDED` line) and the algorithms. The ledger entry of 2026-12-13 (Marios Xenos, sha256 `a05e7aab…`) covers the snapshot as of v0.7 within its stated scope, so the v0.4 and v0.7 entries below are reviewed; DA-4 and DA-5 came after it and await a new review.
 
+- 1.1.0-dev, fixes for the AI review of 2026-12-24 (commit 49b3824, owner's go-ahead the same day; awaiting a new review): a size, mark or part of a name that is not understood makes it `unknown`, and the snapshot has a full row for every name of the outside lists.
+  - New `quantum-resistant` entry: `ChaCha20` (a stream cipher; before, the name read as ChaCha20-Poly1305).
+  - Moved to a safer status: `HMAC-RIPEMD-160`, from `classically-broken` to `reduced-margin`. A few names that were misread get the status of what they say, for example `sha256withML-DSA-65` (before: DSA).
+  - `HKDF` and `PBKDF2` without a hash leave `quantum-resistant` for `unknown`; `sntrup4591761x25519-sha512` loses its level.
+  - Rows for composites, hybrid names without a standard, `curveSM2MLKEM768` and key derivation with a named hash are new in the snapshot; what these names give did not change. The list is in docs/review/1.0-packet.md, section 4.
 - 1.1.0-dev, fixes for the AI review of 2026-12-23 (commit f82608a, 2026-12-24, owner's go-ahead the same day; awaiting a new review): names are read word by word, and a name with a part that is not understood is `unknown`. 30 rows changed and 129 were added.
   - New `quantum-resistant` entries: SHA-512/256, HMAC-SHA-512/256, HashML-DSA-44, -65 and -87, the 12 HashSLH-DSA sets, and ML-KEM, ML-DSA and FN-DSA without a parameter set.
   - New `hybrid-pq` entries: sntrup4591761x25519-sha512, and composites of ML-DSA with a classical signature, such as ML-DSA-44+ECDSA-P256.

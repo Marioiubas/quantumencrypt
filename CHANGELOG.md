@@ -16,6 +16,20 @@ Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be 
 
 The repository has been public since 2026-12-22, so hosted runners cost nothing, and a self-hosted runner would run the code of anyone who opens a pull request. The workflows no longer read the repository variable `AEGISQ_RUNNER`, and a test refuses a workflow that names a runner which is not one of GitHub's own.
 
+### Fixes after the AI review of 2026-12-24
+
+The reports are in docs/review/ai/2026-12-24/, with the author's answers in RESPONSE.md there. The fixes make a new candidate, which needs a new review.
+
+- **Server configuration**: nginx, Apache httpd, OpenSSL and OpenSSH files are read by a tokenizer for each syntax. Directives in a block on one line, values over several lines and files in `sshd_config.d` are no longer lost, and more directives are read. A setting for the cryptography of TLS or SSH that is recognised as such but not read makes the scan incomplete. **Scans that were complete can now be incomplete.**
+- **RSA key transport** in a cipher suite is reported as key establishment. The risk of such findings rises, and their fingerprints change.
+- `SSLProtocol all` includes TLS 1.0 and 1.1, and SSLv3 unless it is taken away.
+- **Algorithm names**: a size, mark or part that is not understood makes the name `unknown`, for post-quantum names too (`ML-KEM-999`). A broken part beside a post-quantum name is reported. ECB is reported for every block cipher. HKDF and PBKDF2 without a hash are `unknown`; `HMAC-RIPEMD-160` is `reduced-margin`, as HMAC-SHA-1 is, and no longer `classically-broken`.
+- **Source code**: a space, line break or comment between the parts of a call, or optional chaining (`?.`), no longer hides the call. Renamed imports in Go, C# and Kotlin, C# `new(...)`, and calls with calls among their arguments are followed.
+- **Key sizes in source code**: a constant of another function, class or module, a number in a comment, string, nested call or expression, and an argument shifted by a method's receiver are no longer reported as the size of a key. Such a key is reported without a size, so a baseline that names the wrong size has to be written again.
+- **New rules** for common calls to MD5, SHA-1, MD4, RIPEMD-160, DES, 3DES, RC2 and RC4 in C, PHP, Ruby, Java, Python, Go and C#, for cipher lists in code, and for SSL and TLS versions below 1.2 offered in code (Python, Java, Go, JavaScript, C, C#).
+- **Time**: import statements and long lines are read in linear time. A file whose imported names cannot be followed in full counts as a coverage failure. Five slow or wrong forms that the fixes of the first review had brought in are gone.
+- **Privacy designs (not approved, no code)**: a transform lowers a data class only when it acted on every category of the part; a label that no map names is `restricted`; after a restore no stored credential is usable until ledger and provider confirm it; every hashed or signed ledger field is defined. Threat rows P132 to P139, planned tests AT-30 to AT-44.
+
 ### Fixes after the AI review of 2026-12-23
 
 The reports are in docs/review/ai/2026-12-23/. The fixes make a new candidate, which needs a new review.
