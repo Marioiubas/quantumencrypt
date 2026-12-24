@@ -545,7 +545,7 @@ The enforcement track follows the order of section 8 of the P0a design review in
 Authentication required in every mode (mTLS/SPIFFE terminated at the gateway or forwarded only from an authenticated hop; OIDC with an algorithm allow-list, issuer-bound JWKS, audience, replay cache); parse-to-known-schema for OpenAI Chat Completions and Anthropic Messages including SSE, with unknown fields denied in every mode and provider-executed features denied by default; credential brokering by reference (never for unauthenticated callers; keys in headers, bodies or query strings rejected); the decision engine from W1-06; `redact`, `drop-field`, deny, reroute; the four modes with deny on any transform or reroute failure; destination pinning and drift; kill switch with persisted state and an mTLS operator channel; decision records without content and without keyed tags. From the P0a remediation: outbound TLS built only by the gateway's own configuration module from trust roots and a profile, with no dependency on `aegisq-probe` and no `dangerous()` call (TLS-01, privacy-architecture.md 11.2); connection pools partitioned and invalidated as 11.6 states (TLS-02); an `intent` record durably acknowledged before any egress and an `outcome` record after it (LD-02, vault-and-ledger.md 2.2.1); credentials brokered from an external secret manager or federation only in W1, with the secret manager's current version as the authority and a cache keyed by tenant, destination, credential reference, version and principal scope (VK-02, VK-06, vault-and-ledger.md 1.3.2 and 1.6.1).
 
 Findings: TLS-01, TLS-02, TLS-04, LD-02, VK-02, VK-06  
-Depends on: P0a approval of privacy-architecture.md, data-policy.md and vault-and-ledger.md part 1; W1-06  
+Depends on: P0a approval of privacy-architecture.md, data-policy.md, and vault-and-ledger.md part 1 and sections 2.2 to 2.4; approval of G-CRYPTO item C11, because this item writes intents and records (F33, s1-17); W1-06  
 Gate: G-SEC (parsers, identity, injection path, evaluator on the request path, kill-switch channel)
 
 Acceptance:
@@ -554,7 +554,9 @@ Acceptance:
 - A key-shaped value in a query string is rejected and only its pattern name is recorded.
 - After a restart with unreadable kill-switch state, last-known active switches stay active.
 - Canary tests show no prompt text, response text or credential in any log, metric, trace or record.
-- Adversarial tests AT-01, AT-03 (pools), AT-07 (credential cache), AT-08, AT-12 and AT-15 of [P0A_ADVERSARIAL_TEST_PLAN.md](review/P0A_ADVERSARIAL_TEST_PLAN.md).
+- Adversarial tests AT-01, AT-03 (pools), AT-07 (credential cache), AT-08 (intents), AT-12, AT-15, AT-24, AT-25 and AT-29 of [P0A_ADVERSARIAL_TEST_PLAN.md](review/P0A_ADVERSARIAL_TEST_PLAN.md).
+- Request limits (privacy-architecture.md 5.1) and the shared enforcement state (4.5) are part of this item.
+- No real traffic flows before W1-14 is done: the `Verified` state that must be reached before the first application byte is built there (F33). Until then the gateway reaches only test servers.
 
 #### W1-14-hybrid-tls: Hybrid TLS posture on every gateway leg
 
@@ -571,10 +573,10 @@ Acceptance: an interop matrix like 04-06 for each leg; a `strict-hybrid` leg aga
 Detectors for secrets, code secrets, email, phone, IP, cards (Luhn) and IBAN (mod-97), with normalisation and a linear-time engine; a bounded stateful SSE and JSON parser with the limits of pseudonymization-dlp.md 7.4 and `buffer-full` as the default for `confidential` and `restricted` sessions (PS-04); mid-stream halt semantics; markdown image and link guardrails; whole-buffered tool-call arguments; a synthetic DLP corpus with a regression baseline. Uninspectable parts default to `restricted` in both enforcing modes.
 
 Findings: PS-01, PS-03, PS-04  
-Depends on: W1-10  
+Depends on: W1-10; P0a approval of pseudonymization-dlp.md  
 Gate: G-SEC
 
-Acceptance: adversarial tests AT-05 and AT-06 (guardrails) of the P0a test plan; the corpus gate fails on a removed detector; a stream halted mid-way ends with a protocol error event and a record of partial delivery; a markdown image to a non-allow-listed host is neutralised.
+Acceptance: adversarial tests AT-05, AT-06 (guardrails) and AT-25 (parser) of the P0a test plan; the corpus gate fails on a removed detector; a stream halted mid-way ends with a protocol error event and a record of partial delivery; a markdown image to a non-allow-listed host is neutralised.
 
 #### W1-13-egress: Egress deployment patterns and the egress canary
 
@@ -600,13 +602,13 @@ Acceptance: a changed `inputSchema` property description removes the tool in eve
 
 #### W1-21-ledger: Keyed tags, hash chain, checkpoints and `ledger verify`
 
-Keyed tags with independent random epoch keys, preferably KMS-held MAC keys (LD-05); records hashed in RFC 8785 form with integers as decimal strings and cross-language golden vectors (LD-04); a hash chain per stream with domain tags; checkpoints that carry `sig_alg`, `signing_key_version` and timestamp evidence (LD-07), signed by the customer's KMS through a separate signer service that is mandatory for the `strong` profile and enforces the invariants of vault-and-ledger.md 2.5.2 (LD-01); write-once storage anchoring; offline `aegisq ledger verify` behind `experimental-ledger` in this workspace, which reports the six result classes of 2.7.1 and never treats the first supplied checkpoint as a trust root (LD-03), reports tag verification as not performed and holds no raw tag key, with KMS-assisted tag verification in a separate authorized online subcommand (LD-06); `content_tag` absent from the first profile.
+Keyed tags with independent random epoch keys, preferably KMS-held MAC keys (LD-05); records hashed in RFC 8785 form with integers as decimal strings and cross-language golden vectors (LD-04); a hash chain per stream with domain tags; checkpoints that carry `sig_alg`, `signing_key_version` and timestamp evidence (LD-07), signed by the customer's KMS through a separate signer service that is mandatory for the `strong` profile and enforces the invariants of vault-and-ledger.md 2.5.2 (LD-01); write-once storage anchoring; offline `aegisq ledger verify` behind `experimental-ledger` in this workspace, which reports the eight result classes of 2.7.1 and never treats the first supplied checkpoint as a trust root (LD-03), reports tag verification as not performed and holds no raw tag key, with KMS-assisted tag verification in a separate authorized online subcommand (LD-06); `content_tag` absent from the first profile.
 
 Findings: LD-01, LD-02, LD-03, LD-04, LD-05, LD-06, LD-07  
-Depends on: W1-10; G-CRYPTO approval of C10 to C13 in vault-and-ledger.md; owner decision on "AegisQ requests signatures from a customer KMS"  
+Depends on: W1-10; G-CRYPTO approval of C10 to C13 in vault-and-ledger.md; owner decision on "AegisQ requests signatures from a customer KMS"; an answer to who creates the KMS-held MAC keys, since the vault comes only in W2  
 Gate: G-CRYPTO (proposal, not approved) and G-SEC (`ledger verify` parser, fuzz target)
 
-Acceptance: adversarial tests AT-08 to AT-10, AT-14 (epochs), AT-16, AT-20 and AT-21 of the P0a test plan; flipping one byte in a record, removing a middle interval or reordering records makes `ledger verify` exit 1; output labelled `UNREVIEWED`; the no-plaintext canary passes over every record.
+Acceptance: adversarial tests AT-08 (checkpoint counts), AT-09, AT-10, AT-14 (epochs), AT-16, AT-20, AT-21, AT-26 and AT-27 of the P0a test plan; flipping one byte in a record, removing a middle interval or reordering records makes `ledger verify` exit 1; output labelled `UNREVIEWED`; the no-plaintext canary passes over every record.
 
 #### W1-20-pseudonymization: Reversible session-scoped pseudonymization
 
@@ -626,14 +628,14 @@ Acceptance: adversarial tests AT-04 to AT-07, AT-18 and AT-19 of the P0a test pl
 
 | Id | Workstream | Owns | Depends on | Acceptance | Gate | Status | Findings |
 |---|---|---|---|---|---|---|---|
-| W2-01 | Vault CMK (AWS KMS, then Google Cloud KMS, Azure Key Vault) and the built-in store | Gateway repo `aegisq-vault` | W1-10 | No value-disclosure path in the admin API; rollback refused by the current-version check; KMS outage denies unwraps | G-CRYPTO (C1, C2), G-SEC (S1 to S4, S10) | Blocked on P0a and G-CRYPTO | VK-01, VK-02, VK-03, VK-06 |
-| W2-02 | Envelope encryption: AuthEnvelopedData, ML-KEM recipient per RFC 9629 and RFC 9936, KMS recipient profile, split-object manifest | `aegisq-vault` | W2-01 | Objects open with the reviewed profile; an object with a second recipient is reported as not shreddable by CMK destruction alone; CMS parser fuzzed | G-CRYPTO (C3 to C5), G-SEC (S5) | Blocked on G-CRYPTO | VK-01, VK-04, VK-05 |
+| W2-01 | Vault CMK (AWS KMS, then Google Cloud KMS, Azure Key Vault) and the built-in store | Gateway repo `aegisq-vault` | W1-10 | No value-disclosure path in the admin API; rollback refused by the current-version check; KMS outage denies unwraps; AT-28 | G-CRYPTO (C1, C2), G-SEC (S1 to S4, S10) | Blocked on P0a and G-CRYPTO | VK-01, VK-02, VK-03, VK-06 |
+| W2-02 | Envelope encryption: AuthEnvelopedData, ML-KEM recipient per RFC 9629 and RFC 9936, KMS recipient profile, split-object manifest | `aegisq-vault` | W2-01 | Objects open with the reviewed profile; an object with a second recipient is reported as not shreddable by CMK destruction alone; CMS parser fuzzed; AT-28 | G-CRYPTO (C3 to C5), G-SEC (S5) | Blocked on G-CRYPTO | VK-01, VK-04, VK-05 |
 | W2-03 | Rotation and crypto-shredding | `aegisq-vault` | W2-02 | Shred procedure destroys every recipient's key; shred events recorded; backups listed | G-CRYPTO (C6, C7) | Blocked on G-CRYPTO | VK-03 |
 | W2-04 | More wire APIs: Gemini, OpenAI Responses and Embeddings | Gateway repo | W1-10 | Unknown fields denied per API version; provider-executed features listed and denied by default | G-SEC | Blocked on P0a | none |
 | W2-05 | Attachments and ML detectors | Gateway repo | W1-12 | Bounds per format; C or C++ parsers out of process; ML detector timeouts yield the scope default class | G-SEC | Blocked on P0a | none |
 | W2-06 | RAG controls and embeddings | Gateway repo | W1-11, W2-05 | Filtering inside the vector query; no confidential or restricted text to external embedding APIs by default | G-SEC | Blocked on P0a | none |
 | W2-07 | `tokenize` (vault-backed, persistent) | `aegisq-vault`, gateway | W2-01 | No keyed or deterministic surrogate ships without approval | G-CRYPTO | Blocked on G-CRYPTO | PS-01, PS-05 |
-| W2-08 | Ledger erasure keys, recoverable blocks, export interface | Gateway repo, `aegisq-report` | W1-21, W2-01 | Subject erasure covers tagged principal fields; export schema published | G-CRYPTO (C7, C10) | Blocked on G-CRYPTO | LD-05, VK-03 |
+| W2-08 | Ledger erasure keys, recoverable blocks, export interface | Gateway repo, `aegisq-report` | W1-21, W2-01 | Subject erasure covers tagged principal fields; export schema published; AT-28 | G-CRYPTO (C7, C10) | Blocked on G-CRYPTO | LD-05, VK-03 |
 | W2-09 | Third inheritance level, readiness reports, policy signatures | `aegisq-policy`, CLI | W1-06 | Signatures behind a non-default feature until approved | G-SEC; G-CRYPTO for signatures | Inheritance and readiness buildable after W1-06; signatures blocked | none |
 | W2-10 | AIBOM depth: NuGet, model artefact files (pickle never loaded), binary-embedded endpoints | `aegisq-discovery` | W1-03 | Fuzz targets; canary test extended | G-SEC | Buildable (CLI track) | none |
 | W2-11 | Migration tracking and the IntelligenceOS interface | `aegisq-report` | W1-03 | `diff` over AIBOM and CBOM; documented JSON Lines formats only; no push from `scan` | G0 | Buildable (CLI track) | none |
