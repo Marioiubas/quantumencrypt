@@ -553,6 +553,9 @@ fn check_jar_findings(findings: &[Finding]) {
         assert_eq!(unredacted(e), None, "evidence is not redacted: {e:?}");
         let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
         match f.detector.as_str() {
+            // A key without a PEM header: a fixed text (`material::shapes`).
+            "pem.private-key" if !e.contains("-----BEGIN ") => assert!(private, "evidence {e:?}"),
+            "pem.private-key" if e.starts_with("base64 of ") => assert!(private && e.ends_with("PRIVATE KEY-----"), "evidence {e:?}"),
             "pem.private-key" => {
                 // The header line; from a binary member (binary::elf_pe),
                 // after `<section> at offset 0x<hex>: `, the section only in

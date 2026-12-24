@@ -1,9 +1,9 @@
 //! Certificates and key material.
 //!
 //! Safety rule: **what is labelled a private key is never decoded.** Private
-//! keys are recognised from their PEM, OpenSSH or PuTTY header alone, or, in
-//! DER, from the tags of their outer structure, and only the header or the
-//! format's name is recorded. Certificates and public keys are parsed fully,
+//! keys are recognised from their PEM, OpenSSH or PuTTY header alone, in DER
+//! from the tags of their outer structure, or by another shape ([`shapes`]),
+//! and only the header or the format's name is recorded. Certificates and public keys are parsed fully,
 //! since they are public by design. A private key under a public label
 //! (`BEGIN CERTIFICATE`) has to be decoded to tell; it is then reported as a
 //! private key, and nothing of its content is kept either.
@@ -15,6 +15,10 @@ use aegisq_core::{AssetKind, CertificateInfo, Finding, KeyMaterialKind, Location
 use base64::Engine;
 use std::sync::LazyLock;
 use x509_parser::prelude::*;
+
+mod shapes;
+
+pub(crate) use shapes::{read_openpgp, read_other_keys};
 
 fn loc(path: &str, line: usize) -> Location {
     Location { path: path.to_string(), line: Some(line) }
@@ -197,6 +201,71 @@ fn pem_label(rest: &str) -> Option<&str> {
     (end > 0).then(|| &rest[..end])
 }
 
+/// How five dashes, the space of a header, and the joint of a string literal
+/// in two parts can be written.
+macro_rules! dashes {
+    () => {
+        r"(?:-|\\+u002[dD]|\\+x2[dD]|&#45;|%2[dD]){5}"
+    };
+}
+macro_rules! joint {
+    () => {
+        r#"(?:["'`][ \t\r\n+.,&\\]{0,80}[bBrRuUfF]{0,2}["'`])"#
+    };
+}
+
+/// The start of a PEM header, up to its label: as written, and as it is in a
+/// literal in two parts, an escape, a URL or HTML.
+static HEADER: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(concat!(dashes!(), joint!(), "?BEGIN", joint!(), "?(?: |%20|\\+)", joint!(), "?")).unwrap());
+
+/// Whether there is a PEM header in `text`, however it is written.
+pub(crate) fn has_pem_header(text: &str) -> bool {
+    text.contains("BEGIN") && HEADER.is_match(text)
+}
+
+/// The label after a header's start and the length it is written in, dashes
+/// included.
+enum Label {
+    Plain(String, usize),
+    /// One that ends as a private key's does.
+    Odd,
+    /// No label: a pattern for headers, or words about one.
+    None,
+}
+
+fn read_label(rest: &str) -> Label {
+    static LABEL: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let part = concat!(r"(?:[A-Za-z0-9 _/.#+\x{80}-\x{10FFFF}-]|%20|", joint!(), ")+?");
+        regex::Regex::new(&format!("^(?P<label>{part}){}", dashes!())).unwrap()
+    });
+    static JOINT: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(joint!()).unwrap());
+    if let Some(label) = pem_label(rest) {
+        return Label::Plain(label.into(), label.len() + "-----".len());
+    }
+    let head = &rest[..(0..=rest.len().min(1024)).rev().find(|&i| rest.is_char_boundary(i)).unwrap_or(0)];
+    let Some(c) = LABEL.captures(head) else { return Label::None };
+    let label = JOINT.replace_all(&c["label"], "").replace("%20", " ").replace('+', " ");
+    if pem_label(&format!("{label}-----")) == Some(&label) {
+        Label::Plain(label, c[0].len())
+    } else if label.ends_with("PRIVATE KEY") {
+        Label::Odd
+    } else {
+        Label::None
+    }
+}
+
+/// Whether data follows a header whose label is none AegisQ knows how to
+/// read: its closing dashes, and base64 at once after them.
+fn data_follows(rest: &str) -> bool {
+    static DATA: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let end = r#"\\+[nrt]|\\+[ux0]*[aAdD]|%0[aAdD]|&#1[03];|<br */?>|["'`][bBrRuUfF]{0,2}["'`]|[^A-Za-z0-9]"#;
+        regex::Regex::new(&format!("^[^\r\n]{{1,200}}?{}(?:{end}){{0,80}}[A-Za-z0-9+/]{{32}}", dashes!())).unwrap()
+    });
+    let end = (0..=rest.len().min(1024)).rev().find(|&i| rest.is_char_boundary(i)).unwrap_or(0);
+    DATA.is_match(&rest[..end])
+}
+
 /// The text of a PEM block's body as base64: without line ends, also when
 /// they are written as escapes, without the quotes and operators of a
 /// literal in parts, comment signs, NUL bytes and backslashes.
@@ -217,6 +286,13 @@ fn has_data(body: &str, closed: bool) -> bool {
         .any(|run| run.len() >= min && run.bytes().any(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
 }
 
+/// Whether there may be a key in an SSH public key file: anything but
+/// comments and words.
+pub(crate) fn may_hold_key(text: &str) -> bool {
+    text.contains(|c: char| (c.is_control() && !c.is_whitespace()) || c == char::REPLACEMENT_CHARACTER)
+        || text.lines().any(|l| !l.trim_start().starts_with('#') && has_data(l, true))
+}
+
 /// [`scan_pem_text`], with what was not read. One pass: a block ends at its
 /// END line or at the next header, so a header that is only mentioned hides
 /// nothing.
@@ -233,15 +309,22 @@ pub(crate) fn read_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Read
     // Newlines before `counted`, counted on from the previous block, not
     // from the start of the text for every block (quadratic; AQ-16).
     let (mut counted, mut newlines) = (0usize, 0usize);
-    let mut next = text.find(BEGIN);
-    while let Some(start) = next {
-        let after = start + BEGIN.len();
-        next = text[after..].find(BEGIN).map(|i| i + after);
+    let mut headers = HEADER.find_iter(text).map(|m| (m.start(), m.end())).peekable();
+    while let Some((start, after)) = headers.next() {
+        let next = headers.peek().map(|n| n.0);
         read.blocks += 1;
-        let Some(label) = pem_label(&text[after..]) else {
-            read.unread += 1;
-            continue;
+        let (label, written) = match read_label(&text[after..]) {
+            Label::Plain(label, written) => (label, written),
+            // The header is there, and the key with it: only its label can
+            // not be shown.
+            Label::Odd if data_follows(&text[after..next.unwrap_or(text.len())]) => ("(label not shown) PRIVATE KEY".to_string(), 0),
+            Label::Odd | Label::None => {
+                read.unread += 1;
+                read.unread_data += usize::from(data_follows(&text[after..next.unwrap_or(text.len())]));
+                continue;
+            }
         };
+        let label = label.as_str();
         if found.iter().map(Vec::len).sum::<usize>() >= MAX_FINDINGS {
             read.unread += 1;
             read.unread_data += 1;
@@ -259,7 +342,7 @@ pub(crate) fn read_pem_text(path: &str, text: &str, now: OffsetDateTime) -> Read
             "RSA PUBLIC KEY" => Some(3),
             _ => None,
         };
-        let body_start = after + label.len() + "-----".len();
+        let body_start = after + written;
         let limit = next.unwrap_or(text.len());
         // A header inside the label's own dashes leaves no body.
         let body = text.get(body_start..limit).unwrap_or_default();
@@ -369,42 +452,6 @@ fn private_key(path: &str, line: usize, prefix: &str, header: &str) -> Finding {
     Finding::new(kind, algo, Usage::Unknown, loc(path, line), "pem.private-key").with_evidence(header).with_note(NOT_READ)
 }
 
-/// The headers of private keys that are not PEM: PuTTY's own format, and the
-/// one of ssh.com, at the start of a line.
-static OTHER_PRIVATE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
-        r"(?m)^[ \t]*(?:(?P<putty>PuTTY-User-Key-File-[0-9]): *(?P<type>[a-z0-9@.-]{1,64})|---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----)",
-    )
-    .unwrap()
-});
-
-/// Private keys in PuTTY's and ssh.com's formats: header only.
-pub(crate) fn scan_other_private_keys(path: &str, text: &str) -> Vec<Finding> {
-    if !text.contains("PuTTY-User-Key-File-") && !text.contains("---- BEGIN SSH2 ") {
-        return vec![];
-    }
-    let (mut counted, mut newlines) = (0usize, 0usize);
-    let mut out = Vec::new();
-    for c in OTHER_PRIVATE.captures_iter(text).take(MAX_FINDINGS) {
-        let start = c.get(0).map_or(0, |m| m.start());
-        newlines += text.as_bytes()[counted..start].iter().filter(|&&b| b == b'\n').count();
-        counted = start;
-        let ty = c.name("type").and_then(|t| ssh_authority_type(t.as_str().as_bytes()));
-        let algorithm = ty.and_then(|t| if t == "ssh-rsa" { Some(alg::rsa(None)) } else { alg::identify(t) });
-        let (format, header) = match c.name("putty") {
-            Some(p) => ("PuTTY", p.as_str()),
-            None => ("ssh.com", "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----"),
-        };
-        let kind = AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, format: format.into() };
-        out.push(
-            Finding::new(kind, algorithm, Usage::Unknown, loc(path, newlines + 1), "pem.private-key")
-                .with_evidence(header)
-                .with_note(NOT_READ),
-        );
-    }
-    out
-}
-
 /// Size of the modulus in a DER `RSAPublicKey` (PKCS#1). `None` if it does
 /// not decode, or its modulus is empty, zero or negative. The bits are
 /// counted here: `RSAPublicKey::key_size` gives 2040 for a modulus of 2047.
@@ -474,6 +521,13 @@ pub(crate) fn starts_as_der(bytes: &[u8]) -> bool {
 /// Whether a file of `bytes` is DER: one sequence, or a longer one's start.
 pub(crate) fn is_der(bytes: &[u8]) -> bool {
     starts_as_der(bytes) && (bytes[1] > 0x80 || der_object(bytes).is_some_and(|o| o.len == bytes.len()))
+}
+
+/// Whether `bytes` start as a sequence of indefinite length (BER), with a
+/// number, an object identifier or a sequence in it. OpenSSL reads keys and
+/// PKCS#7 and PKCS#12 files in this form; AegisQ does not.
+pub(crate) fn is_ber(bytes: &[u8]) -> bool {
+    matches!(bytes, [0x30, 0x80, 0x02 | 0x06 | 0x30, ..])
 }
 
 /// The format and algorithm of a private key in DER, from the tags of its
@@ -818,11 +872,17 @@ pub fn scan_ssh_public_keys(path: &str, text: &str) -> Vec<Finding> {
 /// were not read, or not in full: a key, a certificate or its signature is
 /// damaged or has bytes after its end, a type or a signature's algorithm is
 /// not one AegisQ knows, or an RSA type is named and the key data is missing.
+/// After [`MAX_FINDINGS`] findings no line is read any more; each one for a
+/// key counts as not read.
 pub(crate) fn read_ssh_public_keys(path: &str, text: &str) -> (Vec<Finding>, usize) {
     let rsa = |w: &str| w.strip_suffix(SSH_CERT).unwrap_or(w) == "ssh-rsa";
     let (mut out, mut unread) = (Vec::new(), 0);
     for (i, line) in text.lines().enumerate() {
         if line.trim_start().starts_with('#') {
+            continue;
+        }
+        if out.len() >= MAX_FINDINGS {
+            unread += usize::from(SSH_ANY.is_match(line));
             continue;
         }
         let (found, read) = ssh_line(line, &loc(path, i + 1));
@@ -1305,6 +1365,90 @@ mod tests {
         let (f, _) = scan("k.txt", format!("-----BEGIN {label} PRIVATE KEY-----").as_bytes());
         assert_eq!(f.len(), 1);
         assert!(!format!("{f:?}").contains(&label[..8]), "{f:?}");
+    }
+
+    /// U1b-9: a key file in which nothing was found was counted only if it
+    /// holds a NUL byte.
+    #[test]
+    fn a_key_file_that_nothing_could_read_is_counted() {
+        use base64::engine::general_purpose::STANDARD;
+        let raw: Vec<u8> = (1..=32).map(|i| i * 7).collect();
+        let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        let base64 = STANDARD.encode(&raw);
+        let certificate = STANDARD.encode(to_der(&certificate("root-ca")));
+        let exts = "pem der cer crt cert ca csr crl key priv pub p7b p7c p8 pk8 p12 pfx ppk";
+        for ext in exts.split(' ') {
+            for content in [
+                &raw[..],
+                hex.as_bytes(),
+                base64.as_bytes(),
+                certificate.as_bytes(),
+                b"untrusted comment: key\nRWRTY0IyAAAAAAAAAAAAAAAAAA\n",
+            ] {
+                let (f, stats) = scan(&format!("server.{ext}"), content);
+                assert_eq!((f.len(), stats.skipped_unreadable, stats.not_recognised), (0, 1, 0), "{ext} {content:?}");
+            }
+            let (_, stats) = scan(&format!("empty.{ext}"), b" \n");
+            assert_eq!(stats.skipped_unreadable, usize::from(matches!(ext, "der" | "cer" | "crt" | "cert")), "{ext}");
+        }
+        assert_eq!(scan("k.key", b"words").1.skipped_unreadable, 1);
+        // Read, or not the name of a key file.
+        for (name, content) in [("k.key", "-----BEGIN PRIVATE KEY-----\n"), ("k.txt", base64.as_str()), ("k.pub", "# words\n")] {
+            assert_eq!(scan(name, content.as_bytes()).1.skipped_unreadable, 0, "{name}");
+        }
+        // BER, under any name.
+        let ber = [&[0x30, 0x80, 2, 1, 0, 0x30, 0x80, 6, 3, 0x2b, 0x65, 0x70, 0, 0, 4, 34, 4, 32][..], &raw, &[0, 0]].concat();
+        assert_eq!(scan("k", &ber).1.skipped_unreadable, 1);
+    }
+
+    /// U1b-11: headers in other spellings gave nothing, not even a count.
+    #[test]
+    fn a_header_in_another_spelling_is_found_or_counted() {
+        let body = "TUlJQ1RFU1RPTkxZbm90YWtleW5vdGFrZXlub3Rha2V5";
+        for (name, text, format) in [
+            ("uml.txt", format!("text\n-----BEGIN M\u{dc} PRIVATE KEY-----\n{body}\n"), "(label not shown)"),
+            ("k.py", format!("K = (\"-----BEGIN \" + \"PRIVATE KEY-----\\n\"\n  \"{body}\")\n"), "PKCS#8"),
+            ("k.py", format!("K = (\"-----BEGIN RSA\"\n     \" PRIVATE KEY-----\\n{body}\")\n"), "PKCS#1 RSA"),
+            ("k.js", format!("k = '-----' + 'BEGIN' + ' EC PRIVATE KEY-----' + '{body}'\n"), "SEC1 EC"),
+            ("k.json", format!("{{\"k\":\"\\u002d\\u002d\\u002d\\u002d\\u002dBEGIN PRIVATE KEY-----\\n{body}\"}}"), "PKCS#8"),
+            ("k.json", format!("{{\"k\":\"\\u002d----BEGIN PRIVATE KEY----\\u002d\\n{body}\"}}"), "PKCS#8"),
+            ("k.html", format!("&#45;----BEGIN PRIVATE KEY-----&#10;{body}"), "PKCS#8"),
+            ("k.txt", format!("key=-----BEGIN%20ENCRYPTED%20PRIVATE%20KEY-----%0A{body}"), "PKCS#8 (encrypted)"),
+            ("k.txt", format!("key=-----BEGIN+PRIVATE+KEY-----%0A{body}"), "PKCS#8"),
+        ] {
+            let (f, stats) = scan(name, text.as_bytes());
+            assert_eq!((private(&f), stats.skipped_unreadable), (1, 0), "{text}");
+            assert_eq!(f[0].name(), format!("private key ({format})"), "{text}");
+            assert!(!format!("{f:?}").contains(&body[..12]) && !format!("{f:?}").contains('\u{dc}'), "{f:?}");
+        }
+        // A certificate split this way is read like any other.
+        let cert = certificate("legacy-partner").replacen("-----BEGIN CERTIFICATE-----", "\"-----BEGIN \" + \"CERTIFICATE-----\\n\"", 1);
+        assert_eq!(scan("c.py", cert.as_bytes()).0.len(), 1);
+        // Another label with data after it counts; words, patterns and a
+        // label that is put together at run time do not.
+        for (text, unread) in [
+            (format!("-----BEGIN M\u{dc}LL-----\n{body}\n"), 1),
+            (format!("-----BEGIN <kind>-----\n{body}\n"), 1),
+            (format!("re.compile('-----BEGIN [A-Z ]+ PRIVATE KEY-----')\nX = '{body}'\n"), 0),
+            (format!("s = '-----BEGIN ' + label + ' PRIVATE KEY-----'\nX = '{body}'\n"), 0),
+            ("text -----BEGIN \u{2026} PRIVATE KEY----- text\n".into(), 0),
+        ] {
+            let (f, stats) = scan("k.txt", text.as_bytes());
+            assert_eq!((f.len(), stats.skipped_unreadable), (0, unread), "{text}");
+        }
+    }
+
+    /// U1b-12: 1.9 MiB of public keys gave 240 MiB of reports.
+    #[test]
+    fn ssh_public_keys_past_the_limit_are_counted() {
+        let key = [&[0, 0, 0, 11][..], b"ssh-ed25519", &[0, 0, 0, 32], &[7; 32]].concat();
+        let line = format!("ssh-ed25519 {}\n", base64::engine::general_purpose::STANDARD.encode(key));
+        for name in ["x.pub", "authorized_keys", "known_hosts"] {
+            let (f, stats) = scan(name, line.repeat(MAX_FINDINGS).as_bytes());
+            assert_eq!((f.len(), stats.skipped_unreadable), (MAX_FINDINGS, 0));
+            let (f, stats) = scan(name, line.repeat(20_000).as_bytes());
+            assert_eq!((f.len(), stats.skipped_unreadable), (MAX_FINDINGS, 1));
+        }
     }
 
     #[test]
