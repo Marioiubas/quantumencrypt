@@ -23,13 +23,15 @@ Options:
       --min-priority <MIN_PRIORITY>
           Hide findings below this priority in text output [default: low]
       --fail-on <FAIL_ON>
-          Exit with status 1 if any finding is at or above this priority. For `scan`, also if the scan is incomplete (see --allow-incomplete)
+          Exit with status 1 if any finding is at or above this priority, or if the scan or probe is incomplete (see --allow-incomplete)
   -c, --config <CONFIG>
           Policy file. `scan` defaults to <path>/aegisq.toml when present
       --data-lifetime <DATA_LIFETIME>
           Override the default data confidentiality lifetime X (years)
       --migration-years <MIGRATION_YEARS>
           Override the default migration time Y (years)
+      --subject <NAME>
+          The name of what is scanned, for the report (for example the repository). Without it, the report has the name of the scanned directory, file or image, which another system can share
       --exclude <EXCLUDE>
           Exclude paths matching this glob (relative to the scan root). Repeatable
       --include-vendored

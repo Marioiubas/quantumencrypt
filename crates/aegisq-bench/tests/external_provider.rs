@@ -361,7 +361,9 @@ fn an_error_answer_fails_and_an_unsupported_answer_skips() {
 
 /// Answers the handshake, and every later request with the text of
 /// `answer(id)`, which need not be what a JSON library would write.
-struct Raw(fn(u64) -> String);
+struct Raw(RawAnswer);
+
+type RawAnswer = fn(u64) -> String;
 
 impl Transport for Raw {
     fn exchange(&mut self, request: &str) -> Result<String, String> {
@@ -379,7 +381,7 @@ impl Transport for Raw {
 /// be a list (U78b-10). The error does not repeat the line.
 #[test]
 fn an_answer_has_one_reading() {
-    let answers: [(&str, fn(u64) -> String); 4] = [
+    let answers: [(&str, RawAnswer); 4] = [
         ("an output twice", |id| format!(r#"{{"id":{id},"ok":true,"outputs":{{"secret-x":"00","secret-x":"01"}}}}"#)),
         ("a field twice", |id| format!(r#"{{"id":{id},"unsupported":true,"reason":"secret-x","reason":"secret-y"}}"#)),
         ("a list", |id| format!(r#"[{id},null,null,true,"secret-x",null]"#)),
