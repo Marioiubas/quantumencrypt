@@ -28,6 +28,8 @@ use crate::ast;
 use crate::source::Lang;
 use aegisq_core::{AiAsset, AiKind};
 
+const OTHER_FORMAT: &str = "names MCP servers in a format AegisQ does not read; they are not listed";
+
 /// The AI assets of one file's text, by every AI rule that applies to it.
 /// `file_name` is the last path component; `rel_path` is reported. `source`
 /// says the file is source code (endpoint and model rules read its string
@@ -53,6 +55,9 @@ pub fn scan_text(
     let mcp_found = mcp::scan_file(file_name, rel_path, text, &mut w);
     if source {
         out.extend(endpoint::scan_source(rel_path, text, analysis, &mut w));
+        if matches!(lang, Some(Lang::Python | Lang::Js)) && mcp::named_in_source(text) {
+            w.push(OTHER_FORMAT.into());
+        }
         if let Some(lang) = lang {
             out.extend(callsite::scan_source(lang, rel_path, text, analysis));
         }
@@ -70,7 +75,7 @@ pub fn scan_text(
             None => {
                 let (named, as_key) = mcp::named_in_other_format(text);
                 if as_key {
-                    w.push("names MCP servers in a format AegisQ does not read; they are not listed".into());
+                    w.push(OTHER_FORMAT.into());
                 }
                 !named
             }
@@ -87,6 +92,8 @@ pub fn scan_text(
             more.retain(|m| !w.contains(m));
             w.extend(more);
         }
+    } else if matches!(ext.as_deref(), Some("md" | "mdc" | "markdown")) && mcp::named_in_front_matter(text) {
+        w.push(OTHER_FORMAT.into());
     }
     // The MCP reader gives only the inline credentials that the text rules
     // do not recognise, so none is there twice.
@@ -117,12 +124,18 @@ pub fn scan_notebook(
     let mut w = Vec::new();
     let mut out = endpoint::scan_source(rel_path, code, analysis, &mut w);
     out.extend(callsite::scan_source(lang, rel_path, code, analysis));
+    if matches!(lang, Lang::Python | Lang::Js) && mcp::named_in_source(code) {
+        w.push(OTHER_FORMAT.into());
+    }
     for a in &mut out {
         a.location.line = a.location.line.map(|l| lines.get(l.wrapping_sub(1)).copied().unwrap_or(l));
     }
     warnings.extend(w.into_iter().map(|m| format!("{rel_path}: {m}")));
     out
 }
+
+#[cfg(test)]
+mod route_and_server_tests;
 
 #[cfg(test)]
 mod tests {

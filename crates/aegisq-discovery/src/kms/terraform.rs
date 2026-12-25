@@ -29,15 +29,22 @@
 //! that are written in the expression, or in a local or the default of a
 //! variable of the same file that it names, are reported as possible ones, at
 //! medium confidence: a file of values or a caller can set another
-//! ([`values`]). Names of other files are not looked up.
+//! ([`values`]). Names of other files are not looked up. What is read for that
+//! is limited for each file; when it is not enough, a warning says so and the
+//! scan is incomplete. A key whose spec is missing, given twice or not known to
+//! AegisQ is reported without an algorithm, and also counts as not analysed.
 //!
 //! Not covered: a key that a module creates (its files are read where they
 //! are in the tree, but its inputs are not followed; a call that sets one of
 //! [`MODULE_SPECS`], or may do so through a local of another file or a text
 //! that a function decodes, counts as not analysed), and resources of other
-//! types. A module input that is a variable (`keys = var.keys`) counts only
-//! when its name or the variable's default in the same file says that it is a
-//! key spec.
+//! types: one that sets a key spec by the name of an argument
+//! ([`MODULE_SPECS`]) or by its value (`RSA_2048`) counts as not analysed, any
+//! other is not mentioned. A module input that is a variable
+//! (`keys = var.keys`) counts only when its name or the variable's default in
+//! the same file says that it is a key spec; one that comes from another
+//! module or from `each` of a value in another file does not count. Nor does an
+//! `.hcl` file that sets a key by `algorithm` or `key_type` alone.
 //! Variable values (`*.tfvars`), Terragrunt and Terraform Stacks files and
 //! `terraform show -json` output are not read and count as not analysed
 //! ([`unread_input`], [`unread_text`]).
@@ -58,12 +65,14 @@
 //! missing one is unknown there and never the provider's default. State shows
 //! the version template of a Google key; when that is post-quantum and state
 //! has no version of the key, the versions may be classical, and the scan
-//! counts as incomplete.
+//! counts as incomplete. A version template in a configuration file gets a note
+//! that says the same and leaves the scan complete: the file declares the key
+//! as it is to be, not as it is.
 //!
 //! Parse errors become a warning that names the line and column only, never
 //! the offending text.
 
-mod values;
+pub(super) mod values;
 
 use self::values::{Names, Node, Scope};
 use super::Outcome;
@@ -131,7 +140,7 @@ const MODULE_SPECS: [&str; 5] = ["key_spec", "customer_master_key_spec", "key_al
 /// Arguments that are the spec of a key in some modules (Azure's take a map
 /// of keys with these) and something else in others (`key_type = "HASH"`):
 /// they count unless their value can be no part of a key spec.
-const MODULE_SHARED: [&str; 3] = ["key_type", "key_size", "curve"];
+const MODULE_SHARED: [&str; 5] = ["key_type", "key_size", "key_length", "key_bits", "curve"];
 
 /// The largest number kept as a key size; no provider takes a larger one.
 const MAX_SIZE: u64 = 65_536;
@@ -477,7 +486,9 @@ fn variants<B>(
     } else {
         out.push(with(vec![None; allowed.len()]));
     }
-    out.into_iter().flat_map(possible_variants).flat_map(contradicted).collect()
+    // Each block can have many possible values: more than are reported are not
+    // even made.
+    out.into_iter().flat_map(possible_variants).flat_map(contradicted).take(MAX_RESOURCES + 1).collect()
 }
 
 /// At most this many variants are made of the possible values of one
@@ -578,7 +589,7 @@ pub(crate) fn scan(file_name: &str, rel_path: &str, text: &str, session: &mut Se
     let json = file_name.to_ascii_lowercase().ends_with(".json");
     let read = if is_override(file_name) { Read::Override } else { Read::Config };
     let declared = if json { declared_in_json(text, read) } else { parse_hcl(text, read) };
-    let Source { declared, module_specs, undecided } = match declared {
+    let Source { declared, module_specs, undecided, other_types, cut } = match declared {
         Ok(source) => source,
         Err((line, column)) => {
             let what = if json { "JSON" } else { "HCL" };
@@ -609,12 +620,61 @@ pub(crate) fn scan(file_name: &str, rel_path: &str, text: &str, session: &mut Se
             ),
         );
     }
+    if other_types > 0 {
+        unread = true;
+        session.warn(
+            rel_path,
+            format_args!("{other_types} resource(s) of a type that is not read set a key spec, so these keys are not reported"),
+        );
+    }
+    if cut {
+        unread = true;
+        session.warn(
+            rel_path,
+            "the expressions of this file name each other more often or more deeply than is followed: \
+             a possible key spec may be missing, and a module call counts where that is not known",
+        );
+    }
     if declared.len() > MAX_RESOURCES {
         unread = true;
         session.warn(rel_path, format_args!("more than {MAX_RESOURCES} key resources; the rest are not reported"));
     }
-    let findings = declared.iter().take(MAX_RESOURCES).map(|d| finding(rel_path, d)).collect();
+    let mut unknown = Unknown::default();
+    let findings = declared.iter().take(MAX_RESOURCES).map(|d| unknown.finding(rel_path, d)).collect();
+    unread |= unknown.warn(rel_path, session);
     Outcome { scanned: Some(Scanned { kind: KIND, findings }), unread }
+}
+
+/// Counts the keys that are reported with a spec that is not known: it is
+/// missing, given more than once, no name of a spec, or one that the name table
+/// does not have. Those set by an expression are counted by
+/// [`Source::undecided`]; what a replica has is said of its primary key.
+#[derive(Default)]
+struct Unknown(usize);
+
+impl Unknown {
+    fn finding(&mut self, rel_path: &str, d: &Declared) -> Finding {
+        let f = finding(rel_path, d);
+        let spec = |a: &str| matches!(a.rsplit('.').next(), Some("key_spec" | "customer_master_key_spec" | "algorithm" | "key_type"));
+        let set = || d.attrs.iter().any(|(a, _)| spec(a));
+        let expression = || !d.possible.is_empty() || d.attrs.iter().any(|(a, v)| spec(a) && *v == Value::Expression);
+        let replica = allowed_attrs(d.rtype).is_some_and(|(_, attrs)| attrs.is_empty());
+        // What an override file does not set is set, and counted, beside it.
+        let elsewhere = replica || (d.source == Read::Override && !set());
+        self.0 += usize::from(f.algorithm.is_none() && !elsewhere && !expression());
+        f
+    }
+
+    /// Whether there were any.
+    fn warn(&self, rel_path: &str, session: &mut Session) -> bool {
+        if self.0 > 0 {
+            session.warn(
+                rel_path,
+                format_args!("the key spec of {} key(s) is missing, unclear or not one that AegisQ knows, so it is not classified", self.0),
+            );
+        }
+        self.0 > 0
+    }
 }
 
 /// What a configuration file declares.
@@ -624,6 +684,11 @@ struct Source {
     module_specs: usize,
     /// Resources whose key spec is an expression ([`Variant::undecided`]).
     undecided: usize,
+    /// Resources of types that are not read that set a key spec
+    /// ([`values::names_a_spec`]).
+    other_types: usize,
+    /// Not every name in an expression was followed ([`Names::cut`]).
+    cut: bool,
 }
 
 impl Source {
@@ -646,44 +711,15 @@ impl Source {
 /// An HCL file, or the line and column of the error.
 fn parse_hcl(text: &str, read: Read) -> Result<Source, (usize, usize)> {
     let body = hcl::edit::parser::parse_body(text).map_err(|e| (e.location().line(), e.location().column()))?;
-    let names = Names::of_body(&body);
-    let sets_spec = |b: &Body| b.attributes().any(|a| names.sets_spec(a.key.as_str(), Node::Expr(&a.value)));
-    let module_specs = body.get_blocks("module").filter(|b| sets_spec(&b.body)).count();
-    let mut out = Source { declared: Vec::new(), module_specs, undecided: 0 };
+    let names = Names::of_body(&body, text.len());
+    let mut module_specs = 0;
+    for b in body.get_blocks("module") {
+        module_specs += usize::from(b.body.attributes().any(|a| names.sets_spec(a.key.as_str(), Node::Expr(&a.value))));
+    }
+    let mut out = Source { declared: Vec::new(), module_specs, undecided: 0, other_types: 0, cut: false };
     declared_in(&body, &names, text, read, &mut out);
+    out.cut = names.cut();
     Ok(out)
-}
-
-/// Whether the argument `name` of a module call, with this value of its own
-/// (`None`: a list, an object or `null`), sets the spec of a key. The value
-/// decides too: a name AegisQ does not know that is given `RSA_2048` does.
-fn module_spec(name: &str, value: Option<&Value>) -> bool {
-    let lower = name.to_ascii_lowercase();
-    if MODULE_SPECS.iter().any(|s| lower.ends_with(s)) {
-        return true;
-    }
-    // Free text, which may well name a spec, sets none.
-    if lower.ends_with("description") {
-        return false;
-    }
-    let shared = MODULE_SHARED.iter().any(|s| lower.ends_with(s));
-    match value {
-        Some(Value::Name(n)) => {
-            // The name of a spec, or in a shared argument of a part of one.
-            let spec = [KmsProvider::Aws, KmsProvider::Gcp].iter().any(|p| kms_names::identify(*p, n).is_some());
-            let part = || {
-                kms_names::identify(KmsProvider::Azure, n).is_some()
-                    || kms_names::identify(KmsProvider::TerraformTls, n).is_some()
-                    || kms_names::azure_key("EC", None, Some(n)).is_some()
-                    || kms_names::tls_private_key("ECDSA", None, Some(n)).is_some()
-                    || n.parse::<u64>().is_ok_and(|n| (1..=MAX_SIZE).contains(&n))
-            };
-            spec || (shared && part())
-        }
-        Some(Value::Int(n)) => shared && (1..=MAX_SIZE).contains(n),
-        Some(Value::Expression) => shared,
-        _ => false,
-    }
 }
 
 /// Whether a block of this type declares a key. An `ephemeral` one is made
@@ -697,7 +733,13 @@ fn declared_in<'a>(body: &'a Body, names: &Names<'a>, text: &str, read: Read, ou
     let mut lines = Lines::new(text);
     for block in body.blocks().filter(|b| declares(b.ident.as_str())) {
         let [rtype, name] = block.labels.as_slice() else { continue };
-        let Some((rtype, allowed)) = allowed_attrs(label(rtype)).filter(|(t, _)| *t != GOOGLE_VERSION) else { continue };
+        let Some((rtype, allowed)) = allowed_attrs(label(rtype)) else {
+            out.other_types += usize::from(other_spec(&block.body));
+            continue;
+        };
+        if rtype == GOOGLE_VERSION {
+            continue;
+        }
         let line = block.span().map(|s| lines.line_of(s.start));
         let each = for_each("each", &block.body);
         let value = |body: &'a Body, attr: &str, made: Option<Scope<'a>>| {
@@ -716,6 +758,19 @@ fn declared_in<'a>(body: &'a Body, names: &Names<'a>, text: &str, read: Read, ou
             return;
         }
     }
+}
+
+/// Whether a resource of a type that is not in [`ALLOWED`] sets the spec of a
+/// key, itself or in a block of it (`aws_acm_certificate.key_algorithm`). The
+/// parser caps how deep blocks nest.
+fn other_spec(body: &Body) -> bool {
+    body.attributes().any(|a| values::names_a_spec(a.key.as_str(), expression_value(&a.value).as_ref()))
+        || body.blocks().any(|b| other_spec(&b.body))
+}
+
+/// [`other_spec`] in JSON, where a block is an object or a list of them.
+fn json_other_spec(attrs: &[(String, Json)]) -> bool {
+    attrs.iter().any(|(k, v)| values::names_a_spec(k, v.value(true).as_ref()) || v.objects().into_iter().any(|m| json_other_spec(m)))
 }
 
 /// What the `for_each` of a block goes through, under the name that stands
@@ -874,8 +929,8 @@ impl<'de> Visitor<'de> for Seed {
     fn visit_i64<E: Error>(self, _: i64) -> Result<Json, E> {
         Ok(Json::Other)
     }
-    fn visit_f64<E: Error>(self, _: f64) -> Result<Json, E> {
-        Ok(Json::Other)
+    fn visit_f64<E: Error>(self, n: f64) -> Result<Json, E> {
+        Ok(whole(n).map_or(Json::Other, Json::Int))
     }
     fn visit_str<E: Error>(self, s: &str) -> Result<Json, E> {
         // Configuration keeps its templates whole: what they name is looked
@@ -901,6 +956,12 @@ impl<'de> Visitor<'de> for Seed {
         }
         Ok(Json::Map(out))
     }
+}
+
+/// `2048.0` and `2.048e3` are the whole number 2048 to Terraform, and to every
+/// other reader of JSON that has one type of number. Larger ones are no size.
+pub(super) fn whole(n: f64) -> Option<u64> {
+    (n.fract() == 0.0 && (0.0..=MAX_SIZE as f64).contains(&n)).then_some(n as u64)
 }
 
 /// The longest JSON string kept: a value over [`MAX_NAME`] is dropped later,
@@ -948,6 +1009,12 @@ fn json_attribute<'a>(attrs: &'a [(String, Json)], name: &str, possible: Option<
     one(values.filter_map(|v| Some(or_possible(v.value(templates)?, || possible.map_or(Vec::new(), |p| p(v))))))
 }
 
+/// [`json_attribute`] in configuration, with the values that an expression can
+/// have.
+fn json_expression<'a>(attrs: &'a [(String, Json)], attr: &str, rtype: &str, names: &Names<'a>, scopes: &[Scope<'a>]) -> Option<Value> {
+    json_attribute(attrs, attr, Some(&|v| names.possible(rtype, attr, Node::Json(v), scopes)))
+}
+
 /// The blocks at `path` in `attrs`, as [`nested`] finds them in HCL.
 fn json_nested<'a>(attrs: &'a [(String, Json)], path: &'static str) -> Vec<Nested<&'a [(String, Json)], Scope<'a>>> {
     fn named<'a, 'n>(attrs: &'a [(String, Json)], name: &'n str) -> impl Iterator<Item = &'a Vec<(String, Json)>> + use<'a, 'n> {
@@ -985,21 +1052,25 @@ fn declared_in_json(text: &str, read: Read) -> Result<Source, (usize, usize)> {
     }
     let modules = top.objects().into_iter().flatten().filter(|(k, _)| k == "module").flat_map(|(_, v)| v.objects());
     let calls = modules.flatten().flat_map(|(_, call)| call.objects());
-    let names = Names::of_json(&top);
+    let names = Names::of_json(&top, text.len());
     let module_specs = calls.filter(|call| call.iter().any(|(k, v)| names.sets_spec(k, Node::Json(v)))).count();
-    let mut out = Source { declared: Vec::new(), module_specs, undecided: 0 };
+    let mut out = Source { declared: Vec::new(), module_specs, undecided: 0, other_types: 0, cut: false };
     let blocks = top.objects().into_iter().flatten().filter(|(k, _)| declares(k)).flat_map(|(_, v)| v.objects());
     for (rtype, named) in blocks.flatten() {
-        let Some((rtype, allowed)) = allowed_attrs(rtype).filter(|(t, _)| *t != GOOGLE_VERSION) else { continue };
+        let Some((rtype, allowed)) = allowed_attrs(rtype) else {
+            let bodies = named.objects().into_iter().flatten().flat_map(|(_, b)| b.objects());
+            out.other_types += bodies.filter(|b| json_other_spec(b)).count();
+            continue;
+        };
+        if rtype == GOOGLE_VERSION {
+            continue;
+        }
         for (name, body) in named.objects().into_iter().flatten() {
             for body in body.objects() {
                 let each = json_for_each("each", body);
-                let value = |attrs, attr: &str, made: Option<Scope<'_>>| {
-                    let possible = |v| {
-                        let scopes: Vec<Scope> = each.into_iter().chain(made).collect();
-                        names.possible(rtype, attr, Node::Json(v), &scopes)
-                    };
-                    json_attribute(attrs, attr, Some(&possible))
+                let value = |attrs, attr: &str, made| {
+                    let scopes: Vec<Scope> = each.into_iter().chain(made).collect();
+                    json_expression(attrs, attr, rtype, &names, &scopes)
                 };
                 let found = variants(
                     allowed,
@@ -1008,11 +1079,13 @@ fn declared_in_json(text: &str, read: Read) -> Result<Source, (usize, usize)> {
                     |(b, made): &(&[(String, Json)], Option<Scope>), a| value(b, a, *made),
                 );
                 if !out.add(rtype, &address(rtype, name), None, read, found) {
+                    out.cut = names.cut();
                     return Ok(out);
                 }
             }
         }
     }
+    out.cut = names.cut();
     Ok(out)
 }
 
@@ -1176,6 +1249,7 @@ pub(crate) fn scan_state(rel_path: &str, text: &str, session: &mut Session) -> O
     };
     let mut findings = Vec::new();
     let mut unread = false;
+    let mut not_known = Unknown::default();
     // The keys that a version in this state was made from, and those with a
     // post-quantum template.
     let mut with_version: HashSet<&str> = HashSet::new();
@@ -1203,7 +1277,7 @@ pub(crate) fn scan_state(rel_path: &str, text: &str, session: &mut Session) -> O
                     break 'resources;
                 }
                 let key = Declared { rtype, address: address.clone(), line: None, attrs, source, doubts, possible };
-                let f = finding(rel_path, &key);
+                let f = not_known.finding(rel_path, &key);
                 if rtype == GOOGLE_KEY && f.algorithm.as_ref().is_some_and(|a| super::post_quantum(a.family)) {
                     let module = Some(r.module.0.as_str()).filter(|m| !m.is_empty()).map(|m| format!("{m}.")).unwrap_or_default();
                     templates.push(format!("{module}{rtype}.{}", r.name.0));
@@ -1212,6 +1286,7 @@ pub(crate) fn scan_state(rel_path: &str, text: &str, session: &mut Session) -> O
             }
         }
     }
+    unread |= not_known.warn(rel_path, session);
     let unknown = templates.iter().filter(|t| !with_version.contains(t.as_str())).count();
     if unknown > 0 {
         unread = true;
@@ -1638,7 +1713,9 @@ data "aws_kms_key" "d" {
 "#;
         let (f, w) = tf(text);
         // The spec that is a variable counts as not analysed (V7-3).
-        assert!(w.len() == 1 && w[0].contains("the key spec of 1 resource(s) is set by an expression"), "{w:?}");
+        assert!(w[0].contains("the key spec of 1 resource(s) is set by an expression"), "{w:?}");
+        // So does the one that is no name (U45X-4).
+        assert!(w.len() == 2 && w[1].contains("the key spec of 1 key(s) is missing, unclear or not one"), "{w:?}");
         assert_eq!(f.len(), 3, "{f:?}");
         let all = format!("{f:?}");
         assert!(!all.contains("AEGISQ"), "{all}");
@@ -1804,7 +1881,8 @@ module "kms" {
             "instances": [{"attributes": {"key_type": "RSA", "key_opts": "AEGISQ", "key_size": -1}}]}]}"#;
         let mut s = session();
         let found = scan_state("x.tfstate", odd, &mut s).scanned.unwrap();
-        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+        // The key without a readable spec counts as not analysed (U45X-4).
+        assert!(s.warnings.len() == 1 && s.warnings[0].contains("the key spec of 1 key(s)"), "{:?}", s.warnings);
         assert_eq!(found.findings.len(), 2);
         assert!(!format!("{:?}", found.findings).contains("AEGISQ"));
     }
@@ -1979,7 +2057,7 @@ resource "azurerm_key_vault_certificate" "c" {
         for value in ["correct-horse-battery-staple", "hunter2-hunter2-hunter2"] {
             let (f, w) = tf(&format!("resource \"aws_kms_key\" \"k\" {{\n  key_spec = \"{value}\"\n}}\n"));
             assert_eq!(f[0].notes.iter().any(|n| n.contains(value)), f[0].evidence.contains(value), "{f:?}");
-            assert!(f[0].algorithm.is_none() && w.is_empty());
+            assert!(f[0].algorithm.is_none() && w.len() == 1 && !w[0].contains(value), "{w:?}");
         }
         // Names that no provider has, in fields with a closed set of values.
         let text = r#"

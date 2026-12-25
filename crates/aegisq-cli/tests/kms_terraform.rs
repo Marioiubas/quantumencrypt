@@ -180,3 +180,37 @@ fn malformed_terraform_is_a_warning() {
     assert!(!r.to_string().contains("AEGISQ"), "{r}");
     assert_eq!(rows(&r), [row("ok.tf", Some(1), "terraform.tls_private_key", "Ed25519", "authentication")]);
 }
+
+/// U45X-1: names whose paths grow with each step took 600 MB for a file of 8
+/// KB, and one of 96 KB ended the program. Run with little address space, so
+/// that memory, and not time, decides.
+#[cfg(target_os = "linux")]
+#[test]
+fn names_with_long_paths_take_little_memory() {
+    let key = "resource \"aws_kms_key\" \"k\" {\n  key_spec = local.a\n}\n";
+    let to_itself = |n: usize| format!("locals {{\n  a = local.a{}\n}}\n{key}", ".x".repeat(n));
+    let in_a_ring =
+        |n: usize| format!("locals {{\n  a = [local.b{0}, local.b.y]\n  b = [local.a{0}, local.a.z]\n}}\n{key}", ".x".repeat(n));
+    let as_json = |n: usize| {
+        format!(
+            r#"{{"locals": {{"a": "${{local.a{}}}"}}, "resource": {{"aws_kms_key": {{"k": {{"key_spec": "${{local.a}}"}}}}}}}}"#,
+            ".x".repeat(n)
+        )
+    };
+    for (name, text) in
+        [("main.tf", to_itself(16_000)), ("main.tf", to_itself(64_000)), ("main.tf", in_a_ring(16_000)), ("main.tf.json", as_json(64_000))]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(name), &text).unwrap();
+        let script = "ulimit -v 800000 && exec \"$0\" scan \"$1\" --format json";
+        let out = Command::new("sh")
+            .args(["-c", script, env!("CARGO_BIN_EXE_aegisq")])
+            .arg(dir.path())
+            .output()
+            .expect("run aegisq with a limit");
+        assert!(out.status.success(), "{name}, {} bytes: {}", text.len(), String::from_utf8_lossy(&out.stderr));
+        let r: Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+        assert_eq!(r["findings"].as_array().unwrap().len(), 1);
+        assert_eq!(r["coverage"]["complete"], false, "{}", r["warnings"]);
+    }
+}
