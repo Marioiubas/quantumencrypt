@@ -133,11 +133,11 @@ Every key given must match; within a key, any listed value may. Keys left out ma
 | `status` | The effective status, as in the JSON report: `classically-broken`, `quantum-vulnerable`, `reduced-margin`, `hybrid`, `quantum-resistant`, `unknown` |
 | `usage` | `key-establishment`, `data-encryption`, `authentication`, `transaction-signing`, `code-or-document-signing`, `integrity`, `unknown` |
 
-A rule on `quantum-vulnerable` alone does not match a key that is weak today: RSA-1024, DSA or an RSA certificate signed with SHA-1 have the status `classically-broken`. Match these with a second rule on `classically-broken` and the public-key families (`rsa`, `dsa`, `dh`, `ecdsa`, `ecdh`, `ed-dsa`, `xdh`), as the example packs do. No scanner of AegisQ reports the usage `code-or-document-signing` today; use a `scope`.
+A rule on `quantum-vulnerable` alone does not match a key that is weak today: RSA-1024, DSA or an RSA certificate signed with SHA-1 have the status `classically-broken`, which means broken or withdrawn: DSA has it at every size because FIPS 186-5 withdrew it. Match these with a second rule on `classically-broken` and the public-key families (`rsa`, `dsa`, `dh`, `ecdsa`, `ecdh`, `ed-dsa`, `xdh`), as the example packs do. No scanner of AegisQ reports the usage `code-or-document-signing` today; use a `scope`.
 
 `family` and `algorithm` look at a finding's primary algorithm and, for a certificate, at its signature and public-key algorithms too; both must hold for the same algorithm.
 
-In a CBOM of another tool a rule sees the name together with the parameter set, the curve and the mode that stand beside it: `AES` with `128` and `gcm` is matched as `AES-128-GCM`.
+In a CBOM of another tool a rule sees the name together with the parameter set, the curve and the mode that stand beside it: `AES` with `128` and `gcm` is matched as `AES-128-GCM`. An OID may be written with `urn:oid:`, `oid:` or `OID.` before it. The OID of a curve counts as ECDSA with that curve, unless the name already gives the curve.
 
 One name can say more than one thing. A deny rule also matches **everything AegisQ recognises in the name and the OID** of those algorithms: a rule on `sha1` matches `SHA1withRSA`, `RSA-OAEP-SHA1` and a certificate signed with `RSA-with-SHA-1`, and a rule on `AES-128*` matches the `AES128-GCM` of another tool's CBOM, as `aegisq classify` would name it. For a protocol in another tool's CBOM, that is what it says it offers. The JSON output lists these names as `recognised` where there are any.
 
