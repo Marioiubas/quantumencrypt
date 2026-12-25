@@ -291,13 +291,33 @@ impl Call {
     }
 }
 
-/// Where the statement ends that goes on at `from` in a line of Ruby.
-fn statement(lang: Lang, text: &str, from: usize) -> usize {
-    let quotes = lexical::Quotes::new(lang, &text[from..]);
+/// Where the statement ends that goes on at `from` in a line of Ruby, or
+/// `Limit` if that is further than one call is read. `work` is what may still
+/// be read, as in [`arguments`].
+fn statement(lang: Lang, text: &str, from: usize, work: &mut usize) -> Result<usize, End> {
+    const ENDS: [&str; 10] = [";", "#", "}", " if ", " unless ", " do ", " do\n", " and ", " or ", " ? "];
     let rest = &text[from..];
-    let ends = [";", "#", "}", " if ", " unless ", " do ", " do\n", " and ", " or ", " ? "];
-    let end = ends.iter().filter_map(|e| rest.match_indices(e).map(|(i, _)| i).find(|i| !quotes.inside(*i))).min();
-    from + end.unwrap_or(rest.len())
+    let most = MAX_ARGUMENTS.min(*work);
+    // A little at first: most statements are short, and a line can have many.
+    let mut read = 128;
+    loop {
+        let mut end = read.min(most).min(rest.len());
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let part = &rest[..end];
+        let quotes = lexical::Quotes::new(lang, part);
+        let found = ENDS.iter().filter_map(|e| part.match_indices(e).map(|(i, _)| i).find(|i| !quotes.inside(*i))).min();
+        if let Some(i) = found.or((end == rest.len()).then_some(end)) {
+            *work -= i;
+            return Ok(from + i);
+        }
+        if read >= most {
+            *work -= end;
+            return Err(End::Limit);
+        }
+        read *= 2;
+    }
 }
 
 /// The selecting argument of `p` in `list`, a list without brackets, or `None`
@@ -341,7 +361,13 @@ fn calls_in(lang: Lang, text: &str, cut: bool, work: &mut usize, accept: &dyn Fn
                 continue;
             }
             // Without brackets the arguments end with the statement.
-            let bare = (!m.as_str().ends_with('(')).then(|| statement(lang, text, m.end()));
+            let bare = match (!m.as_str().ends_with('(')).then(|| statement(lang, text, m.end(), work)).transpose() {
+                Ok(bare) => bare,
+                Err(_) => {
+                    out.push((place, Call { api: p.api, choice: Choice::Value(None) }));
+                    continue;
+                }
+            };
             if bare.is_some_and(|end| text[m.end()..end].trim().is_empty()) {
                 continue;
             }
@@ -564,6 +590,25 @@ mod tests {
         let r = scan(Lang::Js, "m.js", &line, None);
         assert_eq!(r.len(), 1);
         assert!(r[0].evidence.contains("crypto.createHash(alg)") && r[0].evidence.chars().count() <= 201, "{}", r[0].evidence);
+    }
+
+    /// Each call without brackets read the rest of its line, ten times over.
+    #[test]
+    fn calls_without_brackets_on_one_line_are_read_in_linear_time() {
+        for piece in
+            ["OpenSSL::Digest.new \"", "OpenSSL::Digest.new \"md5\" ", "OpenSSL::HMAC.new k, 'md5'; ", "OpenSSL::Cipher.new \u{e9} "]
+        {
+            crate::growth::assert_linear(piece, 4_000, |n| piece.repeat(n), |s| _ = scan(Lang::Ruby, "a.rb", s, None));
+        }
+        // What is too far to be read is not taken for a literal, and the first
+        // statement ends where it did.
+        let far = format!("OpenSSL::Digest.new x{} if y", " + x".repeat(MAX_ARGUMENTS));
+        assert_eq!(apis(Lang::Ruby, &far), [(1, "OpenSSL::Digest/Cipher.new")]);
+        for size in [1, 60, 61, 62, 63, 64, 125, 126, 127, 128, 300] {
+            let name = "\u{e9}".repeat(size);
+            assert_eq!(apis(Lang::Ruby, &format!("OpenSSL::HMAC.new '{name} if ', 'md5' if a")), [], "{size}");
+            assert_eq!(apis(Lang::Ruby, &format!("OpenSSL::HMAC.new '{name} if ', b if a")), [(1, "OpenSSL::HMAC")], "{size}");
+        }
     }
 
     #[test]

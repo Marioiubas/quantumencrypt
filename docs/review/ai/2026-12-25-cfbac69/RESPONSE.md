@@ -45,6 +45,7 @@ The review is right on these points. The [answer of that day](../2026-12-25/RESP
 - **Two hangs in the reader of executables.** Entries of an ELF table of needed versions can share one chain, and many symbols can have one very long name: 64 KB took 8 seconds and twice the size twice as long, so 64 MB would take hours. Counted and bounded now. No review found them. Tests: `a_long_table_of_needed_versions_is_counted_and_not_walked`, `the_bytes_of_names_that_are_read_are_bounded`.
 - **Two silent branches there:** PEM blocks of another kind, or without an end, and libraries with an unusual path. Tests: `a_pem_block_that_is_not_read_is_counted`, `a_library_is_known_by_the_last_part_of_its_path`.
 - **The first file with a wrapper function paid for compiling all rules** out of its own 750 ms, so on a busy machine it could lose its syntax analysis (counted, but at random). The rules are compiled before the clock starts. No automatic test.
+- **A fix of this round made long lines of Ruby slow:** each call without brackets read the rest of its line, and 270 KB took 8.5 seconds instead of 0.06. The author found it by repeating example calls, after all other tests had passed. Such a search counts against the same limit as every other argument now, and what is too far away to be read is recorded as unknown. Test: `calls_without_brackets_on_one_line_are_read_in_linear_time`.
 - **`import C from "crypto-js"; C.MD5(x)` and `from hashlib import *` were silent.** Fixed.
 
 ## The three causes that the summary names
