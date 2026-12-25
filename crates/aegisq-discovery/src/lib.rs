@@ -580,6 +580,9 @@ fn is_key_file(ext: Option<&str>) -> bool {
                 | "p12"
                 | "pfx"
                 | "ppk"
+                | "pvk"
+                | "snk"
+                | "keytab"
         )
     )
 }
@@ -1019,12 +1022,12 @@ fn scan_bytes_xref(
             return read.findings;
         }
     }
-    if let Some(read) = material::read_openpgp(rel_path, bytes) {
+    if let Some(read) = material::read_openpgp(rel_path, bytes).or_else(|| material::read_windows_key(rel_path, bytes)) {
         stats.files_scanned += 1;
         *stats.by_kind.entry("private-key".into()).or_default() += 1;
         if read.unread > 0 {
             stats.skipped_unreadable += 1;
-            session.warn(rel_path, "OpenPGP keys: not all of the file was analysed");
+            session.warn(rel_path, "a file of keys: not all of it was analysed");
         }
         return read.findings;
     }

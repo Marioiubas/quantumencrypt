@@ -19,7 +19,7 @@ use x509_parser::prelude::*;
 
 mod shapes;
 
-pub(crate) use shapes::{read_openpgp, read_other_keys};
+pub(crate) use shapes::{read_openpgp, read_other_keys, read_windows_key};
 
 fn loc(path: &str, line: usize) -> Location {
     Location { path: path.to_string(), line: Some(line) }

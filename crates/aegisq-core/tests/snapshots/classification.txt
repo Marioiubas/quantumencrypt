@@ -40,7 +40,7 @@ AES-192-KW | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | other
 AES-192-OCB | Aes | ae | quantum-resistant | L3 | 192 | 192 | - | other | -
 AES-192-OFB | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | ofb | -
 AES-192-SIV | Aes | ae | quantum-resistant | L3 | 192 | 192 | - | other | -
-AES-192-XTS | Aes | block-cipher | quantum-resistant | L3 | 192 | 192 | - | other | -
+AES-192-XTS | Aes | block-cipher | unknown | L0 | 192 | 192 | - | other | -
 AES-256 | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | - | -
 AES-256-CBC | Aes | block-cipher | quantum-resistant | L5 | 256 | 256 | - | cbc | -
 AES-256-CCM | Aes | ae | quantum-resistant | L5 | 256 | 256 | - | ccm | -
@@ -98,14 +98,14 @@ DESX | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
 DSA | Dsa | signature | classically-broken | L0 | - | - | - | - | 1.2.840.10040.4.1
 DSA-1024 | Dsa | signature | classically-broken | L0 | 80 | 1024 | - | - | 1.2.840.10040.4.1
 DSA-1536 | Dsa | signature | classically-broken | L0 | 80 | 1536 | - | - | 1.2.840.10040.4.1
-DSA-15360 | Dsa | signature | classically-broken | L0 | 256 | 15360 | - | - | 1.2.840.10040.4.1
+DSA-15360 | Dsa | signature | classically-broken | L0 | 128 | 15360 | - | - | 1.2.840.10040.4.1
 DSA-2048 | Dsa | signature | classically-broken | L0 | 112 | 2048 | - | - | 1.2.840.10040.4.1
 DSA-3072 | Dsa | signature | classically-broken | L0 | 128 | 3072 | - | - | 1.2.840.10040.4.1
-DSA-4096 | Dsa | signature | classically-broken | L0 | 152 | 4096 | - | - | 1.2.840.10040.4.1
+DSA-4096 | Dsa | signature | classically-broken | L0 | 128 | 4096 | - | - | 1.2.840.10040.4.1
 DSA-512 | Dsa | signature | classically-broken | L0 | - | 512 | - | - | 1.2.840.10040.4.1
-DSA-6144 | Dsa | signature | classically-broken | L0 | 176 | 6144 | - | - | 1.2.840.10040.4.1
-DSA-7680 | Dsa | signature | classically-broken | L0 | 192 | 7680 | - | - | 1.2.840.10040.4.1
-DSA-8192 | Dsa | signature | classically-broken | L0 | 200 | 8192 | - | - | 1.2.840.10040.4.1
+DSA-6144 | Dsa | signature | classically-broken | L0 | 128 | 6144 | - | - | 1.2.840.10040.4.1
+DSA-7680 | Dsa | signature | classically-broken | L0 | 128 | 7680 | - | - | 1.2.840.10040.4.1
+DSA-8192 | Dsa | signature | classically-broken | L0 | 128 | 8192 | - | - | 1.2.840.10040.4.1
 Dilithium | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
 Dilithium2 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
 Dilithium2+ECDSA-P256 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
@@ -488,6 +488,7 @@ Serpent | Other | block-cipher | unknown | L0 | - | - | - | - | -
 Serpent | Other | block-cipher | unknown | L0 | - | - | - | cbc | -
 Serpent | Other | block-cipher | unknown | L0 | - | - | - | ctr | -
 Signature (key-dependent) | Other | signature | unknown | L0 | - | - | - | - | -
+SipHash | Other | mac | unknown | L0 | - | - | - | - | -
 Skipjack | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
 Streamlined NTRU Prime | Other | kem | unknown | L0 | - | - | - | - | -
 Tiger | Other | hash | unknown | L0 | - | - | - | - | -
@@ -989,7 +990,7 @@ gcp "PQ_SIGN_ML_DSA_44_EXTERNAL_MU" -> ML-DSA-44 (quantum-resistant)
 gcp "PQ_SIGN_ML_DSA_65_EXTERNAL_MU" -> ML-DSA-65 (quantum-resistant)
 gcp "PQ_SIGN_ML_DSA_87_EXTERNAL_MU" -> ML-DSA-87 (quantum-resistant)
 gcp "PQ_SIGN_SLH_DSA_SHA2_128S" -> SLH-DSA-SHA2-128s (quantum-resistant)
-gcp "PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256" -> SLH-DSA-SHA2-128s (quantum-resistant)
+gcp "PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256" -> HashSLH-DSA-SHA2-128s (quantum-resistant)
 gcp "EXTERNAL_SYMMETRIC_ENCRYPTION" -> (none)
 azure "RSA" -> RSA (quantum-vulnerable)
 azure "RSA/2048" -> RSA-2048 (quantum-vulnerable)
