@@ -216,7 +216,8 @@ fn a_declaration_counts_from_the_day_it_is_made_to_the_day_it_lapses() {
     for (require, of_class) in requires.iter().flat_map(|r| [(r, false), (r, true)]) {
         let require = format!("require = {{ {require} }}");
         let (class, own) = if of_class { (require.as_str(), String::new()) } else { ("", require.clone() + "\n") };
-        let body = source("s", "\"t\"", "confidential", "\"a\"") + &flow("f", "destination = [\"x\"]", &(own + ALLOW)) + &mode("fail-closed");
+        let body =
+            source("s", "\"t\"", "confidential", "\"a\"") + &flow("f", "destination = [\"x\"]", &(own + ALLOW)) + &mode("fail-closed");
         for waived in [false, true] {
             let p = policy(&(org("confidential", class, &body) + if waived { &keep } else { "" }));
             for (day, plain) in [

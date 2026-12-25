@@ -272,7 +272,8 @@ impl<'a> SignedDiff<'a> {
         let verified = read_sig(&sig_file, false)?
             .and_then(|sig| attest::verify_sshsig(bytes, &sig, &self.signers, signer))
             .map_err(|why| anyhow::anyhow!("no valid signature (--require-signed): {why}: {}", shown_path(path)))?;
-        attest::check_signed_report(bytes).map_err(|why| anyhow::anyhow!("{} cannot be compared (--require-signed): {why}", shown_path(path)))?;
+        attest::check_signed_report(bytes)
+            .map_err(|why| anyhow::anyhow!("{} cannot be compared (--require-signed): {why}", shown_path(path)))?;
         Ok(Signed { by: verified, sha256: attest::sha256_hex(bytes) })
     }
 

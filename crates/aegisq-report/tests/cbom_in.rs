@@ -1174,7 +1174,8 @@ fn an_asset_without_an_occurrence_is_a_finding() {
     assert_eq!((f.finding.location.path.as_str(), f.finding.location.line), ("a", None));
     assert!(s.notes.iter().any(|n| n.contains("1 cryptographic asset(s)") && n.contains("components[0]")), "{:?}", s.notes);
     // A deny rule by path is about files, so it says nothing of it.
-    let everywhere = nowhere(asset("c", "leaf", json!({"assetType": "certificate", "certificateProperties": {"signatureAlgorithmRef": "gone"}})));
+    let everywhere =
+        nowhere(asset("c", "leaf", json!({"assetType": "certificate", "certificateProperties": {"signatureAlgorithmRef": "gone"}})));
     let s = foreign(json!([everywhere]));
     assert_eq!((s.findings.len(), s.findings[0].assessment.status), (1, QuantumStatus::Unknown));
     // The first few are named, and all are findings.
@@ -1230,10 +1231,16 @@ fn a_component_that_another_finding_holds_is_listed_once() {
         v.sort();
         v
     };
-    let parts = json!([algorithm("sig", "SHA1withRSA"), algorithm("rsa", "RSA-2048"), material("key", "public-key", "rsa"), certificate("c", "key")]);
+    let parts = json!([
+        algorithm("sig", "SHA1withRSA"),
+        algorithm("rsa", "RSA-2048"),
+        material("key", "public-key", "rsa"),
+        certificate("c", "key")
+    ]);
     assert_eq!(names(parts), ["certificate c"]);
     // A private key stays a finding of its own.
-    let parts = json!([algorithm("sig", "RSA"), algorithm("rsa", "RSA-2048"), material("key", "private-key", "rsa"), certificate("c", "key")]);
+    let parts =
+        json!([algorithm("sig", "RSA"), algorithm("rsa", "RSA-2048"), material("key", "private-key", "rsa"), certificate("c", "key")]);
     assert_eq!(names(parts), ["certificate c", "private key (format not given)"]);
     // A secret key is no finding, so what it refers to is one.
     assert_eq!(names(json!([algorithm("des", "DES"), material("s", "secret-key", "des")])), ["DES"]);

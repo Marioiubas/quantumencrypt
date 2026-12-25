@@ -998,8 +998,15 @@ fn a_rule_that_can_never_match_says_why() {
     ] {
         assert!(hint(keys).contains(want), "{keys}: {}", hint(keys));
     }
+    assert!(hint("match={algorithm=['dsa1[0-9]*', 'md?']}").contains("AegisQ writes DSA"));
     // A rule that could match, and one that says enough already.
-    for keys in ["match={family=['md5'], algorithm=['MD5']}", "match={family=['md5'], algorithm=['MD*', 'RSA*']}", "paths=['{a/,b/}*']"] {
+    for keys in [
+        "match={family=['md5'], algorithm=['MD5']}",
+        "match={family=['md5'], algorithm=['MD*', 'RSA*']}",
+        "paths=['{a/,b/}*']",
+        // One pattern is AegisQ's spelling, the other one is for more.
+        "match={algorithm=['dsa1[0-9]*', 'dsa?1[0-9]*']}",
+    ] {
         assert_eq!(hint(keys), "", "{keys}");
     }
 }

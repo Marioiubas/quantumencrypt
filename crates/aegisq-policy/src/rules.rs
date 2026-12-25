@@ -82,7 +82,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -1036,7 +1036,15 @@ impl Rule {
         if !self.criteria.family.is_empty() && !self.algorithm.is_empty() && self.algorithm.iter().all(excluded) {
             return Some("no algorithm named in match.algorithm is of a family in match.family, and a match needs both".into());
         }
-        self.algorithm.iter().find_map(|p| spelling_hint(p, self.action))
+        // `dsa1[0-9]*` beside `dsa?1[0-9]*`: the other pattern has the name as
+        // AegisQ writes it, and this one is there for more.
+        let there: HashSet<String> =
+            self.algorithm.iter().flat_map(|p| pieces(p)).map(|p| p.trim_end_matches(['-', ' ', '/']).to_ascii_lowercase()).collect();
+        let covered = |p: &String| {
+            let mut names = pieces(p).flat_map(written_piece).peekable();
+            !is_name(p) && names.peek().is_some() && names.all(|n| there.contains(&n.to_ascii_lowercase()))
+        };
+        self.algorithm.iter().filter(|p| !covered(p)).find_map(|p| spelling_hint(p, self.action))
     }
 }
 
@@ -1073,6 +1081,16 @@ fn readings(algorithm: &[String]) -> Vec<Vec<String>> {
     algorithm.iter().filter(|p| is_name(p)).filter_map(reading).collect()
 }
 
+/// The parts of a pattern between its special characters.
+fn pieces(pattern: &str) -> impl Iterator<Item = &str> {
+    pattern.split(['*', '?', '[', ']', '{', '}', '\\', ',']).filter(|p| p.len() > 1)
+}
+
+/// What AegisQ writes for a piece of a pattern.
+fn written_piece(piece: &str) -> Vec<String> {
+    written(piece.trim_matches(['-', ' ', '_', '/']))
+}
+
 /// The spelling AegisQ uses, for a pattern that names an algorithm in another
 /// one.
 fn spelling_hint(pattern: &str, action: Action) -> Option<String> {
@@ -1084,11 +1102,10 @@ fn spelling_hint(pattern: &str, action: Action) -> Option<String> {
         let covered = action == Action::Deny && names.len() == 1 && says_as_much(pattern, &names);
         return if names.is_empty() || same || covered { None } else { says(&names) };
     }
-    let pieces = pattern.split(['*', '?', '[', ']', '{', '}', '\\', ',']);
-    pieces.filter(|p| p.len() > 1).find_map(|piece| {
-        let names = written(piece.trim_matches(['-', ' ', '_', '/']));
+    pieces(pattern).find_map(|piece| {
+        let names = written_piece(piece);
         // `RSA` in `RSA-????` is written so; `RSA_` is not.
-        let written_so = |n: &String| n.to_ascii_lowercase().contains(&piece.trim_end_matches('-').to_ascii_lowercase());
+        let written_so = |n: &String| n.to_ascii_lowercase().contains(&piece.trim_end_matches(['-', '/', ' ']).to_ascii_lowercase());
         if names.is_empty() || names.iter().any(written_so) {
             None
         } else if piece.contains('_') && names.iter().any(|n| n.eq_ignore_ascii_case(&piece.trim_matches('_').replace('_', "-"))) {

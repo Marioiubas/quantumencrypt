@@ -140,7 +140,10 @@ fn a_scan_of_a_part_or_of_fewer_exports_fails_the_diff_gate() {
         }
     }
     let r: Value = serde_json::from_slice(&std::fs::read(out.join("part.json")).unwrap()).unwrap();
-    assert_eq!((&r["coverage"]["scope"]["target"], &r["coverage"]["scope"]["target_path"]), (&Value::from("directory"), &Value::from("gen")));
+    assert_eq!(
+        (&r["coverage"]["scope"]["target"], &r["coverage"]["scope"]["target_path"]),
+        (&Value::from("directory"), &Value::from("gen"))
+    );
 }
 
 /// U78b-1: the name of the second file was chosen so that its finding has

@@ -193,7 +193,9 @@ fn v9_6_an_alternative_names_the_limit_that_only_warns() {
     let flows = flow("d", "class = [\"confidential\"]", "outcome = \"deny\"\ntransformable = true")
         + &flow("t", "categories = [\"pii\"]", REDACT)
         + "[[limit]]\nid = \"l\"\nmatch = { destination = [\"m\"] }\nmax_requests = 1\nwindow = \"1h\"\non_exceed = \"warn\"\n";
-    for (mode, outcome) in [("fail-closed", "outcome = \"deny\""), ("transform", "outcome = \"allow-with-transform\", transform = \"redact\"")] {
+    for (mode, outcome) in
+        [("fail-closed", "outcome = \"deny\""), ("transform", "outcome = \"allow-with-transform\", transform = \"redact\"")]
+    {
         let r = run(&policy(mode, &flows), &cases(&[("a", CRM, outcome)]), None, None).unwrap();
         assert!(r.passed && r.cases[0].decision.rules.contains(&"l".to_string()), "{mode}: {:?}", r.cases[0]);
     }
@@ -310,9 +312,7 @@ fn u10b_6_a_run_that_records_too_much_is_refused() {
 fn v9_1_the_steps_hold_for_bindings_and_detections_with_many_categories() {
     let named: Vec<String> = (0..64).map(|i| format!("\"c{i}\"")).collect();
     let bindings = |n: usize, categories: &str| -> String {
-        (0..n)
-            .map(|i| format!("[[source]]\nid = \"s{i}\"\nmatch = {{ tool = [\"t\"] }}\nclass = \"internal\"\n{categories}"))
-            .collect()
+        (0..n).map(|i| format!("[[source]]\nid = \"s{i}\"\nmatch = {{ tool = [\"t\"] }}\nclass = \"internal\"\n{categories}")).collect()
     };
     let with = |n: usize| format!("categories = [{}]\n", named[..n].join(", "));
     let detectors = |n: usize| -> String {

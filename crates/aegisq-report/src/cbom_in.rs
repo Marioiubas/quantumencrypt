@@ -705,9 +705,7 @@ fn algorithm_of(c: &Component) -> Algorithm {
     // RSA of 80 bits is RSA-1024, whatever else the component says.
     if props.and_then(|p| p.classical_bits).is_some_and(|b| b < MIN_CLASSICAL_BITS) {
         by_property.extend(
-            candidates()
-                .find(|a| a.is_shor_breakable())
-                .map(|a| Algorithm { status: QuantumStatus::ClassicallyBroken, ..a.clone() }),
+            candidates().find(|a| a.is_shor_breakable()).map(|a| Algorithm { status: QuantumStatus::ClassicallyBroken, ..a.clone() }),
         );
     }
     let contradicted = purpose(primitive).is_some_and(|p| {
@@ -1659,9 +1657,9 @@ fn coverage_of(properties: &[Obj<Property>], bom: &Bom) -> Result<Option<Evidenc
         let mut v = values(name);
         v.next().filter(|_| v.next().is_none())
     };
-    let scope = one("aegisq:coverage.scope").and_then(DeclaredScope::from_statement).map(|s| {
-        s.with_target(one("aegisq:coverage.target"), one("aegisq:coverage.targetPath"), one("aegisq:coverage.kmsExports"))
-    });
+    let scope = one("aegisq:coverage.scope")
+        .and_then(DeclaredScope::from_statement)
+        .map(|s| s.with_target(one("aegisq:coverage.target"), one("aegisq:coverage.targetPath"), one("aegisq:coverage.kmsExports")));
     Ok(coverage.map(|c| EvidenceCoverage { scope, ..c }))
 }
 
@@ -1732,11 +1730,8 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     let mut notes = Vec::new();
     let subject = described.map(|c| clean(&c.name)).unwrap_or_default();
     let mut from_cbom = FromCbom { subject_altered: described.is_some_and(|c| c.name != subject), ..FromCbom::default() };
-    let findings = if own {
-        exact(&all, &index, &mut notes, &mut from_cbom)?
-    } else {
-        best_effort(&all, &index, &mut notes, &mut from_cbom)?
-    };
+    let findings =
+        if own { exact(&all, &index, &mut notes, &mut from_cbom)? } else { best_effort(&all, &index, &mut notes, &mut from_cbom)? };
     let dangling = all.iter().flat_map(|c| references(c)).filter(|r| !index.components.contains_key(r)).count();
     if dangling > 0 {
         notes.push(format!("{dangling} reference(s) of a CBOM name no component of it; what they stand for is unknown."));
@@ -1746,8 +1741,7 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     let origin = properties.iter().find(|p| p.name == POLICY_ORIGIN_PROPERTY).and_then(|p| p.value.as_deref());
     let version = aegisq.and_then(|t| clean_opt(&t.version)).unwrap_or_default();
     let mut digests = properties.iter().filter(|p| p.name == ASSUMPTIONS_PROPERTY).map(|p| p.value.as_deref());
-    from_cbom.assumptions_sha256 =
-        digests.next().flatten().filter(|d| is_fingerprint(d) && digests.next().is_none()).map(str::to_string);
+    from_cbom.assumptions_sha256 = digests.next().flatten().filter(|d| is_fingerprint(d) && digests.next().is_none()).map(str::to_string);
     let mut snapshot = Snapshot {
         schema_version: None,
         subject,
@@ -1783,7 +1777,9 @@ mod tests {
         for line in types.lines().map(str::trim) {
             if let Some((_, r)) = line.split_once("rename = \"") {
                 renamed = r.split('"').next();
-            } else if let Some((name, _)) = line.split_once(": ").filter(|(n, _)| n.chars().all(|c| c.is_ascii_lowercase() || "_0123456789".contains(c))) {
+            } else if let Some((name, _)) =
+                line.split_once(": ").filter(|(n, _)| n.chars().all(|c| c.is_ascii_lowercase() || "_0123456789".contains(c)))
+            {
                 let name = renamed.take().unwrap_or(name);
                 assert!(name == "$schema" || FIELDS.contains(&name), "{name}");
                 seen += 1;

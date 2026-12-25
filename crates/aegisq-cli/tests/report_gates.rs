@@ -472,9 +472,14 @@ fn a_policy_check_can_ask_for_a_recent_report_of_one_subject() {
             let (stdout, _) = check(&["--format", format], 0);
             assert!(stdout.contains("were not checked"), "{stdout}");
         }
-        for (as_of, days, want) in
-            [("2026-01-11", "0", 0), ("2026-01-12", "0", 2), ("2026-02-10", "30", 0), ("2026-02-11", "30", 2), ("2026-01-10", "0", 0), ("2026-01-09", "9", 2)]
-        {
+        for (as_of, days, want) in [
+            ("2026-01-11", "0", 0),
+            ("2026-01-12", "0", 2),
+            ("2026-02-10", "30", 0),
+            ("2026-02-11", "30", 2),
+            ("2026-01-10", "0", 0),
+            ("2026-01-09", "9", 2),
+        ] {
             let (stdout, stderr) = check(&["--as-of", as_of, "--max-age", days], want);
             assert_eq!(stderr.contains("--max-age"), want == 2, "{as_of} {days}: {stderr}");
             assert_eq!(stdout.contains(&format!("at most {days} day(s) old")), want == 0, "{as_of} {days}: {stdout}");

@@ -338,7 +338,9 @@ fn a_signed_report_with_a_key_in_another_case_is_refused() {
         assert!(stderr(&out).contains("readers may disagree") && !stdout(&out).contains("verified:"), "{start}: {}", stderr(&out));
     }
     // What is no JSON has no keys, and JSON of another format has its own.
-    for (name, text, code) in [("t.txt", "a table\n", 0), ("s.sarif", "{\"runs\": [{\"Subject\": 1}]}", 0), ("deep.json", &"[".repeat(500), 1)] {
+    for (name, text, code) in
+        [("t.txt", "a table\n", 0), ("s.sarif", "{\"runs\": [{\"Subject\": 1}]}", 0), ("deep.json", &"[".repeat(500), 1)]
+    {
         std::fs::write(b.at(name), text).unwrap();
         b.sign(name);
         assert_eq!(verify(name).status.code(), Some(code), "{name}");

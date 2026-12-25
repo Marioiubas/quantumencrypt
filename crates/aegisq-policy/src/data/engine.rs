@@ -627,7 +627,8 @@ impl<'a> Categories<'a> {
     fn new(p: &'a DataPolicy) -> Categories<'a> {
         let bindings = || p.file.source.iter().map(|b| b.categories.as_ref());
         let detectors = || p.file.detector.iter().map(|d| d.adds.as_ref());
-        let names: BTreeSet<&str> = bindings().chain(detectors()).flatten().flatten().map(String::as_str).chain([CREDENTIALS_CATEGORY]).collect();
+        let names: BTreeSet<&str> =
+            bindings().chain(detectors()).flatten().flatten().map(String::as_str).chain([CREDENTIALS_CATEGORY]).collect();
         let names: Vec<&str> = names.into_iter().collect();
         let set = |l: Option<&Vec<String>>| {
             let mut s = FlowSet::none(names.len());
@@ -2254,7 +2255,11 @@ pub struct Engine<'a> {
 
 impl<'a> Engine<'a> {
     pub fn new(policy: &'a DataPolicy) -> Engine<'a> {
-        let layers = policy.org.as_deref().into_iter().chain([policy]).map(|p| Layer { p, index: Index::new(&p.file.flow), categories: Categories::new(p) });
+        let layers = policy.org.as_deref().into_iter().chain([policy]).map(|p| Layer {
+            p,
+            index: Index::new(&p.file.flow),
+            categories: Categories::new(p),
+        });
         Engine { layers: layers.collect() }
     }
 

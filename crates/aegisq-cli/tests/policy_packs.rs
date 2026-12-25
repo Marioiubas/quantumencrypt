@@ -349,7 +349,9 @@ fn the_nist_pack_does_not_pass_a_weak_key_of_unknown_use() {
         (out.status.code(), states(&doc))
     };
     let named = |name: &str| {
-        of_cbom(serde_json::json!([{"type": "cryptographic-asset", "bom-ref": "a", "name": name, "cryptoProperties": {"assetType": "algorithm"}}]))
+        of_cbom(
+            serde_json::json!([{"type": "cryptographic-asset", "bom-ref": "a", "name": name, "cryptoProperties": {"assetType": "algorithm"}}]),
+        )
     };
     for name in ["RSA-1024", "DH-1024", "FFDH-1024", "ECDH-P192", "P-192", "DSA-1024", "DSA-768", "dsa1024", "DSA_1024"] {
         let (code, found) = named(name);
@@ -546,4 +548,31 @@ fn the_cnsa_pack_dates_rsa_encryption_with_key_establishment() {
     let oaep = "class C { void c() { Cipher.getInstance(\"RSA/ECB/OAEPWithSHA-384AndMGF1Padding\"); } }\n";
     let found = check_project(CNSA, "2031-01-01", &[("C.java", oaep)]);
     assert!(found.contains(&("cnsa2-quantum-vulnerable-key-establishment".into(), "violation".into())), "{found:?}");
+}
+
+/// A hint says that a rule is probably mistaken: the rules shipped here are
+/// not, whatever the report holds.
+#[test]
+fn no_example_pack_gets_a_hint_about_its_own_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let cbom = dir.path().join("cbom.json");
+    std::fs::write(
+        &cbom,
+        r#"{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"cryptographic-asset","bom-ref":"a","name":"AES-256-GCM"}]}"#,
+    )
+    .unwrap();
+    let mut packs = 0;
+    for pack in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/policies")).unwrap() {
+        let pack = pack.unwrap().path();
+        if pack.extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        packs += 1;
+        let out =
+            aegisq(&["policy", "check", "--policy", pack.to_str().unwrap(), cbom.to_str().unwrap(), "--as-of", "2026-12-25", "-f", "json"]);
+        let doc: Value = serde_json::from_slice(&out.stdout).expect("policy check JSON");
+        let hints: Vec<&Value> = doc["unmatched_rules"].as_array().unwrap().iter().filter(|r| !r["hint"].is_null()).collect();
+        assert!(hints.is_empty(), "{}: {hints:?}", pack.display());
+    }
+    assert!(packs >= 3, "{packs}");
 }

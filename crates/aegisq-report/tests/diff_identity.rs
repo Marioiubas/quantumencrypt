@@ -3,10 +3,10 @@
 //! (U78b-4, U78b-10).
 
 use aegisq_core::{algorithm, Algorithm, AssetKind, Finding, KeyMaterialKind, Location, Usage};
+use aegisq_policy::evidence::TargetKind;
 use aegisq_policy::{assess_all, AssessedFinding, Policy, Priority};
 use aegisq_report::cbom::to_cbom_reproducible;
 use aegisq_report::diff::{diff, Change, Diff, Snapshot};
-use aegisq_policy::evidence::TargetKind;
 use aegisq_report::{Coverage, Report, Scope};
 use serde_json::{json, Value};
 
@@ -174,7 +174,9 @@ fn a_smaller_later_scope_is_inconclusive() {
     // In no repository, or of an older AegisQ: a warning, no verdict.
     let nowhere = Scope { target_path: None, ..scope() };
     let old = Scope { target: None, target_path: None, ..scope() };
-    for (before, after) in [(scope(), nowhere.clone()), (nowhere.clone(), nowhere), (old.clone(), scope()), (scope(), old.clone()), (old.clone(), old)] {
+    for (before, after) in
+        [(scope(), nowhere.clone()), (nowhere.clone(), nowhere), (old.clone(), scope()), (scope(), old.clone()), (old.clone(), old)]
+    {
         let d = diff(&scanned(before), &scanned(after), false);
         assert!(!d.is_inconclusive() && d.warnings.len() == 1 && d.warnings[0].contains("is not known"), "{:?}", d.warnings);
     }
