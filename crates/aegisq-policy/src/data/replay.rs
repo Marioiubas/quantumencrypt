@@ -51,8 +51,9 @@ pub const REPORT_VERSION: u32 = 1;
 pub const MAX_BASELINE_BYTES: usize = 16 * 1024 * 1024;
 /// Most cases in one run.
 pub const MAX_RUN_CASES: usize = 65_536;
-/// Most work in one run, in the steps of [`Engine::evaluate_within`]: under a
-/// minute for the slowest input found, on a machine busy with other work.
+/// Most work in one run, in the steps of [`Engine::evaluate_within`]: about a
+/// minute and a half for the slowest input found (9 ns a step, many flows with
+/// a transform) and half a minute for others.
 pub const MAX_RUN_STEPS: u64 = 10_000_000_000;
 /// Most ids (rules, waivers, categories, and the flows and categories of
 /// obligations) that the decisions of one run record together. Every flow

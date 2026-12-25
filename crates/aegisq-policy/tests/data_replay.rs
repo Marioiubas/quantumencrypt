@@ -3,9 +3,9 @@
 //!
 //! Synthetic policies and facts only; every host is under .invalid.
 
-use aegisq_policy::data::engine::{self, Engine};
+use aegisq_policy::data::engine::{self, Detection, Engine, Facts, Part, SourceFacts, Taint};
 use aegisq_policy::data::fixture;
-use aegisq_policy::data::format::{self, DataPolicy, Document};
+use aegisq_policy::data::format::{self, Class, DataPolicy, Document};
 use aegisq_policy::data::replay::{self, ChangeKind, FailOnChange, PolicyInfo, ReplayError, Run, TestReport};
 use time::macros::date;
 
@@ -17,21 +17,25 @@ fn policy(mode: &str, rest: &str) -> Box<DataPolicy> {
 
 /// The same with another class for `crm`.
 fn policy_with(crm: &str, mode: &str, rest: &str) -> Box<DataPolicy> {
-    let t = format!(
+    let t = policy_text("\"pii\"", crm, mode, rest);
+    match format::parse(t.as_bytes()) {
+        Ok(Document::Policy(p)) => p,
+        other => panic!("{:?}", other.err()),
+    }
+}
+
+fn policy_text(categories: &str, crm: &str, mode: &str, rest: &str) -> String {
+    format!(
         "schema_version = 2\nkind = \"aegisq-policy\"\nlevel = \"org\"\nname = \"Replay\"\ndefault_class = \"internal\"\n\
          [class.confidential]\ndescription = \"c\"\ndeclassifiable_by = [\"drop-field\"]\n\
          [class.internal]\ndescription = \"i\"\ndeclassifiable_by = [\"drop-field\"]\n\
-         [categories]\nnames = [\"pii\"]\n\
+         [categories]\nnames = [{categories}]\n\
          [[source]]\nid = \"crm\"\nmatch = {{ tool = [\"crm\"] }}\nclass = \"{crm}\"\ncategories = [\"pii\"]\n\
          [[destination]]\nid = \"m\"\nkind = \"internal-model\"\nprovider = \"self-hosted\"\napi = \"openai-chat\"\nendpoints = [\"m.invalid:443\"]\n\
          region = \"eu\"\nretention = \"unknown\"\ntraining_use = \"excluded-by-contract\"\njurisdictions = [\"eu\"]\n\
          tls = {{ server_names = [\"m.invalid\"] }}\ndeclared_by = \"T\"\ndeclared_on = 2026-01-01\nreview_by = 2028-01-01\n\
          [mode]\ndefault = \"{mode}\"\n{rest}"
-    );
-    match format::parse(t.as_bytes()) {
-        Ok(Document::Policy(p)) => p,
-        other => panic!("{:?}", other.err()),
-    }
+    )
 }
 
 fn flow(id: &str, matcher: &str, rest: &str) -> String {
@@ -262,4 +266,62 @@ fn u10b_6_a_run_that_records_too_much_is_refused() {
     assert!(e.to_string().contains("nothing was reported"), "{e}");
     let r = run(&p, &cases(&list[..200]), None, None).unwrap();
     assert!(r.passed && r.cases[0].decision.rules.len() == 4_096);
+}
+
+/// V9-1: a step has to stand for the same work whatever it is made of. One
+/// binding counted as one step, and copied 64 categories for every part: a
+/// policy of 1 MB and a fixture of 200 KB ran for minutes within the limit.
+#[test]
+fn v9_1_the_steps_hold_for_bindings_and_detections_with_many_categories() {
+    let named: Vec<String> = (0..64).map(|i| format!("\"c{i}\"")).collect();
+    let bindings = |n: usize, categories: &str| -> String {
+        (0..n)
+            .map(|i| format!("[[source]]\nid = \"s{i}\"\nmatch = {{ tool = [\"t\"] }}\nclass = \"internal\"\n{categories}"))
+            .collect()
+    };
+    let with = |n: usize| format!("categories = [{}]\n", named[..n].join(", "));
+    let detectors = |n: usize| -> String {
+        let of = |d: &&str| format!("[[detector]]\nname = \"{d}\"\nraises_to = \"internal\"\nadds = [{}]\n", named[..n].join(", "));
+        format::DATA_DETECTORS.iter().map(of).collect()
+    };
+    let part = Part { source: Some(SourceFacts { tool: Some("t".into()), ..Default::default() }), ..Default::default() };
+    let all = format::DATA_DETECTORS.iter().chain(format::CREDENTIAL_DETECTORS);
+    let hit = Part { detections: all.map(|d| Detection { detector: d.to_string(), count: 1 }).collect(), ..part.clone() };
+    let base = cases(&[("a", "", "outcome = \"warn\"")])[0].1.cases[0].facts(date!(2027 - 02 - 01));
+    let facts = |part: &Part| Facts { parts: vec![part.clone(); 256], ..base.clone() };
+    let tainted = |part: &Part| Facts {
+        session_taint: Some(Taint { class: Class::Internal, categories: (0..64).map(|i| format!("c{i}")).collect() }),
+        ..facts(part)
+    };
+    let policy = |body: &str| {
+        let text = policy_text(&format!("\"pii\", {}", named[..63].join(", ")), "internal", "fail-closed", body);
+        match format::parse(text.as_bytes()) {
+            Ok(Document::Policy(p)) => p,
+            other => panic!("{:?}", other.err()),
+        }
+    };
+    // The time of a step for each shape, the least of three. That of the
+    // first is known to be right: it has flows, and copies no category.
+    let shapes = [
+        ("flows", policy(&flows(500, REDACT)), facts(&Part::default())),
+        ("bindings with 60 categories", policy(&bindings(1_000, &with(60))), facts(&part)),
+        ("bindings with one", policy(&bindings(1_000, &with(1))), facts(&part)),
+        ("bindings without", policy(&bindings(1_000, "")), facts(&part)),
+        ("detectors", policy(&detectors(60)), facts(&hit)),
+        ("detectors and a taint", policy(&(detectors(60) + &bindings(2, &with(60)))), tainted(&hit)),
+        ("a taint", policy(""), tainted(&Part::default())),
+    ];
+    let of_a_step = shapes.map(|(what, p, f)| {
+        let engine = Engine::new(&p);
+        let took = (0..3).map(|_| {
+            let start = std::time::Instant::now();
+            engine.evaluate_within(&f, &mut { u64::MAX }).unwrap();
+            start.elapsed().as_nanos() as f64
+        });
+        (what, took.fold(f64::MAX, f64::min) / steps(&p, &f) as f64)
+    });
+    // It was more than a hundred times the first for bindings and a taint.
+    for (what, time) in &of_a_step {
+        assert!(*time < 20.0 * of_a_step[0].1, "{what}: {of_a_step:?}");
+    }
 }

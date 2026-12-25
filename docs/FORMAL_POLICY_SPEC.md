@@ -192,7 +192,7 @@ Then:
 
 The mode under the effective policy is never below the org's own mode for the same request (S-11.6), and the recorded `mode` is that one, also when the project hides the destination that an org mode scope names (U10-adv-6).
 
-**Work (U10b-1).** `Engine::evaluate_within` takes a number of steps and refuses a request that would need more, before it does the work. The number is an upper bound that depends on the policy and the facts alone. `policy test` gives a run 10,000,000,000 steps and lets its decisions name at most 1,000,000 ids; more is an error (exit 2), and nothing is reported. A gateway needs a limit of its own, far below that.
+**Work (U10b-1).** `Engine::evaluate_within` takes a number of steps and refuses a request that would need more, before it does the work. The number is an upper bound that depends on the policy and the facts alone. A step stands for 2 to 9 ns, whatever it is spent on; that includes the names of categories, sources and detections that the classification copies for each part (V9-1: these were not counted, and one step of a policy with 64 categories in each binding took more than 300 ns). `policy test` gives a run 10,000,000,000 steps and lets its decisions name at most 1,000,000 ids; more is an error (exit 2), and nothing is reported. A gateway needs a limit of its own, far below that.
 
 ## 11. Deciding across classes; inheritance
 
