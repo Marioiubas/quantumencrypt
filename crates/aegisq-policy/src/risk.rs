@@ -342,6 +342,12 @@ pub fn recommend(f: &Finding, status: QuantumStatus) -> String {
                         .into()
                 }
                 (_, true, true) => "Hybrid offered; remove classical-only groups once all peers support it".into(),
+                // The live probe asks for five groups, so it cannot say that no other is accepted.
+                ("tls", true, false) if p.directive == "live key exchange" => {
+                    "No classical group that the probe tests was accepted; check the server's own group list for others (P-521, X448, ffdhe), \
+                     which it does not test"
+                        .into()
+                }
                 _ => "No action".into(),
             };
         }

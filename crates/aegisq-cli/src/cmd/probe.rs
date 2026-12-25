@@ -110,8 +110,8 @@ fn coverage(targets: usize, gaps: &[Gap]) -> Coverage {
         statement: format!(
             "{targets} allow-listed endpoint(s), each at one address and as seen from this host. TLS: the probe's five \
              key-exchange groups, a PQ-capable client, TLS 1.2, for `tls` targets TLS 1.0 and 1.1, and the certificates \
-             presented. SSH: the version banner and the algorithm lists. Not tested: other groups and cipher suites, \
-             SSL 3.0, and TLS 1.0 and 1.1 after STARTTLS."
+             presented in the TLS 1.3 and 1.2 handshakes. SSH: the version banner and the algorithm lists. Not tested: \
+             other groups (P-521, X448, ffdhe) and cipher suites, SSL 3.0, and TLS 1.0 and 1.1 after STARTTLS."
         ),
         ..Scope::default()
     };

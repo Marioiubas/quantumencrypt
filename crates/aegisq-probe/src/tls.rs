@@ -22,12 +22,18 @@
 //! The server's certificate is recorded, not validated: the probe must work
 //! against internal CAs, and it sends nothing that needs protecting. Handshake
 //! signatures are still verified against the presented certificate. When that
-//! fails, the certificate is kept as evidence, marked as not verified.
+//! fails, the certificate is kept as evidence, marked as not verified. A server
+//! can present another chain in another handshake (several servers behind one
+//! address, a certificate that is being replaced), so every different chain is
+//! kept, whatever became of the other handshakes. The certificates behind the
+//! ServerHello of [`crate::tls12`] and [`crate::legacy`] are not read.
 
 use crate::legacy::{self, Older, Verdict};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::client::ResolvesClientCert;
 use rustls::crypto::{aws_lc_rs, CryptoProvider, SupportedKxGroup, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::sign::CertifiedKey;
 use rustls::{AlertDescription, PeerIncompatible, ProtocolVersion};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, SupportedProtocolVersion};
 use std::io::{self, Read, Write};
@@ -68,11 +74,11 @@ pub struct Handshake {
     pub chain: Vec<Vec<u8>>,
 }
 
-/// The certificates the server presented, leaf first.
+/// A certificate chain the server presented, leaf first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Presented {
     pub chain: Vec<Vec<u8>>,
-    /// Why no handshake that presented them was completed, if none was: then
+    /// Why no handshake that presented it was completed, if none was: then
     /// nothing shows that the server holds the leaf's private key.
     pub unverified: Option<String>,
 }
@@ -85,13 +91,42 @@ pub struct TlsObservation {
     pub modern: Option<Result<Handshake, Failure>>,
     /// The answer to a TLS 1.2 ClientHello ([`crate::tls12`]).
     pub tls12: Option<Verdict>,
-    /// From the PQ-capable client's handshake, or else from the first
-    /// handshake that showed any.
-    pub presented: Option<Presented>,
+    /// Every different chain that any handshake showed: that of a completed
+    /// PQ-capable client first, then those of other completed handshakes, then
+    /// the rest, each in the order seen.
+    pub presented: Vec<Presented>,
 }
 
-/// Where [`RecordOnly`] leaves the certificates, for a handshake that fails.
-type Seen = Arc<Mutex<Vec<Vec<u8>>>>;
+/// What [`RecordOnly`] saw of a handshake that may fail later.
+#[derive(Debug, Default)]
+struct Evidence {
+    chain: Vec<Vec<u8>>,
+    /// The server's signature fitted its certificate.
+    signed: bool,
+    /// The server asked for a client certificate.
+    asked: bool,
+}
+
+type Seen = Arc<Mutex<Evidence>>;
+
+fn evidence(seen: &Seen) -> std::sync::MutexGuard<'_, Evidence> {
+    seen.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Has no certificate for a server that asks for one, and records that it did.
+#[derive(Debug)]
+struct NoneToShow(Seen);
+
+impl ResolvesClientCert for NoneToShow {
+    fn resolve(&self, _: &[&[u8]], _: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
+        evidence(&self.0).asked = true;
+        None
+    }
+
+    fn has_certs(&self) -> bool {
+        false
+    }
+}
 
 /// Records the certificate without validating it; verifies handshake
 /// signatures against it.
@@ -107,8 +142,7 @@ impl ServerCertVerifier for RecordOnly {
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        *self.1.lock().unwrap_or_else(PoisonError::into_inner) =
-            std::iter::once(end_entity).chain(intermediates).map(|c| c.as_ref().to_vec()).collect();
+        evidence(&self.1).chain = std::iter::once(end_entity).chain(intermediates).map(|c| c.as_ref().to_vec()).collect();
         Ok(ServerCertVerified::assertion())
     }
 
@@ -118,7 +152,9 @@ impl ServerCertVerifier for RecordOnly {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0)
+        let ok = rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0)?;
+        evidence(&self.1).signed = true;
+        Ok(ok)
     }
 
     fn verify_tls13_signature(
@@ -127,7 +163,9 @@ impl ServerCertVerifier for RecordOnly {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0)
+        let ok = rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0)?;
+        evidence(&self.1).signed = true;
+        Ok(ok)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
@@ -141,14 +179,14 @@ fn config(
     seen: Seen,
 ) -> Result<Arc<ClientConfig>, String> {
     let base = aws_lc_rs::default_provider();
-    let verifier = Arc::new(RecordOnly(base.signature_verification_algorithms, seen));
+    let verifier = Arc::new(RecordOnly(base.signature_verification_algorithms, seen.clone()));
     let provider = CryptoProvider { kx_groups: groups, ..base };
     let cfg = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(versions)
         .map_err(|e| e.to_string())?
         .dangerous()
         .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
+        .with_client_cert_resolver(Arc::new(NoneToShow(seen)));
     Ok(Arc::new(cfg))
 }
 
@@ -167,6 +205,9 @@ pub struct Failure {
     pub older: Option<Older>,
     /// The server had chosen TLS 1.2, which was offered, before the failure.
     pub chose_tls12: bool,
+    /// The server proved that it holds the key of its certificate, asked for
+    /// one of the client, and ended the handshake with an alert about that.
+    pub wants_client_certificate: bool,
     /// The certificates it had presented by then.
     pub chain: Vec<Vec<u8>>,
 }
@@ -184,10 +225,13 @@ pub enum Refusal {
 
 impl Failure {
     /// Whether the failure still shows what a client with this offer gets: a
-    /// refusal, an older version, or TLS 1.2, whose key exchange is classical
-    /// (a server that then asks for a client certificate ends there).
+    /// refusal, an older version, or TLS 1.2, whose key exchange is classical,
+    /// from a server that only takes clients with a certificate. Any other end
+    /// of a TLS 1.2 handshake (a signature that does not fit, a timeout, a
+    /// closed connection) is none: another server may have answered, or none
+    /// that works (V10-3).
     pub fn is_answer(&self) -> bool {
-        self.refused.is_some() || self.older.is_some() || (self.chose_tls12 && !self.chain.is_empty())
+        self.refused.is_some() || self.older.is_some() || (self.chose_tls12 && self.wants_client_certificate)
     }
 }
 
@@ -213,6 +257,24 @@ fn refusal(e: &rustls::Error) -> Option<Refusal> {
         }
         _ => None,
     }
+}
+
+/// Whether `e` is what servers send to a client that has no certificate for
+/// them. In TLS 1.2 there is no alert of its own for that.
+fn wants_certificate(e: &rustls::Error) -> bool {
+    use AlertDescription as A;
+    let rustls::Error::AlertReceived(alert) = e else { return false };
+    matches!(
+        alert,
+        A::HandshakeFailure
+            | A::NoCertificate
+            | A::BadCertificate
+            | A::UnsupportedCertificate
+            | A::CertificateUnknown
+            | A::CertificateRequired
+            | A::UnknownCA
+            | A::AccessDenied
+    )
 }
 
 /// The version older than the offered `versions` that the server chose, if
@@ -296,12 +358,14 @@ pub fn handshake(
             // After its ServerHello an alert is about something else.
             let open = tls.filter(|_| conn.protocol_version().is_none());
             let older = open.and_then(|e| older(e, &io.start));
+            let mut seen = evidence(&seen);
             return Ok(Err(Failure {
                 why: older.as_ref().map_or_else(|| reason(&e), |o| format!("the server chose {}, which was not offered", o.label())),
                 refused: open.and_then(refusal),
                 older,
                 chose_tls12: conn.protocol_version() == Some(ProtocolVersion::TLSv1_2),
-                chain: std::mem::take(&mut seen.lock().unwrap_or_else(PoisonError::into_inner)),
+                wants_client_certificate: seen.asked && seen.signed && tls.is_some_and(wants_certificate),
+                chain: std::mem::take(&mut seen.chain),
             }));
         }
     }
@@ -323,12 +387,19 @@ pub fn handshake(
 pub fn probe(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>) -> Result<TlsObservation, Unreachable> {
     use rustls::version::{TLS12, TLS13};
     let mut obs = TlsObservation::default();
-    // Certificates of completed handshakes, and of others.
-    let (mut verified, mut unverified) = (None, None);
-    let mut keep = |r: &Result<Handshake, Failure>| match r {
-        Ok(hs) => verified = verified.take().or_else(|| Some(Presented { chain: hs.chain.clone(), unverified: None })),
-        Err(f) if f.chain.is_empty() => {}
-        Err(f) => unverified = unverified.take().or_else(|| Some(Presented { chain: f.chain.clone(), unverified: Some(f.why.clone()) })),
+    let mut presented: Vec<Presented> = Vec::new();
+    let mut keep = |r: &Result<Handshake, Failure>| {
+        let (chain, unverified) = match r {
+            Ok(hs) => (&hs.chain, None),
+            Err(f) => (&f.chain, Some(f.why.clone())),
+        };
+        match presented.iter_mut().find(|p| p.chain == *chain) {
+            _ if chain.is_empty() => {}
+            // One completed handshake shows that the server holds the key.
+            Some(p) if unverified.is_none() => p.unverified = None,
+            Some(_) => {}
+            None => presented.push(Presented { chain: chain.clone(), unverified }),
+        }
     };
     let later = |r: Result<Result<Handshake, Failure>, Unreachable>| r.unwrap_or_else(|e| Err(legacy::no_connection(&e.0).into()));
     let mut groups = Vec::new();
@@ -361,10 +432,12 @@ pub fn probe(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>) -> 
             (g, verdict)
         })
         .collect();
-    obs.presented = match &modern {
-        Ok(hs) => Some(Presented { chain: hs.chain.clone(), unverified: None }),
-        Err(_) => verified.or(unverified),
-    };
+    if let Some(first) = modern.as_ref().ok().and_then(|hs| presented.iter().position(|p| p.chain == hs.chain)) {
+        presented[..=first].rotate_right(1);
+    }
+    // What was proven before what was not: a certificate in both is proven.
+    presented.sort_by_key(|p| p.unverified.is_some());
+    obs.presented = presented;
     obs.modern = Some(modern);
     obs.tls12 = Some(match connect() {
         Ok(sock) => crate::tls12::check(host, sock),
