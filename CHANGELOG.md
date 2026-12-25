@@ -38,6 +38,8 @@ The reports are in docs/review/ai/2026-12-25/, with the author's answers in RESP
 - **AI discovery (experimental)**: servers with any name, more launchers, more client forms. A server whose package is run by another interpreter, container engine or command is no longer pinned, so `policy check` can fail for servers that were approved.
 - **Time (security)**: seven kinds of file whose time grew with the square of their size are read in linear time, and so are manifests with many dependencies. The text that is read of an archive is bounded by the archive's size.
 
+- **Characters of several bytes (security)**: a source file or a server that put such characters around the name of a comparison (`eq`, `equals`) could end a scan or a probe with an error, or leave the compared text unmasked in a report. Found by fuzzing; also in the code since 2026-12-24, in no release.
+
 ### Decisions of the owner on 2026-12-25
 
 - The changed exit codes that [docs/STABILITY.md](docs/STABILITY.md) lists as exceptions are approved.

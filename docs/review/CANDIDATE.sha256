@@ -1,7 +1,7 @@
 # The frozen implementation candidate (docs/CANDIDATE.md). Written by
 # `cargo xtask candidate --write`; a new pin needs the owner's approval.
-# commit: e2684aded1ddba3ee1e4a70a3badfd076084ceb55278300296030dcc9f18712c
-# implementation digest: 0189ed8c7886c9f8a28947eb82722202d27fa0bb36056bfcf51228b5ee96dfa1
+# commit: cfbac697ac59ca816ea62907801be9f7a2492d13c9781c2cf50d05dd46da70d2
+# implementation digest: 13cfc9691905d389955587a55b3432de02289943f148377861404db527754a95
 7173033f35bee94c14ca8251739828f762cebfd323729fc97f1b746880d7cdf4  .cargo/config.toml
 2d8198d1648aa547e7da0dcf5bcd437e8773aa0a3091aa9301a7c21827b31c1b  Cargo.lock
 a741d8ab9c87466374815fdf2e4d7b251b280c80e4140df3180de34535f63912  Cargo.toml
@@ -57,7 +57,7 @@ c7c012aa71f5694eb89aca6f705454133433f4b843834e4635235f77ce55ea9f  crates/aegisq-
 d216139af67d14745debb0e88c01f8e8a43805c906d71692288e43c29731d52f  crates/aegisq-core/src/one_reading.rs
 a21e31bc1a9d9f7b76389530aff54eff39cd53f2fc9ae3da7b1db546c07f88c8  crates/aegisq-core/src/recognised.rs
 2719c1e1dc5c44f3acfc8dc8db7fadb303067020f3d0757b5870e84dc17a7cee  crates/aegisq-core/src/sizes.rs
-3ad100085dd69def330e88f72d662fb3a89ad0e896484ca0309075e1a4353880  crates/aegisq-core/src/untrusted.rs
+0f6b256a49737addc7e77099a91e62726f6e788d3411b4c6e753be1c522ae8a5  crates/aegisq-core/src/untrusted.rs
 6759cdbe157869ce0ffcdf352960fa716132411cf48ff1ff74a51917660e959b  crates/aegisq-core/src/untrusted/tests.rs
 2d4ba13878e8bc8af24f5a64bebb93a41fbd41e27c5618e5d7a69eb69bfa3d46  crates/aegisq-core/src/untrusted/tests/languages.rs
 95deeee14003a83e1fde9e6c23dde3021c1eaae84ea4dbe24e1b80caa7f87ee1  crates/aegisq-core/src/untrusted/tests/settings.rs
@@ -76,7 +76,7 @@ adaff3cf69ca9fcf4535bf2ca34c76d33a181a17e72ff8348072b1a3c0c5461c  crates/aegisq-
 16b6763a2ee2e305ceace0895a97982aa8b48c413bcd49387b6831dd4609c86d  crates/aegisq-discovery/src/ast/mod.rs
 9020fb7648e90ceedb47ae8e25b15c716451f58169893741d5efa9a1a0c272ed  crates/aegisq-discovery/src/ast/process.rs
 7ec487810af9d5aafd52246503e7965b6923e3a79d63b8869e7291afdab55aeb  crates/aegisq-discovery/src/ast/python.rs
-0185de5db75319004242340c1066021f2b750772b7e82387c056b71efbdad7df  crates/aegisq-discovery/src/ast/rust.rs
+96572af8766ae1af5d09b827bd7ac408e9dee1c145ecd55206fbb87b0bb9be86  crates/aegisq-discovery/src/ast/rust.rs
 0926138bb82422db4eaa59c5a9b0b39027e65e7e165a1b0b05213343e2e012c1  crates/aegisq-discovery/src/ast/typescript.rs
 2a569cbb81a623999e47bcda995eeadc663ea2098791b2511b80bab0207bf205  crates/aegisq-discovery/src/ast/wrappers.rs
 8ebb96acc37862ad03c84e783e60025c5068e5eced042bf84714fbdd04f7c5f2  crates/aegisq-discovery/src/binary/archive.rs

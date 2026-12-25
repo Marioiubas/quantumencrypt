@@ -2,7 +2,7 @@
 
 Written 2026-12-25 by the implementing agent, after the owner approved fixing everything this review found, the signing command included. **This is not a review.** "What was done" says what the author changed; where a test is named, it passes. Whether a finding is really closed is for the next reviewer to say, who must not be the author. The reports of the review are unchanged: start at [SUMMARY.md](SUMMARY.md).
 
-The changes make the seventh candidate, together with the process for the C parsers. Every changed file has a new hash. Of the 33 approvals of this review, 17 are for files that are byte for byte the same in it: `ast/python.rs`, `ast/go.rs`, `ai/user_configs.rs`, `acvp.rs`, `external.rs`, `json_in.rs`, `data/fixture.rs`, and in the probe `allow.rs`, `ssh.rs`, `legacy.rs`, `tls12.rs`, `mask.rs`, `socks.rs` and the four files of `starttls/`. Nine of them are in the ledger, from the review before.
+The changes made the seventh candidate, together with the process for the C parsers. Fuzzing then found two faults in it, so the eighth is the one to review. Every changed file has a new hash. Of the 33 approvals of this review, 17 are for files that are byte for byte the same in it: `ast/python.rs`, `ast/go.rs`, `ai/user_configs.rs`, `acvp.rs`, `external.rs`, `json_in.rs`, `data/fixture.rs`, and in the probe `allow.rs`, `ssh.rs`, `legacy.rs`, `tls12.rs`, `mask.rs`, `socks.rs` and the four files of `starttls/`. Nine of them are in the ledger, from the review before.
 
 ## Open
 
@@ -25,6 +25,7 @@ The changes make the seventh candidate, together with the process for the C pars
 - **A scan did not record the size of a DSA key**, so the NIST pack would have passed a real DSA-1024 certificate although the new rule was there. The size is read from the parameters of the key, or from an SSH key, and is in the name (`DSA-1024`). Such findings have a new fingerprint. A deny rule on `DSA` holds for every size.
 - **A line with a finding hid the other calls on it that choose their algorithm at run time**, and only one such call was listed for each line. Each is listed now. Test: `each_call_of_a_line_is_judged_by_itself` in `silent_calls.rs`, which fails without the change.
 - **Manifests with many dependencies took a time that grew with the square of their size.** Test: `a_manifest_of_many_dependencies_is_read_in_linear_time` in `deps.rs`.
+- **Two panics on characters of several bytes**, found by fuzzing the seventh candidate: one in the masking rules, which is older than this review and could end a whole scan or leave the text of a comparison unmasked, and one that the fix for V2-13 brought in (names in Rust macros). [QUALIFICATION.md](../../../../fuzz/QUALIFICATION.md) has the details. Tests: `characters.rs` in `aegisq-core` and in `aegisq-discovery`, which fail without the fixes.
 - **Not fixed: Java `g.initialize(1024)` in a later statement.** The key is reported as RSA without its size. This is older than the candidate, no review found it, and it was outside what the owner approved.
 
 ## The class of slow inputs

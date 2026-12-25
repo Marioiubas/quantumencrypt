@@ -1,14 +1,14 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **seventh candidate**, of 2026-12-25. The third AI review read the sixth, `98982a7`, and asked for changes in 19 of 52 gated files ([its summary](review/ai/2026-12-25/SUMMARY.md)); the owner approved fixing everything it found, and also a process of its own for the C parsers. This candidate holds both ([RESPONSE.md](review/ai/2026-12-25/RESPONSE.md)). The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **eighth candidate**, of 2026-12-25. The third AI review read the sixth, `98982a7`, and asked for changes in 19 of 52 gated files ([its summary](review/ai/2026-12-25/SUMMARY.md)); the owner approved fixing everything it found, and also a process of its own for the C parsers. The seventh, `e2684ad`, held both ([RESPONSE.md](review/ai/2026-12-25/RESPONSE.md)); this one differs from it in two places, where fuzzing found that a character of several bytes could end a scan. The changes have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
-| Implementation commit | `e2684aded1ddba3ee1e4a70a3badfd076084ceb55278300296030dcc9f18712c` (`dev/2.x`) |
-| Implementation digest | `0189ed8c7886c9f8a28947eb82722202d27fa0bb36056bfcf51228b5ee96dfa1` |
+| Implementation commit | `cfbac697ac59ca816ea62907801be9f7a2492d13c9781c2cf50d05dd46da70d2` (`dev/2.x`) |
+| Implementation digest | `13cfc9691905d389955587a55b3432de02289943f148377861404db527754a95` |
 | Files | 204 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
 
-This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `e2684ad`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
+This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin this one, `cfbac69`. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
 
 ## What is frozen
 
@@ -26,7 +26,7 @@ cargo xtask candidate
 
 It compares every frozen file with the list, and exits 1 on a changed, added or missing one. `scripts/verify.sh` and the CI lint job run it, so a change to the implementation fails both.
 
-The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-25 without the tool, from the files as committed at `e2684ad`, with `git show` and `sha256sum` only, and is the same.
+The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-25 without the tool, from the files as committed at `cfbac69`, with `git show` and `sha256sum` only, and is the same.
 
 ## Changing the implementation
 
@@ -49,7 +49,8 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `00ebf5f`, 2026-12-24 | `259cd8f5…` | An interim one. The second AI review ([its summary](review/ai/2026-12-24/SUMMARY.md)). No hours were lost: none had qualified |
 | `fac40d1`, 2026-12-24 | `696c98d0…` | CI failed on it: Rust 1.101, two days old, brought a stricter Clippy. No hours were lost: none had qualified |
 | `98982a7`, 2026-12-25 | `6ccac709…` | The third AI review ([its summary](review/ai/2026-12-25/SUMMARY.md)), and the process for the C parsers. No hours were lost: none had qualified |
-| `e2684ad`, 2026-12-25 | `0189ed8c…` | Current |
+| `e2684ad`, 2026-12-25 | `0189ed8c…` | Fuzzing found two panics on characters of several bytes ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). No hours were lost: none had qualified |
+| `cfbac69`, 2026-12-25 | `13cfc969…` | Current |
 
 ## What is open in this candidate
 
@@ -62,6 +63,7 @@ What was fixed, finding by finding, and what was not, is in [RESPONSE.md](review
 - V5-5 is not fixed, and several findings are fixed in part by design.
 - Gates can fail on what they passed before. [STABILITY.md](STABILITY.md) lists this as a proposed exception that the owner has not approved.
 - The corpus gates, main and AI, pass with the default build. With `experimental-helpers`, which is off by default, the precision for TypeScript is 0.636 and the main gate would fail.
+- A panic while a file is read by the line rules still ends the whole scan, with an error. Only the syntax analysis and the AI rules are guarded file by file.
 - The mutation run of the policy engine was not repeated.
 
 ## Limits
