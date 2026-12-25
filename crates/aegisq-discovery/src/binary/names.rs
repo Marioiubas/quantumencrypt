@@ -5,10 +5,17 @@
 //! (`store/3f/9a...` and `src/sign.py`), those must read it too. Nothing here
 //! says what the rules are: each one's own test of a name is asked, so that a
 //! rule cannot come to know a name that this comparison does not.
+//!
+//! Which file a link is to is what an extractor would make of it: the file that
+//! has the target's name when the link is met, in its own layer or below. Where
+//! that hangs on a symbolic link on the way, on `..` or on a file that is
+//! nowhere, the link is counted, unless its name leads to no other rules.
 
 use super::{jar, oci};
 use crate::{ai, deps, kms, protocols, source};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Bound;
 use std::rc::Rc;
 
 /// Everything that the rules for files take from the name of one. Two names
@@ -73,13 +80,23 @@ pub(super) fn goes_by_content(bytes: &[u8]) -> bool {
 pub(super) struct OtherName {
     /// The link's path, and whose layer it is in, if it is not in the
     /// member's own.
-    pub path: String,
-    pub layer: Option<String>,
+    pub path: Rc<str>,
+    pub layer: Option<Rc<str>>,
 }
 
 /// The members to read once more, by their place in the tar: under one name
 /// for each set of rules, however many links there are.
 pub(super) type Again = BTreeMap<usize, BTreeMap<NameRules, OtherName>>;
+
+/// What an entry of a tar is that is no hard link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    File,
+    Dir,
+    SymbolicLink,
+    /// A device or a FIFO.
+    Special,
+}
 
 /// What is at a path in a tar.
 #[derive(Debug, Clone)]
@@ -88,20 +105,93 @@ enum At {
     /// of it under its own name.
     File(usize, Rc<NameRules>),
     /// A directory, a device or a symbolic link: nothing to read.
-    Other,
+    Other(Kind),
+    /// A hard link that came when nothing in the tar had its target's name:
+    /// what a layer below has at this path, or what was there before.
+    Below(Rc<str>),
+}
+
+/// A hard link.
+#[derive(Debug)]
+struct Link {
+    path: Rc<str>,
+    target: Rc<str>,
+    /// The path to look for in all layers, if nothing had the target's name
+    /// when the link was met.
+    open: Option<Rc<str>>,
 }
 
 /// The names that a tar has given so far, as far as extracting it would.
 #[derive(Debug, Default)]
 pub(super) struct Links {
-    at: BTreeMap<String, At>,
-    /// Links to a name that did not exist yet: the link and its target.
-    open: Vec<(String, String)>,
+    at: BTreeMap<Rc<str>, At>,
+    links: Vec<Link>,
+    /// All symbolic links, also those that something else replaced.
+    symbolic: BTreeSet<Rc<str>>,
+    /// The last parts of names that are gone, of files that a symbolic link
+    /// put into another directory.
+    moved: BTreeSet<Rc<str>>,
     pub again: Again,
     /// Links that are not told apart any more: the names take too much memory.
-    pub over: usize,
+    over: usize,
+    /// A name was not kept for that reason.
+    full: bool,
     /// Bytes of names kept, by this and by the tars before it.
     pub bytes: usize,
+}
+
+/// The links whose file is not known for certain.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Unresolved {
+    /// To a file that is nowhere.
+    pub absent: usize,
+    /// To a path that a symbolic link or `..` may lead somewhere else.
+    pub unclear: usize,
+    /// Of too many to look at.
+    pub over: usize,
+}
+
+/// The names that look for a file, and the files that they are to be read
+/// from, are looked at this often in one archive or image. Each may stand for
+/// a member to read, and 90,000 names in one layer for one file in each of
+/// 1,000 others would be 90 million.
+const MAX_LOOKS: usize = 500_000;
+
+/// How often a link to a link that was open is followed. No writer makes such
+/// chains.
+const MAX_CHAIN: usize = 4;
+
+/// Which paths are symbolic links, by a number for each. Two paths may have the
+/// same number, and one is then taken for a link that is none.
+#[derive(Debug, Default)]
+pub(super) struct Symbolic(HashSet<u64>);
+
+impl Symbolic {
+    pub(super) fn of<'a>(layers: impl Iterator<Item = &'a Links>) -> Symbolic {
+        Symbolic(layers.flat_map(|l| &l.symbolic).filter_map(|path| Symbolic::numbers(path).last()).collect())
+    }
+
+    /// The numbers of the directories above `path`, and at last its own. Made
+    /// in one pass: a path may have 30,000 parts.
+    fn numbers(path: &str) -> impl Iterator<Item = u64> + '_ {
+        let mut hasher = DefaultHasher::new();
+        path.split('/').map(move |part| {
+            part.hash(&mut hasher);
+            hasher.finish()
+        })
+    }
+
+    /// Whether `path` is somewhere else than it says: below a symbolic link,
+    /// or behind a `..`.
+    pub(super) fn redirects(&self, path: &str) -> bool {
+        let above = path.rsplit_once('/').map(|(dir, _)| dir);
+        above.is_some_and(|dir| !self.0.is_empty() && Symbolic::numbers(dir).any(|n| self.0.contains(&n)))
+            || path.contains("..") && path.split('/').any(|part| part == "..")
+    }
+}
+
+fn last_part(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 impl Links {
@@ -112,110 +202,208 @@ impl Links {
     fn room(&mut self, bytes: usize) -> bool {
         let room = self.bytes < oci::MAX_EFFECT_BYTES;
         self.bytes += if room { bytes + 64 } else { 0 };
+        self.full |= !room;
         room
     }
 
-    /// The entry `n` is at `path`: a file, or something without content.
-    pub(super) fn entry(&mut self, n: usize, path: &str, file: bool) {
-        if !path.is_empty() && self.room(path.len()) {
-            self.at.insert(path.to_string(), if file { At::File(n, Rc::new(NameRules::of(path))) } else { At::Other });
+    /// What was at `path` is gone, and what was below it: what comes there now
+    /// is no directory.
+    fn replace(&mut self, path: &str) {
+        let was_link = matches!(self.at.remove(path), Some(At::Other(Kind::SymbolicLink)));
+        let below = format!("{path}/");
+        let gone: Vec<Rc<str>> = self
+            .at
+            .range::<str, _>((Bound::Included(below.as_str()), Bound::Unbounded))
+            .map(|(k, _)| k.clone())
+            .take_while(|k| k.starts_with(&below))
+            .collect();
+        for name in gone {
+            self.at.remove(&name);
+            if was_link {
+                self.moved.insert(last_part(&name).into());
+            }
         }
+    }
+
+    /// The entry `n` is at `path`, and is no hard link.
+    pub(super) fn entry(&mut self, n: usize, path: &str, kind: Kind) {
+        if path.is_empty() || !self.room(path.len()) {
+            return;
+        }
+        if kind != Kind::Dir {
+            self.replace(path);
+        }
+        let path: Rc<str> = path.into();
+        if kind == Kind::SymbolicLink {
+            self.symbolic.insert(path.clone());
+        }
+        let at = if kind == Kind::File { At::File(n, Rc::new(NameRules::of(&path))) } else { At::Other(kind) };
+        self.at.insert(path, at);
     }
 
     /// The entry at `path` is a hard link to one of `targets`: to more than
-    /// one where readers differ.
-    pub(super) fn link(&mut self, path: &str, targets: &[String]) {
-        let mut own = None;
+    /// one where readers differ. Returns whether it is one to a symbolic link
+    /// or a special file.
+    pub(super) fn link(&mut self, path: &str, targets: &[String]) -> bool {
+        let mut own: Option<At> = None;
+        let mut special = false;
+        let link: Rc<str> = path.into();
         for target in targets {
-            match self.at.get(target).cloned() {
-                Some(at) => {
-                    self.add(&at, path, None);
-                    own = own.or(Some(at));
-                }
-                None if self.room(path.len() + target.len()) => self.open.push((path.to_string(), target.clone())),
-                None => self.over += 1,
+            if !self.room(path.len() + 2 * target.len()) {
+                self.over += 1;
+                continue;
+            }
+            let target: Rc<str> = target.as_str().into();
+            let at = self.at.get(&target).cloned().unwrap_or_else(|| At::Below(target.clone()));
+            special |= matches!(&at, At::Other(kind) if *kind != Kind::Dir);
+            read_as(&mut self.again, &at, &link, None);
+            let open = if let At::Below(path) = &at { Some(path.clone()) } else { None };
+            self.links.push(Link { path: link.clone(), target, open });
+            own = own.or(Some(at));
+        }
+        if !path.is_empty() {
+            self.replace(path);
+            // A link to this one is a link to the same file.
+            if let Some(at) = own.filter(|_| self.room(path.len())) {
+                self.at.insert(link, at);
             }
         }
-        // A link to this one is a link to the same file.
-        match own.filter(|_| self.room(path.len())) {
-            Some(at) => _ = self.at.insert(path.to_string(), at),
-            // What was there before is gone.
-            None => _ = self.at.remove(path),
+        special
+    }
+
+    /// [`Links::link`] for a hard link, one with `targets`, and
+    /// [`Links::entry`] for anything else. Returns whether it is a symbolic
+    /// link or a special file, or a hard link to one.
+    pub(super) fn add(&mut self, n: usize, path: &str, kind: Kind, targets: &[String]) -> bool {
+        if targets.is_empty() {
+            self.entry(n, path, kind);
+            matches!(kind, Kind::SymbolicLink | Kind::Special)
+        } else {
+            self.link(path, targets)
         }
     }
 
-    fn add(&mut self, at: &At, path: &str, layer: Option<&str>) {
-        let At::File(n, rules) = at else { return };
-        let other = NameRules::of(path);
-        if other != **rules {
-            let name = || OtherName { path: path.to_string(), layer: layer.map(str::to_string) };
-            self.again.entry(*n).or_default().entry(other).or_insert_with(name);
-        }
-    }
-
-    /// At the end of the tar: the links to files that came later. Returns
-    /// those whose target is not in it, with that target.
-    pub(super) fn close(&mut self) -> Vec<(String, String)> {
-        // Links to links that were open are followed too, one step a round;
-        // no writer makes such chains, so there are few rounds.
-        let mut open = std::mem::take(&mut self.open);
-        for _ in 0..4 {
-            let before = open.len();
-            open.retain(|(path, target)| {
-                let Some(at) = self.at.get(target).cloned() else { return true };
-                self.add(&at, path, None);
-                self.at.entry(path.clone()).or_insert(at);
-                false
-            });
-            if open.len() == before {
-                break;
-            }
-        }
-        open
-    }
-
-    /// The names of the links that are open.
-    pub(super) fn early(&self) -> Vec<String> {
-        self.open.iter().map(|(path, _)| path.clone()).collect()
-    }
-
-    /// Which entry `path` is, if it is a file.
+    /// Which entry `path` is, if it is a file or a link to one, in this tar.
     pub(super) fn file(&self, path: &str) -> Option<usize> {
-        match self.at.get(path)? {
-            At::File(n, _) => Some(*n),
-            At::Other => None,
+        let mut at = self.at.get(path)?;
+        for _ in 0..MAX_CHAIN {
+            match at {
+                At::File(n, _) => return Some(*n),
+                At::Below(path) => at = self.at.get(path)?,
+                At::Other(_) => return None,
+            }
         }
+        None
+    }
+
+    /// The names of the links that were met before a file of their target's
+    /// name.
+    pub(super) fn early(&self) -> impl Iterator<Item = &str> {
+        self.links.iter().filter(|l| l.open.is_some()).map(|l| &*l.path)
     }
 }
 
-/// Look up in all `layers` of an image the targets of the links that their
-/// own layer does not have (`absent`, by layer). Which layers are below which
-/// is not asked: the one more that this may read is no harm. Returns how many
-/// links are to nothing.
-pub(super) fn across<'a>(absent: &[(String, Vec<(String, String)>)], layers: impl Iterator<Item = &'a mut Links>) -> usize {
-    // Links that lead to the same rules are one, or 50,000 of them to one file
-    // of every layer would take as many looks as they are times the layers.
-    let mut asked: BTreeMap<&str, BTreeMap<NameRules, (&str, &str)>> = BTreeMap::new();
-    for (layer, links) in absent {
-        for (path, target) in links {
-            asked.entry(target).or_default().entry(NameRules::of(path)).or_insert((path, layer));
-        }
+fn read_as(again: &mut Again, at: &At, path: &Rc<str>, layer: Option<&Rc<str>>) {
+    let At::File(n, rules) = at else { return };
+    let other = NameRules::of(path);
+    if other != **rules {
+        again.entry(*n).or_default().entry(other).or_insert_with(|| OtherName { path: path.clone(), layer: layer.cloned() });
     }
-    if asked.is_empty() {
-        return 0;
+}
+
+/// The names that look for a file at a path: one for each set of rules, with
+/// the layer it is in. Links that lead to the same rules are one, or 50,000 of
+/// them to one file of every layer would take as many looks as they are times
+/// the layers.
+type Asked = BTreeMap<Rc<str>, BTreeMap<NameRules, (Rc<str>, usize)>>;
+
+/// Look up in all `layers` of an image, or in the one tar there is, the
+/// targets of the links that were open when they were met. An extractor makes
+/// a link when it meets it: to the file that a lower layer has, also where one
+/// of the same name comes later in the link's own. That later one is read as
+/// well, as no reader is known to look for it and none to refuse it. Which
+/// layers are below which is not asked: the one more that this may read is no
+/// harm.
+pub(super) fn resolve(layers: &mut [(Rc<str>, &mut Links)]) -> Unresolved {
+    let mut out = Unresolved::default();
+    for (_, links) in layers.iter() {
+        out.over += links.over + usize::from(links.full && links.over == 0 && !links.links.is_empty());
     }
-    let mut met = BTreeSet::new();
-    for links in layers {
-        let here: Vec<(&str, At)> =
-            links.at.iter().filter_map(|(path, at)| Some((*asked.get_key_value(path.as_str())?.0, at.clone()))).collect();
-        for (target, at) in here {
-            met.insert(target);
-            for (path, layer) in asked[target].values() {
-                links.add(&at, path, Some(layer));
+    let mut asked: Asked = BTreeMap::new();
+    for (i, (_, links)) in layers.iter().enumerate() {
+        for link in &links.links {
+            if let Some(target) = &link.open {
+                asked.entry(target.clone()).or_default().entry(NameRules::of(&link.path)).or_insert_with(|| (link.path.clone(), i));
             }
         }
     }
-    absent.iter().flat_map(|(_, links)| links).filter(|(_, target)| !met.contains(target.as_str())).count()
+    let ids: Vec<Rc<str>> = layers.iter().map(|(id, _)| id.clone()).collect();
+    let mut looks = MAX_LOOKS;
+    let mut met: BTreeSet<Rc<str>> = BTreeSet::new();
+    let mut chained: Vec<(Rc<str>, Rc<str>)> = Vec::new();
+    for _ in 0..MAX_CHAIN {
+        if asked.is_empty() {
+            break;
+        }
+        let mut next: Asked = BTreeMap::new();
+        for (i, (_, links)) in layers.iter_mut().enumerate() {
+            let Links { at, again, .. } = &mut **links;
+            for (target, at) in at.iter() {
+                let Some(names) = asked.get(target) else { continue };
+                if names.len() > looks {
+                    out.over += names.len();
+                    continue;
+                }
+                looks -= names.len();
+                match at {
+                    At::Below(further) => {
+                        chained.push((target.clone(), further.clone()));
+                        let to = next.entry(further.clone()).or_default();
+                        for (rules, name) in names {
+                            to.entry(rules.clone()).or_insert_with(|| name.clone());
+                        }
+                    }
+                    At::File(..) | At::Other(_) => {
+                        met.insert(target.clone());
+                        for (path, layer) in names.values() {
+                            read_as(again, at, path, (*layer != i).then(|| &ids[*layer]));
+                        }
+                    }
+                }
+            }
+        }
+        asked = next;
+    }
+    // A link to a link leads as far as that one does.
+    for _ in 0..MAX_CHAIN {
+        for (from, to) in &chained {
+            if met.contains(to) {
+                met.insert(from.clone());
+            }
+        }
+    }
+    // Where a path is somewhere else than it says, another file may be the
+    // one that is linked: its name has the same last part.
+    let symbolic = Symbolic::of(layers.iter().map(|(_, l)| &**l));
+    let mut moved: BTreeSet<&str> = BTreeSet::new();
+    if layers.iter().any(|(_, l)| !l.links.is_empty()) {
+        for (_, links) in layers.iter() {
+            let paths = links.at.iter().filter(|(_, at)| !matches!(at, At::Other(Kind::Dir))).map(|(path, _)| &**path);
+            moved.extend(paths.filter(|path| symbolic.redirects(path)).map(last_part));
+            moved.extend(links.moved.iter().map(|name| &**name));
+        }
+    }
+    for link in layers.iter().flat_map(|(_, l)| &l.links) {
+        if link.open.as_ref().is_some_and(|target| !met.contains(target)) {
+            out.absent += 1;
+        } else if (symbolic.redirects(&link.target) || moved.contains(last_part(&link.target)))
+            && NameRules::of(&link.path) != NameRules::of(last_part(&link.target))
+        {
+            // With the rules of its own name it was read.
+            out.unclear += 1;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

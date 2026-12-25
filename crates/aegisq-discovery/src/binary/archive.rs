@@ -12,7 +12,8 @@
 //!   member's declared compressed size (past it the member is skipped), so a
 //!   bomb is abandoned while it inflates, not after;
 //! - a member is read up to the text-member cap, or up to the artefact cap
-//!   when its first bytes are a zip's (a nested archive).
+//!   when its first bytes are a zip's or an executable's, or when it may be a
+//!   zip behind a start script.
 //!
 //! Nothing is extracted. An entry's name is only ever a label in findings and
 //! warnings (`app.jar!BOOT-INF/lib/x.jar!a/B.class`), with control characters
@@ -28,18 +29,23 @@
 //! structure is read here, not by the `zip` crate, which gives one view. Every
 //! directory that one of them follows is read ([`directories`]). An entry
 //! with data under a directory's name or a symbolic link's mode is read as a
-//! file (the link is not resolved). Every byte belongs to an entry, a
+//! file (the link is not resolved, and is in the coverage of the scan as
+//! `link-or-special`). An entry that has a second name, in a Unicode extra
+//! field or in another directory, is read under one of them; where the other
+//! leads to other rules (`names.rs`), it is counted. Every byte belongs to an entry, a
 //! directory, an end record or a structure that ordinary writers put between
 //! them, or it is counted as not analysed ([`count_the_rest`]): so are entries
 //! no directory lists, entries whose two headers do not agree, compressed data
 //! with more behind its end, and entries that share their bytes with another
-//! (as in a zip bomb of overlapping files). Names, comments and extra fields
+//! (as in a zip bomb of overlapping files). Of the signing block of an APK the
+//! certificates are read. Names, comments and extra fields
 //! are searched for PEM headers only.
 
+use super::names::NameRules;
 use super::{elf_pe, Session};
 use aegisq_core::Finding;
 use flate2::bufread::DeflateDecoder;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::io::{self, Read};
 use std::ops::Range;
@@ -254,6 +260,9 @@ fn starts_at(b: &[u8], at: usize, magic: &[u8; 4]) -> bool {
     b.get(at..).is_some_and(|b| b.starts_with(magic))
 }
 
+/// `JM`, version 1.0: all that a JMOD file of the JDK has before the zip.
+pub(crate) const JMOD: &[u8; 4] = b"JM\x01\0";
+
 const LOCAL: &[u8; 4] = b"PK\x03\x04";
 const CENTRAL: &[u8; 4] = b"PK\x01\x02";
 const END: &[u8; 4] = b"PK\x05\x06";
@@ -263,19 +272,20 @@ const END_LEN: usize = 22;
 /// comment, and a little more, as `unzip` does (66,000 bytes).
 const END_WINDOW: usize = 66_000 + END_LEN;
 
-/// The data of the extra field `id` in a header's extra fields.
-fn extra_field(mut extra: &[u8], id: usize) -> Option<&[u8]> {
-    while let (Some(this), Some(len)) = (u16_at(extra, 0), u16_at(extra, 2)) {
+/// The data of each extra field `id` in a header's extra fields.
+fn extra_fields(mut extra: &[u8], id: usize) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let (this, len) = (u16_at(extra, 0)?, u16_at(extra, 2)?);
         let data = extra.get(4..4 + len)?;
-        if this == id {
-            return Some(data);
-        }
         extra = &extra[4 + len..];
-    }
-    None
+        Some((this, data))
+    })
+    .filter(move |(this, _)| *this == id)
+    .map(|(_, data)| data)
 }
 
 /// An entry as one of its two headers, central or local, describes it.
+#[derive(Clone, Copy)]
 struct Header<'a> {
     flags: usize,
     method: usize,
@@ -287,6 +297,8 @@ struct Header<'a> {
     /// Of a central header: where the local one is, before the archive's
     /// own offset in the file is added.
     offset: u64,
+    /// Of a central header: the entry is a symbolic link by its Unix mode.
+    symbolic: bool,
     /// The end of the header.
     end: usize,
 }
@@ -302,6 +314,8 @@ impl<'a> Header<'a> {
         let end = (at + 46 + name.len() + extra + comment).min(b.len());
         let mut h = Header::fields(b, at + 8, name, &rest[..extra.min(rest.len())], end)?;
         h.offset = u32_at(b, at + 42)?;
+        // Written on Unix or macOS: the high half of the attributes is a mode.
+        h.symbolic = matches!(b.get(at + 5), Some(3 | 19)) && u16_at(b, at + 40).is_some_and(|mode| mode & 0xf000 == 0xa000);
         h.zip64(true);
         Some(h)
     }
@@ -328,6 +342,7 @@ impl<'a> Header<'a> {
             name,
             extra,
             offset: 0,
+            symbolic: false,
             end,
         })
     }
@@ -335,7 +350,7 @@ impl<'a> Header<'a> {
     /// Take from the zip64 extra field what the 32-bit fields leave to it.
     fn zip64(&mut self, central: bool) {
         const MAX: u64 = u32::MAX as u64;
-        let mut wide = extra_field(self.extra, 1).unwrap_or_default();
+        let mut wide = extra_fields(self.extra, 1).next().unwrap_or_default();
         let mut take = |field: &mut u64| {
             if let Some(v) = (*field == MAX).then(|| u64_at(wide, 0)).flatten() {
                 *field = v;
@@ -353,12 +368,22 @@ impl<'a> Header<'a> {
         self.flags & 1 != 0
     }
 
-    /// The name that an Info-ZIP Unicode Path field gives, which some readers
-    /// take in place of the plain one, when it is not the same.
-    fn other_name(&self) -> Option<&'a [u8]> {
-        let field = extra_field(self.extra, 0x7075)?;
-        let (version, crc) = (*field.first()?, u32_at(field, 1)?);
-        (version == 1 && crc == crc32(self.name)).then_some(&field[5..]).filter(|n| *n != self.name)
+    /// The names that Info-ZIP Unicode Path fields give, which some readers
+    /// take in place of the plain one: `unzip` that of the first field, also
+    /// of version 0, and Python that of the last. An empty one is no name.
+    fn other_names(&self) -> impl Iterator<Item = &'a [u8]> + use<'a> {
+        let plain = self.name;
+        let mut crc = None;
+        extra_fields(self.extra, 0x7075)
+            .filter(move |f| f.first().is_some_and(|&v| v <= 1) && u32_at(f, 1) == Some(*crc.get_or_insert_with(|| crc32(plain))))
+            .map(|field| &field[5..])
+            .filter(move |name| !name.is_empty() && *name != plain)
+    }
+
+    /// Whether a reader takes the entry for the same: under every name, and
+    /// encrypted or not.
+    fn same_name(&self, other: &Header) -> bool {
+        self.name == other.name && self.encrypted() == other.encrypted() && self.other_names().eq(other.other_names())
     }
 }
 
@@ -482,10 +507,11 @@ pub(crate) fn holds_zip(bytes: &[u8]) -> bool {
 /// How much of the end of a file [`may_end_as_zip`] is to see.
 pub(crate) const TAIL: usize = END_WINDOW;
 
-/// Whether the end of a file, its last [`TAIL`] bytes, has the signature of an
-/// end record, so that it is worth reading the file to see if it holds a zip.
+/// Whether the end of a file, the last [`TAIL`] bytes of `tail`, has the
+/// signature of an end record, so that it is worth reading the file to see if
+/// it holds a zip.
 pub(crate) fn may_end_as_zip(tail: &[u8]) -> bool {
-    tail.windows(4).any(|w| w == END)
+    tail[tail.len().saturating_sub(TAIL)..].windows(4).any(|w| w == END)
 }
 
 /// As [`holds_zip`], for a tar whose members at `members` (in order) are read
@@ -502,24 +528,21 @@ pub(crate) fn holds_zip_outside(bytes: &[u8], members: &[Range<usize>]) -> bool 
 /// each from its local header to the end of its data, and those of its
 /// directories and end records.
 #[derive(Default)]
-struct Taken(BTreeMap<usize, Part>);
+struct Taken<'a>(BTreeMap<usize, Part<'a>>);
 
-struct Part {
+struct Part<'a> {
     end: usize,
     /// Of an entry: where its data starts, and what its header says of it.
-    entry: Option<Entry>,
+    entry: Option<Entry<'a>>,
 }
 
-struct Entry {
+struct Entry<'a> {
     data: usize,
     directory: usize,
-    method: usize,
-    crc: u64,
-    compressed: u64,
-    size: u64,
+    header: Header<'a>,
 }
 
-impl Taken {
+impl Taken<'_> {
     /// Whether another part has some of `range`.
     fn overlaps(&self, range: &Range<usize>) -> bool {
         self.0.range(..range.end).next_back().is_some_and(|(&at, part)| part.end > range.start && at < range.end)
@@ -561,13 +584,13 @@ fn local_headers(bytes: &[u8]) -> usize {
 /// an optional signature, the checksum and both sizes in 4 or 8 bytes each.
 fn after_descriptor<'a>(gap: &'a [u8], e: &Entry) -> &'a [u8] {
     let body = gap.strip_prefix(b"PK\x07\x08").unwrap_or(gap);
-    if u32_at(body, 0) != Some(e.crc) {
+    if u32_at(body, 0) != Some(e.header.crc) {
         return gap;
     }
-    if u64_at(body, 4) == Some(e.compressed) && u64_at(body, 12) == Some(e.size) {
+    if u64_at(body, 4) == Some(e.header.compressed) && u64_at(body, 12) == Some(e.header.size) {
         return &body[20..];
     }
-    if u32_at(body, 4) == Some(e.compressed) && u32_at(body, 8) == Some(e.size) {
+    if u32_at(body, 4) == Some(e.header.compressed) && u32_at(body, 8) == Some(e.header.size) {
         return &body[12..];
     }
     gap
@@ -585,33 +608,80 @@ fn after_fillers(mut gap: &[u8]) -> &[u8] {
     gap
 }
 
-/// The part of `gap`, which ends where the directory starts, before an APK
-/// Signing Block (Android's signature scheme v2 and later): its length at both
-/// ends, a magic, and pairs of a known identifier and a value in between.
-fn before_apk_signature(gap: &[u8]) -> Option<&[u8]> {
-    const KNOWN: [u64; 8] = [
-        0x7109_871a, // v2
-        0xf053_68c0, // v3
-        0x1b93_ad61, // v3.1
-        0x4272_6577, // padding
-        0x2b09_189e, // source stamp
-        0x6dff_800d, // source stamp, v2
-        0x504b_4453, // dependencies, encrypted by the Android Gradle plugin
-        0x2146_444e, // Google Play's metadata
-    ];
+/// What an APK Signing Block holds.
+#[derive(Default)]
+struct ApkSignature<'a> {
+    /// Each once: the signatures of several schemes have the same.
+    certificates: BTreeSet<&'a [u8]>,
+    /// Signatures and other parts that are not read.
+    unread: usize,
+}
+
+impl<'a> ApkSignature<'a> {
+    fn add(&mut self, other: ApkSignature<'a>) {
+        self.certificates.extend(other.certificates);
+        self.unread += other.unread;
+    }
+}
+
+/// The APK Signing Block (Android's signature scheme v2 and later) at the end
+/// of `gap`, which ends where the directory starts, and what comes before it.
+/// It has its length at both ends, a magic, and pairs of an identifier and a
+/// value in between. Of a signature the certificates are taken. What the
+/// Android Gradle plugin and Google Play add for themselves (a list of
+/// dependencies, encrypted for Google, and metadata of the store) says nothing
+/// of the app's cryptography; anything else is counted.
+fn apk_signature(gap: &[u8]) -> Option<(&[u8], ApkSignature<'_>)> {
+    const PADDING: u64 = 0x4272_6577;
+    // v2, v3 and v3.1.
+    const SIGNATURES: [u64; 3] = [0x7109_871a, 0xf053_68c0, 0x1b93_ad61];
+    const OF_THE_STORE: [u64; 2] = [0x504b_4453, 0x2146_444e];
     let end = gap.len().checked_sub(24).filter(|&at| &gap[at + 8..] == b"APK Sig Block 42")?;
     let size = u64_at(gap, end)?;
     let start = gap.len().checked_sub(usize::try_from(size).ok()?.checked_add(8)?)?;
     if u64_at(gap, start) != Some(size) || start + 8 > end {
         return None;
     }
+    let mut out = ApkSignature::default();
     let mut pairs = &gap[start + 8..end];
     while !pairs.is_empty() {
         let len = u64_at(pairs, 0).and_then(|n| usize::try_from(n).ok()).filter(|&n| n >= 4)?;
-        KNOWN.contains(&u32_at(pairs, 8)?).then_some(())?;
-        pairs = pairs.get(8usize.checked_add(len)?..)?;
+        let pair = pairs.get(8..8usize.checked_add(len)?)?;
+        pairs = &pairs[8 + len..];
+        let (id, value) = (u32_at(pair, 0)?, &pair[4..]);
+        let read = if SIGNATURES.contains(&id) {
+            signer_certificates(value, &mut out.certificates).is_some()
+        } else {
+            OF_THE_STORE.contains(&id) || (id == PADDING && value.iter().all(|&b| b == 0))
+        };
+        out.unread += usize::from(!read);
     }
-    Some(&gap[..start])
+    Some((&gap[..start], out))
+}
+
+/// Take the certificates out of the value of a signature: signers, each with
+/// signed data, whose second part, after the digests, is the certificates. All
+/// of these have their length in front, in 4 bytes. `None`: it is not so, or a
+/// signer has no certificate.
+fn signer_certificates<'a>(value: &'a [u8], out: &mut BTreeSet<&'a [u8]>) -> Option<()> {
+    fn part<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let len = usize::try_from(u32_at(rest, 0)?).ok()?;
+        let part = rest.get(4..len.checked_add(4)?)?;
+        *rest = &rest[4 + len..];
+        Some(part)
+    }
+    let mut rest = value;
+    let mut signers = part(&mut rest).filter(|signers| !signers.is_empty() && rest.is_empty())?;
+    while !signers.is_empty() {
+        let mut signer = part(&mut signers)?;
+        let mut signed = part(&mut signer)?;
+        let _digests = part(&mut signed)?;
+        let mut certificates = part(&mut signed).filter(|c| !c.is_empty())?;
+        while !certificates.is_empty() {
+            out.insert(part(&mut certificates)?);
+        }
+    }
+    Some(())
 }
 
 /// Where `central` and the entry's local header do not say the same. Readers
@@ -621,10 +691,6 @@ fn before_apk_signature(gap: &[u8]) -> Option<&[u8]> {
 fn disagreement(central: &Header, local: &Header) -> Option<&'static str> {
     let same_name =
         |a: &[u8], b: &[u8]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a == b || (b"/\\".contains(a) && b"/\\".contains(b)));
-    let ascii_rules = |name: &[u8]| {
-        let base = name.rsplit(|b| b"/\\".contains(b)).next().unwrap_or_default().to_ascii_lowercase();
-        base.is_ascii().then_some(base)
-    };
     let differ = |local: u64, central: u64| local != 0 && local != central;
     if central.method != local.method {
         Some("its two headers name different compression methods")
@@ -634,14 +700,27 @@ fn disagreement(central: &Header, local: &Header) -> Option<&'static str> {
         Some("only one of its two headers says that it is encrypted")
     } else if !same_name(central.name, local.name) {
         Some("its two headers give different names")
-    } else if [central, local].iter().filter_map(|h| Some((h.name, h.other_name()?))).any(|(plain, other)| {
-        // A writer escapes what the plain name cannot hold.
-        ascii_rules(plain).is_some_and(|p| !p.windows(2).any(|w| w == b"#u") && ascii_rules(other).is_none_or(|o| o != p))
-    }) {
+    } else if [central, local].iter().any(|h| has_another_name(h)) {
         Some("its Unicode name is another name")
     } else {
         None
     }
+}
+
+/// Whether a Unicode name of the entry is another one than its plain name, and
+/// not the same in other characters: writers escape in the plain name what it
+/// cannot hold (`#U00e9`), or write it in the code page of a system. The rules
+/// go by the plain name, so the two must lead to the same ones in any case.
+fn has_another_name(h: &Header) -> bool {
+    // No writer gives more than one.
+    const MAX_NAMES: usize = 4;
+    let base = |name: &[u8]| name.rsplit(|b| b"/\\".contains(b)).next().unwrap_or_default().to_ascii_lowercase();
+    let rules = |name: &[u8]| NameRules::of(&String::from_utf8_lossy(name).replace('\\', "/"));
+    let plain = base(h.name);
+    let whole = plain.is_ascii() && !plain.windows(2).any(|w| w == b"#u");
+    h.other_names().enumerate().any(|(i, other)| {
+        i >= MAX_NAMES || other.contains(&0) || (whole && base(other) != plain) || rules(other) != rules(before_nul(h.name).0)
+    })
 }
 
 /// Inflate or copy one member, charging the scan's budget chunk by chunk.
@@ -654,7 +733,11 @@ fn read_member(data: &[u8], method: usize, session: &mut Session) -> Result<(Vec
         _ => return Err(Unread::Member(format!("skipped a member: compression method {method} is not supported"))),
     };
     let mut stored = data;
-    let mut cap = limits.max_text_member_bytes;
+    // Of a stored member the end is there to see. Of a compressed one it is
+    // not: only a script may be the start of a JAR that runs by itself. (With
+    // any other start the member is counted, as every one over the cap is.)
+    let ends_as_zip = method == 0 && may_end_as_zip(data);
+    let mut cap = if ends_as_zip { limits.max_artefact_bytes } else { limits.max_text_member_bytes };
     let mut out = Vec::new();
     let mut chunk = vec![0u8; CHUNK];
     loop {
@@ -665,6 +748,10 @@ fn read_member(data: &[u8], method: usize, session: &mut Session) -> Result<(Vec
         let n = match read {
             Ok(0) => {
                 let used = inflate.map_or(data.len() as u64, |d| d.total_in());
+                let max = limits.max_text_member_bytes;
+                if out.len() as u64 > max && super::sniff(&out).is_none() && !may_end_as_zip(&out) {
+                    return Err(Unread::Member(super::LimitExceeded::Size { limit: max, size: out.len() as u64 }.to_string()));
+                }
                 return Ok((out, data.len() - usize::try_from(used).map_or(data.len(), |n| n.min(data.len()))));
             }
             Ok(n) => n,
@@ -674,7 +761,7 @@ fn read_member(data: &[u8], method: usize, session: &mut Session) -> Result<(Vec
         out.extend_from_slice(&chunk[..n]);
         let total = out.len() as u64;
         session.budget.check_ratio(data.len() as u64, total).map_err(|e| Unread::Member(e.to_string()))?;
-        if total > cap && super::sniff(&out).is_some() {
+        if total > cap && (super::sniff(&out).is_some() || out.starts_with(b"#!") || out.starts_with(JMOD)) {
             // A nested archive or an executable is read like one on disk.
             cap = limits.max_artefact_bytes;
         }
@@ -713,7 +800,10 @@ pub(crate) struct Walked {
     /// The bytes before the archive that nothing has read.
     pub prefix: Range<usize>,
     /// PEM headers outside the members: in comments, extra fields and gaps.
+    /// And the certificates of an APK's signature.
     pub findings: Vec<Finding>,
+    /// Symbolic links, which are read as files that hold their target.
+    pub links: usize,
 }
 
 /// Walk the zip archive in `bytes`, labelled `archive`, and hand each member
@@ -741,7 +831,7 @@ pub(crate) fn walk_zip(
             taken.structure(d.end - 20..d.end);
         }
     }
-    let (mut all, mut left) = (true, 0);
+    let (mut all, mut left, mut links) = (true, 0, 0);
     'directories: for (i, directory) in directories.iter().enumerate() {
         let mut at = directory.headers.start;
         while let Some(central) = Header::central(&bytes[..directory.headers.end], at) {
@@ -771,25 +861,24 @@ pub(crate) fn walk_zip(
             };
             let data = usize::try_from(central.compressed).ok().and_then(|n| local.end.checked_add(n)).map(|end| local.end..end);
             let end = data.as_ref().map_or(bytes.len(), |data| data.end.min(bytes.len()));
-            let entry = Entry {
-                data: local.end,
-                directory: i,
-                method: central.method,
-                crc: central.crc,
-                compressed: central.compressed,
-                size: central.size,
-            };
+            let entry = Entry { data: local.end, directory: i, header: central };
             if taken.overlaps(&(start..end)) {
-                let same = |e: &Entry| {
-                    e.directory != i && (e.method, e.compressed, e.size, e.crc) == (entry.method, entry.compressed, entry.size, entry.crc)
-                };
-                // Another directory of the same file lists it as well.
-                if !taken.0.get(&start).and_then(|part| part.entry.as_ref()).is_some_and(same) {
-                    warnings.skip(session, &label, 1, "skipped a member that shares its bytes with another");
+                let of = |h: &Header| (h.method, h.compressed, h.size, h.crc);
+                let listed = taken.0.get(&start).and_then(|part| part.entry.as_ref()).filter(|e| e.directory != i);
+                match listed.filter(|e| of(&e.header) == of(&central)) {
+                    // Another directory of the same file lists it as well.
+                    Some(e) if e.header.same_name(&central) => {}
+                    // The rules for this name have not read it.
+                    Some(_) => {
+                        let why = "read under the name that another directory of the archive gives it, not under this one";
+                        warnings.skip(session, &label, 1, why);
+                    }
+                    None => warnings.skip(session, &label, 1, "skipped a member that shares its bytes with another"),
                 }
                 continue;
             }
             taken.0.insert(start, Part { end, entry: Some(entry) });
+            links += usize::from(central.symbolic);
             if session.full {
                 left += usize::from(!(is_dir && central.size == 0));
                 continue;
@@ -850,33 +939,37 @@ pub(crate) fn walk_zip(
     if left > 0 {
         warnings.skip(session, archive, left, format!("{left} {NOT_NEEDED}"));
     }
-    let prefix = if all { count_the_rest(archive, bytes, claimed, &taken, &mut warnings, session) } else { 0..claimed.end };
+    let mut signature = Vec::new();
+    let prefix = if all { count_the_rest(archive, bytes, claimed, &taken, &mut signature, &mut warnings, session) } else { 0..claimed.end };
     // The caller reads the prefix.
-    let findings = match claimed.searched {
+    let mut findings = match claimed.searched {
         true => Vec::new(),
         false => elf_pe::pem_in_parts(archive, bytes, prefix.end, &|range| taken.is_data(range), session),
     };
+    findings.append(&mut signature);
     warnings.finish(session, archive);
-    Ok(Walked { prefix: if all { prefix } else { 0..0 }, findings })
+    Ok(Walked { prefix: if all { prefix } else { 0..0 }, findings, links })
 }
 
 /// Count what of `bytes` is no part of the archive: local entries that no
 /// directory lists (deleted ones, for one), which other readers find, and any
 /// other data between, before and after the parts. Zeros are padding, and data
-/// descriptors and an APK's signature belong where they are. Returns what
-/// comes before the archive, for the caller to read.
+/// descriptors and an APK's signature, whose certificates go to `findings`,
+/// belong where they are. Returns what comes before the archive, for the
+/// caller to read.
 fn count_the_rest(
     archive: &str,
     bytes: &[u8],
     claimed: Claimed,
     taken: &Taken,
+    findings: &mut Vec<Finding>,
     warnings: &mut Warnings,
     session: &mut Session,
 ) -> Range<usize> {
     let some = |bytes: &[u8]| bytes.iter().any(|&b| b != 0);
     let first = taken.0.iter().find(|(_, part)| part.entry.is_some()).or(taken.0.iter().next()).map_or(0, |(&at, _)| at);
     let (mut at, mut before): (usize, Option<&Entry>) = (first, None);
-    let (mut unlisted, mut gaps, mut gap_bytes, mut signed) = (0, 0, 0, false);
+    let (mut unlisted, mut gaps, mut gap_bytes, mut signature) = (0, 0, 0, None);
     for (&start, part) in taken.0.range(first..) {
         if start > at {
             let mut gap = &bytes[at..start];
@@ -884,8 +977,9 @@ fn count_the_rest(
                 gap = after_descriptor(gap, e);
             }
             gap = after_fillers(gap);
-            if let Some(rest) = before_apk_signature(gap).filter(|_| part.entry.is_none()) {
-                (gap, signed) = (rest, true);
+            if let Some((rest, found)) = apk_signature(gap).filter(|_| part.entry.is_none()) {
+                gap = rest;
+                signature.get_or_insert_with(ApkSignature::default).add(found);
             }
             if some(gap) {
                 let entries = local_headers(gap);
@@ -917,8 +1011,17 @@ fn count_the_rest(
             prefix.end = prefix.start + own;
         }
     }
-    if signed {
-        warnings.warn(session, archive, "an APK signature: its certificates and signatures were not analysed");
+    if let Some(signature) = signature {
+        let label = member_label(archive, b"(APK Signing Block)");
+        let mut unread = signature.unread;
+        for certificate in signature.certificates {
+            let read = crate::material::read_der(&label, certificate, session.now);
+            unread += read.unread;
+            findings.extend(read.findings);
+        }
+        if unread > 0 {
+            warnings.skip(session, &label, unread, format!("{unread} parts of an APK signature were not analysed"));
+        }
     }
     if unlisted > 0 {
         warnings.skip(session, archive, unlisted, format!("{unlisted} entries that the central directory does not list were not read"));

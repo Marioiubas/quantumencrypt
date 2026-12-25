@@ -24,7 +24,9 @@
 //! A PEM header anywhere in the file goes through the PEM rules
 //! (`material::read_pem_text`) like a PEM file: a private key as its header
 //! line only (the body is never read, so it cannot be decoded or copied:
-//! THREAT_MODEL T32), a certificate or public key as its block. Its evidence
+//! THREAT_MODEL T32), a certificate or public key as its block; a block of
+//! another kind is counted as not analysed, but for constants of ordinary
+//! programs ([`is_known_constant`]). Its evidence
 //! names the section, if it is in one, and the file offset. The whole file is
 //! searched, once, because the section table is only a claim: the loader does
 //! not read it, a packed or stripped file has none, and a crafted one can
@@ -32,14 +34,18 @@
 //!
 //! A zip archive at the end of the file (a JAR behind a launcher, a
 //! self-extracting archive) is walked as a JAR. Other data after the last
-//! part the headers name, a compressed section, and a dynamic table or dynamic
-//! symbols that only the program headers lead to, or that the section headers
-//! cut or give other names, are counted as not analysed.
+//! part the headers name, a section of no known kind that is not loaded, a
+//! compressed section, and a dynamic table or dynamic symbols that only the
+//! program headers lead to, or that the section headers cut or give other
+//! names, are counted as not analysed. For that the dynamic table is read as a
+//! loader does: at its address, up to its empty entry. A file where this is
+//! not clear is counted too.
 //!
 //! Bounds (THREAT_MODEL T31): a file is read up to
 //! [`super::Limits::max_artefact_bytes`] (64 MiB; the 2 MiB text cap does not
 //! apply, because the file never goes through the text rules); at most
-//! [`MAX_IMPORTS`] library and symbol entries, [`MAX_LIBRARIES`] known
+//! [`MAX_IMPORTS`] library and symbol entries, fewer where their names are very
+//! long ([`max_names`]), [`MAX_LIBRARIES`] known
 //! libraries and [`MAX_PEM_HEADERS`] PEM headers per file, and
 //! [`MAX_PEM_BLOCK`] bytes per certificate block.
 //! A file `object` cannot parse is a warning and stays a skipped binary;
@@ -74,6 +80,9 @@ pub const MAX_PEM_BLOCK: usize = 64 * 1024;
 pub const MAX_LISTED: usize = 32;
 /// Longest library, symbol or section name kept; longer names are ignored.
 const MAX_NAME: usize = 128;
+
+/// The longest path of a library that is looked at.
+const MAX_PATH: usize = 4096;
 
 /// The note on every library-level finding.
 pub const LINKED_NOTE: &str =
@@ -457,7 +466,9 @@ impl Libraries {
 
     /// Record a linked library; returns its key when it is a known one.
     fn link(&mut self, raw: &[u8]) -> Option<String> {
-        let name = clean_name(raw)?;
+        // Of a path that is long or has other characters in it, the last part
+        // says which library it is.
+        let name = clean_name(raw).or_else(|| clean_name(raw.rsplit(|b| b"/\\".contains(b)).next()?))?;
         let (family, version) = known_library(self.kind, name)?;
         // Windows resolves DLL names without regard to case.
         let name = if self.kind == ArtefactKind::Pe { name.to_ascii_lowercase() } else { name.to_string() };
@@ -583,9 +594,30 @@ fn listing(names: &BTreeSet<String>) -> String {
     }
 }
 
-/// Read the library list and the imports of `file`, at most `max_imports`
-/// entries together.
-fn read_imports(file: &object::File<'_>, libs: &mut Libraries, rel_path: &str, session: &mut Session, max_imports: usize) {
+/// How many names of up to `longest` bytes are read. `object` searches for the
+/// end of every name on its own, so that 200,000 symbols whose names all start
+/// before 60 MB without a NUL byte would take hours. A name of 64 KiB (a C++
+/// template) leaves room for [`MAX_IMPORTS`].
+fn max_names(longest: usize) -> usize {
+    const WORK: usize = 16 << 30;
+    WORK / (longest + 1)
+}
+
+/// The length of the longest run in `bytes` without a NUL byte.
+fn longest_run(bytes: &[u8]) -> usize {
+    bytes.split(|&b| b == 0).map(<[u8]>::len).max().unwrap_or(0)
+}
+
+/// Read the library list and, with `symbols`, the imports of `file`, at most
+/// `max_imports` entries together.
+fn read_imports<'a>(
+    file: &object::File<'a>,
+    libs: &mut Libraries,
+    rel_path: &str,
+    session: &mut Session,
+    max_imports: usize,
+    symbols: bool,
+) {
     let mut left = max_imports;
     let mut malformed = 0usize;
     let mut capped = false;
@@ -608,8 +640,10 @@ fn read_imports(file: &object::File<'_>, libs: &mut Libraries, rel_path: &str, s
         // `object`'s own text may quote the file, so it is not repeated.
         Err(_) => session.not_analysed(rel_path, 1, "could not read the linked library list"),
     }
-    match file.imports() {
-        Ok(entries) => {
+    // The table of versions is walked before the first import is given.
+    match if symbols { file.imports().map(Some) } else { Ok(None) } {
+        Ok(None) => {}
+        Ok(Some(entries)) => {
             for entry in entries {
                 if left == 0 {
                     capped = true;
@@ -646,6 +680,27 @@ fn pem_label(rest: &[u8]) -> Option<&str> {
         && !label.starts_with(b" ")
         && !label.ends_with(b" ");
     ok.then(|| std::str::from_utf8(label).ok()).flatten()
+}
+
+/// Whether a block of another kind, whose header ends just before `rest`, is a
+/// constant of ordinary programs: parameters of a group, which hold no key
+/// (mbed TLS has some), and the key that Go's library publishes for tests and
+/// links into programs. Another key under that label is counted.
+fn is_known_constant(label: &str, rest: &[u8]) -> bool {
+    let go_test_key = |line: &[u8]| line.get(50..64) == Some(b"DFyXr1E4l3GM34");
+    match label {
+        "DH PARAMETERS" | "X9.42 DH PARAMETERS" | "DSA PARAMETERS" | "EC PARAMETERS" => true,
+        "RSA TESTING KEY" => rest.strip_prefix(b"\n").is_some_and(go_test_key),
+        _ => false,
+    }
+}
+
+/// Whether a line of base64 comes after a PEM header.
+fn has_pem_data(rest: &[u8]) -> bool {
+    const LINE: usize = 40;
+    let start = rest.iter().take(8).take_while(|b| b"\r\n".contains(b)).count();
+    let line = rest.get(start..start + LINE).filter(|_| start > 0);
+    line.is_some_and(|line| line.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/'))
 }
 
 /// `-----BEGIN ` and the END lines of the blocks read here. (A regular
@@ -703,19 +758,29 @@ fn pem_findings(
             continue;
         }
         // The header line alone for a private key (its body is never read),
-        // the whole block for a certificate or public key, nothing for others.
+        // the whole block for a certificate or public key. A block of another
+        // kind is counted.
         let text = if label.ends_with("PRIVATE KEY") {
             Some(header.as_str())
         } else {
             let end = ends.after(bytes, start, label).filter(|end| end - start <= MAX_PEM_BLOCK);
             end.and_then(|end| std::str::from_utf8(&bytes[start..end]).ok())
         };
-        let Some(text) = text else { continue };
+        // A header without a block is a constant of a program that reads PEM.
+        let rest = &bytes[start + header.len()..];
+        if text.is_none() && (!has_pem_data(rest) || is_known_constant(label, rest)) {
+            continue;
+        }
         if seen == max_headers {
             session.not_analysed(rel_path, 1, format_args!("stopped after {max_headers} PEM headers"));
             return out;
         }
         seen += 1;
+        let Some(text) = text else {
+            let why = format_args!("a PEM block at offset 0x{start:x} is of another kind, too long or without an end: not analysed");
+            session.not_analysed(rel_path, 1, why);
+            continue;
+        };
         let place = place(start as u64).map(|name| name + " ").unwrap_or_default();
         let read = material::read_pem_text(rel_path, text, session.now);
         // A header alone is a constant of a program that writes PEM; a block
@@ -762,21 +827,142 @@ fn uint(b: &[u8], at: u64, size: usize, big_endian: bool) -> Option<u64> {
 }
 
 /// What an ELF file's header tables say, read apart from `object`: it finds
-/// the symbols through the section headers, which the loader does not read, so
-/// that a crafted table there can leave some out.
+/// the libraries and symbols through the section headers, which the loader
+/// does not read, so that a crafted table there can leave some out.
 #[derive(Default)]
 struct ElfTables {
-    /// The section headers do not give the dynamic table that the program
-    /// headers give and the loader uses: another place, fewer bytes of it, or
-    /// other names for its libraries.
+    /// The section headers do not give the dynamic table that the loader
+    /// uses: another place, fewer bytes of it, other names for its libraries,
+    /// or other tables of symbol versions. Or it cannot be told what the
+    /// loader has where the program headers say.
     dynamic_differs: bool,
     /// The dynamic symbols that the section headers list are not all of those
     /// that the loaded dynamic table has.
     symbols_missing: bool,
+    /// Where the names of the libraries are that the loaded table asks for.
+    needed: Vec<usize>,
     /// Allocated sections stored compressed.
     compressed: usize,
+    /// Of a program or library: sections of no known kind that are in none of
+    /// its loaded parts, such as the archive that PyInstaller adds.
+    unknown: usize,
     /// The end of the two header tables.
     end: u64,
+    /// The longest name in the string tables that `object` reads names from.
+    longest_name: usize,
+    /// How many entries of needed versions `object` walks.
+    version_steps: usize,
+}
+
+/// Entries of the table of needed versions that are walked. A library asks for
+/// some hundreds. Each has its own chain in an ordinary table, but 4 million of
+/// them can share one of 65,535.
+const MAX_VERSION_STEPS: usize = 1_000_000;
+
+/// A part of the file that is loaded (`PT_LOAD`).
+struct Load {
+    address: u64,
+    offset: u64,
+    /// Bytes in the file, and in memory, where zeros follow them.
+    size: u64,
+    memory: u64,
+}
+
+/// What the loader has at an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// The bytes of the file from here on.
+    At(u64),
+    /// Zeros that are in no file: in the separate debug information of a
+    /// program every part is loaded as such.
+    Zeros,
+    /// Nothing, or what depends on the size of a page or on the loader.
+    Unclear,
+}
+
+/// The loaded parts of a file, as the kernel and the loader of the C library
+/// map them: whole pages, so that more of the file is in memory than the
+/// program headers name.
+struct Loads {
+    parts: Vec<Load>,
+    /// Two parts take the same page and put other bytes there: the later one
+    /// hides what the section headers may still show.
+    overlap: bool,
+}
+
+/// The smallest page there is. With larger ones more is loaded around a part,
+/// which is [`Place::Unclear`] here.
+const PAGE: u64 = 4096;
+
+impl Load {
+    /// The addresses of the pages that hold a part.
+    fn pages(&self) -> Range<u64> {
+        let end = self.address.saturating_add(self.size).saturating_add(PAGE - 1);
+        self.address & !(PAGE - 1)..end & !(PAGE - 1)
+    }
+}
+
+impl Loads {
+    fn new(parts: Vec<Load>) -> Loads {
+        // By address: of the parts before one, only the end that reaches
+        // furthest matters, and the difference between address and offset.
+        let mut order: Vec<&Load> = parts.iter().filter(|p| p.size > 0).collect();
+        order.sort_by_key(|p| p.address);
+        let (mut overlap, mut end, mut shift) = (false, 0, None);
+        for part in order {
+            let (pages, own) = (part.pages(), part.address.wrapping_sub(part.offset));
+            overlap |= shift.is_some_and(|shift| shift != own) && pages.start < end;
+            if pages.end > end {
+                (end, shift) = (pages.end, Some(own));
+            }
+        }
+        Loads { parts, overlap }
+    }
+
+    /// The part whose bytes are at `address`: the last one, as it is mapped
+    /// over those before it.
+    fn part(&self, address: u64) -> Option<&Load> {
+        self.parts.iter().rfind(|p| address >= p.address && address - p.address < p.size)
+    }
+
+    fn place(&self, address: u64) -> Place {
+        if let Some(part) = self.part(address) {
+            return part.offset.checked_add(address - part.address).map_or(Place::Unclear, Place::At);
+        }
+        // Around a part are other bytes of the file, or zeros.
+        let around = self.parts.iter().any(|p| p.size > 0 && p.pages().contains(&address));
+        let zeros = self.parts.iter().any(|p| address >= p.address && address - p.address < p.memory);
+        if zeros && !around {
+            Place::Zeros
+        } else {
+            Place::Unclear
+        }
+    }
+
+    /// The places in the file whose bytes may be at an `address` that is
+    /// [`Place::Unclear`]: a page is mapped whole, and what the part does not
+    /// name of it may stay or be cleared. `None`: there are none, or many.
+    fn around(&self, address: u64) -> Option<BTreeSet<u64>> {
+        let near = self.parts.iter().filter(|p| p.size > 0 && p.pages().contains(&address));
+        let places: BTreeSet<u64> = near.map(|p| p.offset.wrapping_add(address.wrapping_sub(p.address))).take(9).collect();
+        (1..9).contains(&places.len()).then_some(places)
+    }
+
+    /// Whether the `size` bytes from `address` on are one piece of the file.
+    fn is_one_piece(&self, address: u64, size: u64) -> bool {
+        let (Some(first), Some(end)) = (self.part(address), address.checked_add(size)) else { return false };
+        let shift = first.address.wrapping_sub(first.offset);
+        let mut at = address;
+        // Few parts lie side by side.
+        for _ in 0..8 {
+            let Some(part) = self.part(at).filter(|p| p.address.wrapping_sub(p.offset) == shift) else { return false };
+            at = part.address.saturating_add(part.size);
+            if at >= end {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 fn elf_tables(b: &[u8]) -> Option<ElfTables> {
@@ -791,106 +977,285 @@ fn elf_tables(b: &[u8]) -> Option<ElfTables> {
         // More than 65,279 sections: the count is in the first one's size.
         shnum = int(shoff.checked_add(at(32, 20))?, word).unwrap_or(0);
     }
-    // The parts of the file that are loaded: address, offset and size.
-    let mut loaded: Vec<(u64, u64, u64)> = Vec::new();
-    let (mut loaded_dynamic, mut dynamic_size, mut section_dynamic) = (None, 0, None);
-    // What the section headers say of the dynamic table: its size, and where
-    // its names are and how many bytes of them.
-    let (mut listed, mut listed_names) = (0, (0, 0));
+    let mut parts = Vec::new();
+    // The address of the dynamic table. The loader goes by that alone: it does
+    // not ask for the offset, and for the program itself not for the size.
+    let mut dynamic = None;
+    let mut dynamic_size = 0;
     let mut t = ElfTables { end: phoff.saturating_add(phentsize * phnum), ..ElfTables::default() };
     for i in 0..phnum {
         let h = phoff.saturating_add(i * phentsize);
-        let size = int(h.saturating_add(at(32, 16)), word).unwrap_or(0);
-        let offset = int(h.saturating_add(at(8, 4)), word);
-        match int(h, 4) {
-            Some(1) => loaded.extend(int(h.saturating_add(at(16, 8)), word).zip(offset).map(|(address, offset)| (address, offset, size))),
-            Some(2) if size > 0 => (loaded_dynamic, dynamic_size) = (offset, size),
+        let Some(kind) = int(h, 4) else { break };
+        let field = |wide_at, narrow_at| int(h.saturating_add(at(wide_at, narrow_at)), word).unwrap_or(0);
+        let part = Load { offset: field(8, 4), address: field(16, 8), size: field(32, 16), memory: field(40, 20) };
+        match kind {
+            1 => parts.push(part),
+            2 => (dynamic, dynamic_size) = (Some(part.address), part.size),
             _ => {}
         }
     }
-    let mut symbols: Option<(u64, u64, u64)> = None;
+    let loads = Loads::new(parts);
+    let sections = elf_sections(b, &int, wide, shoff, shentsize, shnum);
     if shoff > 0 && shentsize > 0 {
         t.end = t.end.max(shoff.saturating_add(shentsize.saturating_mul(shnum)));
-        let field = |h: u64, wide_at, narrow_at, size| int(h.saturating_add(at(wide_at, narrow_at)), size).unwrap_or(0);
-        // Offset and size of the section that the one at `h` links to.
-        let linked = |h: u64| {
-            let names = shoff.saturating_add(field(h, 40, 24, 4).saturating_mul(shentsize));
-            (field(names, 24, 16, word), field(names, 32, 20, word))
-        };
-        // The table lies in the file, so its length bounds the loop.
-        for i in 0..shnum.min(b.len() as u64 / shentsize) {
-            let h = shoff.saturating_add(i * shentsize);
-            let Some(kind) = int(h.saturating_add(4), 4) else { break };
-            // As `object` does, the first section of a type is the one.
-            if kind == 6 && section_dynamic.is_none() {
-                section_dynamic = int(h.saturating_add(at(24, 16)), word);
-                (listed, listed_names) = (field(h, 32, 20, word), linked(h));
-            }
-            if kind == 11 && symbols.is_none() {
-                symbols = Some((field(h, 24, 16, word), field(h, 32, 20, word), linked(h).0));
-            }
-            // SHF_ALLOC and SHF_COMPRESSED.
-            let flags = int(h.saturating_add(8), word).unwrap_or(0);
-            t.compressed += usize::from(flags & 0x802 == 0x802);
-        }
     }
-    if let Some(dynamic) = loaded_dynamic {
-        let in_file = |address: u64| {
-            let part = loaded.iter().find(|(start, _, size)| address >= *start && address - start < *size);
-            part.map(|(start, offset, _)| offset.saturating_add(address - start))
-        };
-        // MIPS keeps the symbol of a 64-bit relocation in the first half.
-        let mips = int(18, 2) == Some(8);
-        let tags = dynamic_tags(&int, word, dynamic..dynamic.saturating_add(dynamic_size));
-        // The loader takes the names of the libraries from where these say.
-        let names = tags.get(&5).and_then(|&address| in_file(address));
-        let names_short = tags.get(&10).is_some_and(|&size| listed_names.1 < size);
-        t.dynamic_differs =
-            section_dynamic != Some(dynamic) || listed < dynamic_size || names.is_some_and(|at| at != listed_names.0) || names_short;
-        if let Some((table, names, count)) = loaded_symbols(&int, word, mips, &tags, &in_file) {
-            let (section, size, section_names) = symbols.unwrap_or_default();
-            t.symbols_missing = section != table || section_names != names || size / at(24, 16) < count;
+    t.compressed = sections.compressed;
+    t.longest_name = sections.longest_name;
+    t.version_steps = sections.version_steps;
+    // ET_EXEC and ET_DYN: in an object file nothing is loaded.
+    if matches!(int(16, 2), Some(2 | 3)) {
+        t.unknown = sections.unknown;
+    }
+    let table = match dynamic.map(|address| loads.place(address)) {
+        Some(Place::At(table)) => table,
+        Some(Place::Unclear) => {
+            // The debug information of a small program that is in a file of
+            // its own has the address of the table and not the table. Without
+            // the place of the names no loader can use what is there.
+            let places = dynamic.and_then(|address| loads.around(address));
+            let usable = |&at: &u64| dynamic_tags(&int, word, at).0.contains_key(&DT_STRTAB);
+            t.dynamic_differs = places.is_none_or(|places| places.iter().any(usable));
+            return Some(t);
         }
+        // No table, or an empty one.
+        Some(Place::Zeros) | None => return Some(t),
+    };
+    // MIPS keeps the symbol of a 64-bit relocation in the first half.
+    let mips = int(18, 2) == Some(8);
+    let (tags, needed, length) = dynamic_tags(&int, word, table);
+    let part_end = dynamic.and_then(|address| loads.part(address)).map(|p| p.offset.saturating_add(p.size));
+    // Where what the tag says is, if the table has it.
+    let place = |tag: u64| tags.get(&tag).map(|&address| loads.place(address));
+    let is_at = |tag: u64, section: Option<u64>| place(tag).is_none_or(|p| section.is_some_and(|at| p == Place::At(at)));
+    // Tools that rewrite programs leave a second copy of the names, and the
+    // section headers may lead to that one.
+    let same_names = |section: (u64, u64)| {
+        let bytes = |at: u64| b.get(usize::try_from(at).ok()?..usize::try_from(at.checked_add(section.1)?).ok()?);
+        tags.get(&DT_STRTAB).is_none_or(|&address| match loads.place(address) {
+            Place::At(at) => {
+                loads.is_one_piece(address, section.1)
+                    && (at == section.0 || section.1 > 0 && bytes(at).is_some_and(|names| Some(names) == bytes(section.0)))
+            }
+            _ => false,
+        })
+    };
+    let names_short = tags.get(&10).is_some_and(|&size| sections.names.1 < size);
+    t.dynamic_differs = sections.dynamic != Some(table)
+        || sections.dynamic_size < length.max(dynamic_size)
+        // It runs on into what may be in memory or not.
+        || part_end.is_none_or(|end| table.saturating_add(length) > end)
+        || !same_names(sections.names)
+        || !is_at(DT_VERNEED, sections.version_needs)
+        || !is_at(DT_VERSYM, sections.versions)
+        || names_short
+        || loads.overlap;
+    if let Some(Place::At(names)) = place(DT_STRTAB) {
+        t.needed = needed.iter().filter_map(|&name| usize::try_from(names.checked_add(name)?).ok()).collect();
+    }
+    if let Some(&address) = tags.get(&DT_SYMTAB) {
+        t.symbols_missing = match loaded_symbols(&int, word, mips, &tags, &loads) {
+            Some((table, count)) => {
+                let (section, size, section_names) = sections.symbols.unwrap_or_default();
+                section != table
+                    || !same_names(section_names)
+                    || size / at(24, 16) < count
+                    || !loads.is_one_piece(address, count.saturating_mul(at(24, 16)))
+            }
+            None => true,
+        };
     }
     Some(t)
 }
 
-/// The entries of the dynamic table at `dynamic` that are used here, by tag.
-fn dynamic_tags(int: &dyn Fn(u64, usize) -> Option<u64>, word: usize, dynamic: Range<u64>) -> BTreeMap<u64, u64> {
-    let mut tags: BTreeMap<u64, u64> = BTreeMap::new();
-    let mut at = dynamic.start;
-    while at < dynamic.end {
-        let tag = int(at, word).filter(|&tag| tag != 0);
-        let Some((tag, value)) = tag.zip(int(at + word as u64, word)) else { break };
-        if tag <= 23 || tag == 0x6fff_fef5 {
-            tags.insert(tag, value);
+/// What the section headers say of the tables that a loader uses.
+#[derive(Default)]
+struct ElfSections {
+    /// The dynamic table: its place and size, and those of its names.
+    dynamic: Option<u64>,
+    dynamic_size: u64,
+    names: (u64, u64),
+    /// The dynamic symbols: place, size, and place and size of their names.
+    symbols: Option<(u64, u64, (u64, u64))>,
+    /// The versions of the symbols, and those that libraries are to have.
+    versions: Option<u64>,
+    version_needs: Option<u64>,
+    compressed: usize,
+    unknown: usize,
+    /// See [`ElfTables`].
+    longest_name: usize,
+    version_steps: usize,
+}
+
+/// How the names of sections start that compilers, linkers and tools for
+/// debugging write beside the loaded parts. What they hold is of no interest
+/// here; that a section is what its name says is not checked.
+const KNOWN_SECTIONS: [&[u8]; 27] = [
+    b".ARM.",
+    b".BTF",
+    b".GCC.",
+    b".MIPS.",
+    b".SUNW",
+    b".annobin",
+    b".comment",
+    b".ctf",
+    b".debug",
+    b".dep-v0",
+    b".deplibs",
+    b".gdb_index",
+    b".gnu",
+    b".ident",
+    b".line",
+    b".llvm",
+    b".mdebug",
+    b".note",
+    b".pdr",
+    b".rel",
+    b".riscv.",
+    b".rustc",
+    b".shstrtab",
+    b".stab",
+    b".strtab",
+    b".symtab",
+    b".zdebug",
+];
+
+fn elf_sections(b: &[u8], int: &dyn Fn(u64, usize) -> Option<u64>, wide: bool, shoff: u64, shentsize: u64, shnum: u64) -> ElfSections {
+    let mut s = ElfSections::default();
+    if shoff == 0 || shentsize == 0 {
+        return s;
+    }
+    let word = if wide { 8 } else { 4 };
+    let field =
+        |h: u64, wide_at: u64, narrow_at: u64, size| int(h.saturating_add(if wide { wide_at } else { narrow_at }), size).unwrap_or(0);
+    // Offset and size of the section that the one at `h` links to.
+    let linked = |h: u64| {
+        let names = shoff.saturating_add(field(h, 40, 24, 4).saturating_mul(shentsize));
+        (field(names, 24, 16, word), field(names, 32, 20, word))
+    };
+    // The names of the sections; with very many, the first header has it.
+    let names = match int(if wide { 62 } else { 50 }, 2) {
+        Some(0xffff) => field(shoff, 40, 24, 4),
+        at => at.unwrap_or(0),
+    };
+    let names = field(shoff.saturating_add(names.saturating_mul(shentsize)), 24, 16, word);
+    let is_known = |h: u64| {
+        let name = int(h, 4).and_then(|at| usize::try_from(names.checked_add(at)?).ok()).and_then(|at| b.get(at..)).unwrap_or_default();
+        KNOWN_SECTIONS.iter().any(|known| name.starts_with(known))
+    };
+    let longest = |(at, size): (u64, u64)| {
+        let end = usize::try_from(at.saturating_add(size)).map_or(b.len(), |end| end.min(b.len()));
+        usize::try_from(at).ok().and_then(|at| b.get(at..end)).map_or(0, longest_run)
+    };
+    // The table lies in the file, so its length bounds the loop.
+    for i in 0..shnum.min(b.len() as u64 / shentsize) {
+        let h = shoff.saturating_add(i * shentsize);
+        let Some(kind) = int(h.saturating_add(4), 4) else { break };
+        let offset = field(h, 24, 16, word);
+        // As `object` does, the first section of a type is the one.
+        match kind {
+            6 if s.dynamic.is_none() => {
+                (s.dynamic, s.dynamic_size, s.names) = (Some(offset), field(h, 32, 20, word), linked(h));
+                s.longest_name = s.longest_name.max(longest(s.names));
+            }
+            11 if s.symbols.is_none() => {
+                let names = linked(h);
+                s.symbols = Some((offset, field(h, 32, 20, word), names));
+                s.longest_name = s.longest_name.max(longest(names));
+            }
+            0x6fff_ffff if s.versions.is_none() => {
+                s.versions = Some(offset);
+                // Their names are those of the symbols they are for.
+                let symbols = shoff.saturating_add(field(h, 40, 24, 4).saturating_mul(shentsize));
+                s.longest_name = s.longest_name.max(longest(linked(symbols)));
+            }
+            0x6fff_fffe if s.version_needs.is_none() => {
+                s.version_needs = Some(offset);
+                s.version_steps = version_steps(int, offset, offset.saturating_add(field(h, 32, 20, word)));
+            }
+            _ => {}
+        }
+        // SHF_ALLOC and SHF_COMPRESSED.
+        let flags = int(h.saturating_add(8), word).unwrap_or(0);
+        s.compressed += usize::from(flags & 0x802 == 0x802);
+        // Symbols, names, relocations, groups and what takes no space in the
+        // file have types of their own.
+        let has_type = matches!(kind, 0 | 2..=4 | 8 | 9 | 17 | 18);
+        s.unknown += usize::from(flags & 2 == 0 && !has_type && field(h, 32, 20, word) > 0 && !is_known(h));
+    }
+    s
+}
+
+/// How many entries the table of needed versions from `at` to `end` has, each
+/// library's chain counted as often as it is led to. Counting stops when they
+/// are too many.
+fn version_steps(int: &dyn Fn(u64, usize) -> Option<u64>, mut at: u64, end: u64) -> usize {
+    let mut steps = 0;
+    while at < end && steps <= MAX_VERSION_STEPS {
+        let (Some(count), Some(next)) = (int(at + 2, 2), int(at + 12, 4)) else { break };
+        steps += 1 + usize::try_from(count).unwrap_or(usize::MAX - steps - 1);
+        if next == 0 {
+            break;
+        }
+        at = at.saturating_add(next);
+    }
+    steps
+}
+
+// Entries of a dynamic table that more than one place here asks for.
+const DT_NEEDED: u64 = 1;
+const DT_STRTAB: u64 = 5;
+const DT_SYMTAB: u64 = 6;
+const DT_VERSYM: u64 = 0x6fff_fff0;
+const DT_VERNEED: u64 = 0x6fff_fffe;
+const DT_GNU_HASH: u64 = 0x6fff_fef5;
+/// MIPS: the number of dynamic symbols.
+const DT_MIPS_SYMTABNO: u64 = 0x7000_0011;
+
+/// The entries of the dynamic table at `at` that are used here, by tag, the
+/// names of the libraries it needs, and how many bytes come before its end.
+/// Only an empty entry (`DT_NULL`) ends it for the loader. The last entry of a
+/// tag is the one that counts.
+fn dynamic_tags(int: &dyn Fn(u64, usize) -> Option<u64>, word: usize, start: u64) -> (BTreeMap<u64, u64>, Vec<u64>, u64) {
+    let (mut tags, mut needed): (BTreeMap<u64, u64>, Vec<u64>) = (BTreeMap::new(), Vec::new());
+    let mut at = start;
+    // The end of the file ends the loop.
+    while let Some((tag, value)) = int(at, word).filter(|&tag| tag != 0).zip(int(at + word as u64, word)) {
+        match tag {
+            DT_NEEDED if needed.len() < MAX_IMPORTS => needed.push(value),
+            2..=23 | DT_GNU_HASH | DT_VERSYM | DT_VERNEED | DT_MIPS_SYMTABNO => _ = tags.insert(tag, value),
+            _ => {}
         }
         at += 2 * word as u64;
     }
-    tags
+    (tags, needed, at - start)
 }
 
-/// Where the symbols of the dynamic table with these `tags` are and where
-/// their names, and how many there are at least. Nothing gives the number: the
+/// Where the symbols of the dynamic table with these `tags` are, and how many
+/// there are at least. Nothing gives the number: the
 /// hash tables of the exported symbols and the relocations refer to them by
-/// index.
+/// index. `None`: one of these, or their names, has no clear place in the file.
 fn loaded_symbols(
     int: &dyn Fn(u64, usize) -> Option<u64>,
     word: usize,
     mips: bool,
     tags: &BTreeMap<u64, u64>,
-    in_file: &dyn Fn(u64) -> Option<u64>,
-) -> Option<(u64, u64, u64)> {
+    loads: &Loads,
+) -> Option<(u64, u64)> {
     let wide = word == 8;
-    let place = |tag: u64| tags.get(&tag).and_then(|&address| in_file(address));
-    let (table, names) = (place(6)?, place(5)?);
-    let mut count = 0;
+    let place = |tag: u64| match loads.place(*tags.get(&tag)?) {
+        Place::At(at) => Some(at),
+        Place::Zeros | Place::Unclear => None,
+    };
+    let table = place(DT_SYMTAB)?;
+    place(DT_STRTAB)?;
+    let mut count = if mips { tags.get(&DT_MIPS_SYMTABNO).copied().unwrap_or(0) } else { 0 };
     // DT_HASH: the number of its chains is that of the symbols.
-    if let Some(hash) = place(4) {
-        count = int(hash.saturating_add(4), 4).unwrap_or(0);
+    if tags.contains_key(&4) {
+        count = count.max(int(place(4)?.saturating_add(4), 4).unwrap_or(0));
     }
     // DT_GNU_HASH: the last chain ends at the last symbol.
-    if let Some(hash) = place(0x6fff_fef5) {
+    if tags.contains_key(&DT_GNU_HASH) {
+        let hash = place(DT_GNU_HASH)?;
         let field = |i: u64| int(hash.saturating_add(4 * i), 4).unwrap_or(0);
         let (buckets, first, bloom) = (field(0), field(1), field(2));
         let start = hash.saturating_add(16).saturating_add(bloom * word as u64);
@@ -906,7 +1271,8 @@ fn loaded_symbols(
     // DT_RELA, DT_REL and DT_JMPREL, whose kind DT_PLTREL names.
     let jump_rela = tags.get(&20) == Some(&7);
     for (tag, size, rela) in [(7, 8, true), (17, 18, false), (23, 2, jump_rela)] {
-        let (Some(start), Some(&size)) = (place(tag), tags.get(&size)) else { continue };
+        let Some(&size) = tags.get(&size).filter(|&&size| size > 0 && tags.contains_key(&tag)) else { continue };
+        let start = place(tag)?;
         let entry = word as u64 * if rela { 3 } else { 2 };
         let symbol = |i: u64| {
             let info = int(start.saturating_add(i * entry + word as u64), if mips && wide { 4 } else { word })?;
@@ -920,7 +1286,7 @@ fn loaded_symbols(
         };
         count = count.max((0..size / entry).map_while(symbol).max().map_or(0, |last| last + 1));
     }
-    Some((table, names, count))
+    Some((table, count))
 }
 
 /// The end of what a PE file's headers name outside its sections: the COFF
@@ -942,12 +1308,15 @@ fn pe_end(b: &[u8]) -> Option<u64> {
     Some(end)
 }
 
-/// The data after the last part of the file that its headers name.
-fn overlay(kind: ArtefactKind, file: &object::File<'_>, bytes: &[u8], tables_end: u64) -> Range<usize> {
+/// The data after the last part of the file that its headers name. A part
+/// that ends behind the end of the file is no part of it: it would hide what
+/// comes after the others.
+fn overlay<'a>(kind: ArtefactKind, file: &object::File<'a>, bytes: &[u8], tables_end: u64) -> Range<usize> {
     use object::ObjectSegment;
     let sections = file.sections().filter_map(|s| s.file_range());
     let ends = sections.chain(file.segments().map(|s| s.file_range())).map(|(at, size)| at.saturating_add(size));
-    let end = ends.max().unwrap_or(0).max(tables_end).max(if kind == ArtefactKind::Pe { pe_end(bytes).unwrap_or(0) } else { 0 });
+    let of_pe = if kind == ArtefactKind::Pe { pe_end(bytes) } else { None };
+    let end = ends.chain([tables_end]).chain(of_pe).filter(|&end| end <= bytes.len() as u64).max().unwrap_or(0);
     usize::try_from(end).map_or(bytes.len(), |end| end.min(bytes.len()))..bytes.len()
 }
 
@@ -993,8 +1362,22 @@ fn scan_with(
             return None;
         }
     };
+    let tables = if kind == ArtefactKind::Elf { elf_tables(bytes).unwrap_or_default() } else { ElfTables::default() };
     let mut libs = Libraries::new(kind);
-    read_imports(&file, &mut libs, rel_path, session, max_imports);
+    let longest = if kind == ArtefactKind::Pe { longest_run(bytes) } else { tables.longest_name };
+    let max_imports = max_imports.min(max_names(longest));
+    if tables.version_steps > MAX_VERSION_STEPS {
+        session.not_analysed(rel_path, 1, "the table of needed symbol versions is too long: imported symbols were not read");
+    }
+    read_imports(&file, &mut libs, rel_path, session, max_imports, tables.version_steps <= MAX_VERSION_STEPS);
+    if tables.dynamic_differs {
+        // What the loader is asked for is linked, whatever `object` was shown.
+        for &name in tables.needed.iter().take(max_imports) {
+            let name = bytes.get(name..).unwrap_or_default();
+            let name = &name[..name.len().min(MAX_PATH)];
+            libs.link(name.iter().position(|&b| b == 0).map_or(name, |end| &name[..end]));
+        }
+    }
     let mut findings = libs.into_findings(rel_path);
     // By start, so that an offset is looked up without walking them all.
     let mut sections: Vec<_> = file.sections().filter_map(|s| s.file_range().map(|range| (range, s.index()))).collect();
@@ -1006,7 +1389,6 @@ fn scan_with(
         Some(section.map_or_else(|| "(no section)".to_string(), |s| section_label(s.name_bytes().ok())))
     };
     findings.extend(pem_findings(&place, &|_| false, 0, bytes, rel_path, session, max_headers));
-    let tables = if kind == ArtefactKind::Elf { elf_tables(bytes).unwrap_or_default() } else { ElfTables::default() };
     if tables.dynamic_differs {
         session.not_analysed(
             rel_path,
@@ -1023,6 +1405,14 @@ fn scan_with(
     }
     if tables.compressed > 0 {
         session.not_analysed(rel_path, tables.compressed, format_args!("{} compressed sections were not read", tables.compressed));
+    }
+    if tables.unknown > 0 {
+        let n = tables.unknown;
+        session.not_analysed(
+            rel_path,
+            n,
+            format_args!("{n} sections that are not loaded, of no known kind, were searched for PEM headers only"),
+        );
     }
     let rest = overlay(kind, &file, bytes, tables.end);
     Some((Scanned { kind: kind.label(), findings }, rest))
@@ -1125,6 +1515,279 @@ mod tests {
             let (_, warnings) = run(ArtefactKind::Elf, &cut);
             assert!(warnings.iter().any(|w| w.contains("do not list the dynamic table")), "{warnings:?}");
         }
+    }
+
+    fn u64_of(b: &[u8], at: usize) -> usize {
+        u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize
+    }
+
+    fn put(b: &mut [u8], at: usize, value: usize) {
+        b[at..at + 8].copy_from_slice(&(value as u64).to_le_bytes());
+    }
+
+    /// The program headers of `ELF` that are of `kind`, and its section header
+    /// of a type.
+    fn segments(kind: u8) -> Vec<usize> {
+        (0..usize::from(ELF[56])).map(|i| u64_of(ELF, 32) + 56 * i).filter(|&h| ELF[h] == kind && ELF[h + 1] == 0).collect()
+    }
+
+    fn section(kind: u8) -> usize {
+        (0..).map(|i| u64_of(ELF, 40) + 64 * i).find(|&h| ELF[h + 4] == kind).unwrap()
+    }
+
+    /// U3A-1: the kernel and glibc go by the address of the dynamic table
+    /// alone. Both headers named another place, or no size, and the program ran
+    /// with libraries that were in no output.
+    #[test]
+    fn the_dynamic_table_is_the_one_at_its_address() {
+        let (program, dynamic) = (segments(2)[0], section(6));
+        let zeros = ELF.windows(64).position(|w| w.iter().all(|&b| b == 0)).unwrap();
+        let mut decoy = ELF.to_vec();
+        for (at, value) in [(program + 8, zeros), (program + 32, 16), (dynamic + 24, zeros), (dynamic + 32, 16)] {
+            put(&mut decoy, at, value);
+        }
+        let mut empty = decoy.clone();
+        put(&mut empty, program + 8, u64_of(ELF, program + 8));
+        put(&mut empty, program + 32, 0);
+        // The later of two tables is the one, whatever the first says.
+        let mut second = ELF.to_vec();
+        let spare = segments(4)[0];
+        second.copy_within(program..program + 56, spare);
+        let (first, last) = (program.min(spare), program.max(spare));
+        put(&mut second, first + 16, u64_of(ELF, segments(1)[0] + 16) + zeros);
+        assert!(!elf_tables(&second).unwrap().dynamic_differs);
+        put(&mut second, first + 16, u64_of(ELF, program + 16));
+        put(&mut second, last + 16, u64_of(ELF, segments(1)[0] + 16) + 64);
+        assert!(elf_tables(&second).unwrap().dynamic_differs);
+        for bytes in [decoy, empty] {
+            let (found, warnings) = run(ArtefactKind::Elf, &bytes);
+            assert!(warnings.iter().any(|w| w.contains("do not list the dynamic table")), "{warnings:?}");
+            // The library is named all the same.
+            let found = summary(&found.unwrap().findings);
+            assert!(found.iter().any(|(detector, ..)| detector == "binary.linked-library"), "{found:?}");
+        }
+    }
+
+    /// U3B-2: a table that has no place in the file, by its address, was taken
+    /// for one that is not there.
+    #[test]
+    fn a_table_without_a_place_in_the_file_is_counted() {
+        let table = u64_of(ELF, section(6) + 24);
+        let tag = |tag: usize| (0..).map(|i| table + 16 * i).find(|&at| u64_of(ELF, at) == tag).unwrap();
+        let state = |b: &[u8]| {
+            let t = elf_tables(b).unwrap();
+            (t.dynamic_differs, t.symbols_missing)
+        };
+        assert_eq!(state(ELF), (false, false));
+        for (at, want) in [
+            (tag(DT_STRTAB as usize), (true, true)),
+            (tag(DT_SYMTAB as usize), (false, true)),
+            (tag(DT_GNU_HASH as usize), (false, true)),
+            (tag(DT_VERNEED as usize), (true, false)),
+            (tag(DT_VERSYM as usize), (true, false)),
+            // DT_RELA and DT_JMPREL.
+            (tag(7), (false, true)),
+            (tag(23), (false, true)),
+        ] {
+            let mut bytes = ELF.to_vec();
+            put(&mut bytes, at + 8, 0x7000_0000);
+            assert_eq!(state(&bytes), want, "{:#x}", u64_of(ELF, at));
+        }
+        // The table itself: far away, and in what is loaded around a part.
+        let mut far = ELF.to_vec();
+        put(&mut far, segments(2)[0] + 16, 0x7000_0000);
+        assert!(state(&far).0);
+        let first = segments(1)[0];
+        let behind = (u64_of(ELF, first + 32) + 8).next_multiple_of(16);
+        let mut around = ELF.to_vec();
+        put(&mut around, segments(2)[0] + 16, u64_of(ELF, first + 16) + behind);
+        assert!(!state(&around).0, "zeros are no table: the debug information of a small program looks like this");
+        let size = u64_of(ELF, section(6) + 32);
+        around.copy_within(table..table + size, u64_of(ELF, first + 8) + behind);
+        assert!(state(&around).0);
+        // BOLT leaves a copy of the names, and the section headers lead to it.
+        let names =
+            (0..).map(|i| u64_of(ELF, 40) + 64 * i).find(|&h| u64_of(ELF, h + 24) == u64_of(ELF, tag(DT_STRTAB as usize) + 8)).unwrap();
+        let (at, size) = (u64_of(ELF, names + 24), u64_of(ELF, names + 32));
+        let mut copied = [ELF, &ELF[at..at + size]].concat();
+        put(&mut copied, names + 24, ELF.len());
+        assert_eq!(state(&copied), (false, false));
+        copied[ELF.len() + size - 2] ^= 1;
+        assert_eq!(state(&copied), (true, true), "other names");
+        // The part ends in the middle of the names or the symbols: what is
+        // loaded behind is not what follows in the file.
+        for (tag, want) in [(tag(DT_STRTAB as usize), (true, true)), (tag(DT_SYMTAB as usize), (false, true))] {
+            let mut cut = ELF.to_vec();
+            let part = segments(1).into_iter().rfind(|&h| u64_of(ELF, h + 16) <= u64_of(ELF, tag + 8)).unwrap();
+            put(&mut cut, part + 32, u64_of(ELF, tag + 8) + 30 - u64_of(ELF, part + 16));
+            let got = state(&cut);
+            assert!(got.1 && (got.0 || !want.0), "{got:?}");
+        }
+        // As in the separate debug information of a program: no part has bytes
+        // in the file.
+        let mut debug = ELF.to_vec();
+        for h in segments(1) {
+            put(&mut debug, h + 32, 0);
+        }
+        assert_eq!(state(&debug), (false, false));
+        // A table that two parts put other bytes at.
+        let mut twice = ELF.to_vec();
+        let loads = segments(1);
+        put(&mut twice, loads[0] + 40, 0x10_0000);
+        put(&mut twice, loads[0] + 32, ELF.len());
+        assert!(state(&twice).0);
+        // The table goes on: another library behind an entry that is not empty.
+        let null = (0..).map(|i| table + 16 * i).find(|&at| u64_of(ELF, at) == 0).unwrap();
+        let mut cut = ELF.to_vec();
+        put(&mut cut, null, 0x6fff_fef0);
+        put(&mut cut, section(6) + 32, null - table);
+        assert!(state(&cut).0);
+    }
+
+    /// U3B-6: a section that ends behind the end of the file, or that nothing
+    /// loads, and data behind them.
+    #[test]
+    fn a_section_header_does_not_hide_what_is_behind_the_file() {
+        let data = b"import hashlib\nh = hashlib.md5(b'x')\n".as_slice();
+        let bytes = [ELF_PLAIN, data].concat();
+        let sections = |b: &[u8]| (0..usize::from(b[60])).map(|i| u64_of(b, 40) + 64 * i).collect::<Vec<_>>();
+        let counted = |b: &[u8]| {
+            let mut s = session();
+            scan(ArtefactKind::Elf, "bin", b, &mut ScanStats::default(), &mut s).unwrap();
+            s.not_analysed
+        };
+        assert_eq!((counted(ELF_PLAIN), counted(&bytes)), (0, 1));
+        let last = sections(ELF_PLAIN).into_iter().filter(|&h| ELF_PLAIN[h + 4] == 1).max_by_key(|&h| u64_of(ELF_PLAIN, h + 24)).unwrap();
+        for size in [1_000_000, usize::MAX] {
+            let mut bytes = bytes.clone();
+            put(&mut bytes, last + 32, size);
+            assert!(counted(&bytes) > 0, "{size}");
+        }
+        // A section of its own, as PyInstaller makes: the last one, whose name
+        // is now the end of another.
+        let mut own = bytes.clone();
+        let names = sections(ELF_PLAIN)[usize::from(ELF_PLAIN[62])];
+        own[last..last + 4].copy_from_slice(&(u64_of(ELF_PLAIN, names + 32) as u32 - 4).to_le_bytes());
+        put(&mut own, last + 8, 0);
+        put(&mut own, last + 24, ELF_PLAIN.len());
+        put(&mut own, last + 32, data.len());
+        assert_eq!(counted(&own), 1);
+    }
+
+    /// A certificate with a signature of SLH-DSA has more than 64 KiB, and
+    /// parameters are of a kind that is not read here: both were passed over.
+    #[test]
+    fn a_pem_block_that_is_not_read_is_counted() {
+        let block = |label: &str, lines: usize| {
+            format!("-----BEGIN {label}-----\n{}-----END {label}-----\n", format!("{}\n", "A".repeat(64)).repeat(lines)).into_bytes()
+        };
+        // The key of Go's library for tests, by its modulus: ordinary programs
+        // hold it. Another one with that label is no constant.
+        let modulus = format!("{}DFyXr1E4l3GM34\n", "A".repeat(50));
+        let go = [b"-----BEGIN RSA TESTING KEY-----\n", modulus.as_bytes(), b"-----END RSA TESTING KEY-----"].concat();
+        for (text, data) in [
+            (block("CERTIFICATE", 1100), true),
+            (block("X509 CRL", 4), true),
+            (block("RSA TESTING KEY", 4), true),
+            (go, false),
+            (block("DH PARAMETERS", 4), false),
+            (b"-----BEGIN PUBLIC KEY-----\n".to_vec(), false),
+        ] {
+            let mut s = session();
+            assert!(pem_in_binary("a", &[&b"\0"[..], &text, b"\0"].concat(), &mut s).is_empty());
+            assert_eq!(s.not_analysed, usize::from(data), "{:?}", s.warnings);
+        }
+    }
+
+    /// A library whose path has other characters in it, or is long.
+    #[test]
+    fn a_library_is_known_by_the_last_part_of_its_path() {
+        for dir in ["/opt/my app/", "/opt/\u{e9}/", &"/abcdefg".repeat(100), "$ORIGIN/../lib/"] {
+            let mut libs = Libraries::new(ArtefactKind::Elf);
+            libs.link(format!("{}/libcrypto.so.3", dir.trim_end_matches('/')).as_bytes());
+            assert_eq!(libs.into_findings("a").len(), 1, "{dir}");
+        }
+    }
+
+    /// An ELF file of these sections: type, data, link and size of an entry.
+    fn elf_of(sections: &[(u8, &[u8], u8, usize)]) -> Vec<u8> {
+        let mut out = b"\x7fELF\x02\x01\x01".to_vec();
+        out.resize(64, 0);
+        let mut headers = vec![0u8; 64];
+        for (kind, data, link, entry) in sections {
+            let mut h = [0u8; 64];
+            let kind: u32 = match kind {
+                0xfe | 0xff => 0x6fff_ff00 + u32::from(*kind),
+                _ => u32::from(*kind),
+            };
+            h[4..8].copy_from_slice(&kind.to_le_bytes());
+            h[40] = *link;
+            put(&mut h, 24, out.len());
+            put(&mut h, 32, data.len());
+            put(&mut h, 56, *entry);
+            headers.extend(h);
+            out.extend(*data);
+            out.resize(out.len().next_multiple_of(8), 0);
+        }
+        let table = out.len();
+        (out[16], out[18], out[20], out[52], out[54], out[58], out[60], out[62]) = (3, 62, 1, 64, 56, 64, sections.len() as u8 + 1, 1);
+        put(&mut out, 40, table);
+        out.extend(headers);
+        out
+    }
+
+    /// `n` symbols that all have the first name.
+    fn symbols(n: usize) -> Vec<u8> {
+        let mut symbol = [0u8; 24];
+        (symbol[0], symbol[4]) = (1, 0x12);
+        [&[0; 24][..], &symbol.repeat(n)].concat()
+    }
+
+    /// 200,000 symbols of one name of 60 MB would take hours.
+    #[test]
+    fn the_bytes_of_names_that_are_read_are_bounded() {
+        for longest in [1, 100, 1 << 16, 1 << 20, 60 << 20] {
+            assert!(max_names(longest) * longest <= 16 << 30, "{longest}");
+        }
+        assert!(max_names(64 << 10) >= MAX_IMPORTS, "a long name of an ordinary file");
+        // What is measured is the names that are read, not the file.
+        let names = [&b"\0EVP_sha256\0"[..], &[b'a'; 5000], b"\0"].concat();
+        let file = elf_of(&[(3, &names, 0, 0), (11, &symbols(3), 1, 24), (1, &[b'x'; 9000], 0, 0)]);
+        assert_eq!(elf_tables(&file).unwrap().longest_name, 5000);
+        // The names of the versions are those that their symbols link to.
+        let file =
+            elf_of(&[(3, b"\0a\0", 0, 0), (11, &symbols(1), 1, 24), (3, &names, 0, 0), (2, &symbols(1), 3, 24), (0xff, &[0; 4], 4, 2)]);
+        assert_eq!(elf_tables(&file).unwrap().longest_name, 5000);
+    }
+
+    /// A file of 64 KB took 8 seconds, one of 64 MB hours.
+    #[test]
+    fn a_long_table_of_needed_versions_is_counted_and_not_walked() {
+        // `n` libraries whose chains of `each` versions are one.
+        let needs = |n: usize, each: u16| {
+            let mut out = Vec::new();
+            for i in 0..n {
+                out.extend([1, 0]);
+                out.extend(each.to_le_bytes());
+                out.extend(1u32.to_le_bytes());
+                out.extend((((n - i) * 16) as u32).to_le_bytes());
+                out.extend((if i + 1 < n { 16u32 } else { 0 }).to_le_bytes());
+            }
+            out.extend([0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+            out
+        };
+        let file = |needs: &[u8]| {
+            let mut file = elf_of(&[(3, b"\0libx.so\0", 0, 0), (11, &symbols(1), 1, 24), (0xff, &[0, 0, 2, 0], 2, 2), (0xfe, needs, 1, 0)]);
+            // An object file, which has no loaded parts.
+            file[16] = 1;
+            file
+        };
+        let (_, warnings) = run(ArtefactKind::Elf, &file(&needs(3, 7)));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let start = std::time::Instant::now();
+        let (_, warnings) = run(ArtefactKind::Elf, &file(&needs(60_000, u16::MAX)));
+        assert!(warnings.iter().any(|w| w.contains("symbol versions is too long")), "{warnings:?}");
+        assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
     }
 
     #[test]
