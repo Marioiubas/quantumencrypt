@@ -97,3 +97,18 @@ fn the_receiver_of_a_comparison_is_found_between_other_characters() {
     }
     assert!(redact("if (label.equals(\"plainword\")) { md5(x); }").contains("plainword"));
 }
+
+/// Rust's builder of a command, on one line and on three. It stands here and
+/// not in the unit tests, because `repo_hygiene.rs` allows no text below
+/// `src/` that starts a program.
+#[test]
+fn the_value_of_an_option_in_a_chain_of_calls_is_masked() {
+    let line = r#"Command::new("gpg").arg("--passphrase").arg("tigerlily")"#;
+    assert!(!redact(line).contains("tigerlily"), "{}", redact(line));
+    let lines = "Command::new(\"gpg\")\n    .arg(\"--passphrase\")\n    .arg(\"tigerlily\")";
+    let at = lines.rfind("    .arg").unwrap_or_default();
+    for (from, shown) in [(0, lines), (at, &lines[at..])] {
+        let shown = Context::new(lines).redact(shown, from, 0);
+        assert!(!shown.contains("tigerlily"), "{shown}");
+    }
+}
