@@ -97,12 +97,12 @@ Tests: S is `source.rs`, I `source/imports.rs`, P `ast/process.rs`, L `lib.rs`, 
 | ID | What was done | Test | Fails without the fix |
 |---|---|---|---|
 | PB-1 | The evidence of a call is built in one pass over the original text, a value is never put into a name that was put in, and its length is bounded, the note too | S `a_name_that_holds_its_value_is_put_in_once`, `the_evidence_of_a_call_is_bounded_and_takes_linear_time` | yes, both (the first aborts, 4 GB limit). Old program: exit 134, no report; new: exit 0, the other file is reported |
-| Cause 2 | A guard for each file, each member of an archive or layer, each KMS export and the helpers across files. See section 2 | L `a_fault_costs_one_file_and_is_counted`, `a_fault_in_a_named_export_is_counted_and_the_file_gets_the_other_rules` | yes, both. `guards_can_be_in_each_other_and_taken_away`: no (it tests the guard itself) |
+| Cause 2 | A guard for each file, each member of an archive or layer, each KMS export and the helpers across files. What it does not cover is under "Open" | L `a_fault_costs_one_file_and_is_counted`, `a_fault_in_a_named_export_is_counted_and_the_file_gets_the_other_rules` | yes, both. `guards_can_be_in_each_other_and_taken_away`: no (it tests the guard itself) |
 | U2A-1 = U2X-1 | `name="md5"` of `hashlib.new` anywhere among the arguments | S `a_weak_algorithm_is_found_in_every_form_of_the_call` | yes |
 | U2X-2 | A UTF-8 byte-order mark is taken off when text is decoded; one inside a file (joined files) and any white space may stand before an import | L `a_byte_order_mark_hides_nothing` | yes |
 | U2X-3 | Comments between arguments are skipped; a call whose arguments cannot be read is recorded | S, same test as U2A-1, and `no_literal_of_a_selection_api_is_silent` | yes, both |
 | U2X-4 | Languages read line by line: the lines are joined while a bracket is open. If the arguments are too far away, the call is a runtime selection | S `a_call_whose_arguments_are_far_away_is_not_silent` | yes. `calls_on_many_lines_are_read_in_linear_time`: no (it bounds the new code) |
-| U2X-5, U2X-6, U2A-5 | Rules for the common forms listed there (Ruby without brackets and `OpenSSL::PKey`, PHP `hash_pbkdf2`, `openssl_sign`, `hash_hkdf`, `file_digest`, `DESKeySpec`, `SecretKeySpec`, Bouncy Castle digests, npm `md5`/`sha1`, `crypto-js/md5`, mbedTLS, `CALG_`/`BCRYPT_`/`GCRY_` constants, .NET PBKDF2, ...). Not all: section 3 | S, same tests as U2X-3 | yes |
+| U2X-5, U2X-6, U2A-5 | Rules for the common forms listed there (Ruby without brackets and `OpenSSL::PKey`, PHP `hash_pbkdf2`, `openssl_sign`, `hash_hkdf`, `file_digest`, `DESKeySpec`, `SecretKeySpec`, Bouncy Castle digests, npm `md5`/`sha1`, `crypto-js/md5`, mbedTLS, `CALG_`/`BCRYPT_`/`GCRY_` constants, .NET PBKDF2, ...). Not all: see "Open" | S, same tests as U2X-3 | yes |
 | U2A-2 | `hash_name` of `pbkdf2_hmac` anywhere; `subtle.digest({name: ...})` | S, same test as U2A-1 | yes |
 | PB-2 | `fits` checks that a value is in the text of its call, and the total of names and values, constants, functions, shadowed and bound names | P `an_answer_with_other_names_and_values_is_refused` | yes. `the_names_of_an_analysis_are_bounded`: no (it checks that honest files are not refused) |
 | U2A-3, PB-9 | Text for a name in doubt counts against the limit where it is made, so the subtraction cannot go below zero | P `text_for_a_name_in_doubt_is_bounded` | **no**: by reading, as in the review; no input was found |
@@ -113,7 +113,6 @@ Tests: S is `source.rs`, I `source/imports.rs`, P `ast/process.rs`, L `lib.rs`, 
 | PB-8 | On Linux the parser is started as `/proc/self/exe`: the running program, also when an update replaced the file. The two sides still compare no version, and other systems have no such name | `nothing_runs.rs` shows the name that is run | the update itself was not tried |
 | U2A-4 | `swanctl.conf` on one line counts as not analysed, as it does on several | R `settings_of_openssl_commands_and_tunnels_are_read` | yes |
 | LEAD-1 | UTF-32 with a mark is decoded; a name that is too long or not ASCII makes the file count as not read in full | L as U2X-2, I `a_name_that_is_too_long_is_not_dropped_in_silence` | yes, both |
-| PB-3 | The probe: not mine | - | - |
 
 ### Archives, images and executables (U3)
 
@@ -141,8 +140,8 @@ Tests: K is `kms/expression_tests.rs`, A `ai/route_and_server_tests.rs`.
 
 | Id | What was done | Test | Fails without the fix |
 |---|---|---|---|
-| U45X-1 | `values.rs` has a new design, below | `crates/aegisq-cli/tests/kms_terraform.rs`, `names_with_long_paths_take_little_memory` (the program with 800 MB of address space) | yes (allocation fails at 32 KB of input) |
-| U4A-1, U45X-2 | the same | K `no_shape_of_names_costs_more_than_its_size`, `a_name_that_is_not_followed_to_its_end_is_counted` | yes, by shape: see below |
+| U45X-1 | `values.rs` has a new design: one budget for each file, in bytes of text, values and members (32 for each byte of the file and 200,000 more), paid before anything is read, copied or compared. Results are kept for each name, in at most about 16 MiB. A name that is being followed is not followed again; a path has at most 32 parts, a chain 140 levels, a key 64 possible values. What is cut is counted | `crates/aegisq-cli/tests/kms_terraform.rs`, `names_with_long_paths_take_little_memory` (the program with 800 MB of address space) | yes (allocation fails at 32 KB of input) |
+| U4A-1, U45X-2 | the same | K `no_shape_of_names_costs_more_than_its_size`, `a_name_that_is_not_followed_to_its_end_is_counted` | yes for a long text behind many keys, behind many modules or named often in one text, one member given often, many keys over one map, a name often in itself, and texts behind names that double. The other shapes pass with the old code too |
 | U5A-1 | the mask and the language's own prefixes are checked before a literal is read; an address is read to the end of its call only | A `unfinished_literals_and_addresses_are_read_in_linear_time` | yes (0.60 s, then 12.4 s) |
 | U5A-2 | whether a file is read is decided on the text without comments | A `servers_are_listed_wherever_a_client_keeps_them` | yes |
 | U5A-3, U45X-8 | the host of an `http(s)` argument is the server's address (further ones are further assets), a note says so, bridges get a note | A `an_address_in_the_arguments_is_the_servers` | yes |
