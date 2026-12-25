@@ -862,6 +862,27 @@ impl<'a> Masked<'a> {
     }
 }
 
+/// Whether the expression `arg` is the name of one algorithm, as a rule reads it:
+/// `Digest::SHA256`, with what makes a value of it (`.new`, `.getJcaName()`).
+fn is_named(lang: Lang, arg: &str) -> bool {
+    static MEMBERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\(?\)*(?:\.\w+(?:\(\))?)*$").expect("compiles"));
+    // JavaScript has no value for an algorithm but its name: a call gives
+    // something else, such as a digest.
+    if lang == Lang::Js && arg.contains('(') {
+        return false;
+    }
+    let masked = Masked::new(lang, arg);
+    let named = |c: &Compiled, caps: &regex::Captures| {
+        let Some(m) = caps.get(0) else { return false };
+        let (before, after) = (arg[..m.start()].trim_start_matches("new "), &arg[m.end()..]);
+        before.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
+            && !m.as_str().starts_with(['"', '\'', '`'])
+            && MEMBERS.is_match(after)
+            && !algorithms_for(c, lang, arg, caps).is_empty()
+    };
+    LangRules::of(lang).matching(&masked).any(|c| masked.captures(c).iter().any(|caps| named(c, caps)))
+}
+
 /// `text` with an ASCII character of the same class for every other one: `\b`
 /// makes a large pattern set slow on text that is not ASCII. No rule names a
 /// character outside ASCII, so what matches `text` matches this too.
@@ -1627,7 +1648,7 @@ mod tests {
             let a = crate::ast::analyze(crate::ast::Grammar::for_extension(grammar).unwrap(), text).unwrap();
             let scan = scan_source_full(lang, "a", text, Some(&a));
             assert!(!scan.findings.is_empty(), "{text}");
-            let all = format!("{:?} {:?}", scan.findings, dynamic::scan(lang, "a", text, Some(&a), &Default::default()));
+            let all = format!("{:?} {:?}", scan.findings, dynamic::scan(lang, "a", text, Some(&a)));
             for piece in ["tigerlil", "ycorrect", "cthorse"] {
                 assert!(!all.contains(piece), "{all}");
             }
@@ -1644,7 +1665,7 @@ mod tests {
     #[test]
     fn u2_f1_the_evidence_of_a_line_is_redacted() {
         let line = "sig = hmac.new(b\"tiger-lily\", m, hashlib.new(alg, b\"x\"))\n";
-        let r = dynamic::scan(Lang::Python, "a.py", line, None, &Default::default());
+        let r = dynamic::scan(Lang::Python, "a.py", line, None);
         assert_eq!(r.len(), 1);
         assert!(!r[0].evidence.contains("tiger"), "{}", r[0].evidence);
         let long = format!(

@@ -7,8 +7,16 @@
 //! neither which one nor that it is safe. It is reported as an uncertainty
 //! record, never as a finding, so the classification table (G-CRYPTO) is
 //! unchanged, and never dropped, so a scan with no findings does not read
-//! as a scan with nothing unresolved. A call whose argument the line rules
-//! or syntax analysis resolved has a finding on its line and no record.
+//! as a scan with nothing unresolved.
+//!
+//! **Each call is judged by itself**, by where it stands in the file and not by
+//! its line: minified code is one line, and one literal in it says nothing about
+//! the other calls. There is one record for each call, also for several on one
+//! line. A call has none if its argument is a literal, a constant that syntax
+//! analysis followed, or an expression that itself names an algorithm
+//! (`OpenSSL::Digest::SHA256.new`). Without syntax analysis constants are not
+//! followed. A call whose arguments are too long to read ([`MAX_ARGUMENTS`],
+//! [`WORK`]) has a record: too many are better than too few.
 //!
 //! The patterns are a fixed list of selection APIs; a selection API not on
 //! the list is not reported (see the matrix, C16).
@@ -18,6 +26,8 @@ use regex::Regex;
 use serde::Serialize;
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 /// One call that selects an algorithm at run time.
@@ -105,13 +115,34 @@ static COMPILED: LazyLock<Vec<(&'static Pattern, Regex)>> =
 
 static WEB_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bname\s*:\s*(?:'[^']*'|"[^"]*")\s*(?:[,}]|$)"#).expect("compiles"));
 
-/// Argument `n` of the call whose list starts after `open` in `text`,
-/// trimmed: `Some("")` if the list ends first (a default, not a
-/// selection), `None` if the line ends first.
-fn argument(text: &str, open: usize, n: usize) -> Option<&str> {
+/// How far the arguments of one call are read.
+const MAX_ARGUMENTS: usize = super::MAX_LINE;
+/// The most arguments of a call that are looked at for one given by its name.
+const MAX_NAMED: usize = 16;
+/// How many times over the bytes of a file may be read for the arguments of its
+/// calls, which can be nested in each other, besides [`SPARE_WORK`] bytes.
+const WORK: usize = 16;
+const SPARE_WORK: usize = 64 * 1024;
+
+/// How the reading of an argument list ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// At its closing bracket, or at the last argument that was asked for.
+    Closed,
+    /// With the text.
+    Text,
+    /// It is too long.
+    Limit,
+}
+
+/// The first `most` arguments of the call whose list starts after `open` in
+/// `text`, trimmed, and how the reading ended. `work` is what may still be read.
+fn arguments<'t>(text: &'t str, open: usize, most: usize, work: &mut usize) -> (Vec<&'t str>, End) {
     let b = text.as_bytes();
-    let (mut depth, mut k, mut start, mut quote, mut escaped) = (0usize, 0usize, open, None::<u8>, false);
-    for (i, &c) in b.iter().enumerate().skip(open) {
+    let limit = open.saturating_add(MAX_ARGUMENTS.min(*work)).min(b.len());
+    let mut out = Vec::new();
+    let (mut depth, mut start, mut quote, mut escaped) = (0usize, open, None::<u8>, false);
+    for (i, &c) in b[..limit].iter().enumerate().skip(open) {
         if let Some(q) = quote {
             if escaped {
                 escaped = false;
@@ -122,51 +153,61 @@ fn argument(text: &str, open: usize, n: usize) -> Option<&str> {
             }
             continue;
         }
-        match c {
-            b'"' | b'\'' | b'`' => quote = Some(c),
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' if depth > 0 => depth -= 1,
-            b')' | b']' | b'}' => return (k == n).then(|| text[start..i].trim()).or(Some("")),
-            b',' if depth == 0 => {
-                if k == n {
-                    return Some(text[start..i].trim());
-                }
-                k += 1;
-                start = i + 1;
+        let closed = match c {
+            b'"' | b'\'' | b'`' => {
+                quote = Some(c);
+                continue;
             }
-            _ => {}
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                continue;
+            }
+            b')' | b']' | b'}' if depth > 0 => {
+                depth -= 1;
+                continue;
+            }
+            b')' | b']' | b'}' => true,
+            b',' if depth == 0 => false,
+            _ => continue,
+        };
+        out.push(text[start..i].trim());
+        start = i + 1;
+        if closed || out.len() == most {
+            *work -= i - open;
+            return (out, End::Closed);
         }
     }
-    None
+    *work -= limit - open;
+    (out, if limit < b.len() { End::Limit } else { End::Text })
 }
 
-/// The most arguments of a call that are looked at for one given by its name.
-const MAX_NAMED: usize = 16;
-
-/// The argument of `p` in the call whose list starts after `open`, by its name
-/// if it is given so. As [`argument`] otherwise.
-fn selecting<'t>(p: &Pattern, text: &'t str, open: usize) -> Option<&'t str> {
+/// The argument of `p` that selects the algorithm in the call whose list starts
+/// after `open`, by its name if it is given so: `Ok("")` if the list ends first (a
+/// default, not a selection), and how the reading ended if that is not known.
+fn selecting<'t>(p: &Pattern, text: &'t str, open: usize, work: &mut usize) -> Result<&'t str, End> {
+    let (args, end) = arguments(text, open, if p.name.is_empty() { p.arg + 1 } else { MAX_NAMED }, work);
+    let nth = |n: usize| args.get(n).copied().or((end == End::Closed).then_some("")).ok_or(end);
     if p.name.is_empty() {
-        return argument(text, open, p.arg);
+        return nth(p.arg);
     }
     let name_and_value = |arg: &'t str| {
         let (name, value) = arg.split_once('=')?;
         (!value.starts_with('=') && name.trim_end().bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
             .then(|| (name.trim_end(), value.trim_start()))
     };
-    let mut nth = Some("");
+    let mut positional = Ok("");
     for n in 0..MAX_NAMED {
-        let arg = argument(text, open, n)?;
+        let arg = nth(n)?;
         match name_and_value(arg) {
-            Some((name, value)) if name == p.name => return Some(value),
+            Some((name, value)) if name == p.name => return Ok(value),
             // `**options` can hold it.
-            _ if arg.starts_with("**") => return Some(arg),
-            None if n == p.arg => nth = Some(arg),
+            _ if arg.starts_with("**") => return Ok(arg),
+            None if n == p.arg => positional = Ok(arg),
             _ if arg.is_empty() => break,
             _ => {}
         }
     }
-    nth
+    positional
 }
 
 /// Whether `arg`, a call's selecting argument, is a literal the line rules
@@ -209,16 +250,51 @@ pub(super) fn is_definition(line: &str, start: usize) -> bool {
     ["function", "function*", "def", "fn", "func", "sub"].iter().any(|k| before.ends_with(k))
 }
 
-/// What the patterns decide for one segment of normalised text: the API and offset
-/// of a call whose selecting argument is not a literal, `Some(None)` if every call
-/// found was decided as literal, `None` if none was found or decided.
-/// `accept(s)` says whether a match starting at byte `s` counts.
+/// The longest argument that is looked at for the name of an algorithm.
+const MAX_NAMING: usize = 200;
+/// The most different ones in a file.
+const MAX_NAMINGS: usize = 4096;
+/// The most excerpts of long lines in a file. Each is read for secrets, which is
+/// slow; past it the evidence is the name of the API.
+const MAX_EXCERPTS: usize = 200;
+
+/// What is known of the argument of a call.
+#[derive(Debug)]
+enum Choice {
+    /// A literal, or none.
+    Fixed,
+    /// A value, with its text if that may name an algorithm all the same.
+    Value(Option<String>),
+}
+
+/// One call of the list.
+#[derive(Debug)]
+struct Call {
+    api: &'static str,
+    choice: Choice,
+}
+
+impl Call {
+    /// With what another reading of the same call says: one that knows more of
+    /// its argument (a constant that was followed) decides.
+    fn merge(&mut self, other: Call) {
+        match (&self.choice, &other.choice) {
+            (Choice::Fixed, _) | (Choice::Value(Some(_)), Choice::Value(_)) => {}
+            _ => *self = other,
+        }
+    }
+}
+
+/// The calls of the list in `text` (a line, or a call rendered as one) that
+/// start where `accept` says, with their offsets. A call whose arguments go on
+/// after the text is left out, unless the text was `cut` short.
 ///
 /// The text is read with its calls in one piece; offsets are those of `text`.
-fn decide(lang: Lang, text: &str, accept: &dyn Fn(usize) -> bool) -> Option<Option<(&'static str, usize)>> {
-    let mut decided = None;
-    let tight = lexical::tight(lang, text);
+fn calls_in(lang: Lang, text: &str, cut: bool, work: &mut usize, accept: &dyn Fn(usize) -> bool) -> Vec<(usize, Call)> {
+    let text = lexical::normalise(lang, text);
+    let tight = lexical::tight(lang, &text);
     let text: &str = &tight.text;
+    let mut out = Vec::new();
     for (p, re) in COMPILED.iter().filter(|(p, _)| p.lang == lang) {
         for m in re.find_iter(text) {
             let call = m.start() + m.as_str().len() - m.as_str().trim_start_matches(|c: char| !c.is_alphanumeric()).len();
@@ -226,114 +302,159 @@ fn decide(lang: Lang, text: &str, accept: &dyn Fn(usize) -> bool) -> Option<Opti
             if !accept(place) || is_definition(text, call) {
                 continue;
             }
-            match selecting(p, text, m.end()) {
-                Some(a) if !is_literal(lang, a) => return Some(Some((p.api, place))),
-                Some(_) => decided = Some(None),
-                None => {}
-            }
+            let choice = match selecting(p, text, m.end(), work) {
+                Ok(a) if is_literal(lang, a) => Choice::Fixed,
+                Ok(a) => Choice::Value((a.len() <= MAX_NAMING).then(|| a.to_string())),
+                Err(End::Text) if !cut => continue,
+                Err(_) => Choice::Value(None),
+            };
+            out.push((place, Call { api: p.api, choice }));
         }
     }
-    decided
+    out
 }
 
-/// The runtime selections in `text`, a file in `lang`. `lines_with_findings`
-/// (1-based) are lines where a finding was reported: their selection was
-/// resolved and is not recorded. With a syntax analysis, calls rendered on
-/// one logical line are read whole, and matches in comments and string
-/// literals are discarded.
-pub fn scan(
-    lang: Lang,
-    rel_path: &str,
-    text: &str,
-    syntax: Option<&crate::ast::Analysis>,
-    lines_with_findings: &std::collections::BTreeSet<usize>,
-) -> Vec<RuntimeSelection> {
+/// Whether the argument `arg`, which is not a literal, names an algorithm that
+/// has a finding: `OpenSSL::Digest::SHA256.new`, or an imported constant.
+fn names_algorithm(lang: Lang, arg: &str, imports: &super::imports::Imports) -> bool {
+    let word = arg.strip_prefix("new ").unwrap_or(arg);
+    if !word.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        return false;
+    }
+    let qualified = imports.qualify_call(arg);
+    // A name alone says nothing.
+    let member = word.contains(['.', ':', '(']) && super::is_named(lang, arg);
+    member || qualified.iter().any(|q| super::is_named(lang, &q.text))
+}
+
+/// The runtime selections in `text`, a file in `lang`: one for each call of the
+/// list whose argument was not resolved, whatever else its line holds. With a
+/// syntax analysis, calls rendered on one logical line are read whole and with
+/// their constants, and matches in comments and string literals are discarded.
+pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::Analysis>) -> Vec<RuntimeSelection> {
+    if !COMPILED.iter().any(|(p, _)| p.lang == lang) {
+        return Vec::new();
+    }
     let text: &str = &super::line_ends(text);
-    let mut out = Vec::new();
-    let mut offset = 0;
     let imports = super::imports::Imports::read(lang, text, syntax);
+    // The calls by where they start in the file. The same call can be read as
+    // it stands, as part of several rendered ones, and with its imported names.
+    let mut calls: BTreeMap<usize, Call> = BTreeMap::new();
+    let mut add = |at: usize, call: Call| match calls.entry(at) {
+        Entry::Occupied(mut e) => e.get_mut().merge(call),
+        Entry::Vacant(e) => drop(e.insert(call)),
+    };
+    // Those in the body of a wrapper, read with the values that a call to it
+    // passes: by the line of that call.
+    let mut passed: Vec<(usize, Call)> = Vec::new();
+    let mut work = text.len().saturating_mul(WORK).saturating_add(SPARE_WORK);
+    let mut starts = Vec::new();
+    let mut offset = 0;
     let mut comments = lexical::Comments::default();
-    let context = aegisq_core::untrusted::Context::new(text);
     for (idx, raw) in text.split_inclusive('\n').enumerate() {
         let line_start = offset;
+        starts.push(line_start);
         offset += raw.len();
+        // Logical lines: they hold every argument of a call that spans lines.
+        for call in syntax.and_then(|a| a.calls.get(&idx)).into_iter().flatten() {
+            let mut found = calls_in(lang, &call.text, call.cut, &mut work, &|s| call.accepts(s));
+            for q in imports.qualify_call(&call.text) {
+                let accept = |s: usize| q.origin(s).is_some_and(|o| call.accepts(o));
+                let more = calls_in(lang, &q.text, call.cut, &mut work, &accept);
+                found.extend(more.into_iter().filter_map(|(s, c)| Some((q.origin(s)?, c))));
+            }
+            for (s, c) in found {
+                match call.origin(s) {
+                    Some(at) => add(at, c),
+                    None => passed.push((idx, c)),
+                }
+            }
+        }
         let line = raw.trim_end_matches(['\n', '\r']);
         let trimmed = line.trim_start();
         let code = match syntax {
             Some(_) => (!trimmed.is_empty() && !lexical::is_label(lang, trimmed)).then_some(Cow::Borrowed(line)),
             None => comments.strip(lang, line),
         };
-        let Some(code) = code.filter(|_| !lines_with_findings.contains(&(idx + 1))) else { continue };
+        let Some(code) = code else { continue };
         // Read once for the line, however many calls it holds.
         let quotes = OnceCell::new();
         let live = |s: usize| match syntax {
             Some(a) => !a.is_inert(line_start + s),
             None => !quotes.get_or_init(|| lexical::Quotes::new(lang, &code)).inside(s),
         };
-        let mut found = None;
-        // Whether a call that spans lines was found to pass a literal.
-        let mut literal = false;
-        // Logical lines first: they hold every argument of a call that
-        // spans lines, with constants resolved.
-        for call in syntax.and_then(|a| a.calls.get(&idx)).into_iter().flatten() {
-            if let Some(d) = decide(lang, &lexical::normalise(lang, &call.text), &|s| call.accepts(s)) {
-                literal |= d.is_none();
-                found = found.or(d);
-                continue;
+        for (s, c) in calls_in(lang, &code, false, &mut work, &live) {
+            add(line_start + s, c);
+        }
+        for q in imports.qualify(&code, idx) {
+            for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| q.origin(s).is_some_and(live)) {
+                add(line_start + q.origin(s).unwrap_or(0), c);
             }
-            for q in imports.qualify_call(&call.text) {
-                let accept = |s: usize| q.origin(s).is_some_and(|o| call.accepts(o));
-                if let Some(d) = decide(lang, &lexical::normalise(lang, &q.text), &accept) {
-                    literal |= d.is_none();
-                    found = found.or(d);
+        }
+        // Wrapped at the dot: the call starts on this line, and what starts on
+        // a later one is read there.
+        let joined = (line.len() <= super::MAX_LINE).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..])).flatten();
+        if let Some(j) = joined {
+            let here = |s: usize| Some(j.origin(s)).filter(|(at, line)| *line == 0 && live(*at)).map(|(at, _)| at);
+            for (s, c) in calls_in(lang, &j.text, false, &mut work, &|s| here(s).is_some()) {
+                add(line_start + here(s).unwrap_or(0), c);
+            }
+            for q in imports.qualify_call(&j.text) {
+                let place = |s: usize| q.origin(s).and_then(here);
+                for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| place(s).is_some()) {
+                    add(line_start + place(s).unwrap_or(0), c);
                 }
             }
         }
-        let matched = lexical::normalise(lang, &code);
-        // A long line is read in windows (DA-8), with the evidence cut
-        // around the call.
-        let mut at = None;
-        if found.is_none() {
-            // Without what stands between the parts of a call, which could
-            // fill a window.
-            let tight = (line.len() > super::MAX_LINE).then(|| lexical::tight(lang, &matched));
-            let origin = |o: usize| tight.as_ref().map_or(o, |t| t.origin(o));
-            for (ws, w) in super::windows(tight.as_ref().map_or(&matched, |t| &t.text)) {
-                if let Some((api, o)) = decide(lang, w, &|s| live(origin(ws + s))).flatten() {
-                    found = Some((api, origin(ws + o)));
-                    at = tight.is_some().then_some(origin(ws + o));
-                    break;
+    }
+    let mut known: HashMap<String, bool> = HashMap::new();
+    let mut chosen = |c: Call| match c.choice {
+        Choice::Fixed => None,
+        Choice::Value(None) => Some(c.api),
+        Choice::Value(Some(arg)) => {
+            let named = match known.get(&arg) {
+                Some(named) => *named,
+                None if known.len() >= MAX_NAMINGS => false,
+                None => {
+                    let named = names_algorithm(lang, &arg, &imports);
+                    known.insert(arg, named);
+                    named
                 }
+            };
+            (!named).then_some(c.api)
+        }
+    };
+    // By line, and where on it, if that is known.
+    let mut found: Vec<(usize, usize, &'static str)> = Vec::new();
+    for (at, c) in calls {
+        if let Some(api) = chosen(c) {
+            let idx = starts.partition_point(|s| *s <= at).saturating_sub(1);
+            found.push((idx, at - starts[idx], api));
+        }
+    }
+    found.extend(passed.into_iter().filter_map(|(idx, c)| Some((idx, 0, chosen(c)?))));
+    found.sort_by_key(|(idx, at, _)| (*idx, *at));
+    let context = aegisq_core::untrusted::Context::new(text);
+    let mut excerpts = 0;
+    // The evidence of a line that is shown from its start.
+    let mut whole: Option<(usize, String)> = None;
+    let mut out = Vec::with_capacity(found.len());
+    for (idx, at, api) in found {
+        // Not looked for: a line can be the whole file, and hold many calls.
+        let end = starts.get(idx + 1).map_or(text.len(), |next| *next);
+        let line = text[starts[idx]..end].trim_end_matches(['\n', '\r']);
+        let evidence = if line.len() <= super::MAX_LINE {
+            if whole.as_ref().is_none_or(|(of, _)| *of != idx) {
+                whole = Some((idx, context.redact(line, starts[idx], 0)));
             }
-        }
-        if found.is_none() && !literal && line.len() <= super::MAX_LINE {
-            // Wrapped at the dot: the call starts on this line, and what
-            // starts on a later one is read there.
-            if let Some(j) = lexical::joined(lang, &code, raw.len(), &text[offset..]) {
-                found = decide(lang, &lexical::normalise(lang, &j.text), &|s| j.origin(s).1 == 0 && live(s)).flatten();
-                if found.is_none() {
-                    found = imports.qualify_call(&j.text).iter().find_map(|q| {
-                        let accept = |s: usize| q.origin(s).is_some_and(|o| j.origin(o).1 == 0 && live(o));
-                        decide(lang, &lexical::normalise(lang, &q.text), &accept).flatten()
-                    });
-                }
-            }
-        }
-        if found.is_none() {
-            found = imports.qualify(&code, idx).iter().find_map(|q| {
-                let text = lexical::normalise(lang, &q.text);
-                let found = super::windows(&text).find_map(|(ws, w)| {
-                    let (api, o) = decide(lang, w, &|s| q.origin(ws + s).is_some_and(live)).flatten()?;
-                    Some((api, q.origin(ws + o)?))
-                })?;
-                at = (line.len() > super::MAX_LINE).then_some(found.1);
-                Some(found)
-            });
-        }
-        if let Some((api, _)) = found {
-            let evidence = context.redact(line, line_start, at.map_or(0, super::excerpt_start));
-            out.push(RuntimeSelection { kind: KIND, path: rel_path.to_string(), line: idx + 1, api, evidence });
-        }
+            whole.as_ref().map_or_else(String::new, |(_, e)| e.clone())
+        } else if excerpts < MAX_EXCERPTS {
+            excerpts += 1;
+            context.redact(line, starts[idx], super::excerpt_start(at))
+        } else {
+            api.to_string()
+        };
+        out.push(RuntimeSelection { kind: KIND, path: rel_path.to_string(), line: idx + 1, api, evidence });
     }
     out
 }
@@ -341,10 +462,9 @@ pub fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
 
     fn apis(lang: Lang, src: &str) -> Vec<(usize, &'static str)> {
-        scan(lang, "x", src, None, &BTreeSet::new()).into_iter().map(|r| (r.line, r.api)).collect()
+        scan(lang, "x", src, None).into_iter().map(|r| (r.line, r.api)).collect()
     }
 
     #[test]
@@ -379,7 +499,7 @@ mod tests {
     #[test]
     fn long_lines_are_read_in_windows() {
         let line = format!("{}crypto.createHash(alg);{}\n", "var a=1;".repeat(400), "b();".repeat(400));
-        let r = scan(Lang::Js, "m.js", &line, None, &BTreeSet::new());
+        let r = scan(Lang::Js, "m.js", &line, None);
         assert_eq!(r.len(), 1);
         assert!(r[0].evidence.contains("crypto.createHash(alg)") && r[0].evidence.chars().count() <= 201, "{}", r[0].evidence);
     }
@@ -387,9 +507,13 @@ mod tests {
     #[test]
     fn a_resolved_line_is_not_recorded_again() {
         let src = "d = 'md5'\nh = hashlib.new(d)\n";
-        let resolved: BTreeSet<usize> = [2].into();
-        assert!(scan(Lang::Python, "x", src, None, &resolved).is_empty());
-        let r = scan(Lang::Python, "a.py", src, None, &BTreeSet::new());
+        #[cfg(feature = "ast")]
+        {
+            let analysis = crate::ast::analyze(crate::ast::Grammar::Python, src).unwrap();
+            assert!(scan(Lang::Python, "a.py", src, Some(&analysis)).is_empty());
+        }
+        // Without syntax analysis the constant is not followed.
+        let r = scan(Lang::Python, "a.py", src, None);
         assert_eq!(
             r,
             [RuntimeSelection { kind: KIND, path: "a.py".into(), line: 2, api: "hashlib.new", evidence: "h = hashlib.new(d)".into() }]
@@ -405,10 +529,15 @@ mod tests {
 
     #[test]
     fn arguments_are_split_at_top_level_commas() {
+        let read = |text, open, most| arguments(text, open, most, &mut 10_000);
         let t = "f(a(b, c), [1, 2], 'x,y', {k: 1})";
-        assert_eq!([0, 1, 2, 3].map(|n| argument(t, 2, n)), [Some("a(b, c)"), Some("[1, 2]"), Some("'x,y'"), Some("{k: 1}")]);
-        assert_eq!(argument(t, 2, 4), Some(""), "past the last argument: none");
-        assert_eq!(argument("f()", 2, 0), Some(""));
-        assert_eq!(argument("f(a,", 2, 1), None, "the line ends first");
+        assert_eq!(read(t, 2, 9), (vec!["a(b, c)", "[1, 2]", "'x,y'", "{k: 1}"], End::Closed));
+        assert_eq!(read(t, 2, 1), (vec!["a(b, c)"], End::Closed));
+        assert_eq!(read("f()", 2, 1), (vec![""], End::Closed));
+        assert_eq!(read("f(a,", 2, 2), (vec!["a"], End::Text), "the text ends first");
+        let long = format!("f({})", "a".repeat(MAX_ARGUMENTS));
+        assert_eq!(read(&long, 2, 1), (vec![], End::Limit));
+        let mut work = 3;
+        assert_eq!((arguments(t, 2, 1, &mut work), work), ((vec![], End::Limit), 0));
     }
 }

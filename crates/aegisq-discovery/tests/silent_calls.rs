@@ -651,3 +651,160 @@ fn a_constant_in_an_unknown_macro_does_not_lose_a_weak_size() {
     // Two definitions are no definition.
     assert_eq!(of("const BITS: usize = 1024; mod m { const BITS: usize = 4096; } my!(BITS);")[0].0, "RSA");
 }
+
+/// The lines of the runtime selections in `src`, and whether each algorithm of
+/// `found` has a finding.
+fn selections(path: &str, src: &str, syntax: bool, found: &[&str]) -> Vec<usize> {
+    let mut stats = ScanStats::default();
+    let f = scan_bytes_with(path, src.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, syntax, &mut stats);
+    for name in found {
+        assert!(f.iter().any(|f| f.algorithm.as_ref().is_some_and(|a| a.name == *name)), "{name} in {path}: {src:.200}");
+    }
+    stats.runtime_selections.iter().map(|r| r.line).collect()
+}
+
+/// A call that is resolved says nothing about the others on its line.
+#[test]
+fn each_call_of_a_line_is_judged_by_itself() {
+    let long = "var a=1;".repeat(400);
+    let js = "const n=require(\"crypto\");n.createHash(h);n.createHash(\"md5\");n.createHash(g);\n";
+    let imported = "import{createHash as q}from\"crypto\";q(\"md5\");q(h);q(g);\n";
+    for (path, src, found, want) in [
+        ("a.js", js.to_string(), &["MD5"][..], &[1, 1][..]),
+        ("a.js", format!("{long}{js}"), &["MD5"], &[1, 1]),
+        ("a.js", js.replace(";n.", &format!(";{long}n.")), &["MD5"], &[1, 1]),
+        ("a.js", imported.into(), &["MD5"], &[1, 1]),
+        ("a.js", imported.replace(";q(", &format!(";{long}q(")), &["MD5"], &[1, 1]),
+        ("a.ts", "import {createHash as q} from \"crypto\";\nq(\"md5\");q(h);\n".into(), &["MD5"], &[2]),
+        (
+            "a.js",
+            "require(\"crypto\").createHash(\"md5\");require(\"crypto\").createHash(process.env.H||\"sha1\");\n".into(),
+            &["MD5"],
+            &[1],
+        ),
+        ("a.js", "crypto.createHash(crypto.createHash(\"md5\").update(crypto.createHash(x)));\n".into(), &["MD5"], &[1, 1]),
+        ("a.py", "hashlib.new(\"md5\"); hashlib.new(h); hashlib.new(name=g)\n".into(), &["MD5"], &[1, 1]),
+        ("a.py", "import hashlib as l\nx = [l.new('md5'), l.new(h), l.new(g)]\n".into(), &["MD5"], &[2, 2]),
+        ("a.py", "x = AES.new(k, AES.MODE_ECB), AES.new(k, mode)\n".into(), &["AES-ECB"], &[1]),
+        (
+            "A.java",
+            "class A { void f() { MessageDigest.getInstance(\"MD5\"); Cipher.getInstance(a); Mac.getInstance(m); } }\n".into(),
+            &["MD5"],
+            &[1, 1],
+        ),
+        (
+            "a.c",
+            "void f(void) { g(EVP_get_digestbyname(\"MD5\"), EVP_get_digestbyname(n), EVP_MD_fetch(NULL, n, NULL)); }\n".into(),
+            &["MD5"],
+            &[1, 1],
+        ),
+        ("a.php", "<?php $x = hash('md5', $d) . hash($a, $d) . openssl_encrypt($d, $m, $k);\n".into(), &["MD5"], &[1, 1]),
+        ("a.rb", "x = OpenSSL::Digest.new('MD5'), OpenSSL::Digest.new(a), OpenSSL::Cipher.new(c)\n".into(), &["MD5"], &[1, 1]),
+        ("a.cs", "class A { void F() { G(HashAlgorithm.Create(\"MD5\"), HashAlgorithm.Create(n)); } }\n".into(), &["MD5"], &[1]),
+    ] {
+        for syntax in [false, true] {
+            assert_eq!(selections(path, &src, syntax, found), want, "{path}, syntax {syntax}: {src:.300}");
+        }
+    }
+}
+
+/// A line whose calls are all resolved has no record.
+#[test]
+fn a_line_that_is_resolved_has_no_selection() {
+    let long = "var a=1;".repeat(400);
+    for (path, src) in [
+        ("a.js", "const n=require(\"crypto\");n.createHash(\"sha1\");n.createHash(\"md5\");n.createHmac('sha1',k);\n".to_string()),
+        ("a.js", format!("{long}crypto.createHash(\"md5\");{long}crypto.createHash(\"sha1\");\n")),
+        ("a.py", "hashlib.new('md5'); hashlib.new(name='sha1'); AES.new(k, AES.MODE_ECB)\n".into()),
+        ("a.py", "h = hashlib.new(hashlib.md5().name)\n".into()),
+        (
+            "A.java",
+            "class A { void f() { Mac.getInstance(\"HmacMD5\"); Signature.getInstance(SignatureAlgorithm.RS256.getJcaName()); } }\n".into(),
+        ),
+        ("A.java", "class A { void f() { MessageDigest.getInstance(MessageDigestAlgorithms.MD5); } }\n".into()),
+        ("a.rb", "x = OpenSSL::HMAC.digest(OpenSSL::Digest.new('MD5'), k, d) + OpenSSL::HMAC.new(k, OpenSSL::Digest::SHA1.new)\n".into()),
+        ("a.php", "<?php $x = hash('md5', $d) . hash_hmac('sha1', $d, $k);\n".into()),
+        ("a.c", "void f(void) { EVP_get_digestbyname(\"MD5\"); EVP_MD_fetch(NULL, \"SHA1\", NULL); }\n".into()),
+    ] {
+        for syntax in [false, true] {
+            assert_eq!(selections(path, &src, syntax, &[]), [0; 0], "{path}, syntax {syntax}: {src:.300}");
+        }
+    }
+    // With the constant of the file, on one line and over several.
+    if cfg!(feature = "ast") {
+        for (path, src) in [
+            ("a.py", "D = 'md5'\nhashlib.new(D); hashlib.new('sha1'); hashlib.new(\n    D)\n"),
+            ("a.js", "const D='md5';crypto.createHash(D);crypto.createHash(\"sha1\").update(crypto\n  .createHash(D));\n"),
+            ("A.java", "class A { static final String D = \"MD5\"; void f() { MessageDigest.getInstance(D); MessageDigest.getInstance(\"SHA-1\"); } }\n"),
+        ] {
+            assert_eq!(selections(path, src, true, &["MD5", "SHA-1"]), [0; 0], "{src}");
+            assert!(!selections(path, src, false, &["SHA-1"]).is_empty(), "{src}");
+        }
+    }
+    // An expression with an algorithm in it is not one.
+    for arg in [
+        "hashlib.md5().name if old else alg",
+        "x.md5_or(alg)",
+        "pick(hashlib.md5)",
+        "[hashlib.md5().name, a][i]",
+        "'md5' + x",
+        "hashlib.md5().name or x",
+    ] {
+        let src = format!("h = hashlib.new({arg})\n");
+        for syntax in [false, true] {
+            assert_eq!(selections("a.py", &src, syntax, &[]), [1], "{src}");
+        }
+    }
+}
+
+/// Arguments that are too long to read, or nested without an end, hide no call.
+#[test]
+fn a_call_with_arguments_too_long_to_read_is_a_selection() {
+    let filler = "x+".repeat(3_000);
+    for syntax in [false, true] {
+        assert_eq!(selections("a.js", &format!("crypto.createHash({filler}y);crypto.createHash(\"md5\");\n"), syntax, &["MD5"]), [1]);
+        let n = 20_000;
+        let nested = format!("{}{};\n", "crypto.createHash(".repeat(n), ")".repeat(n));
+        assert!(selections("a.js", &nested, syntax, &[]).len() >= n - 1);
+    }
+}
+
+/// One line of 2 MB with thousands of calls, resolved and not.
+#[test]
+fn the_selections_of_a_line_are_read_in_linear_time() {
+    let pieces = [
+        "n.createHash(h);",
+        "n.createHash(\"md5\");",
+        "q(g);",
+        "q('sha1');",
+        "n.createHash(a.b.c(",
+        "q(x.sha256);",
+        "'",
+        "n\n.createHash(z);",
+        "))",
+        "\"",
+        "q(",
+    ];
+    for (syntax, size) in [(false, 5_000), (true, 20_000)] {
+        for step in [1, 3] {
+            // Many lines that syntax analysis reads within its time budget, and
+            // more that it does not, cannot be compared.
+            for lines in if syntax { &[false][..] } else { &[false, true] } {
+                let lines = *lines;
+                let make = |n: usize| {
+                    let body = (0..n).map(|i| pieces[(i * step + i / 89) % pieces.len()]).collect::<String>();
+                    let body = if lines { body } else { body.replace('\n', "") };
+                    format!("import*as n from\"crypto\";import{{createHash as q}}from\"crypto\";{body}\n")
+                };
+                growth::assert_linear(&format!("selections, step {step}, syntax {syntax}, lines {lines}"), size, make, |src| {
+                    drop(scanned("a.js", src, syntax));
+                });
+            }
+        }
+        // Different arguments, each of which could name an algorithm.
+        let make = |n: usize| (0..n).map(|i| format!("crypto.createHash(a.b{i});crypto.createHash(\"md5\");")).collect::<String>();
+        growth::assert_linear("different arguments", 2_000, make, |src| drop(scanned("a.js", src, syntax)));
+        let make = |n: usize| "crypto.createHash(".repeat(n);
+        growth::assert_linear("nested calls", 25_000, make, |src| drop(scanned("a.js", src, syntax)));
+    }
+}
