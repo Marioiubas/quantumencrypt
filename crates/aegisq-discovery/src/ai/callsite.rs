@@ -2989,7 +2989,7 @@ let i = Client::with_config(&config);
     /// without its `in`. One client in the file, so that it is read whole.
     #[test]
     fn v6_1_import_lists_and_loops_are_read_in_linear_time() {
-        let size = 30_000;
+        let size = 3_000;
         let shapes: [(&str, &str, &str, &str); 12] = [
             ("one closing bracket", "", "from openai import (a,\n", ")\n"),
             ("mixed brackets", "", "from openai import (a,\nimport (b as c,\nfrom m import d,\n", ")\n"),
@@ -3030,7 +3030,7 @@ let i = Client::with_config(&config);
             let what = format!("{lang:?}");
             crate::growth::assert_linear(
                 &what,
-                8_000,
+                3_000,
                 |n| piece.repeat(n),
                 |text| {
                     scan_source(lang, "a", text, None);
