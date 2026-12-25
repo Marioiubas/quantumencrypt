@@ -870,7 +870,7 @@ pub struct DetectorConfig {
 }
 
 /// A declared destination. Contractual attributes are operator-declared,
-/// never verified, and lapse after `review_by`.
+/// never verified, and count from `declared_on` to `review_by`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Destination")]
@@ -909,9 +909,9 @@ pub struct Destination {
     pub credential_ref: Option<String>,
     /// Who declared the contractual attributes.
     pub declared_by: String,
-    /// When they were declared.
+    /// When they were declared: before this date retention, training_use and jurisdictions read as unknown.
     pub declared_on: PolicyDate,
-    /// After this date the declaration lapses: retention and training_use read as unknown.
+    /// After this date the declaration lapses: retention, training_use and jurisdictions read as unknown.
     pub review_by: PolicyDate,
     /// An https link to the contract, for people. Never fetched.
     #[serde(default)]
@@ -924,21 +924,40 @@ impl Destination {
         as_of > self.review_by.0
     }
 
-    /// The retention to use on `as_of`: `unknown` once the declaration lapsed.
+    /// Whether the declaration counts on `as_of`: from `declared_on` (V9-2)
+    /// to `review_by`, both days included. A destination waiver keeps one
+    /// that lapsed; nothing brings one forward that nobody has made yet.
+    pub fn in_force(&self, as_of: Date) -> bool {
+        self.declared_on.0 <= as_of && !self.lapsed(as_of)
+    }
+
+    /// The retention to use on `as_of`: `unknown` while the declaration is
+    /// not in force.
     pub fn effective_retention(&self, as_of: Date) -> Retention {
-        if self.lapsed(as_of) {
-            Retention::Unknown
-        } else {
+        if self.in_force(as_of) {
             self.retention
+        } else {
+            Retention::Unknown
         }
     }
 
-    /// The training use to use on `as_of`: `unknown` once the declaration lapsed.
+    /// The training use to use on `as_of`: `unknown` while the declaration
+    /// is not in force.
     pub fn effective_training_use(&self, as_of: Date) -> TrainingUse {
-        if self.lapsed(as_of) {
-            TrainingUse::Unknown
-        } else {
+        if self.in_force(as_of) {
             self.training_use
+        } else {
+            TrainingUse::Unknown
+        }
+    }
+
+    /// The jurisdictions to use on `as_of`: none while the declaration is
+    /// not in force (V9-3).
+    pub fn effective_jurisdictions(&self, as_of: Date) -> &[String] {
+        if self.in_force(as_of) {
+            &self.jurisdictions
+        } else {
+            &[]
         }
     }
 
@@ -980,9 +999,10 @@ impl Require {
     pub fn met_by(&self, d: &Destination, as_of: Date) -> bool {
         let retention = d.effective_retention(as_of);
         let training = d.effective_training_use(as_of);
+        let jurisdictions = d.effective_jurisdictions(as_of);
         self.retention.as_ref().is_none_or(|r| r.contains(&retention))
             && self.training_use.as_ref().is_none_or(|t| t.contains(&training))
-            && self.jurisdictions.as_ref().is_none_or(|j| j.iter().all(|x| d.jurisdictions.contains(x)))
+            && self.jurisdictions.as_ref().is_none_or(|j| j.iter().all(|x| jurisdictions.contains(x)))
     }
 }
 

@@ -201,6 +201,54 @@ fn f1_org(extra: &str) -> String {
     org("internal", "", &(sources + detector + &flows + extra + &mode("fail-closed")))
 }
 
+/// V9-2, V9-3: a declaration counts from `declared_on` to `review_by`, for
+/// everything a rule can require of it; a waiver keeps one that lapsed and
+/// never one that nobody has made yet. The resolver's reference model reads
+/// it alike.
+#[test]
+fn a_declaration_counts_from_the_day_it_is_made_to_the_day_it_lapses() {
+    let requires = ["retention = [\"zdr-contracted\"]", "training_use = [\"excluded-by-contract\"]", "jurisdictions = [\"eu\"]"];
+    let keep = |id: &str, from: &str, until: &str| {
+        waiver(id, "destination", "class = [\"confidential\"], destination = [\"x\"]")
+            .replace("granted_on = 2027-01-15\nuntil = 2027-03-01", &format!("granted_on = {from}\nuntil = {until}"))
+    };
+    let keep = keep("early", "2026-10-01", "2026-12-15") + &keep("late", "2027-11-15", "2027-12-31");
+    for (require, of_class) in requires.iter().flat_map(|r| [(r, false), (r, true)]) {
+        let require = format!("require = {{ {require} }}");
+        let (class, own) = if of_class { (require.as_str(), String::new()) } else { ("", require.clone() + "\n") };
+        let body = source("s", "\"t\"", "confidential", "\"a\"") + &flow("f", "destination = [\"x\"]", &(own + ALLOW)) + &mode("fail-closed");
+        for waived in [false, true] {
+            let p = policy(&(org("confidential", class, &body) + if waived { &keep } else { "" }));
+            for (day, plain) in [
+                (date!(2026 - 11 - 29), Outcome::Deny),
+                (date!(2026 - 11 - 30), Outcome::Allow),
+                (date!(2027 - 11 - 30), Outcome::Allow),
+                (date!(2027 - 12 - 01), Outcome::Deny),
+            ] {
+                let f = Facts { as_of: day, ..facts("x", vec![part("t")]) };
+                // Only the lapsed one is kept.
+                let want = if waived && day == date!(2027 - 12 - 01) { Outcome::Allow } else { plain };
+                let d = engine::evaluate(&p, &f);
+                assert_eq!(d.outcome, want, "{require} (of the class: {of_class}) on {day}, waived {waived}: {d:?}");
+                let k = engine::classified(&p, &f);
+                let parts: Vec<_> = k.parts.iter().map(Into::into).collect();
+                let scope = resolve::ReferenceScope { project: f.scope.project.as_deref(), env: None };
+                let r = resolve::reference_decision_parts(
+                    &p,
+                    k.lowest_class,
+                    k.class,
+                    &parts,
+                    &f.destination,
+                    f.operation,
+                    f.as_of,
+                    Some(scope),
+                );
+                assert_eq!(r.outcome, want, "the model: {require} on {day}, waived {waived}");
+            }
+        }
+    }
+}
+
 #[test]
 fn f1_a_reroute_target_is_asked_at_every_class_of_the_request() {
     let to_y = flow("x-conf-reroute", "class = [\"confidential\"], destination = [\"x\"], categories = [\"a\"]", &reroute("y"));
@@ -731,7 +779,8 @@ mod model {
         /// S-5.2 with S-8.5: retention only.
         fn fits(&self, q: Option<&Require>, d: &Destination) -> bool {
             let names = |w: &&Waiver| w.grant.destination.as_ref().is_some_and(|l| l.contains(&d.id));
-            let stale = self.f.as_of > d.review_by.0 && !self.waivers(&d.id, Loosens::Destination).iter().any(names);
+            let early = self.f.as_of < d.declared_on.0;
+            let stale = early || self.f.as_of > d.review_by.0 && !self.waivers(&d.id, Loosens::Destination).iter().any(names);
             let now = if stale { Retention::Unknown } else { d.retention };
             q.and_then(|q| q.retention.as_ref()).is_none_or(|l| l.contains(&now))
         }
@@ -1493,6 +1542,10 @@ fn gen_request(g: &mut Lcg) -> Facts {
         parts.push(p);
     }
     let mut f = facts(if g.chance(2) { "x" } else { DESTS[g.below(4)] }, parts);
+    // Before the destinations are declared (V9-2).
+    if g.chance(12) {
+        f.as_of = Date::from_calendar_date(2026, time::Month::November, 20).unwrap();
+    }
     if g.chance(3) {
         f.principal = Some("spiffe://corp/sa/c".into());
     }
