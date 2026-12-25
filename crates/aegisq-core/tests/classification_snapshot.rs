@@ -160,8 +160,8 @@ fn constructed() -> Vec<Algorithm> {
     {
         out.push(alg::rsa(bits));
         out.push(alg::dh(bits));
+        out.push(alg::dsa(bits));
     }
-    out.push(alg::dsa());
     out.push(alg::ecdsa(None));
     out.push(alg::ecdh(None));
     out.push(alg::eddsa());

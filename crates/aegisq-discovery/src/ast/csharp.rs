@@ -115,7 +115,7 @@ static RULES: &[Rule] = &[
         H
     ),
     rule!("cs.curve.name", CS, r#"\bECCurve\.CreateFromFriendlyName\(\s*"(?P<alg>[^"]+)""#, Algo::EcCurve, UNK, M),
-    rule!("cs.dsa", CS, r"\bDSA\.Create\(|\bnew\s+DSA(?:CryptoServiceProvider|Cng|OpenSsl)\(", Algo::Fixed(alg::dsa), AUTH, H),
+    rule!("cs.dsa", CS, r"\bDSA\.Create\(|\bnew\s+DSA(?:CryptoServiceProvider|Cng|OpenSsl)\(", Algo::Fixed(|| alg::dsa(None)), AUTH, H),
     // ---- Hashes, MACs and symmetric ciphers ------------------------------------
     rule!("cs.hash.impl", CS, r"\bnew\s+(?P<alg>MD5|SHA1|SHA256|SHA384|SHA512)(?:Managed|Cng)\(", Algo::Capture, INT, H),
     rule!(

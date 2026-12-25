@@ -353,6 +353,14 @@ fn a_deny_rule_holds_in_every_spelling_of_a_name() {
         assert!(waived == 0 && hint.as_ref().unwrap().contains(&format!("AegisQ writes {name}")), "{pattern}: {hint:?}");
         assert_eq!(waive(name, named(name)), (1, None), "{name}");
     }
+    // A rule on DSA is one on DSA of every size, a waiver only on what it names.
+    let sized = algorithm::dsa(Some(1024));
+    assert_eq!(sized.name, "DSA-1024");
+    for (pattern, denied, waived) in
+        [("DSA", 1, 0), ("dsa", 1, 0), ("DSA-1024", 1, 1), ("dsa_1024", 1, 0), ("DSA-*", 1, 1), ("DSA-2048", 0, 0)]
+    {
+        assert_eq!((deny(pattern, sized.clone()).0, waive(pattern, sized.clone()).0), (denied, waived), "{pattern}");
+    }
     // Wildcards stay what they are, with a hint when nothing matched.
     for (pattern, name, want) in [
         ("DES-EDE3*", "3DES", "writes 3DES"),
@@ -372,10 +380,12 @@ fn a_deny_rule_holds_in_every_spelling_of_a_name() {
     assert!(matches == 0 && hint.unwrap().contains("writes PBE-MD5 and DES"));
     assert_eq!(deny("SHA1withRSA", algorithm::rsa(None)).0, 0, "not every use of RSA");
     // A name that says more than AegisQ writes is not widened to all of it.
-    for (pattern, name) in [("SHA256withRSA", "RSA"), ("DSA-1024", "DSA")] {
-        let (matches, hint) = deny(pattern, named(name));
-        assert!(matches == 0 && hint.unwrap().contains(&format!("writes {name}")), "{pattern}");
+    for pattern in ["SHA256withRSA", "SHA512withRSA"] {
+        let (matches, hint) = deny(pattern, named("RSA"));
+        assert!(matches == 0 && hint.unwrap().contains("writes RSA"), "{pattern}");
     }
+    // As AegisQ writes it: nothing to say, and no match without a size.
+    assert_eq!(deny("DSA-1024", algorithm::dsa(None)), (0, Some(String::new())));
     // Nothing to say about a name that is right, or that nobody knows.
     for pattern in ["MD5", "RSA*", "RSA-????", "*GCM*", "Foo-1", "ML-KEM-*", "AES-*-GCM"] {
         assert_eq!(deny(pattern, algorithm::sha1()), (0, Some(String::new())), "{pattern}");

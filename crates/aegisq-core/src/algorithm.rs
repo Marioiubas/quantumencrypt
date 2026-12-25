@@ -252,9 +252,18 @@ fn modulus_classical_bits(bits: u32) -> Option<u16> {
     })
 }
 
-pub fn dsa() -> Algorithm {
+/// DSA with a prime `p` of this many bits, if that is known. The size does not
+/// change the status; a policy rule can ask for it by name (`DSA-1024`).
+pub fn dsa(bits: Option<u32>) -> Algorithm {
     // FIPS 186-5 no longer approves DSA for signature generation.
-    Algorithm::new("DSA", Family::Dsa, Primitive::Signature, QuantumStatus::ClassicallyBroken).oid("1.2.840.10040.4.1")
+    let of =
+        |name: String| Algorithm::new(name, Family::Dsa, Primitive::Signature, QuantumStatus::ClassicallyBroken).oid("1.2.840.10040.4.1");
+    let Some(b) = bits else { return of("DSA".into()) };
+    let mut a = of(format!("DSA-{b}")).params(b.to_string());
+    // SP 800-57 Part 1 Rev. 5 Table 2 has one column for the `p` of DSA and of
+    // finite-field Diffie-Hellman, with the sizes of an RSA modulus.
+    a.classical_bits = modulus_classical_bits(b);
+    a
 }
 
 pub fn dh(bits: Option<u32>) -> Algorithm {
@@ -821,9 +830,9 @@ pub fn from_oid(oid: &str) -> Option<Vec<Algorithm>> {
         "1.2.840.10045.4.1" => vec![ecdsa(None), sha1()],
         "1.2.840.10045.4.3.1" | "1.2.840.10045.4.3.2" | "1.2.840.10045.4.3.3" | "1.2.840.10045.4.3.4" => vec![ecdsa(None)],
         // DSA and finite-field DH (RFC 3279)
-        "1.2.840.10040.4.1" => vec![dsa()],
-        "1.2.840.10040.4.3" | "1.3.14.3.2.13" | "1.3.14.3.2.27" => vec![dsa(), sha1()],
-        "1.3.14.3.2.12" => vec![dsa()],
+        "1.2.840.10040.4.1" => vec![dsa(None)],
+        "1.2.840.10040.4.3" | "1.3.14.3.2.13" | "1.3.14.3.2.27" => vec![dsa(None), sha1()],
+        "1.3.14.3.2.12" => vec![dsa(None)],
         // SM2 as a key and SM2 with SM3.
         "1.2.156.10197.1.301" | "1.2.156.10197.1.501" => vec![sm2()],
         "1.2.840.113549.1.3.1" | "1.2.840.10046.2.1" => vec![dh(None)],
@@ -844,7 +853,7 @@ pub fn from_oid(oid: &str) -> Option<Vec<Algorithm>> {
             let slh = |set: &str| vec![slh_dsa(Some(set))];
             let prehash = |set: &str| vec![hash_slh_dsa(Some(set))];
             match n {
-                1..=8 => vec![dsa()],
+                1..=8 => vec![dsa(None)],
                 9..=12 => vec![ecdsa(None)],
                 13..=16 => vec![rsa(None)],
                 17 => vec![ml_dsa(44)],

@@ -930,7 +930,13 @@ impl Rule {
     /// in them.
     fn names_one<'a>(&self, index: usize, subject: &Subject<'a>, looks: &mut Looks<'a>) -> bool {
         let family = |f: &Family| self.criteria.family.is_empty() || self.criteria.family.contains(f);
-        subject.every.iter().any(|(f, name)| self.names(index, *f, name, looks))
+        // DSA has had its size in its name since 1.1.0-dev; a rule on `DSA` was
+        // one on DSA of every size and stays so.
+        let unsized_dsa = |f: Family, name: &str| f == Family::Dsa && name.starts_with("DSA-");
+        subject
+            .every
+            .iter()
+            .any(|(f, name)| self.names(index, *f, name, looks) || (unsized_dsa(*f, name) && self.names(index, *f, "DSA", looks)))
             || self.readings.iter().any(|names| {
                 looks.step(REMEMBERED_STEPS * names.len() as u64)
                     && names.iter().all(|n| subject.families.contains_key(n))
@@ -1078,8 +1084,8 @@ fn written(name: &str) -> Vec<String> {
     named(name).into_iter().filter(understood).map(|a| a.name).collect()
 }
 
-/// Whether every number in `name` is in `written` too. `SHA256withRSA` and
-/// `DSA-1024` are written `RSA` and `DSA`, which is less than they say.
+/// Whether every number in `name` is in `written` too. `SHA256withRSA` is
+/// written `RSA`, which is less than it says.
 fn says_as_much(name: &str, written: &[String]) -> bool {
     let numbers = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_ascii_digit()).map(str::to_string).filter(|n| n.len() > 1).collect() };
     let kept: Vec<String> = written.iter().flat_map(|w| numbers(w)).collect();

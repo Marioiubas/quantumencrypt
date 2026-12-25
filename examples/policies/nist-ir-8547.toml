@@ -110,8 +110,9 @@ verified_by = ""
 [[rule]]
 id = "nist-sp800-131a-weak-dsa-key"
 description = "NIST SP 800-131A Rev. 2, Sec. 3: a DSA key below 112 bits of security, such as DSA-1024, is disallowed today for signing (interpretation: also where AegisQ could not tell the use; verifying old signatures is legacy use)"
-# DSA with a size of 512 to 1999 bits in its name.
-match = { family = ["dsa"], algorithm = ["dsa[5-9][0-9][0-9]", "dsa?[5-9][0-9][0-9]", "dsa1[0-9][0-9][0-9]", "dsa?1[0-9][0-9][0-9]"] }
+# DSA with a size below 2048 bits in its name: up to three digits as AegisQ
+# writes them, and from 500 in other spellings (`DSA256` may mean SHA-256).
+match = { family = ["dsa"], algorithm = ["dsa[5-9][0-9][0-9]", "dsa?[5-9][0-9][0-9]", "dsa1[0-9][0-9][0-9]", "dsa?1[0-9][0-9][0-9]", "dsa-[0-9]", "dsa-[0-9][0-9]", "dsa-[0-4][0-9][0-9]", "dsa-20[0-3][0-9]", "dsa-204[0-7]"] }
 after = 2019-03-31
 severity = "high"
 source = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-131Ar2.pdf"

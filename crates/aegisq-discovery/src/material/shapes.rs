@@ -311,7 +311,7 @@ fn rsa_key_values(text: &str, out: &mut Vec<Key>) {
         if let Some(kind) = c.name("kind") {
             open = c.name("end").is_none().then(|| (c.get(0).map_or(0, |m| m.start()), kind.as_str()));
         } else if let Some((at, kind)) = open {
-            let (part, algorithm) = if kind == "RSA" { ("D", alg::rsa(None)) } else { ("X", alg::dsa()) };
+            let (part, algorithm) = if kind == "RSA" { ("D", alg::rsa(None)) } else { ("X", alg::dsa(None)) };
             if &c["part"] == part {
                 out.push(Key::new(at, "XML", Some(algorithm), &format!("{kind}KeyValue with the element {part}")));
                 open = None;
@@ -464,7 +464,7 @@ fn der_start(run: &str) -> Option<(&'static str, Option<Algorithm>)> {
                     } else if whole > 4 * first {
                         Some(("PKCS#1 RSA, base64 without a PEM header", Some(alg::rsa(None))))
                     } else {
-                        Some(("DSA, base64 without a PEM header", Some(alg::dsa())))
+                        Some(("DSA, base64 without a PEM header", Some(alg::dsa(None))))
                     }
                 }
                 (3, 0x30) => Some(("PKCS#12 key store, base64", None)),
@@ -564,7 +564,7 @@ pub(crate) fn read_openpgp(path: &str, bytes: &[u8]) -> Option<Read> {
         };
         let algorithm = match number {
             1..=3 => Some(alg::rsa(None)),
-            17 => Some(alg::dsa()),
+            17 => Some(alg::dsa(None)),
             18 => Some(alg::ecdh(None)),
             19 => Some(alg::ecdsa(None)),
             22 => Some(alg::eddsa()),

@@ -984,7 +984,9 @@ fn public_key(name: &Name) -> Vec<Algorithm> {
         push(rsa(modulus(name, "rsa")));
     }
     if name.has("dsa") {
-        push(dsa());
+        // Only directly after the name: the 1024 of `EXP1024-DHE-DSS-...` is
+        // the size of another key.
+        push(dsa(name.number_after("dsa").filter(|n| *n >= 512)));
     }
     // A weak curve in the name must not hide behind another key.
     let bare = out.is_empty();

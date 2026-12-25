@@ -66,6 +66,14 @@ fn spki_algorithm(spki: &SubjectPublicKeyInfo) -> Spki {
             });
             Spki { algorithm: Some(a), bits, unread }
         }
+        "1.2.840.10040.4.1" => {
+            // `Dss-Parms ::= SEQUENCE { p, q, g }`, left out where the key
+            // has those of its issuer (RFC 3279 section 2.3.2).
+            let parameters = spki.algorithm.parameters.as_ref().filter(|p| p.tag() == x509_parser::der_parser::asn1_rs::Tag::Sequence);
+            let bits = parameters.and_then(|p| der_object(p.data)).filter(|p| p.tag == 0x02).and_then(|p| ssh_modulus_bits(p.content));
+            let unread = bits.is_none().then(|| "the DSA key does not give its parameters: its size is not known".to_string());
+            Spki { algorithm: Some(alg::dsa(bits)), bits, unread }
+        }
         other => {
             let algorithm = alg::from_oid(other).and_then(|v| v.into_iter().next());
             let unread = algorithm.is_none().then(|| format!("unrecognised public key algorithm OID {other}"));
@@ -156,7 +164,7 @@ fn private_key_format(prefix: &str) -> (String, Option<Algorithm>) {
     match prefix.trim() {
         "RSA" => ("PKCS#1 RSA".into(), Some(alg::rsa(None))),
         "EC" => ("SEC1 EC".into(), Some(alg::ecdsa(None))),
-        "DSA" => ("DSA".into(), Some(alg::dsa())),
+        "DSA" => ("DSA".into(), Some(alg::dsa(None))),
         "OPENSSH" => ("OpenSSH".into(), None),
         "ENCRYPTED" => ("PKCS#8 (encrypted)".into(), None),
         "" => ("PKCS#8".into(), None),
@@ -565,7 +573,7 @@ fn der_private_key(object: &DerObject) -> Option<(&'static str, Option<Algorithm
             Some(("SEC1 EC (DER)", Some(alg::ecdsa(None))))
         }
         t if version(1) && t.len() >= 9 && t[..9].iter().all(|t| *t == INTEGER) => Some(("PKCS#1 RSA (DER)", Some(alg::rsa(None)))),
-        t if version(0) && t.len() == 6 && t.iter().all(|t| *t == INTEGER) => Some(("DSA (DER)", Some(alg::dsa()))),
+        t if version(0) && t.len() == 6 && t.iter().all(|t| *t == INTEGER) => Some(("DSA (DER)", Some(alg::dsa(None)))),
         _ => None,
     }
 }
@@ -753,7 +761,12 @@ const SSH_SIGNATURE_UNREAD: &str =
 /// and `whole` whether nothing is wrong with its data.
 fn ssh_key_finding(ty: &str, fields: Option<&[&[u8]]>, whole: bool, at: &Location, detector: &str) -> Finding {
     let of = ty.strip_suffix(SSH_CERT).unwrap_or(ty);
-    let algorithm = if of == "ssh-rsa" { Some(alg::rsa(fields.and_then(|f| ssh_modulus_bits(f.get(1)?)))) } else { alg::identify(of) };
+    let size = |i: usize| fields.and_then(|f| ssh_modulus_bits(f.get(i)?));
+    let algorithm = match of {
+        "ssh-rsa" => Some(alg::rsa(size(1))),
+        "ssh-dss" => Some(alg::dsa(size(0))),
+        _ => alg::identify(of),
+    };
     let f = Finding::new(
         AssetKind::KeyMaterial { kind: KeyMaterialKind::PublicKey, format: format!("OpenSSH {ty}") },
         algorithm,
@@ -1067,6 +1080,36 @@ mod tests {
             assert_eq!(f[0].name(), "private key (label too long to show)", "{n}");
             assert_eq!(f[0].detector, "pem.private-key");
         }
+    }
+
+    /// V11-5: the size of a DSA key is in its parameters, or in the first
+    /// field of an SSH key.
+    #[test]
+    fn the_size_of_a_dsa_key_is_read() {
+        fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+            let len = content.len() as u16;
+            [&[tag, 0x82], &len.to_be_bytes()[..], content].concat()
+        }
+        // A prime of 1024 bits has a zero byte before it, so that it is not negative.
+        let p = [&[0u8, 0x80][..], &[1; 127]].concat();
+        let oid: &[u8] = &[0x06, 7, 0x2a, 0x86, 0x48, 0xce, 0x38, 4, 1];
+        let parameters = tlv(0x30, &[tlv(2, &p), tlv(2, &[1; 20]), tlv(2, &[2; 128])].concat());
+        let key = |parameters: &[u8]| {
+            let point = [&[0][..], &tlv(2, &[3; 128])].concat();
+            tlv(0x30, &[tlv(0x30, &[oid, parameters].concat()), tlv(3, &point)].concat())
+        };
+        for (parameters, name, unread) in
+            [(&parameters[..], "DSA-1024", 0), (&[], "DSA", 1), (&[5, 0], "DSA", 1), (&tlv(0x30, &tlv(2, &[0x80; 8])), "DSA", 1)]
+        {
+            let read = read_der("k.der", &key(parameters), OffsetDateTime::UNIX_EPOCH);
+            assert_eq!(read.findings.len(), 1);
+            assert_eq!(read.findings[0].algorithm.as_ref().unwrap().name, name);
+            assert_eq!(read.unread, unread, "{name}");
+        }
+        let field = |b: &[u8]| [&(b.len() as u32).to_be_bytes()[..], b].concat();
+        let blob = [field(b"ssh-dss"), field(&p), field(&[1; 20]), field(&[2; 128]), field(&[3; 128])].concat();
+        let line = format!("ssh-dss {}", base64::engine::general_purpose::STANDARD.encode(blob));
+        assert_eq!(scan_ssh_public_keys("id_dsa.pub", &line)[0].algorithm.as_ref().unwrap().name, "DSA-1024");
     }
 
     #[test]

@@ -448,7 +448,7 @@ fn an_openssh_certificate_or_unknown_key_type_is_reported_or_not_read() {
     let rows: Vec<(String, Vec<&str>, bool)> = vec![
         (rsa.clone(), vec!["Ed25519", "RSA-1024"], true),
         (format!("cert-authority,principals=\"a b\" {rsa}"), vec!["Ed25519", "RSA-1024"], true),
-        (ssh_cert("ssh-dss", &[&[1], &[1], &[1], &[1]]), vec!["DSA", "Ed25519"], true),
+        (ssh_cert("ssh-dss", &[&[1], &[1], &[1], &[1]]), vec!["DSA-1", "Ed25519"], true),
         (ssh_cert("ssh-ed25519", &[&[1; 32]]), vec!["Ed25519", "Ed25519"], true),
         (ssh_cert("sk-ssh-ed25519", &[&[1; 32], b"ssh:"]), vec!["Ed25519", "Ed25519"], true),
         (ssh_cert("ecdsa-sha2-nistp256", &[b"nistp256", &[4; 65]]), vec!["ECDSA-P256", "Ed25519"], true),
@@ -512,7 +512,7 @@ fn the_authority_of_an_openssh_certificate_is_reported_or_not_read() {
         // The number of fields differs by the type of the certified key.
         for (base, fields, certified) in [
             ("ssh-ed25519", &[&[1; 32][..]][..], "Ed25519"),
-            ("ssh-dss", &[&[1], &[1], &[1], &[1]], "DSA"),
+            ("ssh-dss", &[&[1], &[1], &[1], &[1]], "DSA-1"),
             ("sk-ssh-ed25519", &[&[1; 32], b"ssh:"], "Ed25519"),
             ("sk-ecdsa-sha2-nistp256", &[b"nistp256", &[4; 65], b"ssh:"], "ECDSA-P256"),
             ("ecdsa-sha2-nistp521", &[b"nistp521", &[4; 133]], "ECDSA-P521"),
@@ -549,7 +549,7 @@ fn ssh_kinds() -> Vec<SshKind> {
     let sk = |sig: Vec<u8>| [sig, vec![1, 0, 0, 0, 9]].concat();
     vec![
         ("ssh-rsa", vec![vec![1, 0, 1], modulus()], ssh_string(&[1; 128]), "RSA-1024"),
-        ("ssh-dss", vec![vec![1]; 4], ssh_string(&[1; 40]), "DSA"),
+        ("ssh-dss", vec![vec![1]; 4], ssh_string(&[1; 40]), "DSA-1"),
         ("ssh-ed25519", vec![vec![1; 32]], ssh_string(&[1; 64]), "Ed25519"),
         ("ssh-ed448", vec![vec![1; 57]], ssh_string(&[1; 114]), "Ed448"),
         ("ecdsa-sha2-nistp256", vec![b"nistp256".to_vec(), point(32)], ec(32), "ECDSA-P256"),
@@ -707,7 +707,8 @@ fn a_damaged_ssh_key_of_any_type_is_not_read() {
             let (names, read, findings) = scan_ssh_file("authorized_keys", &format!("{ty} {} u@h\n", STANDARD.encode(data)));
             assert!(!read, "{ty}: {what}");
             assert_eq!(names.len(), 1, "{ty}: {what}");
-            assert!(names[0] == key_name || (ty == "ssh-rsa" && names[0] == "RSA"), "{ty}: {what}: {names:?}");
+            let unsized_name = [("ssh-rsa", "RSA"), ("ssh-dss", "DSA")].contains(&(ty, names[0].as_str()));
+            assert!(names[0] == key_name || unsized_name, "{ty}: {what}: {names:?}");
             assert!(findings[0].notes.iter().any(|n| n.starts_with("the key d")), "{ty}: {what}: {:?}", findings[0].notes);
             // As an authority. A key of another type has no name to report.
             let (_, read, findings) = scan_ssh_file("id-cert.pub", &ssh_signed(data, &signature));
@@ -752,7 +753,7 @@ fn bytes_after_an_ssh_certificate_and_unknown_layouts_are_not_read() {
     // Nor does a NUL byte hide the lines around it.
     let plain = ssh_cert("ssh-dss", &[&[1], &[1], &[1], &[1]]);
     let (names, read, _) = scan_ssh_file("authorized_keys", &format!("\0\n{plain}"));
-    assert_eq!((names, read), (vec!["DSA".to_string(), "Ed25519".to_string()], true));
+    assert_eq!((names, read), (vec!["DSA-1".to_string(), "Ed25519".to_string()], true));
     // An option that quotes a key does not hide the line's own.
     let key = |ty: &str, fields: &[Vec<u8>]| format!("{ty} {}", STANDARD.encode(ssh_key_data(ty, fields)));
     let kinds = ssh_kinds();

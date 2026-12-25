@@ -89,7 +89,7 @@ static RULES: &[Rule] = &[
     // ---- openssl crate ---------------------------------------------------------
     rule!("rs.openssl.rsa.bits", RS, r"\bRsa::generate(?:_with_e)?\(\s*(?P<bits>\d{3,5})\b", Algo::RsaBits, UNK, H),
     rule!("rs.openssl.rsa", RS, r"\bRsa::generate(?:_with_e)?\(", Algo::Fixed(rsa_unknown), UNK, H),
-    rule!("rs.openssl.dsa", RS, r"\bDsa::generate\(", Algo::Fixed(alg::dsa), AUTH, H),
+    rule!("rs.openssl.dsa", RS, r"\bDsa::generate\(", Algo::Fixed(|| alg::dsa(None)), AUTH, H),
     rule!("rs.openssl.dh", RS, r"\bDh::(?:get_\d+_\d+|generate_params|from_pqg|params_from_pem)\(", Algo::Fixed(dh_unknown), KEX, H),
     rule!("rs.openssl.nid.curve", RS, r"\bNid::(?P<alg>X9_62_PRIME256V1|SECP224R1|SECP256K1|SECP384R1|SECP521R1)\b", Algo::EcCurve, UNK, H),
     rule!("rs.openssl.nid.pkey", RS, r"\bNid::(?P<alg>ED25519|ED448|X25519|X448)\b", Algo::Capture, UNK, H),

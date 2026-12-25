@@ -96,6 +96,16 @@ Classic McEliece | Other | kem | unknown | L0 | - | - | - | - | -
 DES | Des | block-cipher | classically-broken | L0 | 56 | 56 | - | - | -
 DESX | Other | block-cipher | classically-broken | L0 | - | - | - | - | -
 DSA | Dsa | signature | classically-broken | L0 | - | - | - | - | 1.2.840.10040.4.1
+DSA-1024 | Dsa | signature | classically-broken | L0 | 80 | 1024 | - | - | 1.2.840.10040.4.1
+DSA-1536 | Dsa | signature | classically-broken | L0 | 80 | 1536 | - | - | 1.2.840.10040.4.1
+DSA-15360 | Dsa | signature | classically-broken | L0 | 256 | 15360 | - | - | 1.2.840.10040.4.1
+DSA-2048 | Dsa | signature | classically-broken | L0 | 112 | 2048 | - | - | 1.2.840.10040.4.1
+DSA-3072 | Dsa | signature | classically-broken | L0 | 128 | 3072 | - | - | 1.2.840.10040.4.1
+DSA-4096 | Dsa | signature | classically-broken | L0 | 152 | 4096 | - | - | 1.2.840.10040.4.1
+DSA-512 | Dsa | signature | classically-broken | L0 | - | 512 | - | - | 1.2.840.10040.4.1
+DSA-6144 | Dsa | signature | classically-broken | L0 | 176 | 6144 | - | - | 1.2.840.10040.4.1
+DSA-7680 | Dsa | signature | classically-broken | L0 | 192 | 7680 | - | - | 1.2.840.10040.4.1
+DSA-8192 | Dsa | signature | classically-broken | L0 | 200 | 8192 | - | - | 1.2.840.10040.4.1
 Dilithium | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
 Dilithium2 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -
 Dilithium2+ECDSA-P256 | MlDsa | signature | reduced-margin | L0 | - | - | - | - | -

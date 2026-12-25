@@ -256,7 +256,7 @@ fn algorithm_word(name: &str) -> Option<Algorithm> {
         "ec" | "ecc" | "ecdsa" => Some(alg::ecdsa(None)),
         "ecdh" => Some(alg::ecdh(None)),
         "dh" | "dhm" => Some(alg::dh(None)),
-        "dsa" => Some(alg::dsa()),
+        "dsa" => Some(alg::dsa(None)),
         _ => None,
     })
 }
@@ -291,7 +291,7 @@ pub fn classify_symbol(family: Family, name: &str) -> Option<Option<Algorithm>> 
                 return some(alg::dh(None));
             }
             if name.starts_with("DSA_") {
-                return some(alg::dsa());
+                return some(alg::dsa(None));
             }
             if matches!(name, "EVP_md5" | "MD5") || name.starts_with("MD5_") {
                 return some(alg::md5());
@@ -398,7 +398,7 @@ pub fn classify_symbol(family: Family, name: &str) -> Option<Option<Algorithm>> 
             } else if name.starts_with("nettle_ecdsa_") {
                 some(alg::ecdsa(None))
             } else if name.starts_with("nettle_dsa_") {
-                some(alg::dsa())
+                some(alg::dsa(None))
             } else if name.starts_with("nettle_ed25519_") {
                 some(alg::ed25519())
             } else if name.starts_with("nettle_curve25519_") {

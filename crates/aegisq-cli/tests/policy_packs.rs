@@ -353,7 +353,21 @@ fn the_nist_pack_does_not_pass_a_weak_key_of_unknown_use() {
             serde_json::json!([{"type": "cryptographic-asset", "bom-ref": "a", "name": name, "cryptoProperties": {"assetType": "algorithm"}}]),
         )
     };
-    for name in ["RSA-1024", "DH-1024", "FFDH-1024", "ECDH-P192", "P-192", "DSA-1024", "DSA-768", "dsa1024", "DSA_1024"] {
+    for name in [
+        "RSA-1024",
+        "DH-1024",
+        "FFDH-1024",
+        "ECDH-P192",
+        "P-192",
+        "DSA-1024",
+        "DSA-768",
+        "dsa1024",
+        "DSA_1024",
+        "DSA-1",
+        "DSA-99",
+        "DSA-511",
+        "DSA-2047",
+    ] {
         let (code, found) = named(name);
         assert!(code == Some(1) && found.iter().any(|(r, s)| r.starts_with("nist-sp800-131a") && s == "violation"), "{name}: {found:?}");
     }
@@ -370,7 +384,7 @@ fn the_nist_pack_does_not_pass_a_weak_key_of_unknown_use() {
             {"type": "cryptographic-asset", "bom-ref": "k", "name": "k", "cryptoProperties": properties},
         ]))
     };
-    assert_eq!((key(1024).0, key(2048).0), (Some(1), Some(0)));
+    assert_eq!([256, 1024, 2047, 2048].map(|size| key(size).0), [Some(1), Some(1), Some(1), Some(0)]);
 }
 
 #[test]
