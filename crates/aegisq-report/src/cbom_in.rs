@@ -131,6 +131,74 @@ impl std::error::Error for CbomError {}
 // The parts of CycloneDX 1.6 that are read. Anything not named here,
 // including every key-material `value`, is skipped by serde unread.
 
+/// The names of the fields below, for [`crate::attest::check_signed_report`].
+#[cfg(feature = "signing")]
+pub(crate) const FIELDS: &[&str] = &[
+    "aggregate",
+    "algorithmProperties",
+    "algorithmRef",
+    "algorithms",
+    "ancestors",
+    "annotations",
+    "assetType",
+    "bom-ref",
+    "bomFormat",
+    "certificateFormat",
+    "certificateProperties",
+    "cipherSuites",
+    "classicalSecurityLevel",
+    "component",
+    "components",
+    "compositions",
+    "cryptoProperties",
+    "cryptoRefArray",
+    "curve",
+    "declarations",
+    "definitions",
+    "dependencies",
+    "descendants",
+    "description",
+    "evidence",
+    "externalReferences",
+    "format",
+    "formulation",
+    "ikev2TransformTypes",
+    "issuerName",
+    "line",
+    "location",
+    "metadata",
+    "mode",
+    "name",
+    "nistQuantumSecurityLevel",
+    "notValidAfter",
+    "notValidBefore",
+    "occurrences",
+    "oid",
+    "parameterSetIdentifier",
+    "pedigree",
+    "primitive",
+    "properties",
+    "protocolProperties",
+    "purl",
+    "relatedCryptoMaterialProperties",
+    "serialNumber",
+    "services",
+    "signature",
+    "signatureAlgorithmRef",
+    "size",
+    "specVersion",
+    "subjectName",
+    "subjectPublicKeyRef",
+    "targets",
+    "timestamp",
+    "tools",
+    "type",
+    "value",
+    "variants",
+    "version",
+    "vulnerabilities",
+];
+
 /// Every top-level field of CycloneDX 1.6, so that a misspelt `Components`
 /// is an error and not a CBOM without components.
 #[derive(Deserialize)]
@@ -1703,6 +1771,26 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "signing")]
+    /// Every field that is read stands in [`FIELDS`], or a signed CBOM could
+    /// have it in another case.
+    #[test]
+    fn the_list_of_fields_is_whole() {
+        let source = include_str!("cbom_in.rs");
+        let types = source.split_once("deny_unknown_fields)]").unwrap().1.split_once("/// Refuse a document").unwrap().0;
+        let (mut renamed, mut seen) = (None, 0);
+        for line in types.lines().map(str::trim) {
+            if let Some((_, r)) = line.split_once("rename = \"") {
+                renamed = r.split('"').next();
+            } else if let Some((name, _)) = line.split_once(": ").filter(|(n, _)| n.chars().all(|c| c.is_ascii_lowercase() || "_0123456789".contains(c))) {
+                let name = renamed.take().unwrap_or(name);
+                assert!(name == "$schema" || FIELDS.contains(&name), "{name}");
+                seen += 1;
+            }
+        }
+        assert!(seen >= FIELDS.len(), "{seen}");
+    }
 
     #[test]
     fn clean_caps_and_strips() {

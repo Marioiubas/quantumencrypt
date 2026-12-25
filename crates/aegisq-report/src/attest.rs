@@ -29,7 +29,7 @@
 //! The design is in docs/design/signing.md.
 
 use crate::json_in::Obj;
-use aegisq_core::one_reading::{self, folded};
+use aegisq_core::one_reading::{self, folded, NoReading};
 use aegisq_core::untrusted::{is_unsafe_char, json_document, safe_text};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,6 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use ssh_key::public::{EcdsaPublicKey, KeyData};
 use ssh_key::{Algorithm, EcdsaCurve, HashAlg, PublicKey, SshSig};
-use std::collections::BTreeSet;
 use std::fmt;
 
 /// The SSHSIG namespace of a signature over an AegisQ report or statement.
@@ -308,24 +307,33 @@ fn is(v: &Value, want: Option<&str>) -> bool {
     }
 }
 
-/// Whether two keys of one object in `v`, at any depth, differ only in case:
-/// a reader that ignores case, such as Go's `encoding/json`, takes them for
-/// one repeated key.
-fn repeats_by_case(v: &Value) -> bool {
-    match v {
-        Value::Array(a) => a.iter().any(repeats_by_case),
-        Value::Object(o) => {
-            let mut seen = BTreeSet::new();
-            !o.keys().all(|k| seen.insert(folded(k))) || o.values().any(repeats_by_case)
-        }
-        _ => false,
-    }
-}
-
 /// Whether `o` has a key that differs from one of `names` only in case. A
 /// reader that ignores case would read it, and this one does not.
 fn looks_like(o: &Map<String, Value>, names: &[&str]) -> bool {
     o.keys().any(|k| names.iter().any(|n| k != n && folded(k) == folded(n)))
+}
+
+/// Whether a report that somebody signed says the same to every reader: a
+/// native report, a CBOM or another JSON document in which no key is
+/// repeated, also not in another case, and no field that AegisQ reads has
+/// another case (V5-2). [`NoReading::NotJson`] for any other file.
+pub fn check_signed_report(report: &[u8]) -> Result<(), NoReading> {
+    #[derive(serde::Deserialize)]
+    struct Kind {
+        #[serde(rename = "bomFormat")]
+        cbom: Option<serde::de::IgnoredAny>,
+        /// Of SARIF, which has fields of its own.
+        runs: Option<serde::de::IgnoredAny>,
+    }
+    // A repeated key ends the first reading; the second one finds it.
+    match serde_json::from_slice(report) {
+        Ok(Kind { cbom: Some(_), .. }) => one_reading::check_any_case(report, crate::cbom_in::FIELDS.iter().copied()),
+        Ok(Kind { runs: Some(_), .. }) => one_reading::check_any_case(report, []),
+        _ => {
+            let names = crate::schema::report_fields();
+            one_reading::check_any_case(report, names.iter().map(String::as_str))
+        }
+    }
 }
 
 /// The members of a DSSE envelope.
@@ -388,11 +396,8 @@ pub fn check_statement(statement: &[u8], report: &[u8], digest: &str) -> Result<
     let bad = |why: &str| format!("the statement is not an AegisQ report statement: {why}");
     // JSON is UTF-8 (RFC 8259).
     std::str::from_utf8(statement).map_err(|_| bad("it is not UTF-8"))?;
-    one_reading::check(statement).map_err(|e| bad(&e.to_string()))?;
+    one_reading::check_any_case(statement, []).map_err(|e| bad(&e.to_string()))?;
     let s: Value = serde_json::from_slice(statement).map_err(|_| bad("it is not JSON"))?;
-    if repeats_by_case(&s) {
-        return Err(bad("two keys of an object differ only in case, so readers may disagree about what it says"));
-    }
     let s = s.as_object().ok_or_else(|| bad("it is not a JSON object"))?;
     const CASE: &str = "a key is one of its fields but for the case, so readers may disagree about what it says";
     if looks_like(s, &["_type", "subject", "predicateType", "predicate"]) || looks_like(s, &DSSE) {

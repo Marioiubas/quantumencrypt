@@ -321,7 +321,9 @@ pub fn deprecation_warning(flag: &str, since: &str, instead: Option<&str>) -> St
 }
 
 /// Write `text` to standard output. When that fails, say so and end the
-/// process with exit status 2: a result nobody got is not a result.
+/// process with exit status 2: a result nobody got is not a result. A closed
+/// standard output is not noticed: the runtime opens `/dev/null` in its
+/// place, and that looks like a caller that wants no output (V5-5).
 pub fn to_stdout(text: &str) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();

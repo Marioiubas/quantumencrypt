@@ -7,7 +7,7 @@
 //! elsewhere (docs/design/signing.md).
 
 use super::{read_capped, shown_path, write_out, MAX_REPORT_BYTES};
-use aegisq_core::one_reading;
+use aegisq_core::one_reading::NoReading;
 use aegisq_core::untrusted::{is_unsafe_char, safe_text};
 use aegisq_report::attest::{self, AllowedSigners, Verified, UNREVIEWED};
 use aegisq_report::diff::{SignedInput, SignedPair, Snapshot};
@@ -204,6 +204,11 @@ pub fn run_verify(a: VerifyArgs) -> Result<ExitCode> {
     let outcome = sig.and_then(|sig| {
         let v = attest::verify_sshsig(statement.as_deref().unwrap_or(&report), &sig, &signers, &a.signer)?;
         let subject = statement.as_deref().map(|s| attest::check_statement(s, &report, &digest)).transpose()?;
+        // The report may be no JSON at all: a table, or Markdown. (V5-3)
+        match attest::check_signed_report(&report) {
+            Ok(()) | Err(NoReading::NotJson) => {}
+            Err(why) => return Err(format!("the signature is valid, and the report has no single reading: {why}")),
+        }
         Ok((v, subject))
     });
     // Names of files and subjects come last on a line: they are the only
@@ -256,8 +261,8 @@ impl<'a> SignedDiff<'a> {
     /// `bytes` (already read from `path`, and the same bytes that will be
     /// compared) must carry a valid signature at `<path>.sig` by `signer`,
     /// and must have one reading: another program that reads the signed
-    /// report must not see another value where a key is repeated. Any
-    /// failure is an error, so the diff exits 2.
+    /// report must not see another value where a key is repeated, also in
+    /// another case (V5-2). Any failure is an error, so the diff exits 2.
     fn check(&self, path: &Path, bytes: &[u8], signer: &str) -> Result<Signed> {
         refuse_key(path, bytes)?;
         let sig_file = sig_path(path);
@@ -267,7 +272,7 @@ impl<'a> SignedDiff<'a> {
         let verified = read_sig(&sig_file, false)?
             .and_then(|sig| attest::verify_sshsig(bytes, &sig, &self.signers, signer))
             .map_err(|why| anyhow::anyhow!("no valid signature (--require-signed): {why}: {}", shown_path(path)))?;
-        one_reading::check(bytes).map_err(|why| anyhow::anyhow!("{} cannot be compared (--require-signed): {why}", shown_path(path)))?;
+        attest::check_signed_report(bytes).map_err(|why| anyhow::anyhow!("{} cannot be compared (--require-signed): {why}", shown_path(path)))?;
         Ok(Signed { by: verified, sha256: attest::sha256_hex(bytes) })
     }
 
@@ -286,6 +291,8 @@ pub struct Signed {
 /// What the user says about the two signed inputs, beyond who signed them.
 #[derive(Clone, Copy)]
 pub struct Expected<'a> {
+    /// `--before-sha256`: the digest of the earlier input.
+    pub before_sha256: Option<&'a str>,
     /// `--after-sha256`: the digest of the later input.
     pub after_sha256: Option<&'a str>,
     /// `--after-not-before`: the earliest time the later input may declare.
@@ -308,8 +315,10 @@ fn declared_time(s: &Snapshot) -> Option<OffsetDateTime> {
 
 /// The values of [`Expected`], checked before a file is read.
 pub fn check_expected(e: &Expected) -> Result<()> {
-    if e.after_sha256.is_some_and(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit())) {
-        bail!("--after-sha256 needs the 64 hex digits of a SHA-256");
+    for (flag, digest) in [("--before-sha256", e.before_sha256), ("--after-sha256", e.after_sha256)] {
+        if digest.is_some_and(|h| h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit())) {
+            bail!("{flag} needs the 64 hex digits of a SHA-256");
+        }
     }
     if e.after_not_before.is_some_and(|t| OffsetDateTime::parse(t, &Rfc3339).is_err()) {
         bail!("--after-not-before needs a time in RFC 3339 form, for example 2026-01-31T00:00:00Z");
@@ -325,7 +334,9 @@ pub fn check_expected(e: &Expected) -> Result<()> {
 /// None of this shows that the later input is the latest report: an older
 /// one by the same signer passes, unless the user says which one it is
 /// (`--after-sha256`) or how old it may be (`--after-not-before`). Without
-/// either, the output says so (C2b-2).
+/// either, the output says so (C2b-2). Nor does it show that the earlier
+/// input is the baseline that is meant: an older one that already has the
+/// regression hides it, unless the user names it (`--before-sha256`, V5-1).
 pub fn check_signed_pair(signed: &[Signed; 2], before: &Snapshot, after: &Snapshot, expected: &Expected) -> Result<SignedPair> {
     let input = |v: &Signed, snap: &Snapshot| SignedInput {
         signer: v.by.signer.clone(),
@@ -350,6 +361,9 @@ pub fn check_signed_pair(signed: &[Signed; 2], before: &Snapshot, after: &Snapsh
         );
     }
 
+    if expected.before_sha256.is_some_and(|h| !h.eq_ignore_ascii_case(&pair.before.sha256)) {
+        bail!("the earlier input is not the report that --before-sha256 names (--require-signed)");
+    }
     if expected.after_sha256.is_some_and(|h| !h.eq_ignore_ascii_case(&pair.after.sha256)) {
         bail!("the later input is not the report that --after-sha256 names (--require-signed)");
     }
@@ -396,6 +410,13 @@ pub fn check_signed_pair(signed: &[Signed; 2], before: &Snapshot, after: &Snapsh
     pair.limits.push("the times and subjects are what the signers declared; nothing else vouches for them".into());
     if [times.0, times.1].iter().flatten().any(|t| *t > OffsetDateTime::now_utc() + CLOCK_SKEW) {
         pair.limits.push("an input declares a time in the future, so the order of the two times shows nothing".into());
+    }
+    if expected.before_sha256.is_none() {
+        pair.limits.push(
+            "nothing shows that the earlier input is the baseline that is meant: with an older report by the same signer, a finding \
+             that was fixed and is back does not count as new. Name the baseline with --before-sha256"
+                .into(),
+        );
     }
     match (expected.after_sha256, expected.after_not_before) {
         (Some(_), _) => {}

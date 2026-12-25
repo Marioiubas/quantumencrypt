@@ -71,16 +71,19 @@ A signed document must have one meaning: whoever signed it and AegisQ must not r
 5. Requires the signature file to start with `-----BEGIN SSH SIGNATURE-----` and a line end (LF or CRLF), as OpenSSH does; `ssh-key` alone would skip text before it. Parses the armour with `ssh-key`, then requires: version 1 (the version is outside the signed data; `ssh-key` and OpenSSH accept lower versions, which would let a signature file be altered without failing); an empty reserved field; namespace `aegisq-report`; key type Ed25519 or ECDSA P-256; and one allowed-signers entry that holds the signature's public key, permits the namespace and lists the `--signer` principal. All three must be on one line.
 6. Calls `PublicKey::verify("aegisq-report", message, &sig)` of that allowed key. `ssh-key` hashes the message with the signature's hash (SHA-256 or SHA-512), rebuilds the SSHSIG signed data (magic, namespace, reserved, hash algorithm, hash) and verifies the signature with `ed25519-dalek` or `p256`.
 7. With `--statement`: only now parses the statement, from the same buffer the signature was checked over, and checks it as described above.
+8. If the report is JSON, refuses it (exit 1) when an object repeats a key, also in another case, or when a field that AegisQ reads stands in another case, or when it is nested too deeply to find that out (V5-3).
 
 A signature file is not a unique name for a signature. For ECDSA, (r, n-s) verifies wherever (r, s) does, as in OpenSSH, and the armour can be wrapped differently. That changes neither the signed bytes nor the key; do not use the hash of a signature file as an identifier.
 
 Exit codes: 0 verified; 1 any verification failure (altered report, altered or malformed signature, unknown signer, a signer other than `--signer`, wrong namespace, unsupported key type, a statement that is refused or does not name the report, oversized signature); 2 a usage or configuration error (missing file, malformed or oversized allowed-signers file, oversized report or statement, a `--signer` that is not one exact principal, a private key passed as an input, a signature at the default path that is no regular file, or a result that cannot be written).
 
+A program that is started with its standard output closed (`>&-`) can not tell: the Rust runtime opens `/dev/null` in its place, in the same way as a caller that discards the output on purpose (Python's `subprocess.DEVNULL`, for example). Then the result line is lost, and the exit status still says whether the signature verified (V5-5).
+
 The result line starts with `verified:` and puts the names of files and subjects last, on one line and without control or invisible characters, so that a name cannot forge a result.
 
 ### Signed diffs
 
-`aegisq diff BEFORE AFTER --require-signed --allowed-signers FILE --signer PRINCIPAL` reads each input once, checks the signature at `<input>.sig` over exactly those bytes, and only then parses and compares them. An input that repeats a key in any object is refused, also in a field that AegisQ does not read. A signature alone does not show that a report is the one to compare, so the pair is checked as well:
+`aegisq diff BEFORE AFTER --require-signed --allowed-signers FILE --signer PRINCIPAL` reads each input once, checks the signature at `<input>.sig` over exactly those bytes, and only then parses and compares them. An input that repeats a key in any object is refused, also in a field that AegisQ does not read, and also when the two keys, or a key and a field that AegisQ reads, differ only in case (V5-2). A signature alone does not show that a report is the one to compare, so the pair is checked as well:
 
 | Check | Refused | Explicit exception |
 |---|---|---|
@@ -88,6 +91,7 @@ The result line starts with `verified:` and puts the names of files and subjects
 | Order | `generated` of the later input is before that of the earlier one, compared as instants (RFC 3339) | None: the two are swapped |
 | Order | Both have the same time, or one has none | `--allow-unordered`, for example for two `--reproducible` reports, which carry the same fixed time |
 | Subject | The `subject` values differ, one is empty, or one has invisible characters or (in a CBOM) more characters than are compared | `--allow-subject-change`, for example after a rename |
+| Which baseline | Only with `--before-sha256 HEX`: the earlier input has another SHA-256 | Leave the flag out |
 | Which report | Only with `--after-sha256 HEX`: the later input has another SHA-256 | Leave the flag out |
 | How old | Only with `--after-not-before TIME`: the later input declares an earlier time, or none | Leave the flag out |
 | Whose | Only with `--subject NAME`: an input declares another subject | Leave the flag out |
@@ -97,6 +101,7 @@ Any failure is an error with exit 2, and no diff is printed. An exception that w
 `generated` and `subject` are **declared by the signer**, and what follows from them is little:
 
 - **The later input need not be the latest report.** With reports of three times, t0 < t1 < t2, and a regression in t2, somebody who cannot sign can offer t1 in place of t2: it is validly signed and later than t0, so it is accepted. The order check stops only two inputs that are swapped, and the earlier report offered again as the later one. To rule the others out, the gate must know which report it wants: take its SHA-256 from the job that wrote it and give it as `--after-sha256`, or give the start of the pipeline as `--after-not-before`. Without either, the output says that nothing shows it. The bound of `--after-not-before` is compared with the declared time, so it stops an old report, not a signer who writes a wrong time.
+- **The earlier input need not be the right baseline (V5-1).** Of three reports, b0 with a finding, b1 without it and b2 with it again, somebody who cannot sign can offer b0 in place of b1: the finding is then no longer new. Take the SHA-256 of the baseline from the record of the last scan that was accepted and give it as `--before-sha256`. Without it, the output always says that nothing shows it.
 - **There is no `--max-age` flag:** an age computed from a time that the signer writes would look like a freshness check. Trusted time needs a time-stamping authority or a transparency log, and AegisQ uses neither. A declared time in the future is accepted and named as a limit, because it orders nothing.
 - **An equal subject does not show that the reports are of one system.** Without `scan --subject NAME`, the subject is the name of the scanned directory, and two systems that are both scanned in `app/` have the same. Give each system its own name in `scan`, and the name you expect with `--subject` in `diff`; without it, the output says so.
 - **Scans of different scope** are noticed whether signed or not: a later scan that left out more makes `--fail-on-new` fail ([MIGRATING.md](../MIGRATING.md#110-diff---fail-on-new-also-fails-when-the-later-scan-covered-less)).
@@ -138,7 +143,9 @@ Sigstore bundles are not verified by AegisQ: use `cosign verify-blob --bundle re
 | The two inputs of `diff --require-signed` are swapped, or the earlier report is passed as the later one as well | The declared times must be in order; no flag accepts a reversal ("Signed diffs") |
 | An old, validly signed report that is later than the earlier input is passed as the later one | **Not stopped by the order check**, and the output says so. `--after-sha256` stops it; `--after-not-before` stops one that declares an earlier time than that |
 | A report of another system is compared | The declared subjects must be equal, and with `--subject` the one that is named. **Not stopped** when both systems have the same one, as the names of scanned directories often are: use `scan --subject` |
-| An old, validly signed report is presented to `verify`, or as the earlier input of a diff, as if it were current | **Not stopped.** Nothing shows freshness: the signer declares the time, and AegisQ has no trusted clock. The gate must fetch the report it means to check |
+| An old, validly signed report is passed as the earlier input of a diff, so that a finding that is back is not new | **Not stopped without `--before-sha256`**, and the output says so in every format |
+| An old, validly signed report is presented to `verify` as if it were current | **Not stopped.** Nothing shows freshness: the signer declares the time, and AegisQ has no trusted clock. The gate must fetch the report it means to check |
+| A signed report reads differently in another tool | Repeated keys and keys in another case are refused, by `diff --require-signed` and by `verify` |
 | A signer writes a wrong time, or gives another system's report this subject | **Not stopped.** Both are the signer's word |
 | An accepted exception is not seen by whoever reads the saved diff | The diff names the signers, the exceptions and the limits in every format |
 | A crafted signature, statement or allowed-signers file attacks the parser | Size caps, typed parsing (`ssh-key`, `serde_json`), errors not panics (tested with truncations and garbage), no content echoed |
@@ -153,5 +160,7 @@ The independent AI review of 2026-12-23 answered the four questions this section
 - Only SSHSIG version 1 is accepted.
 - `predicateType` stays version 0 under the repository URL until the human review.
 - There is no `--max-age` ("Signed diffs").
+
+After the third AI review (V5-1 to V5-5, 2026-12-24), `--before-sha256` exists, signed reports are held to the same rule about the case of keys as statements, and `verify` checks it too; these are open in the same way.
 
 The second AI review (2026-12-24, C2b-1 to C2b-10) led to these further choices, which are open in the same way: keys that differ only in case are refused; a proven reversal is refused whatever the flags; `--after-sha256`, `--after-not-before`, `--subject` and `scan --subject` exist, and leaving them out is accepted and named as a limit, not refused.

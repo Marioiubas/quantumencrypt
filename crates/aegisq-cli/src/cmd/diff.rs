@@ -47,7 +47,8 @@ pub struct DiffArgs {
     /// Refuse (exit 2) unless both inputs carry a valid SSHSIG signature at <input>.sig from an
     /// --allowed-signers key of the --signer, the later input declares a later time than the earlier
     /// one, and both declare the same subject (experimental, UNREVIEWED). This does not show that the
-    /// later input is the latest report: see --after-sha256 and --after-not-before.
+    /// later input is the latest report, or the earlier one the right baseline: see --before-sha256,
+    /// --after-sha256 and --after-not-before.
     #[cfg(feature = "experimental-signing")]
     #[arg(long, requires = "allowed_signers")]
     require_signed: bool,
@@ -68,6 +69,11 @@ pub struct DiffArgs {
     #[cfg(feature = "experimental-signing")]
     #[arg(long, value_name = "PRINCIPAL", requires_all = ["require_signed", "before_signer"])]
     after_signer: Option<String>,
+    /// With --require-signed: the SHA-256 of the earlier input, from a source you trust (such as the
+    /// record of the last accepted scan). Any other report is refused.
+    #[cfg(feature = "experimental-signing")]
+    #[arg(long, value_name = "HEX", requires = "require_signed")]
+    before_sha256: Option<String>,
     /// With --require-signed: the SHA-256 of the later input, from a source you trust (such as the job
     /// that wrote it). Any other report is refused.
     #[cfg(feature = "experimental-signing")]
@@ -100,6 +106,7 @@ pub fn run(a: DiffArgs) -> Result<ExitCode> {
     let fail_on = a.fail_on_new.as_deref().map(parse_priority).transpose()?;
     #[cfg(feature = "experimental-signing")]
     let expected = super::attest::Expected {
+        before_sha256: a.before_sha256.as_deref(),
         after_sha256: a.after_sha256.as_deref(),
         after_not_before: a.after_not_before.as_deref(),
         subject: a.subject.as_deref(),
