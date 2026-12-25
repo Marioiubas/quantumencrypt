@@ -237,6 +237,7 @@ impl<'a> Context<'a> {
         let from = clip_at(shown, start.min(shown.len()), CONTEXT);
         let before = self.before(origin + from);
         let before = before + &self.property(origin + from).unwrap_or_default();
+        let before = before + &command_before(self.s, boundary(self.s, (origin + from).min(self.s.len())));
         excerpt(&before, shown, start)
     }
 
@@ -1821,6 +1822,39 @@ fn next_argument(s: &str, at: usize) -> Option<Range<usize>> {
     (end > open + 1).then_some(open + 1..end)
 }
 
+/// The command that goes on at `at` from the lines before, and the option in a
+/// literal right before `at`, whose value comes next: `openssl enc \` and then
+/// `-k x`, or `.arg("--passphrase")` and then `.arg("x")`. Empty without them.
+fn command_before(s: &str, at: usize) -> String {
+    let head = &s[clip_at(s, at, 512)..at];
+    let next = s[at..].bytes().take(64).find(|c| !c.is_ascii_whitespace());
+    // A line goes on after a backslash or in a list, and before a `.`.
+    let (mut from, mut dot) = (head.len(), next == Some(b'.'));
+    for line in head.split_inclusive('\n').rev() {
+        if line.ends_with('\n') && !dot && !line.trim_end().ends_with(['\\', ',', '(', '[', '{']) {
+            break;
+        }
+        from -= line.len();
+        dot = line.trim_start().starts_with('.');
+    }
+    let run = &head[from..];
+    let commands = ["openssl", "curl", "sshpass", "mysql", "mariadb"];
+    let command = commands.into_iter().filter_map(|c| run.rfind(c).map(|i| (i, c))).max().map_or("", |(_, c)| c);
+    let end = run.trim_end();
+    let literal = end.strip_suffix([',', ')']).and_then(|t| {
+        let quote = t.chars().next_back().filter(|c| matches!(c, '"' | '\''))?;
+        let open = t[..t.len() - 1].rfind(quote)?;
+        let option = &t[open + 1..t.len() - 1];
+        let short = matches!(option, "-k" | "-K" | "-u" | "-U" | "-p" | "-hmac" | "-macopt" | "--user" | "--proxy-user");
+        let secret = option.len() > 3 && named_secret(option.trim_start_matches('-')) != Named::No;
+        (option.starts_with('-') && (short && !command.is_empty() || secret)).then_some(&end[open..])
+    });
+    match (command, literal) {
+        ("", None) => String::new(),
+        (_, literal) => format!("{command} {}", literal.unwrap_or_default()),
+    }
+}
+
 /// The value of a header with a secret name in the settings of a server, after
 /// the directive `word`, which ends at `at`: `proxy_set_header X-Api-Key x;`.
 fn header_value(s: &str, word: &str, at: usize) -> Option<Range<usize>> {
@@ -2851,7 +2885,8 @@ impl<'a> Reader<'a> {
         let from = self.stack.iter().position(Frame::says).unwrap_or(0);
         let mut around = Named::No;
         // The innermost ones, when there are too many to write down.
-        for f in &self.stack[from.max(self.stack.len().saturating_sub(16))..] {
+        let frames = &self.stack[from.max(self.stack.len().saturating_sub(16))..];
+        for (n, f) in frames.iter().enumerate() {
             if f.open != 0 {
                 let own = &self.s[f.name.clone()];
                 let plain = own.len() <= 64 && own.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':'));
@@ -2881,7 +2916,13 @@ impl<'a> Reader<'a> {
             }
             let read = f.read.max(f.default);
             if read.named != Named::No {
-                let name = if read.named == Named::Key { "signing_key" } else { "db_password" };
+                let name = match read.named {
+                    Named::Key => "signing_key",
+                    // `db_password (` would be a call that sets one, and
+                    // `password X` at the start of a line a setting.
+                    _ if n + 1 < frames.len() => "password",
+                    _ => "db_password",
+                };
                 before.push_str(&if read.itself { name.to_string() } else { format!("made({name})") });
                 before.push_str(if f.default.named != Named::No { "||" } else { " " });
             }

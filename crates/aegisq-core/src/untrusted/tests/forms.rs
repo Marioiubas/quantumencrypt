@@ -91,9 +91,6 @@ fn the_value_of_an_option_is_masked_in_quotes_and_in_a_list() {
         r#"["openssl", "enc", "-k", "%"]"#,
         "[\n  'openssl', 'enc',\n  '-k',\n  '%',\n]",
         r#"["curl", "-u", "admin:%"]"#,
-        // In two parts: `repo_hygiene.rs` looks for this name in all code that a scan is built from.
-        concat!("Command", r#"::new("gpg").arg("--passphrase").arg("%")"#),
-        concat!("Command", "::new(\"gpg\")\n    .arg(\"--passphrase\")\n    .arg(\"%\")"),
         r#"exec.Command("openssl", "enc", "-k", "%")"#,
         "mysql -uroot -p% db",
         r#"os.system("mysqldump -u root -p'%' db")"#,
@@ -351,5 +348,63 @@ fn what_the_getter_of_a_secret_property_gives_is_masked() {
     }
     for text in ["val name: String get() = \"lily\"", "\u{3000}val\u{3000}get() = \"lily\""] {
         assert_eq!(redact(text).matches("lily").count(), 1, "{}", redact(text));
+    }
+}
+
+/// A call of a lexer or of a test over more than one line: what `Context`
+/// writes in front of the line must not make a password's setter of it.
+#[test]
+fn the_literals_of_a_call_about_tokens_stay_on_the_next_line() {
+    for text in [
+        "assert_tokens(\n    Token::Str(\"array\"),",
+        "fragment: _ => token.immediate(prec(1, /[^\"]+/)),\n    seq(\"array\"),",
+        "Seed::new(\n    \"array\",",
+        "Err(Error::not_one_pass(\n    \"array\",",
+        "const (\n    AFTINTRPWD\n    AFTINTRPVF",
+    ] {
+        let at = text.rfind('\n').map_or(0, |n| n + 1);
+        assert_eq!(Context::new(text).redact(&text[at..], at, 0), text[at..].trim(), "{text}");
+    }
+    let text = "setPassword(\n    \"tigerlily\",";
+    assert!(!Context::new(text).redact(&text[13..], 13, 0).contains("tigerlily"));
+}
+
+/// An excerpt that starts at the line of the value, whose option or command is
+/// on a line before.
+#[test]
+fn the_value_of_an_option_is_masked_on_a_line_of_its_own() {
+    let lines = [
+        "run([\n    \"openssl\", \"enc\",\n    \"-k\",\n    \"%\",\n])",
+        "run([\n    \"openssl\",\n    \"enc\", \"-k\", \"%\",\n])",
+        "run([\n    'gpg',\n    '--passphrase',\n    '%',\n])",
+        "x = C(\"gpg\")\n    .arg(\"--passphrase\")\n    .arg(\"%\");",
+        "x = C(\"openssl\")\n    .arg(\"enc\")\n    .arg(\"-k\")\n    .arg(\"%\");",
+        "x = C(\"openssl\")\n    .arg(\"enc\")\n    .arg(\"-k\").arg(\"%\");",
+        "openssl enc -des3 \\\n  -k % -in a",
+        "openssl enc \\\n  -des3 \\\n  -k '%'",
+        "curl \\\n  -u admin:% \\\n  https://h",
+        "mysqldump -u root \\\n  -p% db",
+        "sshpass \\\r\n  -p % ssh h",
+    ];
+    for text in lines {
+        for value in VALUES {
+            let text = text.replace('%', value);
+            let at = text[..text.find(value).unwrap_or_default()].rfind('\n').map_or(0, |n| n + 1);
+            let line = text[at..].lines().next().unwrap_or_default();
+            let out = Context::new(&text).redact(line, at, 0);
+            assert!(!out.contains(value) && out.contains(REDACTED), "{text}: {out}");
+        }
+    }
+    // Another command, and one that ended.
+    for text in [
+        "openssl version\nsort -k 2 -u a:b f",
+        "run(\"openssl\", x)\ngrep(\"-k\", \"word\")",
+        "x.arg(\"--cipher\")\n  .arg(\"des\")",
+        "\"--formatter\",\nr\"rustfmt\",",
+        "\"-0000000123456-1-2\",\n\"-123456 - 1 - 2\",",
+        "a(\"-\"),\nb(\"word\")",
+    ] {
+        let at = text.find('\n').map_or(0, |n| n + 1);
+        assert_eq!(Context::new(text).redact(&text[at..], at, 0), text[at..].trim(), "{text}");
     }
 }
