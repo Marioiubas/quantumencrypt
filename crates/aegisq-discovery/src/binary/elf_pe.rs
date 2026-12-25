@@ -33,7 +33,8 @@
 //! A zip archive at the end of the file (a JAR behind a launcher, a
 //! self-extracting archive) is walked as a JAR. Other data after the last
 //! part the headers name, a compressed section, and a dynamic table or dynamic
-//! symbols that only the program headers lead to are counted as not analysed.
+//! symbols that only the program headers lead to, or that the section headers
+//! cut or give other names, are counted as not analysed.
 //!
 //! Bounds (THREAT_MODEL T31): a file is read up to
 //! [`super::Limits::max_artefact_bytes`] (64 MiB; the 2 MiB text cap does not
@@ -765,10 +766,10 @@ fn uint(b: &[u8], at: u64, size: usize, big_endian: bool) -> Option<u64> {
 /// that a crafted table there can leave some out.
 #[derive(Default)]
 struct ElfTables {
-    /// Where the dynamic table is: by the program headers, which the loader
-    /// uses, and by the section headers.
-    loaded_dynamic: Option<u64>,
-    section_dynamic: Option<u64>,
+    /// The section headers do not give the dynamic table that the program
+    /// headers give and the loader uses: another place, fewer bytes of it, or
+    /// other names for its libraries.
+    dynamic_differs: bool,
     /// The dynamic symbols that the section headers list are not all of those
     /// that the loaded dynamic table has.
     symbols_missing: bool,
@@ -792,7 +793,10 @@ fn elf_tables(b: &[u8]) -> Option<ElfTables> {
     }
     // The parts of the file that are loaded: address, offset and size.
     let mut loaded: Vec<(u64, u64, u64)> = Vec::new();
-    let mut dynamic_size = 0;
+    let (mut loaded_dynamic, mut dynamic_size, mut section_dynamic) = (None, 0, None);
+    // What the section headers say of the dynamic table: its size, and where
+    // its names are and how many bytes of them.
+    let (mut listed, mut listed_names) = (0, (0, 0));
     let mut t = ElfTables { end: phoff.saturating_add(phentsize * phnum), ..ElfTables::default() };
     for i in 0..phnum {
         let h = phoff.saturating_add(i * phentsize);
@@ -800,40 +804,50 @@ fn elf_tables(b: &[u8]) -> Option<ElfTables> {
         let offset = int(h.saturating_add(at(8, 4)), word);
         match int(h, 4) {
             Some(1) => loaded.extend(int(h.saturating_add(at(16, 8)), word).zip(offset).map(|(address, offset)| (address, offset, size))),
-            Some(2) if size > 0 => (t.loaded_dynamic, dynamic_size) = (offset, size),
+            Some(2) if size > 0 => (loaded_dynamic, dynamic_size) = (offset, size),
             _ => {}
         }
     }
     let mut symbols: Option<(u64, u64, u64)> = None;
     if shoff > 0 && shentsize > 0 {
         t.end = t.end.max(shoff.saturating_add(shentsize.saturating_mul(shnum)));
+        let field = |h: u64, wide_at, narrow_at, size| int(h.saturating_add(at(wide_at, narrow_at)), size).unwrap_or(0);
+        // Offset and size of the section that the one at `h` links to.
+        let linked = |h: u64| {
+            let names = shoff.saturating_add(field(h, 40, 24, 4).saturating_mul(shentsize));
+            (field(names, 24, 16, word), field(names, 32, 20, word))
+        };
         // The table lies in the file, so its length bounds the loop.
         for i in 0..shnum.min(b.len() as u64 / shentsize) {
             let h = shoff.saturating_add(i * shentsize);
             let Some(kind) = int(h.saturating_add(4), 4) else { break };
             // As `object` does, the first section of a type is the one.
-            if kind == 6 && t.section_dynamic.is_none() {
-                t.section_dynamic = int(h.saturating_add(at(24, 16)), word);
+            if kind == 6 && section_dynamic.is_none() {
+                section_dynamic = int(h.saturating_add(at(24, 16)), word);
+                (listed, listed_names) = (field(h, 32, 20, word), linked(h));
             }
             if kind == 11 && symbols.is_none() {
-                let field = |wide_at, narrow_at, size| int(h.saturating_add(at(wide_at, narrow_at)), size).unwrap_or(0);
-                let names = shoff.saturating_add(field(40, 24, 4).saturating_mul(shentsize));
-                let names = int(names.saturating_add(at(24, 16)), word).unwrap_or(0);
-                symbols = Some((field(24, 16, word), field(32, 20, word), names));
+                symbols = Some((field(h, 24, 16, word), field(h, 32, 20, word), linked(h).0));
             }
             // SHF_ALLOC and SHF_COMPRESSED.
             let flags = int(h.saturating_add(8), word).unwrap_or(0);
             t.compressed += usize::from(flags & 0x802 == 0x802);
         }
     }
-    if let Some(dynamic) = t.loaded_dynamic {
+    if let Some(dynamic) = loaded_dynamic {
         let in_file = |address: u64| {
             let part = loaded.iter().find(|(start, _, size)| address >= *start && address - start < *size);
             part.map(|(start, offset, _)| offset.saturating_add(address - start))
         };
         // MIPS keeps the symbol of a 64-bit relocation in the first half.
         let mips = int(18, 2) == Some(8);
-        if let Some((table, names, count)) = loaded_symbols(&int, word, mips, dynamic..dynamic.saturating_add(dynamic_size), &in_file) {
+        let tags = dynamic_tags(&int, word, dynamic..dynamic.saturating_add(dynamic_size));
+        // The loader takes the names of the libraries from where these say.
+        let names = tags.get(&5).and_then(|&address| in_file(address));
+        let names_short = tags.get(&10).is_some_and(|&size| listed_names.1 < size);
+        t.dynamic_differs =
+            section_dynamic != Some(dynamic) || listed < dynamic_size || names.is_some_and(|at| at != listed_names.0) || names_short;
+        if let Some((table, names, count)) = loaded_symbols(&int, word, mips, &tags, &in_file) {
             let (section, size, section_names) = symbols.unwrap_or_default();
             t.symbols_missing = section != table || section_names != names || size / at(24, 16) < count;
         }
@@ -841,28 +855,33 @@ fn elf_tables(b: &[u8]) -> Option<ElfTables> {
     Some(t)
 }
 
-/// Where the symbols of the `dynamic` table are and where their names, and
-/// how many there are at least. Nothing gives the number: the hash tables of
-/// the exported symbols and the relocations refer to them by index.
-fn loaded_symbols(
-    int: &dyn Fn(u64, usize) -> Option<u64>,
-    word: usize,
-    mips: bool,
-    dynamic: Range<u64>,
-    in_file: &dyn Fn(u64) -> Option<u64>,
-) -> Option<(u64, u64, u64)> {
-    let wide = word == 8;
+/// The entries of the dynamic table at `dynamic` that are used here, by tag.
+fn dynamic_tags(int: &dyn Fn(u64, usize) -> Option<u64>, word: usize, dynamic: Range<u64>) -> BTreeMap<u64, u64> {
     let mut tags: BTreeMap<u64, u64> = BTreeMap::new();
     let mut at = dynamic.start;
     while at < dynamic.end {
         let tag = int(at, word).filter(|&tag| tag != 0);
         let Some((tag, value)) = tag.zip(int(at + word as u64, word)) else { break };
-        // The numbers of the tags used here.
         if tag <= 23 || tag == 0x6fff_fef5 {
             tags.insert(tag, value);
         }
         at += 2 * word as u64;
     }
+    tags
+}
+
+/// Where the symbols of the dynamic table with these `tags` are and where
+/// their names, and how many there are at least. Nothing gives the number: the
+/// hash tables of the exported symbols and the relocations refer to them by
+/// index.
+fn loaded_symbols(
+    int: &dyn Fn(u64, usize) -> Option<u64>,
+    word: usize,
+    mips: bool,
+    tags: &BTreeMap<u64, u64>,
+    in_file: &dyn Fn(u64) -> Option<u64>,
+) -> Option<(u64, u64, u64)> {
+    let wide = word == 8;
     let place = |tag: u64| tags.get(&tag).and_then(|&address| in_file(address));
     let (table, names) = (place(6)?, place(5)?);
     let mut count = 0;
@@ -988,7 +1007,7 @@ fn scan_with(
     };
     findings.extend(pem_findings(&place, &|_| false, 0, bytes, rel_path, session, max_headers));
     let tables = if kind == ArtefactKind::Elf { elf_tables(bytes).unwrap_or_default() } else { ElfTables::default() };
-    if tables.loaded_dynamic.is_some() && tables.loaded_dynamic != tables.section_dynamic {
+    if tables.dynamic_differs {
         session.not_analysed(
             rel_path,
             1,
@@ -1082,6 +1101,29 @@ mod tests {
             assert!(missing(&cut), "{at} {value}");
             let (_, warnings) = run(ArtefactKind::Elf, &cut);
             assert!(warnings.iter().any(|w| w.contains("do not list all symbols")), "{warnings:?}");
+        }
+    }
+
+    /// The section header of the dynamic table with a size of 0, one entry
+    /// less, or a link to other names: the program runs, and `object` does not
+    /// give its libraries, or gives them under other names.
+    #[test]
+    fn a_dynamic_table_that_the_section_headers_cut_is_counted() {
+        let differs = |bytes: &[u8]| elf_tables(bytes).unwrap().dynamic_differs;
+        let field = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap()) as usize;
+        let header = |kind: u8| (0..).map(|i| field(ELF, 40) + 64 * i).find(|&h| ELF[h + 4] == kind).unwrap();
+        assert!(!differs(ELF) && !differs(ELF_PLAIN));
+        let (dynamic, symbols) = (header(6), header(11));
+        let names = field(ELF, 40) + 64 * usize::from(ELF[symbols + 40]);
+        let size = field(ELF, dynamic + 32);
+        let short = field(ELF, names + 32) - 1;
+        for (at, value) in [(dynamic + 32, 0), (dynamic + 32, size - 16), (dynamic + 40, 0), (names + 32, short)] {
+            let mut cut = ELF.to_vec();
+            cut[at] = value as u8;
+            cut[at + 1] = (value >> 8) as u8;
+            assert!(differs(&cut), "{at} {value}");
+            let (_, warnings) = run(ArtefactKind::Elf, &cut);
+            assert!(warnings.iter().any(|w| w.contains("do not list the dynamic table")), "{warnings:?}");
         }
     }
 

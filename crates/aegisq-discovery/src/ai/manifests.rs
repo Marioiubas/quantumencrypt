@@ -264,7 +264,7 @@ fn is_package_name(name: &str) -> bool {
 
 /// Whether `s` holds a token by its form, or a random-looking part. A hash is
 /// neither: a version may carry one (`1.0.0+4d1f...`).
-fn holds_credential(s: &str) -> bool {
+pub(super) fn holds_credential(s: &str) -> bool {
     let random = |p: &str| !p.bytes().all(|c| c.is_ascii_hexdigit()) && mask_secrets(p) != p;
     super::mcp::holds_token(s) || s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(random)
 }

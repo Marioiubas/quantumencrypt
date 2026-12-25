@@ -71,6 +71,11 @@ pub const MAX_WAITING_LOOKUPS: usize = 64;
 /// which would become a finding (U6-adv-5). The rest is counted as not read.
 pub const MAX_SSH_NAMES: usize = 256;
 
+/// Certificates read from one chain. Chains in use have at most about ten; a
+/// handshake message has room for thousands, each of which would become a
+/// finding and a gap (V10-2). The rest is counted as not read.
+pub const MAX_CHAIN_CERTIFICATES: usize = 32;
+
 /// The time left for one target's probe ([`TARGET_BUDGET_TIMEOUTS`]).
 struct Clock {
     until: Instant,
@@ -677,7 +682,7 @@ fn probe_one(
                     } else {
                         let why = format!("no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason());
                         fail(r, &mut c, t, &at, Outcome::Failed, if clock.over() { clock.why() } else { said.clean(&why) });
-                        if !found.is_empty() && obs.presented.is_none() {
+                        if !found.is_empty() && obs.presented.is_empty() {
                             open.push((GapKind::Certificate, "the server's certificate was not seen: no handshake got that far".into()));
                         }
                     }
@@ -861,7 +866,7 @@ fn tls_report(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> (Ve
     let tls12 = obs.tls12_cipher();
     // Without a completed handshake, a TLS 1.2 ServerHello or a certificate
     // still shows something.
-    if obs.successes() == 0 && tls12.is_none() && obs.presented.is_none() {
+    if obs.successes() == 0 && tls12.is_none() && obs.presented.is_empty() {
         return (out, open);
     }
     let modern = match &obs.modern {
@@ -963,6 +968,13 @@ fn tls_report(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> (Ve
     // counts as offered, so the finding never reads as fully migrated.
     let mut classical_offered = tls12.is_some() || !older.is_empty() || accepted.iter().any(|(g, _)| !is_pq(g));
     notes.append(&mut older);
+    if obs.presented.len() > 1 {
+        notes.push(format!(
+            "the server presented {} different certificate chains to the handshakes of this probe, all reported: more than one server \
+             may answer at this address, or a certificate is being replaced, so another client can meet any of them",
+            obs.presented.len()
+        ));
+    }
     if !classical_offered {
         let open: Vec<&str> = obs
             .groups
@@ -1026,10 +1038,66 @@ fn tls_report(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> (Ve
             }
         }
     }
-    if let Some(p) = &obs.presented {
-        for (i, der) in p.chain.iter().enumerate() {
+    certificate_findings(t, obs, now, &mut out, &mut open);
+    // A suite of a number the probe does not know has no name to read.
+    if let Some(cipher) = tls12.filter(|c| c.starts_with("TLS_")) {
+        let static_rsa = cipher.starts_with("TLS_RSA_");
+        for a in alg::identify_all(cipher) {
+            let exchange = matches!(a.primitive, Primitive::KeyAgree | Primitive::Kem) || (static_rsa && a.family == alg::Family::Rsa);
+            let usage = if exchange { Usage::KeyEstablishment } else { suite_usage(&a) };
+            // The groups say which curve, the certificate which key; the
+            // suite says it only when nothing else did.
+            let known = |f: &Finding| {
+                f.algorithm.as_ref().is_some_and(|b| match usage {
+                    Usage::KeyEstablishment => f.usage == usage && b.family == a.family,
+                    Usage::Authentication => f.usage != Usage::KeyEstablishment && b.family == a.family,
+                    _ => b.name == a.name,
+                })
+            };
+            if out.iter().any(known) {
+                continue;
+            }
+            let mut f = Finding::new(AssetKind::Algorithm, Some(a), usage, location(t), "probe.tls.suite")
+                .with_evidence(&format!("TLS 1.2 ServerHello choosing {cipher}"));
+            f.fallback = exchange && !hybrid_accepted.is_empty();
+            out.push(f);
+        }
+    }
+    (out, open)
+}
+
+/// The findings of every certificate in the chains presented. A certificate
+/// that several chains share is reported once for each place it has in them
+/// (leaf or not).
+fn certificate_findings(
+    t: &Target,
+    obs: &tls::TlsObservation,
+    now: OffsetDateTime,
+    out: &mut Vec<Finding>,
+    open: &mut Vec<(GapKind, String)>,
+) {
+    let mut seen = HashSet::new();
+    let chains = obs.presented.len();
+    for (n, p) in obs.presented.iter().enumerate() {
+        let of_chain = if chains > 1 { format!(" in chain {} of {chains}", n + 1) } else { String::new() };
+        if let Some(more) = p.chain.len().checked_sub(MAX_CHAIN_CERTIFICATES).filter(|n| *n > 0) {
+            let why = format!(
+                "{more} of the {} certificates presented by the server{of_chain} were not read: more than {MAX_CHAIN_CERTIFICATES}",
+                p.chain.len()
+            );
+            let name = unknown_algorithm("Certificates not read");
+            out.push(
+                Finding::new(AssetKind::Algorithm, Some(name), Usage::Authentication, location(t), "probe.tls.certificate")
+                    .with_evidence(&why),
+            );
+            open.push((GapKind::Certificate, why));
+        }
+        for (i, der) in p.chain.iter().take(MAX_CHAIN_CERTIFICATES).enumerate() {
+            if !seen.insert((der, i == 0)) {
+                continue;
+            }
             let mut read = aegisq_discovery::material::scan_der(&t.to_string(), der, now);
-            let which = format!("certificate {i} of {} presented by the server", p.chain.len());
+            let which = format!("certificate {i} of {} presented by the server{of_chain}", p.chain.len());
             // One that does not decode gives no finding at all, and one with a
             // key of an unknown kind says little (U6b-3).
             match read.iter().find_map(|f| if let AssetKind::Certificate(c) = &f.asset { Some(c) } else { None }) {
@@ -1059,31 +1127,6 @@ fn tls_report(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> (Ve
             }
         }
     }
-    // A suite of a number the probe does not know has no name to read.
-    if let Some(cipher) = tls12.filter(|c| c.starts_with("TLS_")) {
-        let static_rsa = cipher.starts_with("TLS_RSA_");
-        for a in alg::identify_all(cipher) {
-            let exchange = matches!(a.primitive, Primitive::KeyAgree | Primitive::Kem) || (static_rsa && a.family == alg::Family::Rsa);
-            let usage = if exchange { Usage::KeyEstablishment } else { suite_usage(&a) };
-            // The groups say which curve, the certificate which key; the
-            // suite says it only when nothing else did.
-            let known = |f: &Finding| {
-                f.algorithm.as_ref().is_some_and(|b| match usage {
-                    Usage::KeyEstablishment => f.usage == usage && b.family == a.family,
-                    Usage::Authentication => f.usage != Usage::KeyEstablishment && b.family == a.family,
-                    _ => b.name == a.name,
-                })
-            };
-            if out.iter().any(known) {
-                continue;
-            }
-            let mut f = Finding::new(AssetKind::Algorithm, Some(a), usage, location(t), "probe.tls.suite")
-                .with_evidence(&format!("TLS 1.2 ServerHello choosing {cipher}"));
-            f.fallback = exchange && !hybrid_accepted.is_empty();
-            out.push(f);
-        }
-    }
-    (out, open)
 }
 
 /// An algorithm that could not be told, under a `name` that says why.
@@ -1370,7 +1413,7 @@ mod tests {
                 chain: vec![],
             })),
             tls12: Some(verdict(tls12)),
-            presented: None,
+            presented: vec![],
         }
     }
 
@@ -1405,7 +1448,7 @@ mod tests {
             groups: vec![("X25519MLKEM768".into(), verdict(true)), ("X25519".into(), verdict(true))],
             modern: Some(Err("connection reset by peer".into())),
             tls12: Some(verdict(false)),
-            presented: None,
+            presented: vec![],
         };
         let fs = tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc());
         let p = protocol(&fs);
@@ -1422,7 +1465,7 @@ mod tests {
             groups: vec![("X25519".into(), verdict(false))],
             modern: Some(Err("alert".into())),
             tls12: Some(verdict(false)),
-            presented: None,
+            presented: vec![],
         };
         assert!(tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc()).is_empty());
     }

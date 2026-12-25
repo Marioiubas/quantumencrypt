@@ -30,6 +30,9 @@ enum Act {
     Reply(Vec<u8>),
     /// Read the ClientHello and say nothing.
     Silence,
+    /// Send the first flight of a TLS handshake; then close (`true`) or say
+    /// nothing more.
+    FirstFlight(Arc<ServerConfig>, bool),
 }
 
 /// A server that does `acts[n]` with its n-th connection, and the last one
@@ -111,6 +114,22 @@ fn serve(act: Act, mut s: TcpStream) {
         }
         Act::Silence => {
             let _ = std::io::copy(&mut s, &mut std::io::sink());
+        }
+        Act::FirstFlight(cfg, close) => {
+            let mut conn = ServerConnection::new(cfg).unwrap();
+            while !conn.wants_write() {
+                if conn.read_tls(&mut s).unwrap_or(0) == 0 || conn.process_new_packets().is_err() {
+                    return;
+                }
+            }
+            while conn.wants_write() {
+                if conn.write_tls(&mut s).is_err() {
+                    return;
+                }
+            }
+            if !close {
+                let _ = std::io::copy(&mut s, &mut std::io::sink());
+            }
         }
     }
 }
@@ -1089,4 +1108,151 @@ fn ssh_details_are_said_plainly() {
     let r = run("ssh", talker([&b"SSH-2.0-x\r\n"[..], &kexinit("curve25519-sha256", "hmac-sha2-256,none")].concat(), vec![]));
     let none = r.findings.iter().find(|f| f.evidence == "MACs none").unwrap();
     assert_eq!(none.algorithm.as_ref().unwrap().status, aegisq_core::QuantumStatus::ClassicallyBroken);
+}
+
+// --- V10: certificates of every handshake, and what counts as an answer ------------------
+
+/// A certificate for `name`, signed by itself, and its key.
+fn self_signed(name: &str) -> (CertificateDer<'static>, rcgen::KeyPair) {
+    let ck = rcgen::generate_simple_self_signed(vec![name.into()]).unwrap();
+    (ck.cert.der().clone(), ck.key_pair)
+}
+
+const BOTH: [&dyn SupportedKxGroup; 2] = [X25519MLKEM768, X25519];
+
+/// V10-1: the report had the chain of the PQ-capable client only, and called
+/// itself complete. Each of the six handshakes is the odd one here in turn.
+#[test]
+fn a_certificate_of_any_handshake_is_reported() {
+    let groups = || tls::probe_groups();
+    let (usual, key) = self_signed("usual.test");
+    let (odd, odd_key) = self_signed("odd.test");
+    let act = |c: &CertificateDer<'static>, k: &rcgen::KeyPair| Act::Tls(config(groups(), &[&TLS13], vec![c.clone()], k));
+    for at in 0..6 {
+        // With its own key, and with one that is not: that handshake fails.
+        for proven in [true, false] {
+            let mut acts = vec![act(&usual, &key); 6];
+            acts[at] = act(&odd, if proven { &odd_key } else { &key });
+            acts.push(reply(&PROTOCOL_VERSION));
+            let r = run("tls", server(acts));
+            let certs = certificates(&r);
+            let named = |name: &str| certs.iter().filter(|f| asset_text(&f.asset).contains(name) || has_note(f, name)).count();
+            assert_eq!(certs.len(), 2, "handshake {at}: {certs:#?}");
+            let unproven: Vec<bool> = certs.iter().map(|f| has_note(f, "nothing shows that the server holds its private key")).collect();
+            assert_eq!(unproven.iter().filter(|u| **u).count(), usize::from(!proven), "handshake {at}: {unproven:?} {}", named("odd"));
+            assert!(certs[0].evidence.ends_with("in chain 1 of 2") && certs[1].evidence.ends_with("in chain 2 of 2"), "{certs:#?}");
+            assert!(has_note(summary(&r).0, "2 different certificate chains"), "{:?}", summary(&r).0.notes);
+        }
+    }
+    // The control: one chain, however often.
+    let mut acts = vec![act(&usual, &key); 6];
+    acts.push(reply(&PROTOCOL_VERSION));
+    let r = run("tls", server(acts));
+    assert_eq!(certificates(&r).len(), 1);
+    assert_eq!(certificates(&r)[0].evidence, "certificate 0 of 1 presented by the server");
+    assert!(!has_note(summary(&r).0, "different certificate chains"), "{:?}", summary(&r).0.notes);
+}
+
+/// The same chain in a failed and in a completed handshake is one chain, and
+/// it is proven; a certificate that two chains share is reported once.
+#[test]
+fn chains_are_told_apart_by_what_is_in_them() {
+    let (leaf, key) = self_signed("leaf.test");
+    let (other, other_key) = self_signed("other.test");
+    let (ca, _) = self_signed("ca.test");
+    let act =
+        |c: &CertificateDer<'static>, k: &rcgen::KeyPair| Act::Tls(config(tls::probe_groups(), &[&TLS13], vec![c.clone(), ca.clone()], k));
+    // Wrong key first, then right.
+    let mut acts = vec![act(&leaf, &other_key), act(&leaf, &key), act(&other, &other_key)];
+    acts.extend(vec![act(&leaf, &key); 3]);
+    acts.push(reply(&PROTOCOL_VERSION));
+    let r = run("tls", server(acts));
+    let certs = certificates(&r);
+    assert_eq!(certs.len(), 3, "two leaves and one CA: {certs:#?}");
+    assert!(certs.iter().all(|f| !has_note(f, "nothing shows")), "{certs:#?}");
+}
+
+/// V10-2: a chain of thousands made a report of 14 MB.
+#[test]
+fn a_flood_of_certificates_is_cut_and_said() {
+    let (leaf, key) = self_signed("leaf.test");
+    let limit = aegisq_probe::MAX_CHAIN_CERTIFICATES;
+    for more in [0, 1, 3000] {
+        let mut chain = vec![leaf.clone()];
+        chain.extend((1..limit + more).map(|n| CertificateDer::from((n as u32).to_be_bytes().to_vec())));
+        let mut acts = vec![Act::Tls(config(BOTH.to_vec(), &[&TLS13], chain, &key)); 6];
+        acts.push(reply(&PROTOCOL_VERSION));
+        let r = run("tls", server(acts));
+        assert_eq!(certificates(&r).len(), limit + usize::from(more > 0), "{more}");
+        let cut: Vec<_> = r.gaps.iter().filter(|g| g.detail.contains(&format!("{more} of the {} certificates", limit + more))).collect();
+        assert_eq!(cut.len(), usize::from(more > 0), "{more}: {:?}", r.gaps);
+        assert_eq!(r.gaps.len(), limit - 1 + cut.len(), "{more}");
+    }
+}
+
+/// A TLS 1.2 server that takes only clients with a certificate.
+fn wants_client_certificate(chain: CertificateDer<'static>, key: &rcgen::KeyPair) -> Arc<ServerConfig> {
+    let provider = Arc::new(aws_lc_rs::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(chain.clone()).unwrap();
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone()).build().unwrap();
+    let signed_by = provider.key_provider.load_private_key(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()))).unwrap();
+    #[derive(Debug)]
+    struct Fixed(Arc<CertifiedKey>);
+    impl ResolvesServerCert for Fixed {
+        fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+            Some(self.0.clone())
+        }
+    }
+    Arc::new(
+        ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&TLS12])
+            .unwrap()
+            .with_client_cert_verifier(verifier)
+            .with_cert_resolver(Arc::new(Fixed(Arc::new(CertifiedKey::new(vec![chain], signed_by))))),
+    )
+}
+
+/// V10-3: every failure after a TLS 1.2 certificate counted as an answer, so
+/// a probe without one completed handshake was complete.
+#[test]
+fn only_a_demand_for_a_client_certificate_is_an_answer() {
+    let (cert, key) = self_signed("tls12.test");
+    let (_, other_key) = self_signed("other.test");
+    let mtls = wants_client_certificate(cert.clone(), &key);
+    let plain = config(vec![X25519], &[&TLS12], vec![cert.clone()], &key);
+    let cases = [
+        ("asks for a certificate", Act::Tls(mtls.clone()), true),
+        ("signs with another key", Act::Tls(config(vec![X25519], &[&TLS12], vec![cert.clone()], &other_key)), false),
+        ("asks, and signs with another key", Act::Tls(wants_client_certificate(cert.clone(), &other_key)), false),
+        ("closes", Act::FirstFlight(plain.clone(), true), false),
+        ("is silent", Act::FirstFlight(plain, false), false),
+        ("asks, and closes", Act::FirstFlight(mtls.clone(), true), false),
+        ("asks, and is silent", Act::FirstFlight(mtls, false), false),
+    ];
+    for (what, act, answer) in cases {
+        let mut acts = vec![reply(&PROTOCOL_VERSION); 5];
+        acts.extend([act, server_hello_12(0xc02b), reply(&PROTOCOL_VERSION)]);
+        let r = run_for("tls", server(acts), Duration::from_secs(1));
+        assert_eq!(r.stats.tls_handshakes, 0, "{what}");
+        assert!(!certificates(&r).is_empty(), "{what}: the certificate is reported");
+        let open = r.gaps.iter().filter(|g| g.kind == GapKind::Check).count();
+        assert_eq!(open, usize::from(!answer), "{what}: {:?}", r.gaps);
+    }
+}
+
+/// V10-4: P-521, X448 and the ffdhe groups are not tested, so a server that
+/// refuses the three classical groups of the probe is not done.
+#[test]
+fn groups_that_are_not_tested_are_named_in_the_advice() {
+    let hybrid = good(vec![X25519MLKEM768], &[&TLS13]);
+    let mut acts = vec![hybrid.clone()];
+    acts.extend(vec![reply(&HANDSHAKE_FAILURE); 4]);
+    acts.extend([hybrid, reply(&PROTOCOL_VERSION)]);
+    let r = run("tls", server(acts));
+    assert!(!summary(&r).1.classical_offered);
+    let assessed = aegisq_policy::assess_all(r.findings.clone(), &aegisq_policy::Policy::default());
+    let live = assessed.iter().find(|a| a.finding.detector == "probe.tls").unwrap();
+    let advice = &live.assessment.recommendation;
+    assert!(!advice.contains("No action") && ["P-521", "X448", "ffdhe"].iter().all(|g| advice.contains(g)), "{advice}");
 }
