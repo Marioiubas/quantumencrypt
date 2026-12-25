@@ -141,7 +141,7 @@ const EXTENSIONS: &[u8] = &[
 ];
 
 impl Version {
-    fn offer(self) -> Offer {
+    pub(crate) fn offer(self) -> Offer {
         Offer { version: self.wire(), label: self.label(), random: RANDOM, suites: OFFERED_SUITES.into(), extensions: EXTENSIONS }
     }
 }
@@ -362,17 +362,19 @@ fn read_up_to(r: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(n)
 }
 
-/// The most bytes of a reply that are read: one warning alert and one record.
-pub const MAX_REPLY: usize = 7 + 5 + MAX_RECORD;
+/// The most bytes of a reply that are read: one warning alert, the header of
+/// the first record, and [`MAX_FLIGHT`] with the certificates.
+pub const MAX_REPLY: usize = 7 + 5 + MAX_FLIGHT;
 
 /// Read the server's first record from `r` and judge it, for a ClientHello
-/// that offered `offered`. Reads at most [`MAX_REPLY`] bytes.
+/// that offered `offered`. Reads at most [`MAX_REPLY`] bytes: if the version
+/// is accepted, what follows is read up to the certificates.
 pub fn read_server_hello(offered: Version, r: &mut dyn Read) -> Verdict {
     read_reply(&offered.offer(), r, false).verdict
 }
 
 /// `warned`: an unrecognized_name warning was read already; one is enough.
-fn read_reply(offer: &Offer, r: &mut dyn Read, warned: bool) -> Reply {
+pub(crate) fn read_reply(offer: &Offer, r: &mut dyn Read, warned: bool) -> Reply {
     let unknown = |s: String| Reply::from(Verdict::Unknown(s));
     let mut header = [0u8; 5];
     match read_up_to(r, &mut header) {
