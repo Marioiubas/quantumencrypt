@@ -1033,6 +1033,15 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
                 .into(),
         );
     }
+    let scope = |s: &'_ Snapshot| s.coverage.as_ref().and_then(|c| c.scope.clone());
+    if let (Some(b), Some(a), true) = (scope(before), scope(after), scope_reduced.is_empty()) {
+        if let Some(why) = a.unknown_target(&b) {
+            warnings.push(format!(
+                "Whether the later scan covers what the earlier one covered is not known: {why}. A finding shown as resolved, or one that \
+                 is not shown, may be in a part that was not scanned."
+            ));
+        }
+    }
     if after.coverage.is_none() && before.coverage.as_ref().is_some_and(|c| c.scope.is_some()) {
         warnings.push(
             "The later report does not say what its scan covered, and the earlier one does. A finding shown as resolved, or one that \

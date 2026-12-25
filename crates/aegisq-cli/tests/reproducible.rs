@@ -230,12 +230,31 @@ mod golden {
         assert_eq!(at, version);
         let needle = format!("\"version\": \"{version}\"");
         assert_eq!(text.matches(&needle).count(), 1, "{format}: the tool version must appear exactly once");
-        let mut out = text.replace(&needle, "\"version\": \"<AEGISQ_VERSION>\"");
+        let mut out = without_place(&text.replace(&needle, "\"version\": \"<AEGISQ_VERSION>\""));
         if format == "cbom" {
             let serial = v["serialNumber"].as_str().unwrap();
             assert!(serial.starts_with("urn:uuid:") && serial.len() == 45, "{serial}");
             assert_eq!(out.matches(serial).count(), 1);
             out = out.replace(serial, "urn:uuid:<CONTENT_DERIVED>");
+        }
+        out
+    }
+
+    /// Without the place of the example in its repository, which a source
+    /// archive without `.git` does not have. tests/diff_scope.rs tests it.
+    fn without_place(text: &str) -> String {
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let mut out = String::new();
+        let mut i = 0;
+        while i < lines.len() {
+            if lines.get(i + 1).is_some_and(|l| l.contains("\"aegisq:coverage.targetPath\"")) {
+                i += 4; // `{`, the name, the value, `},`
+            } else {
+                if !lines[i].contains("\"target_path\": ") {
+                    out.push_str(lines[i]);
+                }
+                i += 1;
+            }
         }
         out
     }

@@ -6,6 +6,7 @@ use aegisq_core::{algorithm, Algorithm, AssetKind, Finding, KeyMaterialKind, Loc
 use aegisq_policy::{assess_all, AssessedFinding, Policy, Priority};
 use aegisq_report::cbom::to_cbom_reproducible;
 use aegisq_report::diff::{diff, Change, Diff, Snapshot};
+use aegisq_policy::evidence::TargetKind;
 use aegisq_report::{Coverage, Report, Scope};
 use serde_json::{json, Value};
 
@@ -139,6 +140,9 @@ fn scope() -> Scope {
         include_tfstate: false,
         syntax_analysis: true,
         languages_with_rules: vec!["Go".into(), "Python".into()],
+        target: Some(TargetKind::Directory),
+        target_path: Some(".".into()),
+        kms_exports: Some(0),
     }
 }
 
@@ -157,11 +161,22 @@ fn a_smaller_later_scope_is_inconclusive() {
         (scanned(scope()), scanned(Scope { syntax_analysis: false, ..scope() }), 1),
         (scanned(Scope { include_vendored: true, include_tfstate: true, ..scope() }), scanned(scope()), 2),
         (scanned(scope()), scanned(Scope { languages_with_rules: vec!["Go".into()], ..scope() }), 1),
+        // V8-1: a part of the tree, and fewer exports.
+        (scanned(scope()), scanned(Scope { target_path: Some("docs".into()), ..scope() }), 1),
+        (scanned(Scope { target_path: Some("docs".into()), ..scope() }), scanned(scope()), 0),
+        (scanned(Scope { kms_exports: Some(1), ..scope() }), scanned(scope()), 1),
         (native(&report(vec![])), scanned(scope()), 0),
     ] {
         let d = diff(&before, &after, false);
         let got = (d.is_inconclusive(), d.scope_reduced.len(), d.warnings.len());
         assert_eq!(got, (reasons > 0, reasons, usize::from(reasons > 0)), "{:?}", d.warnings);
+    }
+    // In no repository, or of an older AegisQ: a warning, no verdict.
+    let nowhere = Scope { target_path: None, ..scope() };
+    let old = Scope { target: None, target_path: None, ..scope() };
+    for (before, after) in [(scope(), nowhere.clone()), (nowhere.clone(), nowhere), (old.clone(), scope()), (scope(), old.clone()), (old.clone(), old)] {
+        let d = diff(&scanned(before), &scanned(after), false);
+        assert!(!d.is_inconclusive() && d.warnings.len() == 1 && d.warnings[0].contains("is not known"), "{:?}", d.warnings);
     }
     // One of them does not say: a warning, no verdict.
     let d = diff(&scanned(scope()), &native(&report(vec![])), false);

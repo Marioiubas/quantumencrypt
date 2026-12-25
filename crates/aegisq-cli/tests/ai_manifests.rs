@@ -290,6 +290,9 @@ mod golden {
             let serial = json(text)["serialNumber"].as_str().unwrap().to_string();
             out = out.replace(&serial, "urn:uuid:<CONTENT_DERIVED>");
         }
+        // The place in the repository, which a source archive does not have.
+        let kept: Vec<&str> = out.split_inclusive('\n').filter(|l| !l.contains("\"target_path\": ")).collect();
+        let out = kept.concat();
         assert!(!out.contains(version), "{name}: the tool version appears in an unexpected place");
         out
     }

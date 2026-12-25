@@ -31,6 +31,8 @@ fn gate(out: &Path, before: &str, after: &str, more: &[&str]) -> Output {
 fn tree() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("gen")).unwrap();
+    // The root of a repository, so that the place of a target in it is known.
+    std::fs::create_dir(dir.path().join(".git")).unwrap();
     std::fs::write(dir.path().join("a.py"), "import hashlib\nold = hashlib.md5(x)\n").unwrap();
     dir
 }
@@ -79,6 +81,66 @@ fn a_smaller_scope_fails_the_diff_gate_in_both_formats() {
     let plain = aegisq(&["diff", &at("full.json"), &at("excluded.json")]);
     assert_eq!(plain.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&plain.stdout).contains("covers less") || String::from_utf8_lossy(&plain.stdout).contains("exclude"));
+}
+
+/// V8-1: a later scan of a part of the tree, or without an export, covers
+/// less, and the report never says where the repository is.
+#[test]
+fn a_scan_of_a_part_or_of_fewer_exports_fails_the_diff_gate() {
+    let (root, out) = (tree(), tempfile::tempdir().unwrap());
+    let (root, out) = (root.path(), out.path());
+    let app = ["--subject", "app"];
+    let export = out.join("kms.txt");
+    std::fs::write(&export, r#"{"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048", "KeyUsage": "SIGN_VERIFY"}}"#).unwrap();
+    let kms = ["--subject", "app", "--kms-export", export.to_str().unwrap()];
+    std::fs::write(root.join("gen/b.py"), "x = 1\n").unwrap();
+    // A submodule is a part of the repository around it.
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("sub/c.py"), "x = 1\n").unwrap();
+    std::fs::write(root.join("sub/.git"), "gitdir: ../.git/modules/sub\n").unwrap();
+    scan(root, out, "whole", &app);
+    scan(root, out, "exports", &kms);
+    scan(&root.join("gen"), out, "part", &app);
+    scan(&root.join("sub"), out, "sub", &app);
+    scan(&root.join("a.py"), out, "file", &app);
+    let (plain, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::copy(root.join("a.py"), plain.path().join("a.py")).unwrap();
+    scan(plain.path(), out, "nowhere", &app);
+    std::fs::create_dir(copy.path().join(".git")).unwrap();
+    std::fs::copy(root.join("a.py"), copy.path().join("a.py")).unwrap();
+    scan(copy.path(), out, "copy", &app);
+    for (x, y) in [("json", "json"), ("json", "cbom.json"), ("cbom.json", "json"), ("cbom.json", "cbom.json")] {
+        let run = |b: &str, a: &str| gate(out, &format!("{b}.{x}"), &format!("{a}.{y}"), &[]);
+        for (b, a, why) in [
+            ("whole", "part", "not the part of the repository"),
+            ("whole", "sub", "not the part of the repository"),
+            ("part", "sub", "not the part of the repository"),
+            ("whole", "file", "of another kind (file, and the earlier one directory)"),
+            ("exports", "whole", "0 --kms-export file(s) and the earlier scan 1"),
+        ] {
+            let done = run(b, a);
+            assert_eq!(done.status.code(), Some(1), "{b}.{x} -> {a}.{y}: {}", err(&done));
+            assert!(err(&done).contains("covers less than the earlier one") && err(&done).contains(why), "{}", err(&done));
+        }
+        for (b, a) in [("whole", "copy"), ("part", "part"), ("exports", "exports")] {
+            let done = run(b, a);
+            assert_eq!(done.status.code(), Some(0), "{b}.{x} -> {a}.{y}: {}", err(&done));
+            assert!(!String::from_utf8_lossy(&done.stdout).contains("arning"), "{b}.{x} -> {a}.{y}");
+        }
+        // It cannot be known: said, and no failure of its own.
+        let done = run("whole", "nowhere");
+        assert_eq!(done.status.code(), Some(0), "{}", err(&done));
+        assert!(String::from_utf8_lossy(&done.stdout).contains("not in a repository"), "{}", String::from_utf8_lossy(&done.stdout));
+    }
+    // No absolute path, in any report.
+    for name in ["whole", "part", "file", "nowhere", "exports"] {
+        for ext in ["json", "cbom.json"] {
+            let text = std::fs::read_to_string(out.join(format!("{name}.{ext}"))).unwrap();
+            assert!(!text.contains(root.to_str().unwrap()), "{name}.{ext}");
+        }
+    }
+    let r: Value = serde_json::from_slice(&std::fs::read(out.join("part.json")).unwrap()).unwrap();
+    assert_eq!((&r["coverage"]["scope"]["target"], &r["coverage"]["scope"]["target_path"]), (&Value::from("directory"), &Value::from("gen")));
 }
 
 /// U78b-1: the name of the second file was chosen so that its finding has

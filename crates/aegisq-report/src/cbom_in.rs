@@ -1586,8 +1586,14 @@ fn coverage_of(properties: &[Obj<Property>], bom: &Bom) -> Result<Option<Evidenc
         values("aegisq:coverage.evidenceStatus"),
         values("aegisq:coverage.failure").chain(said.as_deref()),
     );
-    let mut scopes = values("aegisq:coverage.scope");
-    let scope = scopes.next().filter(|_| scopes.next().is_none()).and_then(DeclaredScope::from_statement);
+    // One that is there twice says nothing.
+    let one = |name| {
+        let mut v = values(name);
+        v.next().filter(|_| v.next().is_none())
+    };
+    let scope = one("aegisq:coverage.scope").and_then(DeclaredScope::from_statement).map(|s| {
+        s.with_target(one("aegisq:coverage.target"), one("aegisq:coverage.targetPath"), one("aegisq:coverage.kmsExports"))
+    });
     Ok(coverage.map(|c| EvidenceCoverage { scope, ..c }))
 }
 

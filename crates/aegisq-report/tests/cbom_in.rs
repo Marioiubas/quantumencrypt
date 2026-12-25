@@ -806,7 +806,15 @@ fn coverage_travels_in_the_cbom() {
                      directories; links. Analysed with the rules for source in Go, Python and the configuration, manifest formats \
                      AegisQ reads.";
     let languages_with_rules = vec!["Go".into(), "Python".into()];
-    let scope = Scope { statement: statement.into(), syntax_analysis: true, languages_with_rules, ..Scope::default() };
+    let scope = Scope {
+        statement: statement.into(),
+        syntax_analysis: true,
+        languages_with_rules,
+        target: Some(aegisq_policy::evidence::TargetKind::Directory),
+        target_path: Some("services/pay".into()),
+        kms_exports: Some(2),
+        ..Scope::default()
+    };
     let failure = CoverageItem { kind: "oversized".into(), count: 1, detail: "1 file over the size limit".into(), declared_by: None };
     for (failures, complete) in [(vec![], true), (vec![failure], false)] {
         let r = report().with_coverage(Coverage::new(scope.clone(), failures, vec![]));
