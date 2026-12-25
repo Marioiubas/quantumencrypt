@@ -7,6 +7,7 @@
 
 use aegisq_core::algorithm::{self as alg, Algorithm, Primitive, QuantumStatus};
 use aegisq_core::finding::redact;
+use aegisq_core::untrusted::REDACTED;
 use aegisq_core::{AssetKind, Confidence, Finding, Location, ProtocolInfo, Usage};
 use lexer::{Statement, Text, Value};
 use std::collections::{HashMap, HashSet};
@@ -169,7 +170,16 @@ const REMOVED: &str = "list is removed from the implementation defaults, which a
 
 /// The names for a note, without what could be a secret, and only a few.
 fn quoted(names: &[&str]) -> String {
-    let mut s = names.iter().take(5).map(|n| format!("`{}`", redact(n))).collect::<Vec<_>>().join(", ");
+    let shown = |i: usize| {
+        // `password` and then the password, in a comment that was read as a
+        // part of the list.
+        let pair = i.checked_sub(1).map(|before| format!("{}=\"{}\"", names[before], names[i]));
+        match pair {
+            Some(p) if redact(&p) != p => REDACTED.to_string(),
+            _ => redact(names[i]),
+        }
+    };
+    let mut s = (0..names.len().min(5)).map(|i| format!("`{}`", shown(i))).collect::<Vec<_>>().join(", ");
     if names.len() > 5 {
         s.push_str(&format!(" and {} more", names.len() - 5));
     }
@@ -1405,5 +1415,33 @@ server {
         let rsa: String = (512..10_000).map(|bits| format!("rsa{bits},")).collect();
         scan_ssh("sshd_config", &format!("HostKeyAlgorithms {rsa}\n"));
         assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+    }
+
+    /// V1-7: a comment on the line was read as a part of the list, and the
+    /// note on the unknown names repeated a password in it.
+    #[test]
+    fn a_password_after_a_list_is_in_no_field() {
+        for tail in [
+            "; password lm43sunflower1",
+            "; password sunflower",
+            "; password=sunflower",
+            "# api_token lm43sunflower1",
+            "; password: lm43sunflower1",
+        ] {
+            for (name, line) in
+                [("stunnel.conf", "ciphers = RC4-MD5"), ("nginx.conf", "ssl_ciphers RC4-MD5"), ("sshd_config", "Ciphers 3des-cbc")]
+            {
+                let mut stats = crate::ScanStats::default();
+                let text = format!("{line} {tail}\n");
+                let found = crate::scan_bytes(name, text.as_bytes(), time::OffsetDateTime::UNIX_EPOCH, &mut stats);
+                assert!(!found.is_empty(), "{name}: {text}");
+                for f in &found {
+                    let notes = f.notes.join("\n");
+                    assert!(!notes.contains("sunflower"), "{name}: {text}: {notes}");
+                    let shown = serde_json::to_string(f).unwrap();
+                    assert!(!shown.contains("lm43sunflower1"), "{name}: {text}: {shown}");
+                }
+            }
+        }
     }
 }

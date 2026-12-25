@@ -1,6 +1,7 @@
 use super::*;
 
 mod languages;
+mod settings;
 mod shapes;
 
 /// Lines with a secret in them, and the secret. Every value is made up; the

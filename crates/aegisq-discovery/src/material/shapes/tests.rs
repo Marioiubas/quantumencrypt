@@ -97,6 +97,17 @@ fn private_forms() -> Vec<(&'static str, Vec<u8>, Vec<String>)> {
         ("k.js", format!("const k = {{ kty: 'EC', crv: 'P-256', d: '{d}' }};\n"), one("JWK, EC")),
         ("k.rb", format!("k = {{ 'kty' => 'EC', 'd' => '{d}' }}\n"), one("JWK, EC")),
         ("k.json", format!(r#"{{"kty":"EC","d":"{d}","#), one("JWK, EC")),
+        // V1-8: other ways to write the same members, and a bracket in a text.
+        ("k.cs", format!(r#"var k = @"{{""kty"":""EC"",""crv"":""P-256"",""d"":""{d}""}}";"#), one("JWK, EC")),
+        ("k.cs", format!(r#"var k = new JsonWebKey {{ Kty = "EC", Crv = "P-256", D = "{d}" }};"#), one("JWK, EC")),
+        ("k.py", format!("k = dict(kty='EC', crv='P-256', d='{d}')\n"), one("JWK, EC")),
+        ("k.py", format!("k = JWK(kty=\"oct\", k=\"{d}\")\n"), one("JWK, oct")),
+        ("k.php", format!("$k = ['kty' => 'EC', 'd' => '{d}'];\n"), one("JWK, EC")),
+        ("K.java", format!("var k = Map.of(\"kty\", \"EC\", \"d\", \"{d}\");\n"), one("JWK, EC")),
+        ("k.kt", format!("val k = mapOf(\"kty\" to \"EC\", \"d\" to \"{d}\")\n"), one("JWK, EC")),
+        ("k.json", format!(r#"{{"kty":"EC","kid":"a (b","key_ops":["sign"],"d":"{d}"}}"#), one("JWK, EC")),
+        ("k.json", format!(r#"{{"kid":"a) b] [","kty":"EC","d":"{d}"}}"#), one("JWK, EC")),
+        ("k.txt", format!(r#"{{"kty":"EC","kid":"a (b","d":"{d}","#), one("JWK, EC")),
         // Kubernetes: in one line, in a block, a certificate and a key in one
         // value; a kubeconfig; a value with a line end first.
         ("s.yaml", format!("kind: Secret\ndata:\n  tls.key: {secret}\n"), one("PKCS#8, base64")),
@@ -126,6 +137,11 @@ fn private_forms() -> Vec<(&'static str, Vec<u8>, Vec<String>)> {
         ("deploy.sh", format!("export SOPS_AGE_KEY=AGE-SECRET-KEY-1{}\n", bech32(58)), one("age")),
         ("key.txt", format!("AGE-SECRET-KEY-PQ-1{}\n", bech32(58)), one("age")),
         ("wg0.conf", format!("[Interface]\nPrivateKey = {}\nListenPort = 51820\n", b64(32)), one("WireGuard")),
+        // V1-4: with a comment after the value, and other white space.
+        ("wg0.conf", format!("[Interface]\nPrivateKey = {} # alice\nListenPort = 1\n", b64(32)), one("WireGuard")),
+        ("wg0.conf", format!("[Interface]\r\nprivatekey={}#alice's = key\r\nListenPort = 1\r\n", b64(32)), one("WireGuard")),
+        ("wg0.conf", format!("[Interface]\n\t# PrivateKey\t=\t{}\t;\n", b64(32)), one("WireGuard")),
+        ("wg0.conf", format!("[Interface]\nPrivateKey = {} #", b64(32)), one("WireGuard")),
         ("Kexample.private", format!("Private-key-format: v1.3\nAlgorithm: 13\nPrivateKey: {}\n", b64(32)), one("DNSSEC")),
         ("k.txt", "Created: 20261224T000000\nKey: (private-key (ecc (curve Ed25519)(q #40#)(d #00#)))\n".into(), one("GnuPG")),
         // PuTTY where a line does not start with it (U1b-11).
@@ -211,6 +227,9 @@ fn public_forms_and_words_about_keys_are_no_private_keys() {
         ("jwks.json", format!(r#"{{"keys":[{{"kty":"RSA","e":"AQAB","n":"{n}","kid":"{d}"}}],"d":"{d}"}}"#)),
         ("jwks.json", format!(r#"{{"keys":[{{"kty":"RSA","n":"{n}"}},{{"d":"{d}"}}]}}"#)),
         ("k.json", r#"{"kty":"EC","d":"..."}"#.into()),
+        ("k.py", format!("k = dict(kty='EC', crv='P-256', x='{d}')\nj = dict(d='{d}')\n")),
+        ("k.cs", format!(r#"var k = @"{{""kty"":""EC"",""x"":""{d}""}}";"#)),
+        ("k.json", format!(r#"{{"required":["kty","d"],"a":{{"kty":"EC"}},"b":["d","{d}"]}}"#)),
         ("k.json", r#"{"kty":"EC","d":"<your private key>"}"#.into()),
         ("k.md", r#"The member `d` of a key with "kty": "EC" is private."#.into()),
         ("s.yaml", format!("kind: Secret\ndata:\n  pub: {}\n", STANDARD.encode(&public))),
@@ -284,6 +303,29 @@ fn keys_past_the_limit_are_counted() {
     let one = format!("{{\"kty\":\"EC\",\"d\":\"{d}\"}}\n");
     let (f, stats) = scan("k.json", one.repeat(MAX_FINDINGS + 5).as_bytes());
     assert_eq!((f.len(), stats.skipped_unreadable), (MAX_FINDINGS, 1));
+}
+
+/// Pieces of a JWK and of a header that are cheap alone, mixed.
+#[test]
+fn mixed_pieces_of_a_key_form_are_read_in_linear_time() {
+    let pieces =
+        ["{", "}", "(", ")", "[", "]", "\"kty\":\"EC\",", "d='", "PrivateKey = ", " ", "\n", "# ", "private-key", "\\", "\"", "BEGIN "];
+    // One input for all that goes with a piece: many short runs would measure
+    // the other work of the machine.
+    for first in pieces {
+        let pair = |second: &str, n: usize| {
+            let mixed = format!("{first}{second}").repeat(n / (first.len() + second.len()));
+            format!("{}{}kty {mixed}", first.repeat(n / first.len()), second.repeat(n / second.len()))
+        };
+        crate::growth::assert_linear(
+            &format!("{first:?} and the others"),
+            2 << 10,
+            |n| pieces.iter().filter(|p| **p != first).map(|second| pair(second, n)).collect::<String>(),
+            |text| {
+                read_other_keys("many.txt", text, NOW);
+            },
+        );
+    }
 }
 
 /// 2 MiB of one piece: of a header, a brace, a key, base64.

@@ -4,8 +4,12 @@
 //! | Export | Shape | Fields read ([`ALLOWED`]) |
 //! |---|---|---|
 //! | `aws kms describe-key`, alone or as a list (list-keys plus describe) | `{"KeyMetadata": {...}}`, or the metadata object itself | `KeySpec`, `CustomerMasterKeySpec`, `KeyUsage`, `Origin`, `KeyState` |
-//! | `gcloud kms keys list --format=json` (and `describe`) | objects whose `name` holds `/cryptoKeys/` | `purpose`, and `algorithm` and `protectionLevel` of `primary` and `versionTemplate` (both when they differ; the template holds for new versions only, [`GcpSource`]) |
-//! | `az keyvault key show` (alone or as a list) | `{"key": {"kty": ...}}`, or the JWK itself with a Key Vault `kid` | `kty`, `crv`, `key_size`, `key_ops` (`keyOps`) |
+//! | `gcloud kms keys list --format=json` (and `describe`) | objects whose `name` holds `/cryptoKeys/` | `purpose`, and `algorithm`, `protectionLevel` and `state` of `primary` and `versionTemplate` (both when they differ; the template holds for new versions only, [`GcpSource`]) |
+//! | `az keyvault key show` (alone or as a list) | `{"key": {"kty": ...}}`, or the JWK itself with a Key Vault `kid` | `kty`, `crv`, `key_size`, `key_ops` (`keyOps`), and `enabled` of the `attributes` beside it |
+//!
+//! `--query` and `--format` can leave out what tells the shapes apart. Without
+//! the key's identifier an object counts when it has a key spec that the
+//! provider has beside a usage, purpose or state that it has.
 //!
 //! Besides those fields, the key's identifier is read to tell keys apart:
 //! the AWS `KeyId`, the Google key ring and key name from `name`, and the
@@ -25,7 +29,8 @@
 //! `aws kms list-keys` and `list-aliases` and `az keyvault key list` output,
 //! and Google resource names without an algorithm, name keys without their
 //! specs: such a file gives a warning that says which command reads them, no
-//! findings for those keys, and counts as not read. So does a Google key
+//! findings for those keys, and counts as not read, unless the same file also
+//! holds what the key is. So does a Google key
 //! whose version template is post-quantum and whose versions are not shown.
 //!
 //! A file may hold several outputs one after the other (a shell loop over
@@ -42,7 +47,6 @@
 
 use super::Outcome;
 use crate::binary::{Scanned, Session};
-use aegisq_core::algorithm::Family;
 use aegisq_core::kms_names::{self, KmsProvider};
 use aegisq_core::{AssetKind, Confidence, Finding, Location, Usage};
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -60,8 +64,8 @@ pub const DETECTOR_AZURE: &str = "kms-cli.azure";
 /// The fields that can reach a finding's evidence, per detector.
 pub const ALLOWED: [(&str, &[&str]); 3] = [
     (DETECTOR_AWS, &["KeySpec", "CustomerMasterKeySpec", "KeyUsage", "Origin", "KeyState"]),
-    (DETECTOR_GCP, &["purpose", "algorithm", "protectionLevel"]),
-    (DETECTOR_AZURE, &["kty", "crv", "key_size", "key_ops"]),
+    (DETECTOR_GCP, &["purpose", "algorithm", "protectionLevel", "state"]),
+    (DETECTOR_AZURE, &["kty", "crv", "key_size", "key_ops", "enabled"]),
 ];
 
 /// At most this many keys are reported per file.
@@ -89,6 +93,7 @@ enum Scalar {
     Absent,
     Str(String),
     Int(u64),
+    Bool(bool),
     /// A string over [`MAX_STRING`] bytes that could name a key ([`long`]).
     LongName,
     /// Present, but not a value that is kept.
@@ -125,7 +130,7 @@ impl Scalar {
                 Some(n) => format!("\"{n}\""),
                 None => "(value dropped)".into(),
             },
-            Scalar::Int(_) | Scalar::LongName | Scalar::Absent | Scalar::Dropped => "(value dropped)".into(),
+            Scalar::Int(_) | Scalar::Bool(_) | Scalar::LongName | Scalar::Absent | Scalar::Dropped => "(value dropped)".into(),
         }
     }
 
@@ -173,6 +178,16 @@ impl AwsKey {
         self.arn.str().is_some_and(|a| a.starts_with("arn:") && a.contains(":kms:"))
     }
 
+    /// Whether this is a key by its values alone: a spec that AWS has beside
+    /// another value of its own (V7-5).
+    fn has_known_spec(&self) -> bool {
+        let spec =
+            |s: &Scalar| s.name().is_some_and(|n| kms_names::identify(KmsProvider::Aws, n).is_some() || n.eq_ignore_ascii_case("SM2"));
+        let usage = self.key_usage.name().is_some_and(|u| kms_names::usage(KmsProvider::Aws, u).is_some());
+        let one_of = |v: &Scalar, known: &[&str]| v.str().is_some_and(|v| known.contains(&v));
+        (spec(&self.key_spec) || spec(&self.cmk_spec)) && (usage || one_of(&self.origin, ORIGINS) || one_of(&self.key_state, STATES))
+    }
+
     /// Whether both names of the spec are there with two values.
     fn differs(&self) -> bool {
         let same = match (self.key_spec.str(), self.cmk_spec.str()) {
@@ -188,6 +203,13 @@ impl AwsKey {
 struct GcpVersion {
     algorithm: Scalar,
     protection_level: Scalar,
+    state: Scalar,
+}
+
+impl GcpVersion {
+    fn known(&self) -> bool {
+        self.algorithm.name().is_some_and(|n| kms_names::identify(KmsProvider::Gcp, n).is_some())
+    }
 }
 
 /// An Azure JSON web key: only its type, curve, size and operations, and
@@ -200,6 +222,8 @@ struct Jwk {
     crv: Scalar,
     key_size: Scalar,
     key_ops: Option<Ops>,
+    /// Of the `attributes` beside the key.
+    enabled: Scalar,
 }
 
 /// A list: its first [`MAX_LIST`] scalars, and how many items it has.
@@ -232,6 +256,7 @@ struct Entry {
     // az keyvault key show / list, or the JWK itself (`--query key`)
     key: Option<Box<Entry>>,
     jwk: Jwk,
+    attributes: Option<Box<Entry>>,
     /// The fields met so far, by [`Field`].
     seen: u32,
     /// A field came twice, or `KeyMetadata` is not an object: what was read
@@ -269,8 +294,14 @@ enum Field {
     Algorithm,
     #[serde(rename = "protectionLevel")]
     ProtectionLevel,
+    #[serde(rename = "state")]
+    State,
     #[serde(rename = "key")]
     Key,
+    #[serde(rename = "attributes")]
+    Attributes,
+    #[serde(rename = "enabled")]
+    Enabled,
     #[serde(rename = "kid")]
     Kid,
     #[serde(rename = "kty")]
@@ -342,6 +373,7 @@ impl<'de> Visitor<'de> for Into<'_> {
                 Field::VersionTemplate => Some(&mut e.version_template),
                 Field::Primary => Some(&mut e.primary),
                 Field::Key => Some(&mut e.key),
+                Field::Attributes => Some(&mut e.attributes),
                 _ => None,
             };
             if let Some(slot) = slot {
@@ -390,6 +422,8 @@ impl<'de> Visitor<'de> for Into<'_> {
                 Field::Purpose => e.purpose = v,
                 Field::Algorithm => e.version.algorithm = v,
                 Field::ProtectionLevel => e.version.protection_level = v,
+                Field::State => e.version.state = v,
+                Field::Enabled => e.jwk.enabled = v,
                 Field::Kid => e.jwk.kid = v,
                 Field::Kty => e.jwk.kty = v,
                 Field::Crv => e.jwk.crv = v,
@@ -432,8 +466,8 @@ impl<'de> Visitor<'de> for Into<'_> {
     fn visit_f64<E: de::Error>(self, _: f64) -> Result<Node, E> {
         Ok(Node::Scalar(Scalar::Dropped))
     }
-    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Node, E> {
-        Ok(Node::Scalar(Scalar::Dropped))
+    fn visit_bool<E: de::Error>(self, b: bool) -> Result<Node, E> {
+        Ok(Node::Scalar(Scalar::Bool(b)))
     }
     fn visit_unit<E: de::Error>(self) -> Result<Node, E> {
         Ok(Node::Scalar(Scalar::Absent))
@@ -477,14 +511,19 @@ struct Read {
     keys: Vec<Key>,
     /// Keys beyond [`MAX_KEYS`], not reported.
     more: usize,
-    /// Keys named by `aws kms list-keys`, without specs.
-    aws_listed: usize,
+    /// Keys named by `aws kms list-keys` (and metadata without a spec),
+    /// without specs.
+    aws_listed: Vec<Scalar>,
     /// Keys named by `aws kms list-aliases`, without specs.
-    aws_aliased: usize,
+    aws_aliased: Vec<Scalar>,
     /// Google keys or versions named without an algorithm.
-    gcp_listed: usize,
+    gcp_listed: Vec<Scalar>,
     /// Keys named by `az keyvault key list`, without types.
-    azure_listed: usize,
+    azure_listed: Vec<Scalar>,
+    /// The keys whose spec was read, those over [`MAX_KEYS`] too: one that is
+    /// also listed is known (V7-7). By [`aws_id`], a Google name and
+    /// [`vault_key`].
+    described: HashSet<String>,
     /// Objects of a known shape that could not be read as one.
     odd: usize,
     /// Where the JSON stops being JSON, if it does.
@@ -494,7 +533,15 @@ struct Read {
 impl Read {
     /// How many keys the file names so far, with or without a spec.
     fn total(&self) -> usize {
-        self.keys.len() + self.more + self.aws_listed + self.aws_aliased + self.gcp_listed + self.azure_listed
+        let listed = [&self.aws_listed, &self.aws_aliased, &self.gcp_listed, &self.azure_listed];
+        self.keys.len() + self.more + listed.iter().map(|l| l.len()).sum::<usize>()
+    }
+
+    /// How many of the keys that are only named the file does not describe
+    /// elsewhere. `id` gives the forms a name can be described under.
+    fn without_spec<'s>(&self, listed: &'s [Scalar], id: impl Fn(&'s str) -> Option<&'s str>) -> usize {
+        let described = |s: &&'s Scalar| s.str().and_then(&id).is_some_and(|id| self.described.contains(id));
+        listed.iter().filter(|s| !described(s)).count()
     }
 
     fn recognised(&self) -> bool {
@@ -502,6 +549,19 @@ impl Read {
     }
 
     fn push(&mut self, k: Key) {
+        let described = match &k {
+            Key::Aws(a) if a.has_spec() => a.key_id.str().or(a.arn.str()).and_then(aws_id).map(str::to_string),
+            Key::Gcp { name, version, .. } if version.algorithm.present() => {
+                // A version answers for its key: that is what the warning
+                // on a key without an algorithm asks for.
+                let name = name.str();
+                self.described.extend(name.and_then(|n| n.split_once("/cryptoKeyVersions/")).map(|(key, _)| key.to_string()));
+                name.map(str::to_string)
+            }
+            Key::Azure(j) => j.kid.str().and_then(vault_key).map(str::to_string),
+            _ => None,
+        };
+        self.described.extend(described);
         if self.keys.len() < MAX_KEYS {
             self.keys.push(k);
         } else {
@@ -543,7 +603,18 @@ impl Read {
 
     /// Every shape that `e` has. One object can have more than one, when a
     /// script joined two outputs: none of them hides another.
-    fn recognise(&mut self, e: Entry, in_keys: bool) {
+    fn recognise(&mut self, mut e: Entry, in_keys: bool) {
+        // What the attributes of an Azure key say of it; the rest of them,
+        // and those of anything else, are searched.
+        let mut enabled = Scalar::Absent;
+        if let Some(mut attributes) = e.attributes.take() {
+            if e.key.as_ref().is_some_and(|k| k.jwk.kty.present()) {
+                enabled = std::mem::take(&mut attributes.jwk.enabled);
+                self.rest(attributes);
+            } else {
+                self.settle(Node::Map(attributes), false);
+            }
+        }
         let nested = self.total() > e.before;
         if let Some(mut meta) = e.key_metadata {
             let aws = std::mem::take(&mut meta.aws);
@@ -553,14 +624,22 @@ impl Read {
         }
         if (e.aws.key_id.present() || e.aws.has_arn()) && e.aws.has_spec() {
             self.push_aws(e.aws);
-        } else if e.aws.key_id.present() && (in_keys || (e.key_arn && e.aws.has_arn())) {
-            self.aws_listed += 1;
+        } else if e.aws.key_id.present() && (in_keys || e.aws.has_arn()) {
+            self.aws_listed.push(e.aws.key_id);
+        } else if e.aws.has_known_spec() {
+            self.push_aws(e.aws);
         }
         if e.alias && e.target_key.present() {
-            self.aws_aliased += 1;
+            self.aws_aliased.push(e.target_key);
         }
 
         let (version, key) = google_name(&e.name);
+        // A projection without the full name: a purpose that Google has
+        // beside an algorithm that it has (V7-5).
+        let has = |v: &Option<Box<Entry>>| v.as_ref().is_some_and(|v| v.version.known());
+        let purpose = e.purpose.name().is_some_and(|p| kms_names::usage(KmsProvider::Gcp, p).is_some());
+        let projected = !key && purpose && (e.version.known() || has(&e.primary) || has(&e.version_template));
+        let key = key || projected;
         let version_of = |child: Option<Box<Entry>>, read: &mut Read| {
             let mut child = child?;
             if !key || version {
@@ -578,7 +657,7 @@ impl Read {
             if e.version.algorithm.present() {
                 self.push(Key::Gcp { name: e.name, purpose: e.purpose, version: e.version, from: GcpSource::Version });
             } else if !nested && plain_google_name(&e.name) {
-                self.gcp_listed += 1;
+                self.gcp_listed.push(e.name);
             }
         } else if key {
             let primary = primary.filter(|v| v.algorithm.present());
@@ -600,13 +679,21 @@ impl Read {
                 let version = template.unwrap_or_default();
                 self.push(Key::Gcp { name: e.name, purpose: e.purpose, version, from: GcpSource::Template });
             } else if !nested && plain_google_name(&e.name) {
-                self.gcp_listed += 1;
+                self.gcp_listed.push(e.name);
+            }
+        } else if e.version.known() {
+            // A version without its name: an algorithm that Google has beside
+            // a state or a protection level that it has.
+            let one_of = |v: &Scalar, known: &[&str]| v.str().is_some_and(|v| known.contains(&v));
+            if one_of(&e.version.state, VERSION_STATES) || one_of(&e.version.protection_level, PROTECTION_LEVELS) {
+                self.push(Key::Gcp { name: e.name, purpose: e.purpose, version: e.version, from: GcpSource::Flat });
             }
         }
 
         if let Some(mut key) = e.key {
             if key.jwk.kty.present() {
-                let jwk = std::mem::take(&mut key.jwk);
+                let mut jwk = std::mem::take(&mut key.jwk);
+                jwk.enabled = enabled;
                 self.push(Key::Azure(jwk));
                 self.rest(key);
             } else {
@@ -617,7 +704,7 @@ impl Read {
             if e.jwk.kty.present() {
                 self.push(Key::Azure(e.jwk));
             } else if !nested {
-                self.azure_listed += 1;
+                self.azure_listed.push(e.jwk.kid);
             }
         }
     }
@@ -655,6 +742,18 @@ fn is_vault_key(kid: &Scalar) -> bool {
             .is_some_and(|(_, k)| !k.is_empty() && !k.contains(char::is_whitespace)),
         _ => *kid == Scalar::LongName,
     }
+}
+
+/// The part of an Azure key identifier before the version, which `az keyvault
+/// key list` leaves out.
+fn vault_key(kid: &str) -> Option<&str> {
+    let keys = kid.find("/keys/")? + "/keys/".len();
+    Some(kid[keys..].find('/').map_or(kid, |end| &kid[..keys + end]))
+}
+
+/// The identifier in an AWS `KeyId`, which can be the ARN of the key.
+fn aws_id(id: &str) -> Option<&str> {
+    id.rsplit_once(":key/").map_or(Some(id), |(_, id)| Some(id)).filter(|id| !id.is_empty())
 }
 
 /// The key name in an Azure key identifier
@@ -721,6 +820,9 @@ fn read(text: &str) -> Read {
 /// other JSON files are not parsed, unless escapes could spell one of them.
 const MARKERS: [&str; 7] =
     ["\"KeyMetadata\"", "\"KeyId\"", "/cryptoKeys", "\"kid\"", "\"KeySpec\"", "\"CustomerMasterKeySpec\"", "\"TargetKeyId\""];
+/// A word that a projection of a Google key must contain. Many other files
+/// do, so one that does not parse is no failure.
+const HINT: &str = "\"algorithm\"";
 
 // ---------------------------------------------------------------------------
 // Entry points
@@ -730,7 +832,7 @@ const MARKERS: [&str; 7] =
 /// export, which is no failure: most JSON files are not exports.
 pub(crate) fn scan(_file_name: &str, rel_path: &str, text: &str, session: &mut Session) -> Outcome {
     let named = MARKERS.iter().any(|m| text.contains(m));
-    if !named && !text.contains("\\u") {
+    if !named && !text.contains(HINT) && !text.contains("\\u") {
         return Outcome::default();
     }
     let read = read(text);
@@ -791,16 +893,18 @@ fn versions_unknown(read: &Read) -> usize {
     let unknown = |k: &&Key| {
         let Key::Gcp { name, version, from: GcpSource::Template | GcpSource::Flat, .. } = k else { return false };
         let algorithm = version.algorithm.name().and_then(|n| kms_names::identify(KmsProvider::Gcp, n));
-        let post_quantum =
-            algorithm.is_some_and(|a| matches!(a.family, Family::MlDsa | Family::SlhDsa | Family::MlKem | Family::HybridKem));
-        post_quantum && !name.str().is_some_and(|n| shown.contains(n))
+        algorithm.is_some_and(|a| super::post_quantum(a.family)) && !name.str().is_some_and(|n| shown.contains(n))
     };
     read.keys.iter().filter(unknown).count()
 }
 
 fn report(rel_path: &str, read: Read, session: &mut Session) -> Outcome {
     let templates = versions_unknown(&read);
-    let named = read.aws_listed + read.aws_aliased + read.gcp_listed + read.azure_listed;
+    let aws_listed = read.without_spec(&read.aws_listed, aws_id);
+    let aws_aliased = read.without_spec(&read.aws_aliased, aws_id);
+    let gcp_listed = read.without_spec(&read.gcp_listed, Some);
+    let azure_listed = read.without_spec(&read.azure_listed, vault_key);
+    let named = aws_listed + aws_aliased + gcp_listed + azure_listed;
     let unread = read.error.is_some() || read.odd + named + read.more + templates > 0;
     if let Some((line, column)) = read.error {
         session.warn(rel_path, format_args!("JSON error at line {line}, column {column}: the keys after it were not read"));
@@ -811,31 +915,31 @@ fn report(rel_path: &str, read: Read, session: &mut Session) -> Outcome {
             format_args!("{} with a field that is repeated or not of the expected kind: read in part only", keys(read.odd)),
         );
     }
-    if read.aws_listed > 0 {
+    if aws_listed > 0 {
         session.warn(
             rel_path,
             format_args!(
                 "aws kms list-keys output names {} but not their key specs; run aws kms describe-key for each key to read them",
-                keys(read.aws_listed)
+                keys(aws_listed)
             ),
         );
     }
-    if read.aws_aliased > 0 {
+    if aws_aliased > 0 {
         session.warn(
             rel_path,
             format_args!(
                 "aws kms list-aliases output names {} but not their key specs; run aws kms describe-key for each key to read them",
-                keys(read.aws_aliased)
+                keys(aws_aliased)
             ),
         );
     }
-    if read.gcp_listed > 0 {
+    if gcp_listed > 0 {
         session.warn(
             rel_path,
             format_args!(
                 "gcloud kms output names {} or key versions without their algorithms; \
                  run gcloud kms keys versions list --format=json for each key to read them",
-                keys(read.gcp_listed)
+                keys(gcp_listed)
             ),
         );
     }
@@ -849,12 +953,12 @@ fn report(rel_path: &str, read: Read, session: &mut Session) -> Outcome {
             ),
         );
     }
-    if read.azure_listed > 0 {
+    if azure_listed > 0 {
         session.warn(
             rel_path,
             format_args!(
                 "az keyvault key list output names {} but not their types; run az keyvault key show for each key to read them",
-                keys(read.azure_listed)
+                keys(azure_listed)
             ),
         );
     }
@@ -903,6 +1007,20 @@ fn enumerated(fields: &mut Vec<(&'static str, String)>, name: &'static str, v: &
 const ORIGINS: &[&str] = &["AWS_KMS", "EXTERNAL", "AWS_CLOUDHSM", "EXTERNAL_KEY_STORE"];
 const STATES: &[&str] =
     &["Creating", "Enabled", "Disabled", "PendingDeletion", "PendingImport", "PendingReplicaDeletion", "Unavailable", "Updating"];
+/// Cloud KMS REST reference, CryptoKeyVersionState.
+const VERSION_STATES: &[&str] = &[
+    "CRYPTO_KEY_VERSION_STATE_UNSPECIFIED",
+    "PENDING_GENERATION",
+    "ENABLED",
+    "DISABLED",
+    "DESTROYED",
+    "DESTROY_SCHEDULED",
+    "PENDING_IMPORT",
+    "IMPORT_FAILED",
+    "GENERATION_FAILED",
+    "PENDING_EXTERNAL_DESTRUCTION",
+    "EXTERNAL_DESTRUCTION_FAILED",
+];
 /// Cloud KMS REST reference, ProtectionLevel.
 const PROTECTION_LEVELS: &[&str] = &["PROTECTION_LEVEL_UNSPECIFIED", "SOFTWARE", "HSM", "EXTERNAL", "EXTERNAL_VPC", "HSM_SINGLE_TENANT"];
 
@@ -967,6 +1085,14 @@ fn classify(k: &Key) -> Classified {
             enumerated(&mut fields, "purpose", purpose, |p| kms_names::usage(KmsProvider::Gcp, p).is_some());
             field(&mut fields, "algorithm", &version.algorithm);
             enumerated(&mut fields, "protectionLevel", &version.protection_level, |l| PROTECTION_LEVELS.contains(&l));
+            // Said only when the version cannot be used as usual.
+            if version.state.present() && version.state.str() != Some("ENABLED") {
+                enumerated(&mut fields, "state", &version.state, |s| VERSION_STATES.contains(&s));
+                notes.push(match VERSION_STATES.iter().find(|s| version.state.str() == Some(s)) {
+                    Some(state) => format!("the state of the key version is {state} when the export was taken"),
+                    None => "the state of the key version is not one that AegisQ knows".to_string(),
+                });
+            }
             let usage = purpose.name().and_then(|p| kms_names::usage(KmsProvider::Gcp, p)).unwrap_or(Usage::Unknown);
             let spec = spec("algorithm", &version.algorithm, &mut notes);
             let alg = spec.and_then(|s| kms_names::identify(KmsProvider::Gcp, s));
@@ -996,11 +1122,19 @@ fn classify(k: &Key) -> Classified {
                 None if j.key_ops.is_some() => fields.push(("key_ops", "(value dropped)".into())),
                 None => {}
             }
+            if j.enabled == Scalar::Bool(false) {
+                fields.push(("enabled", "false".into()));
+                notes.push("the key is disabled (attributes.enabled is false) when the export was taken".into());
+            }
             let usage = ops.and_then(kms_names::azure_usage).unwrap_or(Usage::Unknown);
             let spec = spec("kty", &j.kty, &mut notes);
             let size = j.key_size.int();
             let curve = j.crv.name();
-            let alg = spec.and_then(|kty| kms_names::azure_key(kty, size, curve)).map(|a| kms_names::for_usage(a, usage));
+            let alg = spec.and_then(|kty| match kms_names::azure_key(kty, size, curve) {
+                None => super::family_alone(kms_names::azure_key(kty, None, None), "key_size or crv", &mut partial, &mut notes),
+                known => known,
+            });
+            let alg = alg.map(|a| kms_names::for_usage(a, usage));
             if let (Some(kty), Some(_)) = (spec, &alg) {
                 let upper = kty.to_ascii_uppercase();
                 if size.is_none() && (upper.starts_with("RSA") || upper.starts_with("OCT")) {
@@ -1566,5 +1700,173 @@ mod tests {
             auto(&text);
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(40), "{:?}", started.elapsed());
+    }
+
+    /// V7-4: a key that is destroyed or disabled was shown as one in use.
+    #[test]
+    fn the_state_of_google_and_azure_keys_is_noted() {
+        let version = |state: &str| {
+            format!(
+                r#"{{"name": "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", "algorithm": "RSA_SIGN_PSS_2048_SHA256", "state": {state}}}"#
+            )
+        };
+        for (state, note) in [
+            ("\"DESTROYED\"", Some("is DESTROYED when")),
+            ("\"DESTROY_SCHEDULED\"", Some("is DESTROY_SCHEDULED when")),
+            ("\"DISABLED\"", Some("is DISABLED when")),
+            ("\"canary-state\"", Some("not one that AegisQ knows")),
+            ("\"ENABLED\"", None),
+            ("null", None),
+        ] {
+            let (f, w) = auto(&version(state));
+            let f = f.unwrap();
+            assert!(w.is_empty() && names(&f) == ["RSA-2048"], "{f:?} {w:?}");
+            assert_eq!(f[0].notes.iter().any(|n| note.is_some_and(|w| n.contains(w))), note.is_some(), "{state}: {f:?}");
+            assert_eq!(f[0].evidence.contains("state = "), note.is_some(), "{f:?}");
+            assert!(!format!("{f:?}").contains("canary"), "{f:?}");
+        }
+        // The primary version of a key.
+        let primary = r#"{"name": "projects/p/locations/l/keyRings/r/cryptoKeys/k", "purpose": "ENCRYPT_DECRYPT",
+            "primary": {"algorithm": "GOOGLE_SYMMETRIC_ENCRYPTION", "state": "DISABLED"}}"#;
+        assert!(auto(primary).0.unwrap()[0].notes.iter().any(|n| n.contains("DISABLED")));
+        for (attributes, noted) in [
+            (r#"{"enabled": false, "expires": null}"#, true),
+            (r#"{"enabled": true}"#, false),
+            (r#"{"enabled": "canary"}"#, false),
+            (r#"["enabled"]"#, false),
+        ] {
+            for text in [
+                format!(r#"{{"attributes": {attributes}, "key": {{"kid": "k", "kty": "RSA", "key_size": 2048}}}}"#),
+                format!(r#"{{"key": {{"kid": "k", "kty": "RSA", "key_size": 2048}}, "attributes": {attributes}}}"#),
+            ] {
+                let f = auto(&text).0.unwrap();
+                assert_eq!(f[0].notes.iter().any(|n| n.contains("is disabled")), noted, "{f:?}");
+                assert_eq!(f[0].evidence.contains("enabled = false"), noted, "{f:?}");
+                assert!(!format!("{f:?}").contains("canary"), "{f:?}");
+            }
+        }
+        // A key below `attributes` of something else is still found, and a
+        // name given twice there is no concern of this module.
+        let held = r#"{"attributes": {"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048"}}}"#;
+        assert_eq!(names(&auto(held).0.unwrap()), ["RSA-2048"]);
+        assert!(auto(r#"{"KeyId": 1, "attributes": {"name": "a", "name": "b"}}"#).0.is_none());
+    }
+
+    /// V7-5: what `--query` and `--format` leave of an export.
+    #[test]
+    fn projections_without_the_identifier_are_read() {
+        for (text, algorithm) in [
+            (r#"[{"KeySpec":"RSA_2048","KeyUsage":"SIGN_VERIFY","Origin":"AWS_KMS","KeyState":"Enabled"}]"#, "RSA-2048"),
+            (r#"{"CustomerMasterKeySpec":"RSA_2048","KeyUsage":"SIGN_VERIFY"}"#, "RSA-2048"),
+            (r#"{"KeySpec":"ECC_NIST_P256","KeyState":"Enabled"}"#, "ECDSA-P256"),
+            (r#"{"KeySpec":"SM2","KeyUsage":"SIGN_VERIFY"}"#, "-"),
+            (r#"[{"name":"k","purpose":"ASYMMETRIC_SIGN","versionTemplate":{"algorithm":"RSA_SIGN_PSS_2048_SHA256"}}]"#, "RSA-2048"),
+            (r#"[{"purpose":"ASYMMETRIC_SIGN","versionTemplate":{"algorithm":"RSA_SIGN_PSS_2048_SHA256"}}]"#, "RSA-2048"),
+            (r#"[{"purpose":"ASYMMETRIC_SIGN","algorithm":"RSA_SIGN_PSS_2048_SHA256"}]"#, "RSA-2048"),
+            (r#"[{"purpose":"ENCRYPT_DECRYPT","primary":{"algorithm":"AES_128_CBC"}}]"#, "AES-128-CBC"),
+            (r#"[{"algorithm":"RSA_SIGN_PSS_2048_SHA256","state":"ENABLED"}]"#, "RSA-2048"),
+            (r#"[{"name":"k","versionTemplate":{"algorithm":"RSA_SIGN_PSS_2048_SHA256","protectionLevel":"HSM"}}]"#, "RSA-2048"),
+        ] {
+            let (f, w) = auto(text);
+            assert_eq!(names(&f.unwrap_or_else(|| panic!("{text}"))), [algorithm], "{text}");
+            assert!(w.is_empty(), "{text}: {w:?}");
+        }
+        for text in [
+            r#"{"KeySpec": "RSA_2048"}"#,
+            r#"{"KeySpec": "other", "KeyUsage": "SIGN_VERIFY"}"#,
+            r#"{"KeySpec": "RSA_2048", "KeyUsage": "other"}"#,
+            r#"{"purpose": "ASYMMETRIC_SIGN", "algorithm": "other"}"#,
+            r#"{"purpose": "sig", "algorithm": "RSA_SIGN_PSS_2048_SHA256"}"#,
+            r#"{"algorithm": "RS256", "state": "ENABLED"}"#,
+            r#"{"algorithm": "RS256", "#,
+        ] {
+            let (f, w) = auto(text);
+            assert!(f.is_none() && w.is_empty(), "{text}: {f:?} {w:?}");
+        }
+    }
+
+    fn unread(text: &str) -> (bool, Vec<String>) {
+        let mut s = session();
+        (scan("k.json", "k.json", text, &mut s).unread, s.warnings)
+    }
+
+    /// V7-6: metadata without its spec and without what wraps it.
+    #[test]
+    fn metadata_without_a_spec_is_counted() {
+        let (missing, w) = unread(r#"{"KeyId":"k","Arn":"arn:aws:kms:eu-west-1:0:key/k","KeyUsage":"SIGN_VERIFY","KeyState":"Enabled"}"#);
+        assert!(missing && w.len() == 1 && w[0].contains("describe-key"), "{w:?}");
+        let (missing, w) = unread(r#"{"KeyId":"k","Arn":"arn:aws:s3:::k"}"#);
+        assert!(!missing && w.is_empty(), "{w:?}");
+    }
+
+    /// V7-7: the output that the warning asks for did not end the warning.
+    #[test]
+    fn a_key_that_is_listed_and_described_is_read() {
+        const G: &str = "projects/p/locations/l/keyRings/r/cryptoKeys";
+        const V: &str = "https://v.vault.azure.net/keys";
+        for (listed, described, other) in [
+            (
+                r#"{"Keys": [{"KeyId": "a-1", "KeyArn": "arn:aws:kms:eu-west-1:0:key/a-1"}]}"#.to_string(),
+                r#"{"KeyMetadata": {"KeyId": "a-1", "KeySpec": "RSA_2048"}}"#.to_string(),
+                r#"{"KeyMetadata": {"KeyId": "a-2", "KeySpec": "RSA_2048"}}"#.to_string(),
+            ),
+            (
+                r#"{"Aliases": [{"AliasName": "alias/a", "TargetKeyId": "a-1"}]}"#.to_string(),
+                r#"{"KeyId": "arn:aws:kms:eu-west-1:0:key/a-1", "KeySpec": "RSA_2048"}"#.to_string(),
+                // Described, but still without its spec.
+                r#"{"KeyMetadata": {"KeyId": "a-1"}}"#.to_string(),
+            ),
+            (
+                format!(r#"[{{"name": "{G}/k"}}]"#),
+                format!(r#"[{{"name": "{G}/k/cryptoKeyVersions/1", "algorithm": "RSA_SIGN_PSS_2048_SHA256"}}]"#),
+                format!(r#"[{{"name": "{G}/kk/cryptoKeyVersions/1", "algorithm": "RSA_SIGN_PSS_2048_SHA256"}}]"#),
+            ),
+            (
+                format!(r#"[{{"kid": "{V}/k", "name": "k"}}]"#),
+                format!(r#"{{"key": {{"kid": "{V}/k/0123", "kty": "RSA", "key_size": 2048}}}}"#),
+                r#"{"key": {"kid": "https://w.vault.azure.net/keys/k/0123", "kty": "RSA", "key_size": 2048}}"#.to_string(),
+            ),
+        ] {
+            for text in [format!("{listed}\n{described}"), format!("{described}\n{listed}")] {
+                let (missing, w) = unread(&text);
+                assert!(!missing && w.is_empty(), "{text}: {w:?}");
+            }
+            for text in [listed.clone(), format!("{listed}\n{other}")] {
+                let (missing, w) = unread(&text);
+                assert!(missing && w.len() == 1 && w[0].contains("names 1 key"), "{text}: {w:?}");
+            }
+        }
+        // Of two keys one is described.
+        let two = r#"{"Keys": [{"KeyId": "a"}, {"KeyId": "b"}]} {"KeyMetadata": {"KeyId": "a", "KeySpec": "RSA_2048"}}"#;
+        assert!(unread(two).1[0].contains("names 1 key"));
+    }
+
+    /// V7-8: a size that no provider has took the family away with it.
+    #[test]
+    fn an_unknown_size_leaves_the_family() {
+        for (key, algorithm) in [
+            (r#"{"kty": "RSA", "key_size": 8192}"#, "RSA"),
+            (r#"{"kty": "EC-HSM", "crv": "P-999"}"#, "ECDSA"),
+            (r#"{"kty": "oct", "key_size": 512}"#, "AES"),
+        ] {
+            let f = auto(&format!(r#"{{"key": {key}, "x": {{"kid": ""}}}}"#)).0.unwrap();
+            assert_eq!(names(&f), [algorithm], "{f:?}");
+            assert!(f[0].confidence == Confidence::Medium && f[0].notes.iter().any(|n| n.contains("size is taken as unknown")), "{f:?}");
+            assert!(!f[0].notes.iter().any(|n| n.contains("name table")), "{f:?}");
+        }
+    }
+
+    #[test]
+    fn listed_and_described_keys_are_compared_in_linear_time() {
+        let make = |n: usize| {
+            let listed: String = (0..n).map(|i| format!(r#"{{"KeyId": "k{i}", "KeyArn": "arn:aws:kms:x:0:key/k{i}"}},"#)).collect();
+            let described: String = (0..n)
+                .map(|i| format!(r#"{{"attributes": {{"enabled": 1}}, "KeyMetadata": {{"KeyId": "k{i}", "KeySpec": "SM2"}}}},"#))
+                .collect();
+            format!(r#"[{{"Keys": [{listed}1]}}, {described}1]"#)
+        };
+        crate::growth::assert_linear("listed and described", 4_000, make, |text| {
+            assert!(read(text).total() > 4_000);
+        });
     }
 }

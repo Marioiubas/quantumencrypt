@@ -69,6 +69,11 @@ fn tf_rows() -> Vec<(String, Option<u64>, String, String, String)> {
     ]
 }
 
+/// The key with `key_spec = var.kms_key_spec`: it is reported, and its spec
+/// counts as not analysed (V7-3).
+const UNDECIDED: &str = "aws.tf: the key spec of 1 resource(s) is set by an expression, so it is not known; \
+     a spec that the file names for it is reported as a possible one";
+
 #[test]
 fn fixture_tf_files_yield_key_spec_and_usage_findings_for_each_cloud() {
     let r = scan_json(&fixture(), &[]);
@@ -87,10 +92,14 @@ fn fixture_tf_files_yield_key_spec_and_usage_findings_for_each_cloud() {
     // The state file is skipped, with a warning, and counted as excluded.
     assert_eq!(
         r["warnings"],
-        serde_json::json!(["terraform.tfstate: Terraform state skipped: it can hold secrets and private keys in plain text \
-             (--include-tfstate reads key specs from it through an allow-list)"])
+        serde_json::json!([
+            UNDECIDED,
+            "terraform.tfstate: Terraform state skipped: it can hold secrets and private keys in plain text \
+             (--include-tfstate reads key specs from it through an allow-list)"
+        ])
     );
     assert_eq!(r["stats"]["skipped_excluded"], 1);
+    assert_eq!(r["stats"]["skipped_unreadable"], 1);
     assert_eq!(r["stats"]["by_kind"]["terraform"], 4);
 }
 
@@ -102,7 +111,7 @@ fn include_tfstate_reads_key_specs_from_state() {
     want.push(row("terraform.tfstate", None, "terraform.tls_private_key", "RSA-4096", "authentication"));
     want.sort();
     assert_eq!(rows(&r), want);
-    assert_eq!(r["warnings"], serde_json::json!([]));
+    assert_eq!(r["warnings"], serde_json::json!([UNDECIDED]));
     assert_eq!(r["stats"]["by_kind"]["terraform-state"], 1);
 }
 
