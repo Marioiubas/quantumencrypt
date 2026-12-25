@@ -832,21 +832,142 @@ fn ordinary_zips_are_complete() {
     for (wide, signed) in [(false, false), (false, true), (true, false), (true, true)] {
         found_and_complete("a.zip", &sized(wide, signed));
     }
-    let (l, c) = (local("k.pem", KEY), central("k.pem", KEY, 0));
-    // An APK Signing Block with a v2 signature and padding.
-    let pairs = [&24u64.to_le_bytes()[..], b"\x1a\x87\x09\x71", &[1; 20], &12u64.to_le_bytes(), b"\x77\x65\x72\x42", &[0; 8]].concat();
-    let size = (pairs.len() as u64 + 24).to_le_bytes();
-    let block = [&size[..], &pairs, &size, b"APK Sig Block 42"].concat();
-    let apk = [&l[..], &block, &c, &end(1, c.len(), l.len() + block.len())].concat();
-    let r = found("a.apk", &apk);
-    assert!(complete(&r) && r.warnings.iter().any(|w| w.contains("an APK signature")), "{:?}", r.warnings);
-    // The same with an identifier that is no known one is only a gap.
-    let mut unknown = apk;
-    unknown[l.len() + 16] ^= 1;
-    assert!(!complete(&run("a.apk", &unknown)));
     let jar = zip(&[("k.pem", KEY)]);
     found_and_complete("a.pyz", &[b"#!/usr/bin/env python3\n", &jar[..]].concat());
     found_and_complete("a.jar", &[&jar[..], &[0; 100]].concat());
+}
+
+/// A certificate of the examples, in DER.
+fn certificate(name: &str) -> Vec<u8> {
+    let path = format!("{}/../../examples/simulated-bank/pki/{name}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let body: String = text.lines().skip_while(|l| !l.contains("BEGIN CERT")).skip(1).take_while(|l| !l.contains("END CERT")).collect();
+    let mut out = Vec::new();
+    let (mut bits, mut n) = (0u32, 0);
+    for c in body.bytes().filter(|&c| c != b'=') {
+        let table = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        bits = bits << 6 | table.iter().position(|&t| t == c).unwrap() as u32;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+        }
+    }
+    out
+}
+
+/// U3B-5: the block of a signed APK has the certificates that the app is known
+/// by. They are read, and what is not is counted.
+#[test]
+fn the_certificates_of_an_apk_signature_are_read() {
+    let part = |bytes: &[u8]| [&(bytes.len() as u32).to_le_bytes()[..], bytes].concat();
+    let signer = |certificates: &[u8]| {
+        let digests = part(&[&0x103u32.to_le_bytes()[..], &part(&[7; 32])].concat());
+        let signed = [part(&digests), part(certificates), part(b"")].concat();
+        part(&[part(&signed), part(&part(&[9; 64])), part(&[1; 91])].concat())
+    };
+    let pair = |id: u32, value: &[u8]| [&(value.len() as u64 + 4).to_le_bytes()[..], &id.to_le_bytes(), value].concat();
+    let apk = |pairs: &[Vec<u8>]| {
+        let (l, c) = (local("a.txt", b"x"), central("a.txt", b"x", 0));
+        let size = (pairs.concat().len() as u64 + 24).to_le_bytes();
+        let block = [&size[..], &pairs.concat(), &size, b"APK Sig Block 42"].concat();
+        [&l[..], &block, &c, &end(1, c.len(), l.len() + block.len())].concat()
+    };
+    let (one, two) = (certificate("payments-signing.pem"), certificate("root-ca.pem"));
+    let v2 = pair(0x7109_871a, &part(&signer(&part(&one))));
+    let v3 = pair(0xf053_68c0, &part(&[signer(&part(&one)), signer(&[part(&one), part(&two)].concat())].concat()));
+    let padding = pair(0x4272_6577, &[0; 100]);
+    let store = pair(0x504b_4453, &[5; 40]);
+    for (pairs, n) in [(vec![v2.clone(), padding.clone()], 1), (vec![v2.clone(), v3, padding, store], 2)] {
+        let bytes = apk(&pairs);
+        for (name, bytes) in [("a.apk", bytes.clone()), ("a.zip", zip(&[("a.apk", &bytes)]))] {
+            let r = run(name, &bytes);
+            assert_eq!((r.findings.len(), complete(&r)), (n, true), "{:?} {:?}", r.findings, r.warnings);
+            assert!(r.findings.iter().all(|f| f.location.path.ends_with("a.apk!(APK Signing Block)")), "{:?}", r.findings);
+        }
+    }
+    // A signature that is none, a part of no known kind, and padding with
+    // something in it.
+    for bad in
+        [pair(0x7109_871a, &[1; 20]), pair(0x7109_871b, &[0; 20]), pair(0x4272_6577, &[1; 20]), pair(0x7109_871a, &part(&signer(b"")))]
+    {
+        for pairs in [vec![bad.clone()], vec![v2.clone(), bad]] {
+            let r = run("a.apk", &apk(&pairs));
+            assert_eq!((r.findings.len(), complete(&r)), (pairs.len() - 1, false), "{:?}", r.warnings);
+        }
+    }
+}
+
+/// U3B-1: `unzip` and Python give a file the name of its Unicode field. The
+/// rules went by the plain name, and the difference was not looked at where
+/// that had an escape or a character of a code page in it.
+#[test]
+fn a_unicode_name_with_other_rules_is_counted() {
+    let field = |version: u8, plain: &[u8], name: &[u8]| {
+        [b"up", &(name.len() as u16 + 5).to_le_bytes()[..], &[version], &crc(plain), name].concat()
+    };
+    let with = |plain: &[u8], extra: &[u8]| {
+        let data = b"import hashlib\nh = hashlib.md5(b'x')\n";
+        let (mut l, mut c) = (local("", data), central("", data, 0));
+        l[26..28].copy_from_slice(&(plain.len() as u16).to_le_bytes());
+        l.splice(30..30, plain.iter().copied());
+        c[28..30].copy_from_slice(&(plain.len() as u16).to_le_bytes());
+        c[30..32].copy_from_slice(&(extra.len() as u16).to_le_bytes());
+        c.extend_from_slice(plain);
+        c.extend_from_slice(extra);
+        run("a.zip", &[&l[..], &c, &end(1, c.len(), l.len())].concat())
+    };
+    // What writers make: the same name in other characters.
+    for (plain, name) in [(&b"caf#U00e9.py"[..], "caf\u{e9}.py"), (b"caf\x82.py", "caf\u{e9}.py"), (b"d\x82/ab.py", "d\u{e9}/ab.py")] {
+        let r = with(plain, &field(1, plain, name.as_bytes()));
+        assert_eq!((r.findings.len(), complete(&r)), (1, true), "{name} {:?}", r.warnings);
+    }
+    let (a, b, c) = (&b"caf#U00e9.dat"[..], &b"caf\x82.dat"[..], &b"a.dat"[..]);
+    for plain in [a, b, c] {
+        let same = String::from_utf8_lossy(plain).into_owned().into_bytes();
+        for extra in [
+            field(1, plain, b"ab.py"),
+            // `unzip` takes this version as well.
+            field(0, plain, b"ab.py"),
+            // `unzip` takes the first, Python the last.
+            [field(1, plain, &same), field(1, plain, b"ab.py")].concat(),
+            [field(1, plain, b"ab.py"), field(1, plain, &same)].concat(),
+            field(1, plain, b"ab.py\0.dat"),
+        ] {
+            let r = with(plain, &extra);
+            assert!(r.findings.is_empty() && !complete(&r), "{:?} {extra:?} {:?}", String::from_utf8_lossy(plain), r.warnings);
+        }
+        // One of another plain name, of a later version or without a name.
+        for extra in [field(1, b"other", b"ab.py"), field(2, plain, b"ab.py"), field(1, plain, b"")] {
+            let r = with(plain, &extra);
+            assert!(complete(&r), "{:?}", r.warnings);
+        }
+    }
+}
+
+/// AX-1: two directories that name one member differently: it was read under
+/// the first name, and nothing said of the second.
+#[test]
+fn a_member_with_two_names_in_two_directories_is_counted() {
+    let data = b"import hashlib\nh = hashlib.md5(b'x')\n";
+    // Python goes by the size of the directory, Go by its offset. By the size
+    // the archive starts later, so that its offsets are less by as much.
+    let of = |first: &str, second: &str| {
+        let pad = local("pad.txt", &[b'x'; 200]);
+        // The local header agrees with the directory that is read first.
+        let local = local(second, data);
+        let by_offset = [central("pad.txt", &[b'x'; 200], 0), central(first, data, pad.len()), vec![0]].concat();
+        let by_size = central(second, data, pad.len() - by_offset.len());
+        let end = end(1, by_size.len(), pad.len() + local.len());
+        run("a.zip", &[&pad[..], &local, &by_offset, &by_size, &end].concat())
+    };
+    for (first, second) in [("ab.dat", "ab.py"), ("ab.py", "ab.dat")] {
+        let r = of(first, second);
+        assert!(r.warnings.iter().any(|w| w.contains("under the name that another directory")), "{first} {second}: {:?}", r.warnings);
+        assert!(!complete(&r));
+    }
+    let r = of("ab.py", "ab.py");
+    assert_eq!((r.findings.len(), r.warnings.len()), (1, 0), "{:?}", r.warnings);
 }
 
 // ---------------------------------------------------------- names of a tar
@@ -967,16 +1088,84 @@ fn a_file_with_another_name_is_not_said_to_be_deleted() {
     assert!(!complete(&r) && keys(&r)[0].notes.iter().all(|n| !n.contains("final file system")), "{:?}", keys(&r)[0].notes);
 }
 
+/// U3B-4: what most readers do not do hides nothing.
+#[test]
+fn what_not_every_reader_does_is_no_reason_for_a_note() {
+    let key = || file("etc/k.pem", KEY);
+    let link = |name: &str, kind: u8, target: &str| {
+        let mut h = member(name, kind, 0, b"");
+        h[157..157 + target.len()].copy_from_slice(target.as_bytes());
+        sum(&mut h);
+        h
+    };
+    // Behind the end-of-archive marker.
+    assert_eq!(hidden_notes(&[vec![key()], vec![file("a", b"x"), END.to_vec(), file("etc/.wh.k.pem", b"")]]), [false]);
+    // Two names that are not UTF-8.
+    let raw = |name: &[u8], data: &[u8]| {
+        let mut h = file("", data);
+        h[..name.len()].copy_from_slice(name);
+        sum(&mut h[..512]);
+        h
+    };
+    assert_eq!(hidden_notes(&[vec![raw(b"k\xff", KEY)], vec![raw(b".wh.k\xfe", b"")]]), [false]);
+    assert_eq!(hidden_notes(&[vec![raw(b"k\xff", KEY)], vec![raw(b".wh.k\xff", b"")]]), [true]);
+    // The key is stored in `real`; the link to it goes.
+    let stored = vec![link("link", b'2', "real"), file("link/k.pem", KEY)];
+    assert_eq!(hidden_notes(&[stored, vec![file(".wh.link", b"")]]), [false]);
+    // And a hard link through it keeps a file that is deleted.
+    let linked = vec![link("link", b'2', "etc"), key(), link("opt", b'1', "link/k.pem")];
+    assert_eq!(hidden_notes(&[linked, vec![file("etc/.wh.k.pem", b"")]]), [false]);
+}
+
+/// U3B-8: PEM text where no reader sees a file.
+#[test]
+fn a_key_in_the_headers_of_a_tar_or_a_gzip_stream_is_counted() {
+    let text = std::str::from_utf8(KEY).unwrap();
+    let mut padded = file("a.txt", b"x");
+    padded[600..600 + KEY.len()].copy_from_slice(KEY);
+    for members in
+        [vec![pax(b'x', "comment", text), file("a.txt", b"x")], vec![pax(b'g', "comment", text), file("a.txt", b"x")], vec![padded]]
+    {
+        let bytes = tar(&members);
+        for r in [run("a.tar", &bytes), run("a.tar.gz", &gz(&bytes)), image(&tar(&oci(&[&bytes])))] {
+            assert!(!complete(&r), "{:?}", r.warnings);
+        }
+        assert!(!complete(&image(&tar(&[oci(&[&tar(&[file("a", b"x")])]), members].concat()))));
+    }
+    let named = |b: flate2::GzBuilder, data: &[u8]| {
+        let mut e = b.write(Vec::new(), flate2::Compression::default());
+        e.write_all(data).unwrap();
+        e.finish().unwrap()
+    };
+    let new = flate2::GzBuilder::new;
+    for data in [&b"x = 1\n"[..], &tar(&[file("a.txt", b"x")])] {
+        for bytes in [named(new().comment(text), data), named(new().filename(text), data), named(new().extra(text), data)] {
+            assert!(!complete(&run("a.gz", &bytes)));
+        }
+    }
+    let plain = named(new().comment("a").filename("b.txt").extra("c"), &tar(&[file("a.txt", b"x")]));
+    assert!(complete(&run("a.tar.gz", &plain)));
+}
+
 /// `docker buildx` adds a manifest whose layers are JSON documents.
 #[test]
 fn an_attestation_is_read_as_a_document() {
     let layer = tar(&[file("k.pem", KEY)]);
     let statement = br#"{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://slsa.dev/provenance/v0.2"}"#;
-    let (one, two) = (oci_manifest(&[&layer]), oci_manifest(&[statement]));
+    // U3B-7: a list of all files is larger than the documents of the image.
+    let files = format!(r#"{{"files":[{}""]}}"#, "\"usr/share/doc/a/copyright\",".repeat(50_000)).into_bytes();
+    assert!(files.len() > 1024 * 1024);
+    for statement in [&statement[..], &files] {
+        attested(&layer, statement);
+    }
+}
+
+fn attested(layer: &[u8], statement: &[u8]) {
+    let (one, two) = (oci_manifest(&[layer]), oci_manifest(&[statement]));
     let members = |attestation: &[u8]| {
         vec![file("oci-layout", b"{\"imageLayoutVersion\":\"1.0.0\"}"), file("index.json", &index(&[&one, &two]))]
             .into_iter()
-            .chain([blob(&one), blob(&two), blob(&layer), blob(attestation)])
+            .chain([blob(&one), blob(&two), blob(layer), blob(attestation)])
             .collect::<Vec<_>>()
     };
     let r = image(&tar(&members(statement)));

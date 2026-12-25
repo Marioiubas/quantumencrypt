@@ -67,6 +67,7 @@ pub(crate) fn scan_behind(rel_path: &str, bytes: &[u8], claimed: Claimed, stats:
         Ok(walked) => {
             let mark = session.weighed;
             session.keep_weighed(&mut findings, walked.findings, mark);
+            stats.skipped_links_and_special += walked.links;
             scan_prefix(rel_path, &bytes[walked.prefix], stats, session, &mut findings);
             Some(Scanned { kind: KIND, findings })
         }
@@ -86,8 +87,7 @@ const MAX_PREFIXES: u32 = 4;
 /// rules for a file of its own: a start script, the stub of a self-extracting
 /// archive, another archive. What no rule reads is counted.
 fn scan_prefix(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut Session, out: &mut Vec<Finding>) {
-    // `JM`, version 1.0: all that a JMOD file of the JDK has before the zip.
-    if bytes.iter().all(|&b| b == 0) || bytes == b"JM\x01\0" {
+    if bytes.iter().all(|&b| b == 0) || bytes == archive::JMOD {
         return;
     }
     let len = bytes.len();
@@ -118,6 +118,7 @@ fn scan_prefix(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mu
     own.skipped_binary = 0;
     stats.suppressed += own.suppressed;
     stats.add_member_failures(&own);
+    stats.skipped_links_and_special += own.skipped_links_and_special;
     session.keep_weighed(out, found, mark);
 }
 
@@ -175,6 +176,7 @@ pub(crate) fn scan_member(member: Member, depth: u32, stats: &mut ScanStats, ses
     // (DA-6): before, these counts were dropped with `member_stats`.
     let stats_before = stats.runtime_selections.len();
     stats.add_member_failures(&member_stats);
+    stats.skipped_links_and_special += member_stats.skipped_links_and_special;
     let max = session.budget.limits().max_findings_per_artefact;
     session.cap(&mut stats.runtime_selections, session.budget.limits().max_findings.max(stats_before));
     let mut assets = std::mem::take(&mut session.ai_assets);

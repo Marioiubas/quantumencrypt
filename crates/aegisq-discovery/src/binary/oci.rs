@@ -42,23 +42,30 @@
 //! 64 KiB. GNU tar, Python and Go do not give a member the same name for every
 //! mix of these headers: where they differ, that is counted (`Names::resolve`),
 //! as is a NUL byte in a PAX name, where some of them end the name and others
-//! do not. A long name of GNU tar ends there for all. A PAX `size` record or an old GNU sparse member stops the walk with a warning
-//! (AegisQ would otherwise read the member's data at a different offset than
-//! other tar readers). Member names are labels only
+//! do not. A long name of GNU tar ends there for all. A PAX `size` record or an
+//! old GNU sparse member stops the walk with a warning (AegisQ would otherwise
+//! read the member's data at a different offset than other tar readers). What
+//! a header holds beside names, and what fills a block up, is searched for PEM
+//! headers only. A byte of a name that is not UTF-8 is kept apart from others
+//! ([`key`]). Member names are labels only
 //! (`image.tar!sha256:<layer>!etc/ssh/ssh_host_ed25519_key`), with control
 //! characters replaced and their length capped; they are never joined to a
 //! file-system path. Symbolic and hard links are recorded in the layer model
-//! (a link replaces what was at its path). A symbolic link is never followed.
+//! (a link replaces what was at its path). A symbolic link is not followed, but
+//! for the layers of a legacy `docker save`, which names a layer that two
+//! images share by a link; like a special file it is in the coverage of the
+//! scan as `link-or-special`.
 //! A hard link is a second name of a file in the archive: where that name
 //! leads to other rules than the file's own (`names.rs`), the file is read
 //! under it too, in a second pass over the stream and within the same budgets.
 //! A hard link to a file that is nowhere in the archive, or in no layer, is
-//! counted: extracting it would name a file that was there before. A layer
+//! counted: extracting it would name a file that was there before. So is one
+//! whose file hangs on a symbolic link. A layer
 //! that is a JSON document, such as an attestation, is scanned as a file.
 //!
 //! Each regular member is read up to the text-member cap (2 MiB), or the
 //! artefact cap (64 MiB) when its first bytes are an artefact's (a nested
-//! JAR, an executable, a tar), and goes through `jar::scan_member`: class
+//! JAR, an executable, a tar) or its last may be a zip's, and goes through `jar::scan_member`: class
 //! files, key stores by magic, and the rules for files on disk (so PEM keys,
 //! including `/etc/ssh/ssh_host_*_key`, are reported by header only, and
 //! nested JARs and ELF/PE files go through their modules). An image counts as
@@ -69,13 +76,14 @@
 //! later layer deletes (`.wh.<name>`, or `.wh..wh..opq` for a directory) or
 //! replaces is kept, with a note that the file is not in the final file
 //! system but still ships in its layer. There is no such note when a hard link
-//! keeps the file under another name, or when a layer was not read whole. AI
+//! keeps the file under another name, when a symbolic link may, or when a layer
+//! was not read whole. AI
 //! assets ([`scan_image_with_ai`], `aegisq scan --ai --image`) come from the
 //! same members through the same path, but get no such note yet.
 
 use super::archive::{self, clean, read_error, Claimed, Member, Warnings};
 use super::limits::RATIO_FLOOR;
-use super::names::{self, Again, Links, OtherName};
+use super::names::{self, Again, Kind, Links, OtherName, Unresolved};
 use super::{jar, sniff, ArtefactKind, Budget, LimitExceeded, Limits, Scanned, Session, SNIFF_BYTES};
 use crate::{ScanOptions, ScanResult, ScanStats};
 use aegisq_core::Finding;
@@ -87,6 +95,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::io::{self, Read};
 use std::ops::{Bound, Range};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Whether a tar or gzip file larger than the text size cap is read (see
 /// [`super::ArtefactKind::reads_large_files`]).
@@ -236,10 +245,10 @@ fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanRe
             return Err(not_image("it holds neither oci-layout and index.json nor manifest.json".into()));
         }
         index.report(&name, &mut session);
-        let src = Source::Tar { bytes: &tar, index };
+        let src = Source::Tar { bytes: &tar, index: Box::new(index) };
         let mut findings = scan_as_image(&name, &src, 1, &mut stats, &mut session).map_err(not_image)?;
         if let Source::Tar { index, .. } = &src {
-            let index = matches!(tar, Cow::Borrowed(_)).then_some(index);
+            let index = matches!(tar, Cow::Borrowed(_)).then_some(&**index);
             scan_beside(&name, &bytes, index, &mut stats, &mut session, &mut findings);
         }
         findings
@@ -271,6 +280,9 @@ fn inflate(name: &str, bytes: &[u8], session: &mut Session) -> Result<Vec<u8>, S
         }
         session.not_analysed(name, 1, format!("stopped: {}", read_error(&e)));
     }
+    if meter.pem.get() {
+        session.not_analysed(name, 1, PEM_IN_HEADERS);
+    }
     synced.map_err(|e| e.to_string())?;
     if out.len() as u64 > limits.max_artefact_bytes {
         return Err(format!("it decompresses past the {}-byte artefact cap", limits.max_artefact_bytes));
@@ -294,6 +306,14 @@ impl<'a> Gunzip<'a> {
     }
 }
 
+/// Whether `bytes`, which no reader gives as a file, have a PEM header.
+fn has_pem(bytes: &[u8]) -> bool {
+    bytes.windows(11).any(|w| w == b"-----BEGIN ")
+}
+
+/// The warning for one in the headers of an archive.
+const PEM_IN_HEADERS: &str = "a PEM header in the headers of the archive or between its members was not analysed";
+
 impl Read for Gunzip<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
@@ -303,6 +323,10 @@ impl Read for Gunzip<'_> {
             let n = member.read(buf)?;
             if n > 0 {
                 return Ok(n);
+            }
+            if let Some(header) = member.header() {
+                let parts = [header.filename(), header.comment(), header.extra()];
+                self.meter.pem.set(self.meter.pem.get() || parts.into_iter().flatten().any(has_pem));
             }
             let rest = self.member.take().map_or(&[][..], GzDecoder::into_inner);
             if rest.iter().all(|&b| b == 0) {
@@ -348,7 +372,7 @@ pub(crate) fn scan(kind: ArtefactKind, rel_path: &str, bytes: &[u8], stats: &mut
             return None;
         }
     };
-    let src = Source::Tar { bytes, index };
+    let src = Source::Tar { bytes, index: Box::new(index) };
     let format = if let Source::Tar { index, .. } = &src { detect(&index.members) } else { None };
     if let Some(format) = format {
         match scan_as_image(rel_path, &src, depth, stats, session) {
@@ -450,21 +474,22 @@ fn walk_members(archive: &str, stream: Stream<'_>, depth: u32, stats: &mut ScanS
     let mut findings = Vec::new();
     let unreported = session.unreported;
     let mut walked = walk_tar(archive, stream, false, 0, session, &mut |entry, session| {
+        stats.skipped_links_and_special += usize::from(entry.skipped);
         if let Some(bytes) = entry.bytes {
             jar::scan_member(Member { label: entry.label, bytes }, depth, stats, session, &mut findings);
         }
     });
-    if let Ok(TarWalk { links, absent, .. }) = &mut walked {
-        if !absent.is_empty() {
-            session.not_analysed(archive, absent.len(), absent_links(absent.len()));
+    if let Ok(TarWalk { links, .. }) = &mut walked {
+        for (n, why) in unread_links(&names::resolve(&mut [("".into(), &mut *links)])) {
+            session.not_analysed(archive, n, why);
         }
         if !links.again.is_empty() {
             let own = by_member(&findings);
             read_again(archive, stream, false, &links.again, session, &mut |other, target, bytes, session| {
-                let label = archive::member_label(archive, other.path.as_bytes());
+                let label = label_of(archive, &other.path);
                 let start = findings.len();
                 jar::scan_member(Member { label, bytes }, depth, stats, session, &mut findings);
-                keep_new(&mut findings, start, own.get(&format!("{archive}!{target}")), target);
+                keep_new(&mut findings, start, own.get(&label_of(archive, target)), target);
             });
         }
     }
@@ -534,6 +559,9 @@ struct Meter {
     max_ratio: u64,
     compressed: u64,
     tripped: Cell<Option<Trip>>,
+    /// The header of a gzip member has a name, a comment or an extra field
+    /// with a PEM header in it.
+    pem: Cell<bool>,
 }
 
 impl Meter {
@@ -543,7 +571,16 @@ impl Meter {
         let ratio_cap = compressed.map_or(u64::MAX, |c| c.saturating_mul(max_ratio).max(RATIO_FLOOR));
         let (left, cap) = budget.remaining();
         let (read, allow, tripped) = (Cell::new(0), Cell::new(left), Cell::new(None));
-        Meter { read, allow, budget: Cell::new(cap), ratio_cap, max_ratio, compressed: compressed.unwrap_or_default(), tripped }
+        Meter {
+            read,
+            allow,
+            budget: Cell::new(cap),
+            ratio_cap,
+            max_ratio,
+            compressed: compressed.unwrap_or_default(),
+            tripped,
+            pem: Cell::new(false),
+        }
     }
 
     /// Charge the budget for the bytes read since `charged`, then allow the
@@ -619,17 +656,6 @@ impl<R: Read> Read for Metered<'_, R> {
 
 // ------------------------------------------------------------ the tar walker
 
-/// What a tar entry is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EntryKind {
-    File,
-    Dir,
-    /// A symbolic or hard link: recorded, never followed.
-    Link,
-    /// A device or FIFO.
-    Other,
-}
-
 /// One entry of a tar, as handed to a walk's visitor.
 pub(crate) struct TarEntry {
     /// The entry's name without leading `/` and `./`, empty or `.` segments
@@ -642,12 +668,57 @@ pub(crate) struct TarEntry {
     /// What a hard link is another name of, as `path`; more than one where
     /// readers differ.
     pub links: Vec<String>,
+    /// A symbolic link, a hard link to one, or a device or FIFO: out of the
+    /// scan's scope, as on disk.
+    pub skipped: bool,
+    /// Most readers do not get as far as this entry.
+    pub after_end: bool,
+}
+
+/// A character for each byte from 0x80 on, of those that Unicode gives to
+/// nobody: for a name that is not UTF-8. See [`key`].
+const BYTES: u32 = 0x10_ff00;
+
+/// `raw` as text that differs for names that differ: with U+FFFD for every
+/// byte that is not UTF-8, two files of a Latin-1 archive were one, and a hard
+/// link to the first gave the second. [`shown`] is what people see of it.
+fn key(raw: &[u8]) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let byte = |b: &u8| char::from_u32(BYTES + u32::from(*b)).unwrap_or('\u{fffd}');
+    for chunk in raw.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            // One of these characters itself is taken apart, or it would be
+            // the key of another name.
+            match is_byte(c) {
+                true => out.extend(c.encode_utf8(&mut [0; 4]).as_bytes().iter().map(byte)),
+                false => out.push(c),
+            }
+        }
+        out.extend(chunk.invalid().iter().map(byte));
+    }
+    out
+}
+
+fn is_byte(c: char) -> bool {
+    u32::from(c) >= BYTES
+}
+
+/// A [`key`] as it is shown, and as the rules see it.
+fn shown(key: &str) -> Cow<'_, str> {
+    match key.contains(is_byte) {
+        true => Cow::Owned(key.chars().map(|c| if is_byte(c) { '\u{fffd}' } else { c }).collect()),
+        false => Cow::Borrowed(key),
+    }
+}
+
+/// The label of the member with the key `path`.
+fn label_of(archive: &str, path: &str) -> String {
+    archive::member_label(archive, shown(path).as_bytes())
 }
 
 /// The entry's name as a key: see [`TarEntry::path`].
 fn normalize(raw: &[u8]) -> String {
-    let name = String::from_utf8_lossy(raw);
-    name.split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/")
+    key(raw).split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/")
 }
 
 /// The records of a PAX extended header that matter here.
@@ -766,7 +837,7 @@ enum Next {
 /// An entry's header, with the long name or PAX path that came before it.
 struct Head {
     raw: Vec<u8>,
-    kind: EntryKind,
+    kind: Kind,
     /// Bytes of data to read through the [`TarReader`].
     size: u64,
     /// Something about this entry that was not analysed as a tar program
@@ -774,8 +845,11 @@ struct Head {
     not_analysed: Option<String>,
     /// The first entry after an end-of-archive marker.
     after_end: bool,
-    /// Of a hard link: its target, by each header that gives one.
+    /// Of a hard link: its target, by each header that gives one to some
+    /// reader.
     links: Vec<Vec<u8>>,
+    /// The target of a symbolic link.
+    symbolic: Option<Vec<u8>>,
 }
 
 /// A tar stream, one header at a time; between headers it reads as the
@@ -799,6 +873,8 @@ struct TarReader<R> {
     given: u64,
     /// An image layer: names are those that Go gives.
     layer: bool,
+    /// Something that is no member and no name has a PEM header in it.
+    pem: bool,
 }
 
 impl<R: Read> Read for TarReader<R> {
@@ -813,15 +889,19 @@ impl<R: Read> Read for TarReader<R> {
 
 impl<R: Read> TarReader<R> {
     fn new(inner: R, layer: bool) -> Self {
-        TarReader { inner, pos: 0, data: 0, padding: 0, started: false, ended: false, global: GlobalNames::default(), given: 0, layer }
+        let global = GlobalNames::default();
+        TarReader { inner, pos: 0, data: 0, padding: 0, started: false, ended: false, global, given: 0, layer, pem: false }
     }
 
     /// Read past what is left of the current member. `false`: the stream
     /// ends inside its data (the padding of the last member may be missing).
     fn skip_member(&mut self) -> io::Result<bool> {
         let (data, padding) = (std::mem::take(&mut self.data), std::mem::take(&mut self.padding));
-        let n = io::copy(&mut (&mut self.inner).take(data.saturating_add(padding)), &mut io::sink())?;
-        self.pos += n;
+        let n = io::copy(&mut (&mut self.inner).take(data), &mut io::sink())?;
+        let mut fill = Vec::new();
+        (&mut self.inner).take(padding).read_to_end(&mut fill)?;
+        self.pem |= has_pem(&fill);
+        self.pos += n + fill.len() as u64;
         Ok(n >= data)
     }
 
@@ -875,6 +955,8 @@ impl<R: Read> TarReader<R> {
     fn next_entry(&mut self, budget: &mut Budget) -> Next {
         let (mut names, mut link, mut sparse, mut sparse_name, mut nul) = (Names::default(), Vec::new(), false, None, false);
         let mut extended = false;
+        // A global header ends for Go what the headers before it say.
+        let mut link_cleared = false;
         loop {
             let was_ended = std::mem::take(&mut self.ended);
             let header = match self.header() {
@@ -931,6 +1013,7 @@ impl<R: Read> TarReader<R> {
                         names.long = Some(data);
                     }
                 } else {
+                    self.pem |= has_pem(&data);
                     let Some(records) = parse_pax(&data) else { return Next::Stop("stopped: a malformed PAX header".into()) };
                     // A size here moves every header after it, and readers
                     // differ on which entry it applies to.
@@ -948,6 +1031,7 @@ impl<R: Read> TarReader<R> {
                         self.global.link = records.link;
                         self.global.nul |= records.nul;
                         (names.go_long, names.go_pax) = (None, None);
+                        link_cleared = !link.is_empty();
                         continue;
                     }
                     names.first = names.first.or_else(|| records.path.clone());
@@ -985,25 +1069,26 @@ impl<R: Read> TarReader<R> {
             let not_analysed = not_analysed.or_else(|| {
                 (!same).then(|| "its extended headers give it a name that not all readers take: read under one of them".to_string())
             });
-            let links = if kind == b'1' {
+            // The header's own field has only the first 100 bytes of a target
+            // that an extended header gives, and is then of no interest to
+            // any reader: that made a link to nothing of it.
+            let given = link.iter().any(|l| !l.is_empty());
+            if !given || link_cleared || self.global.link.is_some() || link.iter().any(Vec::is_empty) {
                 link.extend(self.global.link.clone());
-                link.extend(header.link_name_bytes().map(Cow::into_owned));
-                if link.is_empty() {
-                    link.push(Vec::new());
-                }
-                link
-            } else {
-                Vec::new()
-            };
+                link.push(header.link_name_bytes().map(Cow::into_owned).unwrap_or_default());
+            }
+            let symbolic = (kind == b'2').then(|| link.iter().find(|l| !l.is_empty()).cloned()).flatten();
+            let links = if kind == b'1' { link } else { Vec::new() };
             return Next::Entry(Head {
                 raw: sparse_name.unwrap_or(name),
                 links,
+                symbolic,
                 // POSIX: a type that is not known is read as a regular file.
                 kind: match kind {
-                    b'1' | b'2' => EntryKind::Link,
-                    b'5' => EntryKind::Dir,
-                    b'3' | b'4' | b'6' => EntryKind::Other,
-                    _ => EntryKind::File,
+                    b'1' | b'2' => Kind::SymbolicLink,
+                    b'5' => Kind::Dir,
+                    b'3' | b'4' | b'6' => Kind::Special,
+                    _ => Kind::File,
                 },
                 size: self.data,
                 not_analysed,
@@ -1023,8 +1108,9 @@ enum MemberData {
 }
 
 /// Read a member of `size` bytes: its first bytes, then the rest when it is
-/// within the text-member cap, or within the artefact cap when its first
-/// bytes are an artefact's.
+/// within the text-member cap, or within the artefact cap when its first bytes
+/// are an artefact's, or its last ones those of a zip archive (a JAR behind a
+/// start script).
 fn read_member(entry: &mut impl Read, size: u64, limits: &Limits) -> io::Result<MemberData> {
     if size > limits.max_artefact_bytes {
         return Ok(MemberData::OverArtefactCap(size));
@@ -1032,25 +1118,24 @@ fn read_member(entry: &mut impl Read, size: u64, limits: &Limits) -> io::Result<
     let head = usize::try_from(size).map_or(SNIFF_BYTES, |s| s.min(SNIFF_BYTES));
     let mut bytes = vec![0u8; head];
     entry.read_exact(&mut bytes)?;
-    let cap = if sniff(&bytes).is_some() { limits.max_artefact_bytes } else { limits.max_text_member_bytes };
-    if size > cap {
-        return Ok(MemberData::OverTextCap);
+    let large = size > limits.max_text_member_bytes && sniff(&bytes).is_none();
+    let read = entry.read_to_end(&mut bytes);
+    let whole = bytes.len() as u64 == size;
+    match read {
+        // Where the data ends is for the next header to say.
+        _ if large && !(whole && archive::may_end_as_zip(&bytes)) => Ok(MemberData::OverTextCap),
+        Ok(_) if whole => Ok(MemberData::Read(bytes)),
+        Ok(_) => Err(io::ErrorKind::UnexpectedEof.into()),
+        Err(e) => Err(e),
     }
-    entry.read_to_end(&mut bytes)?;
-    if (bytes.len() as u64) < size {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    Ok(MemberData::Read(bytes))
 }
 
 /// What [`walk_tar`] leaves to its caller.
 struct TarWalk {
     /// Every entry was read, each under the name that every reader gives it.
     whole: bool,
-    /// What the hard links are to.
+    /// What the hard links are to, as far as this tar says.
     links: Links,
-    /// Those to a file that is not in this tar: the link and its target.
-    absent: Vec<(String, String)>,
 }
 
 /// Walk the tar `stream`, labelled `archive`, and hand every entry
@@ -1087,7 +1172,7 @@ fn walk_tar(
         };
         let path = normalize(&head.raw);
         // An entry without a name still has its data scanned.
-        let label = archive::member_label(archive, if path.is_empty() { b"(unnamed)" } else { path.as_bytes() });
+        let label = label_of(archive, if path.is_empty() { "(unnamed)" } else { &path });
         if head.after_end {
             warnings.warn(session, archive, AFTER_END);
         }
@@ -1095,18 +1180,14 @@ fn walk_tar(
             warnings.skip(session, &label, 1, why);
             whole = false;
         }
-        if !archive::keeps_file_name(path.as_bytes()) {
+        if !archive::keeps_file_name(shown(&path).as_bytes()) {
             warnings.skip(session, &label, 1, archive::NAME_NOT_KEPT);
         }
         let targets: Vec<String> = head.links.iter().map(|l| normalize(l)).collect();
-        if targets.is_empty() {
-            links.entry(entries, &path, head.kind == EntryKind::File);
-        } else {
-            links.link(&path, &targets);
-        }
+        let skipped = links.add(entries, &path, head.kind, &targets);
         entries += 1;
         let mut bytes = None;
-        let holds = head.kind == EntryKind::File && (!path.is_empty() || head.size > 0);
+        let holds = head.kind == Kind::File && (!path.is_empty() || head.size > 0);
         if holds && session.full {
             left += 1;
         } else if holds {
@@ -1126,7 +1207,7 @@ fn walk_tar(
             break Some(e.to_string());
         }
         let warned = session.warnings.len();
-        visit(TarEntry { path, label, bytes, links: targets }, session);
+        visit(TarEntry { path, label, bytes, links: targets, skipped, after_end: head.after_end }, session);
         warnings.absorb(session, warned);
         if let Err(e) = meter.sync(&mut charged, &mut session.budget) {
             break Some(e.to_string());
@@ -1150,12 +1231,11 @@ fn walk_tar(
     if left > 0 {
         warnings.skip(session, archive, left, format!("{left} {}", archive::NOT_NEEDED));
     }
-    if links.over > 0 {
-        warnings.skip(session, archive, links.over, format!("{} hard links were not looked at: there are too many names", links.over));
+    if tar.pem || meter.pem.get() {
+        warnings.skip(session, archive, 1, PEM_IN_HEADERS);
     }
     warnings.finish(session, archive);
-    let absent = links.close();
-    Ok(TarWalk { whole, links, absent })
+    Ok(TarWalk { whole, links })
 }
 
 /// What is done with a member under another name: the name, that of the member,
@@ -1191,7 +1271,7 @@ fn read_again(archive: &str, stream: Stream<'_>, layer: bool, again: &Again, ses
             }
             Err(e) => break meter.reason().unwrap_or_else(|| read_error(&e).into()),
         };
-        let path = archive::member_label("", normalize(&head.raw).as_bytes());
+        let path = normalize(&head.raw);
         for name in names.values() {
             if session.full {
                 break 'entries "the artefact is at its cap on findings".into();
@@ -1201,7 +1281,7 @@ fn read_again(archive: &str, stream: Stream<'_>, layer: bool, again: &Again, ses
             }
             left -= 1;
             let warned = session.warnings.len();
-            visit(name, &path[1..], bytes.clone(), session);
+            visit(name, &path, bytes.clone(), session);
             warnings.absorb(session, warned);
         }
     };
@@ -1228,14 +1308,21 @@ fn keep_new(findings: &mut Vec<Finding>, start: usize, own: Option<&Vec<usize>>,
     let known: BTreeSet<_> = own.into_iter().flatten().filter_map(|&i| findings.get(i)).map(what).collect();
     let added = findings.split_off(start);
     findings.extend(added.into_iter().filter(|f| !known.contains(&what(f))).map(|mut f| {
-        f.notes.push(format!("a hard link to {target}, whose name leads to other rules"));
+        f.notes.push(format!("a hard link to {}, whose name leads to other rules", &label_of("", target)[1..]));
         f
     }));
 }
 
-/// The warning for hard links to a file that is nowhere.
-fn absent_links(n: usize) -> String {
-    format!("{n} hard links to files that are not in the archive were not analysed")
+/// The warnings for hard links whose file was not read under their names, or
+/// may not have been, with how many each is for.
+fn unread_links(links: &Unresolved) -> Vec<(usize, String)> {
+    let Unresolved { absent, unclear, over } = *links;
+    let all = [
+        (absent, format!("{absent} hard links to files that are not in the archive were not analysed")),
+        (unclear, format!("{unclear} hard links whose file depends on symbolic links or on .. were not read by the rules for their names")),
+        (over, format!("{over} hard links were not looked at: there are too many names")),
+    ];
+    all.into_iter().filter(|(n, _)| *n > 0).collect()
 }
 
 /// The warning for entries behind an end-of-archive marker, which are read.
@@ -1244,6 +1331,7 @@ const AFTER_END: &str = "entries after the end-of-archive marker were scanned to
 /// The regular members of an in-memory tar, without reading their data (for
 /// an image tarball's blobs). Entries are capped as in a walk (on a budget of
 /// its own, so a later walk is not charged twice).
+#[derive(Default)]
 struct TarIndex {
     /// Every regular member, in archive order.
     files: Vec<(String, Range<usize>)>,
@@ -1257,6 +1345,10 @@ struct TarIndex {
     /// Hard links, whose names are in `members` too; those of `files` that
     /// they give another name are known by their place there.
     links: Links,
+    /// Symbolic links and what they are to, as it is written.
+    symbolic: BTreeMap<String, String>,
+    /// Devices and FIFOs, and hard links to them or to symbolic links.
+    special: usize,
 }
 
 impl TarIndex {
@@ -1273,31 +1365,57 @@ impl TarIndex {
 
     /// At the end of the tar: what is known of the links that came too early.
     fn close(mut self) -> TarIndex {
-        let early = self.links.early();
-        let absent = self.links.close();
-        for path in early {
-            if let Some(file) = self.links.file(&path) {
-                self.members.entry(path).or_insert_with(|| self.files[file].1.clone());
+        self.notes.extend(unread_links(&names::resolve(&mut [("".into(), &mut self.links)])));
+        for path in self.links.early() {
+            if let Some((_, range)) = self.links.file(path).and_then(|file| self.files.get(file)) {
+                self.members.entry(path.to_string()).or_insert_with(|| range.clone());
             }
         }
-        if !absent.is_empty() {
-            self.notes.push((absent.len(), absent_links(absent.len())));
-        }
         self
+    }
+
+    /// The member that `path` is, or that the symbolic link there leads to.
+    fn follow(&self, path: &str) -> Option<String> {
+        const MAX_STEPS: usize = 8;
+        let mut path = path.to_string();
+        for _ in 0..MAX_STEPS {
+            if self.members.contains_key(&path) {
+                return Some(path);
+            }
+            let target = self.symbolic.get(&path)?;
+            let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+            if target.starts_with('/') {
+                return None;
+            }
+            for part in target.split('/').filter(|p| !p.is_empty() && *p != ".") {
+                match part {
+                    ".." => _ = parts.pop()?,
+                    _ => parts.push(part),
+                }
+            }
+            path = parts.join("/");
+        }
+        None
     }
 }
 
 fn index_tar(bytes: &[u8], limits: &Limits) -> Result<TarIndex, String> {
     let mut budget = Budget::new(*limits);
     let mut tar = TarReader::new(bytes, false);
-    let mut index = TarIndex { files: Vec::new(), members: BTreeMap::new(), notes: Vec::new(), stopped: None, links: Links::default() };
+    let mut index = TarIndex::default();
     loop {
-        let head = match tar.next_entry(&mut budget) {
+        let next = tar.next_entry(&mut budget);
+        let head = match next {
             Next::Entry(head) => head,
-            Next::End => return Ok(index.close()),
             Next::NotTar(why) => return Err(why),
-            Next::Stop(why) => {
-                index.stopped = Some(why);
+            Next::End | Next::Stop(_) => {
+                if let Next::Stop(why) = next {
+                    index.stopped = Some(why);
+                }
+                if tar.pem {
+                    index.notes.push((1, PEM_IN_HEADERS.to_string()));
+                }
                 return Ok(index.close());
             }
         };
@@ -1308,20 +1426,24 @@ fn index_tar(bytes: &[u8], limits: &Limits) -> Result<TarIndex, String> {
         // A member that runs past the end is what the next header reports.
         let start = usize::try_from(tar.pos).unwrap_or(usize::MAX);
         let end = usize::try_from(head.size).ok().and_then(|len| start.checked_add(len)).filter(|&end| end <= bytes.len());
-        if let Some(end) = end.filter(|_| head.kind == EntryKind::File) {
-            let path = normalize(&head.raw);
+        let path = normalize(&head.raw);
+        let targets: Vec<String> = head.links.iter().map(|l| normalize(l)).collect();
+        let is_file = end.is_some() && targets.is_empty() && head.kind == Kind::File;
+        // One that runs past the end is no file.
+        let kind = if head.kind == Kind::File && !is_file { Kind::Special } else { head.kind };
+        let skipped = index.links.add(index.files.len(), &path, kind, &targets);
+        index.members.remove(&path);
+        index.symbolic.remove(&path);
+        if let Some(target) = &head.symbolic {
+            index.symbolic.insert(path, key(target));
+        } else if let Some(end) = end.filter(|_| is_file) {
             index.members.insert(path.clone(), start..end);
-            index.links.entry(index.files.len(), &path, true);
             index.files.push((path, start..end));
-        } else if !head.links.is_empty() {
-            let path = normalize(&head.raw);
-            index.links.link(&path, &head.links.iter().map(|l| normalize(l)).collect::<Vec<_>>());
-            match index.links.file(&path) {
-                Some(file) => _ = index.members.insert(path, index.files[file].1.clone()),
-                None => _ = index.members.remove(&path),
-            }
         } else {
-            index.links.entry(usize::MAX, &normalize(&head.raw), false);
+            index.special += usize::from(skipped && kind == head.kind);
+            if let Some((_, range)) = index.links.file(&path).and_then(|file| index.files.get(file)) {
+                index.members.insert(path, range.clone());
+            }
         }
     }
 }
@@ -1350,7 +1472,7 @@ fn detect(members: &BTreeMap<String, Range<usize>>) -> Option<Format> {
 enum Source<'a> {
     Tar {
         bytes: &'a [u8],
-        index: TarIndex,
+        index: Box<TarIndex>,
     },
     /// The layout directory, by handle: every file is opened through it.
     Dir(cap_std::fs::Dir),
@@ -1372,6 +1494,15 @@ impl<'a> Source<'a> {
                 Ok(Cow::Borrowed(&bytes[range.clone()]))
             }
             Source::Dir(root) => read_layout_file(root, path, cap).map(Cow::Owned),
+        }
+    }
+
+    /// Where the file at `path` is, if a symbolic link in a tarball leads
+    /// there. In a directory none is followed.
+    fn follow(&self, path: String) -> String {
+        match self {
+            Source::Tar { index, .. } => index.follow(&path).unwrap_or(path),
+            Source::Dir(_) => path,
         }
     }
 
@@ -1635,11 +1766,14 @@ fn docker_layers(src: &Source, image: &str, session: &mut Session, warnings: &mu
             // A control character would reach the warnings and finding
             // locations this path is written to, and with a `:` or `!` the
             // path could pass there for a checked digest or for a member.
-            let plain = !path.contains(|c: char| c == ':' || archive::unprintable(c));
+            let plain = !path.contains(|c: char| c == ':' || is_byte(c) || archive::unprintable(c));
             if path.is_empty() || path.len() > MAX_LAYER_PATH || path.split('/').any(|p| p == "..") || !plain {
                 warnings.skip(session, image, 1, "skipped a layer whose path is not a plain relative name");
                 continue;
             }
+            // Old versions of Docker have a layer that several images share
+            // in the archive once, with symbolic links to it.
+            let path = src.follow(path);
             let label = path
                 .strip_prefix("blobs/")
                 .and_then(|rest| rest.split_once('/'))
@@ -1730,9 +1864,8 @@ struct ReadLayer {
     effects: Vec<Effect>,
     /// Hard links: a name, and the name it is another one of.
     links: Vec<(String, String)>,
-    /// What the names in it are of, and the links to files of other layers.
+    /// What the names in it are of.
     names: Links,
-    absent: Vec<(String, String)>,
     /// Every entry was read: of one that was not, nothing is known of what it
     /// hides or brings back.
     whole: bool,
@@ -1790,8 +1923,12 @@ fn scan_layers(
         }
         let label = format!("{image}!{}", done.label);
         let mut seen = HashSet::new();
+        let mut unread = false;
         let walked = walk_layer(&label, &blob, link_bytes, session, &mut |entry, session| {
-            let TarEntry { path, label, bytes, links } = entry;
+            let TarEntry { path, label, bytes, links, skipped, after_end } = entry;
+            stats.skipped_links_and_special += usize::from(skipped);
+            // What such an entry hides or brings back depends on the reader.
+            unread |= after_end;
             if !path.is_empty() && effect_bytes < MAX_EFFECT_BYTES {
                 let effect = Effect::of(&path);
                 if !seen.contains(&effect) {
@@ -1819,7 +1956,7 @@ fn scan_layers(
         match walked {
             Ok(walk) => {
                 link_bytes = link_bytes.max(walk.links.bytes);
-                (done.whole, done.names, done.absent) = (walk.whole, walk.links, walk.absent);
+                (done.whole, done.names) = (walk.whole && !unread, walk.links);
             }
             // An attestation (`docker buildx`): a JSON document that a
             // manifest lists as a layer, and no reader unpacks.
@@ -1851,8 +1988,8 @@ fn scan_layers(
 }
 
 /// Scan the files that hard links in the layers give a name with other rules,
-/// under that name: files of the same layer, and of any other for a link that
-/// its own layer has no file for.
+/// under that name: files of the same layer, and of all for a link that came
+/// before any of its target's name.
 #[allow(clippy::too_many_arguments)]
 fn scan_links(
     image: &str,
@@ -1864,11 +2001,9 @@ fn scan_links(
     warnings: &mut Warnings,
     findings: &mut Vec<Finding>,
 ) {
-    let absent: Vec<(String, Vec<(String, String)>)> =
-        read.iter_mut().filter(|(_, l)| !l.absent.is_empty()).map(|(id, l)| (id.clone(), std::mem::take(&mut l.absent))).collect();
-    let missing = names::across(&absent, read.values_mut().map(|l| &mut l.names));
-    if missing > 0 {
-        warnings.skip(session, image, missing, absent_links(missing));
+    let mut layers: Vec<(Rc<str>, &mut Links)> = read.iter_mut().map(|(id, l)| (id.as_str().into(), &mut l.names)).collect();
+    for (n, why) in unread_links(&names::resolve(&mut layers)) {
+        warnings.skip(session, image, n, why);
     }
     let again: Vec<(String, Again)> = read
         .iter_mut()
@@ -1891,28 +2026,29 @@ fn scan_links(
             }
         };
         read_again(&own, Stream::of(&blob), true, &again, session, &mut |other, target, bytes, session| {
-            let layer = other.layer.as_ref().unwrap_or(&id);
-            let member = Member { label: archive::member_label(&label(read, layer), other.path.as_bytes()), bytes };
+            let layer = other.layer.as_deref().unwrap_or(&id);
+            let member = Member { label: label_of(&label(read, layer), &other.path), bytes };
             let start = findings.len();
             jar::scan_member(member, depth, stats, session, findings);
-            keep_new(findings, start, found.get(&format!("{own}!{target}")), target);
+            keep_new(findings, start, found.get(&label_of(&own, target)), target);
             if let Some(layer) = read.get_mut(layer).filter(|_| findings.len() > start) {
-                layer.found.push((other.path.clone(), start..findings.len()));
+                layer.found.push((other.path.to_string(), start..findings.len()));
             }
         });
     }
 }
 
-/// Whether a layer's blob is a JSON document.
+/// Whether a layer's blob is a JSON document, of any size: a list of all the
+/// files in an image has megabytes. It is then scanned as a file, within the
+/// cap on those.
 fn is_document(blob: &[u8]) -> bool {
-    blob.len() as u64 <= MAX_JSON_BYTES
-        && blob.trim_ascii_start().starts_with(b"{")
-        && serde_json::from_slice::<serde::de::IgnoredAny>(blob).is_ok()
+    blob.trim_ascii_start().starts_with(b"{") && serde_json::from_slice::<serde::de::IgnoredAny>(blob).is_ok()
 }
 
 /// Note each finding whose file is in the final file system of no image that
 /// has its layer: under no name, as a hard link gives a file another one, and
-/// only where every layer was read.
+/// only where every layer was read. Of a file whose path goes through a
+/// symbolic link nothing is said: it is under another path as well.
 fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>, documents: &BTreeSet<String>, findings: &mut [Finding]) {
     // Most entries hide nothing that was found: drop them once, before the
     // layers are applied image by image.
@@ -1922,7 +2058,12 @@ fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>,
     for layer in read.values_mut() {
         layer.effects.retain(|e| e.hidden(&names).next().is_some());
     }
+    let symbolic = names::Symbolic::of(read.values().map(|l| &l.names));
+    for layer in read.values_mut() {
+        layer.whole &= !layer.links.iter().any(|(_, target)| symbolic.redirects(target));
+    }
     let read = &*read;
+    let mut shown: BTreeSet<usize> = BTreeSet::new();
     // A file: where the findings in what one layer has under one name are.
     let mut files: Vec<(&ReadLayer, Vec<Range<usize>>)> = Vec::new();
     let mut files_of: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
@@ -1931,12 +2072,14 @@ fn note_hidden(images: &[Vec<LayerRef>], read: &mut BTreeMap<String, ReadLayer>,
         for (path, range) in &layer.found {
             let file = *own.entry(path).or_insert_with(|| {
                 files.push((layer, Vec::new()));
+                if symbolic.redirects(path) {
+                    shown.insert(files.len() - 1);
+                }
                 files.len() - 1
             });
             files[file].1.push(range.clone());
         }
     }
-    let mut shown: BTreeSet<usize> = BTreeSet::new();
     let mut hidden: BTreeMap<usize, String> = BTreeMap::new();
     for image in images {
         let layers = || image.iter().filter(|l| !documents.contains(&l.path));
@@ -2000,9 +2143,10 @@ fn scan_rest(
 ) {
     let limits = *session.budget.limits();
     let mut warnings = Warnings::default();
+    let mut links = 0;
     // `false`: the scan's budget is used up.
     let mut scan = |path: &str, data: Result<MemberData, String>, session: &mut Session| -> bool {
-        let label = archive::member_label(image, path.as_bytes());
+        let label = label_of(image, path);
         let why = match data {
             Ok(MemberData::Read(bytes)) => {
                 if matches!(src, Source::Dir(_)) {
@@ -2026,6 +2170,8 @@ fn scan_rest(
     };
     match src {
         Source::Tar { bytes, index } => {
+            // A symbolic link to a member gives nothing that is not read.
+            links = index.special + index.symbolic.keys().filter(|path| index.follow(path).is_none()).count();
             let read: BTreeSet<usize> = layers.keys().filter_map(|path| index.members.get(path)).map(|r| r.start).collect();
             for (path, range) in index.files.iter().filter(|(_, r)| !read.contains(&r.start)) {
                 let mut data = &bytes[range.clone()];
@@ -2050,7 +2196,7 @@ fn scan_rest(
             let listed = list_layout(root, "", 0, &mut session.budget, &mut files);
             for path in files.iter().filter(|p| !layers.contains_key(*p)) {
                 let data = read_layout_file(root, path, limits.max_artefact_bytes).map(|b| match sniff(&b) {
-                    None if b.len() as u64 > limits.max_text_member_bytes => MemberData::OverTextCap,
+                    None if b.len() as u64 > limits.max_text_member_bytes && !archive::may_end_as_zip(&b) => MemberData::OverTextCap,
                     _ => MemberData::Read(b),
                 });
                 if !scan(path, data, session) {
@@ -2063,6 +2209,7 @@ fn scan_rest(
         }
     }
     warnings.finish(session, image);
+    stats.skipped_links_and_special += links;
 }
 
 /// The names of the files under `dir`, `prefix` below the layout's root, each
@@ -2125,7 +2272,7 @@ fn walk_layer(
         return Err("zstd-compressed layers are not supported".into());
     }
     if blob.iter().all(|&b| b == 0) {
-        return Ok(TarWalk { whole: true, links: Links::default(), absent: Vec::new() });
+        return Ok(TarWalk { whole: true, links: Links::default() });
     }
     let stream = Stream::of(blob);
     let what = if stream.compressed().is_some() { "gzip-compressed tar" } else { "tar" };

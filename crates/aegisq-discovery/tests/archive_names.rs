@@ -477,3 +477,216 @@ fn a_large_jar_behind_a_start_script_is_read() {
     let r = run("a.jar", &[b"#!/bin/sh\n".to_vec(), b"h = hashlib.md5(b)\n".repeat(200_000), jar].concat());
     assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], false), "{:?}", r.warnings);
 }
+
+// ------------------------------------------- links that say less than it seems
+
+/// `member` with a name and a target that are not UTF-8.
+fn latin1(name: &[u8], kind: u8, link: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut m = member("", kind, "", data);
+    m[..name.len()].copy_from_slice(name);
+    m[157..157 + link.len()].copy_from_slice(link);
+    m[148..156].fill(b' ');
+    let sum: u32 = m[..512].iter().map(|&b| u32::from(b)).sum();
+    m[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    m
+}
+
+fn symlink(name: &str, target: &str) -> Vec<u8> {
+    member(name, b'2', target, b"")
+}
+
+/// The members as a tar, compressed, and as the only layer of an image.
+fn everywhere(members: &[Vec<u8>]) -> [ScanResult; 3] {
+    let bytes = tar(members);
+    [run("a.tar", &bytes), run("a.tar.gz", &gz(&bytes)), image(&[&bytes])]
+}
+
+/// U3A-2: an extractor makes a link when it meets it, to the file that is
+/// there: that of the layer below, although the link's own layer has one of the
+/// same name behind it.
+#[test]
+fn a_link_before_a_file_of_its_targets_name_is_to_the_file_below() {
+    let below = tar(&[file("s.dat", PYTHON)]);
+    let later = tar(&[hard("ab.py", "s.dat"), file("s.dat", b"nothing")]);
+    let r = image(&[&below, &later]);
+    assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], true), "{:?}", r.warnings);
+    // The one behind it is read under the name as well.
+    let r = image(&[&tar(&[file("s.dat", b"nothing")]), &tar(&[hard("ab.py", "s.dat"), file("s.dat", PYTHON)])]);
+    assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], true), "{:?}", r.warnings);
+    // A link to such a link, in its own layer and in one above.
+    let chain = tar(&[hard("t.dat", "s.dat"), hard("ab.py", "t.dat"), file("s.dat", b"nothing")]);
+    let r = image(&[&below, &chain]);
+    assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], true), "{:?}", r.warnings);
+    let r = image(&[&below, &tar(&[hard("t.dat", "s.dat")]), &tar(&[hard("ab.py", "t.dat")])]);
+    assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], true), "{:?}", r.warnings);
+}
+
+/// U3B-3 a: two names that are not UTF-8 are two names, and that of a
+/// character which stands for such a byte here is another one.
+#[test]
+fn names_that_are_not_utf_8_are_told_apart() {
+    let code = |md5: bool| if md5 { PYTHON } else { b"nothing" };
+    for (one, other) in [(&b"k\xe9"[..], &b"k\xe8"[..]), (b"k\xe9", "k\u{fffd}".as_bytes()), (b"k\xe9", "k\u{10ffe9}".as_bytes())] {
+        for (first, target) in [(true, one), (false, other)] {
+            let members =
+                [latin1(one, b'0', b"", code(first)), latin1(other, b'0', b"", code(!first)), latin1(b"ab.py", b'1', target, b"")];
+            for r in everywhere(&members) {
+                assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], true), "{one:?} {other:?} {:?}", r.warnings);
+                let notes = &r.findings[0].notes;
+                assert!(notes.iter().all(|n| !n.contains(|c: char| u32::from(c) >= 0x10_0000)), "{notes:?}");
+            }
+        }
+    }
+    // The label has one mark for each such byte.
+    let r = run("a.tar", &tar(&[latin1(b"\xe9.py", b'0', b"", PYTHON)]));
+    assert_eq!(places(&r), ["\u{fffd}.py"]);
+}
+
+/// U3B-3 b: a file or a link in the place of a directory takes away what was
+/// below it.
+#[test]
+fn what_was_below_a_replaced_directory_is_gone() {
+    for replaced in [file("d", b"x"), symlink("d", "e"), hard("d", "f")] {
+        let members = [file("f", b"x"), file("d/s.dat", PYTHON), replaced, hard("ab.py", "d/s.dat")];
+        for r in everywhere(&members) {
+            assert!(!complete(&r), "{:?}", r.warnings);
+        }
+    }
+    // A directory once more changes nothing.
+    let members = [file("d/s.dat", PYTHON), member("d/", b'5', "", b""), hard("ab.py", "d/s.dat")];
+    for r in everywhere(&members) {
+        assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], true), "{:?}", r.warnings);
+    }
+}
+
+/// U3B-3 c: which file it is depends on a symbolic link on the way.
+#[test]
+fn a_link_through_a_symbolic_link_is_counted() {
+    let real = file("real/s.dat", PYTHON);
+    let through = [symlink("link", "real"), real.clone(), hard("ab.py", "link/s.dat")];
+    // `link/s.dat` is stored as `real/s.dat`, in the place of the first one.
+    let moved = [symlink("link", "real"), file("real/s.dat", b"nothing"), file("link/s.dat", PYTHON), hard("ab.py", "real/s.dat")];
+    let dots = [real, file("x/s.dat", b"nothing"), hard("ab.py", "x/../real/s.dat")];
+    for members in [&through[..], &moved, &dots] {
+        for r in everywhere(members) {
+            assert!(!complete(&r), "{:?}", r.warnings);
+        }
+    }
+    // With the symbolic link in the layer below.
+    let r = image(&[&tar(&through[..2]), &tar(&through[2..])]);
+    assert!(!complete(&r), "{:?}", r.warnings);
+    // A name with the same rules has them applied already.
+    for r in everywhere(&[symlink("link", "real"), file("real/ab.py", PYTHON), file("link/ab.py", PYTHON), hard("cd.py", "real/ab.py")]) {
+        assert!(complete(&r), "{:?}", r.warnings);
+    }
+}
+
+/// The header has only the first 100 bytes of a longer target: that is no
+/// second target, and none that is missing. GNU tar, Python and Go write it.
+#[test]
+fn a_hard_link_to_a_long_name_is_complete() {
+    let name = format!("{}/{}/s.dat", "d".repeat(60), "e".repeat(60));
+    let gnu = |kind: u8, name: &str| member("././@LongLink", kind, "", format!("{name}\0").as_bytes());
+    let cut = |kind: u8, data: &[u8]| member(&name[..100], kind, "", data);
+    let link = || hard("ab.py", &name[..100]);
+    for members in [
+        [gnu(b'L', &name), cut(b'0', PYTHON), gnu(b'K', &name), link()],
+        [pax("path", &name), cut(b'0', PYTHON), pax("linkpath", &name), link()],
+    ] {
+        for r in everywhere(&members) {
+            assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], true), "{:?}", r.warnings);
+        }
+    }
+}
+
+/// U3A-3: links and special files are out of scope in an archive as on disk,
+/// and said to be so.
+#[test]
+fn links_and_special_files_in_archives_are_in_the_coverage() {
+    let members = [file("s.dat", b"x"), symlink("ab.py", "s.dat"), hard("b", "ab.py"), member("fifo", b'6', "", b"")];
+    let bytes = tar(&members);
+    let mut jar = zip(&[("ab.py", b"s.dat")]);
+    let at = jar.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    (jar[at + 5], jar[at + 41]) = (3, 0xa1);
+    let cases = [
+        (run("a.tar", &bytes), 3),
+        (run("a.tar.gz", &gz(&bytes)), 3),
+        (run("a.jar", &zip(&[("x.tar", &bytes)])), 3),
+        (image(&[&bytes]), 3),
+        (image(&[&tar(&[file("x.tar", &bytes)])]), 3),
+        (image_of(&tar(&[oci(&[&tar(&[file("a", b"x")])]), members.to_vec()].concat())), 3 - 1),
+        (run("a.zip", &jar), 1),
+        (run("a.tar", &tar(&[file("a.zip", &jar)])), 1),
+    ];
+    for (i, (r, n)) in cases.iter().enumerate() {
+        assert_eq!((r.stats.skipped_links_and_special, complete(r)), (*n, true), "{i} {:?}", r.warnings);
+        assert!(r.stats.coverage_gaps().iter().any(|g| g.kind == "link-or-special"), "{i}");
+    }
+}
+
+/// U3A-4: the JAR behind a start script of the test above, as a member.
+#[test]
+fn a_large_jar_behind_a_start_script_is_read_as_a_member() {
+    let mut noise = vec![0u8];
+    let mut x = 7u64;
+    while noise.len() < 2_500_000 {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        noise.extend_from_slice(&x.to_le_bytes());
+    }
+    let script = b"#!/bin/bash\nexec java -jar \"$0\" \"$@\"\n";
+    let boot = [&script[..], &zip(&[("ab.py", PYTHON), ("noise.bin", &noise[..1_400_000]), ("more.bin", &noise[..1_300_000])])].concat();
+    let layer = tar(&[file("app.jar", &boot)]);
+    // In a layer under two names, and beside the layers.
+    let linked = tar(&[file("app", &boot), hard("app.jar", "app")]);
+    let beside = image_of(&tar(&[oci(&[&tar(&[file("a", b"x")])]), vec![file("app.jar", &boot)]].concat()));
+    let packed = |method: zip::CompressionMethod| {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        z.start_file("app.jar", zip::write::SimpleFileOptions::default().compression_method(method)).unwrap();
+        z.write_all(&boot).unwrap();
+        z.finish().unwrap().into_inner()
+    };
+    for (i, r) in [
+        run("a.tar", &layer),
+        run("a.tar.gz", &gz(&layer)),
+        image(&[&layer]),
+        image(&[&linked]),
+        beside,
+        run("a.zip", &packed(zip::CompressionMethod::Deflated)),
+        run("a.zip", &packed(zip::CompressionMethod::Stored)),
+    ]
+    .iter()
+    .enumerate()
+    {
+        // The script itself is in a language without rules, and nothing else is
+        // left out.
+        let gaps: Vec<&str> = r.stats.coverage_gaps().iter().filter(|g| g.kind != "binary").map(|g| g.kind).collect();
+        assert_eq!((places(r), gaps), (vec!["ab.py"], vec!["unsupported-language"]), "{i} {:?} {:?}", r.warnings, r.stats);
+    }
+    // A text is as large as before, whatever its end or its start.
+    let text = b"h = hashlib.md5(b)\n".repeat(200_000);
+    for text in [[&text[..], b"PK\x05\x06", &[0; 18]].concat(), [b"#!/usr/bin/python\n", &text[..]].concat(), text] {
+        for r in [run("a.tar", &tar(&[file("a.py", &text)])), run("a.zip", &zip(&[("a.py", &text)]))] {
+            assert!(r.findings.is_empty() && !complete(&r), "{:?}", r.warnings);
+        }
+    }
+}
+
+/// U3B-7: a layer that two images share is in an old `docker save` once.
+#[test]
+fn a_layer_behind_a_symbolic_link_is_read_once() {
+    let layer = tar(&[file("ab.py", PYTHON)]);
+    let manifest = |paths: &[&str]| {
+        let list: Vec<String> = paths.iter().map(|p| format!(r#"{{"Config":"c.json","Layers":["{p}"]}}"#)).collect();
+        file("manifest.json", format!("[{}]", list.join(",")).as_bytes())
+    };
+    let of = |target: &str| {
+        image_of(&tar(&[manifest(&["a/layer.tar", "b/layer.tar"]), file("a/layer.tar", &layer), symlink("b/layer.tar", target)]))
+    };
+    let r = of("../a/layer.tar");
+    assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], true), "{:?}", r.warnings);
+    assert_eq!(r.stats.skipped_links_and_special, 0);
+    for target in ["../../a/layer.tar", "/a/layer.tar", "../b/layer.tar", "../c/layer.tar"] {
+        let r = of(target);
+        assert_eq!((places(&r), complete(&r)), (vec!["ab.py"], false), "{target} {:?}", r.warnings);
+    }
+}
