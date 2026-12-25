@@ -1,0 +1,1 @@
+ssl_protocols TLSv1; # 　u:p@tcp(h)

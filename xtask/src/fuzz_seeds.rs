@@ -207,6 +207,17 @@ fn server_hello(version: u16, suite: u16, session_id: &[u8]) -> Vec<u8> {
     cat(&[&[0x16, 3, (version & 0xff) as u8], &(hs.len() as u16).to_be_bytes(), &hs])
 }
 
+/// Part of a TLS 1.0 handshake flight as one record.
+fn handshake_record(part: &[u8]) -> Vec<u8> {
+    cat(&[&[0x16, 3, 1], &(part.len() as u16).to_be_bytes(), part])
+}
+
+/// A TLS 1.0 Certificate message.
+fn certificate_message(ders: &[Vec<u8>]) -> Vec<u8> {
+    let list: Vec<u8> = ders.iter().flat_map(|d| cat(&[&(d.len() as u32).to_be_bytes()[1..], d])).collect();
+    cat(&[&[11], &(list.len() as u32 + 3).to_be_bytes()[1..], &(list.len() as u32).to_be_bytes()[1..], &list])
+}
+
 fn socks_mode(dest: u8, creds: bool, chunk: u8) -> u8 {
     dest | if creds { 4 } else { 0 } | ((chunk - 1) << 3)
 }
@@ -488,6 +499,14 @@ fn seed(w: &mut Seeds) -> R<()> {
     w.write("server_hello", "oversized", &cat(&[b"\x00\x16\x03\x01\x40\x01", &[2; 64]]))?;
     w.write("server_hello", "truncated", &cat(&[&[0], &server_hello(0x0301, 0xC013, &sid)[..30]]))?;
     w.write("server_hello", "http", b"\x00HTTP/1.1 400 Bad Request\r\n\r\n")?;
+    // The certificates after a ServerHello: in records of their own, and one message over two of them.
+    let leaf = String::from_utf8(w.read(&format!("{bank}/pki/payments-signing.pem"))?).map_err(|e| format!("payments-signing.pem: {e}"))?;
+    let ders = pem_blocks(&universal_newlines(&leaf), "CERTIFICATE")?;
+    let hello = server_hello(0x0301, 0xC013, &sid);
+    let certs = certificate_message(&ders);
+    w.write("server_hello", "tls10-certificate", &cat(&[&[0], &hello, &handshake_record(&certs)]))?;
+    let (front, rest) = certs.split_at(certs.len() / 2);
+    w.write("server_hello", "tls10-certificate-in-two", &cat(&[&[0], &hello, &handshake_record(front), &handshake_record(rest)]))?;
 
     // A SOCKS5 proxy's replies: the first byte picks the destination (bits
     // 0-1: IPv4 pin, IPv6 pin, host name), credentials (bit 2) and the read
