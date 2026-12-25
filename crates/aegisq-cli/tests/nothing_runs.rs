@@ -302,7 +302,8 @@ mod traced {
             let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(report["stats"]["syntax_fallbacks"], 0, "aegisq {args:?}");
             if report["stats"]["syntax_analysed"].as_u64().unwrap() > 0 {
-                executed.push((bin.to_string(), "parser-process".to_string()));
+                // The kernel's name for the program that is running.
+                executed.push(("/proc/self/exe".to_string(), "parser-process".to_string()));
                 parsed += 1;
             }
             assert_eq!(calls, Calls { executed, network: Vec::new() }, "aegisq {args:?}");

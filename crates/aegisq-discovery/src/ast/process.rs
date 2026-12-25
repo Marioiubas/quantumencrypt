@@ -8,8 +8,13 @@
 //! line rules and counts as a coverage failure, as when the parse budget runs
 //! out, and the next file gets a new process.
 //!
+//! A process that is too slow is waited for five seconds. After
+//! [`MOST_TIMEOUTS`] files in a row the scan asks no more, and every further
+//! file counts as one that fell back.
+//!
 //! This contains faults. It is no sandbox: the process has the rights of the
-//! user who runs the scan.
+//! user who runs the scan, its working directory, and the open files that
+//! whoever started the scan left to all its children.
 //!
 //! A request is the grammar's place in [`Grammar::ALL`] (one byte), the length
 //! of the text (four bytes, little endian) and the text. The answer is a
@@ -27,6 +32,8 @@ use std::time::Duration;
 /// The longest wait for an answer. The parse budget ends most files long
 /// before; this ends what does not look at the clock.
 const ANSWER_TIME: Duration = Duration::from_secs(5);
+/// The most files in a row that got no answer in time.
+const MOST_TIMEOUTS: u32 = 8;
 /// The most address space of the process (1 GiB).
 #[cfg(target_os = "linux")]
 const MEMORY: u64 = 1 << 30;
@@ -96,6 +103,8 @@ pub struct Parser {
     args: Vec<String>,
     time: Duration,
     running: Option<Running>,
+    /// The files since the last answer that were waited for in vain.
+    timeouts: u32,
     /// What to take for the answer to every request, without a process.
     canned: Option<Vec<u8>>,
 }
@@ -103,7 +112,14 @@ pub struct Parser {
 impl Clone for Parser {
     /// The same program, not yet running.
     fn clone(&self) -> Parser {
-        Parser { running: None, program: self.program.clone(), args: self.args.clone(), time: self.time, canned: self.canned.clone() }
+        Parser {
+            running: None,
+            timeouts: self.timeouts,
+            program: self.program.clone(),
+            args: self.args.clone(),
+            time: self.time,
+            canned: self.canned.clone(),
+        }
     }
 }
 
@@ -111,7 +127,7 @@ impl Parser {
     /// A parser that `program` with `args` runs: a program that calls
     /// [`serve`]. It is started for the first file.
     pub fn new(program: PathBuf, args: Vec<String>) -> Parser {
-        Parser { program, args, time: ANSWER_TIME, running: None, canned: None }
+        Parser { program, args, time: ANSWER_TIME, running: None, timeouts: 0, canned: None }
     }
 
     /// A parser that always gets `answer`, for the fuzz target `ast_answer`:
@@ -129,6 +145,9 @@ impl Parser {
         if let Some(answer) = &self.canned {
             return accept(answer, src)?;
         }
+        if self.timeouts >= MOST_TIMEOUTS {
+            return None;
+        }
         let mut request = Vec::with_capacity(src.len() + 5);
         request.push(u8::try_from(Grammar::ALL.iter().position(|x| *x == g)?).ok()?);
         request.extend(u32::try_from(src.len()).ok()?.to_le_bytes());
@@ -137,7 +156,10 @@ impl Parser {
             Some(r) => r,
             None => Running::start(&self.program, &self.args).ok()?,
         };
-        let answer = running.ask(request, ANSWER_BASE + ANSWER_PER_BYTE * src.len(), self.time).ok()?;
+        let answer = running.ask(request, ANSWER_BASE + ANSWER_PER_BYTE * src.len(), self.time);
+        let timed_out = answer.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::TimedOut);
+        self.timeouts = if timed_out { self.timeouts + 1 } else { 0 };
+        let answer = answer.ok()?;
         let analysis = accept(&answer, src)?;
         // Whatever failed above has ended the process: `running` is dropped.
         self.running = Some(running);
@@ -175,14 +197,17 @@ fn read_block(from: &mut impl Read, longest: usize) -> io::Result<Vec<u8>> {
 fn limit() -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        use rustix::process::{getrlimit, set_parent_process_death_signal, setrlimit, Resource, Rlimit, Signal};
+        use rustix::process::{getrlimit, set_dumpable_behavior, set_parent_process_death_signal, setrlimit};
+        use rustix::process::{DumpableBehavior, Resource, Rlimit, Signal};
         // It ends with the scan, also in the middle of a file.
         set_parent_process_death_signal(Some(Signal::KILL))?;
         // A lower limit that the scan was started with stays.
         let given = getrlimit(Resource::As);
         let most = [given.current, given.maximum].into_iter().flatten().fold(MEMORY, u64::min);
         setrlimit(Resource::As, Rlimit { current: Some(most), maximum: Some(most) })?;
-        // A dump would hold the source text.
+        // A dump would hold the source text. The limit does not hold for a
+        // dump that the system gives to a program (core(5)).
+        set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
         setrlimit(Resource::Core, Rlimit { current: Some(0), maximum: Some(0) })?;
     }
     Ok(())
@@ -308,6 +333,57 @@ mod tests {
         }
     }
 
+    /// Text that is not of the file, or more of it than an analysis makes, is
+    /// refused too.
+    #[test]
+    fn an_answer_with_other_names_and_values_is_refused() {
+        let src = "zq = 1\nhashlib.md5(zq)\n";
+        let mut good = super::super::analyze(Grammar::Python, src).unwrap();
+        assert!(good.fits(src) && good.calls[&1][0].resolved.len() == 1);
+        let mut with = |resolved: Vec<super::super::Resolved>| {
+            good.calls.get_mut(&1).unwrap()[0].resolved = resolved;
+            good.fits(src)
+        };
+        let one = |name: &str, value: &str| super::super::Resolved { name: name.into(), value: value.into(), line: 1 };
+        assert!(with(vec![one("zq", "1")]));
+        assert!(!with(vec![one("zqzq", "zq"); 40]), "not in the text");
+        assert!(!with(vec![one("zq", "")]));
+        assert!(!with(vec![one("zq", "1"); 1000]), "more than the text");
+        assert!(!with(vec![one(&"z".repeat(1 << 20), "1")]), "a name longer than the file");
+        let mut constants = super::super::analyze(Grammar::Python, src).unwrap();
+        constants.constants.insert("z".repeat(1000), ("1".into(), 1));
+        assert!(!constants.fits(src));
+    }
+
+    /// A name can be longer than the call it is in, and each call around that
+    /// one has it again.
+    #[test]
+    fn the_names_of_an_analysis_are_bounded() {
+        let name = "n".repeat(20_000);
+        for calls in [2, 60] {
+            let src = format!("{name} = 1024\n{}{name}{}\n", "f(1,".repeat(calls), ")".repeat(calls));
+            if let Some(a) = super::super::analyze(Grammar::Python, &src) {
+                assert!(a.fits(&src), "{calls}");
+            }
+            let src = format!("{name} = 1024\n{}", format!("f({name})\n").repeat(calls));
+            // On a busy machine one can run out of its time.
+            let analysis = (0..20).find_map(|_| super::super::analyze(Grammar::Python, &src));
+            assert!(analysis.unwrap().fits(&src), "{calls}");
+        }
+    }
+
+    /// PB-9: what is rendered for a name in doubt has the limit of all other
+    /// text, and what is left of it is never less than nothing.
+    #[test]
+    fn text_for_a_name_in_doubt_is_bounded() {
+        for calls in [20, 500, 2000] {
+            let src = format!("const N: usize = 1024;\nm!(N);\nfn g() {{ {}N{} }}\n", "f(N,".repeat(calls), ")".repeat(calls));
+            if let Some(a) = super::super::analyze(Grammar::Rust, &src) {
+                assert!(a.fits(&src), "{calls}");
+            }
+        }
+    }
+
     /// A process that ends, answers nonsense, says it answers more than it
     /// may, or does not answer costs its file the analysis and nothing else.
     #[cfg(unix)]
@@ -330,6 +406,14 @@ mod tests {
             }
             assert!(parser.running.is_none() || script.contains("null"), "{script}");
         }
+        // One that never answers is not waited for with every file.
+        let mut parser = Parser::new("/bin/sh".into(), vec!["-c".into(), "exec /bin/sleep 100".into()]);
+        parser.time = Duration::from_millis(100);
+        let asked = std::time::Instant::now();
+        for _ in 0..200 {
+            assert!(parser.analyze(Grammar::Python, PYTHON).is_none());
+        }
+        assert!(asked.elapsed() < Duration::from_secs(10), "{:?}", asked.elapsed());
         assert!(Parser::new("/does/not/exist".into(), vec![]).analyze(Grammar::Python, PYTHON).is_none());
         assert!(started.elapsed() < Duration::from_secs(60), "{:?}", started.elapsed());
     }

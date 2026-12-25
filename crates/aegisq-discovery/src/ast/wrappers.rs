@@ -544,6 +544,14 @@ impl Lookup for Overlay<'_> {
     }
 }
 
+/// Compile what [`reported`] needs. The first file with a wrapper would pay for
+/// it with its own parse budget, and lose its analysis on a busy machine.
+pub(super) fn prepare(g: Grammar) {
+    let text = String::from("f()");
+    let (keys, strings, resolved, pieces) = (vec![], vec![], vec![], vec![]);
+    reported(g, &CallText { callee_end: 1, text, keys, strings, resolved, pieces, cut: false, doubt: false });
+}
+
 /// Algorithm names the rules report for `call` alone, as a logical line.
 fn reported(g: Grammar, call: &CallText) -> BTreeSet<String> {
     // Every byte is inert, so only the logical line itself is matched (with
@@ -658,6 +666,8 @@ pub(super) fn resolve<'t>(
     started: Instant,
     mut most: usize,
 ) -> Option<Vec<(usize, usize, CallText)>> {
+    // The names of what is resolved, which can be longer than the text.
+    let mut most_names = most;
     let mut out = Vec::new();
     if def_nodes.is_empty() || calls.is_empty() || bindings.is_unreadable() {
         return Some(out);
@@ -912,6 +922,7 @@ pub(super) fn resolve<'t>(
             // The finding is at the call to the wrapper.
             text.pieces.clear();
             most = most.checked_sub(text.text.len())?;
+            most_names = most_names.checked_sub(text.noted())?;
             out.push((site.start_byte(), site.start_position().row, text));
         }
     }

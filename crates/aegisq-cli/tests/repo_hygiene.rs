@@ -528,7 +528,11 @@ fn what_scans_are_built_from_runs_nothing_and_connects_nowhere() {
     }
     let command = without_tests(&read(scan));
     assert_eq!(command.matches("parser: ").count(), 1);
-    assert!(command.contains("std::env::current_exe()") && command.contains("Ok(Some((program, vec![\"parser-process\".into()])))"));
+    // The running program itself, by either of its two names, or nothing that
+    // can be started.
+    assert!(command.contains(
+        "let itself = Path::new(\"/proc/self/exe\");\n    let program = if cfg!(target_os = \"linux\") && itself.exists() { Ok(itself.to_path_buf()) } else { std::env::current_exe() };\n    Some((program.unwrap_or_default(), vec![\"parser-process\".into()]))"
+    ));
     for c in crates {
         for line in normal_dependencies(&read(&format!("crates/{c}/Cargo.toml"))).lines() {
             let name = line.split(['.', ' ', '=']).next().unwrap();

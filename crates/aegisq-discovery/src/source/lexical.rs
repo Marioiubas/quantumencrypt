@@ -732,6 +732,8 @@ fn joint(rest: &[u8], lang: Lang) -> Option<(usize, usize)> {
     Some((mark, len))
 }
 
+const CS_NAMESPACE: &str = "System.Security.Cryptography.";
+
 /// Whether [`tight`] can have something to leave out of `b`. One look at
 /// every byte, since most lines have nothing.
 fn has_gap(b: &[u8]) -> bool {
@@ -741,6 +743,8 @@ fn has_gap(b: &[u8]) -> bool {
         b'.' => gap(b.get(i + 1)) || (i > 0 && (gap(b.get(i - 1)) || matches!(b[i - 1], b'?' | b'!' | b'&'))),
         b':' => b.get(i + 1) == Some(&b':') && (gap(b.get(i + 2)) || (i > 0 && gap(b.get(i - 1)))),
         b'>' => i > 0 && b[i - 1] == b'-' && (gap(b.get(i + 1)) || (i > 1 && (gap(b.get(i - 2)) || b[i - 2] == b'?'))),
+        // A comment, which can stand around an argument.
+        b'*' => i > 0 && b[i - 1] == b'/',
         _ => false,
     })
 }
@@ -748,11 +752,16 @@ fn has_gap(b: &[u8]) -> bool {
 /// `text` (a line, or a call rendered as one) with its calls in one piece: the
 /// spaces, line breaks and comments around the joint of a receiver and its
 /// member and in front of an argument list are left out, and so is the mark of
-/// a receiver that may be null (`?.` reads as `.`, `f?.(x)` as `f(x)`). Strings
-/// and comments keep their text.
+/// a receiver that may be null (`?.` reads as `.`, `f?.(x)` as `f(x)`). So is a
+/// comment at either end of an argument (`f(/* don't */ "DES")`), whose quotes
+/// and brackets are not the code's. Strings and other comments keep their text.
+///
+/// C#'s `System.Security.Cryptography.` in front of a class is left out too: the
+/// rules know the classes by their own names.
 pub(super) fn tight(lang: Lang, text: &str) -> Tight<'_> {
     let b = text.as_bytes();
-    if !has_gap(b) {
+    let qualified = lang == Lang::CSharp && text.contains(CS_NAMESPACE);
+    if !has_gap(b) && !qualified {
         return Tight { text: Cow::Borrowed(text), cuts: Vec::new() };
     }
     let mut lexer = Lexer::new(lang, text);
@@ -762,6 +771,8 @@ pub(super) fn tight(lang: Lang, text: &str) -> Tight<'_> {
     let mut texts = texts.into_iter().peekable();
     let mut drop: Vec<Range<usize>> = Vec::new();
     let (mut i, mut gap) = (0, None::<usize>);
+    // Whether the gap holds a comment that is closed.
+    let mut comment_in_gap = false;
     // The end of the last part of the code, and whether it was a joint.
     let (mut end, mut joined) = (0, false);
     while i < b.len() {
@@ -769,8 +780,12 @@ pub(super) fn tight(lang: Lang, text: &str) -> Tight<'_> {
         if let Some((r, comment)) = texts.peek().filter(|(r, _)| r.start <= i) {
             if *comment {
                 gap.get_or_insert(i);
+                comment_in_gap |= b[..r.end].ends_with(b"*/");
             } else {
-                (gap, joined) = (None, false);
+                if let Some(g) = gap.take().filter(|_| comment_in_gap && end > 0 && b"([{,=:".contains(&b[end - 1])) {
+                    drop.push(g..r.start);
+                }
+                (joined, comment_in_gap) = (false, false);
                 end = r.end;
             }
             i = r.end;
@@ -781,6 +796,16 @@ pub(super) fn tight(lang: Lang, text: &str) -> Tight<'_> {
             i += 1;
             continue;
         }
+        if qualified && (i == 0 || !(is_ident(b[i - 1]) || b[i - 1] == b'.')) {
+            let rest = b[i..].strip_prefix(b"global::").unwrap_or(&b[i..]);
+            if rest.starts_with(CS_NAMESPACE.as_bytes()) {
+                let from = i;
+                i = b.len() - rest.len() + CS_NAMESPACE.len();
+                drop.push(from..i);
+                (gap, joined, comment_in_gap, end) = (None, false, false, i);
+                continue;
+            }
+        }
         let here = joint(&b[i..], lang);
         // `f (x)`, `new F<T> (x)`; not `=> (x)`.
         let callee = end > 0 && (is_ident(b[end - 1]) || (b[end - 1] == b'>' && !(end > 1 && matches!(b[end - 2], b'=' | b'-' | b'>'))));
@@ -788,10 +813,12 @@ pub(super) fn tight(lang: Lang, text: &str) -> Tight<'_> {
             // Python's `from . import x` names no member.
             let word = b[..end].iter().rev().take_while(|c| is_ident(**c)).count();
             let relative = lang == Lang::Python && (b[end - word..end] == *b"from" || b[i..].starts_with(b"import"));
-            if !relative && (here.is_some() || (joined && is_ident(b[i])) || (b[i] == b'(' && callee)) {
+            let argument = comment_in_gap && (b"([{,=:".contains(&b[end - 1]) || b")]},".contains(&b[i]));
+            if !relative && (here.is_some() || (joined && is_ident(b[i])) || (b[i] == b'(' && callee) || argument) {
                 drop.push(g..i);
             }
         }
+        comment_in_gap = false;
         match here {
             Some((mark, len)) => {
                 // `f?.(x)`
@@ -1130,6 +1157,17 @@ pub(super) fn overridden(lang: Lang, rest: &str) -> bool {
     false
 }
 
+/// How many round brackets are open after `line`, with `open` before it. A
+/// comment at its end counts as none of the line's code.
+fn open_brackets(lang: Lang, line: &str, open: usize) -> usize {
+    let line = without_tail(lang, line);
+    let quotes = Quotes::new(lang, line);
+    line.bytes().enumerate().filter(|(i, c)| matches!(c, b'(' | b')') && !quotes.inside(*i)).fold(open, |open, (_, c)| match c {
+        b'(' => open + 1,
+        _ => open.saturating_sub(1),
+    })
+}
+
 /// What a line ends or the next one starts with when a call is wrapped
 /// between a receiver and its member, or before its argument list.
 fn joins(lang: Lang, before: &str, after: &str) -> bool {
@@ -1211,17 +1249,20 @@ impl Joined {
 /// ```
 ///
 /// or before the argument list, as GNU C does. It serves files without a syntax
-/// tree, and names that are not calls in the others. `None` if the line is not
-/// wrapped.
-pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str) -> Option<Joined> {
+/// tree, and names that are not calls in the others. In the first ones
+/// (`arguments`) a call goes on as long as its argument list is open too. `None`
+/// if the line is not wrapped.
+pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str, arguments: bool) -> Option<Joined> {
     let next = rest.split_inclusive('\n').next()?.trim();
     // Cheap for the many lines that are not wrapped.
     let commented = open_comment(lang, line);
-    if next.is_empty()
-        || !(b".?:-&/#(!".contains(&next.as_bytes()[0])
-            || line.trim_end().ends_with(['.', ':', '>', '\\'])
-            || line.contains("//")
-            || commented)
+    let mut brackets = if arguments && line.contains('(') { open_brackets(lang, line, 0) } else { 0 };
+    if brackets == 0
+        && (next.is_empty()
+            || !(b".?:-&/#(!".contains(&next.as_bytes()[0])
+                || line.trim_end().ends_with(['.', ':', '>', '\\'])
+                || line.contains("//")
+                || commented))
     {
         return None;
     }
@@ -1245,8 +1286,15 @@ pub(super) fn joined(lang: Lang, line: &str, raw: usize, rest: &str) -> Option<J
         if next.is_empty() && (inside || !raw.trim().is_empty()) {
             continue;
         }
-        if next.is_empty() || out.text.len() + next.len() > super::MAX_LINE || !(inside || joins(lang, &out.text, next)) {
+        // A blank line in an argument list, or one that a directive takes.
+        if brackets > 0 && !inside && (next.is_empty() || (lang == Lang::C && next.starts_with('#'))) {
+            continue;
+        }
+        if next.is_empty() || out.text.len() + next.len() > super::MAX_LINE || !(inside || brackets > 0 || joins(lang, &out.text, next)) {
             break;
+        }
+        if arguments {
+            brackets = open_brackets(lang, next, brackets);
         }
         out.parts.push((out.text.len(), from, i + 1));
         out.text.push_str(next);
@@ -1375,9 +1423,8 @@ mod tests {
                 }
                 let _ = in_quotes(lang, &src);
                 let first = src.lines().next().unwrap_or("");
-                if let Some(j) =
-                    joined(lang, first, src.split_inclusive('\n').next().unwrap_or("").len(), src.split_once('\n').map_or("", |s| s.1))
-                {
+                let (raw, rest) = (src.split_inclusive('\n').next().unwrap_or("").len(), src.split_once('\n').map_or("", |s| s.1));
+                for j in [false, true].into_iter().filter_map(|arguments| joined(lang, first, raw, rest, arguments)) {
                     // Every offset maps to the byte it came from.
                     for (i, b) in j.text.bytes().enumerate() {
                         assert_eq!(src.as_bytes()[j.origin(i).0], b, "{lang:?}: {src:?}");

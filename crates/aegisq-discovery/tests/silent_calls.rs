@@ -298,7 +298,8 @@ fn a_call_that_cannot_be_read_is_reported_with_what_is_known() {
     both("a.go", "package a\nvar k = pbkdf2.Key(p, s, 1, 32, h)\n", &["2 PBKDF2"]);
     both("a.go", "package a\nvar k = hkdf.New(h, s, a, b)\n", &["2 HKDF"]);
     both("a.cs", "class A { object p = new RsaKeyGenerationParameters(e, r, bits, 80); }\n", &["1 RSA"]);
-    lines_only("a.py", "c = AES.new(\n    key,\n    AES.MODE_ECB)\n", &["1 AES"]);
+    // Line rules alone read the arguments on the lines that follow too.
+    lines_only("a.py", "c = AES.new(\n    key,\n    AES.MODE_ECB)\n", &["1 AES", "1 AES-ECB"]);
     analysed("a.py", "c = AES.new(\n    key,\n    AES.MODE_ECB)\n", &["1 AES-ECB"]);
 }
 

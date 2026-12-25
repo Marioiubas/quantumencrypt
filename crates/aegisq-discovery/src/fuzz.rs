@@ -22,6 +22,11 @@ use time::OffsetDateTime;
 /// A fixed "now", so certificate findings do not depend on the clock.
 const NOW: OffsetDateTime = datetime!(2026-01-01 0:00 UTC);
 
+/// [`crate::scan_bytes_in`], where a panic is not caught.
+fn scan_in(name: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut binary::Session) -> Vec<Finding> {
+    crate::with_panics(|| crate::scan_bytes_in(name, bytes, stats, session))
+}
+
 /// Lines held to the suppression invariants; longer inputs are still parsed.
 const MAX_SYNTHETIC_LINES: usize = 256;
 
@@ -438,7 +443,7 @@ pub fn fuzz_ast_answer(data: &[u8]) {
         return;
     }
     let mut stats = ScanStats::default();
-    let findings = crate::scan_bytes_in(name, src, &mut stats, &mut session);
+    let findings = scan_in(name, src, &mut stats, &mut session);
     let rows = crate::file_text(name, src).split('\n').count();
     check_findings(&findings);
     for f in &findings {
@@ -552,7 +557,7 @@ pub fn fuzz_jar(data: &[u8]) {
         }
     }
     let mut stats = ScanStats::default();
-    let findings = crate::scan_bytes_in("fuzz.jar", data, &mut stats, &mut session);
+    let findings = scan_in("fuzz.jar", data, &mut stats, &mut session);
     check_jar_findings(&findings);
     assert_eq!(session.depth, 0, "depth restored after the walk");
     assert!(session.budget.decompressed() <= JAR_LIMITS.max_decompressed_bytes);
@@ -578,7 +583,7 @@ pub fn fuzz_oci(data: &[u8]) {
     let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
     session.honor_suppressions = true;
     let mut stats = ScanStats::default();
-    let findings = crate::scan_bytes_in("fuzz.tar", data, &mut stats, &mut session);
+    let findings = scan_in("fuzz.tar", data, &mut stats, &mut session);
     check_jar_findings(&findings);
     if !data.starts_with(&[0x1f, 0x8b]) {
         // Tar member data is stored as is, so a key body in the input is
@@ -652,7 +657,7 @@ pub fn fuzz_hcl(data: &[u8]) {
 
     session.include_tfstate = true;
     let mut stats = ScanStats::default();
-    let state = crate::scan_bytes_in("fuzz.tfstate", data, &mut stats, &mut session);
+    let state = scan_in("fuzz.tfstate", data, &mut stats, &mut session);
     check_terraform_findings(&state, true);
     for w in &session.warnings {
         assert!(!w.chars().any(char::is_control) && w.len() <= 256, "unbounded or control characters in a warning: {w:?}");
@@ -672,7 +677,7 @@ pub fn fuzz_kms_json(data: &[u8]) {
     use crate::binary::{Limits, Session};
     use crate::kms::cli_json;
     let mut session = Session::new(NOW, false, Limits::default());
-    let auto = crate::scan_bytes_in("fuzz.json", data, &mut ScanStats::default(), &mut session);
+    let auto = scan_in("fuzz.json", data, &mut ScanStats::default(), &mut session);
     // Other rules also read a `.json` file (manifests, PEM headers), and a
     // zip or tar of this name is walked: a member's export is the member's.
     let auto: Vec<Finding> = auto.into_iter().filter(|f| f.detector.starts_with("kms-cli.") && f.location.path == "fuzz.json").collect();
@@ -1031,7 +1036,7 @@ mod tests {
         let export = br#"{"KeyMetadata": {"KeyId": "k", "KeySpec": "RSA_2048", "KeyUsage": "SIGN_VERIFY"}}"#;
         let zip = crate::binary::archive::tests::zip_of(&[("export.json", export, false)]);
         let mut session = binary::Session::new(NOW, false, binary::Limits::default());
-        let found = crate::scan_bytes_in("fuzz.json", &zip, &mut ScanStats::default(), &mut session);
+        let found = super::scan_in("fuzz.json", &zip, &mut ScanStats::default(), &mut session);
         assert!(found.iter().any(|f| f.detector == "kms-cli.aws" && f.location.path == "fuzz.json!export.json"), "{found:?}");
         fuzz_kms_json(&zip);
     }
@@ -1128,7 +1133,7 @@ mod tests {
         let jar = crate::binary::archive::tests::zip_of(&[("lib/openssl-keygen", elf, true)]);
         fuzz_jar(&jar);
         let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
-        let findings = crate::scan_bytes_in("fuzz.jar", &jar, &mut ScanStats::default(), &mut session);
+        let findings = super::scan_in("fuzz.jar", &jar, &mut ScanStats::default(), &mut session);
         let key = findings.iter().find(|f| f.detector == "pem.private-key").expect("the fixture's PEM header");
         assert!(key.evidence.contains(" at offset 0x") && key.evidence.ends_with("PRIVATE KEY-----"), "{}", key.evidence);
         assert!(findings.iter().any(|f| f.detector == crate::binary::elf_pe::DETECTOR_LIBRARY), "{findings:?}");
@@ -1141,7 +1146,7 @@ mod tests {
         let jar = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/artefacts/jar/bank-payments.jar")).unwrap();
         fuzz_jar(&jar);
         let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
-        let findings = crate::scan_bytes_in("fuzz.jar", &jar, &mut ScanStats::default(), &mut session);
+        let findings = super::scan_in("fuzz.jar", &jar, &mut ScanStats::default(), &mut session);
         for detector in ["jar.class-constant", "jar.keystore", "pem.private-key"] {
             assert!(findings.iter().any(|f| f.detector == detector), "no {detector} finding");
         }
@@ -1160,7 +1165,7 @@ mod tests {
             let image = std::fs::read(format!("{dir}{name}")).unwrap();
             fuzz_oci(&image);
             let mut session = binary::Session::new(NOW, false, JAR_LIMITS);
-            let findings = crate::scan_bytes_in("fuzz.tar", &image, &mut ScanStats::default(), &mut session);
+            let findings = super::scan_in("fuzz.tar", &image, &mut ScanStats::default(), &mut session);
             for detector in ["jar.class-constant", "pem.private-key", crate::binary::elf_pe::DETECTOR_LIBRARY] {
                 assert!(findings.iter().any(|f| f.detector == detector), "{name}: no {detector} finding");
             }
@@ -1327,7 +1332,7 @@ mod tests {
             let mut session = binary::Session::new(NOW, true, JAR_LIMITS);
             session.parser = Some(ast::process::Parser::that_answers(answer.to_vec()));
             let mut stats = ScanStats::default();
-            let found = crate::scan_bytes_in(name, src, &mut stats, &mut session);
+            let found = super::scan_in(name, src, &mut stats, &mut session);
             assert_eq!((stats.syntax_analysed, stats.syntax_fallbacks), if taken.is_some() { (1, 0) } else { (0, 1) }, "{name}");
             found.into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect::<Vec<_>>()
         };

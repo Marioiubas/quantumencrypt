@@ -203,7 +203,8 @@ fn f7_every_size_and_curve_on_a_line_or_in_a_call_is_reported() {
     let nested =
         "crypto.generateKeyPairSync('rsa', {\n  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },\n  modulusLength: 1024,\n});\n";
     analysed("a.js", nested, &["1 RSA-1024"]);
-    lines_only("a.js", nested, &["1 RSA", "3 RSA-1024"]);
+    // Line rules alone read the call and each of its lines.
+    lines_only("a.js", nested, &["1 RSA", "1 RSA-1024", "3 RSA-1024"]);
     both("a.js", "generateKeyPairSync('rsa', { privateKeyEncoding: { cipher: { a: 1 } }, modulusLength: 1024 });\n", &["1 RSA-1024"]);
     both("a.js", "generateKeyPairSync('ec', { publicKeyEncoding: { type: 'spki' }, namedCurve: 'P-256' });\n", &["1 ECDSA-P256"]);
     let two = "makePair(\n  { name: 'RSA-OAEP', modulusLength: 4096, hash: 'SHA-256' },\n  { name: 'RSA-PSS', modulusLength: 1024, hash: 'SHA-256' },\n);\n";

@@ -621,9 +621,12 @@ fn is_binary(bytes: &[u8]) -> bool {
 /// A file's text: UTF-16 with a byte-order mark decoded (DA-7: such files,
 /// common for C# and PowerShell on Windows, hold NUL bytes and were skipped
 /// as binary), anything else read as UTF-8 with invalid bytes replaced.
-/// Line breaks are kept, so line numbers are the file's.
+/// Line breaks are kept, so line numbers are the file's. The mark itself is no
+/// part of the text: what is only read at the start of a line would not be found
+/// on the first one.
 pub(crate) fn decoded_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
-    utf16_text(bytes).map_or_else(|| String::from_utf8_lossy(bytes), std::borrow::Cow::Owned)
+    let unmarked = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    utf16_text(bytes).map_or_else(|| String::from_utf8_lossy(unmarked), std::borrow::Cow::Owned)
 }
 
 /// [`decoded_text`] of a JSON file, without the NUL bytes that make it look
@@ -691,8 +694,17 @@ fn is_transport_stream(bytes: &[u8]) -> bool {
     bytes.first() == Some(&0x47) && bytes.get(188) == Some(&0x47)
 }
 
+fn utf32(bytes: &[u8], number: fn([u8; 4]) -> u32) -> String {
+    bytes.as_chunks::<4>().0.iter().map(|&c| char::from_u32(number(c)).unwrap_or(char::REPLACEMENT_CHARACTER)).collect()
+}
+
+/// The text of UTF-16 with a byte-order mark, or of JSON without one, and of
+/// UTF-32 with one.
 fn utf16_text(bytes: &[u8]) -> Option<String> {
     let (little, bytes) = match bytes {
+        // The marks of UTF-32: a character is a number of four bytes.
+        [0xFF, 0xFE, 0, 0, rest @ ..] => return Some(utf32(rest, u32::from_le_bytes)),
+        [0, 0, 0xFE, 0xFF, rest @ ..] => return Some(utf32(rest, u32::from_be_bytes)),
         [0xFF, 0xFE, rest @ ..] => (true, rest),
         [0xFE, 0xFF, rest @ ..] => (false, rest),
         // A JSON object or list without the mark: its first two characters
@@ -796,8 +808,109 @@ pub fn scan_bytes_with(rel_path: &str, bytes: &[u8], now: OffsetDateTime, syntax
 /// Scan a single file's bytes, or an archive member's, within a scan's
 /// [`binary::Session`] (its time, syntax setting, limits, depth and
 /// warnings). `rel_path` is used for reporting only.
+///
+/// A panic while the file is analysed (a fault in AegisQ) ends no more than
+/// this file: see [`guarded_file`].
 pub fn scan_bytes_in(rel_path: &str, bytes: &[u8], stats: &mut ScanStats, session: &mut binary::Session) -> Vec<Finding> {
-    scan_bytes_xref(rel_path, bytes, stats, session, None)
+    guarded_file(rel_path, stats, session, |stats, session| scan_bytes_xref(rel_path, bytes, stats, session, None)).unwrap_or_default()
+}
+
+/// What a file that failed changes in the state of a scan, as it was before.
+struct Before {
+    stats: ScanStats,
+    selections: usize,
+    depth: u32,
+    prefixes: u32,
+    recognised: usize,
+    handled: usize,
+    weighed: usize,
+    full: bool,
+    ai_assets: usize,
+}
+
+impl Before {
+    fn new(stats: &mut ScanStats, session: &binary::Session) -> Before {
+        // The two lists that grow with the scan are only added to.
+        let selections = std::mem::take(&mut stats.runtime_selections);
+        let directories = std::mem::take(&mut stats.skipped_directories);
+        let before = Before {
+            stats: stats.clone(),
+            selections: selections.len(),
+            depth: session.depth,
+            prefixes: session.prefixes,
+            recognised: session.recognised,
+            handled: session.handled,
+            weighed: session.weighed,
+            full: session.full,
+            ai_assets: session.ai_assets.len(),
+        };
+        stats.runtime_selections = selections;
+        stats.skipped_directories = directories;
+        before
+    }
+
+    /// What was used up, warned of or counted as not analysed stays: it is
+    /// true of the part that was read.
+    fn restore(self, stats: &mut ScanStats, session: &mut binary::Session) {
+        let mut selections = std::mem::take(&mut stats.runtime_selections);
+        selections.truncate(self.selections);
+        let directories = std::mem::take(&mut stats.skipped_directories);
+        *stats = ScanStats { runtime_selections: selections, skipped_directories: directories, ..self.stats };
+        session.depth = self.depth;
+        session.prefixes = self.prefixes;
+        session.recognised = self.recognised;
+        session.handled = self.handled;
+        session.weighed = self.weighed;
+        session.full = self.full;
+        session.ai_assets.truncate(self.ai_assets);
+    }
+}
+
+/// What is said of a file or a member that [`guarded_file`] gave up on. Never
+/// the message of the panic: it can quote the file. The fuzz targets look for
+/// the words "a fault in AegisQ".
+pub(crate) const FAULT: &str = "the analysis failed (a fault in AegisQ): what is in it is not reported, or not in full";
+
+/// Run `f`, a step in the analysis of the file `rel_path`. If it panics, that
+/// is a fault in AegisQ, and one file must not end the scan of all others:
+/// the counts go back to what they were, the file is counted as not read,
+/// which makes the scan incomplete, a warning names it, and the result is
+/// `None`.
+///
+/// It cannot catch what ends the process: memory that runs out, a stack
+/// overflow, an abort in C code.
+pub(crate) fn guarded_file<T>(
+    rel_path: &str,
+    stats: &mut ScanStats,
+    session: &mut binary::Session,
+    f: impl FnOnce(&mut ScanStats, &mut binary::Session) -> T,
+) -> Option<T> {
+    let before = Before::new(stats, session);
+    let result = guarded_quietly(|| f(stats, session));
+    if result.is_none() {
+        before.restore(stats, session);
+        stats.skipped_unreadable += 1;
+        session.warn(rel_path, FAULT);
+    }
+    result
+}
+
+/// Where a test makes the analysis of a file panic.
+#[cfg(test)]
+pub(crate) mod faults {
+    thread_local! {
+        static FAULT: std::cell::RefCell<Option<(&'static str, String)>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// Panic at `place` in the file whose path ends in `file`.
+    pub(crate) fn set(place: &'static str, file: &str) {
+        FAULT.with(|f| *f.borrow_mut() = Some((place, file.into())));
+    }
+
+    pub(crate) fn at(place: &str, file: &str) {
+        let hit = FAULT.with(|f| f.borrow().as_ref().is_some_and(|(p, name)| *p == place && file.ends_with(name.as_str())));
+        assert!(!hit, "SECRET-CONTENT of {file}");
+    }
 }
 
 /// [`scan_bytes_in`], recording in `xref` what helper following across
@@ -810,6 +923,8 @@ fn scan_bytes_xref(
     session: &mut binary::Session,
     xref: Option<&mut source::CrossFile>,
 ) -> Vec<Finding> {
+    #[cfg(test)]
+    faults::at("start", rel_path);
     let (now, syntax) = (session.now, session.syntax);
     // A member's label is `archive!path/in/archive`: a member at the
     // archive's root is named by what follows the last `!`.
@@ -1065,8 +1180,10 @@ fn scan_bytes_xref(
         let mut scanned = source::scan_source_full(lang, rel_path, code, analysis.as_ref());
         if scanned.incomplete {
             unread = true;
-            session
-                .warn(rel_path, "not every imported name was followed on every line: there are too many, or they stand for too much text");
+            session.warn(
+                rel_path,
+                "not every imported name was followed on every line: there are too many, one is too long or not ASCII, or they stand for too much text",
+            );
         }
         let mut selections = source::dynamic::scan(lang, rel_path, code, analysis.as_ref());
         if let Some(n) = &nb {
@@ -1096,6 +1213,8 @@ fn scan_bytes_xref(
             }
         }
         out.extend(scanned.findings);
+        #[cfg(test)]
+        faults::at("source", rel_path);
     }
     if session.ai {
         let mut w = Vec::new();
@@ -1195,6 +1314,8 @@ fn scan_bytes_xref(
     if unread {
         stats.skipped_unreadable += 1;
     }
+    #[cfg(test)]
+    faults::at("end", rel_path);
     out
 }
 
@@ -1307,85 +1428,111 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<Scanned, Scan
         // not to be an export gets the ordinary rules below, so naming a
         // file never hides what the scan would otherwise report in it.
         stats.files_seen += 1;
-        if take_kms_export(&mut exports, &entry.path) {
-            let read = read_kms_export(&entry.path, &rel, opts, &mut stats, &mut session);
-            if let Some(found) = read {
-                session.report(&rel, &mut findings, found);
+        // A fault in any step costs this file only. The steps that follow
+        // the analysis have a guard of their own, to keep what it found.
+        guarded_file(&rel, &mut stats, &mut session, |stats, session| {
+            #[cfg(test)]
+            faults::at("open", &rel);
+            if take_kms_export(&mut exports, &entry.path) {
+                let read =
+                    guarded_file(&rel, stats, session, |stats, session| read_kms_export(&entry.path, &rel, opts, stats, session)).flatten();
+                if let Some(found) = read {
+                    session.report(&rel, &mut findings, found);
+                    warnings.append(&mut session.warnings);
+                    return;
+                }
                 warnings.append(&mut session.warnings);
+            }
+            if excludes.is_match(&rel) {
+                stats.skipped_excluded += 1;
                 return;
             }
-            warnings.append(&mut session.warnings);
-        }
-        if excludes.is_match(&rel) {
-            stats.skipped_excluded += 1;
-            return;
-        }
-        // Type and size come from the open handle, and the read goes through
-        // it, so a file swapped after the walk listed it (for a link, a FIFO
-        // or something larger) is not read past the cap (AQ-08). The scan
-        // root itself may be a link the user named.
-        let (file, meta) = match entry.open() {
-            Ok(x) => x,
-            Err(e) => {
-                stats.skipped_unreadable += 1;
-                warnings.push(format!("{rel}: {e}"));
-                return;
-            }
-        };
-        let mut bytes = Vec::new();
-        let cap = if meta.len() <= opts.max_file_bytes {
-            opts.max_file_bytes
-        } else if reads_large_artefact(&file, meta.len(), &session.budget, &mut bytes) {
-            session.budget.limits().max_artefact_bytes
-        } else {
-            stats.skipped_too_large += 1;
-            return;
-        };
-        let read = fsread::read_rest(&file, cap, &mut bytes);
-        drop(file);
-        match read {
-            Ok(false) => {
+            // Type and size come from the open handle, and the read goes through
+            // it, so a file swapped after the walk listed it (for a link, a FIFO
+            // or something larger) is not read past the cap (AQ-08). The scan
+            // root itself may be a link the user named.
+            let (file, meta) = match entry.open() {
+                Ok(x) => x,
+                Err(e) => {
+                    stats.skipped_unreadable += 1;
+                    warnings.push(format!("{rel}: {e}"));
+                    return;
+                }
+            };
+            let mut bytes = Vec::new();
+            let cap = if meta.len() <= opts.max_file_bytes {
+                opts.max_file_bytes
+            } else if reads_large_artefact(&file, meta.len(), &session.budget, &mut bytes) {
+                session.budget.limits().max_artefact_bytes
+            } else {
                 stats.skipped_too_large += 1;
-                warnings.push(format!("{rel}: grew past {cap} bytes while it was read; not scanned"));
-            }
-            Err(e) => {
-                stats.skipped_unreadable += 1;
-                warnings.push(format!("{rel}: {e}"));
-            }
-            Ok(true) => {
-                if let Some(p) =
-                    user_configs.iter().find(|p| p.file_name() == entry.path.file_name()).and(std::fs::canonicalize(&entry.path).ok())
-                {
-                    if user_configs.contains(&p) {
-                        user_configs_read.push(p);
+                return;
+            };
+            let read = fsread::read_rest(&file, cap, &mut bytes);
+            drop(file);
+            match read {
+                Ok(false) => {
+                    stats.skipped_too_large += 1;
+                    warnings.push(format!("{rel}: grew past {cap} bytes while it was read; not scanned"));
+                }
+                Err(e) => {
+                    stats.skipped_unreadable += 1;
+                    warnings.push(format!("{rel}: {e}"));
+                }
+                Ok(true) => {
+                    if let Some(p) =
+                        user_configs.iter().find(|p| p.file_name() == entry.path.file_name()).and(std::fs::canonicalize(&entry.path).ok())
+                    {
+                        if user_configs.contains(&p) {
+                            user_configs_read.push(p);
+                        }
                     }
+                    let fallbacks = stats.syntax_fallbacks;
+                    let handled = session.handled;
+                    let mut found =
+                        guarded_file(&rel, stats, session, |stats, session| scan_bytes_xref(&rel, &bytes, stats, session, Some(&mut xref)))
+                            .unwrap_or_default();
+                    if stats.syntax_fallbacks > fallbacks {
+                        warnings.push(format!("{rel}: syntax analysis failed or exceeded its time budget; line rules only"));
+                    }
+                    warnings.append(&mut session.warnings);
+                    // An artefact's own bytes carry no `aegisq:ignore` comments:
+                    // its module applies them to each text member it scans.
+                    if opts.honor_suppressions && !found.is_empty() && session.handled == handled {
+                        let applied = guarded_file(&rel, stats, session, |stats, _| {
+                            stats.suppressed += suppress::apply(&file_text(&rel, &bytes), &mut found);
+                            #[cfg(test)]
+                            faults::at("suppress", &rel);
+                        });
+                        if applied.is_none() {
+                            found.iter_mut().for_each(|f| f.suppressed = None);
+                        }
+                    }
+                    guarded_file(&rel, stats, session, |_, session| {
+                        #[cfg(test)]
+                        faults::at("report", &rel);
+                        session.report(&rel, &mut findings, found);
+                    });
+                    let mut assets = std::mem::take(&mut session.ai_assets);
+                    if opts.honor_suppressions && !assets.is_empty() && session.handled == handled {
+                        suppress::apply_ai(&file_text(&rel, &bytes), &mut assets);
+                    }
+                    session.report(&rel, &mut ai_assets, assets);
+                    warnings.append(&mut session.warnings);
                 }
-                let fallbacks = stats.syntax_fallbacks;
-                let handled = session.handled;
-                let mut found = scan_bytes_xref(&rel, &bytes, &mut stats, &mut session, Some(&mut xref));
-                if stats.syntax_fallbacks > fallbacks {
-                    warnings.push(format!("{rel}: syntax analysis failed or exceeded its time budget; line rules only"));
-                }
-                warnings.append(&mut session.warnings);
-                // An artefact's own bytes carry no `aegisq:ignore` comments:
-                // its module applies them to each text member it scans.
-                if opts.honor_suppressions && !found.is_empty() && session.handled == handled {
-                    stats.suppressed += suppress::apply(&file_text(&rel, &bytes), &mut found);
-                }
-                session.report(&rel, &mut findings, found);
-                let mut assets = std::mem::take(&mut session.ai_assets);
-                if opts.honor_suppressions && !assets.is_empty() && session.handled == handled {
-                    suppress::apply_ai(&file_text(&rel, &bytes), &mut assets);
-                }
-                session.report(&rel, &mut ai_assets, assets);
-                warnings.append(&mut session.warnings);
             }
-        }
+        });
+        warnings.append(&mut session.warnings);
     });
     read_kms_exports(exports.iter().filter(|x| !x.done), opts, &mut stats, &mut session, &mut findings, &mut warnings);
     // Helpers called from other files (DA step 5b, `source::helpers`,
     // `experimental-helpers` only), once every file has been read.
-    let across = xref.follow(&findings, opts.honor_suppressions);
+    let across = guarded_file("helpers called across files", &mut stats, &mut session, |_, _| {
+        #[cfg(test)]
+        faults::at("follow", "");
+        xref.follow(&findings, opts.honor_suppressions)
+    })
+    .unwrap_or_default();
     stats.suppressed += across.iter().filter(|f| f.suppressed.is_some()).count();
     session.report("helpers called across files", &mut findings, across);
     warnings.append(&mut session.warnings);
@@ -1462,7 +1609,9 @@ fn read_kms_exports<'a>(
 ) {
     for x in exports {
         stats.files_seen += 1;
-        let found = read_kms_export(&x.canonical, &x.display, opts, stats, session).unwrap_or_default();
+        let read =
+            guarded_file(&x.display, stats, session, |stats, session| read_kms_export(&x.canonical, &x.display, opts, stats, session));
+        let found = read.flatten().unwrap_or_default();
         session.report(&x.display, findings, found);
         warnings.append(&mut session.warnings);
     }
@@ -1492,6 +1641,8 @@ fn read_kms_export(
         session.warn(rel, format_args!("KMS export larger than {} bytes; not read", opts.max_file_bytes));
         return Some(Vec::new());
     };
+    #[cfg(test)]
+    faults::at("kms", rel);
     let export = kms::cli_json::scan_export(rel, &bytes, session);
     // The user named it as an export: what was not read as one counts (DA-9).
     if export.unread {
@@ -1554,12 +1705,23 @@ fn analyze(session: &mut binary::Session, g: ast::Grammar, code: &str) -> Option
 /// cannot catch an abort inside tree-sitter's C code: for that `aegisq` parses
 /// in a process of its own ([`ast::process`], THREAT_MODEL T5b).
 fn analyze_guarded(f: impl FnOnce() -> Option<ast::Analysis>) -> Option<ast::Analysis> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(None)
+    guarded_quietly(f).flatten()
 }
 
 thread_local! {
     /// Set while [`guarded_quietly`] runs on this thread.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set while [`with_panics`] runs on this thread.
+    static THROUGH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` without the guards in it, for the fuzz targets: a panic that is
+/// caught is one that they do not find.
+pub(crate) fn with_panics<T>(f: impl FnOnce() -> T) -> T {
+    let before = THROUGH.with(|t| t.replace(true));
+    let result = f();
+    THROUGH.with(|t| t.set(before));
+    result
 }
 
 /// The result of `f`, or `None` when it panicked. A panic message can quote
@@ -1568,6 +1730,9 @@ thread_local! {
 /// caller reports the failure in its own words. Panics anywhere else keep the
 /// hook the program had.
 fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Option<T> {
+    if THROUGH.with(std::cell::Cell::get) {
+        return Some(f());
+    }
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
         let before = std::panic::take_hook();
@@ -1577,9 +1742,10 @@ fn guarded_quietly<T>(f: impl FnOnce() -> T) -> Option<T> {
             }
         }));
     });
-    QUIET.with(|q| q.set(true));
+    // One guard can be inside another.
+    let quiet = QUIET.with(|q| q.replace(true));
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok();
-    QUIET.with(|q| q.set(false));
+    QUIET.with(|q| q.set(quiet));
     result
 }
 
@@ -1595,6 +1761,123 @@ mod tests {
         assert_eq!(guarded_quietly(|| text[..2].len()), None);
         assert!(!QUIET.with(std::cell::Cell::get));
         assert_eq!(guarded_quietly(|| 2), Some(2));
+    }
+
+    /// One file of a scan of `a.py`, `b.py`, `c.zip` (with `m.py` and `n.py`)
+    /// fails at `place`.
+    fn scan_with_fault(place: &'static str, file: &str) -> ScanResult {
+        let py = "import hashlib\nhashlib.md5(x)  # aegisq:ignore cache\nhashlib.sha1(x)\nhashlib.new(name)\n";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.py"), py).unwrap();
+        std::fs::write(dir.path().join("b.py"), py).unwrap();
+        std::fs::write(
+            dir.path().join("c.zip"),
+            crate::binary::archive::tests::zip_of(&[("m.py", py.as_bytes(), false), ("n.py", py.as_bytes(), false)]),
+        )
+        .unwrap();
+        faults::set(place, file);
+        let r = scan(dir.path(), &ScanOptions::default()).unwrap();
+        faults::set("nowhere", "");
+        r
+    }
+
+    /// Cause 2 of the review: a fault in AegisQ costs the file that it is met
+    /// in, wherever in its analysis, and never makes it look complete.
+    #[test]
+    fn a_fault_costs_one_file_and_is_counted() {
+        let of = |r: &ScanResult, path: &str| r.findings.iter().filter(|f| f.location.path == path).count();
+        let whole = scan_with_fault("nowhere", "");
+        assert_eq!((of(&whole, "a.py"), of(&whole, "b.py"), of(&whole, "c.zip!m.py"), of(&whole, "c.zip!n.py")), (2, 2, 2, 2));
+        assert!(whole.stats.coverage_gaps().iter().all(|g| g.class != GapClass::Failure), "{:?}", whole.stats.coverage_gaps());
+        assert_eq!((whole.stats.suppressed, whole.stats.runtime_selections.len()), (4, 4));
+        for (place, file, left) in [
+            ("open", "a.py", 0),
+            ("start", "a.py", 0),
+            ("source", "a.py", 0),
+            ("end", "a.py", 0),
+            ("report", "a.py", 0),
+            ("suppress", "a.py", 2),
+            ("start", "c.zip!m.py", 0),
+            ("source", "c.zip!m.py", 0),
+            ("end", "c.zip!m.py", 0),
+            ("member", "c.zip!m.py", 0),
+        ] {
+            let r = scan_with_fault(place, file);
+            for path in ["a.py", "b.py", "c.zip!m.py", "c.zip!n.py"] {
+                assert_eq!(of(&r, path), if path == file { left } else { 2 }, "{place} {file}: {path}");
+            }
+            let failures: usize = r.stats.coverage_gaps().iter().filter(|g| g.class == GapClass::Failure).map(|g| g.count).sum();
+            assert_eq!(failures, 1, "{place} {file}: {:?}", r.stats.coverage_gaps());
+            assert_eq!(r.warnings, [format!("{file}: {FAULT}")], "{place}");
+            assert!(!format!("{r:?}").contains("SECRET-CONTENT"));
+            assert_eq!(r.stats.files_seen, 3);
+            // The file whose findings were lost on the way to the report was
+            // analysed; of the others nothing is counted.
+            let selections = if matches!(place, "report" | "suppress") { 4 } else { 3 };
+            assert_eq!(r.stats.runtime_selections.len(), selections, "{place} {file}");
+        }
+        // All that the archive holds is in the file that fails.
+        let r = scan_with_fault("end", "c.zip");
+        assert_eq!(of(&r, "a.py"), 2);
+        let r = scan_with_fault("follow", "");
+        assert_eq!((r.findings.len(), r.stats.skipped_unreadable), (8, 1));
+    }
+
+    #[test]
+    fn a_fault_in_a_named_export_is_counted_and_the_file_gets_the_other_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys.json");
+        std::fs::write(&path, "{\"KeyMetadata\": {\"KeySpec\": \"RSA_2048\", \"KeyUsage\": \"SIGN_VERIFY\"}}").unwrap();
+        faults::set("kms", "keys.json");
+        let opts = ScanOptions { kms_exports: vec![path], ..Default::default() };
+        for r in [scan_kms_exports(&opts).unwrap(), scan(dir.path(), &opts).unwrap()] {
+            assert_eq!(r.stats.skipped_unreadable, 1, "{:?}", r.warnings);
+            assert!(r.warnings[0].ends_with(FAULT), "{:?}", r.warnings);
+        }
+        faults::set("nowhere", "");
+    }
+
+    /// A guard inside another leaves the outer one quiet, and the fuzz targets
+    /// see what the guards would catch.
+    #[test]
+    fn guards_can_be_in_each_other_and_taken_away() {
+        guarded_quietly(|| {
+            assert_eq!(guarded_quietly(|| panic!("in")), None::<()>);
+            assert!(QUIET.with(std::cell::Cell::get));
+        })
+        .unwrap();
+        assert!(!QUIET.with(std::cell::Cell::get));
+        let seen = std::panic::catch_unwind(|| with_panics(|| guarded_quietly(|| panic!("on purpose"))));
+        THROUGH.with(|t| t.set(false));
+        assert!(seen.is_err());
+    }
+
+    /// U2X-2, LEAD-1: the byte-order mark is no part of the first line, and
+    /// text in UTF-32 is read.
+    #[test]
+    fn a_byte_order_mark_hides_nothing() {
+        let kotlin = "import java.security.MessageDigest as M\nval d = M.getInstance(\"MD5\")\n";
+        let csharp = "using H = System.Security.Cryptography.MD5;\nclass A { void F() { H.Create(); } }\n";
+        for (name, text) in [
+            ("a.py", "from hashlib import md5\nmd5(x)\n"),
+            ("a.kt", kotlin),
+            ("a.cs", csharp),
+            ("a.go", "\u{c}import m \"crypto/md5\"\nvar h = m.New()\n"),
+        ] {
+            let marked = format!("\u{feff}{text}");
+            let utf16: Vec<u8> = marked.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let utf32: Vec<u8> = marked.chars().flat_map(|c| u32::from(c).to_le_bytes()).collect();
+            let utf32_be: Vec<u8> = marked.chars().flat_map(|c| u32::from(c).to_be_bytes()).collect();
+            for bytes in [text.as_bytes(), marked.as_bytes(), &utf16, &utf32, &utf32_be] {
+                for syntax in [false, true] {
+                    let mut stats = ScanStats::default();
+                    let found = scan_bytes_with(name, bytes, OffsetDateTime::UNIX_EPOCH, syntax, &mut stats);
+                    let names: Vec<String> = found.iter().map(|f| f.name().to_string()).collect();
+                    assert!(!names.is_empty() && names.iter().all(|n| n == "MD5"), "{name} {syntax} {:?}: {names:?}", &bytes[..4]);
+                    assert_eq!(stats.skipped_unreadable, 0);
+                }
+            }
+        }
     }
 
     const RSA_1024_PY: &str =

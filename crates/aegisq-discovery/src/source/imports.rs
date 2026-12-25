@@ -225,6 +225,12 @@ fn identifier(s: &str) -> bool {
     !b.is_empty() && b.len() <= MAX_IDENTIFIER && is_ident_start(b[0]) && b.iter().all(|c| is_ident(*c))
 }
 
+/// Whether `s` is a name that code can use and that is not followed: it is too
+/// long, or not all of it is ASCII.
+fn unfollowed(s: &str) -> bool {
+    !s.is_empty() && !identifier(s) && s.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+}
+
 /// Byte offsets of the line breaks of a file, to find the line of an
 /// offset by binary search (one pass over the file, however many imports).
 struct Lines(Vec<usize>);
@@ -307,10 +313,24 @@ impl<'a> Reader<'a> {
     }
 }
 
-static PY_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[;:])[ \t]*(?P<kind>from|import)\b").unwrap());
-static GO_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import\b").unwrap());
-static JVM_IMPORT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)(?:^|;)[ \t]*import[ \t]+(?:static[ \t]+)?([\w.]+)(?:[ \t]+as[ \t]+(\w+))?").unwrap());
+/// What can stand before the first word of a line: any white space, a form feed
+/// for one, and a byte-order mark, which files that were joined have inside.
+macro_rules! lead {
+    () => {
+        r"[\s\x{feff}&&[^\n]]*"
+    };
+}
+static PY_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(r"(?m)(?:^|[;:])", lead!(), r"(?P<kind>from|import)\b")).unwrap());
+static GO_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(r"(?m)^", lead!(), r"import\b")).unwrap());
+static JVM_IMPORT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(r"(?m)(?:^|;)", lead!(), r"import[ \t]+(?:static[ \t]+)?([\w.]+)(?:[ \t]+as[ \t]+(\w+))?")).unwrap()
+});
+/// The names that `from hashlib import *` brings into scope, and the same for
+/// the digests of `cryptography`.
+const PY_STAR: &[(&str, &[&str])] = &[
+    ("hashlib", &["new", "md5", "sha1", "sha224", "sha256", "sha384", "sha512", "pbkdf2_hmac", "file_digest"]),
+    ("hashes", &["MD5", "SHA1", "SHA224", "SHA256", "SHA384", "SHA512"]),
+];
 /// The digests that `import static org.apache.commons.codec.digest.DigestUtils.*;`
 /// brings into scope, and Guava's.
 const JVM_STATIC: &[(&str, &[&str])] = &[
@@ -318,9 +338,11 @@ const JVM_STATIC: &[(&str, &[&str])] = &[
     ("Hashing", &["md5", "sha1", "sha256", "sha512", "hmacMd5", "hmacSha1"]),
 ];
 static CS_USING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?m)^[ \t]*(?:global[ \t]+)?using[ \t]+(?:static[ \t]+(?:global::)?([\w.]+)|(\w+)[ \t]*=[ \t]*(?:global::)?([\w.]+))[ \t]*;",
-    )
+    Regex::new(concat!(
+        r"(?m)^",
+        lead!(),
+        r"(?:global[ \t]+)?using[ \t]+(?:static[ \t]+(?:global::)?([\w.]+)|(\w+)[ \t]*=[ \t]*(?:global::)?([\w.]+))[ \t]*;",
+    ))
     .unwrap()
 });
 /// What stands before the `new` of a target-typed creation: `RSACng r = `,
@@ -333,6 +355,12 @@ static CS_DECLARED: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
+/// The algorithms that have a module of their own in `crypto-js`, by the names
+/// they have in the whole library.
+const CRYPTO_JS: &[&str] = &["MD5", "SHA1", "SHA256", "SHA512", "AES", "TripleDES", "RC4", "HmacMD5", "HmacSHA1", "HmacSHA256"];
+/// What stands for the modules of npm that export one digest: rule
+/// `js.npm.digest`.
+const NPM_DIGEST: &str = "npm_digest";
 /// Bundlers leave out every space they can: `import{createHash as h}from"crypto"`.
 static JS_NAMED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\bimport(?:\s+type)?(?:\s+([\w$]+)\s*,)?\s*\{([^{}]*)\}\s*from\s*['"]([^'"]+)['"]"#).unwrap());
@@ -350,7 +378,7 @@ static JS_REQUIRE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static RS_USE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)(?:^|[;{}])[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+([^;]+);").unwrap());
+    LazyLock::new(|| Regex::new(concat!(r"(?m)(?:^|[;{}])", lead!(), r"(?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+([^;]+);")).unwrap());
 
 /// The bytes of `text` that are code: comments blanked, and strings too. Of a
 /// string that can be the module of an import (JavaScript, Go) the quotes stay,
@@ -501,6 +529,9 @@ impl Imports {
     fn add_name(&mut self, local: &str, name: &str, qualifier: &str, module: &str, line: usize) {
         let qualified = identifier(qualifier) || (qualifier.is_empty() && self.lang == Lang::CSharp);
         if !identifier(local) || !identifier(name) || !qualified {
+            if [local, name, qualifier].into_iter().any(unfollowed) {
+                self.ran_out.set(true);
+            }
             return;
         }
         self.keep(false, local, Import { qualifier: qualifier.into(), name: name.into(), module: shown(module).into(), line });
@@ -508,6 +539,9 @@ impl Imports {
 
     fn add_alias(&mut self, alias: &str, qualifier: &str, module: &str, line: usize) {
         if !identifier(alias) || !identifier(qualifier) || alias == qualifier {
+            if unfollowed(alias) || (unfollowed(qualifier) && alias != qualifier) {
+                self.ran_out.set(true);
+            }
             return;
         }
         self.keep(true, alias, Import { qualifier: qualifier.into(), name: String::new(), module: shown(module).into(), line });
@@ -549,6 +583,11 @@ impl Imports {
                 r.skip(false);
                 let list = r.take(b'(');
                 let q = module.trim_start_matches('.').rsplit('.').next().unwrap_or("");
+                if r.take(b'*') {
+                    for name in PY_STAR.iter().filter(|(m, _)| *m == q).flat_map(|(_, names)| *names) {
+                        self.add_name(name, name, q, module, line);
+                    }
+                }
                 loop {
                     r.skip(list);
                     let name = r.word();
@@ -661,9 +700,26 @@ impl Imports {
     /// (`node:crypto` → `crypto`, `@noble/hashes/sha256` → `sha256`).
     fn js_qualifier(spec: &str) -> Option<&str> {
         let s = spec.strip_prefix("node:").unwrap_or(spec);
+        if s == "crypto-js" {
+            return Some("CryptoJS");
+        }
         let last = s.rsplit('/').next()?;
         let stem = [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"].iter().find_map(|e| last.strip_suffix(e)).unwrap_or(last);
         identifier(stem).then_some(stem)
+    }
+
+    /// What the rules call the algorithm that is all that module `spec` exports:
+    /// `import MD5 from "crypto-js/md5"`, `const md5 = require("md5")`.
+    fn js_function(spec: &str) -> Option<(&'static str, &'static str)> {
+        let spec = spec.strip_suffix(".js").unwrap_or(spec);
+        if let Some(name) = spec.strip_prefix("crypto-js/") {
+            return CRYPTO_JS.iter().find(|n| n.eq_ignore_ascii_case(&name.replace('-', ""))).map(|n| ("CryptoJS", *n));
+        }
+        match spec {
+            "md5" | "js-md5" | "blueimp-md5" => Some((NPM_DIGEST, "md5")),
+            "sha1" | "js-sha1" => Some((NPM_DIGEST, "sha1")),
+            _ => None,
+        }
     }
 
     /// The names in `list`, as `{ a, b as c }` or, with `:` for `as`, as
@@ -702,6 +758,9 @@ impl Imports {
             for c in re.captures_iter(code) {
                 let line = self.statement(lines, c.get(0).unwrap().range());
                 let module = &text[c.get(2).unwrap().range()];
+                if let Some((q, name)) = Self::js_function(module).filter(|_| c.get(3).is_none()) {
+                    self.add_name(&c[1], name, q, module, line);
+                }
                 let Some(q) = Self::js_qualifier(module) else { continue };
                 match c.get(3) {
                     Some(member) => self.add_name(&c[1], member.as_str(), q, module, line),
@@ -729,6 +788,7 @@ impl Imports {
     /// One `use` tree (`a::b::{c, d as e}`) under the path `prefix`.
     fn rust_tree(&mut self, prefix: &[&str], tree: &str, line: usize, depth: usize) {
         if depth > 8 {
+            self.ran_out.set(true);
             return;
         }
         let tree = tree.trim();
@@ -739,6 +799,7 @@ impl Imports {
             // A path can be as long as the file, and every item has it.
             path.drain(..path.len().saturating_sub(MAX_SEGMENTS));
             if path.iter().any(|s| s.len() > MAX_IDENTIFIER) {
+                self.ran_out.set(true);
                 return;
             }
             for item in split_top(inner) {
@@ -770,7 +831,15 @@ impl Imports {
         self.readings(line, self.statement_lines.get(&idx).map_or(&[], Vec::as_slice))
     }
 
-    /// The same for a call that was rendered as one line.
+    /// Whether offset `at` of `text`, on 0-based line `idx`, is in an import
+    /// statement: a name there is no use of it. For lines that were joined.
+    pub(super) fn covers(&self, text: &str, at: usize, idx: usize) -> bool {
+        let Some(ranges) = self.statement_lines.get(&idx) else { return false };
+        let start = text.as_bytes()[..at].iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        ranges.get(ranges.partition_point(|r| r.end <= at - start)).is_some_and(|r| r.contains(&(at - start)))
+    }
+
+    /// [`Imports::qualify`] for a call that was rendered as one line.
     pub(super) fn qualify_call(&self, text: &str) -> Vec<Qualified> {
         self.readings(text, &[])
     }
@@ -964,6 +1033,29 @@ mod tests {
         assert!(t.names.is_empty() && t.aliases.is_empty(), "{t:?}");
     }
 
+    /// LEAD-1: a name that is not followed because it is too long makes the
+    /// file count as not read in full.
+    #[test]
+    fn a_name_that_is_too_long_is_not_dropped_in_silence() {
+        for len in [MAX_IDENTIFIER, MAX_IDENTIFIER + 1, 5000] {
+            let n = "n".repeat(len);
+            for (lang, src) in [
+                (Lang::Python, format!("from hashlib import md5 as {n}\n{n}(x)\n")),
+                (Lang::Python, format!("import hashlib as {n}\n{n}.md5(x)\n")),
+                (Lang::Js, format!("import {{ createHash as {n} }} from 'crypto';\n{n}('md5');\n")),
+                (Lang::Js, format!("import {n} from 'crypto';\n{n}.createHash('md5');\n")),
+                (Lang::Go, format!("import {n} \"crypto/md5\"\nvar h = {n}.New()\n")),
+                (Lang::Jvm, format!("import java.security.MessageDigest as {n}\n{n}.getInstance(\"MD5\")\n")),
+                (Lang::CSharp, format!("using {n} = System.Security.Cryptography.MD5;\n{n}.Create();\n")),
+                (Lang::Rust, format!("use openssl::rsa::Rsa as {n};\nlet r = {n}::generate(1024);\n")),
+            ] {
+                let scanned = crate::source::scan_source_full(lang, "x", &src, None);
+                assert_eq!(scanned.incomplete, len > MAX_IDENTIFIER, "{lang:?} {len}");
+                assert!(scanned.incomplete || !scanned.findings.is_empty(), "{lang:?} {len}");
+            }
+        }
+    }
+
     #[test]
     fn javascript_imports_and_requires() {
         let src = "import { createHash as h, type X } from 'node:crypto';\nimport * as nc from \"crypto\";\nconst { createHmac, randomBytes: rb } = require('crypto');\nconst cr = require('node:crypto');\nh('md5');\nnc.createCipheriv(a);\ncreateHmac('sha1', k);\ncr.createHash('sha1');\n";
@@ -972,7 +1064,8 @@ mod tests {
         assert_eq!(q(Lang::Js, src, 6).as_deref(), Some("crypto.createHmac('sha1', k);"));
         assert_eq!(q(Lang::Js, src, 7).as_deref(), Some("crypto.createHash('sha1');"));
         assert_eq!(Imports::js_qualifier("@noble/hashes/sha256.js"), Some("sha256"));
-        assert_eq!(Imports::js_qualifier("crypto-js"), None);
+        assert_eq!(Imports::js_qualifier("crypto-js"), Some("CryptoJS"));
+        assert_eq!(Imports::js_qualifier("./crypto-js.min"), None);
     }
 
     #[test]

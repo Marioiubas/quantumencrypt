@@ -14,9 +14,11 @@
 //! the other calls. There is one record for each call, also for several on one
 //! line. A call has none if its argument is a literal, a constant that syntax
 //! analysis followed, or an expression that itself names an algorithm
-//! (`OpenSSL::Digest::SHA256.new`). Without syntax analysis constants are not
-//! followed. A call whose arguments are too long to read ([`MAX_ARGUMENTS`],
-//! [`WORK`]) has a record: too many are better than too few.
+//! (`OpenSSL::Digest::SHA256.new`). A literal counts only if a rule reads it:
+//! a call in a form that no rule knows has a record. Without syntax analysis
+//! constants are not followed. A call whose arguments are too long to read
+//! ([`MAX_ARGUMENTS`], [`WORK`]), or are on lines that nothing reads together,
+//! has a record: too many are better than too few.
 //!
 //! The patterns are a fixed list of selection APIs; a selection API not on
 //! the list is not reported (see the matrix, C16).
@@ -50,7 +52,8 @@ pub const KIND: &str = "runtime-selected-algorithm";
 struct Pattern {
     lang: Lang,
     api: &'static str,
-    /// Matches the callee up to and including its opening parenthesis.
+    /// Matches the callee up to and including its opening parenthesis, or, in
+    /// Ruby, the space that stands for it.
     re: &'static str,
     /// The 0-based argument that selects the algorithm.
     arg: usize,
@@ -69,6 +72,7 @@ const fn named(api: &'static str, re: &'static str, arg: usize, name: &'static s
 const PATTERNS: &[Pattern] = &[
     named("hashlib.new", r"\bhashlib\.new\(", 0, "name"),
     named("hashlib.pbkdf2_hmac", r"\bhashlib\.pbkdf2_hmac\(", 0, "hash_name"),
+    named("hashlib.file_digest", r"\bhashlib\.file_digest\(", 1, "digest"),
     named("AES.new", r"\bAES\.new\(", 1, "mode"),
     named("jwt.encode", r"\bjwt\.encode\(", 2, "algorithm"),
     p(
@@ -103,11 +107,11 @@ const PATTERNS: &[Pattern] = &[
         0,
     ),
     p(Lang::CSharp, ".NET Create by name", r"\bCryptoConfig\.CreateFromName\(", 0),
-    p(Lang::Ruby, "OpenSSL::Digest/Cipher.new", r"\bOpenSSL::(?:Digest|Cipher)\.new\(|\bOpenSSL::PKey\.generate_key\(", 0),
-    p(Lang::Ruby, "OpenSSL::HMAC", r"\bOpenSSL::HMAC\.new\(", 1),
-    p(Lang::Ruby, "OpenSSL::HMAC", r"\bOpenSSL::HMAC\.(?:digest|hexdigest|base64digest)\(", 0),
-    p(Lang::Php, "hash()", r"(?:^|[^\w>:$.])(?:hash|hash_hmac|hash_init|hash_file|hash_pbkdf2)\(", 0),
-    p(Lang::Php, "openssl_encrypt()", r"(?:^|[^\w>:$.])(?:openssl_encrypt|openssl_decrypt|openssl_digest)\(", 1),
+    p(Lang::Ruby, "OpenSSL::Digest/Cipher.new", r"\bOpenSSL::(?:Digest|Cipher)\.new(?:\(| +)|\bOpenSSL::PKey\.generate_key(?:\(| +)", 0),
+    p(Lang::Ruby, "OpenSSL::HMAC", r"\bOpenSSL::HMAC\.new(?:\(| +)", 1),
+    p(Lang::Ruby, "OpenSSL::HMAC", r"\bOpenSSL::HMAC\.(?:digest|hexdigest|base64digest)(?:\(| +)", 0),
+    p(Lang::Php, "hash()", r"(?:^|[^\w>:$.])(?i:hash|hash_hmac|hash_init|hash_file|hash_pbkdf2|hash_hkdf)\(", 0),
+    p(Lang::Php, "openssl_encrypt()", r"(?:^|[^\w>:$.])(?i:openssl_encrypt|openssl_decrypt|openssl_digest)\(", 1),
 ];
 
 static COMPILED: LazyLock<Vec<(&'static Pattern, Regex)>> =
@@ -261,8 +265,10 @@ const MAX_EXCERPTS: usize = 200;
 /// What is known of the argument of a call.
 #[derive(Debug)]
 enum Choice {
-    /// A literal, or none.
+    /// A literal that a rule reads, or none.
     Fixed,
+    /// It is not in this text, but may be in another reading of the call.
+    Later,
     /// A value, with its text if that may name an algorithm all the same.
     Value(Option<String>),
 }
@@ -279,15 +285,47 @@ impl Call {
     /// its argument (a constant that was followed) decides.
     fn merge(&mut self, other: Call) {
         match (&self.choice, &other.choice) {
-            (Choice::Fixed, _) | (Choice::Value(Some(_)), Choice::Value(_)) => {}
+            (_, Choice::Later) | (Choice::Fixed, _) | (Choice::Value(Some(_)), Choice::Value(_)) => {}
             _ => *self = other,
         }
     }
 }
 
+/// Where the statement ends that goes on at `from` in a line of Ruby.
+fn statement(lang: Lang, text: &str, from: usize) -> usize {
+    let quotes = lexical::Quotes::new(lang, &text[from..]);
+    let rest = &text[from..];
+    let ends = [";", "#", "}", " if ", " unless ", " do ", " do\n", " and ", " or ", " ? "];
+    let end = ends.iter().filter_map(|e| rest.match_indices(e).map(|(i, _)| i).find(|i| !quotes.inside(*i))).min();
+    from + end.unwrap_or(rest.len())
+}
+
+/// The selecting argument of `p` in `list`, a list without brackets, or `None`
+/// if it has fewer arguments.
+fn last_argument<'t>(p: &Pattern, list: &'t str) -> Option<&'t str> {
+    let mut work = list.len();
+    let (args, _) = arguments(list, 0, p.arg, &mut work);
+    if args.len() < p.arg {
+        return Some("");
+    }
+    let from = args.last().map_or(0, |a| a.as_ptr() as usize - list.as_ptr() as usize + a.len());
+    Some(list[from..].trim_start_matches([' ', ',']).trim())
+}
+
+/// Whether a rule reads an algorithm from `call`, the start of a call up to its
+/// literal argument. A form that no rule knows must not pass for a call without
+/// a weak algorithm.
+fn is_read(lang: Lang, call: &str) -> bool {
+    let masked = super::Masked::new(lang, call);
+    let found = super::LangRules::of(lang)
+        .matching(&masked)
+        .any(|c| masked.captures(c).iter().any(|caps| !super::algorithms_for(c, lang, call, caps).is_empty()));
+    found
+}
+
 /// The calls of the list in `text` (a line, or a call rendered as one) that
-/// start where `accept` says, with their offsets. A call whose arguments go on
-/// after the text is left out, unless the text was `cut` short.
+/// start where `accept` says, with their offsets. The argument of a call that
+/// goes on after the text is on a later line, unless the text was `cut` short.
 ///
 /// The text is read with its calls in one piece; offsets are those of `text`.
 fn calls_in(lang: Lang, text: &str, cut: bool, work: &mut usize, accept: &dyn Fn(usize) -> bool) -> Vec<(usize, Call)> {
@@ -302,10 +340,33 @@ fn calls_in(lang: Lang, text: &str, cut: bool, work: &mut usize, accept: &dyn Fn
             if !accept(place) || is_definition(text, call) {
                 continue;
             }
-            let choice = match selecting(p, text, m.end(), work) {
-                Ok(a) if is_literal(lang, a) => Choice::Fixed,
+            // Without brackets the arguments end with the statement.
+            let bare = (!m.as_str().ends_with('(')).then(|| statement(lang, text, m.end()));
+            if bare.is_some_and(|end| text[m.end()..end].trim().is_empty()) {
+                continue;
+            }
+            let selected = selecting(p, &text[..bare.unwrap_or(text.len())], m.end(), work);
+            let selected = match (selected, bare) {
+                // Not after a comma, or another sign that the next line goes on.
+                (Err(End::Text), Some(end)) if !text[..end].trim_end().ends_with([',', '\\']) => {
+                    last_argument(p, &text[m.end()..end]).ok_or(End::Text)
+                }
+                (selected, _) => selected,
+            };
+            let choice = match selected {
+                Ok("") => Choice::Fixed,
+                Ok(a) if is_literal(lang, a) => {
+                    // With the character after it, which some rules want.
+                    let end = a.as_ptr() as usize - text.as_ptr() as usize + a.len();
+                    let end = (end + 1..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
+                    if is_read(lang, &text[m.start()..end]) {
+                        Choice::Fixed
+                    } else {
+                        Choice::Value(None)
+                    }
+                }
                 Ok(a) => Choice::Value((a.len() <= MAX_NAMING).then(|| a.to_string())),
-                Err(End::Text) if !cut => continue,
+                Err(End::Text) if !cut => Choice::Later,
                 Err(_) => Choice::Value(None),
             };
             out.push((place, Call { api: p.api, choice }));
@@ -393,14 +454,15 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
         }
         // Wrapped at the dot: the call starts on this line, and what starts on
         // a later one is read there.
-        let joined = (line.len() <= super::MAX_LINE).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..])).flatten();
+        let joined =
+            (line.len() <= super::MAX_LINE).then(|| lexical::joined(lang, &code, raw.len(), &text[offset..], syntax.is_none())).flatten();
         if let Some(j) = joined {
             let here = |s: usize| Some(j.origin(s)).filter(|(at, line)| *line == 0 && live(*at)).map(|(at, _)| at);
             for (s, c) in calls_in(lang, &j.text, false, &mut work, &|s| here(s).is_some()) {
                 add(line_start + here(s).unwrap_or(0), c);
             }
             for q in imports.qualify_call(&j.text) {
-                let place = |s: usize| q.origin(s).and_then(here);
+                let place = |s: usize| q.origin(s).and_then(here).filter(|at| !imports.covers(text, line_start + at, idx));
                 for (s, c) in calls_in(lang, &q.text, false, &mut work, &|s| place(s).is_some()) {
                     add(line_start + place(s).unwrap_or(0), c);
                 }
@@ -410,7 +472,7 @@ pub fn scan(lang: Lang, rel_path: &str, text: &str, syntax: Option<&crate::ast::
     let mut known: HashMap<String, bool> = HashMap::new();
     let mut chosen = |c: Call| match c.choice {
         Choice::Fixed => None,
-        Choice::Value(None) => Some(c.api),
+        Choice::Value(None) | Choice::Later => Some(c.api),
         Choice::Value(Some(arg)) => {
             let named = match known.get(&arg) {
                 Some(named) => *named,
@@ -523,7 +585,8 @@ mod tests {
     #[test]
     fn every_pattern_compiles_and_ends_at_its_parenthesis() {
         for (p, re) in COMPILED.iter() {
-            assert!(p.re.ends_with(r"\(") && re.captures_len() == 1, "{}", p.api);
+            let end = if p.lang == Lang::Ruby { r"(?:\(| +)" } else { r"\(" };
+            assert!(p.re.ends_with(end) && re.captures_len() == 1, "{}", p.api);
         }
     }
 

@@ -93,13 +93,15 @@ fn typescript_cases_produce_exactly_the_expected_findings() {
     assert!(has("webcrypto.ts", 40, "RSA"));
     assert!(has("webcrypto.ts", 41, "SHA-1"));
     assert!(has("node-crypto.ts", 53, "SHA-1"));
-    // They cannot resolve constants or see calls and objects split over lines.
+    // They cannot resolve constants or see objects split over lines.
     let node = in_file(&lines, "node-crypto.ts");
     assert!(has("node-crypto.ts", 9, "RSA") && !node.iter().any(|(_, _, n)| n == "RSA-1024" || n == "3DES" || n == "ECDH-secp256k1"));
     assert!(has("webcrypto.ts", 8, "RSA") && has("webcrypto.ts", 11, "SHA-1"));
     assert!(has("webcrypto.ts", 27, "RSA") && has("webcrypto.ts", 28, "RSA-2048"));
     assert!(has("webcrypto.ts", 23, "ECDSA") && !has("webcrypto.ts", 23, "ECDSA-P384"));
-    assert!(node.iter().all(|(_, l, _)| *l != 21 && *l != 22));
+    // A call whose argument is on the next line is read as one.
+    assert!(has("node-crypto.ts", 21, "RSA") && has("node-crypto.ts", 21, "SHA-1"));
+    assert!(node.iter().all(|(_, l, _)| *l != 22));
 }
 
 #[test]
