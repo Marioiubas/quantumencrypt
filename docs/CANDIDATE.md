@@ -1,14 +1,14 @@
 # The frozen implementation candidate
 
-Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **fifth candidate**, of 2026-12-24. The second AI review, of the third candidate, asked for changes in 28 of 48 gated files ([its summary](review/ai/2026-12-24/SUMMARY.md)); the owner approved fixing all of its findings, and this candidate holds the fixes ([RESPONSE.md](review/ai/2026-12-24/RESPONSE.md)). They have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
+Status: frozen since 2026-12-22, on the owner's instruction of that day: "Freeze the current implementation for security qualification." This is the **sixth candidate**, of 2026-12-25. It differs from the fifth, `fac40d1`, in two characters: two needless `&` in `source.rs` and `source/dynamic.rs`, which Clippy of the new Rust 1.101 rejects. The second AI review, of the third candidate, asked for changes in 28 of 48 gated files ([its summary](review/ai/2026-12-24/SUMMARY.md)); the owner approved fixing all of its findings, and the fifth holds the fixes ([RESPONSE.md](review/ai/2026-12-24/RESPONSE.md)). They have not been reviewed yet. Written by the implementing agent. Freezing a candidate is not a review.
 
 | | |
 |---|---|
-| Implementation commit | `fac40d1c7a2488d38068a5436a3166043ab80e3103c9fce6f934f717dea1168f` (`dev/2.x`) |
-| Implementation digest | `696c98d03050743d499ac043ef9b9f90050b1325c434742788f4f6fd0edf81ae` |
+| Implementation commit | `98982a780a3da629eafdc8ae5231f2ca05954d315bf7847005741dbe356940b9` (`dev/2.x`) |
+| Implementation digest | `6ccac7093fbac0fc05b308b55ebcec16792c67c00ff2e185d1860401a9347d9f` |
 | Files | 200 (51 of them the vendored HCL parser), listed with their SHA-256 in [review/CANDIDATE.sha256](review/CANDIDATE.sha256) |
 
-This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin the same commit. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
+This is the candidate that qualification evidence is about: fuzzing hours ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), and a review of its hashes. The [review packages](review/packages/) pin the fifth, `fac40d1`; all 52 gated files are byte for byte the same in both. It is not a release and has no tag. `release/1.0` and its candidate rc.1 (`f64be83`) are not touched by it.
 
 ## What is frozen
 
@@ -26,7 +26,7 @@ cargo xtask candidate
 
 It compares every frozen file with the list, and exits 1 on a changed, added or missing one. `scripts/verify.sh` and the CI lint job run it, so a change to the implementation fails both.
 
-The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-24 without the tool, from the files as committed at `fac40d1`, with `git show` and `sha256sum` only, and is the same.
+The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by path, without the comments). It was recomputed on 2026-12-25 without the tool, from the files as committed at `98982a7`, with `git show` and `sha256sum` only, and is the same.
 
 ## Changing the implementation
 
@@ -47,7 +47,8 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 | `6ee797e`, 2026-12-23 | `beafe75a…` | The AI review of 2026-12-23 ([its summary](review/ai/2026-12-23/SUMMARY.md)). Its 179.84 qualifying hours no longer count |
 | `4cfb921`, 2026-12-24 | `f81f5077…` | Fuzzing found that a long line after a comment with non-ASCII characters ended the scan ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)). No hours were lost: none had qualified |
 | `00ebf5f`, 2026-12-24 | `259cd8f5…` | An interim one. The second AI review ([its summary](review/ai/2026-12-24/SUMMARY.md)). No hours were lost: none had qualified |
-| `fac40d1`, 2026-12-24 | `696c98d0…` | Current |
+| `fac40d1`, 2026-12-24 | `696c98d0…` | CI failed on it: Rust 1.101, two days old, brought a stricter Clippy. No hours were lost: none had qualified |
+| `98982a7`, 2026-12-25 | `6ccac709…` | Current |
 
 ## What is open in this candidate
 
