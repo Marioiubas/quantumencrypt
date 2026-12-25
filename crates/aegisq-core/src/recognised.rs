@@ -5,14 +5,28 @@
 //! OID beside a name can add another. Whoever decides by algorithm has to
 //! look at all of them ([`recognised`]).
 
-use crate::algorithm::{aes, chacha20_poly1305, des, from_oid, hash_from_oid, hmac, md5, rc4, sha1, sha2, triple_des};
+use crate::algorithm::{
+    aes, chacha20_poly1305, curve_oids, des, ec_public_key, ecdsa, from_oid, hash_from_oid, hmac, md5, rc4, rsa, sha1, sha2, triple_des,
+};
 use crate::untrusted::MAX_NAME;
 use crate::{identify_all, Algorithm};
+
+/// An OID without the mark that says it is one: `urn:oid:1.2.840`, `OID.1.2.840`.
+fn bare_oid(text: &str) -> &str {
+    let mut oid = text;
+    for mark in ["urn:", "oid:", "oid."] {
+        if oid.get(..mark.len()).is_some_and(|start| start.eq_ignore_ascii_case(mark)) {
+            oid = oid[mark.len()..].trim_start();
+        }
+    }
+    oid
+}
 
 /// The algorithms an OID names, `Some` and empty for one that is known and
 /// says no more than a name does. `None`: an OID this AegisQ does not know,
 /// or no OID.
 pub fn oid_algorithms(oid: &str) -> Option<Vec<Algorithm>> {
+    let oid = bare_oid(oid);
     if let Some(found) = from_oid(oid).or_else(|| hash_from_oid(oid).map(|h| vec![h])) {
         return Some(found);
     }
@@ -25,7 +39,15 @@ pub fn oid_algorithms(oid: &str) -> Option<Vec<Algorithm>> {
         let mode = ["ecb", "cbc", "ofb", "cfb", "kw", "gcm", "ccm", "kwp"].get(usize::from(n % 20).checked_sub(1)?)?;
         return Some(vec![aes(Some(*bits), Some(mode))]);
     }
+    // A named curve: which algorithm the key is for is not said.
+    if curve_oids().any(|(curve, _)| curve == oid) {
+        return Some(vec![ec_public_key(oid)]);
+    }
     Some(match oid {
+        // RSA as X.509 of 1988 called it, and OAEP as an old name of PKCS #1.
+        "2.5.8.1.1" | "1.2.840.113549.1.1.6" => vec![rsa(None)],
+        // ECDSA with the digest that is recommended for the size of the key.
+        "1.2.840.10045.4.2" => vec![ecdsa(None)],
         // HMAC (RFC 8018 appendix B.1.2).
         "1.2.840.113549.2.7" => vec![hmac(&sha1())],
         "1.2.840.113549.2.8" => vec![hmac(&sha2(224))],
@@ -85,17 +107,18 @@ pub fn named(name: &str) -> Vec<Algorithm> {
 /// See [`Recognised`].
 pub fn recognised(a: &Algorithm) -> Recognised {
     let by_name = named(&a.name);
-    let by_oid = match a.oid.as_deref().map(str::trim) {
+    let mut by_oid = match a.oid.as_deref().map(|oid| bare_oid(oid.trim())) {
         Some(oid) if by_name.iter().all(|n| n.oid.as_deref() != Some(oid)) => oid_algorithms(oid).unwrap_or_default(),
         _ => Vec::new(),
     };
+    // The OID of its curve says nothing new of `ECDH-P256`.
+    by_oid.retain(|o| o.curve.is_none() || by_name.iter().all(|n| n.curve != o.curve));
     Recognised { by_name, by_oid }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::algorithm::rsa;
     use crate::{Family, QuantumStatus};
 
     fn families(name: &str, oid: Option<&str>) -> Vec<Family> {
@@ -145,6 +168,33 @@ mod tests {
             assert!(found.iter().any(|a| a.status == QuantumStatus::ClassicallyBroken), "{oid}: {found:?}");
         }
         for no in ["1.2.840.113549.1.5.13", "1.2.840.113549.3.70", "1.2.840.113549.1.12.1.7", "1.3.14.3.2", "3.7"] {
+            assert_eq!(oid_algorithms(no), None, "{no}");
+        }
+    }
+
+    /// U9A-4: the usual ways to write an OID, curves, and old names.
+    #[test]
+    fn an_oid_is_recognised_however_it_is_written() {
+        for mark in ["", "urn:oid:", "URN:OID:", "oid:", "OID.", "oid.", "OID: ", " oid:"] {
+            for (oid, want) in [
+                ("1.2.840.113549.1.1.5", &[Family::Rsa, Family::Sha1][..]),
+                ("1.2.840.10045.3.1.7", &[Family::Ecdsa]),
+                ("1.3.132.0.34", &[Family::Ecdsa]),
+                ("1.2.840.10045.4.2", &[Family::Ecdsa]),
+                ("1.2.840.113549.1.1.6", &[Family::Rsa]),
+                ("2.5.8.1.1", &[Family::Rsa]),
+            ] {
+                let text = format!("{mark}{oid}");
+                assert_eq!(families("Signature-A", Some(&text)), want, "{text}");
+                assert_eq!(families(&text, None), want, "{text} as the name");
+            }
+        }
+        let weak = oid_algorithms("1.2.840.10045.3.1.1").unwrap();
+        assert_eq!(weak[0].status, QuantumStatus::ClassicallyBroken, "P-192");
+        assert_eq!(families("RSA-2048", Some("urn:oid:1.2.840.113549.1.1.1")), [Family::Rsa], "it repeats the name");
+        assert_eq!(families("ECDH-P256", Some("1.2.840.10045.3.1.7")), [Family::Ecdh], "it repeats the curve");
+        assert_eq!(families("ECDH-P256", Some("1.3.132.0.34")), [Family::Ecdh, Family::Ecdsa]);
+        for no in ["urn:", "oid:", "urn:oid:", "urn:uuid:1.2.840.113549.1.1.5", "oid\u{a0}1.2", "\u{fc}rn", "urn:oid:1.2.3"] {
             assert_eq!(oid_algorithms(no), None, "{no}");
         }
     }

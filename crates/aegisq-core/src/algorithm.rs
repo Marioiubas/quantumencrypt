@@ -261,8 +261,10 @@ pub fn dsa(bits: Option<u32>) -> Algorithm {
     let Some(b) = bits else { return of("DSA".into()) };
     let mut a = of(format!("DSA-{b}")).params(b.to_string());
     // SP 800-57 Part 1 Rev. 5 Table 2 has one column for the `p` of DSA and of
-    // finite-field Diffie-Hellman, with the sizes of an RSA modulus.
-    a.classical_bits = modulus_classical_bits(b);
+    // finite-field Diffie-Hellman, with the sizes of an RSA modulus. The other
+    // prime, `q`, has at most 256 bits (FIPS 186-4 section 4.2), and that gives
+    // 128 whatever the size of `p`.
+    a.classical_bits = modulus_classical_bits(b).map(|bits| bits.min(128));
     a
 }
 
@@ -459,7 +461,7 @@ pub fn slh_dsa(set: Option<&str>) -> Algorithm {
 }
 
 /// HashSLH-DSA, the pre-hash version of FIPS 205, with OIDs of its own.
-fn hash_slh_dsa(set: Option<&str>) -> Algorithm {
+pub(crate) fn hash_slh_dsa(set: Option<&str>) -> Algorithm {
     let mut a = slh_dsa(set);
     a.oid = set.and_then(|s| slh_dsa_oid(s, 35));
     a.name = format!("Hash{}", a.name);
@@ -526,6 +528,8 @@ pub fn aes(key_bits: Option<u16>, mode: Option<&str>) -> Algorithm {
     let (status, level) = match (ecb, key_bits) {
         (true, _) => (QuantumStatus::ClassicallyBroken, 0),
         (false, Some(128)) => (QuantumStatus::ReducedMargin, 1),
+        // XTS is defined for AES-128 and AES-256 only (IEEE 1619, SP 800-38E).
+        (false, Some(192)) if mode.as_deref() == Some("xts") => (QuantumStatus::Unknown, 0),
         (false, Some(192)) => (QuantumStatus::QuantumResistant, 3),
         (false, Some(256)) => (QuantumStatus::QuantumResistant, 5),
         (false, _) => (QuantumStatus::Unknown, 0),
@@ -1149,6 +1153,124 @@ mod tests {
         assert_eq!(status("PBKDF2WithHmacSHA1"), Some(QuantumStatus::ReducedMargin));
         assert_eq!(status("HKDF-SHA1"), Some(QuantumStatus::ReducedMargin));
         assert_eq!(status("umac-128-etm@openssh.com"), Some(QuantumStatus::ReducedMargin));
+    }
+
+    /// CA-3 and CB-3: a digest or a MAC that is not rated, or not long enough,
+    /// was dropped, and the rest of the name stayed safe.
+    #[test]
+    fn a_digest_that_is_not_rated_is_not_dropped() {
+        // From the worst to the best.
+        use QuantumStatus::*;
+        let order = [ClassicallyBroken, QuantumVulnerable, Unknown, ReducedMargin, Hybrid, QuantumResistant];
+        let worst = |n: &str| {
+            let found = identify_all(n);
+            order.into_iter().find(|s| found.iter().any(|a| a.status == *s)).unwrap_or(ClassicallyBroken)
+        };
+        for n in [
+            "HashML-DSA-87-with-SM3",
+            "SM3withMLDSA65",
+            "HashML-DSA-44-with-SM3",
+            "HashML-DSA-87-with-BLAKE2s",
+            "HashML-DSA-87-with-BLAKE2s-256",
+            "HashML-DSA-87-with-Whirlpool",
+            "HashML-DSA-65-with-Tiger",
+            "HashML-DSA-87-with-GOSTR3411",
+            "HashML-DSA-87-with-SHA2",
+            "HashSLH-DSA-SHA2-256s-with-SM3",
+            // The order says nothing.
+            "HashML-DSA-87-with-SHA256-SHA512",
+            "HashML-DSA-87-with-SHA512-SHA256",
+            "ML-DSA-87-SHA256-SHA512",
+            "ML-KEM-768-SM3",
+            "X25519MLKEM768-HKDF-SM3",
+            "MLDSA65-SM2-SM3",
+            "AES-256-CTR-siphash",
+            "AES-256-CTR-KMAC",
+            "AES-256-Poly1305",
+            "ML-KEM-768-AES-256-KMAC",
+        ] {
+            assert_eq!(worst(n), Unknown, "{n}: {:?}", identify_all(n));
+        }
+        assert_eq!(worst("AES-256-CTR-UMAC-64"), ReducedMargin);
+        for n in ["ML-KEM-768-SM3", "HashML-DSA-87-with-SM3", "AES-256-GCM-SM3"] {
+            assert!(identify_all(n).iter().any(|a| a.name == "SM3"), "{n}: it is listed");
+        }
+        // What the standards allow, and a digest that names a parameter set.
+        for n in [
+            "HashML-DSA-87-with-SHA512",
+            "HashML-DSA-65-with-SHA3-384",
+            "HashML-DSA-44-with-SHAKE128",
+            "HashSLH-DSA-SHA2-256s-with-SHA512",
+            "HashSLH-DSA-SHAKE-256f-with-SHAKE256",
+            "id-hash-slh-dsa-sha2-128s-with-sha256",
+            "SLH-DSA-SHA2-128",
+            "SLH-DSA-SHAKE-256",
+            "slhdsashake128f",
+            "AES-256-CMAC",
+            "AES-256-GMAC",
+            "ChaCha20-Poly1305",
+        ] {
+            assert_eq!(worst(n), QuantumResistant, "{n}: {:?}", identify_all(n));
+        }
+    }
+
+    /// CB-4: a number, a mode or a mark that nothing explains, in a TLS suite
+    /// and beside a cipher.
+    #[test]
+    fn a_suite_with_an_unread_part_is_not_known_to_be_safe() {
+        for n in [
+            "TLS_CHACHA20_8_POLY1305_SHA256",
+            "TLS_AES_256_56_GCM_SHA384",
+            "TLS_AES_256_GCM_SHA384_DRAFT",
+            "TLS_PSK_WITH_AES_256_56_GCM_SHA384",
+            "PSK-AES256-none-SHA384",
+            "PSK-EXP-AES256-CBC-SHA384",
+            "AES-256-wrap-40",
+            "AES-256-128-GCM",
+            "AES-256-192-GCM",
+            "AES-256-CBC-MAC",
+            "AES-256-XTS-ESSIV",
+            // CB-6: no standard defines it.
+            "AES-192-XTS",
+            "aes-192-xts",
+        ] {
+            let found = identify_all(n);
+            assert!(!found.is_empty() && found.iter().all(|a| a.status == QuantumStatus::Unknown), "{n}: {found:?}");
+        }
+        for (n, want) in [
+            ("TLS_AES_256_GCM_SHA384", "AES-256-GCM"),
+            ("TLS_CHACHA20_POLY1305_SHA256", "ChaCha20-Poly1305"),
+            ("TLS_PSK_WITH_AES_256_CCM_8", "AES-256-CCM"),
+            ("TLS_PSK_WITH_AES_256_CBC_SHA384", "AES-256-CBC"),
+            ("PSK-AES256-GCM-SHA384", "AES-256-GCM"),
+            ("AES-256-GCM-16-12", "AES-256-GCM"),
+            ("AES-256-wrap-128", "AES-256"),
+            ("AES-256-CBC-ESSIV", "AES-256-CBC"),
+        ] {
+            let found = identify_all(n);
+            assert_eq!(
+                found.iter().map(|a| (a.name.as_str(), a.status)).collect::<Vec<_>>(),
+                [(want, QuantumStatus::QuantumResistant)],
+                "{n}"
+            );
+        }
+    }
+
+    /// CA-4: `q` has at most 256 bits, whatever the size of `p`.
+    #[test]
+    fn a_long_dsa_key_has_128_bits_at_most() {
+        for (bits, want) in [
+            (1023, None),
+            (1024, Some(80)),
+            (2048, Some(112)),
+            (3072, Some(128)),
+            (4096, Some(128)),
+            (15360, Some(128)),
+            (u32::MAX, Some(128)),
+        ] {
+            assert_eq!(dsa(Some(bits)).classical_bits, want, "DSA-{bits}");
+        }
+        assert_eq!((rsa(Some(4096)).classical_bits, dh(Some(4096)).classical_bits), (Some(152), Some(152)));
     }
 
     /// C1-F7: the drafts are not the FIPS algorithms.

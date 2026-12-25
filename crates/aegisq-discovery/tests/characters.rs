@@ -4,6 +4,10 @@
 
 use aegisq_discovery::fuzz;
 
+/// White space of several bytes among them: it ends a word as a space does, and
+/// the reader that steps one byte on from it panics (U1B-1).
+const CHARACTERS: [char; 6] = ['\u{20ac}', '\u{fffd}', '\u{85}', '\u{a0}', '\u{2003}', '\u{3000}'];
+
 /// `s` with `c` put in at every place, in place of every character, and
 /// around every word.
 fn variants(s: &str, c: char) -> Vec<String> {
@@ -22,7 +26,7 @@ fn variants(s: &str, c: char) -> Vec<String> {
 
 /// Where a panic would be, the message names the input.
 fn all(what: &str, read: fn(&[u8]), prefix: &[u8], text: &str) {
-    for c in ['\u{20ac}', '\u{fffd}'] {
+    for c in CHARACTERS {
         for v in variants(text, c) {
             let input = [prefix, v.as_bytes()].concat();
             let ended = std::panic::catch_unwind(|| read(&input));
@@ -47,6 +51,21 @@ fn source_code_may_have_any_character_anywhere() {
     let script = "import{createHash as q}from\"crypto\";const m='md5';q(m).update(`${a}(`);crypto.createHash(process.env.H||\"sha1\");";
     for file in 0..6 {
         all("ts", fuzz::fuzz_ast_ts, &[file], script);
+    }
+}
+
+/// The line of a finding is masked before it is shown, so an address with a
+/// password beside a call is read too.
+#[cfg(feature = "ast")]
+#[test]
+fn the_line_of_a_finding_may_have_any_character_anywhere() {
+    for beside in ["u:pw@tcp(h)/db", "u:pw@unix(/s)/db", "u:pw@udp(h)/db", "u:pw@/db", "https://u:pw@h/", "--password 'a b' -u u:pw"] {
+        let python = format!("import hashlib\nh(\"{beside}\", hashlib.md5(b\"x\"))\n");
+        all("python", fuzz::fuzz_ast_python, &[], &python);
+        let go = format!("package a\nimport \"crypto/md5\"\nfunc f() {{ g(`{beside}`, md5.New()) }}\n");
+        all("go", fuzz::fuzz_ast_go, &[], &go);
+        let rust = format!("fn f() {{ g(\"{beside}\", md5::compute(b\"x\")); }}\n");
+        all("rust", fuzz::fuzz_ast_rust, &[], &rust);
     }
 }
 

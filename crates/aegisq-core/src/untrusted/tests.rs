@@ -1,5 +1,6 @@
 use super::*;
 
+mod forms;
 mod languages;
 mod settings;
 mod shapes;

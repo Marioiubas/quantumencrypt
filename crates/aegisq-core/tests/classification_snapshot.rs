@@ -28,7 +28,7 @@ use std::path::PathBuf;
 /// Names from lists AegisQ did not write, one per line, `#` for a comment:
 /// the IANA registries, OpenSSL's manual and three reviews. Their results are in
 /// `tests/snapshots/spellings.txt`.
-const OUTSIDE_LISTS: [(&str, &str); 8] = [
+const OUTSIDE_LISTS: [(&str, &str); 9] = [
     ("iana-tls-suites", include_str!("names/iana-tls-suites.txt")),
     ("iana-tls-groups-and-schemes", include_str!("names/iana-tls-groups-and-schemes.txt")),
     ("iana-ssh", include_str!("names/iana-ssh.txt")),
@@ -36,6 +36,7 @@ const OUTSIDE_LISTS: [(&str, &str); 8] = [
     ("review", include_str!("names/review.txt")),
     ("review-2", include_str!("names/review-2.txt")),
     ("review-3", include_str!("names/review-3.txt")),
+    ("review-4", include_str!("names/review-4.txt")),
     ("review-oids", include_str!("names/review-oids.txt")),
 ];
 

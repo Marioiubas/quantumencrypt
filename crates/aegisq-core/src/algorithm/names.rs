@@ -425,6 +425,8 @@ const VOCABULARY: &[(&str, &str)] = &[
     ("messagedigest", ""),
     ("checksum", ""),
     ("mac", ""),
+    // Another algorithm than SIV, whose name is at its end.
+    ("essiv", ""),
     ("cipher", ""),
     ("ciphers", ""),
     ("crypto", ""),
@@ -1285,7 +1287,10 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
         return found;
     }
     if let Some(found) = suite(raw, &s, &name) {
-        return found;
+        // What is worse than safe stays as it was read; a name of which only
+        // safe parts were read must not say more than that (CB-4).
+        let safe = !found.is_empty() && found.iter().all(|a| a.status.is_pq_safe());
+        return if safe && (has_unread_part(&name, &found) || says_more(&name, &found)) { not_understood(found) } else { found };
     }
 
     // --- Classical public key, with what is broken or weak beside it ---
@@ -1318,6 +1323,7 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
         } else {
             out.extend(hashes.into_iter().filter(|a| is_broken(a) || is_unrated(a)));
         }
+        out.extend(other_macs(&name));
     } else if let Some((_, display)) = KDFS.iter().find(|(w, _)| name.has(w)) {
         out.push(kdf(display, hash));
         out.extend(hashes.iter().skip(1).map(|h| kdf(display, Some(h))).filter(is_weak));
@@ -1328,11 +1334,7 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
         out.extend(hashes.iter().map(hmac));
     } else if name.has("umac") {
         out.push(umac(name.number_after("umac")));
-    } else if let Some((_, display)) =
-        [("cmac", "CMAC"), ("gmac", "GMAC"), ("kmac", "KMAC"), ("siphash", "SipHash"), ("poly1305", "Poly1305")]
-            .iter()
-            .find(|(w, _)| name.has(w))
-    {
+    } else if let Some((_, display)) = [("cmac", "CMAC"), ("gmac", "GMAC")].iter().chain(UNRATED_MACS).find(|(w, _)| name.has(w)) {
         out.push(unknown(display, Family::Other, Primitive::Mac));
     } else {
         out.extend(hashes);
@@ -1340,6 +1342,21 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
     let unread = |out: &[Algorithm]| has_unread_part(&name, out) || out.iter().any(|a| a.status.is_pq_safe()) && says_more(&name, out);
     if !out.is_empty() && (name.unexplained() || unread(&out)) {
         return not_understood(out);
+    }
+    out
+}
+
+/// MACs that AegisQ names but does not rate, whatever cipher is beside them.
+/// CMAC and GMAC are as strong as their cipher.
+const UNRATED_MACS: &[(&str, &str)] = &[("kmac", "KMAC"), ("siphash", "SipHash"), ("poly1305", "Poly1305")];
+
+/// The MACs beside a cipher that are weaker than it, or not rated.
+fn other_macs(name: &Name) -> Vec<Algorithm> {
+    let of_cipher = |w: &str| w == "poly1305" && name.any(&["chacha", "chacha20", "xchacha20", "salsa20"]);
+    let unrated = UNRATED_MACS.iter().filter(|(w, _)| name.has(w) && !of_cipher(w));
+    let mut out: Vec<Algorithm> = unrated.map(|(_, display)| unknown(display, Family::Other, Primitive::Mac)).collect();
+    if name.has("umac") {
+        out.push(umac(name.number_after("umac")));
     }
     out
 }
@@ -1389,13 +1406,19 @@ fn says_more(name: &Name, symmetric: &[Algorithm]) -> bool {
                 Some(Number(_)) if i >= 2 && name.words[i - 2] == Known("shake") => true,
                 Some(Known("sha")) if matches!(n, 3224 | 3256 | 3384 | 3512) => true,
                 Some(Known(mode)) if MODES.contains(&mode) => tag_or_key(n) || n == 1,
-                Some(Number(_)) if name.any(&["ccm", "gcm"]) => tag_or_key(n),
-                Some(Filler("eax" | "cts" | "pkcs" | "wrap" | "kwp")) => true,
+                Some(Number(_)) if name.words[..i].iter().any(|w| matches!(w, Known("ccm" | "gcm"))) => tag_or_key(n),
+                Some(Filler("eax" | "cts" | "wrap" | "kwp")) => tag_or_key(n),
+                Some(Filler("pkcs")) => true,
                 _ => sizes.explain(name, i, n),
             };
             !explained && !cost && !(mac && matches!(n, 32 | 64 | 80) || mac && tag_or_key(n))
         }
         Known("null" | "draft") | Filler("none" | "simple" | "robust" | "128s" | "128f" | "192s" | "192f" | "256s" | "256f") => true,
+        // `AES-256-CBC-MAC` does not encrypt, and is not secure for messages
+        // of different lengths.
+        Filler("mac") => i > 0 && name.words[i - 1] == Known("cbc"),
+        // The IV of a CBC mode; any other has none of the kind.
+        Filler("essiv") => !name.has("cbc"),
         Known(mode) if MODES.contains(&mode) => !encrypts && !mac && !cost,
         _ => false,
     })
@@ -1620,17 +1643,53 @@ fn weak_beside(s: &str, name: &Name) -> Vec<Algorithm> {
     if name.has("null") {
         out.push(no_encryption());
     }
+    out.extend(other_macs(name));
     // In a suite the digest at the end is the MAC's, as in `suite`.
     let mac = name.has("hmac") || !ciphers(name).is_empty() && ["-sha", "-sha1", "-md5"].iter().any(|e| s.ends_with(e));
-    let hashes = digests(name);
+    let hashes = digests_beside(name);
     if mac {
         out.extend(hashes.iter().map(hmac).filter(is_weak));
     } else if name.any(&["kdf", "hkdf"]) {
         out.extend(hashes.iter().map(|h| kdf(if name.has("hkdf") { "HKDF" } else { "KDF" }, Some(h))).filter(is_weak));
     } else {
-        out.extend(hashes.into_iter().filter(is_broken));
+        out.extend(hashes.iter().filter(|h| is_broken(h)).cloned());
     }
+    // One without a size is a part of the scheme, as in `XMSS-SHA2_10_256`.
+    out.extend(hashes.into_iter().filter(|h| is_unrated(h) && !h.name.ends_with("(unrecognised size)")));
     out
+}
+
+/// The digests in the name of a post-quantum algorithm, without the one that a
+/// parameter set of SLH-DSA or SPHINCS+ is named after: `SHA2-128s`,
+/// `sha256-192f`, `SHAKE-256`.
+fn digests_beside(name: &Name) -> Vec<Algorithm> {
+    if !name.any(&["slhdsa", "hashslhdsa", "sphincs"]) {
+        return digests(name);
+    }
+    let words = name.words;
+    let size = |i: usize| match words.get(i) {
+        Some(Filler("128s" | "128f" | "192s" | "192f" | "256s" | "256f")) => true,
+        Some(Number(128 | 192 | 256)) => {
+            i < 3 || matches!(words[i - 2], Known("slhdsa" | "hashslhdsa")) || matches!(words[i - 3], Known("slhdsa" | "hashslhdsa"))
+        }
+        _ => false,
+    };
+    let mut rest: Vec<Word> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let family = match (words[i], words.get(i + 1)) {
+            (Known("sha"), Some(Number(2 | 256))) | (Known("shake"), Some(Number(128 | 256))) if size(i + 2) => 3,
+            // `sphincssha2128fsimple`.
+            (Known("sha"), Some(Number(2128 | 2192 | 2256))) => 2,
+            (Known("shake"), _) if size(i + 1) => 2,
+            _ => 0,
+        };
+        if family == 0 {
+            rest.push(words[i]);
+        }
+        i += family.max(1);
+    }
+    digests(&Name { words: &rest })
 }
 
 fn post_quantum(raw: &str, s: &str, name: &Name) -> Option<Vec<Algorithm>> {
@@ -1728,14 +1787,15 @@ fn post_quantum(raw: &str, s: &str, name: &Name) -> Option<Vec<Algorithm>> {
         let set = set("falcon", &[512, 1024]);
         signatures.push(if name.unexplained() && set.is_none() { unrecognised_name() } else { falcon(set) });
     }
-    // FIPS 204 section 5.4 and FIPS 205 section 10.2 ask for a digest as
-    // strong as the parameter set: with MD5 or SHA-1, or ML-DSA-87 with
-    // SHA-256, it is not the standard's.
-    let hashes = digests(name);
-    let sound = !hashes.iter().any(is_broken);
+    // FIPS 204 section 5.4 and FIPS 205 section 10.2 ask for an approved digest
+    // as strong as the parameter set: with MD5 or SHA-1, ML-DSA-87 with
+    // SHA-256, or any with SM3, it is not the standard's.
+    let beside = digests_beside(name);
+    let sound = !digests(name).iter().any(is_broken) && !beside.iter().any(is_unrated);
     // In a composite the digest can be that of the classical signature.
-    let digest = hashes.iter().rev().find(|h| !is_unrated(h)).filter(|_| prehash || classical.is_empty());
-    let too_short = |a: &Algorithm| digest.is_some_and(|h| h.classical_bits.is_some_and(|b| b < digest_bits_for(a)));
+    let judged: &[Algorithm] = if prehash || classical.is_empty() { &beside } else { &[] };
+    // One of an unknown length is not long enough either.
+    let too_short = |a: &Algorithm| judged.iter().any(|h| h.classical_bits.is_none_or(|b| b < digest_bits_for(a)));
     for a in signatures {
         let sound = sound && !too_short(&a);
         let a = match classical.first() {

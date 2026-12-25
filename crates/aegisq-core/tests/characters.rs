@@ -5,7 +5,7 @@
 //! place, instead of every character, and around every word.
 
 use aegisq_core::algorithm::identify_all;
-use aegisq_core::untrusted::{markdown_text, redact, safe_message};
+use aegisq_core::untrusted::{markdown_text, redact, safe_message, Context};
 
 /// `s` with `c` put in at every place, in place of every character, and
 /// around every word and every pair of neighbouring words.
@@ -46,22 +46,45 @@ const TEXTS: &[&str] = &[
     "$secret ?? 'abc'; $pw .= 'def'; f('k' => 'v', :key => \"w\")",
     "ssl_ciphers 'ECDHE-RSA-AES128-SHA:!RC4:@STRENGTH'; ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAA u@h",
     "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256, RSA-2048, HMAC-SHA-256, ML-KEM-768+X25519",
+    // Addresses, commands, SQL and settings of a server.
+    r#"x = "user:pw@tcp(h)/db"; y = 'a:pw@unix(/s)/db'; z = `b:pw@udp(h)/`; w = "c:pw@/db"; v = "//d:pw@h/a""#,
+    "// see user:pw@tcp(h)/db, a:pw@unix(/s)/db and b:pw@udp(h)/",
+    "jdbc:oracle:thin:scott/abc@h:1521:x https://h/x?token=abc&v=1#k=abc",
+    r#"os.system("gpg --passphrase 'a b' -c f; openssl enc -k 'x' -pass 'pass:a b'; curl -u 'u:pw' h; mysql -ppw; sshpass -p pw ssh")"#,
+    r#"["openssl", "-k", "x"]; Command::new("gpg").arg("--passphrase").arg("x")"#,
+    "ALTER USER a PASSWORD 'x'; CREATE USER a IDENTIFIED WITH p BY 'x'; SET PASSWORD = PASSWORD('x')",
+    "proxy_set_header X-Api-Key abc; fastcgi_param DB_PASSWORD 'abc';",
+    // Declarations, functions, comparisons.
+    "string Password { get; private set; } = \"abc\"; string GetPassword() => \"abc\";",
+    r#"const PASSWORD: [u8; 3] = *b"abc"; const password /* dev */ = "abc"; p: Annotated[str, F(a=1)] = "abc""#,
+    r#"String getPassword() { return "abc"; } const getToken = async (a) => "abc"; fun getPassword() = "abc""#,
+    r#"if ("abc".getBytes().equals(password) || "abc" === req.body.password) { strcpy(password, "abc"); }"#,
+    r#"mapOf("password" to "abc"); Map("password" -> "abc"); setopt(c, CURLOPT_PASSWORD, "abc"); [u, password] = ["a", "b"]"#,
+    r#"jsonwebtoken.sign({ id: 1 }, "abc", { algorithm: "HS256" }); u = '?token=' + 'abc'; KEY_BYTES=32"#,
+    r#"password_hash = "md5"; PASSWORD_HASHERS = ["a.MD5", "b"]; login("""Vq7$kT!2mX#9pLw&Z4rB^c8N""")"#,
 ];
+
+/// Letters and symbols of two to four bytes, and white space of two and three:
+/// code that looks for white space and steps over it takes another way.
+const CHARACTERS: &[char] = &['\u{20ac}', '\u{e9}', '\u{fffd}', '\u{1f511}', '\u{85}', '\u{a0}', '\u{2003}', '\u{2028}', '\u{3000}'];
 
 #[test]
 fn a_character_of_several_bytes_may_stand_anywhere() {
     let mut read = 0;
     for text in TEXTS {
-        for c in ['\u{20ac}', '\u{e9}', '\u{fffd}', '\u{1f511}'] {
-            for v in variants(text, c) {
+        for c in CHARACTERS {
+            for v in variants(text, *c) {
                 let shown = redact(&v);
                 assert!(shown.chars().count() <= v.chars().count() + 400);
+                // An excerpt of a line in its file, from any place on.
+                let from = v.char_indices().nth(read % v.chars().count()).map_or(0, |(i, _)| i);
+                std::hint::black_box(Context::new(&v).redact(&v[from..], from, 0));
                 std::hint::black_box((markdown_text(&v), safe_message(&v), identify_all(&v)));
                 read += 1;
             }
         }
     }
-    assert!(read > 8_000, "{read}");
+    assert!(read > 40_000, "{read}");
 }
 
 /// The input that a fuzzing run found, and what it shows: the name of the

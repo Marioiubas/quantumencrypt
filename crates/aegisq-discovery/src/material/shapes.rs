@@ -1,7 +1,8 @@
 //! Private keys that have no PEM header and are not a DER file (U1b-10):
 //! PuTTY, ssh.com, age, WireGuard, DNSSEC, JSON Web Keys, .NET's
-//! `RSAKeyValue`, OpenPGP packets and GnuPG's key files, and PEM or DER text
-//! written as base64 inside another file (a Kubernetes `Secret`, a
+//! `RSAKeyValue`, the key files of Windows (PVK, and the key blobs that
+//! `.snk` files hold), OpenPGP packets and GnuPG's key files, and PEM or DER
+//! text written as base64 inside another file (a Kubernetes `Secret`, a
 //! kubeconfig, an `.env` file).
 //!
 //! Every form is known by its shape: a header, a member's name, the tags at
@@ -11,11 +12,22 @@
 //! form of the same key gives no private key: a JWK without `d`, `age1...`,
 //! `PublicKey =`, an `RSAKeyValue` without `<D>`, a public-key packet.
 //!
-//! Not found: a key that only its name says is one (`WG_KEY=` and 44 base64
-//! characters, 32 bytes in a file without a key file's extension), a JWK in
-//! YAML without quotes or one that a program fills member by member
-//! (`k["d"] = ...`), PEM text encoded twice, and base64 in lines that are
-//! split by anything but a line end.
+//! A JSON Web Key is found as JSON, as JSON in a string, as a map, the
+//! arguments or an object in a program, and with a member on each line (the
+//! block style of YAML, TOML, a file of properties).
+//!
+//! Not found:
+//! - a key that only its name says is one (`WG_KEY=` and 44 base64 characters,
+//!   `"PrivateKey": "..."` in JSON, 32 bytes in a file without a key file's
+//!   extension);
+//! - a JWK that a program fills member by member (`k["d"] = ...`), or whose
+//!   private member is the result of a call;
+//! - PEM text encoded twice, base64 in lines that are split by anything but a
+//!   line end, and the text of the other forms (WireGuard, age, PuTTY, JWK) as
+//!   base64;
+//! - PEM or DER as hexadecimal or as a list of bytes, and DER as base64url;
+//! - Tink's key sets, the keys of Tor and Dropbear, seeds of NATS, extended
+//!   private keys of BIP 32, and secret keys of `signify`.
 
 use super::{loc, pem_label, private_key_format, read_pem_text, ssh_authority_type, Read, MAX_FINDINGS, NOT_READ};
 use aegisq_core::algorithm::{self as alg, Algorithm};
@@ -110,6 +122,8 @@ static HEADERS: LazyLock<Regex> = LazyLock::new(|| {
         r"|(?i:(?P<age>AGE-SECRET-KEY-(?P<pq>PQ-)?1)[02-9AC-HJ-NP-Z]{50})",
         // WireGuard's tools take a comment after the value.
         r"|(?im:^[ \t#;]*(?P<wireguard>PrivateKey)[ \t]*=[ \t]*[A-Za-z0-9+/]{43}=[ \t]*(?:[#;].*)?\r?$)",
+        // The file in a string: `"[Interface]\nPrivateKey = ..."`.
+        r#"|(?i:(?:\\n|["'`])[ \t]*(?P<quoted>PrivateKey)[ \t]*=[ \t]*[A-Za-z0-9+/]{43}=(?:[ \t]|\\[rn]|["'`]|[\r\n]|$))"#,
         r"|(?m:^(?P<dnssec>Private-key-format): v1\.[0-9])",
         r"|(?m:^(?:Key: *)?\((?P<gpg>(?:protected-)?private-key)[ \t\r]*(?:\(|$))",
     ))
@@ -153,7 +167,7 @@ fn headers(text: &str, out: &mut Vec<Key>) {
                 None => ("AGE-SECRET-KEY-1...", Some(alg::x25519())),
             };
             out.push(Key::new(at, "age", algorithm, evidence));
-        } else if let Some(at) = found("wireguard") {
+        } else if let Some(at) = found("wireguard").or_else(|| found("quoted")) {
             out.push(Key::new(at, "WireGuard", Some(alg::x25519()), "PrivateKey = ..."));
         } else if let Some(at) = found("dnssec") {
             out.push(Key::new(at, "DNSSEC", None, "Private-key-format: v1"));
@@ -167,10 +181,11 @@ fn headers(text: &str, out: &mut Vec<Key>) {
 /// JSON, as JSON inside a string (`\"kty\"`, and `""kty""` in C#) and as the map,
 /// the arguments or the object of a programming language: `{kty: 'EC'}`,
 /// `dict(kty='EC')`, `['kty' => 'EC']`, `Map.of("kty", "EC")`, `{ Kty = "EC" }`.
+/// A value can also be bytes (`b"..."`) or stand in backticks.
 static JWK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r#"[{}()\[\]]|\b(?P<name>[Kk]ty|[Cc]rv|[Aa]lg|[DdKk]|[Pp]riv)(?:\\*["']{1,2})?\s*(?::|=>?|,|to\b)\s*\\*["']{1,2}"#,
-        r#"(?P<value>[A-Za-z0-9_+/.-]+=*)\\*["']"#,
+        r#"[{}()\[\]]|\b(?P<name>[Kk]ty|[Cc]rv|[Aa]lg|[DdKk]|[Pp]riv)(?:\\*["']{1,2})?\s*(?::|=>?|,|to\b)\s*\\*(?:[bBrRuU]{0,2}["']{1,2}|`)"#,
+        r#"(?P<value>[A-Za-z0-9_+/.-]+=*)\\*["'`]"#,
     ))
     .unwrap()
 });
@@ -192,6 +207,19 @@ struct Object<'t> {
 }
 
 impl<'t> Object<'t> {
+    /// Notes the member `name` at byte `at`; `data` says that its value can be
+    /// a key's.
+    fn set(&mut self, name: &str, at: usize, value: &'t str, data: bool) {
+        match name.to_ascii_lowercase().as_str() {
+            "kty" => (self.kty, self.at) = (Some(value), at),
+            "crv" => self.crv = Some(value),
+            "alg" => self.alg = Some(value),
+            "d" => self.d |= data,
+            "k" => self.k |= data,
+            _ => self.private |= data,
+        }
+    }
+
     /// Takes over the members of `inner`, whose bracket never closed: it was
     /// one in a text, as in `"kid": "a (b"`.
     fn take(&mut self, inner: Object<'t>) {
@@ -234,23 +262,109 @@ impl<'t> Object<'t> {
     }
 }
 
+/// Deeper than any key set; a text of braces must not fill the memory.
+const MAX_DEPTH: usize = 64;
+
+/// Each key once, though more than one way to read the text finds it.
+///
+/// A bracket in a string or a comment is none, but what is a string is not
+/// certain: an object can stand inside one (`"{\"kty\": ...}"`), and an
+/// apostrophe opens none. So the text is read with every bracket, and with
+/// those outside of strings and comments only, for each way that the quotation
+/// marks of the object can be written.
 fn json_web_keys(text: &str, out: &mut Vec<Key>) {
-    /// Deeper than any key set; a text of braces must not fill the memory.
-    const MAX_DEPTH: usize = 64;
     if !text.contains("kty") && !text.contains("Kty") {
         return;
     }
+    let mut keys = Vec::new();
+    objects(text, None, &mut keys);
+    for mark in ["", "\\", "\""] {
+        let written = |kty: &str| ["\"", "'"].iter().any(|q| text.contains(&format!("{kty}{mark}{q}")));
+        if mark.is_empty() || written("kty") || written("Kty") {
+            objects(text, Some(mark), &mut keys);
+        }
+    }
+    lines(text, &mut keys);
+    // The reading that says most about the key: another can miss its curve.
+    let unsaid = |k: &Key| k.algorithm.as_ref().map_or(2, |a| u8::from(a.name == "EC"));
+    keys.sort_by_key(|k| (k.at, unsaid(k)));
+    keys.dedup_by_key(|k| k.at);
+    out.extend(keys);
+}
+
+/// Tells which places of a text are in a string or a comment. Asked for one
+/// place after the other, it passes the text once.
+struct Strings<'t> {
+    text: &'t [u8],
+    /// What stands before a quotation mark that opens or closes a string: a
+    /// backslash, or in C# the same mark once more.
+    mark: &'static str,
+    at: usize,
+    /// The quotation mark of the open string.
+    open: Option<u8>,
+}
+
+impl Strings<'_> {
+    /// Whether the byte at `place` is in a string or a comment. No string goes
+    /// over the end of a line here: one apostrophe must not hide the rest.
+    fn cover(&mut self, place: usize) -> bool {
+        let b = self.text;
+        while self.at < place {
+            let (i, rest) = (self.at, &b[self.at..]);
+            self.at += 1;
+            if rest[0] == b'\n' {
+                self.open = None;
+            } else if matches!(rest[0], b'"' | b'\'' | b'`') {
+                let doubled = rest.get(1) == Some(&rest[0]);
+                let slashes = b[..i].iter().rev().take(8).take_while(|c| **c == b'\\').count();
+                let (marked, len) = match self.mark {
+                    "" => (slashes % 2 == 0, 1),
+                    "\\" => (slashes == 1, 1),
+                    _ => (doubled, 2),
+                };
+                if marked && self.open.is_none_or(|open| open == rest[0]) {
+                    self.open = if self.open.is_some() { None } else { Some(rest[0]) };
+                    self.at = i + len;
+                }
+            } else if self.open.is_none() {
+                let space = i == 0 || b[i - 1].is_ascii_whitespace();
+                let end = if (rest.starts_with(b"//") && (i == 0 || b[i - 1] != b':')) || (rest[0] == b'#' && space) {
+                    // Of an object in a string, a line end can be written `\n`.
+                    rest.iter().position(|c| *c == b'\n')
+                } else if rest.starts_with(b"/*") {
+                    rest.windows(2).skip(2).position(|w| w == b"*/").map(|n| n + 4)
+                } else {
+                    continue;
+                };
+                self.at = i + end.unwrap_or(rest.len());
+            }
+        }
+        self.at > place || self.open.is_some()
+    }
+}
+
+/// The keys of the objects in `text`. With `mark`, brackets in strings and
+/// comments are left out ([`Strings`]).
+fn objects(text: &str, mark: Option<&'static str>, out: &mut Vec<Key>) {
+    let mut strings = mark.map(|mark| Strings { text: text.as_bytes(), mark, at: 0, open: None });
     let mut open: std::collections::VecDeque<Object> = Default::default();
     for c in JWK.captures_iter(text) {
         let whole = c.get(0).expect("group 0");
         let (Some(name), Some(value)) = (c.name("name"), c.name("value")) else {
+            if strings.as_mut().is_some_and(|s| s.cover(whole.start())) {
+                continue;
+            }
             let end = match whole.as_str() {
                 "{" => "}",
                 "(" => ")",
                 "[" => "]",
-                // A bracket that nothing opened is part of a text.
-                close if !open.iter().any(|o| o.end == close) => continue,
+                // A bracket that nothing opened is part of a text, and so is
+                // `)` in an object that opened after the `(`: `{ // 1) the key`.
                 close => {
+                    let inner = open.iter().rev().take_while(|o| close == "}" || o.end != "}");
+                    if !inner.into_iter().any(|o| o.end == close) {
+                        continue;
+                    }
                     while let Some(o) = open.pop_back() {
                         if o.end == close {
                             out.extend(o.key());
@@ -264,22 +378,14 @@ fn json_web_keys(text: &str, out: &mut Vec<Key>) {
                 }
             };
             if open.len() == MAX_DEPTH {
-                open.pop_front();
+                // The brackets before it were never closed; its members count.
+                out.extend(open.pop_front().and_then(|o| o.key()));
             }
             open.push_back(Object { end, ..Object::default() });
             continue;
         };
-        let Some(o) = open.back_mut() else { continue };
-        let value = value.as_str();
-        // 16 characters are 12 bytes: less is no key, `...` a placeholder.
-        let data = value.len() >= 16 && !value.contains('.');
-        match name.as_str().to_ascii_lowercase().as_str() {
-            "kty" => (o.kty, o.at) = (Some(value), name.start()),
-            "crv" => o.crv = Some(value),
-            "alg" => o.alg = Some(value),
-            "d" => o.d |= data,
-            "k" => o.k |= data,
-            _ => o.private |= data,
+        if let Some(o) = open.back_mut() {
+            o.set(name.as_str(), name.start(), value.as_str(), is_data(value.as_str()));
         }
     }
     // A file that ends inside a key.
@@ -290,6 +396,98 @@ fn json_web_keys(text: &str, out: &mut Vec<Key>) {
             (None, None) => {}
         }
     }
+}
+
+/// 16 characters are 12 bytes: less is no key, `...` a placeholder.
+fn is_data(value: &str) -> bool {
+    value.len() >= 16 && !value.contains('.')
+}
+
+/// A member of a JSON Web Key on a line of its own: `kty: EC`, `- "kty": 'EC'`,
+/// `kty = "EC"`, `jwk.kty=EC`. A line that ends in a comma is one of an object
+/// in brackets, which [`objects`] reads.
+static MEMBER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"^(?P<prefix>[A-Za-z0-9_.-]{1,64}\.)?(?P<quote>["']?)(?P<name>[Kk]ty|[Cc]rv|[Aa]lg|[DdKk]|[Pp]riv)["']?[ \t]*(?::[ \t]|:$|=)[ \t]*"#,
+        r#"(?:!![a-z]+[ \t]+)?(?:["'](?P<value>[A-Za-z0-9_+/.-]+=*)["']|(?P<bare>[A-Za-z0-9_+/.-]+=*)|(?P<later>[|>][0-9+-]{0,2})?)[ \t]*(?:[#;].*)?$"#,
+    ))
+    .unwrap()
+});
+
+/// The members of one key on lines of the same indentation.
+struct Group<'t> {
+    column: usize,
+    prefix: &'t str,
+    members: Object<'t>,
+    /// The member whose value stands on the lines after it.
+    later: Option<(&'t str, usize)>,
+}
+
+/// The keys that have a member on each line. A group ends where a line has less
+/// indentation, where a new item of a list or a table starts, and where the
+/// names have another prefix.
+fn lines<'t>(text: &'t str, out: &mut Vec<Key>) {
+    let mut open: Vec<Group<'t>> = Vec::new();
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        // `- ` opens an item, and what follows stands in a column of its own.
+        let (mut rest, mut item) = (line.trim_end(), false);
+        let whole = rest.len();
+        loop {
+            rest = rest.trim_start_matches([' ', '\t', '\u{feff}']);
+            match rest.strip_prefix('-').filter(|r| r.starts_with([' ', '\t'])) {
+                Some(after) => (rest, item) = (after, true),
+                None => break,
+            }
+        }
+        if rest.is_empty() || rest.starts_with('#') {
+            continue;
+        }
+        let offset = whole - rest.len();
+        // A byte-order mark is no indentation.
+        let column = offset - if line.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+        let ends = |g: &Group| g.column > column || (g.column == column && (item || rest.starts_with('[') || rest.starts_with("---")));
+        while open.last().is_some_and(ends) {
+            out.extend(open.pop().and_then(|g| g.members.key()));
+        }
+        if let Some(g) = open.last_mut().filter(|g| g.column < column) {
+            if let Some((name, place)) = g.later.take() {
+                let value = rest.trim_matches(['"', '\'']);
+                let plain = value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+/-=".contains(&b));
+                g.members.set(name, place, value, plain && is_data(value));
+            }
+        }
+        // No member is longer than the largest key: ML-DSA's `priv` is a seed,
+        // the `d` of RSA with 16384 bits has 2731 characters.
+        let Some(c) = (rest.len() <= 8192).then(|| MEMBER.captures(rest)).flatten() else { continue };
+        let prefix = c.name("prefix").map_or("", |m| m.as_str());
+        if open.last().is_some_and(|g| g.column == column && g.prefix != prefix) {
+            out.extend(open.pop().and_then(|g| g.members.key()));
+        }
+        if open.last().is_none_or(|g| g.column < column) {
+            if open.len() == MAX_DEPTH {
+                out.extend(open.remove(0).members.key());
+            }
+            open.push(Group { column, prefix, members: Object::default(), later: None });
+        }
+        let (Some(name), Some(g)) = (c.name("name"), open.last_mut()) else { continue };
+        let place = start + offset + name.start();
+        g.later = None;
+        if let Some(value) = c.name("value") {
+            g.members.set(name.as_str(), place, value.as_str(), is_data(value.as_str()));
+        } else if let Some(value) = c.name("bare") {
+            // Without quotes it could be a name in a program.
+            let v = value.as_str();
+            let has = |of: fn(&u8) -> bool| v.as_bytes().iter().any(of);
+            let mixed = has(u8::is_ascii_digit) && has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase);
+            g.members.set(name.as_str(), place, v, mixed && is_data(v));
+        } else {
+            g.later = Some((name.as_str(), place));
+        }
+    }
+    out.extend(open.into_iter().filter_map(|g| g.members.key()));
 }
 
 /// .NET's `RSA.ToXmlString(true)` and `DSA.ToXmlString(true)`; the elements
@@ -495,6 +693,48 @@ fn base64_der(text: &str, out: &mut Vec<Key>) {
             out.push(Key::new(start, format, algorithm, "base64 that starts as a private key or a key store does"));
         }
     }
+}
+
+/// A private key in one of the binary forms of Windows: a key blob of
+/// CryptoAPI (`PRIVATEKEYBLOB`; .NET's strong-name files, `.snk`), and a PVK
+/// file, which holds one, encrypted or not. The header gives the algorithm
+/// and, where it is not encrypted, the size. A blob of a public key is none.
+/// What stands behind the key is counted as not read.
+pub(crate) fn read_windows_key(path: &str, bytes: &[u8]) -> Option<Read> {
+    let number = |b: &[u8], at: usize| Some(u32::from_le_bytes(b.get(at..at.checked_add(4)?)?.try_into().ok()?));
+    // The algorithm and the length of a blob. `BLOBHEADER`: the type 7,
+    // version 2, two bytes of zero, the algorithm.
+    let blob = |b: &[u8]| -> Option<(Algorithm, usize)> {
+        b.starts_with(&[7, 2, 0, 0]).then_some(())?;
+        let size = number(b, 12).filter(|n| (384..=16384).contains(n) && n % 16 == 0)?;
+        let part = usize::try_from(size / 16).ok()?;
+        match (number(b, 4)?, b.get(8..12)?) {
+            // The modulus and `d` in full, and five numbers of half the size.
+            (0x2400 | 0xa400, b"RSA2") => Some((alg::rsa(Some(size)), 20 + 9 * part)),
+            // `p` and `g`; `q` and `x` of 160 bits, and a seed.
+            (0x2200, b"DSS2") => Some((alg::dsa(Some(size)), 16 + 4 * part + 64)),
+            _ => None,
+        }
+    };
+    let (format, algorithm, evidence, end) = if bytes.starts_with(&[0x1e, 0xf1, 0xb5, 0xb0, 0, 0, 0, 0]) {
+        let length = |at: usize| number(bytes, at).and_then(|n| usize::try_from(n).ok());
+        let (salt, key) = (length(16).filter(|n| *n <= 1024)?, length(20)?);
+        let inner = bytes.get(24 + salt..)?;
+        // Encrypted, only the header of the blob can be read.
+        let algorithm = blob(inner).map(|(a, _)| a).or(match number(inner, 4) {
+            Some(0x2400 | 0xa400) => Some(alg::rsa(None)),
+            Some(0x2200) => Some(alg::dsa(None)),
+            _ => None,
+        });
+        let format = if number(bytes, 12)? == 0 { "PVK" } else { "PVK (encrypted)" };
+        (format, algorithm, "PVK file: a private key of Windows", key.saturating_add(24 + salt))
+    } else {
+        let (algorithm, end) = blob(bytes)?;
+        ("MSBLOB", Some(algorithm), "key blob of Windows with a private key", end)
+    };
+    let more = usize::from(bytes.len() > end);
+    let finding = Key::new(0, format, algorithm, evidence).finding(path, 1);
+    Some(Read { findings: vec![finding], blocks: 1 + more, unread: more, unread_data: more })
 }
 
 /// An OpenPGP packet (RFC 9580 section 4.2): its type, the length of its

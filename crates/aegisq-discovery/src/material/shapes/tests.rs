@@ -34,6 +34,18 @@ fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+/// A key blob of Windows of 1024 bits: type 7 is a private key, 6 a public one.
+fn windows_blob(kind: u8, algorithm: u32, magic: &[u8; 4]) -> Vec<u8> {
+    let rest = if magic == b"DSS2" { fake(320) } else { [&[1, 0, 1, 0][..], &fake(576)].concat() };
+    [&[kind, 2, 0, 0][..], &algorithm.to_le_bytes(), magic, &1024u32.to_le_bytes(), &rest].concat()
+}
+
+/// A PVK file with that blob and 8 bytes of salt.
+fn pvk(encrypted: u8, blob: &[u8]) -> Vec<u8> {
+    let length = (blob.len() as u32).to_le_bytes();
+    [&[0x1e, 0xf1, 0xb5, 0xb0, 0, 0, 0, 0, 1, 0, 0, 0, encrypted, 0, 0, 0, 8, 0, 0, 0][..], &length, &[7; 8], blob].concat()
+}
+
 const RSA_ID: &[u8] = &[6, 9, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1, 5, 0];
 
 fn number(n: usize) -> Vec<u8> {
@@ -108,6 +120,42 @@ fn private_forms() -> Vec<(&'static str, Vec<u8>, Vec<String>)> {
         ("k.json", format!(r#"{{"kty":"EC","kid":"a (b","key_ops":["sign"],"d":"{d}"}}"#), one("JWK, EC")),
         ("k.json", format!(r#"{{"kid":"a) b] [","kty":"EC","d":"{d}"}}"#), one("JWK, EC")),
         ("k.txt", format!(r#"{{"kty":"EC","kid":"a (b","d":"{d}","#), one("JWK, EC")),
+        // U1A-1: a bracket in a comment or in a text, with an outer one open.
+        ("k.js", format!("addKey({{\n  // 1) the signing key\n  kty: \"EC\", crv: \"P-256\",\n  d: \"{d}\",\n}});\n"), one("JWK, EC")),
+        ("k.js", format!("add([{{\n  /* a] b) c}} */\n  kty: \"EC\",\n  d: \"{d}\",\n}}]);\n"), one("JWK, EC")),
+        ("k.js", format!("add([{{\n  // a}} it's\n  kty: \"EC\",\n  d: \"{d}\",\n}}]);\n"), one("JWK, EC")),
+        ("k.js", format!(r#"load({{"kty":"EC","kid":"prod :)","d":"{d}"}});"#), one("JWK, EC")),
+        ("k.js", format!(r#"x = [{{"kty":"EC","kid":"prod ]","d":"{d}"}}];"#), one("JWK, EC")),
+        ("k.json", format!(r#"[{{"kty":"EC","kid":"prod ]","d":"{d}"}}]"#), one("JWK, EC")),
+        ("k.json", format!(r#"[{{"kty":"EC","kid":"prod }}","d":"{d}"}}]"#), one("JWK, EC")),
+        ("k.json", format!(r#"[{{"kty":"EC","kid":"it's a }}","d":"{d}"}}]"#), one("JWK, EC")),
+        ("k.js", format!(r#"f("{{\"kty\":\"EC\",\"kid\":\"a )}}]\",\"d\":\"{d}\"}}")"#), one("JWK, EC")),
+        ("k.cs", format!(r#"F(@"{{""kty"":""EC"",""kid"":""a )}}]"",""d"":""{d}""}}");"#), one("JWK, EC")),
+        ("k.php", format!("f(['kty' => 'EC', 'kid' => 'a ]', 'd' => '{d}']);\n"), one("JWK, EC")),
+        ("k.py", format!("f(dict(kty='EC', kid=':)', d='{d}'))\n"), one("JWK, EC")),
+        ("k.py", format!("f({{\n  # 1) it's here\n  'kty': 'EC',\n  'd': '{d}',\n}})\n"), one("JWK, EC")),
+        ("k.js", format!("// {{ kty: 'EC', d: '{d}' }}\n"), one("JWK, EC")),
+        ("k.js", format!("a = {{kty: 'EC', d: '{d}'}}; {} x();", "{".repeat(80)), one("JWK, EC")),
+        ("k.js", format!("a = {{kty: 'EC', d: '{d}', {} x();", "{".repeat(80)), one("JWK, EC")),
+        // U1A-5: backticks and bytes.
+        ("k.js", format!("k = {{kty: `EC`, crv: `P-256`, d: `{d}`}};\n"), one("JWK, EC")),
+        ("k.py", format!("k = {{'kty': 'oct', 'k': b'{d}'}}\n"), one("JWK, oct")),
+        // U1X-4: a member on each line.
+        ("k.yaml", format!("jwk:\n  kty: 'OKP'\n  crv: 'Ed25519'\n  d: '{d}'\n"), one("JWK, OKP")),
+        ("k.yaml", format!("\u{feff}kty: EC\r\ncrv: P-256 # the curve\r\n\r\n# a\r\nd: {d}\r\n"), one("JWK, EC")),
+        (
+            "k.yaml",
+            format!("keys:\n- kty: EC\n  x: {d}\n- kty: RSA\n  key_ops:\n    - sign\n  \"d\": \"{n}\"\n- d: {d}\n- alg: HS256\n  k: {d}\n  kty: oct\n"),
+            vec!["private key (JWK, RSA)".into(), "private key (JWK, oct)".into()],
+        ),
+        ("k.yaml", format!("k:\n  kty: EC\n  d: >-\n    {d}\n  use: sig\n"), one("JWK, EC")),
+        ("k.yaml", format!("k:\n  d:\n    \"{d}\"\n  kty: EC\n"), one("JWK, EC")),
+        ("k.toml", format!("[jwk]\nkty = \"EC\"\ncrv = \"P-256\"\nd = \"{d}\"\n[x]\na = 1\n"), one("JWK, EC")),
+        ("k.tf", format!("k = {{\n  kty = \"EC\"\n  d   = \"{d}\"\n}}\n"), one("JWK, EC")),
+        ("app.properties", format!("jwk.kty=EC\njwk.crv=P-256\njwk.d={d}\n"), one("JWK, EC")),
+        // U1X-6: a whole WireGuard file in a string.
+        ("k.json", format!(r#"{{"wg":"[Interface]\nPrivateKey = {}\nListenPort = 1\n"}}"#, b64(32)), one("WireGuard")),
+        ("k.c", format!("char *c = \"[Interface]\\n\"\n  \"PrivateKey={}\\n\";\n", b64(32)), one("WireGuard")),
         // Kubernetes: in one line, in a block, a certificate and a key in one
         // value; a kubeconfig; a value with a line end first.
         ("s.yaml", format!("kind: Secret\ndata:\n  tls.key: {secret}\n"), one("PKCS#8, base64")),
@@ -163,6 +211,15 @@ fn private_forms() -> Vec<(&'static str, Vec<u8>, Vec<String>)> {
         out.push(("server.key", format!("{}\n", lines.join("\n")).into_bytes(), want));
     }
     let new_format = [&[0xc5, 0xc1, 0x08, 6, 0x68, 1, 2, 3, 27, 0, 0, 0, 32][..], &fake(0x1c8 - 10)].concat();
+    // U1X-5: the key files of Windows, whatever they are called.
+    for (algorithm, magic) in [(0xa400u32, b"RSA2"), (0x2400, b"RSA2"), (0x2200, b"DSS2")] {
+        let blob = windows_blob(7, algorithm, magic);
+        for name in ["k.snk", "k.bin", "k.dat", "k"] {
+            out.push((name, blob.clone(), one("MSBLOB")));
+        }
+        out.push(("k.pvk", pvk(0, &blob), one("PVK")));
+        out.push(("k", pvk(1, &blob), one("PVK (encrypted)")));
+    }
     out.push(("secring.gpg", [rsa_secret(900), user.clone()].concat(), one("OpenPGP, binary")));
     out.push(("k.gpg", new_format, one("OpenPGP, binary")));
     out.push(("two.gpg", [rsa_secret(900), user, rsa_secret(300)].concat(), [one("OpenPGP, binary"), one("OpenPGP, binary")].concat()));
@@ -210,6 +267,10 @@ fn the_algorithm_and_the_line_of_a_key_are_given_where_its_shape_says_them() {
     assert_eq!(of("k.json", format!(r#"{{"kty":"AKP","alg":"ML-DSA-65","priv":"{d}"}}"#).as_bytes()), ("ML-DSA-65".into(), Some(1)));
     // No free text as an algorithm.
     assert_eq!(of("k.json", format!(r#"{{"kty":"OKP","crv":"RSA","d":"{d}"}}"#).as_bytes()), (String::new(), Some(1)));
+    assert_eq!(of("k.yaml", format!("a:\n  crv: P-384\n  kty: EC\n  d: {d}\n").as_bytes()), ("ECDSA-P384".into(), Some(3)));
+    assert_eq!(of("k.js", format!("f({{crv: 'P-384', kid: 'a }}',\nkty: 'EC', d: '{d}'}})").as_bytes()), ("ECDSA-P384".into(), Some(2)));
+    assert_eq!(of("k.snk", &windows_blob(7, 0x2400, b"RSA2")), ("RSA-1024".into(), Some(1)));
+    assert_eq!(of("k.bin", &windows_blob(7, 0x2200, b"DSS2")), ("DSA-1024".into(), Some(1)));
     let wg = format!("[Interface]\nPrivateKey = {}\n", STANDARD.encode(fake(32)));
     assert_eq!(of("wg0.conf", wg.as_bytes()), ("X25519".into(), Some(2)));
 }
@@ -244,12 +305,45 @@ fn public_forms_and_words_about_keys_are_no_private_keys() {
         ("k.md", "A file with ---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ---- is one of ssh.com.\n".into()),
         ("k.go", "type PrivateKey = ed25519.PrivateKey\n".into()),
         ("k.txt", format!("{}\n", STANDARD.encode(der(0x30, &[&fake(120)])))),
+        // The members of two keys, and names in a program.
+        ("k.yaml", format!("keys:\n- kty: EC\n  x: {d}\n- d: {d}\n")),
+        ("k.yaml", format!("a:\n  kty: EC\nb:\n  d: {d}\n")),
+        ("k.yaml", format!("a:\n  kty: EC\n  b:\n    d: {d}\n")),
+        ("k.toml", format!("[a]\nkty = \"EC\"\n[b]\nd = \"{d}\"\n")),
+        ("k.properties", format!("a.kty=EC\nb.d={d}\n")),
+        ("k.yaml", "kty: EC\nd: <43 characters>\n".into()),
+        ("k.py", "kty = RSA\nd = private_exponent_of_the_key\n".into()),
+        ("k.js", format!("f({{ // 1) x\n kty: 'EC', x: '{d}' }}, {{ d: '{d}' }})")),
+        ("k.json", format!(r#"{{"wg":"[Peer]\nPublicKey = {}\n"}}"#, b64(32))),
     ] {
         let (f, _) = scan(name, text.as_bytes());
         assert!(!f.iter().any(is_private), "{name} {text}: {f:?}");
     }
     for bytes in [&packet[..], &[&packet[..], &packet].concat()] {
         assert!(!scan("pubring.gpg", bytes).0.iter().any(is_private));
+    }
+    // U1X-5: a public blob is no private key, and its name says that it is a
+    // key: it counts as not read. So does a list of Kerberos keys.
+    for (name, bytes) in
+        [("k.snk", windows_blob(6, 0x2400, b"RSA1")), ("k.pvk", vec![0; 90]), ("krb5.keytab", [&[5, 2][..], &fake(90)].concat())]
+    {
+        let (f, stats) = scan(name, &bytes);
+        assert_eq!((f.len(), stats.skipped_unreadable), (0, 1), "{name}: {f:?}");
+    }
+    for bytes in [
+        &b"\x07\x02\0\0"[..],
+        b"\x07\x02\0\0\0\x24\0\0RSA1\0\x04\0\0",
+        b"\x1e\xf1\xb5\xb0\0\0\0\0",
+        &[0x1e, 0xf1, 0xb5, 0xb0, 0, 0, 0, 0, 255, 255, 255, 255, 1, 0, 0, 0, 255, 255, 255, 255],
+    ] {
+        assert!(read_windows_key("k", bytes).is_none());
+    }
+    // What is behind a key is not hidden by it.
+    let blob = windows_blob(7, 0x2400, b"RSA2");
+    for key in [blob.clone(), pvk(1, &blob)] {
+        assert_eq!(read_windows_key("k", &key).map(|r| (r.findings.len(), r.unread)), Some((1, 0)));
+        let (f, stats) = scan("k.bin", &[&key[..], b"PK\x03\x04"].concat());
+        assert_eq!((f.len(), stats.skipped_unreadable), (1, 1));
     }
     // Bytes that start as such a packet does, and are none.
     let mut other = fake(4000);
@@ -308,8 +402,34 @@ fn keys_past_the_limit_are_counted() {
 /// Pieces of a JWK and of a header that are cheap alone, mixed.
 #[test]
 fn mixed_pieces_of_a_key_form_are_read_in_linear_time() {
-    let pieces =
-        ["{", "}", "(", ")", "[", "]", "\"kty\":\"EC\",", "d='", "PrivateKey = ", " ", "\n", "# ", "private-key", "\\", "\"", "BEGIN "];
+    let pieces = [
+        "{",
+        "}",
+        "(",
+        ")",
+        "[",
+        "]",
+        "\"kty\":\"EC\",",
+        "d='",
+        "PrivateKey = ",
+        " ",
+        "\n",
+        "# ",
+        "private-key",
+        "\\",
+        "\"",
+        "BEGIN ",
+        "'",
+        "`",
+        "//",
+        "/*",
+        "*/",
+        "- ",
+        "d: \n",
+        "kty: EC\n",
+        "a.d=1\n",
+        "\"\"",
+    ];
     // One input for all that goes with a piece: many short runs would measure
     // the other work of the machine.
     for first in pieces {
@@ -375,4 +495,25 @@ fn two_mebibytes_of_a_key_form_are_read_in_linear_time() {
     let started = Instant::now();
     assert_eq!(read_openpgp("k.gpg", &packets).unwrap().findings.len(), MAX_FINDINGS);
     assert!(started.elapsed() < Duration::from_secs(8));
+}
+
+/// A character of several bytes at any place, white space among them.
+#[test]
+fn a_key_may_have_any_character_anywhere() {
+    let d = URL_SAFE_NO_PAD.encode(fake(32));
+    let wg = STANDARD.encode(fake(32));
+    let texts = [
+        format!("f({{ // a)\n kty: 'EC', \"kid\": `x ]`, /* }} */ d: '{d}' }})"),
+        format!("\u{feff}a:\n- kty: EC\n  d: >-\n    {d}\n- k: {d} # x\nj.kty=oct\n"),
+        format!(r#"x = "{{\"kty\":\"EC\",\"d\":\"{d}\"}}" "PrivateKey = {wg}\n""#),
+        format!(r#"@"{{""kty"":""EC"",""d"":""{d}""}}""#),
+    ];
+    for text in texts {
+        for c in ['\u{20ac}', '\u{85}', '\u{a0}', '\u{2003}', '\u{3000}'] {
+            for (at, old) in text.char_indices() {
+                read_other_keys("k", &format!("{}{c}{}", &text[..at], &text[at..]), NOW);
+                read_other_keys("k", &format!("{}{c}{}", &text[..at], &text[at + old.len_utf8()..]), NOW);
+            }
+        }
+    }
 }

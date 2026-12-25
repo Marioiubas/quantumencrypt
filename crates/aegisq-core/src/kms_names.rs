@@ -125,7 +125,8 @@ fn gcp(name: &str) -> Option<Algorithm> {
         "PQ_SIGN_ML_DSA_44" | "PQ_SIGN_ML_DSA_44_EXTERNAL_MU" => alg::ml_dsa(44),
         "PQ_SIGN_ML_DSA_65" | "PQ_SIGN_ML_DSA_65_EXTERNAL_MU" => alg::ml_dsa(65),
         "PQ_SIGN_ML_DSA_87" | "PQ_SIGN_ML_DSA_87_EXTERNAL_MU" => alg::ml_dsa(87),
-        "PQ_SIGN_SLH_DSA_SHA2_128S" | "PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256" => alg::slh_dsa(Some("SHA2-128s")),
+        "PQ_SIGN_SLH_DSA_SHA2_128S" => alg::slh_dsa(Some("SHA2-128s")),
+        "PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256" => alg::hash_slh_dsa(Some("SHA2-128s")),
         "RSA_SIGN_PSS_2048_SHA256"
         | "RSA_SIGN_PKCS1_2048_SHA256"
         | "RSA_SIGN_RAW_PKCS1_2048"
@@ -415,6 +416,10 @@ mod tests {
         assert_eq!(name(KmsProvider::Gcp, "KEM_ECDH_P384").as_deref(), Some("ECDH-P384"));
         assert_eq!(name(KmsProvider::Gcp, "PQ_SIGN_ML_DSA_87").as_deref(), Some("ML-DSA-87"));
         assert_eq!(name(KmsProvider::Gcp, "PQ_SIGN_SLH_DSA_SHA2_128S").as_deref(), Some("SLH-DSA-SHA2-128s"));
+        // The pre-hash version has an OID of its own, and `identify` says so too.
+        let prehash = identify(KmsProvider::Gcp, "PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256").unwrap();
+        assert_eq!((prehash.name.as_str(), prehash.oid.as_deref()), ("HashSLH-DSA-SHA2-128s", Some("2.16.840.1.101.3.4.3.35")));
+        assert_eq!(alg::identify("PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256").unwrap(), prehash);
     }
 
     #[test]
