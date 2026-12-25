@@ -166,9 +166,13 @@ pub fn probe_stream(mut stream: TcpStream) -> Result<KexInit, SshError> {
     Ok(k)
 }
 
-/// Algorithm names that are protocol signals, not algorithms.
+/// Names that are protocol signals, not algorithms: RFC 8308 section 2.1, and
+/// the strict key exchange of OpenSSH under its two names. By the whole name:
+/// what else a server puts after such a prefix is reported as any name is.
 pub fn is_pseudo_algorithm(name: &str) -> bool {
-    name.starts_with("ext-info-") || name.starts_with("kex-strict-") || name.starts_with("kex-strict@")
+    const SIGNALS: [&str; 6] =
+        ["ext-info-c", "ext-info-s", "kex-strict-c-v00@openssh.com", "kex-strict-s-v00@openssh.com", "kex-strict-c", "kex-strict-s"];
+    SIGNALS.contains(&name)
 }
 
 #[cfg(test)]
@@ -238,6 +242,9 @@ pub(crate) mod tests {
         assert_eq!(k.host_keys, ["ssh-ed25519"]);
         assert_eq!(k.ciphers_s2c, ["aes256-gcm@openssh.com"]);
         assert!(is_pseudo_algorithm("ext-info-s") && is_pseudo_algorithm("kex-strict-s-v00@openssh.com"));
+        for name in ["ext-info-s-diffie-hellman-group1-sha1", "kex-strict-s-v00@openssh.com-rsa1024", "kex-strict@x", "ext-info-"] {
+            assert!(!is_pseudo_algorithm(name), "{name}");
+        }
     }
 
     #[test]

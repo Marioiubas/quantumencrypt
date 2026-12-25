@@ -22,7 +22,10 @@
 //!   waivers without `grant.categories` when no waiver names
 //!   `uncategorised` (they do not reach content that gets no category,
 //!   W1-19d), expired and
-//!   soon-expiring waivers, destinations that require a TEE (unreachable);
+//!   soon-expiring waivers, destinations that require a TEE (unreachable),
+//!   a `require` that is met by more than its reader may think (a
+//!   destination that declares other jurisdictions too, U10A-2, or none at
+//!   all when it names `unknown`, U10A-3);
 //! * notes: declarations that lapse within 30 days.
 //!
 //! A parent whose SHA-256 is not the one the child pins, or a waiver file
@@ -281,6 +284,7 @@ fn lint_policy(p: &DataPolicy, parent: Option<&DataPolicy>, as_of: Date) -> Resu
     flows(&mut cx, p);
     reroute_conflicts(&mut cx, p);
     declassification(&mut cx, p);
+    requirements(&mut cx, p);
 
     let mut statuses = Vec::new();
     for d in &f.destination {
@@ -603,6 +607,55 @@ fn reroute_conflicts(cx: &mut Ctx, p: &DataPolicy) {
                  is denied (aegisq.reroute-failed), whatever the order of the rules"
             ),
         );
+    }
+}
+
+/// Most destinations that one message names.
+const MAX_NAMED: usize = 8;
+
+/// What a `require` lets pass that its reader may not expect.
+fn requirements(cx: &mut Ctx, p: &DataPolicy) {
+    let k = known(p, cx.org);
+    let of_classes =
+        Class::ALL.iter().filter_map(|c| Some((format!("class.{}", c.label()), p.file.class.get(*c)?.require.as_ref()?, None)));
+    let of_flows = p.file.flow.iter().filter_map(|f| Some((format!("flow '{}'", f.id), f.require.as_ref()?, Some(&f.matcher.destination))));
+    for (loc, require, destination) in of_classes.chain(of_flows) {
+        let unknown = [
+            ("retention", require.retention.as_ref().is_some_and(|r| r.contains(&Retention::Unknown))),
+            ("training_use", require.training_use.as_ref().is_some_and(|t| t.contains(&TrainingUse::Unknown))),
+        ];
+        for (key, _) in unknown.into_iter().filter(|(_, named)| *named) {
+            cx.push(
+                Severity::Warning,
+                "require-met-by-unknown",
+                &loc,
+                format!(
+                    "require.{key} names unknown, which is what every declaration says before declared_on and after review_by: one that has \
+                     lapsed meets it, whatever it declared"
+                ),
+            );
+        }
+        let Some(wanted) = &require.jurisdictions else { continue };
+        let wanted: BTreeSet<&String> = wanted.iter().collect();
+        let reached = destination.and_then(|m| resolve(m, &k.destinations)).unwrap_or_else(|| k.destinations.clone());
+        let more: Vec<&str> = reached
+            .into_iter()
+            .filter(|d| d.jurisdictions.iter().any(|j| !wanted.contains(j)) && wanted.iter().all(|j| d.jurisdictions.contains(j)))
+            .map(|d| d.id.as_str())
+            .collect();
+        if !more.is_empty() {
+            let rest = if more.len() > MAX_NAMED { format!(" and {} more", more.len() - MAX_NAMED) } else { String::new() };
+            cx.push(
+                Severity::Warning,
+                "more-jurisdictions",
+                &loc,
+                format!(
+                    "require.jurisdictions asks for all that it lists, not for these alone: {}{rest} meet it and declare another \
+                     jurisdiction too",
+                    more[..more.len().min(MAX_NAMED)].join(", ")
+                ),
+            );
+        }
     }
 }
 

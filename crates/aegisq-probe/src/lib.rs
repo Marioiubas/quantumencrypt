@@ -8,7 +8,8 @@
 //! the host itself, or the first address its name resolves to; never a
 //! second one), sends no application data, never authenticates, and never
 //! completes an SSH key exchange or a TLS 1.0/1.1 handshake ([`legacy`] and
-//! the TLS 1.2 check in [`tls12`] read only the ServerHello). For STARTTLS
+//! the TLS 1.2 checks in [`tls12`] read only the ServerHello and the
+//! certificates after it). For STARTTLS
 //! targets it sends only the fixed plaintext commands [`starttls`] documents
 //! before each handshake.
 //! A target with a `proxy` is reached through that allow-listed SOCKS5
@@ -56,9 +57,9 @@ pub const MAX_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A target's whole probe (resolving its name, every connection, SOCKS and
 /// STARTTLS exchange and handshake) must finish within this many timeouts
-/// (AQ-07). A TLS target takes nine connections; a server that answers each
-/// just inside the timeout is stopped here instead of holding the probe for
-/// nine or more timeouts.
+/// (AQ-07). A TLS target takes nine to eleven connections ([`tls`]); a server
+/// that answers each just inside the timeout is stopped here instead of
+/// holding the probe for nine or more timeouts.
 pub const TARGET_BUDGET_TIMEOUTS: u32 = 4;
 
 /// Name lookups that may be left waiting for an answer in one run. The
@@ -655,7 +656,7 @@ fn probe_one(
     match t.protocol {
         Protocol::Tls | Protocol::SmtpStarttls | Protocol::LdapStarttls | Protocol::PostgresStarttls => {
             match probe_tls(t, &path, timeout, &clock) {
-                Ok(obs) => {
+                Ok(mut obs) => {
                     r.stats.reachable += 1;
                     r.stats.tls_handshakes += obs.successes();
                     // Plain TLS targets only: two more connections by the same
@@ -665,6 +666,10 @@ fn probe_one(
                         Protocol::Tls => legacy::probe(&t.host, &mut || path.open(t.port, timeout, &clock)),
                         _ => legacy::LegacyObservation::default(),
                     };
+                    tls::other_key(&t.host, &mut || open_tls(t, &path, timeout, &clock, &mut None), &mut obs);
+                    for (v, chain) in &old.certificates {
+                        obs.read_in_the_clear(v.label(), chain.clone());
+                    }
                     let (fs, mut open) = tls_report(t, &obs, opts.now);
                     found = fs;
                     if let Some(at) = found.iter().position(|f| f.detector == "probe.tls").filter(|_| t.protocol == Protocol::Tls) {
@@ -682,8 +687,9 @@ fn probe_one(
                     } else {
                         let why = format!("no TLS 1.2 or 1.3 handshake succeeded ({})", obs.failure_reason());
                         fail(r, &mut c, t, &at, Outcome::Failed, if clock.over() { clock.why() } else { said.clean(&why) });
-                        if !found.is_empty() && obs.presented.is_empty() {
-                            open.push((GapKind::Certificate, "the server's certificate was not seen: no handshake got that far".into()));
+                        if !found.is_empty() && obs.presented.is_empty() && obs.unread.is_empty() {
+                            let why = "no certificate of the server was read: no handshake got as far as its signature";
+                            open.push((GapKind::Certificate, why.into()));
                         }
                     }
                     if let Some(Err(f)) = &obs.modern {
@@ -762,28 +768,35 @@ enum TlsFailure {
     Starttls(String),
 }
 
-/// The TLS handshakes of [`tls::probe`], each over a fresh connection by
-/// `path`, upgraded first by the target's STARTTLS exchange if it has one.
+/// One connection to a TLS target by `path`, upgraded first by the target's
+/// STARTTLS exchange if it has one. The error of that exchange is left in
+/// `starttls_error`.
+fn open_tls(
+    t: &Target,
+    path: &Route<'_>,
+    timeout: Duration,
+    clock: &Clock,
+    starttls_error: &mut Option<String>,
+) -> std::io::Result<TcpStream> {
+    let mut s = path.open(t.port, timeout, clock)?;
+    if t.protocol == Protocol::Tls {
+        return Ok(s);
+    }
+    let limit = clock.limit(timeout)?;
+    starttls::upgrade(t.protocol, &mut Bounded { s: &mut s, clock, timeout }, limit).map_err(|e| {
+        let why = e.to_string();
+        *starttls_error = Some(why.clone());
+        std::io::Error::other(why)
+    })?;
+    // The handshake that follows gets what is left, too.
+    rearm(&s, clock.limit(timeout)?)?;
+    Ok(s)
+}
+
+/// The TLS handshakes of [`tls::probe`], each over a fresh connection.
 fn probe_tls(t: &Target, path: &Route<'_>, timeout: Duration, clock: &Clock) -> Result<tls::TlsObservation, TlsFailure> {
     let mut starttls_error = None;
-    let result = {
-        let mut conn = || {
-            let mut s = path.open(t.port, timeout, clock)?;
-            if t.protocol == Protocol::Tls {
-                return Ok(s);
-            }
-            let limit = clock.limit(timeout)?;
-            starttls::upgrade(t.protocol, &mut Bounded { s: &mut s, clock, timeout }, limit).map_err(|e| {
-                let why = e.to_string();
-                starttls_error = Some(why.clone());
-                std::io::Error::other(why)
-            })?;
-            // The handshake that follows gets what is left, too.
-            rearm(&s, clock.limit(timeout)?)?;
-            Ok(s)
-        };
-        tls::probe(&t.host, &mut conn)
-    };
+    let result = tls::probe(&t.host, &mut || open_tls(t, path, timeout, clock, &mut starttls_error));
     result.map_err(|e| match starttls_error {
         Some(why) => TlsFailure::Starttls(why),
         None => TlsFailure::Unreachable(e.0.to_string()),
@@ -863,6 +876,7 @@ fn tls_report(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> (Ve
     let mut out = Vec::new();
     let mut open: Vec<_> =
         obs.undetermined().iter().map(|(what, why)| (GapKind::Check, format!("acceptance of {what} not determined: {why}"))).collect();
+    open.extend(obs.unread.iter().map(|why| (GapKind::Certificate, why.clone())));
     let tls12 = obs.tls12_cipher();
     // Without a completed handshake, a TLS 1.2 ServerHello or a certificate
     // still shows something.
@@ -970,8 +984,8 @@ fn tls_report(t: &Target, obs: &tls::TlsObservation, now: OffsetDateTime) -> (Ve
     notes.append(&mut older);
     if obs.presented.len() > 1 {
         notes.push(format!(
-            "the server presented {} different certificate chains to the handshakes of this probe, all reported: more than one server \
-             may answer at this address, or a certificate is being replaced, so another client can meet any of them",
+            "the server presented {} different certificate chains to this probe, all reported: it has one for each kind of key, more \
+             than one server answers at this address, or a certificate is being replaced, so another client can meet any of them",
             obs.presented.len()
         ));
     }
@@ -1414,6 +1428,7 @@ mod tests {
             })),
             tls12: Some(verdict(tls12)),
             presented: vec![],
+            ..Default::default()
         }
     }
 
@@ -1449,6 +1464,7 @@ mod tests {
             modern: Some(Err("connection reset by peer".into())),
             tls12: Some(verdict(false)),
             presented: vec![],
+            ..Default::default()
         };
         let fs = tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc());
         let p = protocol(&fs);
@@ -1466,6 +1482,7 @@ mod tests {
             modern: Some(Err("alert".into())),
             tls12: Some(verdict(false)),
             presented: vec![],
+            ..Default::default()
         };
         assert!(tls_findings(&target(Protocol::Tls), &o, OffsetDateTime::now_utc()).is_empty());
     }
@@ -1547,6 +1564,7 @@ mod tests {
                 (Version::Tls10, cipher("TLS_RSA_WITH_AES_128_CBC_SHA")),
                 (Version::Tls11, cipher("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA")),
             ],
+            ..Default::default()
         };
         let fs = legacy_findings(&target(Protocol::Tls), &TlsObservation::default(), &obs);
         assert_eq!(fs.len(), 1);
@@ -1570,6 +1588,7 @@ mod tests {
         use legacy::{LegacyObservation, Verdict, Version};
         let obs = LegacyObservation {
             results: vec![(Version::Tls10, Verdict::NotAccepted("x".into())), (Version::Tls11, Verdict::NotAccepted("y".into()))],
+            ..Default::default()
         };
         assert!(legacy_findings(&target(Protocol::Tls), &TlsObservation::default(), &obs).is_empty());
         assert_eq!(legacy_note(&obs), "TLS 1.0 and TLS 1.1 are not accepted");
@@ -1578,6 +1597,7 @@ mod tests {
                 (Version::Tls10, Verdict::Unknown("no reply within the timeout".into())),
                 (Version::Tls11, Verdict::NotAccepted("y".into())),
             ],
+            ..Default::default()
         };
         assert!(legacy_findings(&target(Protocol::Tls), &TlsObservation::default(), &obs).is_empty());
         assert_eq!(legacy_note(&obs), "TLS 1.0 acceptance not determined (no reply within the timeout); TLS 1.1 is not accepted");

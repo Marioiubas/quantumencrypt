@@ -529,7 +529,11 @@ fn u10b_8_an_unknown_project_or_environment_does_not_choose_the_laxer_mode() {
     };
     let f = facts("eu", vec![part("staff")]);
     assert_eq!(engine::evaluate(&project("pay"), &f).mode, Mode::FailClosed);
-    assert_eq!(engine::evaluate(&project("other"), &f).mode, Mode::Observe);
+    // Without a project in the request, the org alone would fail closed, and a
+    // name that the project file gives does not change that (U10B-2).
+    assert_eq!(engine::evaluate(&project("other"), &f).mode, Mode::FailClosed);
+    let said = Facts { scope: Scope { project: Some("other".into()), env: None }, ..f };
+    assert_eq!(engine::evaluate(&project("other"), &said).mode, Mode::Observe);
 }
 
 /// U10b-8 (c): one count was compared with limits over different windows.

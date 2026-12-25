@@ -2,9 +2,10 @@
 //!
 //! rustls cannot speak TLS 1.0 or 1.1, so this check does not use it. For each
 //! of TLS 1.0 and then TLS 1.1 the probe opens one connection, sends one fixed
-//! ClientHello and reads only the start of the server's first record: the
-//! record header and, from a ServerHello, the version and cipher suite it
-//! chose. Then it closes the connection. The handshake is never completed:
+//! ClientHello and reads the start of the server's answer: from a ServerHello
+//! the version and cipher suite it chose and, when it accepts, the
+//! certificates that follow, which these versions send in the clear. Then it
+//! closes the connection. The handshake is never completed:
 //! the ClientHello carries no key share (TLS 1.0/1.1 has none), the probe
 //! sends nothing after it, and nothing is decrypted or verified. A server that
 //! answers with a ServerHello for the offered version accepts that version.
@@ -33,7 +34,10 @@
 //!
 //! The reply is read with a bound: the 5-byte record header, then at most
 //! [`MAX_RECORD`] bytes of record body, and only when the header announces no
-//! more than that. Every answer that is not a clear "accepted", "not
+//! more than that. The certificates of an accepted version are read from this
+//! record and the next ones, at most [`MAX_FLIGHT`] bytes in all. Nothing
+//! shows that the server holds the key of such a certificate, so it is always
+//! reported as not verified. Every answer that is not a clear "accepted", "not
 //! accepted" or an older version instead (an alert other than `protocol_version`, a closed or reset
 //! connection, a timeout, a truncated or oversized record, anything that is
 //! not TLS) is [`Verdict::Unknown`] with a reason built from fixed text and
@@ -50,6 +54,10 @@ use std::time::{Duration, Instant};
 
 /// The largest record body read: 2^14 bytes, the TLS plaintext limit.
 pub const MAX_RECORD: usize = 16 * 1024;
+
+/// The most bytes read of an answer for the certificates in it, record
+/// headers included. rustls takes a handshake message of 64 KiB at most.
+pub const MAX_FLIGHT: usize = 128 * 1024;
 
 /// The fixed `random` field of every ClientHello.
 const RANDOM: &[u8; 32] = b"aegisq probe: TLS 1.0/1.1 check!";
@@ -116,7 +124,7 @@ pub(crate) struct Offer {
     /// The version, for text.
     pub(crate) label: &'static str,
     pub(crate) random: &'static [u8; 32],
-    pub(crate) suites: &'static [(u16, &'static str)],
+    pub(crate) suites: std::borrow::Cow<'static, [(u16, &'static str)]>,
     /// The extensions after the server name, encoded.
     pub(crate) extensions: &'static [u8],
 }
@@ -134,7 +142,7 @@ const EXTENSIONS: &[u8] = &[
 
 impl Version {
     fn offer(self) -> Offer {
-        Offer { version: self.wire(), label: self.label(), random: RANDOM, suites: OFFERED_SUITES, extensions: EXTENSIONS }
+        Offer { version: self.wire(), label: self.label(), random: RANDOM, suites: OFFERED_SUITES.into(), extensions: EXTENSIONS }
     }
 }
 
@@ -195,6 +203,28 @@ impl Verdict {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LegacyObservation {
     pub results: Vec<(Version, Verdict)>,
+    /// For each version accepted, the certificates it came with, leaf first,
+    /// or why they were not read.
+    pub certificates: Vec<(Version, Result<Chain, String>)>,
+}
+
+/// DER certificates as presented, leaf first.
+pub type Chain = Vec<Vec<u8>>;
+
+/// The answer to one fixed ClientHello.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reply {
+    pub(crate) verdict: Verdict,
+    /// What followed the ServerHello, if the version was accepted.
+    pub(crate) chain: Option<Result<Chain, String>>,
+    /// The alert that was the answer, if it was one.
+    pub(crate) alert: Option<u8>,
+}
+
+impl From<Verdict> for Reply {
+    fn from(verdict: Verdict) -> Self {
+        Reply { verdict, chain: None, alert: None }
+    }
 }
 
 impl LegacyObservation {
@@ -247,7 +277,7 @@ pub(crate) fn hello(offer: &Offer, host: &str) -> Vec<u8> {
     body.extend(offer.random);
     body.push(0); // no session ID
     push_u16(&mut body, 2 * (offer.suites.len() + 1));
-    for (id, _) in offer.suites {
+    for (id, _) in offer.suites.iter() {
         body.extend(id.to_be_bytes());
     }
     body.extend(RENEGOTIATION_SCSV.to_be_bytes());
@@ -338,12 +368,12 @@ pub const MAX_REPLY: usize = 7 + 5 + MAX_RECORD;
 /// Read the server's first record from `r` and judge it, for a ClientHello
 /// that offered `offered`. Reads at most [`MAX_REPLY`] bytes.
 pub fn read_server_hello(offered: Version, r: &mut dyn Read) -> Verdict {
-    read_reply(&offered.offer(), r, false)
+    read_reply(&offered.offer(), r, false).verdict
 }
 
 /// `warned`: an unrecognized_name warning was read already; one is enough.
-fn read_reply(offer: &Offer, r: &mut dyn Read, warned: bool) -> Verdict {
-    let unknown = |s: String| Verdict::Unknown(s);
+fn read_reply(offer: &Offer, r: &mut dyn Read, warned: bool) -> Reply {
+    let unknown = |s: String| Reply::from(Verdict::Unknown(s));
     let mut header = [0u8; 5];
     match read_up_to(r, &mut header) {
         Ok(0) => return unknown("the server closed the connection without replying".into()),
@@ -381,8 +411,8 @@ fn read_reply(offer: &Offer, r: &mut dyn Read, warned: bool) -> Verdict {
             return read_reply(offer, r, true);
         }
         let name = alert_name(description);
-        return if description == 70 {
-            Verdict::NotAccepted(format!("the server refused {} with a protocol_version alert", offer.label))
+        let reply = if description == 70 {
+            Verdict::NotAccepted(format!("the server refused {} with a protocol_version alert", offer.label)).into()
         } else if description == 40 {
             unknown(format!(
                 "the server sent a {name} ({description}) alert; it may accept {} with cipher suites this probe does not offer",
@@ -391,8 +421,81 @@ fn read_reply(offer: &Offer, r: &mut dyn Read, warned: bool) -> Verdict {
         } else {
             unknown(format!("the server sent a {name} ({description}) alert"))
         };
+        return Reply { alert: Some(description), ..reply };
     }
-    server_hello(offer, &body)
+    let verdict = server_hello(offer, &body);
+    let chain = verdict.is_accepted().then(|| certificates(body, r));
+    Reply { verdict, chain, alert: None }
+}
+
+/// The certificates after the ServerHello at the start of `flight`, the body
+/// of the first handshake record; the next ones are read from `r`.
+fn certificates(mut flight: Vec<u8>, r: &mut dyn Read) -> Result<Chain, String> {
+    let u24 = |b: &[u8]| (usize::from(b[0]) << 16) | (usize::from(b[1]) << 8) | usize::from(b[2]);
+    let (mut at, mut left) = (0, MAX_FLIGHT.saturating_sub(flight.len()));
+    // The ServerHello, then the next message.
+    for wanted in [2u8, 11] {
+        let end = loop {
+            let known = flight.get(at..at + 4);
+            if let Some(&found) = known.map(|h| &h[0]).filter(|t| **t != wanted) {
+                return Err(format!("the server sent a handshake message of type {found} where its certificate belongs"));
+            }
+            let end = known.map(|h| at + 4 + u24(&h[1..]));
+            match end {
+                Some(end) if end > MAX_FLIGHT => return Err(format!("the server announces {end} bytes, more than {MAX_FLIGHT}")),
+                Some(end) if end <= flight.len() => break end,
+                _ => next_record(&mut flight, &mut left, r)?,
+            }
+        };
+        if wanted == 11 {
+            return listed(&flight[at + 4..end]).ok_or_else(|| "the server's list of certificates is malformed".into());
+        }
+        at = end;
+    }
+    Err("the server sent no certificate".into())
+}
+
+/// Append the body of the next handshake record to `flight`, which takes from
+/// what is `left` to read.
+fn next_record(flight: &mut Vec<u8>, left: &mut usize, r: &mut dyn Read) -> Result<(), String> {
+    let mut header = [0u8; 5];
+    match read_up_to(r, &mut header) {
+        Ok(5) => {}
+        Ok(_) => return Err("the server closed the connection before its certificate".into()),
+        Err(e) => return Err(format!("before the server's certificate: {}", io_reason(&e))),
+    }
+    let len = usize::from(u16::from_be_bytes([header[3], header[4]]));
+    if header[0] == 21 {
+        return Err("the server sent an alert before its certificate".into());
+    }
+    if header[0] != 22 || header[1] != 3 || len == 0 || len > MAX_RECORD {
+        return Err("what follows the ServerHello is not a handshake record".into());
+    }
+    *left = left.checked_sub(5 + len).ok_or_else(|| format!("the server's certificate is not in the first {MAX_FLIGHT} bytes"))?;
+    let had = flight.len();
+    flight.resize(had + len, 0);
+    match read_up_to(r, &mut flight[had..]) {
+        Ok(n) if n == len => Ok(()),
+        Ok(_) => Err("the server closed the connection before its certificate".into()),
+        Err(e) => Err(format!("before the server's certificate: {}", io_reason(&e))),
+    }
+}
+
+/// The entries of a Certificate message (RFC 5246 section 7.4.2). `None` when
+/// a length does not fit, or there is none.
+fn listed(message: &[u8]) -> Option<Chain> {
+    fn part(b: &[u8]) -> Option<(&[u8], &[u8])> {
+        let (len, rest) = b.split_at_checked(3)?;
+        rest.split_at_checked((usize::from(len[0]) << 16) | (usize::from(len[1]) << 8) | usize::from(len[2]))
+    }
+    let (mut list, after) = part(message)?;
+    let mut out = Vec::new();
+    while !list.is_empty() {
+        let (der, rest) = part(list).filter(|(der, _)| !der.is_empty())?;
+        out.push(der.to_vec());
+        list = rest;
+    }
+    (after.is_empty() && !out.is_empty()).then_some(out)
 }
 
 /// The version and cipher suite of the ServerHello that `body`, the body of a
@@ -513,29 +616,40 @@ pub(crate) fn deadline(s: &TcpStream) -> Instant {
 /// reply. Never fails: a connection that cannot be made or used is
 /// [`Verdict::Unknown`].
 pub fn probe_version(version: Version, host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> Verdict {
+    ask(&version.offer(), host, connect).verdict
+}
+
+/// [`exchange`] over one fresh connection from `connect`.
+pub(crate) fn ask(offer: &Offer, host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> Reply {
     match connect() {
-        Ok(s) => exchange(&version.offer(), host, s),
-        Err(e) => Verdict::Unknown(no_connection(&e)),
+        Ok(s) => exchange(offer, host, s),
+        Err(e) => Verdict::Unknown(no_connection(&e)).into(),
     }
 }
 
 /// Send the ClientHello of `offer` over `sock`, judge the reply and close.
-pub(crate) fn exchange(offer: &Offer, host: &str, mut sock: TcpStream) -> Verdict {
+pub(crate) fn exchange(offer: &Offer, host: &str, mut sock: TcpStream) -> Reply {
     if let Err(e) = sock.write_all(&hello(offer, host)).and_then(|()| sock.flush()) {
-        return Verdict::Unknown(format!("could not send the ClientHello: {}", aegisq_core::finding::redact(&e.to_string())));
+        return Verdict::Unknown(format!("could not send the ClientHello: {}", aegisq_core::finding::redact(&e.to_string()))).into();
     }
     // The whole reply must arrive within one timeout, not one timeout per
     // read: a server trickling a byte at a time would otherwise hold the
     // probe for days.
     let until = deadline(&sock);
-    let verdict = read_reply(offer, &mut ByDeadline { s: &mut sock, until }, false);
+    let reply = read_reply(offer, &mut ByDeadline { s: &mut sock, until }, false);
     let _ = sock.shutdown(std::net::Shutdown::Both);
-    verdict
+    reply
 }
 
 /// Offer TLS 1.0 and then TLS 1.1, one connection each.
 pub fn probe(host: &str, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> LegacyObservation {
-    LegacyObservation { results: Version::ALL.iter().map(|&v| (v, probe_version(v, host, connect))).collect() }
+    let mut out = LegacyObservation::default();
+    for v in Version::ALL {
+        let Reply { verdict, chain, .. } = ask(&v.offer(), host, connect);
+        out.results.push((v, verdict));
+        out.certificates.extend(chain.map(|c| (v, c)));
+    }
+    out
 }
 
 #[cfg(test)]

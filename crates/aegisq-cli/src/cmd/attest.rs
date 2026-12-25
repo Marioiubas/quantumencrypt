@@ -7,7 +7,6 @@
 //! elsewhere (docs/design/signing.md).
 
 use super::{read_capped, shown_path, write_out, MAX_REPORT_BYTES};
-use aegisq_core::one_reading::NoReading;
 use aegisq_core::untrusted::{is_unsafe_char, safe_text};
 use aegisq_report::attest::{self, AllowedSigners, Verified, UNREVIEWED};
 use aegisq_report::diff::{SignedInput, SignedPair, Snapshot};
@@ -204,11 +203,8 @@ pub fn run_verify(a: VerifyArgs) -> Result<ExitCode> {
     let outcome = sig.and_then(|sig| {
         let v = attest::verify_sshsig(statement.as_deref().unwrap_or(&report), &sig, &signers, &a.signer)?;
         let subject = statement.as_deref().map(|s| attest::check_statement(s, &report, &digest)).transpose()?;
-        // The report may be no JSON at all: a table, or Markdown. (V5-3)
-        match attest::check_signed_report(&report) {
-            Ok(()) | Err(NoReading::NotJson) => {}
-            Err(why) => return Err(format!("the signature is valid, and the report has no single reading: {why}")),
-        }
+        // The report may be no JSON at all: a table, or Markdown (V5-3).
+        attest::check_signed_file(&report).map_err(|why| format!("the signature is valid, and the report has no single reading: {why}"))?;
         Ok((v, subject))
     });
     // Names of files and subjects come last on a line: they are the only

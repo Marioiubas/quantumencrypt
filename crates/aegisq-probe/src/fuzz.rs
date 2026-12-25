@@ -62,7 +62,7 @@ pub fn fuzz_server_hello(data: &[u8]) {
         }
     }
     let t = Target::new(Protocol::Tls, "fuzz.example", 443);
-    let obs = legacy::LegacyObservation { results: vec![(offered, verdict.clone())] };
+    let obs = legacy::LegacyObservation { results: vec![(offered, verdict.clone())], ..Default::default() };
     let fs = crate::legacy_findings(&t, &Default::default(), &obs);
     let weak = match &verdict {
         Verdict::Accepted { .. } => Some(offered.weak_name()),

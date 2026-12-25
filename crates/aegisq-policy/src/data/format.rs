@@ -983,12 +983,15 @@ pub struct DestinationTls {
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "Require")]
 pub struct Require {
+    /// The destination's retention must be one of these. `unknown` is also what a declaration says before and after the dates it holds for.
     #[serde(default)]
     #[schemars(length(min = 1, max = 256))]
     pub retention: Option<Vec<Retention>>,
+    /// The destination must declare every one of these. It may declare others too: this does not say "only".
     #[serde(default)]
     #[schemars(length(min = 1, max = 256))]
     pub jurisdictions: Option<Vec<String>>,
+    /// The destination's training use must be one of these. `unknown` is also what a declaration says before and after the dates it holds for.
     #[serde(default)]
     #[schemars(length(min = 1, max = 256))]
     pub training_use: Option<Vec<TrainingUse>>,

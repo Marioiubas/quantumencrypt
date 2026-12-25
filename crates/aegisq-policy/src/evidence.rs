@@ -6,6 +6,7 @@
 //! so both read the report's `coverage` and treat an incomplete one as
 //! inconclusive, as `scan --fail-on` does.
 
+use crate::document::Document;
 use aegisq_core::untrusted::safe_message;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -378,8 +379,6 @@ pub struct Claims {
 
 #[derive(Deserialize)]
 struct RawClaims {
-    #[serde(rename = "bomFormat", default)]
-    bom_format: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     policy_origin: Option<String>,
 }
@@ -459,7 +458,7 @@ impl Claims {
     /// refused.
     pub fn read(bytes: &[u8], findings: usize) -> Claims {
         let mut out = Claims::default();
-        let Ok(raw) = serde_json::from_slice::<RawClaims>(bytes) else {
+        let (Ok(kind), Ok(raw)) = (Document::of(bytes), serde_json::from_slice::<RawClaims>(bytes)) else {
             out.contradictions.push("what the report says about itself cannot be read".into());
             return out;
         };
@@ -467,7 +466,7 @@ impl Claims {
             None => OriginClaim::Absent,
             Some(s) => PolicyOrigin::parse(&s).map_or(OriginClaim::Unknown, OriginClaim::Known),
         };
-        if raw.bom_format.is_some() {
+        if kind == Document::Cbom {
             out.read_cbom(bytes, findings, origin);
             return out;
         }
@@ -475,7 +474,19 @@ impl Claims {
         out.scopes =
             serde_json::from_slice::<RawAssumptions>(bytes).ok().map(|a| a.assumptions.scopes.into_iter().map(|s| s.name).collect());
         match serde_json::from_slice::<RawSummary>(bytes) {
-            Ok(s) => out.counted(s.summary.and_then(|s| s.total), findings),
+            Ok(s) => {
+                let total = s.summary.and_then(|s| s.total);
+                if total.is_none() {
+                    // Every report of AegisQ has one, so it was taken out, and
+                    // findings may have been as well (U9A-6).
+                    out.contradictions.push(
+                        "the report does not say how many findings its scan had, as every report of AegisQ does: whether some were \
+                         taken out of it is not known"
+                            .into(),
+                    );
+                }
+                out.counted(total, findings);
+            }
             Err(_) => out.contradictions.push("the report's summary cannot be read".into()),
         }
         out

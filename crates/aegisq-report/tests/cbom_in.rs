@@ -615,7 +615,9 @@ fn references_count_and_a_dangling_one_is_unknown() {
     }
     assert_eq!(status_of(&with(cert(json!("mldsa"), Value::Null)), "c"), Unknown, "no key at all");
     let s = with(cert(json!("mldsa"), json!("nowhere")));
-    assert!(s.notes.iter().any(|n| n.contains("1 reference(s) of a CBOM name no component")), "{:?}", s.notes);
+    // As a reason why the CBOM is not whole, and not as a note (V11-2).
+    let why = &s.coverage.as_ref().unwrap().incomplete_because;
+    assert!(why.iter().any(|n| n.contains("1 reference(s) of the CBOM name no component")), "{why:?}");
 
     let protocol = |p: Value| asset("p", "p", json!({"assetType": "protocol", "protocolProperties": p}));
     for (p, want) in [
@@ -1376,4 +1378,292 @@ fn a_clean_cbom_of_aegisq_is_its_own() {
     // And an asset without an occurrence is a finding there too.
     doc["components"] = json!([nowhere(algorithm_asset("MD5", None, None))]);
     assert_eq!(read_cbom(&serde_json::to_vec(&doc).unwrap()).findings.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// The review of the ninth candidate (2026-12-25)
+
+/// A component with these `algorithmProperties`.
+fn with_fields(r: &str, name: &str, set: Option<&str>, curve: Option<&str>, mode: Option<&str>) -> Value {
+    let mut p = json!({});
+    for (key, value) in [("parameterSetIdentifier", set), ("curve", curve), ("mode", mode)] {
+        if let Some(v) = value {
+            p[key] = json!(v);
+        }
+    }
+    asset(r, name, json!({"assetType": "algorithm", "algorithmProperties": p}))
+}
+
+/// GX-1: other tools give the size, the curve and the mode beside the name.
+/// Every rule of the shipped policies says the same of both forms.
+#[test]
+fn a_rule_sees_what_stands_beside_the_name() {
+    let forms = [
+        (with_fields("a", "AES", Some("128"), None, Some("gcm")), "AES-128-GCM"),
+        (with_fields("a", "AES", Some("192"), None, None), "AES-192"),
+        (with_fields("a", "AES", Some("256"), None, Some("gcm")), "AES-256-GCM"),
+        (with_fields("a", "aes", Some("128"), None, Some("other")), "AES-128"),
+        (with_fields("a", "ML-KEM", Some("512"), None, None), "ML-KEM-512"),
+        (with_fields("a", "ML-KEM", Some("1024"), None, None), "ML-KEM-1024"),
+        (with_fields("a", "MLKEM", Some("ML-KEM-768"), None, None), "ML-KEM-768"),
+        (with_fields("a", "ML-DSA", Some("44"), None, None), "ML-DSA-44"),
+        (with_fields("a", "ML-DSA", Some("87"), None, None), "ML-DSA-87"),
+        (with_fields("a", "SHA-2", Some("256"), None, None), "SHA-256"),
+        (with_fields("a", "SHA-2", Some("384"), None, None), "SHA-384"),
+        (with_fields("a", "SHA-3", Some("256"), None, None), "SHA3-256"),
+        (with_fields("a", "SLH-DSA", Some("SHA2-128s"), None, None), "SLH-DSA-SHA2-128s"),
+        (with_fields("a", "RSA", Some("1024"), None, None), "RSA-1024"),
+        (with_fields("a", "RSA", Some("3072"), None, None), "RSA-3072"),
+        (with_fields("a", "DSA", Some("1024"), None, None), "DSA-1024"),
+        (with_fields("a", "DH", Some("1024"), None, None), "DH-1024"),
+        (with_fields("a", "ECDSA", None, Some("P-256"), None), "ECDSA-P256"),
+        (with_fields("a", "ECDSA", None, Some("nist/P-256"), None), "ECDSA-P256"),
+        (with_fields("a", "ECDH", None, Some("secp112r1"), None), "ECDH-secp112r1"),
+    ];
+    let as_of = rules::parse_date("2040-01-01").unwrap();
+    for file in ["cnsa-2.0.toml", "eu-pqc-roadmap.toml", "nist-ir-8547.toml"] {
+        let set = RuleSet::from_bytes(&std::fs::read(repo().join("examples/policies").join(file)).unwrap()).unwrap();
+        let rules_of = |s: &Snapshot| {
+            let e = rules::evaluate(&set, &s.findings, as_of).unwrap();
+            let mut v: Vec<(String, rules::State)> = e.entries.iter().map(|e| (e.rule_id.to_string(), e.state)).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        for (fields, name) in &forms {
+            let named = rules_of(&foreign(json!([algorithm_asset(name, None, None)])));
+            assert_eq!(rules_of(&foreign(json!([fields]))), named, "{file}: {name} {fields}");
+        }
+        // The one where the name alone decided.
+        if file == "cnsa-2.0.toml" {
+            for (i, denied) in [(0, true), (1, true), (2, false), (4, true), (5, false), (7, true), (9, true), (10, false)] {
+                assert_eq!(!rules_of(&foreign(json!([forms[i].0]))).is_empty(), denied, "{}", forms[i].1);
+            }
+        }
+    }
+    // What a rule of one's own says, and what it must not say.
+    for (pattern, c, want) in [
+        ("RSA-1024", with_fields("a", "RSA", Some("1024"), None, None), true),
+        ("*ECB", with_fields("a", "AES", Some("128"), None, Some("ecb")), true),
+        ("AES-128*", with_fields("a", "AES", Some("128"), None, Some("cbc")), true),
+        ("*secp112r1", with_fields("a", "ECDSA", None, Some("secp112r1"), None), true),
+        ("RSA-1024", with_fields("a", "RSA-4096", Some("1024"), None, None), true),
+        ("AES-128*", with_fields("a", "AES-256-GCM", Some("128"), None, None), true),
+        ("AES-256*", with_fields("a", "AES-256-GCM", Some("128"), None, None), true),
+        ("RSA", with_fields("a", "RSA", Some("1024"), None, None), true),
+        ("RSA-1024", with_fields("a", "RSA", Some("2048"), None, None), false),
+        ("AES-128*", with_fields("a", "AES", Some("256"), None, Some("gcm")), false),
+        ("AES-128*", with_fields("a", "AES", Some("unknown"), None, None), false),
+    ] {
+        let rule = format!("schema_version = 1\n[[rule]]\nid = \"d\"\ndescription = \"d\"\naction = \"deny\"\nseverity = \"high\"\nmatch.algorithm = [\"{pattern}\"]\n");
+        let e = rules::evaluate(&rule_set(&rule), &foreign(json!([c.clone()])).findings, as_of).unwrap();
+        assert_eq!(!e.entries.is_empty(), want, "{pattern} {c}");
+    }
+}
+
+/// GX-2: a waiver for one size, curve or mode is none for another.
+#[test]
+fn a_waiver_names_what_stands_beside_the_name() {
+    use rules::State::*;
+    let all = "schema_version = 1\n[[rule]]\nid = \"all\"\ndescription = \"d\"\naction = \"deny\"\nseverity = \"high\"\npaths = [\"**\"]\n";
+    let state = |waived: &str, c: Value| {
+        let text = format!("{all}[[rule]]\nid = \"w\"\ndescription = \"exempt\"\naction = \"waive\"\nmatch.algorithm = [{waived}]\n");
+        let e = rules::evaluate(&rule_set(&text), &foreign(json!([c])).findings, rules::parse_date("2027-01-01").unwrap()).unwrap();
+        e.entries[0].state
+    };
+    for (waived, name, set, curve, mode) in [
+        ("\"RSA-4096\"", "RSA-4096", Some("1024"), None, None),
+        ("\"RSA\"", "RSA", Some("1024"), None, None),
+        ("\"ECDSA-P256\"", "ECDSA-P256", None, Some("secp112r1"), None),
+        ("\"AES-256-GCM\"", "AES-256-GCM", None, None, Some("ecb")),
+        ("\"AES-256*\"", "AES-256-GCM", Some("40"), None, None),
+        ("\"ML-KEM-1024\"", "ML-KEM-1024", Some("512"), None, None),
+        // What is not understood is named in full or not at all.
+        ("\"RSA\"", "RSA", Some("frobnicate"), None, None),
+    ] {
+        assert_eq!(state(waived, with_fields("a", name, set, curve, mode)), Violation, "{waived} {name} {set:?} {curve:?} {mode:?}");
+    }
+    for (waived, name, set, curve, mode) in [
+        ("\"RSA-1024\"", "RSA", Some("1024"), None, None),
+        ("\"RSA-*\"", "RSA-4096", Some("1024"), None, None),
+        ("\"RSA-4096\", \"RSA-1024\"", "RSA-4096", Some("1024"), None, None),
+        ("\"RSA-4096\"", "RSA-4096", Some("4096"), None, None),
+        ("\"RSA-4096\"", "RSA", Some("4096"), None, None),
+        ("\"AES-256-GCM\"", "AES", Some("256"), None, Some("gcm")),
+        ("\"AES-256-GCM\"", "AES-256-GCM", Some("256"), None, Some("gcm")),
+        ("\"ECDSA-P256\"", "ECDSA-P256", None, Some("nist/P-256"), None),
+        ("\"RSA\"", "RSA", None, None, None),
+    ] {
+        assert_eq!(state(waived, with_fields("a", name, set, curve, mode)), Waived, "{waived} {name} {set:?} {curve:?} {mode:?}");
+    }
+}
+
+/// U68A-2, GX-3: a use at a new place is new, whatever other component of
+/// that name has no place. With and without a `bom-ref`, in both orders, with
+/// several equal ones.
+#[test]
+fn a_new_place_is_new_beside_a_component_without_one() {
+    let bare = |mut c: Value| {
+        c.as_object_mut().unwrap().remove("bom-ref");
+        c
+    };
+    let place = |path: &str, line: usize| {
+        let mut c = asset("r", "RSA-1024", json!({"assetType": "algorithm"}));
+        c["evidence"]["occurrences"] = json!([{"location": path, "line": line}]);
+        c
+    };
+    // Every order of two or three components, with or without `bom-ref`s
+    // that are the same for the same position before and after.
+    let orders = |list: Vec<Value>, refs: bool| -> Vec<Value> {
+        let named: Vec<Value> = list
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let mut c = bare(c);
+                if refs {
+                    c["bom-ref"] = json!(format!("ref-{i}"));
+                }
+                c
+            })
+            .collect();
+        let mut back = named.clone();
+        back.reverse();
+        vec![Value::Array(named), Value::Array(back)]
+    };
+    let none = || nowhere(place("", 0));
+    for refs in [false, true] {
+        for (what, before, after, new) in [
+            ("both have one without a place", vec![none(), place("old/a.c", 1)], vec![none(), place("src/evil.c", 3)], 1),
+            ("only the earlier", vec![none(), place("old/a.c", 1)], vec![place("src/evil.c", 3), place("old/a.c", 1)], 1),
+            ("two new", vec![none(), place("old/a.c", 1)], vec![none(), place("pay/new1.py", 3), place("pay/new2.py", 4)], 2),
+            ("several equal", vec![none(), none(), place("old/a.c", 1)], vec![none(), none(), place("src/evil.c", 3)], 1),
+            ("one more equal", vec![none(), place("old/a.c", 1)], vec![none(), place("old/a.c", 1), place("old/a.c", 9)], 1),
+        ] {
+            for b in orders(before, refs) {
+                for a in orders(after.clone(), refs) {
+                    let d = diff::diff(&foreign(b.clone()), &foreign(a.clone()), true);
+                    // By `ref-0` the one without a place in the earlier CBOM
+                    // is the one at a place in the later.
+                    let same = usize::from(refs && what == "only the earlier");
+                    assert_eq!(d.count(Change::New), new - same, "{what} {refs}\n{b}\n{a}\n{:#?}", d.entries);
+                    let new_paths: Vec<&str> = d.entries.iter().filter(|e| e.change == Change::New).map(|e| e.location.as_str()).collect();
+                    assert!(same == 1 || new_paths.iter().all(|p| !p.starts_with("old/") || what == "one more equal"), "{new_paths:?}");
+                    // The old one is gone, or the report says why not.
+                    let gone = d.count(Change::Resolved) > 0 || d.warnings.iter().any(|w| w.contains("not counted as resolved"));
+                    assert!(gone || !what.starts_with("both") && !what.starts_with("two") && !what.starts_with("several"), "{what}");
+                }
+            }
+        }
+    }
+    // One component, two places before, none and a new one after: the new
+    // place is new, by its `bom-ref` too.
+    let twice = |a: Value, b: Value| {
+        let mut c = place("x", 1);
+        c["evidence"]["occurrences"] = json!([a, b]);
+        c
+    };
+    let old = json!({"location": "old/a.c", "line": 1});
+    let nowhere_said = json!({"additionalContext": "somewhere"});
+    let before = foreign(json!([twice(old.clone(), json!({"location": "old/b.c", "line": 1}))]));
+    if let Ok(after) = Snapshot::from_bytes(&foreign_bytes(json!([twice(nowhere_said, json!({"location": "src/evil.c", "line": 3}))]))) {
+        let d = diff::diff(&before, &after, true);
+        assert!(d.entries.iter().any(|e| e.change == Change::New && e.location.starts_with("src/evil.c")), "{:#?}", d.entries);
+    }
+}
+
+/// GX-4, V8-4: what a CBOM says beside the name got weaker.
+#[test]
+fn a_smaller_size_beside_the_name_is_worse() {
+    let change = |before: Value, after: Value| {
+        let d = diff::diff(&foreign(json!([before])), &foreign(json!([after])), true);
+        assert_eq!(d.entries.len(), 1, "{:#?}", d.entries);
+        (d.entries[0].change, d.entries[0].other_evidence)
+    };
+    let set = |name: &str, s: &str| with_fields("a", name, Some(s), None, None);
+    for (name, more, less) in [("AES", "256", "192"), ("RSA", "4096", "2048"), ("ML-KEM", "1024", "512"), ("ML-DSA", "87", "65")] {
+        assert_eq!(change(set(name, more), set(name, less)).0, Change::Worsened, "{name} {less}");
+        assert_eq!(change(set(name, less), set(name, more)), (Change::Unchanged, true), "{name} {more}");
+        assert_eq!(change(set(name, less), set(name, less)), (Change::Unchanged, false), "{name}");
+    }
+    assert_eq!(change(set("AES", "256"), set("AES", "40")).0, Change::Worsened);
+    // Another curve or mode at the same status is another content.
+    let mode = |m: &str| with_fields("a", "AES", Some("256"), None, Some(m));
+    assert_eq!(change(mode("gcm"), mode("cbc")), (Change::Unchanged, true));
+    // A protocol that allows one more broken version.
+    let tls = |v: &str| asset("p", "p", json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "version": v}}));
+    assert_eq!(change(tls("1.0"), tls("SSLv3, 1.0")).0, Change::Worsened);
+    assert_eq!(change(tls("SSLv3, 1.0"), tls("1.0")).0, Change::Unchanged);
+    assert_eq!(change(tls("1.0"), tls("1.0")), (Change::Unchanged, false));
+    // The size of a key.
+    let key = |size: u32| {
+        let m = json!({"type": "public-key", "algorithmRef": "alg", "size": size});
+        let k = asset("k", "k", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}));
+        foreign(json!([nowhere(asset("alg", "RSA", json!({"assetType": "algorithm"}))), k]))
+    };
+    for (more, less) in [(4096, 2048), (2048, 1024)] {
+        let d = diff::diff(&key(more), &key(less), true);
+        // The size is in the name of the finding, so it is another one.
+        assert!(d.entries.iter().any(|e| matches!(e.change, Change::Worsened | Change::New)), "{:#?}", d.entries);
+        assert_eq!(diff::diff(&key(less), &key(less), true).count(Change::Unchanged), 1);
+    }
+}
+
+/// U68A-7: a component whose `type` CycloneDX does not define was a library.
+#[test]
+fn a_component_of_an_unknown_type_is_refused() {
+    let of = |t: Option<&str>| {
+        let mut c = json!({"name": "MD5", "evidence": {"occurrences": [{"location": "a.py"}]}});
+        if let Some(t) = t {
+            c["type"] = json!(t);
+        }
+        Snapshot::from_bytes(&foreign_bytes(json!([c])))
+    };
+    for bad in [Some("Cryptographic-Asset"), Some("cryptographic-asset "), Some("cryptographic_asset"), Some("algorithm"), Some(""), None] {
+        let e = of(bad).expect_err(&format!("{bad:?}")).to_string();
+        assert!(!e.contains("MD5") && !e.contains("Cryptographic-Asset"), "{e}");
+    }
+    for good in ["library", "application", "framework", "container", "file", "firmware", "machine-learning-model", "data", "device-driver"]
+    {
+        assert!(of(Some(good)).unwrap().findings.is_empty(), "{good}");
+    }
+    assert_eq!(of(Some("cryptographic-asset")).unwrap().findings.len(), 1);
+    // The tools of a CBOM of the older form are no components.
+    let doc = json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"tools": [{"vendor": "v", "name": "t", "version": "1"}]},
+        "components": []});
+    assert!(read_cbom(&serde_json::to_vec(&doc).unwrap()).findings.is_empty());
+}
+
+/// V11-2: a reference to a component that is not there is something the CBOM
+/// uses and does not name, so it is not complete, whoever wrote it.
+#[test]
+fn a_dangling_reference_makes_the_coverage_incomplete() {
+    let tls = |of: &str| {
+        let p = json!({"type": "tls", "version": "1.3", "cryptoRefArray": [of]});
+        foreign(json!([
+            nowhere(asset("kem", "ML-KEM-768", json!({"assetType": "algorithm"}))),
+            asset("p", "p", json!({"assetType": "protocol", "protocolProperties": p}))
+        ]))
+    };
+    assert!(tls("kem").coverage.is_none_or(|c| c.complete));
+    assert!(tls("gone").coverage.is_some_and(|c| !c.complete));
+}
+
+/// GX-6: a name that says it is a private key, where the type says nothing.
+#[test]
+fn key_material_named_a_private_key_is_one() {
+    let material = |name: &str, kind: Option<&str>| {
+        let mut m = json!({"format": "PEM"});
+        if let Some(k) = kind {
+            m["type"] = json!(k);
+        }
+        foreign(json!([asset("k", name, json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}))]))
+    };
+    for kind in [None, Some("key"), Some("other"), Some("unknown"), Some("secret-key")] {
+        for name in ["RSA private key", "server.privateKey", "PRIVATE_KEY", "private-key"] {
+            assert_eq!(private_keys(&material(name, kind)), 1, "{name} {kind:?}");
+        }
+        for name in ["session key", "privately held key", "k"] {
+            assert_eq!(private_keys(&material(name, kind)), 0, "{name} {kind:?}");
+        }
+    }
+    assert_eq!(private_keys(&material("the public part of a private key", Some("public-key"))), 0);
 }

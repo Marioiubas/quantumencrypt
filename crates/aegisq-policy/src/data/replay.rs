@@ -16,10 +16,12 @@
 //! target or transform at the same restrictiveness, or one value up and
 //! the other down, is *changed*, which the order cannot rank and so counts
 //! as a loosening. A decision is a tightening only when nothing else about
-//! it got weaker: the new outcome is `deny`, or the reroute target is the
-//! same, every obligation still holds, the mode is not lower and no waiver
-//! was added; otherwise it is *changed* too (F10); a case that is gone (removed or renamed) counts as a
-//! loosening. A case that is new is *added* and gates nothing.
+//! it got weaker: the new outcome is `deny`, or the data goes to no
+//! destination that the baseline does not name for the case (U10B-1), every
+//! obligation still holds, the mode is not lower and no waiver was added;
+//! and in either case no category of the data is lost (U10B-4). Otherwise it
+//! is *changed* too (F10). A case that is gone (removed or renamed) counts
+//! as a loosening. A case that is new is *added* and gates nothing.
 //!
 //! At the same outcome, `would_be` and target, the transform obligations
 //! (AQ-02(b), Option B) are ranked when they are all that differs: one
@@ -261,12 +263,27 @@ impl Compared {
     }
 
     /// Whether `after`, whose outcome or `would_be` is stricter and neither
-    /// laxer, is no weaker in anything else. A deny has nothing else.
+    /// laxer, is no weaker in anything else. A deny has nothing else, but
+    /// for what the next rule sees: a category that is lost counts as a
+    /// lower class does.
     fn nothing_weaker(&self, after: &Compared) -> bool {
+        let categories = match (&self.categories, &after.categories) {
+            (Some(b), Some(a)) => b.iter().all(|c| a.contains(c)),
+            _ => true,
+        };
         if after.outcome == Outcome::Deny {
-            return true;
+            return categories;
         }
-        let target = self.reroute_to.is_none() || self.reroute_to == after.reroute_to;
+        // A destination is new when the baseline sends the data to another
+        // one, or leaves it where the request sends it: whether a reroute
+        // there protects the data is for the reader to say. One that the
+        // rules of the baseline name, and its mode did not enforce, is not.
+        let dropped = |c: &Compared| c.would_be_effects.as_ref().map(|e| e.reroute_to.clone()).unwrap_or_default();
+        let known = dropped(self);
+        let old = |t: &String| self.reroute_to.as_ref() == Some(t) || known.contains(t);
+        let target = (self.reroute_to.is_none() || self.reroute_to == after.reroute_to)
+            && after.reroute_to.iter().all(old)
+            && dropped(after).iter().all(old);
         let protected = match (&self.obligations, &after.obligations) {
             (Some(b), Some(a)) => engine::obligations_held(a, b),
             _ => self.transform == "none" || self.transform == after.transform,
@@ -288,7 +305,7 @@ impl Compared {
             (Some(b), Some(a)) => a.iter().all(|w| b.contains(w)),
             _ => true,
         };
-        target && protected && would && mode && waivers
+        categories && target && protected && would && mode && waivers
     }
 
     /// When `after` differs from this entry only in its transform and
@@ -403,6 +420,8 @@ pub const NOTES: &[&str] = &[
 const NOTE_WAIVER_FILE: &str = "The policy pins a separate waiver file (waivers.file_sha256), which `policy test` does not read: its waivers are not applied, and the decisions are those without them.";
 /// Added when the baseline names other fixture files.
 const NOTE_OTHER_FIXTURES: &str = "The baseline was made with fixture files of other content: a case of the same id may state other facts, and a changed decision may come from the case and not from the policy.";
+/// Added when a case of the baseline was decided for another date.
+const NOTE_OTHER_DATE: &str = "The baseline was made for another date (--as-of, or as_of of a case): a waiver or a declaration that started or ended between the two dates changes a decision without a change of the policy.";
 
 impl TestReport {
     pub fn to_json(&self) -> String {
@@ -579,6 +598,8 @@ struct BaselineFixture {
 #[derive(Deserialize)]
 struct BaselineCase {
     id: String,
+    #[serde(default)]
+    as_of: Option<String>,
     decision: Compared,
 }
 
@@ -588,6 +609,8 @@ struct Difference {
     compared: usize,
     /// The baseline names no fixture file of this run's content, or others.
     other_fixtures: bool,
+    /// A case of both was decided for another date.
+    other_date: bool,
 }
 
 fn baseline(bytes: &[u8], current: &[CaseResult], fixtures: &[(String, FixtureFile)]) -> Result<Difference, ReplayError> {
@@ -622,7 +645,10 @@ fn baseline(bytes: &[u8], current: &[CaseResult], fixtures: &[(String, FixtureFi
     let ids = |l: &[String]| l.iter().all(|x| super::format::valid_id(x) && plain(x));
     let obligations = |l: &[Obligation]| l.iter().all(|o| ids(&o.flows) && o.categories.as_ref().is_none_or(|c| ids(c)));
     let dest = |d: &String| super::format::valid_destination_id(d) && plain(d);
+    let dates: BTreeMap<&str, &str> = current.iter().map(|c| (c.id.as_str(), c.as_of.as_str())).collect();
+    let mut other_date = false;
     for c in doc.cases {
+        other_date |= dates.get(c.id.as_str()).is_some_and(|now| c.as_of.as_deref() != Some(*now));
         if !super::format::valid_id(&c.id) || !plain(&c.id) {
             return Err(err("a case id is not a valid id"));
         }
@@ -684,6 +710,7 @@ fn baseline(bytes: &[u8], current: &[CaseResult], fixtures: &[(String, FixtureFi
         changes: out,
         compared: before.keys().filter(|id| after.contains_key(id.as_str())).count(),
         other_fixtures: named != used,
+        other_date,
     })
 }
 
@@ -788,9 +815,12 @@ pub fn run(r: Run) -> Result<TestReport, ReplayError> {
     }
     let baseline = match r.baseline {
         Some((bytes, file)) => {
-            let Difference { changes, compared, other_fixtures } = baseline(bytes, &cases, r.fixtures)?;
+            let Difference { changes, compared, other_fixtures, other_date } = baseline(bytes, &cases, r.fixtures)?;
             if other_fixtures {
                 notes.push(NOTE_OTHER_FIXTURES);
+            }
+            if other_date {
+                notes.push(NOTE_OTHER_DATE);
             }
             let loosening = changes.iter().filter(|c| c.change.loosens()).count();
             let tightening = changes.iter().filter(|c| c.change == ChangeKind::Tightening).count();

@@ -159,8 +159,15 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         coverage: snapshot.coverage,
         policy_origin: snapshot.policy_origin,
     };
+    for (id, hint) in &evaluation.partly {
+        eprintln!("aegisq: warning: a part of rule {id} matches nothing: {hint}");
+    }
     let mut doc = PolicyCheck::new(&ruleset, Some(a.policy.display().to_string()), report, evaluation, fail_on);
     doc.warnings.extend(limits);
+    // The other two have a line of its own for it.
+    if matches!(a.format, CheckFormat::Json | CheckFormat::Sarif) && (a.max_age.is_none() || a.subject.is_none()) {
+        doc.warnings.push(expected.clone());
+    }
     #[cfg(feature = "experimental-ai")]
     {
         doc.ai_evaluated = ai_assets.is_some();
@@ -196,9 +203,11 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
 fn expected(a: &CheckArgs, report: &Snapshot, as_of: time::Date) -> Result<String> {
     let input = shown_path(&a.report);
     if let Some(days) = a.max_age {
+        // In UTC a time at the edge of the calendar can be outside of it.
         let made = time::OffsetDateTime::parse(&report.generated, &time::format_description::well_known::Rfc3339)
-            .map_err(|_| anyhow::anyhow!("{input} gives no time in RFC 3339 form, so --max-age cannot be checked"))?
-            .to_offset(time::UtcOffset::UTC)
+            .ok()
+            .and_then(|t| t.checked_to_offset(time::UtcOffset::UTC))
+            .ok_or_else(|| anyhow::anyhow!("{input} gives no time in RFC 3339 form that can be used, so --max-age cannot be checked"))?
             .date();
         let age = (as_of - made).whole_days();
         if age > i64::from(days) {
@@ -306,11 +315,6 @@ fn check_scopes(a: &CheckArgs, rules: &rules::RuleSet, report: &Snapshot, claims
 #[cfg(feature = "experimental-ai")]
 fn ai_assets(path: &std::path::Path, bytes: &[u8], rules: &rules::RuleSet) -> Result<Option<Vec<aegisq_core::AiAsset>>> {
     #[derive(serde::Deserialize)]
-    struct Format {
-        #[serde(rename = "bomFormat", default)]
-        bom_format: Option<serde::de::IgnoredAny>,
-    }
-    #[derive(serde::Deserialize)]
     struct AiOnly {
         #[serde(default)]
         ai_assets: Option<Vec<aegisq_core::AiAsset>>,
@@ -318,17 +322,13 @@ fn ai_assets(path: &std::path::Path, bytes: &[u8], rules: &rules::RuleSet) -> Re
     // serde's own message quotes the value it did not expect.
     let unread =
         |e: serde_json::Error| anyhow::anyhow!("{}: ai_assets cannot be read: {}", shown_path(path), aegisq_report::json_error(&e));
-    let format: Format = serde_json::from_slice(bytes).map_err(unread)?;
-    let doc: AiOnly = match format.bom_format {
-        Some(_) => AiOnly { ai_assets: None },
-        None => serde_json::from_slice(bytes).map_err(unread)?,
-    };
-    if format.bom_format.is_some() {
+    if aegisq_policy::Document::of(bytes).map_err(unread)? == aegisq_policy::Document::Cbom {
         if rules.uses_ai() {
             eprintln!("aegisq: note: {} is a CBOM, which carries no AI assets; the AI rules matched nothing", shown_path(path));
         }
         return Ok(None);
     }
+    let doc: AiOnly = serde_json::from_slice(bytes).map_err(unread)?;
     let Some(mut assets) = doc.ai_assets else {
         if rules.uses_ai() {
             eprintln!(

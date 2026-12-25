@@ -31,6 +31,7 @@
 use crate::json_in::Obj;
 use aegisq_core::one_reading::{self, folded, NoReading};
 use aegisq_core::untrusted::{is_unsafe_char, json_document, safe_text};
+use aegisq_policy::Document;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -181,8 +182,36 @@ struct ReportHead {
     version: Short,
     #[serde(default, rename = "bomFormat")]
     bom_format: Short,
-    #[serde(default)]
-    runs: Option<IgnoredAny>,
+}
+
+/// Whether `report` is a SARIF log and no report that AegisQ reads: it has
+/// `runs`, and beside it nothing that the format does not have at its top.
+/// Whatever else it has could be the field of a report, in some case, and
+/// then it is checked as one (CB-1).
+fn is_sarif(report: &[u8]) -> bool {
+    const TOP: [&str; 5] = ["$schema", "version", "runs", "inlineExternalProperties", "properties"];
+    struct Keys(bool);
+    impl<'de> Deserialize<'de> for Keys {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = Keys;
+                fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                    f.write_str("an object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Keys, A::Error> {
+                    let (mut runs, mut other) = (false, false);
+                    while let Some((key, _)) = a.next_entry::<String, IgnoredAny>()? {
+                        runs |= key == "runs";
+                        other |= !TOP.contains(&key.as_str());
+                    }
+                    Ok(Keys(runs && !other))
+                }
+            }
+            d.deserialize_map(V)
+        }
+    }
+    serde_json::from_slice(report).is_ok_and(|Keys(sarif)| sarif)
 }
 
 /// A string short enough to be one of the values looked for; any other value
@@ -260,16 +289,19 @@ fn predicate(report: &[u8], policy_sha256: Option<String>, reproducible: bool) -
         reproducible,
         review: "UNREVIEWED".into(),
     };
-    if let Ok(Obj(head)) = serde_json::from_slice::<Obj<ReportHead>>(report) {
-        if head.tool.is("aegisq") {
+    let (Ok(kind), Ok(Obj(head))) = (Document::of(report), serde_json::from_slice::<Obj<ReportHead>>(report)) else {
+        return predicate;
+    };
+    match kind {
+        Document::Cbom if head.bom_format.is("CycloneDX") => predicate.report_format = "cyclonedx".into(),
+        Document::Cbom => {}
+        Document::Native if head.tool.is("aegisq") => {
             predicate.report_format = "aegisq-json".into();
             predicate.report_schema_version = head.schema_version.version();
             predicate.report_tool_version = head.version.version();
-        } else if head.bom_format.is("CycloneDX") {
-            predicate.report_format = "cyclonedx".into();
-        } else if head.runs.is_some() {
-            predicate.report_format = "sarif".into();
         }
+        Document::Native if is_sarif(report) => predicate.report_format = "sarif".into(),
+        Document::Native => {}
     }
     predicate
 }
@@ -313,26 +345,61 @@ fn looks_like(o: &Map<String, Value>, names: &[&str]) -> bool {
     o.keys().any(|k| names.iter().any(|n| k != n && folded(k) == folded(n)))
 }
 
-/// Whether a report that somebody signed says the same to every reader: a
-/// native report, a CBOM or another JSON document in which no key is
-/// repeated, also not in another case, and no field that AegisQ reads has
-/// another case (V5-2). [`NoReading::NotJson`] for any other file.
+/// Whether a report that somebody signed, and that [`crate::diff`] will read,
+/// says the same to every reader: a JSON object in which no key is repeated,
+/// also not in another case, and no field that AegisQ reads has another case
+/// (V5-2). Which fields those are depends on what the reader takes the
+/// document for ([`Document::of`]) and on nothing else that is in it, and
+/// `bomFormat`, which decides it, is always one of them (CB-1).
 pub fn check_signed_report(report: &[u8]) -> Result<(), NoReading> {
-    #[derive(serde::Deserialize)]
-    struct Kind {
-        #[serde(rename = "bomFormat")]
-        cbom: Option<serde::de::IgnoredAny>,
-        /// Of SARIF, which has fields of its own.
-        runs: Option<serde::de::IgnoredAny>,
+    if let Ok(Document::Cbom) = Document::of(report) {
+        return one_reading::check_any_case(report, crate::cbom_in::FIELDS.iter().copied());
     }
-    // A repeated key ends the first reading; the second one finds it.
-    match serde_json::from_slice(report) {
-        Ok(Kind { cbom: Some(_), .. }) => one_reading::check_any_case(report, crate::cbom_in::FIELDS.iter().copied()),
-        Ok(Kind { runs: Some(_), .. }) => one_reading::check_any_case(report, []),
-        _ => {
-            let names = crate::schema::report_fields();
-            one_reading::check_any_case(report, names.iter().map(String::as_str))
+    // Also when the kind cannot be told, as with a repeated `bomFormat`: the
+    // reading below finds out why.
+    let names = crate::schema::report_fields();
+    one_reading::check_any_case(report, names.iter().map(String::as_str).chain(["bomFormat"]))
+}
+
+/// The same for any file that somebody signed, which nothing here reads: a
+/// table or Markdown has nothing to repeat, and SARIF has fields of its own.
+/// JSON Lines are checked line by line. A file that starts as JSON does and
+/// cannot be read as JSON is refused: another reader may take it, and what it
+/// repeats was not seen (CB-2).
+pub fn check_signed_file(file: &[u8]) -> Result<(), String> {
+    let one = |document: &[u8]| {
+        if matches!(Document::of(document), Ok(Document::Native)) && is_sarif(document) {
+            one_reading::check_any_case(document, [])
+        } else {
+            check_signed_report(document)
         }
+    };
+    match one(file) {
+        Err(NoReading::NotJson) if !starts_as_json(file) => Ok(()),
+        Err(NoReading::NotJson) => {
+            let mut lines = file.split(|b| *b == b'\n').filter(|l| !l.trim_ascii().is_empty());
+            lines.try_for_each(one).map_err(|e| match e {
+                NoReading::NotJson => "it starts as JSON does and cannot be read as JSON here (UTF-8 without a byte-order mark, and \
+                                       numbers and characters that exist), so whether a key is repeated is not known"
+                    .into(),
+                e => e.to_string(),
+            })
+        }
+        other => other.map_err(|e| e.to_string()),
+    }
+}
+
+/// Whether the first character of `file` that is seen opens an object, or an
+/// array with something of JSON in it. Byte-order marks, white space of any
+/// kind and the zero bytes of UTF-16 are not seen.
+fn starts_as_json(file: &[u8]) -> bool {
+    let unseen = |c: &char| c.is_whitespace() || c.is_control() || *c == '\u{feff}';
+    let mut seen = file.utf8_chunks().flat_map(|c| c.valid().chars()).filter(|c| !unseen(c));
+    match seen.next() {
+        Some('{') => true,
+        // Markdown can start with a link, and a log with a bracket.
+        Some('[') => matches!(seen.next(), Some('{' | '[' | ']' | '"')),
+        _ => false,
     }
 }
 
@@ -1163,7 +1230,13 @@ mod tests {
         assert_eq!(format(r#"["aegisq", "1", "1.0", null, null]"#), none("other"));
         assert_eq!(format(r#"{"tool": "aegisq", "schema_version": [{"a": "1"}], "version": {"b": 1.5}}"#), none("aegisq-json"));
         assert_eq!(format(&format!(r#"{{"tool": "aegisq", "version": "{}"}}"#, "1".repeat(65))), none("aegisq-json"));
-        assert_eq!(format(r#"{"tool": ["aegisq"], "runs": []}"#), none("sarif"));
+        assert_eq!(format(r#"{"$schema": 1, "version": "2.1.0", "runs": []}"#), none("sarif"));
+        // CB-1, CB-9: `aegisq diff` reads the first two as a native report,
+        // and the last as a CBOM.
+        assert_eq!(format(r#"{"tool": ["aegisq"], "runs": []}"#), none("other"));
+        assert_eq!(format(r#"{"BomFormat": "CycloneDX", "runs": []}"#), none("other"));
+        assert_eq!(format(r#"{"tool": "aegisq", "bomFormat": "CycloneDX"}"#), none("cyclonedx"));
+        assert_eq!(format(r#"{"tool": "aegisq", "bomFormat": "SPDX"}"#), none("other"));
         assert_eq!(format(r#"{"bomFormat": "CycloneDX", "version": 1}"#), none("cyclonedx"));
         for odd in ["1", "true", "null", "-1", "1.5", "{}", "[]", "\"\""] {
             assert_eq!(format(&format!(r#"{{"tool": "aegisq", "version": {odd}}}"#)), none("aegisq-json"), "{odd}");

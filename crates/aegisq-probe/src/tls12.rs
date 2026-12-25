@@ -6,8 +6,14 @@
 //! suites, or only from clients it knows, would look like one without TLS
 //! 1.2. So the probe asks as it does for TLS 1.0 and 1.1 ([`crate::legacy`]):
 //! one connection, one fixed ClientHello, and only the version and the cipher
-//! suite of the ServerHello are read. Nothing is sent after the ClientHello,
-//! and nothing is decrypted or verified.
+//! suite of the ServerHello and the certificates after it are read, which TLS
+//! 1.2 sends in the clear. Nothing is sent after the ClientHello, and nothing
+//! is decrypted or verified.
+//!
+//! A server can have one certificate for RSA and one for ECDSA or EdDSA, and
+//! the cipher suite decides which it shows. When the first answer is for one
+//! kind and no handshake has shown the other, the probe asks once more, with
+//! the same ClientHello and only the suites of the other kind ([`Kind`]).
 //!
 //! The ClientHello differs from the one [`crate::legacy`] documents in:
 //!
@@ -25,7 +31,7 @@
 //! `handshake_failure` is "not determined": the server may accept TLS 1.2
 //! with suites that are not offered here (RC4, Camellia, CCM, PSK, anonymous).
 
-use crate::legacy::{exchange, Offer, Verdict};
+use crate::legacy::{ask, Offer, Reply};
 use std::net::TcpStream;
 
 const RANDOM: &[u8; 32] = b"aegisq probe: TLS 1.2 check only";
@@ -84,16 +90,61 @@ const EXTENSIONS: &[u8] = &[
     0x00, 0x17, 0x00, 0x00,
 ];
 
-const OFFER: Offer = Offer { version: 0x0303, label: "TLS 1.2", random: RANDOM, suites: OFFERED_SUITES, extensions: EXTENSIONS };
+/// The kind of key a server signs with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Rsa,
+    /// ECDSA or EdDSA.
+    Ec,
+}
+
+impl Kind {
+    pub fn other(self) -> Kind {
+        match self {
+            Kind::Rsa => Kind::Ec,
+            Kind::Ec => Kind::Rsa,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Rsa => "RSA",
+            Kind::Ec => "ECDSA or EdDSA",
+        }
+    }
+
+    /// The kind that a suite of [`OFFERED_SUITES`] needs.
+    pub fn of_suite(name: &str) -> Kind {
+        match name.starts_with("TLS_ECDHE_ECDSA_") {
+            true => Kind::Ec,
+            false => Kind::Rsa,
+        }
+    }
+}
+
+/// What is offered: every suite, or those that need a key of `only`.
+fn offer(only: Option<Kind>) -> Offer {
+    let suites = OFFERED_SUITES.iter().filter(|(_, n)| only.is_none_or(|k| Kind::of_suite(n) == k)).copied().collect();
+    Offer { version: 0x0303, label: "TLS 1.2", random: RANDOM, suites, extensions: EXTENSIONS }
+}
 
 /// The ClientHello, as one TLS record ([`crate::legacy::client_hello`]).
 pub fn client_hello(host: &str) -> Vec<u8> {
-    crate::legacy::hello(&OFFER, host)
+    crate::legacy::hello(&offer(None), host)
 }
 
-/// Offer TLS 1.2 over `sock` and judge the reply.
-pub fn check(host: &str, sock: TcpStream) -> Verdict {
-    exchange(&OFFER, host, sock)
+/// Offer TLS 1.2 over a connection from `connect` and read the answer.
+pub(crate) fn check(host: &str, only: Option<Kind>, connect: &mut dyn FnMut() -> std::io::Result<TcpStream>) -> Reply {
+    ask(&offer(only), host, connect)
+}
+
+/// Whether the answer to a ClientHello that offers one [`Kind`] alone says
+/// that the server has no certificate of it. It differs from one that the
+/// server took in nothing else, so these alerts are about that:
+/// handshake_failure, unsupported_certificate, access_denied (rustls) and
+/// insufficient_security.
+pub(crate) fn says_none(alert: u8) -> bool {
+    matches!(alert, 40 | 43 | 49 | 71)
 }
 
 #[cfg(test)]

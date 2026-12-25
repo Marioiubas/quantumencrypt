@@ -1625,6 +1625,7 @@
       "properties": {
         "jurisdictions": {
           "default": null,
+          "description": "The destination must declare every one of these. It may declare others too: this does not say \"only\".",
           "items": {
             "type": "string"
           },
@@ -1636,6 +1637,7 @@
           ]
         },
         "retention": {
+          "description": "The destination's retention must be one of these. `unknown` is also what a declaration says before and after the dates it holds for.",
           "items": {
             "$ref": "#/$defs/Retention"
           },
@@ -1648,6 +1650,7 @@
         },
         "training_use": {
           "default": null,
+          "description": "The destination's training use must be one of these. `unknown` is also what a declaration says before and after the dates it holds for.",
           "items": {
             "$ref": "#/$defs/TrainingUse"
           },
