@@ -291,8 +291,13 @@ mod golden {
             out = out.replace(&serial, "urn:uuid:<CONTENT_DERIVED>");
         }
         // The place in the repository, which a source archive does not have.
-        let kept: Vec<&str> = out.split_inclusive('\n').filter(|l| !l.contains("\"target_path\": ")).collect();
-        let out = kept.concat();
+        // As the last member it takes the comma before it with it.
+        if let Some(at) = out.find("\"target_path\": ") {
+            let start = out[..at].rfind('\n').unwrap();
+            let end = at + out[at..].find('\n').unwrap();
+            let last = !out[..end].ends_with(',');
+            out.replace_range(if last { start - 1..end } else { start..end }, "");
+        }
         assert!(!out.contains(version), "{name}: the tool version appears in an unexpected place");
         out
     }

@@ -54,7 +54,7 @@
             ],
             "statement": "every file under the scan target, dependency and build directories included (not entered without --include-vendored), except: Terraform state (without --include-tfstate); version-control and tool-cache directories; binaries and text in formats without rules; links and special files. Analysed with the rules for source in c, csharp, go, javascript, jvm, php, python, ruby, rust, solidity and the configuration, manifest, certificate, key, binary and archive formats AegisQ reads.",
             "syntax_analysis": true,
-            "target": "directory",
+            "target": "directory"
           },
           "scope_exclusions": [
             {
