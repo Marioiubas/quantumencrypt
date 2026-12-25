@@ -878,7 +878,8 @@ fn a_rule_matches_every_algorithm_a_name_or_an_oid_gives() {
     assert_eq!(states(&with(asset("c", "c", cert)), ""), [Violation]);
     let tls =
         json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cipherSuites": [{"name": "TLS_RSA_WITH_RC4_128_MD5"}]}});
-    assert_eq!(states(&with(asset("p", "p", tls)), ""), [Violation]);
+    // Nothing refers to `x` here, so it is a finding as well (V11-2).
+    assert_eq!(states(&with(asset("p", "p", tls)), ""), [Violation, Violation]);
     let tls = json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cryptoRefArray": ["x"]}});
     assert_eq!(states(&with(asset("p", "p", tls)), ""), [Violation]);
 }
@@ -1145,4 +1146,219 @@ fn an_arc_with_a_sign_or_a_zero_names_nothing() {
     };
     assert_eq!(status("46"), QuantumStatus::QuantumResistant);
     assert_eq!((status("+46"), status("046")), (QuantumStatus::Unknown, QuantumStatus::Unknown));
+}
+
+/// `c` without its occurrences.
+fn nowhere(mut c: Value) -> Value {
+    c.as_object_mut().unwrap().remove("evidence");
+    c
+}
+
+/// V11-2, V8-3: `evidence.occurrences` is optional, and a CBOM without it
+/// passed every rule. An asset without a place is a finding without one.
+#[test]
+fn an_asset_without_an_occurrence_is_a_finding() {
+    use rules::State::*;
+    let md5 = || nowhere(algorithm_asset("MD5", None, None));
+    let s = foreign(json!([md5()]));
+    assert_eq!(states(&s, ""), [Violation]);
+    let f = &s.findings[0];
+    assert_eq!((f.finding.location.path.as_str(), f.finding.location.line), ("a", None));
+    assert!(s.notes.iter().any(|n| n.contains("1 cryptographic asset(s)") && n.contains("components[0]")), "{:?}", s.notes);
+    // A deny rule by path is about files, so it says nothing of it.
+    let everywhere = nowhere(asset("c", "leaf", json!({"assetType": "certificate", "certificateProperties": {"signatureAlgorithmRef": "gone"}})));
+    let s = foreign(json!([everywhere]));
+    assert_eq!((s.findings.len(), s.findings[0].assessment.status), (1, QuantumStatus::Unknown));
+    // The first few are named, and all are findings.
+    let many: Vec<Value> = (0..9).map(|i| nowhere(asset(&format!("a{i}"), "MD5", json!({"assetType": "algorithm"})))).collect();
+    let s = foreign(json!(many));
+    assert_eq!(states(&s, "").len(), 9);
+    assert!(s.notes.iter().any(|n| n.contains("components[4], ...") && !n.contains("components[5]")), "{:?}", s.notes);
+    // What is left out is named too.
+    let key = asset("k", "k", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "key"}}));
+    let s = foreign(json!([md5(), key]));
+    assert!(s.notes.iter().any(|n| n.contains("not compared: 1") && n.contains("components[1]")), "{:?}", s.notes);
+}
+
+/// V8-3: the type says that it is a cryptographic asset, and its name which.
+#[test]
+fn an_asset_without_crypto_properties_is_classified_by_its_name() {
+    let bare = |name: &str| {
+        let mut c = algorithm_asset(name, None, None);
+        c.as_object_mut().unwrap().remove("cryptoProperties");
+        c
+    };
+    for (name, want) in [
+        ("MD5", QuantumStatus::ClassicallyBroken),
+        ("RSA-1024", QuantumStatus::ClassicallyBroken),
+        ("RSA-2048", QuantumStatus::QuantumVulnerable),
+        ("server key", QuantumStatus::Unknown),
+    ] {
+        for c in [bare(name), nowhere(bare(name))] {
+            let s = foreign(json!([c]));
+            assert_eq!((s.findings.len(), s.findings[0].assessment.status), (1, want), "{name}");
+        }
+    }
+    // A reference to it is a reference to that algorithm.
+    let tls = json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cryptoRefArray": ["a"]}});
+    let s = foreign(json!([nowhere(bare("MD5")), asset("p", "p", tls)]));
+    assert_eq!((s.findings.len(), status_of(&s, "p")), (1, QuantumStatus::ClassicallyBroken));
+}
+
+/// A part of another finding is not a second one, and nothing covers itself.
+#[test]
+fn a_component_that_another_finding_holds_is_listed_once() {
+    let algorithm = |r: &str, name: &str| nowhere(asset(r, name, json!({"assetType": "algorithm"})));
+    let material = |r: &str, kind: &str, of: &str| {
+        let m = json!({"type": kind, "algorithmRef": of});
+        nowhere(asset(r, r, json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m})))
+    };
+    let certificate = |r: &str, key: &str| {
+        let c = json!({"signatureAlgorithmRef": "sig", "subjectPublicKeyRef": key});
+        asset(r, r, json!({"assetType": "certificate", "certificateProperties": c}))
+    };
+    let names = |components: Value| {
+        let mut v: Vec<String> = foreign(components).findings.iter().map(|f| f.finding.name()).collect();
+        v.sort();
+        v
+    };
+    let parts = json!([algorithm("sig", "SHA1withRSA"), algorithm("rsa", "RSA-2048"), material("key", "public-key", "rsa"), certificate("c", "key")]);
+    assert_eq!(names(parts), ["certificate c"]);
+    // A private key stays a finding of its own.
+    let parts = json!([algorithm("sig", "RSA"), algorithm("rsa", "RSA-2048"), material("key", "private-key", "rsa"), certificate("c", "key")]);
+    assert_eq!(names(parts), ["certificate c", "private key (format not given)"]);
+    // A secret key is no finding, so what it refers to is one.
+    assert_eq!(names(json!([algorithm("des", "DES"), material("s", "secret-key", "des")])), ["DES"]);
+    // Two protocols that name each other are both there.
+    let tls = |r: &str, other: &str| {
+        nowhere(asset(r, r, json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cryptoRefArray": [other]}})))
+    };
+    assert_eq!(names(json!([tls("a", "b"), tls("b", "a")])).len(), 2);
+    // In a CBOM that identifies its occurrences, too.
+    let mut doc: Value = serde_json::from_slice(&cbom_bytes(&report())).unwrap();
+    let before = read_cbom(&serde_json::to_vec(&doc).unwrap()).findings.len();
+    let more = doc["components"].as_array_mut().unwrap();
+    more.extend([algorithm("sig", "SHA1withRSA"), algorithm("alone", "MD5"), certificate("c", "alone")].map(nowhere));
+    let s = read_cbom(&serde_json::to_vec(&doc).unwrap());
+    assert_eq!(s.findings.len(), before + 1, "{:?}", s.notes);
+}
+
+/// V8-3: a finding is not resolved while the later CBOM still has its
+/// component, without saying where.
+#[test]
+fn a_component_that_lost_its_occurrences_is_not_resolved() {
+    let md5 = |r: &str| asset(r, "MD5", json!({"assetType": "algorithm"}));
+    let twice = |mut c: Value| {
+        c["evidence"]["occurrences"].as_array_mut().unwrap().push(json!({"location": "other.py", "line": 7}));
+        c
+    };
+    let counts = |before: Value, after: Value| {
+        let d = diff::diff(&foreign(before), &foreign(after), true);
+        let warned = d.warnings.iter().any(|w| w.contains("not counted as resolved"));
+        ([Change::New, Change::Resolved, Change::Unchanged].map(|c| d.count(c)), warned)
+    };
+    assert_eq!(counts(json!([md5("a")]), json!([nowhere(md5("a"))])), ([0, 0, 1], false));
+    assert_eq!(counts(json!([nowhere(md5("a"))]), json!([md5("a")])), ([0, 0, 1], false));
+    assert_eq!(counts(json!([twice(md5("a"))]), json!([nowhere(md5("a"))])), ([0, 0, 1], true));
+    assert_eq!(counts(json!([nowhere(md5("a"))]), json!([twice(md5("a"))])), ([1, 0, 1], false));
+    // It is there as something that is not compared.
+    let key = asset("a", "MD5", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": {"type": "key"}}));
+    assert_eq!(counts(json!([md5("a")]), json!([key])), ([0, 0, 0], true));
+    // As part of a protocol.
+    let tls = json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cryptoRefArray": ["a"]}});
+    assert_eq!(counts(json!([md5("a")]), json!([nowhere(md5("a")), asset("p", "p", tls)])), ([1, 0, 0], true));
+    // Gone, moved to another file, or another algorithm: resolved.
+    assert_eq!(counts(json!([md5("a")]), json!([])), ([0, 1, 0], false));
+    assert_eq!(counts(json!([md5("a")]), json!([md5("b")])), ([1, 1, 0], false));
+    let sha = nowhere(asset("a", "SHA-256", json!({"assetType": "algorithm"})));
+    assert_eq!(counts(json!([md5("a")]), json!([sha])), ([1, 1, 0], false));
+    let mut moved = md5("a");
+    moved["evidence"]["occurrences"][0]["location"] = json!("moved.py");
+    assert_eq!(counts(json!([md5("a")]), json!([moved])), ([1, 1, 0], false));
+}
+
+/// V8-2: the size of a key and the security level count like the name, and
+/// the worst of them decides.
+#[test]
+fn the_size_of_a_key_counts() {
+    use QuantumStatus::*;
+    let algorithm = |name: &str| asset("a", name, json!({"assetType": "algorithm"}));
+    let key = |kind: &str, size: Value| {
+        let m = json!({"type": kind, "algorithmRef": "a", "size": size});
+        asset("k", "k", json!({"assetType": "related-crypto-material", "relatedCryptoMaterialProperties": m}))
+    };
+    let certificate = asset("c", "c", json!({"assetType": "certificate", "certificateProperties": {"subjectPublicKeyRef": "k"}}));
+    let protocol = asset("p", "p", json!({"assetType": "protocol", "protocolProperties": {"type": "tls", "cryptoRefArray": ["k"]}}));
+    for (name, size, want, called) in [
+        ("RSA", 1024, ClassicallyBroken, "RSA-1024"),
+        ("RSA", 512, ClassicallyBroken, "RSA-512"),
+        ("RSA", 2047, ClassicallyBroken, "RSA-2047"),
+        ("RSA", 2048, QuantumVulnerable, "RSA-2048"),
+        ("RSA-2048", 1024, ClassicallyBroken, "RSA-1024"),
+        ("RSA-1024", 4096, ClassicallyBroken, "RSA-1024"),
+        ("RSA-2048", 2048, QuantumVulnerable, "RSA-2048"),
+        ("SHA256withRSA", 1024, ClassicallyBroken, "SHA256withRSA"),
+        ("DH", 1024, ClassicallyBroken, "FFDH-1024"),
+        ("DSA", 1024, ClassicallyBroken, "DSA-1024"),
+        ("ECDSA", 192, ClassicallyBroken, "ECDSA"),
+        ("EC", 160, ClassicallyBroken, "EC"),
+        ("ECDSA-P256", 192, ClassicallyBroken, "ECDSA-P256"),
+        ("ECDSA", 224, QuantumVulnerable, "ECDSA"),
+        ("ECDSA-P256", 256, QuantumVulnerable, "ECDSA-P256"),
+        ("Ed25519", 256, QuantumVulnerable, "Ed25519"),
+        ("ML-KEM-768", 9472, QuantumResistant, "ML-KEM-768"),
+        // No size, or none that can be read.
+        ("RSA", 0, QuantumVulnerable, "RSA"),
+    ] {
+        let s = foreign(json!([algorithm(name), key("public-key", json!(size)), certificate, protocol]));
+        assert_eq!(status_of(&s, "k"), want, "{name} {size}");
+        // Nothing says who signed the certificate, so at best it is unknown.
+        assert_eq!(status_of(&s, "c"), if want == QuantumResistant { Unknown } else { want }, "{name} {size} in a certificate");
+        let of = |f: &&aegisq_policy::AssessedFinding| f.finding.name().starts_with("public key");
+        let f = s.findings.iter().find(of).unwrap();
+        assert_eq!(f.finding.algorithm.as_ref().unwrap().name, called, "{name} {size}");
+        assert_eq!(status_of(&s, "p") == ClassicallyBroken, want == ClassicallyBroken, "{name} {size} in a protocol");
+        let private = foreign(json!([algorithm(name), key("private-key", json!(size))]));
+        assert_eq!(status_of(&private, "k"), want, "{name} {size} private");
+    }
+    // The strength that the algorithm itself gives.
+    let level = |name: &str, bits: u32| {
+        let props = json!({"assetType": "algorithm", "algorithmProperties": {"classicalSecurityLevel": bits}});
+        foreign(json!([asset("a", name, props)])).findings[0].assessment.status
+    };
+    for (name, bits, want) in [
+        ("RSA", 80, ClassicallyBroken),
+        ("RSA-3072", 80, ClassicallyBroken),
+        ("RSA", 111, ClassicallyBroken),
+        ("RSA", 112, QuantumVulnerable),
+        ("DH", 80, ClassicallyBroken),
+        ("ECDH", 80, ClassicallyBroken),
+        ("ECDSA-P256", 96, ClassicallyBroken),
+        ("AES-256", 80, Unknown),
+    ] {
+        assert_eq!(level(name, bits), want, "{name} {bits}");
+    }
+    // One `bom-ref`, and the key behind it got weaker: a regression.
+    let with = |size: u32| foreign(json!([algorithm("RSA"), key("public-key", json!(size))]));
+    let d = diff::diff(&with(2048), &with(512), false);
+    assert_eq!(d.regressions_at_or_above(aegisq_policy::Priority::High), 1, "{:#?}", d.entries);
+}
+
+/// V8-5: a scan of AegisQ that found nothing has no occurrence to identify,
+/// and is no other tool's.
+#[test]
+fn a_clean_cbom_of_aegisq_is_its_own() {
+    let policy = Policy::default();
+    let r = Report::new("s".into(), "t".into(), &policy, None, assess_all(vec![], &policy), json!({}), vec![]);
+    let s = read_cbom(&cbom_bytes(&r));
+    assert!(!s.best_effort && s.findings.is_empty() && s.notes.is_empty(), "{:?}", s.notes);
+    assert!(foreign(json!([])).best_effort, "of another tool");
+    // The name alone is not enough when there are occurrences.
+    let mut doc: Value = serde_json::from_slice(&cbom_bytes(&r)).unwrap();
+    doc["components"] = json!([algorithm_asset("MD5", None, None)]);
+    let s = read_cbom(&serde_json::to_vec(&doc).unwrap());
+    assert!(s.best_effort && s.findings.len() == 1);
+    // And an asset without an occurrence is a finding there too.
+    doc["components"] = json!([nowhere(algorithm_asset("MD5", None, None))]);
+    assert_eq!(read_cbom(&serde_json::to_vec(&doc).unwrap()).findings.len(), 1);
 }

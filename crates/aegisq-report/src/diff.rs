@@ -84,6 +84,11 @@ pub struct FromCbom {
     /// For each of the snapshot's findings, in order, the digest of its
     /// evidence, as far as the CBOM has it.
     pub evidence: Vec<Option<String>>,
+    /// For each of the snapshot's findings, in order, the digest of the
+    /// `bom-ref` of its component.
+    pub components: Vec<[u8; 32]>,
+    /// The components the CBOM has without saying where they are.
+    pub unplaced: BTreeSet<[u8; 32]>,
     /// The subject in the snapshot is not the one in the CBOM: characters
     /// were replaced, or it was cut.
     pub subject_altered: bool,
@@ -686,6 +691,7 @@ impl Pairs {
                     kept[i] = true;
                 }
             }
+            by_component(before, after, &mut of_after, &mut kept);
         }
         of_after.iter().flatten().for_each(|&i| kept[i] = true);
         let impostors = after
@@ -696,6 +702,44 @@ impl Pairs {
             .count();
         Pairs { of_after, kept, impostors }
     }
+}
+
+/// The algorithm of a CBOM's finding with its component.
+type InComponent<'a> = (&'a [u8; 32], Option<String>);
+
+fn in_components(s: &Snapshot) -> impl Iterator<Item = (usize, InComponent<'_>)> {
+    let algorithm = |f: &AssessedFinding| f.finding.algorithm.as_ref().map(|a| a.id());
+    s.from_cbom.components.iter().zip(&s.findings).map(move |(c, f)| (c, algorithm(f))).enumerate()
+}
+
+/// One of the two CBOMs does not say where a component is: then one finding
+/// of it, in the other CBOM at a place, is the same one.
+fn by_component(before: &Snapshot, after: &Snapshot, of_after: &mut [Option<usize>], kept: &mut [bool]) {
+    let unplaced = |c: &[u8; 32]| before.from_cbom.unplaced.contains(c) || after.from_cbom.unplaced.contains(c);
+    let mut open: HashMap<InComponent, Vec<usize>> = HashMap::new();
+    for (i, of) in in_components(before).filter(|(i, (c, _))| !kept[*i] && unplaced(c)) {
+        open.entry(of).or_default().push(i);
+    }
+    for (i, of) in in_components(after).filter(|(i, _)| of_after[*i].is_none()).collect::<Vec<_>>() {
+        // The first of the list first.
+        let same = open.get_mut(&of).filter(|v| !v.is_empty()).map(|v| v.remove(0));
+        if let Some(b) = same {
+            of_after[i] = Some(b);
+            kept[b] = true;
+        }
+    }
+}
+
+/// The findings of `before`, by index, that cannot be called resolved: their
+/// component is still in the later CBOM, which does not say where, and it is
+/// not of another algorithm now.
+fn still_there(before: &Snapshot, after: &Snapshot) -> BTreeSet<usize> {
+    let mut now: HashMap<&[u8; 32], BTreeSet<Option<String>>> = HashMap::new();
+    for (_, (c, algorithm)) in in_components(after) {
+        now.entry(c).or_default().insert(algorithm);
+    }
+    let there = |(c, a): &InComponent| after.from_cbom.unplaced.contains(*c) && now.get(*c).is_none_or(|v| v.contains(a));
+    in_components(before).filter(|(_, of)| there(of)).map(|(i, _)| i).collect()
 }
 
 /// The identity of each finding and its number, by line, among those with
@@ -938,8 +982,14 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
     }
     let mut unchecked: BTreeMap<&str, usize> = BTreeMap::new();
     let checked = Checked::by(after);
-    for (b, kept) in before.findings.iter().zip(&pairs.kept) {
+    let still_there = still_there(before, after);
+    let mut unplaced = 0;
+    for (i, (b, kept)) in before.findings.iter().zip(&pairs.kept).enumerate() {
         if !kept && b.is_active() {
+            if still_there.contains(&i) {
+                unplaced += 1;
+                continue;
+            }
             let path = b.finding.location.path.as_str();
             if !checked.shows_resolved(path) {
                 *unchecked.entry(path).or_default() += 1;
@@ -1005,6 +1055,12 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         warnings.push(format!(
             "{unclear} finding(s) shown as in both reports stand beside suppressed ones of the same kind in the same file, and a CBOM of \
              an earlier AegisQ does not say enough to tell whether one of them is new."
+        ));
+    }
+    if unplaced > 0 {
+        warnings.push(format!(
+            "{unplaced} earlier finding(s) are not counted as resolved: the later CBOM still has their component (by its bom-ref) and does \
+             not say where it is."
         ));
     }
     if !unchecked.is_empty() {
