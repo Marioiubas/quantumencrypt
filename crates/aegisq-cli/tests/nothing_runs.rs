@@ -206,7 +206,18 @@ fn the_traps_see_a_program_and_a_connection() {
     for program in [PathBuf::from("git"), h.path("tree/hook")] {
         let mut c = Command::new(program);
         h.set(&mut c);
-        assert!(c.status().unwrap().success());
+        // A test beside this one that starts a program at the moment when the
+        // trap is written holds it open for writing until its own `exec`.
+        let started = std::time::Instant::now();
+        let status = loop {
+            match c.status() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && started.elapsed().as_secs() < 10 => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                s => break s.unwrap(),
+            }
+        };
+        assert!(status.success());
     }
     assert_eq!(h.marks(), ["git", "hook"]);
     assert!(!h.contacted());

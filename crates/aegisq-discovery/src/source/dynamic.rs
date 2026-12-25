@@ -274,7 +274,7 @@ pub fn scan(
             if let Some(q) = imports.qualify(&code, idx) {
                 let text = lexical::normalise(lang, &q.text);
                 found = super::windows(&text).find_map(|(ws, w)| {
-                    let (api, o) = decide(lang, w, &|s| q.origin(ws + s).is_some_and(&live)).flatten()?;
+                    let (api, o) = decide(lang, w, &|s| q.origin(ws + s).is_some_and(live)).flatten()?;
                     let place = q.origin(ws + o)?;
                     at = (line.len() > super::MAX_LINE).then_some(place);
                     Some((api, place))

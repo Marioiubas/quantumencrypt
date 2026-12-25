@@ -984,7 +984,7 @@ mod model {
         let settle = |mut e: Effect, class: Class| -> Effect {
             let deny = Effect { rank: DENY, to: None, needs: Needs::new(), left: class };
             if e.rank == REROUTE {
-                match e.to.as_deref().and_then(&accepted) {
+                match e.to.as_deref().and_then(accepted) {
                     Some((needs, left)) => (e.needs, e.left) = (needs, left),
                     None => return deny,
                 }

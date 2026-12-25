@@ -1311,7 +1311,7 @@ pub fn scan_source_full(lang: Lang, rel_path: &str, text: &str, syntax: Option<&
             scan_segment(lang, rel_path, &seg, &accept, &mut states, &context, &mut out);
             if let Some(q) = imports.qualify_call(&j.text) {
                 let matched = lexical::normalise(lang, &q.text);
-                let at = |s: usize| q.place(s).map_or(idx, &at);
+                let at = |s: usize| q.place(s).map_or(idx, at);
                 let note = Some(q.note.clone());
                 let seg = Segment { text: &matched, line: &at, origin: None, note, evidence: &j.text, excerpt: None, from };
                 let accept = |r: Range<usize>, literal: bool| q.place(r.start).is_some_and(|o| live(j.origin(o).0, literal));
