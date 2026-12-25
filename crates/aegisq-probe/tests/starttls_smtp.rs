@@ -248,9 +248,10 @@ fn the_probe_sends_exactly_the_documented_bytes() {
     let r = run(port);
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     // One connection per TLS handshake (TLS 1.2 is refused by this server,
-    // after STARTTLS succeeded on that connection too).
-    let seen = connections(&captured, 7);
-    assert_eq!(seen.len(), 7, "{seen:?}");
+    // after STARTTLS succeeded on that connection too), and one for the
+    // certificate of the other kind of key.
+    let seen = connections(&captured, 8);
+    assert_eq!(seen.len(), 8, "{seen:?}");
     let expected = [EHLO, STARTTLS].concat();
     for s in &seen {
         assert_eq!(s, &expected, "sent {:?}", String::from_utf8_lossy(s));

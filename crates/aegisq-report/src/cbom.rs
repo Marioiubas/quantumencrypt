@@ -42,6 +42,9 @@ pub const FINGERPRINT_PROPERTY: &str = "aegisq:fingerprint";
 /// compact JSON ([`OccurrenceIdentity`]), one per entry of
 /// `evidence.occurrences` and in the same order.
 pub const OCCURRENCE_PROPERTY: &str = "aegisq:occurrenceIdentity";
+/// What is broken in a protocol, separated by commas. `aegisq diff` needs it
+/// to see that a broken version was added to another one (V8-4).
+pub(crate) const WEAK_VERSIONS_PROPERTY: &str = "aegisq:weakVersions";
 /// Metadata property saying where the scan's `aegisq.toml` came from
 /// ([`aegisq_policy::PolicyOrigin`]); absent when none was used.
 pub const POLICY_ORIGIN_PROPERTY: &str = "aegisq:policy.origin";
@@ -400,6 +403,10 @@ pub fn to_cbom(report: &Report, serial: &str) -> Value {
                 let mut pp = json!({"type": ty});
                 if !refs.is_empty() {
                     pp["cryptoRefArray"] = json!(refs);
+                }
+                let mut props = props;
+                if !p.weak_versions.is_empty() {
+                    props.push(json!({"name": WEAK_VERSIONS_PROPERTY, "value": p.weak_versions.join(", ")}));
                 }
                 components.push(json!({
                     "type": "cryptographic-asset",

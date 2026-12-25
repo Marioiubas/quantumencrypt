@@ -20,14 +20,14 @@
 
 use crate::cbom::{assumptions_digest, evidence_digest};
 use crate::cbom_in::{self, CbomError};
-use crate::json_in::{json_error, Obj};
+use crate::json_in::json_error;
 use crate::{Summary, SCHEMA_VERSION};
 use aegisq_core::untrusted::{markdown_code, markdown_text, safe_text, terminal_document, MAX_MESSAGE};
-use aegisq_core::{AiAsset, AiKind, AiRoute, AssetKind, KeyMaterialKind, QuantumStatus};
-use aegisq_policy::{assign_fingerprints, worst_status, AssessedFinding, EvidenceCoverage, PolicyOrigin, Priority};
+use aegisq_core::{AiAsset, AiKind, AiRoute, Algorithm, AssetKind, KeyMaterialKind, QuantumStatus};
+use aegisq_policy::{assign_fingerprints, worst_status, AssessedFinding, Document, EvidenceCoverage, PolicyOrigin, Priority};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::Write;
 
 /// The parts of an AegisQ JSON report that a diff needs.
@@ -84,9 +84,8 @@ pub struct FromCbom {
     /// For each of the snapshot's findings, in order, the digest of its
     /// evidence, as far as the CBOM has it.
     pub evidence: Vec<Option<String>>,
-    /// For each of the snapshot's findings, in order, the digest of the
-    /// `bom-ref` of its component.
-    pub components: Vec<[u8; 32]>,
+    /// For each of the snapshot's findings, in order, its component.
+    pub components: Vec<OfComponent>,
     /// The components the CBOM has without saying where they are.
     pub unplaced: BTreeSet<[u8; 32]>,
     /// The subject in the snapshot is not the one in the CBOM: characters
@@ -94,6 +93,21 @@ pub struct FromCbom {
     pub subject_altered: bool,
     /// The digest of all assumptions of the scan; `assumptions` has a part.
     pub assumptions_sha256: Option<String>,
+}
+
+/// The component that a finding of a CBOM is from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfComponent {
+    /// The digest of its `bom-ref`, or of its name.
+    pub id: [u8; 32],
+    /// `id` is of the `bom-ref`, which only one component has. A name says
+    /// nothing about which of several components of that name it is.
+    pub by_ref: bool,
+    /// The CBOM says where the finding is.
+    pub placed: bool,
+    /// For a finding read best effort, the digest of all that was read of it
+    /// but for its place.
+    pub content: Option<[u8; 32]>,
 }
 
 /// An origin a later version may add is one this one cannot vouch for.
@@ -173,14 +187,6 @@ impl std::fmt::Display for SnapshotError {
 
 impl std::error::Error for SnapshotError {}
 
-/// Just enough of a JSON document to tell a CBOM from a native report: the
-/// presence of a top-level `bomFormat`. Everything else is skipped unread.
-#[derive(Deserialize)]
-struct Sniff {
-    #[serde(rename = "bomFormat", default)]
-    bom_format: Option<serde::de::IgnoredAny>,
-}
-
 /// The error for a report of another major version. It does not repeat the
 /// version, which is a text of the report.
 pub(crate) const UNSUPPORTED_SCHEMA: &str = "unsupported schema_version: this AegisQ reads schema_version \"1\" and reports without one";
@@ -222,13 +228,11 @@ impl Snapshot {
         }
     }
 
-    /// Parse an AegisQ JSON report or a CycloneDX CBOM, whichever `bytes`
-    /// is: a document with a top-level `bomFormat` is a CBOM, read by
-    /// [`crate::cbom_in::read`] with its size cap; anything else must be a
-    /// native report ([`Snapshot::from_json`]).
+    /// Parse an AegisQ JSON report or a CycloneDX CBOM, whichever `bytes` is
+    /// by [`Document::of`]: a CBOM is read by [`crate::cbom_in::read`] with
+    /// its size cap, anything else by [`Snapshot::from_json`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SnapshotError> {
-        let Obj(sniff): Obj<Sniff> = serde_json::from_slice(bytes).map_err(SnapshotError::Json)?;
-        if sniff.bom_format.is_some() {
+        if Document::of(bytes).map_err(SnapshotError::Json)? == Document::Cbom {
             return cbom_in::read(bytes).map_err(SnapshotError::Cbom);
         }
         let text = std::str::from_utf8(bytes).map_err(|e| SnapshotError::Json(serde::de::Error::custom(e)))?;
@@ -291,8 +295,8 @@ pub struct Entry {
     pub priority_after: Option<Priority>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suppression_reason: Option<String>,
-    /// For an unchanged finding: its evidence is not what it was in the older
-    /// scan. It may be another use of the same algorithm in the same file
+    /// For an unchanged finding: its evidence, or in the CBOM of another tool
+    /// what it says of the asset, is not what it was in the older scan. It may be another use of the same algorithm in the same file
     /// that took the place of the old one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub other_evidence: bool,
@@ -652,6 +656,52 @@ fn entry(change: Change, f: &AssessedFinding, before: Option<&AssessedFinding>, 
     }
 }
 
+/// The versions in what a report calls broken in a protocol, in small
+/// letters: `1.0` and `sslv3` in the `TLS SSLv3, 1.0` of a CBOM, and `1.0` in
+/// `TLSv1.0`.
+fn versions(weak: &[String]) -> BTreeSet<String> {
+    let words = weak.iter().flat_map(|w| w.split(|c: char| c.is_whitespace() || c == ',' || c == ';'));
+    let one = |w: &str| {
+        let w = w.to_ascii_lowercase();
+        w.strip_prefix("tls").map(|v| v.trim_start_matches('v').to_string()).unwrap_or(w)
+    };
+    words.map(one).filter(|w| !w.is_empty()).collect()
+}
+
+/// Whether `after`, at the same priority and status, is weaker than `before`
+/// in what a CBOM says beside the name: a smaller size, fewer bits of
+/// security, or a protocol version that is broken and was not there (GX-4,
+/// V8-4). In a native report these are part of the name, or of the evidence.
+/// A CBOM of an older AegisQ does not list what is broken in a protocol: then
+/// nothing is known of it, and what the later one lists is no change.
+fn weaker(before: &AssessedFinding, after: &AssessedFinding) -> bool {
+    let size = |a: &Algorithm| -> Option<u64> {
+        let digits = a.parameter_set.as_deref()?.trim().trim_start_matches(|c: char| !c.is_ascii_digit());
+        digits[..digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len())].parse().ok()
+    };
+    fn less<T: PartialOrd>(after: Option<T>, before: Option<T>) -> bool {
+        after.zip(before).is_some_and(|(a, b)| a < b)
+    }
+    let algorithm = |b: &Option<Algorithm>, a: &Option<Algorithm>| match (b, a) {
+        (Some(b), Some(a)) => less(size(a), size(b)) || less(a.classical_bits, b.classical_bits),
+        _ => false,
+    };
+    let (b, a) = (&before.finding, &after.finding);
+    algorithm(&b.algorithm, &a.algorithm)
+        || match (&b.asset, &a.asset) {
+            (AssetKind::Certificate(b), AssetKind::Certificate(a)) => {
+                less(a.public_key_bits, b.public_key_bits)
+                    || algorithm(&b.public_key_algorithm, &a.public_key_algorithm)
+                    || algorithm(&b.signature_algorithm, &a.signature_algorithm)
+            }
+            (AssetKind::Protocol(b), AssetKind::Protocol(a)) => {
+                let had = versions(&b.weak_versions);
+                !had.is_empty() && versions(&a.weak_versions).iter().any(|v| !had.contains(v))
+            }
+            _ => false,
+        }
+}
+
 /// How a finding that is active in both scans changed: by priority, and at
 /// the same priority by quantum status (a protocol that no longer offers the
 /// hybrid group can stay `low`).
@@ -663,6 +713,7 @@ fn moved(before: &AssessedFinding, after: &AssessedFinding) -> Change {
         std::cmp::Ordering::Greater => Change::Improved,
         _ if worse(sa, sb) => Change::Worsened,
         _ if worse(sb, sa) => Change::Improved,
+        _ if weaker(before, after) => Change::Worsened,
         _ => Change::Unchanged,
     }
 }
@@ -718,25 +769,32 @@ impl Pairs {
     }
 }
 
-/// The algorithm of a CBOM's finding with its component.
-type InComponent<'a> = (&'a [u8; 32], Option<String>);
-
-fn in_components(s: &Snapshot) -> impl Iterator<Item = (usize, InComponent<'_>)> {
+/// The algorithm of a CBOM's finding, by its component.
+fn in_components(s: &Snapshot) -> impl Iterator<Item = (usize, &OfComponent, Option<String>)> {
     let algorithm = |f: &AssessedFinding| f.finding.algorithm.as_ref().map(|a| a.id());
-    s.from_cbom.components.iter().zip(&s.findings).map(move |(c, f)| (c, algorithm(f))).enumerate()
+    s.from_cbom.components.iter().zip(&s.findings).enumerate().map(move |(i, (c, f))| (i, c, algorithm(f)))
 }
 
 /// One of the two CBOMs does not say where a component is: then one finding
-/// of it, in the other CBOM at a place, is the same one.
+/// of it, in the other CBOM at a place, is the same one. At least one of a
+/// pair has no place itself: two places are two findings, whatever else the
+/// component has (U68A-2). And the component is the same one only by its
+/// `bom-ref`: many can have one name, and two of those without a place have
+/// one fingerprint already.
 fn by_component(before: &Snapshot, after: &Snapshot, of_after: &mut [Option<usize>], kept: &mut [bool]) {
-    let unplaced = |c: &[u8; 32]| before.from_cbom.unplaced.contains(c) || after.from_cbom.unplaced.contains(c);
-    let mut open: HashMap<InComponent, Vec<usize>> = HashMap::new();
-    for (i, of) in in_components(before).filter(|(i, (c, _))| !kept[*i] && unplaced(c)) {
-        open.entry(of).or_default().push(i);
+    // The findings of `before` that are left, the first of the list first:
+    // those without a place, and those with one.
+    let mut open: HashMap<_, [VecDeque<usize>; 2]> = HashMap::new();
+    for (i, c, algorithm) in in_components(before).filter(|(i, c, _)| !kept[*i] && c.by_ref) {
+        open.entry((c.id, algorithm)).or_default()[usize::from(c.placed)].push_back(i);
     }
-    for (i, of) in in_components(after).filter(|(i, _)| of_after[*i].is_none()).collect::<Vec<_>>() {
-        // The first of the list first.
-        let same = open.get_mut(&of).filter(|v| !v.is_empty()).map(|v| v.remove(0));
+    let mut left: Vec<_> = in_components(after).filter(|(i, c, _)| of_after[*i].is_none() && c.by_ref).collect();
+    // One without a place can be any of the earlier ones; let it not take
+    // the only one that a finding at a place can be.
+    left.sort_by_key(|(_, c, _)| c.placed);
+    for (i, c, algorithm) in left {
+        let Some([unplaced, placed]) = open.get_mut(&(c.id, algorithm)) else { continue };
+        let same = if c.placed { unplaced.pop_front() } else { placed.pop_front().or_else(|| unplaced.pop_front()) };
         if let Some(b) = same {
             of_after[i] = Some(b);
             kept[b] = true;
@@ -748,12 +806,13 @@ fn by_component(before: &Snapshot, after: &Snapshot, of_after: &mut [Option<usiz
 /// component is still in the later CBOM, which does not say where, and it is
 /// not of another algorithm now.
 fn still_there(before: &Snapshot, after: &Snapshot) -> BTreeSet<usize> {
-    let mut now: HashMap<&[u8; 32], BTreeSet<Option<String>>> = HashMap::new();
-    for (_, (c, algorithm)) in in_components(after) {
-        now.entry(c).or_default().insert(algorithm);
+    let mut now: HashMap<[u8; 32], BTreeSet<Option<String>>> = HashMap::new();
+    for (_, c, algorithm) in in_components(after) {
+        now.entry(c.id).or_default().insert(algorithm);
     }
-    let there = |(c, a): &InComponent| after.from_cbom.unplaced.contains(*c) && now.get(*c).is_none_or(|v| v.contains(a));
-    in_components(before).filter(|(_, of)| there(of)).map(|(i, _)| i).collect()
+    let there =
+        |c: &OfComponent, a: &Option<String>| after.from_cbom.unplaced.contains(&c.id) && now.get(&c.id).is_none_or(|v| v.contains(a));
+    in_components(before).filter(|(_, c, algorithm)| there(c, algorithm)).map(|(i, ..)| i).collect()
 }
 
 /// The identity of each finding and its number, by line, among those with
@@ -996,8 +1055,13 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
         };
         *counts.entry(e.change.label().into()).or_default() += 1;
         if e.change == Change::Unchanged {
-            let old = pairs.of_after[i].and_then(|b| digest(before, b));
-            e.other_evidence = old.zip(digest(after, i)).is_some_and(|(b, a)| b != a);
+            // Two CBOMs of other tools have no evidence; there all that they
+            // say of the finding is compared.
+            let content = |s: &Snapshot, i: usize| s.from_cbom.components.get(i).and_then(|c| c.content);
+            e.other_evidence = pairs.of_after[i].is_some_and(|b| {
+                digest(before, b).zip(digest(after, i)).is_some_and(|(b, a)| b != a)
+                    || content(before, b).zip(content(after, i)).is_some_and(|(b, a)| b != a)
+            });
             unchanged_other_evidence += usize::from(e.other_evidence);
         }
         if e.change != Change::Unchanged || include_unchanged {
@@ -1465,6 +1529,27 @@ mod tests {
 
     fn f(a: aegisq_core::Algorithm, usage: Usage, path: &str, line: usize) -> Finding {
         Finding::new(AssetKind::Algorithm, Some(a), usage, Location { path: path.into(), line: Some(line) }, "t")
+    }
+
+    /// U68A-6, GX-5: each finding of the earlier CBOM was taken from the front
+    /// of a list.
+    #[test]
+    fn pairing_by_component_takes_linear_time() {
+        let of = |n: usize, placed: bool| {
+            let mut s = snap((0..n).map(|i| f(algorithm::md5(), Usage::Integrity, if placed { "a.py" } else { "b.py" }, i)).collect());
+            s.from_cbom.components = vec![OfComponent { id: [1; 32], by_ref: true, placed, content: None }; n];
+            s
+        };
+        crate::growth::assert_linear(
+            "findings of one component",
+            20_000,
+            |n| (of(n, true), of(n, false)),
+            |(before, after)| {
+                let (mut of_after, mut kept) = (vec![None; after.findings.len()], vec![false; before.findings.len()]);
+                by_component(before, after, &mut of_after, &mut kept);
+                assert!(kept.iter().all(|k| *k) && of_after.iter().all(Option::is_some));
+            },
+        );
     }
 
     #[test]

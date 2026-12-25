@@ -36,17 +36,19 @@ pub fn fuzz_ssh_server(data: &[u8]) {
 }
 
 /// A server's reply to the TLS 1.0/1.1 ClientHello, as `aegisq probe` reads
-/// it (`legacy::read_server_hello`). The first byte picks the version offered
+/// it (`legacy::read_reply`). The first byte picks the version offered
 /// (even: TLS 1.0, odd: TLS 1.1); the rest is the reply. At most one warning
-/// alert, a record header and 16 KiB of record body are read; "accepted" means a cipher suite
-/// the probe offered; every reason is printable and bounded; and only an
+/// alert, a record header and 128 KiB are read, and more than one record only
+/// for the certificates of a version that was accepted, which come from the
+/// reply; "accepted" means a cipher suite the probe offered; every reason is printable and bounded; and only an
 /// accepted or older version reaches a finding, located at the endpoint.
 pub fn fuzz_server_hello(data: &[u8]) {
     use crate::legacy::{self, Verdict, Version};
     let Some((&selector, reply)) = data.split_first() else { return };
     let offered = if selector % 2 == 0 { Version::Tls10 } else { Version::Tls11 };
     let mut reader = reply;
-    let verdict = legacy::read_server_hello(offered, &mut reader);
+    let answer = legacy::read_reply(&offered.offer(), &mut reader, false);
+    let verdict = answer.verdict;
     let consumed = reply.len() - reader.len();
     assert!(consumed <= legacy::MAX_REPLY, "read {consumed} bytes of the reply");
     match &verdict {
@@ -61,8 +63,17 @@ pub fn fuzz_server_hello(data: &[u8]) {
             assert!(!why.chars().any(is_unsafe_char), "control character in {why:?}");
         }
     }
+    assert_eq!(answer.chain.is_some(), verdict.is_accepted(), "certificates belong to a version that was accepted");
+    match &answer.chain {
+        Some(Ok(chain)) => {
+            let bytes: usize = chain.iter().map(|der| 3 + der.len()).sum();
+            assert!(bytes > 0 && bytes < reply.len() && bytes < legacy::MAX_FLIGHT, "{bytes} bytes of certificates");
+        }
+        Some(Err(why)) => assert!(!why.is_empty() && why.len() <= 200 && !why.chars().any(is_unsafe_char), "reason {why:?}"),
+        None => {}
+    }
     let t = Target::new(Protocol::Tls, "fuzz.example", 443);
-    let obs = legacy::LegacyObservation { results: vec![(offered, verdict.clone())] };
+    let obs = legacy::LegacyObservation { results: vec![(offered, verdict.clone())], ..Default::default() };
     let fs = crate::legacy_findings(&t, &Default::default(), &obs);
     let weak = match &verdict {
         Verdict::Accepted { .. } => Some(offered.weak_name()),
@@ -436,6 +447,28 @@ mod tests {
         let mut s = ByteServer::new(&[5, 0, 5, 0, 0, 1, 1, 2, 3, 4, 0, 1], 3);
         socks::connect(&mut s, &Destination::Domain("a.example".into()), 1, None, Duration::from_secs(1)).unwrap();
         assert_eq!(s.remaining(), 0);
+    }
+
+    /// A ServerHello, and certificates that take more than one record, more
+    /// than the probe reads, and less than they say.
+    #[test]
+    fn a_scripted_certificate_satisfies_the_target() {
+        let u24 = |n: usize| (n as u32).to_be_bytes()[1..].to_vec();
+        let mut hello = vec![2, 0, 0, 38, 3, 1];
+        hello.extend([0u8; 32]);
+        hello.extend([0, 0x00, 0x2f, 0]);
+        for (der, record) in [(100, 16_000), (100, 1), (40_000, 16_000), (120_000, 16_384), (131_000, 16_384), (200_000, 16_384)] {
+            let certificate = [u24(der), vec![7u8; der]].concat();
+            let list = [u24(certificate.len()), certificate].concat();
+            let flight = [hello.clone(), vec![11], u24(list.len()), list].concat();
+            let records: Vec<u8> =
+                flight.chunks(record.max(42)).flat_map(|c| [&[22, 3, 1][..], &(c.len() as u16).to_be_bytes(), c].concat()).collect();
+            let answer = crate::legacy::read_reply(&crate::legacy::Version::Tls10.offer(), &mut &records[..], false);
+            assert_eq!(answer.chain.unwrap().map_or(0, |c| c[0].len()), if der < 131_000 { der } else { 0 }, "{der}");
+            for data in [&records[..], &records[..records.len() - 1]] {
+                fuzz_server_hello(&[&[0][..], data].concat());
+            }
+        }
     }
 
     #[test]

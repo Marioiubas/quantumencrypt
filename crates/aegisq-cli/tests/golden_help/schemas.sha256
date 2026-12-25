@@ -1,6 +1,6 @@
 55edf30950db320c5c4f8d07cf79ba867c9bd184787e9d5e0bdaf5850547edfc  schemas/aegisq-bench.v1.schema.json
-41abef959503c8a8c75147acb2f8a5030654df07e2314b1468d68ed17a0aceb0  schemas/aegisq-diff.v1.schema.json
+0239bce69767d50197f11c743a2cf3905c94f7bbd87144fa944c4d9b01e534da  schemas/aegisq-diff.v1.schema.json
 f189a9a7cdce8a9d8676e40506c80603b8035f64d6f9a0980f2bbd9dca4b44c6  schemas/aegisq-policy-check.v1.schema.json
 19cdc93899ebd50500c5bc2116aa911f5b442f1315acd61ef8a20c3bb46226e3  schemas/aegisq-policy-rules.v1.schema.json
-47adc633f144de70cf2174cd79cc879dc74e80d6914296c0132094e02cc11ffb  schemas/aegisq-policy.v2.schema.json
+c0cdfd0a098ac362e6e5c3a484832b8b1f9f8c647b98462b31598404d055a5b2  schemas/aegisq-policy.v2.schema.json
 3c14ec9be16fdee2aa12f4b106683ae11c089c56df0b4729e1a5d52c945bfb6a  schemas/aegisq-report.v1.schema.json

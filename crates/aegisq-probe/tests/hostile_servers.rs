@@ -37,18 +37,23 @@ enum Act {
 
 /// A server that does `acts[n]` with its n-th connection, and the last one
 /// with every later connection. The probe's order is fixed: its five groups,
-/// the PQ-capable client, TLS 1.2, TLS 1.0, TLS 1.1.
+/// the PQ-capable client, TLS 1.2, TLS 1.0, TLS 1.1. After these it may ask
+/// for a certificate of the other kind of key, and the answer is that there
+/// is none; `second_certificate.rs` is about that.
 fn server(acts: Vec<Act>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for (n, sock) in listener.incoming().flatten().enumerate() {
-            let act = acts[n.min(acts.len() - 1)].clone();
+            let act = if n < CHECKS { acts[n.min(acts.len() - 1)].clone() } else { reply(&HANDSHAKE_FAILURE) };
             std::thread::spawn(move || serve(act, sock));
         }
     });
     port
 }
+
+/// The connections of the probe before it asks for another certificate.
+const CHECKS: usize = 9;
 
 /// The same, but it takes only as many connections as it has `acts` and then
 /// no longer listens, as a limit on the connection rate looks from outside.
@@ -142,10 +147,19 @@ fn reply(b: &[u8]) -> Act {
     Act::Reply(b.to_vec())
 }
 
-/// A TLS 1.2 ServerHello choosing `suite`.
+/// A TLS 1.2 ServerHello choosing `suite`, and the certificate after it.
 fn server_hello_12(suite: u16) -> Act {
-    server_hello(0x0303, suite)
+    let Act::Reply(mut r) = server_hello(0x0303, suite) else { unreachable!() };
+    let cert = CERTIFICATE_12.get_or_init(|| self_signed("tls12.test").0.to_vec());
+    let sized = |b: &[u8]| [&(b.len() as u32).to_be_bytes()[1..], b].concat();
+    let message = [&[11][..], &sized(&sized(&sized(cert)))].concat();
+    r.extend([22, 3, 3]);
+    r.extend((message.len() as u16).to_be_bytes());
+    r.extend(message);
+    Act::Reply(r)
 }
+
+static CERTIFICATE_12: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 
 /// A ServerHello for `version`.
 fn server_hello(version: u16, suite: u16) -> Act {
@@ -469,8 +483,7 @@ fn a_server_without_the_certificates_key_completes_no_handshake() {
     let held = rcgen::KeyPair::generate().unwrap();
     for version in [&TLS13, &TLS12] {
         let cfg = config(vec![X25519MLKEM768, X25519, SECP256R1], &[version], vec![shown.cert.der().clone()], &held);
-        let port = server(vec![Act::Tls(cfg)]);
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let addr = SocketAddr::from(([127, 0, 0, 1], server(vec![Act::Tls(cfg.clone())])));
         let obs = tls::probe("127.0.0.1", &mut || TcpStream::connect(addr)).unwrap();
         assert_eq!(obs.successes(), 0, "{version:?}: {obs:?}");
         let why = obs.modern.as_ref().unwrap().as_ref().unwrap_err();
@@ -480,7 +493,7 @@ fn a_server_without_the_certificates_key_completes_no_handshake() {
             assert!(!obs.groups[0].1.is_accepted() && matches!(obs.groups[0].1, Verdict::Unknown(_)), "{obs:?}");
         }
 
-        let r = run("tls", port);
+        let r = run("tls", server(vec![Act::Tls(cfg)]));
         assert_eq!((r.stats.tls_handshakes, r.contacts[0].outcome), (0, Outcome::Failed));
         assert!(!r.findings.iter().any(|f| f.detector == "probe.tls.group"), "{version:?}: a group was reported as accepted");
         let certs = certificates(&r);
@@ -822,9 +835,11 @@ fn accepts(r: &ProbeResult, group: &str) -> bool {
 #[test]
 fn a_refused_later_connection_takes_nothing_back() {
     let classical = good(vec![X25519, SECP256R1], &[&TLS13]);
-    for n in 3..=9 {
+    for n in 3..=10 {
         let mut acts = vec![classical.clone(); 6];
         acts.extend(vec![reply(&PROTOCOL_VERSION); 3]);
+        // No certificate for RSA.
+        acts.push(reply(&HANDSHAKE_FAILURE));
         acts.truncate(n);
         let r = run("tls", limited_server(acts));
         assert_eq!(r.contacts[0].outcome, Outcome::Ok, "{n}: {:?}", r.warnings);
@@ -836,9 +851,9 @@ fn a_refused_later_connection_takes_nothing_back() {
         assert!(!p.pq_offered && p.classical_offered);
         // What was not asked is said to be open, not to be refused.
         let refused = r.warnings.iter().filter(|w| w.contains("could not connect")).count();
-        assert_eq!(refused > 0, n < 9, "{n}: {:?}", r.warnings);
-        assert_eq!(r.gaps.is_empty(), n == 9, "{n}: {:?}", r.gaps);
-        assert_eq!(has_note(f, "TLS 1.0 and TLS 1.1 are not accepted"), n == 9, "{n}: {:?}", f.notes);
+        assert_eq!(refused > 0, n < 10, "{n}: {:?}", r.warnings);
+        assert_eq!(r.gaps.is_empty(), n == 10, "{n}: {:?}", r.gaps);
+        assert_eq!(has_note(f, "TLS 1.0 and TLS 1.1 are not accepted"), n >= 9, "{n}: {:?}", f.notes);
     }
     // Nothing was ever seen: unreachable, as before.
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
@@ -1071,7 +1086,8 @@ fn an_openssl_server_with_an_ed448_certificate_is_not_determined() {
 #[test]
 fn untested_versions_after_starttls_count_as_classical() {
     let mut acts = vec![good(vec![X25519MLKEM768], &[&TLS13]); 6];
-    acts.push(reply(&PROTOCOL_VERSION));
+    // The second is for the certificate of the other kind of key.
+    acts.extend([reply(&PROTOCOL_VERSION), reply(&HANDSHAKE_FAILURE)]);
     let r = run("smtp-starttls", mail_server(acts));
     let (f, p) = summary(&r);
     assert!(p.pq_offered && p.classical_offered, "{:?}", f.notes);

@@ -398,3 +398,77 @@ fn attest_does_not_overwrite_what_it_is_about() {
     let out = aegisq(&["attest", &b.path("r.json"), "-o", &b.path("s.json")]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
+
+/// CB-1, CB-9: whatever a report has beside the fields that are read, `diff`
+/// and `verify` check it as what it is read as. `runs` made a native report
+/// SARIF for the check alone, and `BomFormat` took a CBOM out of it.
+#[test]
+fn no_member_switches_the_check_of_a_signed_report_off() {
+    let b = Bench::new();
+    b.scan("r0.json", T0, CLEAN, &[]);
+    b.scan("r0.cbom.json", T0, CLEAN, &[]);
+    let verify = |name: &str| aegisq(&["verify", &b.path(name), "--allowed-signers", &b.path("signers"), "--signer", WHO]);
+    let hidden = "\"Coverage\": {\"complete\": false}";
+    for member in ["\"runs\": []", "\"runs\": 1", "\"runs\": null", "\"Runs\": []", "\"version\": \"2.1.0\", \"runs\": []", "\"x\": {}"] {
+        for (name, before, start) in [
+            ("r1.json", "r0.json", format!("{{{member}, {hidden},")),
+            ("r1.cbom.json", "r0.cbom.json", format!("{{{member}, \"Components\": [],")),
+            ("r1.json", "r0.json", format!("{{{member}, \"BomFormat\": \"CycloneDX\", \"Components\": [],")),
+            ("r1.cbom.json", "r0.cbom.json", format!("{{{member}, \"BomFormat\": \"x\",")),
+        ] {
+            b.scan(name, T0 + DAY, CLEAN, &[]);
+            let text = std::fs::read_to_string(b.at(name)).unwrap();
+            let start = if name == "r1.json" && member.contains("version") { start.replace("\"version\"", "\"Version\"") } else { start };
+            std::fs::write(b.at(name), text.replacen('{', &start, 1)).unwrap();
+            b.sign(name);
+            assert_eq!(b.diff(before, name, &[]).status.code(), Some(2), "diff: {name} {start}");
+            assert_eq!(verify(name).status.code(), Some(1), "verify: {name} {start}");
+        }
+    }
+    // Members that change nothing are no reason to refuse.
+    b.scan("r1.json", T0 + DAY, CLEAN, &[]);
+    let text = std::fs::read_to_string(b.at("r1.json")).unwrap();
+    std::fs::write(b.at("r1.json"), text.replacen('{', "{\"runs\": [],", 1)).unwrap();
+    b.sign("r1.json");
+    assert_eq!(b.diff("r0.json", "r1.json", &[]).status.code(), Some(0));
+    assert_eq!(verify("r1.json").status.code(), Some(0));
+}
+
+/// CB-2: a file that starts as JSON and cannot be read here as such was
+/// verified as if it were a table. JSON Lines have a document on each line.
+#[test]
+fn a_signed_file_that_is_nearly_json_is_not_verified_unread() {
+    let b = Bench::new();
+    let report = "{\"tool\": \"aegisq\", \"Tool\": \"x\", \"findings\": []";
+    let utf16 = |s: &str| [0xff, 0xfe].into_iter().chain(s.encode_utf16().flat_map(u16::to_le_bytes)).collect::<Vec<u8>>();
+    let refused: Vec<(&str, Vec<u8>)> = vec![
+        ("byte-order mark", format!("\u{feff}{report}}}").into_bytes()),
+        ("number", format!("{report}, \"n\": 1e999}}").into_bytes()),
+        ("NaN", format!("{report}, \"n\": NaN}}").into_bytes()),
+        ("surrogate", format!("{report}, \"n\": \"\\ud800\"}}").into_bytes()),
+        ("two documents", format!("{report}}} {{}}").into_bytes()),
+        ("UTF-16", utf16(&format!("{report}}}"))),
+        ("Latin-1", [report.as_bytes(), b", \"n\": \"\xe9\"}"].concat()),
+        ("white space", format!("\u{a0}\u{3000}\u{85}\n{report}}}").into_bytes()),
+        ("comment", format!("{report} /* */}}").into_bytes()),
+        ("array", b"[{\"a\": 1, \"a\": 2}, 1e999]".to_vec()),
+        ("second line", b"{\"a\": 1}\n{\"b\": 1, \"b\": 2}\n".to_vec()),
+        ("last line", b"{\"a\": 1}\n{\"b\": 1\n".to_vec()),
+    ];
+    let accepted: Vec<(&str, Vec<u8>)> = vec![
+        ("JSON Lines", b"{\"a\": 1}\n\n{\"a\": 2}\r\n".to_vec()),
+        ("Markdown", b"# Report\n\n{x}\n".to_vec()),
+        ("link", b"[report](x)\n".to_vec()),
+        ("table", "Größe  1\n".as_bytes().to_vec()),
+        ("empty", Vec::new()),
+        ("Latin-1 text", b"Gr\xf6\xdfe\n".to_vec()),
+    ];
+    for (code, files) in [(1, refused), (0, accepted)] {
+        for (what, bytes) in files {
+            std::fs::write(b.at("f"), bytes).unwrap();
+            b.sign("f");
+            let out = aegisq(&["verify", &b.path("f"), "--allowed-signers", &b.path("signers"), "--signer", WHO]);
+            assert_eq!(out.status.code(), Some(code), "{what}: {}{}", stdout(&out), stderr(&out));
+        }
+    }
+}

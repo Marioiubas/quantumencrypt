@@ -128,7 +128,7 @@
           "type": "string"
         },
         "other_evidence": {
-          "description": "For an unchanged finding: its evidence is not what it was in the older\nscan. It may be another use of the same algorithm in the same file\nthat took the place of the old one.",
+          "description": "For an unchanged finding: its evidence, or in the CBOM of another tool\nwhat it says of the asset, is not what it was in the older scan. It may be another use of the same algorithm in the same file\nthat took the place of the old one.",
           "type": "boolean"
         },
         "priority_after": {

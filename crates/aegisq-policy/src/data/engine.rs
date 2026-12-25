@@ -1707,7 +1707,9 @@ impl<'a> Ctx<'a> {
                 grant = Some((g, w.id.as_str()));
             }
         }
-        if let Some((g, id)) = grant.filter(|_| self.asked.holds.addressed(self.r, &all)) {
+        // A grant that is found and not applied decides nothing (U10A-1).
+        let grant = grant.filter(|_| self.asked.holds.addressed(self.r, &all));
+        if let Some((g, id)) = grant {
             self.used.others.insert((Kind::Waiver, id));
             st.waivers.push(id);
             st.clear_effects();
@@ -1829,7 +1831,10 @@ struct ModeAt<'a> {
 /// The mode `p` puts the request in at `class`. A request whose project is
 /// not known is in the project `project` of an effective policy, and
 /// otherwise in every scope of a project: what is not known may not choose
-/// the laxer mode (U10b-8). The same for an unknown environment.
+/// the laxer mode (U10b-8). The same for an unknown environment. The org
+/// policy that an effective one carries is asked as if it stood alone, so
+/// without `project`: the project file, which gives that name, may not take
+/// the request out of a stricter scope of the org (U10B-2).
 fn mode_in_force<'a>(p: &'a DataPolicy, f: &Facts, r: &Request, class: Class, project: Option<&String>) -> ModeAt<'a> {
     let settings = p.file.mode.as_ref();
     let mut mode = settings.and_then(|m| m.default).unwrap_or(Mode::Observe);
@@ -2298,7 +2303,8 @@ impl<'a> Engine<'a> {
         let modes: Vec<ModeAt> = asked
             .iter()
             .flat_map(|a| {
-                let at = |a: &Asked, k| mode_in_force(self.layers[a.layer].p, facts, &a.r, k, project);
+                let last = self.layers.len() - 1;
+                let at = move |a: &Asked, k| mode_in_force(self.layers[a.layer].p, facts, &a.r, k, project.filter(|_| a.layer == last));
                 // A hidden destination takes the org's mode scopes for it out
                 // of the effective policy; the org's own answer still binds
                 // (F5), also at a class that only the project gives the data.
@@ -2330,7 +2336,10 @@ impl<'a> Engine<'a> {
         for c in &cells.cells {
             c.cx.used.flows.iter().for_each(|i| exercised.add(Kind::Flow, &c.cx.index.flows[i].id));
             c.cx.used.others.iter().for_each(|(k, id)| exercised.add(*k, id));
-            for i in c.cx.used.stands.iter().filter(|(o, _)| *o == all.draft.would_be).flat_map(|(_, s)| s.iter()) {
+            // In `transform` mode what stands in for a deny decides too, with
+            // the flows of its target (V9-4).
+            let stands = |o: Outcome| o == all.draft.would_be || (o == all.draft.outcome && o.enforces());
+            for i in c.cx.used.stands.iter().filter(|(o, _)| stands(*o)).flat_map(|(_, s)| s.iter()) {
                 exercised.decided.insert(c.cx.index.flows[i].id.clone());
             }
         }

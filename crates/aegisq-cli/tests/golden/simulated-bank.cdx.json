@@ -2996,6 +2996,10 @@
         {
           "name": "aegisq:occurrenceIdentity",
           "value": "{\"fingerprint\":\"0e034097cfd2321b\",\"usage\":\"key-establishment\",\"priority\":\"critical\",\"score\":100,\"status\":\"classically-broken\",\"scope\":\"Interbank communications\",\"evidence\":\"be65c4997917b6c12995a355967aac54\"}"
+        },
+        {
+          "name": "aegisq:weakVersions",
+          "value": "TLSv1.0, TLSv1.1"
         }
       ],
       "type": "cryptographic-asset"

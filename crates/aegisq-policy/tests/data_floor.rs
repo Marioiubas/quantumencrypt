@@ -396,6 +396,30 @@ fn f5_a_hidden_destination_keeps_the_orgs_stricter_mode() {
     assert_eq!(verdict(&o, "hide_destinations = [\"y\"]\n", &facts("y", vec![part("ta")])), Verdict::Floored("outcome"));
 }
 
+/// U10B-2: the project file gives its own name, and a request that names none
+/// was then not in the org's stricter scope for another project, in which the
+/// org alone decides it.
+#[test]
+fn u10b_2_a_request_without_a_project_keeps_the_orgs_stricter_mode() {
+    let scopes = "[mode]\ndefault = \"observe\"\nscopes = [{ project = \"payments\", mode = \"fail-closed\" }]\n";
+    let o = org("internal", "", &(flow("d", "destination = [\"y\"]", DENY) + scopes));
+    let with = |project: Option<&str>, env: Option<&str>| {
+        let mut f = facts("y", vec![part("ta")]);
+        f.scope = Scope { project: project.map(str::to_string), env: env.map(str::to_string) };
+        f
+    };
+    for env in [None, Some("prod")] {
+        assert_eq!(verdict(&o, "", &with(None, env)), Verdict::Floored("outcome"), "{env:?}");
+    }
+    // One that says its project is in the scopes of that project alone.
+    let merged = resolve::resolve(o.as_bytes(), child(&o, "").as_bytes()).unwrap().policy;
+    for (project, outcome) in [("support", Outcome::Allow), ("payments", Outcome::Deny)] {
+        let f = with(Some(project), None);
+        assert_eq!(engine::evaluate(&merged, &f).outcome, outcome, "{project}");
+        assert_eq!(engine::evaluate(&policy(&o), &f).outcome, outcome, "{project}: the org alone");
+    }
+}
+
 #[test]
 fn f6_raising_a_class_never_narrows_a_redaction_or_moves_a_reroute() {
     let sa = |c: &str| source("sa", "\"ta\"", c, "\"a\", \"b\"");

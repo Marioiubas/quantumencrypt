@@ -544,3 +544,180 @@ fn an_unchanged_finding_with_another_line_is_named() {
         assert!(stdout.contains("unchanged, but the line is another one"), "{stdout}");
     }
 }
+
+/// U9A-2: the pattern that matches nothing is named where the check is read.
+#[test]
+fn a_misspelt_pattern_of_a_rule_that_matched_is_named() {
+    let d = Dir::new(&[("a.py", "import hashlib\nh = hashlib.md5(b'x')\n"), ("b.py", "import hashlib\nh = hashlib.sha1(b'x')\n")]);
+    let deny = "schema_version = 1\n[[rule]]\nid = \"weak\"\ndescription = \"d\"\naction = \"deny\"\nseverity = \"high\"\n\
+                match = { algorithm = [\"SHA1*\", \"MD5\"] }\n";
+    let waive = "[[rule]]\nid = \"w\"\ndescription = \"d\"\naction = \"waive\"\nmatch = { algorithm = [\"MD5\"] }\n";
+    d.write("rules.toml", &format!("{deny}{waive}"));
+    let rules = d.path("rules.toml");
+    let r = d.scan("r", &[]);
+    for name in [&r.0, &r.1] {
+        for format in ["text", "json", "sarif", "markdown"] {
+            let (stdout, stderr) = expect(&["policy", "check", name, "--policy", s(&rules), "--format", format], 0);
+            assert!(stdout.contains("a part of rule weak matches nothing"), "{format}: {stdout}");
+            assert!(stderr.contains("a part of rule weak matches nothing"), "{format}: {stderr}");
+        }
+    }
+}
+
+/// U9A-3, V11-8: the statement of the scope in a CBOM is cut when it is
+/// long, and then nothing said that files were left out.
+#[test]
+fn a_scope_that_cannot_be_read_is_named() {
+    let d = Dir::new(&[SHA256, ("sub/a.py", "import hashlib\nh = hashlib.md5(b'x')\n")]);
+    d.write("rules.toml", RULES);
+    let rules = d.path("rules.toml");
+    let mut patterns = vec!["sub/**".to_string()];
+    patterns.extend((0..45).map(|i| format!("services/component-{i}/generated/**")));
+    let mut args = Vec::new();
+    for p in &patterns {
+        args.extend(["--exclude", p.as_str()]);
+    }
+    let r = d.scan("r", &args);
+    let check = |name: &str| expect(&["policy", "check", name, "--policy", s(&rules)], 0).0;
+    assert!(check(&r.0).contains("left out the files that 46 --exclude pattern"));
+    let of_cbom = check(&r.1);
+    let unknown = "what its scan was asked to cover";
+    assert!(of_cbom.contains("left out the files that 46 --exclude pattern") || of_cbom.contains(unknown), "{of_cbom}");
+    // A native report whose scope has another form.
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&r.0).unwrap()).unwrap();
+    let short = d.scan("short", &["--exclude", "sub/**"]);
+    assert!(!check(&short.0).contains(unknown) && !check(&short.1).contains(unknown));
+    for scope in [Value::from("everything"), Value::Null, serde_json::json!({"excludes": 7})] {
+        v["coverage"]["scope"] = scope;
+        std::fs::write(d.path("odd.json"), v.to_string()).unwrap();
+        let out = check(s(&d.path("odd.json")));
+        assert!(out.contains(unknown), "{out}");
+    }
+}
+
+/// U9A-5: a time that has no date in UTC was a panic.
+#[test]
+fn a_time_at_the_edge_of_the_calendar_is_an_error() {
+    let d = Dir::new(&[SHA256]);
+    d.write("rules.toml", RULES);
+    let rules = d.path("rules.toml");
+    let (json, _) = d.scan("r", &[]);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    for (time, want) in [
+        ("9999-12-31T23:59:59-23:59", 2),
+        ("0000-01-01T00:00:00+23:59", 2),
+        ("9999-12-31T23:59:59Z", 2),
+        ("0001-01-01T00:00:00Z", 2),
+        ("2026-06-30T23:59:60Z", 0),
+    ] {
+        v["generated"] = time.into();
+        std::fs::write(&json, v.to_string()).unwrap();
+        let (_, stderr) = expect(&["policy", "check", &json, "--policy", s(&rules), "--max-age", "1", "--as-of", "2026-06-30"], want);
+        assert!(!stderr.contains("panicked"), "{time}: {stderr}");
+    }
+}
+
+/// U9A-6: findings and summary taken out together.
+#[test]
+fn a_native_report_without_a_summary_is_named() {
+    let d = Dir::new(&[("b.py", "import hashlib\nh = hashlib.md5(b'x')\n")]);
+    d.write("rules.toml", RULES);
+    let rules = d.path("rules.toml");
+    let (json, _) = d.scan("r", &[]);
+    let whole: Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+    let edits: [fn(&mut Value); 4] = [
+        |v| drop(v.as_object_mut().unwrap().remove("summary")),
+        |v| v["summary"] = Value::Null,
+        |v| v["summary"] = serde_json::json!({}),
+        |v| drop(v["summary"].as_object_mut().unwrap().remove("total")),
+    ];
+    for (i, edit) in edits.iter().enumerate() {
+        let mut v = whole.clone();
+        v["findings"] = serde_json::json!([]);
+        edit(&mut v);
+        std::fs::write(d.path("cut.json"), v.to_string()).unwrap();
+        let (code, stdout, stderr) = run(&["policy", "check", s(&d.path("cut.json")), "--policy", s(&rules)]);
+        let said = stdout.contains("does not say how many findings");
+        assert!(code == 2 || code == 0 && said, "{i}: {code} {stdout}{stderr}");
+    }
+}
+
+/// U9A-7: every format says that age and subject were not checked, or what
+/// they were checked against.
+#[test]
+fn every_format_says_whether_age_and_subject_were_checked() {
+    let d = Dir::new(&[SHA256]);
+    d.write("rules.toml", RULES);
+    let rules = d.path("rules.toml");
+    let r = d.scan("r", &["--subject", "payments"]);
+    for name in [&r.0, &r.1] {
+        for format in ["text", "json", "sarif", "markdown"] {
+            let check = |more: &[&str]| {
+                let base = ["policy", "check", name, "--policy", s(&rules), "--format", format];
+                expect(&[&base[..], more].concat(), 0).0
+            };
+            assert!(check(&[]).contains("were not checked"), "{format}");
+            assert!(check(&["--subject", "payments"]).contains("age was not checked"), "{format}");
+            assert!(!check(&["--subject", "payments", "--max-age", "3"]).contains("not checked"), "{format}");
+        }
+    }
+}
+
+/// GX-1: the shipped policies say the same of a CBOM that gives the size and
+/// the mode beside the name as of one that gives them in it.
+#[test]
+fn the_shipped_policies_read_the_cbom_of_another_tool() {
+    let d = Dir::new(&[]);
+    let policies = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/policies");
+    let component = |name: &str, properties: Value| {
+        serde_json::json!({"type": "cryptographic-asset", "bom-ref": "a", "name": name,
+            "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": properties}})
+    };
+    let check = |policy: &str, c: Value| {
+        let doc = serde_json::json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1, "components": [c]});
+        std::fs::write(d.path("b.json"), doc.to_string()).unwrap();
+        run(&["policy", "check", s(&d.path("b.json")), "--policy", s(&policies.join(policy)), "--as-of", "2040-01-01"]).0
+    };
+    let set = |s: &str| serde_json::json!({"parameterSetIdentifier": s});
+    for (name, properties, whole, cnsa) in [
+        ("AES", serde_json::json!({"parameterSetIdentifier": "128", "mode": "gcm"}), "AES-128-GCM", 1),
+        ("AES", serde_json::json!({"parameterSetIdentifier": "256", "mode": "gcm"}), "AES-256-GCM", 0),
+        ("ML-KEM", set("512"), "ML-KEM-512", 1),
+        ("ML-KEM", set("1024"), "ML-KEM-1024", 0),
+        ("ML-DSA", set("65"), "ML-DSA-65", 1),
+        ("SHA-2", set("256"), "SHA-256", 1),
+        ("SHA-2", set("384"), "SHA-384", 0),
+        ("RSA", set("1024"), "RSA-1024", 1),
+        ("ECDSA", serde_json::json!({"curve": "P-256"}), "ECDSA-P256", 1),
+    ] {
+        assert_eq!(check("cnsa-2.0.toml", component(name, properties.clone())), cnsa, "{whole}");
+        for policy in ["cnsa-2.0.toml", "eu-pqc-roadmap.toml", "nist-ir-8547.toml"] {
+            let (beside, inside) =
+                (check(policy, component(name, properties.clone())), check(policy, component(whole, serde_json::json!({}))));
+            assert_eq!(beside, inside, "{policy}: {whole}");
+        }
+    }
+}
+
+/// U68A-2, GX-3: with the input of the review, through the gate.
+#[test]
+fn a_new_place_is_new_through_the_gate() {
+    let d = Dir::new(&[]);
+    let rsa = |at: Option<&str>| {
+        let mut c = serde_json::json!({"type": "cryptographic-asset", "name": "RSA-1024", "cryptoProperties": {"assetType": "algorithm"}});
+        if let Some(path) = at {
+            c["evidence"] = serde_json::json!({"occurrences": [{"location": path, "line": 3}]});
+        }
+        c
+    };
+    let write = |name: &str, components: Vec<Value>| {
+        let doc = serde_json::json!({"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1, "components": components});
+        std::fs::write(d.path(name), doc.to_string()).unwrap();
+    };
+    write("b.json", vec![rsa(None), rsa(Some("old/a.c"))]);
+    write("a.json", vec![rsa(None), rsa(Some("src/evil.c"))]);
+    let (b, a) = (d.path("b.json"), d.path("a.json"));
+    let (stdout, _) = expect(&["diff", s(&b), s(&a), "--fail-on-new", "low"], 1);
+    assert!(stdout.contains("src/evil.c"), "{stdout}");
+    expect(&["diff", s(&b), s(&b), "--fail-on-new", "low"], 0);
+}

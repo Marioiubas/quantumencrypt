@@ -7,9 +7,17 @@
 //! |---|---|---|
 //! | one per group | that group only, TLS 1.3 | which groups the server accepts |
 //! | "modern client" | X25519MLKEM768, then X25519, P-256 | what a PQ-capable client actually gets |
+//! | "other key" | all groups, TLS 1.3, signatures of one kind of key only | the certificate of that kind, if no other answer showed one |
 //!
 //! Whether clients can still use TLS 1.2, where no PQ key exchange exists, is
-//! asked last, with the fixed ClientHello of [`crate::tls12`] and no handshake.
+//! asked with the fixed ClientHello of [`crate::tls12`] and no handshake.
+//!
+//! A server can have a certificate for RSA and one for ECDSA, and shows the
+//! one that fits what the client offers first. So the probe asks for the kind
+//! it has not seen ([`other_key`]): with a second TLS 1.2 ClientHello, if the
+//! server took the first, and then, if that showed none, with the last
+//! handshake of the table, if it uses TLS 1.3. That is at most two connections
+//! more, after all others.
 //!
 //! Each answer is one of three ([`Verdict`]): accepted, refused, or not
 //! determined with the reason. Only an alert that says so before the server
@@ -26,9 +34,13 @@
 //! can present another chain in another handshake (several servers behind one
 //! address, a certificate that is being replaced), so every different chain is
 //! kept, whatever became of the other handshakes. The certificates behind the
-//! ServerHello of [`crate::tls12`] and [`crate::legacy`] are not read.
+//! ServerHello of [`crate::tls12`] and [`crate::legacy`] are read as well and
+//! never count as verified. One that should be there and was not read is in
+//! [`TlsObservation::unread`]. Not seen is a certificate that depends on
+//! something else the client offers, such as another server name.
 
 use crate::legacy::{self, Older, Verdict};
+use crate::tls12::Kind;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::ResolvesClientCert;
 use rustls::crypto::{aws_lc_rs, CryptoProvider, SupportedKxGroup, WebPkiSupportedAlgorithms};
@@ -95,6 +107,28 @@ pub struct TlsObservation {
     /// PQ-capable client first, then those of other completed handshakes, then
     /// the rest, each in the order seen.
     pub presented: Vec<Presented>,
+    /// Why a certificate that the server has, or may have, was not read.
+    pub unread: Vec<String>,
+    /// The kinds of key the server was seen to use in TLS 1.2 and 1.3.
+    pub kinds: Vec<Kind>,
+    /// The server signed a TLS 1.3 handshake.
+    pub tls13: bool,
+}
+
+impl TlsObservation {
+    /// Add what an answer that was not followed by a handshake showed.
+    pub(crate) fn read_in_the_clear(&mut self, version: &str, chain: Result<Vec<Vec<u8>>, String>) {
+        match chain {
+            Ok(chain) if self.presented.iter().any(|p| p.chain == chain) => {}
+            Ok(chain) => self.presented.push(Presented {
+                chain,
+                unverified: Some(format!(
+                    "it was read from the answer to a {version} ClientHello, and the probe ends that connection there"
+                )),
+            }),
+            Err(why) => self.unread.push(format!("the certificate that the server uses in {version} was not read: {why}")),
+        }
+    }
 }
 
 /// What [`RecordOnly`] saw of a handshake that may fail later.
@@ -105,6 +139,17 @@ struct Evidence {
     signed: bool,
     /// The server asked for a client certificate.
     asked: bool,
+    /// The kind of key it signed with, whether or not the signature fitted.
+    kind: Option<Kind>,
+}
+
+fn kind_of(s: SignatureScheme) -> Kind {
+    use SignatureScheme as S;
+    match s {
+        S::RSA_PKCS1_SHA1 | S::RSA_PKCS1_SHA256 | S::RSA_PKCS1_SHA384 | S::RSA_PKCS1_SHA512 => Kind::Rsa,
+        S::RSA_PSS_SHA256 | S::RSA_PSS_SHA384 | S::RSA_PSS_SHA512 => Kind::Rsa,
+        _ => Kind::Ec,
+    }
 }
 
 type Seen = Arc<Mutex<Evidence>>;
@@ -129,9 +174,10 @@ impl ResolvesClientCert for NoneToShow {
 }
 
 /// Records the certificate without validating it; verifies handshake
-/// signatures against it.
+/// signatures against it. The last field is the one kind of signature that is
+/// offered, if not all are.
 #[derive(Debug)]
-struct RecordOnly(WebPkiSupportedAlgorithms, Seen);
+struct RecordOnly(WebPkiSupportedAlgorithms, Seen, Option<Kind>);
 
 impl ServerCertVerifier for RecordOnly {
     fn verify_server_cert(
@@ -152,6 +198,7 @@ impl ServerCertVerifier for RecordOnly {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        evidence(&self.1).kind = Some(kind_of(dss.scheme));
         let ok = rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0)?;
         evidence(&self.1).signed = true;
         Ok(ok)
@@ -163,13 +210,16 @@ impl ServerCertVerifier for RecordOnly {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        evidence(&self.1).kind = Some(kind_of(dss.scheme));
         let ok = rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0)?;
         evidence(&self.1).signed = true;
         Ok(ok)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.supported_schemes()
+        let mut schemes = self.0.supported_schemes();
+        schemes.retain(|s| self.2.is_none_or(|k| kind_of(*s) == k));
+        schemes
     }
 }
 
@@ -177,9 +227,10 @@ fn config(
     groups: Vec<&'static dyn SupportedKxGroup>,
     versions: &[&'static SupportedProtocolVersion],
     seen: Seen,
+    only: Option<Kind>,
 ) -> Result<Arc<ClientConfig>, String> {
     let base = aws_lc_rs::default_provider();
-    let verifier = Arc::new(RecordOnly(base.signature_verification_algorithms, seen.clone()));
+    let verifier = Arc::new(RecordOnly(base.signature_verification_algorithms, seen.clone(), only));
     let provider = CryptoProvider { kx_groups: groups, ..base };
     let cfg = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(versions)
@@ -210,6 +261,9 @@ pub struct Failure {
     pub wants_client_certificate: bool,
     /// The certificates it had presented by then.
     pub chain: Vec<Vec<u8>>,
+    /// The alert it ended the handshake with. Some servers (rustls) choose a
+    /// version first and look for a certificate then.
+    pub alert: Option<u8>,
 }
 
 /// What the alert of a refusal says.
@@ -327,6 +381,26 @@ impl<S: Write> Write for Start<S> {
     }
 }
 
+/// What the server had sent before a write to it failed. A server that ends
+/// the handshake says why and closes, while the client is still sending: then
+/// the write fails, or the read of the alert succeeds, whichever comes first
+/// (U68A-3). `None` when that is not what `e` is about.
+fn said_before(e: &io::Error, conn: &mut ClientConnection, io: &mut dyn Read) -> Option<io::Error> {
+    use io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+    if e.get_ref().is_some() || !matches!(e.kind(), BrokenPipe | ConnectionReset | ConnectionAborted) {
+        return None;
+    }
+    loop {
+        match conn.read_tls(io) {
+            Ok(0) | Err(_) => return None,
+            Ok(_) => {}
+        }
+        if let Err(tls) = conn.process_new_packets() {
+            return Some(io::Error::new(io::ErrorKind::InvalidData, tls));
+        }
+    }
+}
+
 /// Complete one handshake over a fresh connection from `connect`.
 pub fn handshake(
     host: &str,
@@ -334,8 +408,20 @@ pub fn handshake(
     groups: Vec<&'static dyn SupportedKxGroup>,
     versions: &[&'static SupportedProtocolVersion],
 ) -> Result<Result<Handshake, Failure>, Unreachable> {
-    let seen = Seen::default();
-    let cfg = match config(groups, versions, seen.clone()) {
+    handshake_for(host, connect, groups, versions, None, &Seen::default())
+}
+
+/// [`handshake`], offering signatures of one kind of key alone if `only` says
+/// so. What the server showed on the way is left in `seen`.
+fn handshake_for(
+    host: &str,
+    connect: &mut dyn FnMut() -> io::Result<TcpStream>,
+    groups: Vec<&'static dyn SupportedKxGroup>,
+    versions: &[&'static SupportedProtocolVersion],
+    only: Option<Kind>,
+    seen: &Seen,
+) -> Result<Result<Handshake, Failure>, Unreachable> {
+    let cfg = match config(groups, versions, seen.clone(), only) {
         Ok(c) => c,
         Err(e) => return Ok(Err(e.into())),
     };
@@ -354,11 +440,12 @@ pub fn handshake(
     let mut io = Start { s: crate::legacy::ByDeadline { s: &mut sock, until }, start: Vec::new() };
     while conn.is_handshaking() {
         if let Err(e) = conn.complete_io(&mut io) {
+            let e = said_before(&e, &mut conn, &mut io).unwrap_or(e);
             let tls = e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>());
             // After its ServerHello an alert is about something else.
             let open = tls.filter(|_| conn.protocol_version().is_none());
             let older = open.and_then(|e| older(e, &io.start));
-            let mut seen = evidence(&seen);
+            let mut seen = evidence(seen);
             return Ok(Err(Failure {
                 why: older.as_ref().map_or_else(|| reason(&e), |o| format!("the server chose {}, which was not offered", o.label())),
                 refused: open.and_then(refusal),
@@ -366,6 +453,7 @@ pub fn handshake(
                 chose_tls12: conn.protocol_version() == Some(ProtocolVersion::TLSv1_2),
                 wants_client_certificate: seen.asked && seen.signed && tls.is_some_and(wants_certificate),
                 chain: std::mem::take(&mut seen.chain),
+                alert: tls.and_then(|e| if let rustls::Error::AlertReceived(a) = e { Some(u8::from(*a)) } else { None }),
             }));
         }
     }
@@ -388,6 +476,8 @@ pub fn probe(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>) -> 
     use rustls::version::{TLS12, TLS13};
     let mut obs = TlsObservation::default();
     let mut presented: Vec<Presented> = Vec::new();
+    // The kinds of key the server was seen to use.
+    let mut kinds: Vec<Kind> = Vec::new();
     let mut keep = |r: &Result<Handshake, Failure>| {
         let (chain, unverified) = match r {
             Ok(hs) => (&hs.chain, None),
@@ -404,13 +494,17 @@ pub fn probe(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>) -> 
     let later = |r: Result<Result<Handshake, Failure>, Unreachable>| r.unwrap_or_else(|e| Err(legacy::no_connection(&e.0).into()));
     let mut groups = Vec::new();
     for (i, g) in probe_groups().into_iter().enumerate() {
-        let r = handshake(host, connect, vec![g], &[&TLS13]);
+        let seen = Seen::default();
+        let r = handshake_for(host, connect, vec![g], &[&TLS13], None, &seen);
         let r = if i == 0 { r? } else { later(r) };
         keep(&r);
+        kinds.extend(evidence(&seen).kind);
         groups.push((group_name(g), r));
     }
+    obs.tls13 = !kinds.is_empty();
     let modern = later(handshake(host, connect, modern_client_groups(), &[&TLS13, &TLS12]));
     keep(&modern);
+    let tls12 = crate::tls12::check(host, None, connect);
     // "Nothing offered fits" is about the group only if the server takes
     // some group in TLS 1.3, or does not use TLS 1.3 at all (U6-r2-6).
     let about_the_group = groups.iter().map(|(_, r)| r).chain([&modern]).any(|r| r.as_ref().map_or_else(|f| f.chose_tls12, |_| true));
@@ -438,12 +532,62 @@ pub fn probe(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>) -> 
     // What was proven before what was not: a certificate in both is proven.
     presented.sort_by_key(|p| p.unverified.is_some());
     obs.presented = presented;
+    if let (Verdict::Accepted { cipher }, Some(chain)) = (&tls12.verdict, tls12.chain) {
+        kinds.push(Kind::of_suite(cipher));
+        obs.read_in_the_clear("TLS 1.2", chain);
+    }
+    obs.kinds = kinds;
     obs.modern = Some(modern);
-    obs.tls12 = Some(match connect() {
-        Ok(sock) => crate::tls12::check(host, sock),
-        Err(e) => Verdict::Unknown(legacy::no_connection(&e)),
-    });
+    obs.tls12 = Some(tls12.verdict);
     Ok(obs)
+}
+
+/// Ask for the certificate of the kind of key that no answer of TLS 1.2 and
+/// 1.3 in `obs` showed. At most two connections. It comes after everything
+/// else, so that it takes no time from the other checks.
+pub fn other_key(host: &str, connect: &mut dyn FnMut() -> io::Result<TcpStream>, obs: &mut TlsObservation) {
+    let missing = |obs: &TlsObservation| [Kind::Rsa, Kind::Ec].into_iter().find(|k| !obs.kinds.contains(k));
+    let Some(kind) = missing(obs).filter(|k| obs.kinds.contains(&k.other())) else { return };
+    if matches!(obs.tls12, Some(Verdict::Accepted { .. })) {
+        let more = crate::tls12::check(host, Some(kind), connect);
+        let none = more.alert.is_some_and(crate::tls12::says_none);
+        match (more.verdict, more.chain) {
+            (_, Some(chain)) => {
+                obs.kinds.push(kind);
+                obs.read_in_the_clear("TLS 1.2", chain);
+                return;
+            }
+            (Verdict::Unknown(why), _) if !none => obs.unread.push(may_have(kind, "TLS 1.2", &why)),
+            (Verdict::Older(o), _) => {
+                obs.unread.push(may_have(kind, "TLS 1.2", &format!("the server chose {} instead", o.label())));
+            }
+            _ => {}
+        }
+    }
+    if obs.tls13 {
+        use aws_lc_rs::kx_group::*;
+        let all: Vec<&'static dyn SupportedKxGroup> = vec![X25519, SECP256R1, SECP384R1, X25519MLKEM768, SECP256R1MLKEM768];
+        let r = handshake_for(host, connect, all, &[&rustls::version::TLS13], Some(kind), &Seen::default());
+        let (chain, unverified) = match r.unwrap_or_else(|e| Err(legacy::no_connection(&e.0).into())) {
+            Ok(hs) => (hs.chain, None),
+            Err(f) if f.chain.is_empty() => {
+                if !f.alert.is_some_and(crate::tls12::says_none) {
+                    obs.unread.push(may_have(kind, "TLS 1.3", &f.why));
+                }
+                return;
+            }
+            Err(f) => (f.chain, Some(f.why)),
+        };
+        obs.kinds.push(kind);
+        if !obs.presented.iter().any(|p| p.chain == chain) {
+            obs.presented.push(Presented { chain, unverified });
+            obs.presented.sort_by_key(|p| p.unverified.is_some());
+        }
+    }
+}
+
+fn may_have(kind: Kind, version: &str, why: &str) -> String {
+    format!("whether the server has another certificate, for {} in {version}, was not determined: {why}", kind.label())
 }
 
 #[cfg(test)]

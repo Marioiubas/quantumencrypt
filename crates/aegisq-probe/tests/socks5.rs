@@ -392,8 +392,9 @@ fn untouched(l: &TcpListener, what: &str) {
 
 // --- Tests ---------------------------------------------------------------------
 
-/// A pinned TLS target through the proxy: every connection (seven
-/// handshakes and the two legacy ClientHellos) is one CONNECT with ATYP IPv4
+/// A pinned TLS target through the proxy: every connection (eight
+/// handshakes, one of them for a certificate of the other kind of key, and
+/// the two legacy ClientHellos) is one CONNECT with ATYP IPv4
 /// carrying the pin, the hybrid group is negotiated end to end, and every
 /// finding records the pin and the proxy.
 #[test]
@@ -410,8 +411,8 @@ fn a_pinned_tls_target_is_reached_with_atyp_ipv4() {
     assert!(r.stats.tls_handshakes > 0, "{:?}", r.warnings);
 
     let sessions = socks.sessions();
-    assert_eq!(sessions.len(), 9, "seven handshakes and two legacy ClientHellos, all through the proxy");
-    assert_eq!(served.load(Ordering::SeqCst), 9);
+    assert_eq!(sessions.len(), 10, "eight handshakes and two legacy ClientHellos, all through the proxy");
+    assert_eq!(served.load(Ordering::SeqCst), 10);
     for s in &sessions {
         assert_eq!(s.greeting, [5, 1, 0], "one method offered: no authentication");
         assert!(s.auth.is_empty());
@@ -496,7 +497,7 @@ fn smtp_starttls_through_an_authenticating_proxy() {
     assert!(r.findings.iter().any(|f| f.evidence.contains("X25519MLKEM768")), "{:?}", r.findings);
 
     let sessions = socks.sessions();
-    assert_eq!(sessions.len(), 7, "the seven TLS handshakes, each after its STARTTLS exchange");
+    assert_eq!(sessions.len(), 8, "the eight TLS handshakes, each after its STARTTLS exchange");
     let auth = [&[1, USER.len() as u8][..], USER.as_bytes(), &[PASS.len() as u8], PASS.as_bytes()].concat();
     for s in &sessions {
         assert_eq!(s.greeting, [5, 1, 2], "one method offered: username and password");

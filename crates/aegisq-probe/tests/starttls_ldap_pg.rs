@@ -288,9 +288,10 @@ fn the_probe_sends_exactly_the_ldap_request() {
     let r = run(Kind::Ldap, port);
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     // One connection per TLS handshake (TLS 1.2 is refused by this server,
-    // after StartTLS succeeded on that connection too).
-    let seen = connections(&captured, 7);
-    assert_eq!(seen.len(), 7, "{seen:?}");
+    // after StartTLS succeeded on that connection too), and one for the
+    // certificate of the other kind of key.
+    let seen = connections(&captured, 8);
+    assert_eq!(seen.len(), 8, "{seen:?}");
     for s in &seen {
         assert_eq!(s, LDAP_REQUEST, "sent {s:02x?}");
     }
@@ -399,8 +400,8 @@ fn the_probe_sends_exactly_the_ssl_request() {
     let (port, captured) = responder(Kind::Postgres, b"S".to_vec(), true);
     let r = run(Kind::Postgres, port);
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
-    let seen = connections(&captured, 7);
-    assert_eq!(seen.len(), 7, "{seen:?}");
+    let seen = connections(&captured, 8);
+    assert_eq!(seen.len(), 8, "{seen:?}");
     for s in &seen {
         assert_eq!(s, PG_REQUEST, "sent {s:02x?}");
     }

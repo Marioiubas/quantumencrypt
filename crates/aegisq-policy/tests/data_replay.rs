@@ -237,6 +237,162 @@ fn u10b_10_the_notes_say_what_was_not_compared_or_read() {
 }
 
 // ---------------------------------------------------------------------------
+// The review of the ninth candidate (2026-12-25)
+
+/// Two more destinations, internal and external.
+fn more_destinations() -> String {
+    let d = |id: &str, kind: &str| {
+        let deployments = if kind == "llm" { "deployments = [\"m-1\"]\n" } else { "" };
+        format!(
+            "[[destination]]\nid = \"{id}\"\nkind = \"{kind}\"\nprovider = \"p\"\n{deployments}api = \"openai-chat\"\nendpoints = [\"{id}.invalid:443\"]\n\
+             region = \"eu\"\nretention = \"days:30\"\ntraining_use = \"excluded-by-contract\"\njurisdictions = [\"eu\", \"us\"]\n\
+             tls = {{ server_names = [\"{id}.invalid\"] }}\ndeclared_by = \"T\"\ndeclared_on = 2026-01-01\nreview_by = 2028-01-01\n"
+        )
+    };
+    d("n", "internal-model") + &d("x", "llm")
+}
+
+/// The one change that `after` makes to a case that `before` decided, and
+/// whether the gate for loosenings fails.
+fn change(before: (&str, &str), after: (&str, &str)) -> (Option<ChangeKind>, bool) {
+    let of = |(mode, flows): (&str, &str)| policy(mode, &(more_destinations() + flows));
+    let (b, a) = (of(before), of(after));
+    let fx = |p: &DataPolicy| {
+        // A fixture that expects what comes, as one changed with the policy.
+        ["\"allow\"", "\"warn\"", "\"deny\"", "\"reroute\", reroute_to = \"n\"", "\"reroute\", reroute_to = \"x\""]
+            .into_iter()
+            .map(|o| cases(&[("c", CRM, &format!("outcome = {o}"))]))
+            .find(|fx| run(p, fx, None, None).unwrap().passed)
+            .unwrap()
+    };
+    let base = run(&b, &fx(&b), None, None).unwrap().to_json();
+    let r = run(&a, &fx(&a), Some(&base), Some(FailOnChange::Loosening)).unwrap();
+    let failed = r.change_gate_failed();
+    let changes = r.baseline.unwrap().changes;
+    assert!(changes.len() < 2);
+    (changes.first().map(|c| c.change), failed)
+}
+
+/// U10B-1: data that stayed where it was sent and now goes elsewhere is not
+/// called a tightening, in any mode; only a deny is one without a question.
+#[test]
+fn u10b_1_a_reroute_to_a_new_destination_is_no_tightening() {
+    use ChangeKind::{Changed, Tightening};
+    let ok = flow("ok", "destination = [\"m\", \"n\", \"x\"], categories = [\"pii\"]", "outcome = \"allow\"");
+    let rr = |to: &str| flow("rr", "destination = [\"m\"]", &format!("outcome = \"reroute\"\nreroute_to = \"{to}\""));
+    let deny = flow("d", "destination = [\"m\"]", "outcome = \"deny\"");
+    let soft = flow("d", "destination = [\"m\"]", "outcome = \"deny\"\ntransformable = true");
+    let to = |t: &str| rr(t) + &ok;
+    for mode in ["observe", "warn", "transform", "fail-closed"] {
+        for t in ["x", "n"] {
+            assert_eq!(change((mode, &ok), (mode, &to(t))), (Some(Changed), true), "{mode} to {t}");
+        }
+        assert_eq!(change((mode, &ok), (mode, &(deny.clone() + &ok))), (Some(Tightening), false), "{mode}");
+        assert_eq!(change((mode, &to("x")), (mode, &(deny.clone() + &ok))), (Some(Tightening), false), "{mode}");
+    }
+    // The reroute comes with the mode, or in place of a deny that was not
+    // enforced before.
+    assert_eq!(change(("observe", &ok), ("fail-closed", &to("x"))), (Some(Changed), true));
+    assert_eq!(change(("observe", &(soft.clone() + &ok)), ("transform", &(soft + &to("x")))), (Some(Changed), true));
+    // The baseline says where its rules send the data, and the mode that
+    // enforces them comes later: that is what a baseline in `observe` is for.
+    assert_eq!(change(("observe", &to("x")), ("fail-closed", &to("x"))), (Some(Tightening), false));
+    assert_eq!(change(("observe", &to("n")), ("fail-closed", &to("x"))), (Some(Changed), true));
+}
+
+/// U10B-4: a category that the data has no more is not hidden by an outcome
+/// that is stricter in this one case.
+#[test]
+fn u10b_4_a_lost_category_is_no_tightening() {
+    let text = |categories: &str, outcome: &str| {
+        let flows = flow("f", "categories = [\"pii\", \"hr\"]", &format!("outcome = \"{outcome}\""));
+        let t = policy_text("\"pii\", \"hr\"", "confidential", "fail-closed", &flows);
+        let t = t.replace("categories = [\"pii\"]\n[[destination]]", &format!("categories = [{categories}]\n[[destination]]"));
+        match format::parse(t.as_bytes()) {
+            Ok(Document::Policy(p)) => p,
+            other => panic!("{:?}", other.err()),
+        }
+    };
+    let kind = |before: (&str, &str), after: (&str, &str)| {
+        let fx = |o: &str| cases(&[("c", CRM, &format!("outcome = \"{o}\""))]);
+        let base = run(&text(before.0, before.1), &fx(before.1), None, None).unwrap().to_json();
+        let r = run(&text(after.0, after.1), &fx(after.1), Some(&base), Some(FailOnChange::Loosening)).unwrap();
+        r.baseline.unwrap().changes[0].change
+    };
+    let (both, one, none) = ("\"pii\", \"hr\"", "\"pii\"", "\"hr\"");
+    for stricter in ["warn", "deny"] {
+        assert_eq!(kind((both, "allow"), (one, stricter)), ChangeKind::Changed, "{stricter}");
+        assert_eq!(kind((one, "allow"), (none, stricter)), ChangeKind::Changed, "{stricter}: another one");
+        assert_eq!(kind((one, "allow"), (both, stricter)), ChangeKind::Tightening, "{stricter}: one more");
+    }
+}
+
+/// U10A-1, U10B-3 and the rest of V9-4 (U10A-5): the list of flows that are
+/// overridden in every case.
+#[test]
+fn v9_4_what_decides_is_what_was_applied() {
+    let overridden = |mode: &str, rest: &str, parts: &str, outcome: &str| -> Vec<String> {
+        let p = policy(mode, &(more_destinations() + rest));
+        let r = run(&p, &cases(&[("a", parts, &format!("outcome = \"{outcome}\""))]), None, None).unwrap();
+        assert!(r.passed, "{:?}", r.cases[0].mismatches);
+        r.coverage.items.into_iter().filter(|i| i.always_overridden).map(|i| i.id).collect()
+    };
+    let al = flow("al", "categories = [\"pii\"], destination = [\"m\"]", "outcome = \"allow\"");
+    let waiver = |outcome: &str| {
+        format!(
+            "[[waiver]]\nid = \"w\"\nloosens = \"flow\"\ngrant = {{ class = [\"confidential\"], destination = [\"m\"], categories = [\"pii\", \
+             \"uncategorised\"], outcome = \"{outcome}\" }}\napproved_by = \"T\"\nreason = \"r\"\ngranted_on = 2027-01-15\nuntil = 2027-03-01\n"
+        )
+    };
+    let two = "parts = [{ source = { tool = \"crm\" } }, {}]";
+    assert_eq!(overridden("fail-closed", &al, two, "deny"), ["al"]);
+    for outcome in ["warn", "allow"] {
+        assert_eq!(overridden("fail-closed", &(al.clone() + &waiver(outcome)), two, "deny"), ["al"], "the waiver is not applied");
+    }
+    // One that is applied stands in for the flow that denies.
+    let dn = flow("dn", "categories = [\"pii\"], destination = [\"m\"]", "outcome = \"deny\"");
+    assert!(overridden("fail-closed", &(dn.clone() + &waiver("warn")), CRM, "warn").is_empty());
+    // A reroute in place of a deny: the target's own flow lets it stand.
+    let soft = dn.replace("\"deny\"", "\"deny\"\ntransformable = true");
+    let rr = flow("rr", "destination = [\"m\"]", "outcome = \"reroute\"\nreroute_to = \"n\"");
+    let ok = flow("ok", "destination = [\"n\"], categories = [\"pii\"]", "outcome = \"allow\"");
+    assert!(overridden("transform", &(soft.clone() + &rr + &ok), CRM, "reroute\", reroute_to = \"n").is_empty());
+    assert_eq!(overridden("fail-closed", &(soft + &rr + &ok), CRM, "deny"), ["rr"]);
+    // In `observe` everything is allowed, which is no flow's doing.
+    assert_eq!(overridden("observe", &(dn + &al), CRM, "allow"), ["al"]);
+}
+
+/// U10A-4: decisions of another date are compared, and the report says so.
+#[test]
+fn u10a_4_a_baseline_of_another_date_has_a_note() {
+    let p = policy("fail-closed", &flow("a", "categories = [\"pii\"]", "outcome = \"allow\""));
+    let fx = cases(&[("a", CRM, "outcome = \"allow\"")]);
+    let base = run(&p, &fx, None, None).unwrap().to_json();
+    let says = |b: &str| run(&p, &fx, Some(b), None).unwrap().notes.iter().any(|n| n.contains("made for another date"));
+    assert!(!says(&base));
+    assert!(says(&edited(&base, |v| v["cases"][0]["as_of"] = "2026-12-01".into())));
+    assert!(says(&edited(&base, |v| drop(v["cases"][0].as_object_mut().unwrap().remove("as_of")))));
+}
+
+/// U10A-2, U10A-3: what a `require` lets pass is said by lint.
+#[test]
+fn lint_says_what_a_requirement_lets_pass() {
+    let codes = |require: &str| -> Vec<String> {
+        let f = flow("f", "categories = [\"pii\", \"uncategorised\"]", &format!("require = {{ {require} }}\noutcome = \"allow\""));
+        let doc = Document::Policy(policy("fail-closed", &(more_destinations() + &f)));
+        let r = aegisq_policy::data::lint::lint(&doc, None, date!(2027 - 02 - 01)).unwrap();
+        let of = r.findings.iter().filter(|x| x.location == "flow 'f'");
+        of.map(|x| format!("{}: {}", x.code, x.message)).collect()
+    };
+    let more = codes("jurisdictions = [\"eu\"]");
+    assert!(more.len() == 1 && more[0].starts_with("more-jurisdictions: ") && more[0].contains(" n, x meet it"), "{more:?}");
+    assert!(codes("jurisdictions = [\"eu\", \"us\"]").is_empty() && codes("jurisdictions = [\"us\", \"ch\"]").is_empty());
+    assert!(codes("retention = [\"unknown\", \"days:1\"]")[0].starts_with("require-met-by-unknown: require.retention"));
+    assert!(codes("training_use = [\"unknown\"]")[0].starts_with("require-met-by-unknown: require.training_use"));
+    assert!(codes("retention = [\"days:1\"]").is_empty());
+}
+
+// ---------------------------------------------------------------------------
 // U10b-1, U10b-6: work and memory
 
 const REDACT: &str = "transform = { kind = \"redact\" }\noutcome = \"allow-with-transform\"";

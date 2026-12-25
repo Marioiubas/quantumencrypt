@@ -57,8 +57,8 @@
 //! **Messages name a place** in the CBOM (`components[3]`) and never quote
 //! what stands there.
 
-use crate::cbom::{OccurrenceIdentity, ASSUMPTIONS_PROPERTY, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY};
-use crate::diff::{FromCbom, InputFormat, Snapshot};
+use crate::cbom::{OccurrenceIdentity, ASSUMPTIONS_PROPERTY, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY, WEAK_VERSIONS_PROPERTY};
+use crate::diff::{FromCbom, InputFormat, OfComponent, Snapshot};
 use crate::json_in::{json_error, Obj};
 use aegisq_core::algorithm::{dh, rsa};
 use aegisq_core::recognised::{named, oid_algorithms, recognised};
@@ -67,6 +67,7 @@ use aegisq_core::{
     fingerprint, identify_all, Algorithm, AssetKind, CertificateInfo, Confidence, Family, Finding, KeyMaterialKind, LibraryInfo, Location,
     Primitive, ProtocolInfo, QuantumStatus, Usage,
 };
+use aegisq_policy::beside::{beside, says};
 use aegisq_policy::{assess, worst_status, AssessedFinding, Assessment, DeclaredScope, EvidenceCoverage, Policy, PolicyOrigin, Priority};
 use serde::de::{IgnoredAny, IntoDeserializer};
 use serde::Deserialize;
@@ -617,28 +618,6 @@ fn purpose(p: Primitive) -> Option<Purpose> {
     })
 }
 
-/// Whether the words and numbers of `part` stand in `name` one after the
-/// other: `P-256` in `ECDSA-P256`, but not `56` in `AES-256`.
-fn says(name: &str, part: &str) -> bool {
-    fn words(s: &str) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let mut last = None;
-        for c in s.chars() {
-            let kind = c.is_alphanumeric().then(|| c.is_ascii_digit());
-            if kind.is_some() && kind != last {
-                out.push(String::new());
-            }
-            if let (Some(_), Some(word)) = (kind, out.last_mut()) {
-                word.push(c.to_ascii_lowercase());
-            }
-            last = kind;
-        }
-        out
-    }
-    let (name, part) = (words(name), words(part));
-    !part.is_empty() && name.windows(part.len()).any(|w| w == part)
-}
-
 /// What the size, the curve, the mode and the strengths given beside a name
 /// add to it. Each is classified together with the name, as `AES-256` with
 /// the mode `ecb`, and counts like the name does.
@@ -730,8 +709,17 @@ fn algorithm_of(c: &Component) -> Algorithm {
 
     let id = name.to_ascii_lowercase();
     if let Some(exact) = candidates().find(|a| a.id() == id && a.status == status) {
-        // Its own OID, but for one that says something else.
-        return Algorithm { oid: oid.or(exact.oid.clone()), ..exact.clone() };
+        // Its own OID and parameters, but for what it says of them itself:
+        // the name `AES` is exact and has the 128 beside it (GX-1).
+        let said = |of: fn(&AlgorithmProperties) -> &Option<String>| props.and_then(|p| clean_opt(of(p)));
+        return Algorithm {
+            oid: oid.or(exact.oid.clone()),
+            parameter_set: said(|p| &p.parameter_set).or(exact.parameter_set.clone()),
+            curve: said(|p| &p.curve).or(exact.curve.clone()),
+            mode: said(|p| &p.mode).or(exact.mode.clone()),
+            classical_bits: exact.classical_bits.or(props.and_then(|p| p.classical_bits).and_then(|b| u16::try_from(b).ok())),
+            ..exact.clone()
+        };
     }
     // The name leads, unless the OID or a property is what makes the status
     // worse.
@@ -815,7 +803,9 @@ struct Known {
 impl Known {
     fn new(algorithm: Algorithm) -> Self {
         let found = recognised(&algorithm);
-        Known { names: found.by_name.into_iter().chain(found.by_oid).map(|a| a.name).collect(), algorithm }
+        // Also under the name that its size, curve and mode make of it.
+        let beside = beside(&algorithm).map(|b| b.algorithms).unwrap_or_default();
+        Known { names: found.by_name.into_iter().chain(found.by_oid).chain(beside).map(|a| a.name).collect(), algorithm }
     }
 }
 
@@ -1152,11 +1142,33 @@ const MATERIAL_TYPES: [&str; 19] = [
     "unknown",
 ];
 
+/// The types of component in CycloneDX 1.6.
+const COMPONENT_TYPES: [&str; 13] = [
+    "application",
+    "framework",
+    "library",
+    "container",
+    "platform",
+    "operating-system",
+    "device",
+    "device-driver",
+    "firmware",
+    "file",
+    "machine-learning-model",
+    "data",
+    "cryptographic-asset",
+];
+
 /// Refuse a kind of asset that is not one of CycloneDX 1.6: `Private-Key`
 /// would be passed over as something AegisQ does not report. So would a
 /// private key on a component that says it is something else.
 fn check_kinds(bom: &Bom, c: &Component) -> Result<(), CbomError> {
     let bad = |what: &str| Err(CbomError::Invalid(format!("{} {what}", place(bom, c))));
+    // `Cryptographic-Asset`, or no type, would be passed over as a library
+    // (U68A-7).
+    if !COMPONENT_TYPES.contains(&c.kind.as_str()) {
+        return bad(if c.kind.is_empty() { "has no type" } else { "has a type that CycloneDX 1.6 does not define" });
+    }
     let Some(p) = &c.crypto else { return Ok(()) };
     if !ASSET_TYPES.contains(&p.asset_type.as_str()) {
         return bad("has an assetType that CycloneDX 1.6 does not define");
@@ -1172,13 +1184,25 @@ fn check_kinds(bom: &Bom, c: &Component) -> Result<(), CbomError> {
     }
 }
 
-/// The kind of key a component is, if it is one that AegisQ reports.
+/// The kind of key a component is, if it is one that AegisQ reports. A type
+/// that leaves it open does not hide a private key whose name says that it is
+/// one (GX-6).
 fn key_kind(c: &Component) -> Option<KeyMaterialKind> {
-    match c.crypto.as_ref()?.material.as_ref()?.kind.as_deref() {
+    let p = c.crypto.as_ref().filter(|p| p.asset_type == "related-crypto-material" || p.material.is_some())?;
+    match p.material.as_ref().and_then(|m| m.kind.as_deref()) {
         Some(PRIVATE_KEY) => Some(KeyMaterialKind::PrivateKey),
         Some("public-key") => Some(KeyMaterialKind::PublicKey),
+        None | Some("key" | "secret-key" | "other" | "unknown") if named_private_key(&c.name) => Some(KeyMaterialKind::PrivateKey),
         _ => None,
     }
+}
+
+/// Whether a name ends in "private key", but for a number or a bracket:
+/// `RSA private key (2048)`, and not `private key ID`.
+fn named_private_key(name: &str) -> bool {
+    let end = name.trim_end_matches(|c: char| !c.is_alphabetic());
+    let letters: Vec<char> = end.chars().rev().filter(|c| c.is_alphanumeric()).take(10).flat_map(char::to_lowercase).collect();
+    letters.iter().rev().collect::<String>() == "privatekey"
 }
 
 /// Whether [`asset_of`] makes something of a cryptographic asset, without
@@ -1329,9 +1353,18 @@ fn occurrences(c: &Component) -> &[Obj<Occurrence>] {
     c.evidence.as_ref().map(|e| e.occurrences.as_slice()).unwrap_or_default()
 }
 
-/// A component for [`FromCbom`], by its exact `bom-ref`.
+/// A component for [`FromCbom`], by its exact `bom-ref`, or by its name,
+/// which is never the `bom-ref` of another one.
 fn component_id(c: &Component) -> [u8; 32] {
-    Sha256::digest(c.bom_ref.as_deref().unwrap_or(&c.name)).into()
+    let (kind, id) = c.bom_ref.as_deref().map_or(("name", c.name.as_str()), |r| ("ref", r));
+    Sha256::new().chain_update(kind).chain_update([0]).chain_update(id).finalize().into()
+}
+
+/// The component of a finding, for [`FromCbom`]. `best_effort` is what was
+/// read of a finding without an identity.
+fn of_component(c: &Component, placed: bool, best_effort: Option<&Finding>) -> OfComponent {
+    let content = |f: &Finding| serde_json::to_vec(&(&f.asset, &f.algorithm)).ok().map(|v| Sha256::digest(v).into());
+    OfComponent { id: component_id(c), by_ref: c.bom_ref.is_some(), placed, content: best_effort.and_then(content) }
 }
 
 /// The components that the findings of `of` hold already: the algorithms
@@ -1471,6 +1504,13 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>, from_cbom: 
         if let AssetKind::Protocol(p) = &mut asset {
             // Each of these is a finding of its own in a report of AegisQ.
             p.offered.clear();
+            if let Some(weak) = property(c, WEAK_VERSIONS_PROPERTY) {
+                for v in clean(weak).split(',').map(str::trim).filter(|v| !v.is_empty()) {
+                    if !p.weak_versions.iter().any(|w| w == v) {
+                        p.weak_versions.push(v.to_string());
+                    }
+                }
+            }
         }
         // AegisQ calls the uses it could not classify "unknown": no name.
         let own = primary_algorithm(c, &asset, index).filter(|a| matches!(asset, AssetKind::Algorithm) && a.name != "unknown");
@@ -1511,7 +1551,7 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>, from_cbom: 
                 // when compared (AQ-06).
                 return Err(CbomError::Invalid(format!("a fingerprint appears more than once, the second time in {}", index.place(c))));
             }
-            from_cbom.components.push(component_id(c));
+            from_cbom.components.push(of_component(c, true, None));
             from_cbom.evidence.push(id.evidence.filter(|e| is_fingerprint(e)));
             out.push(AssessedFinding { finding: f, assessment, fingerprint });
         }
@@ -1534,8 +1574,9 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>, from_cbom: 
     let (listed, left_out): (Vec<&Component>, Vec<&Component>) = unused.into_iter().partition(|c| is_reported(c));
     for c in &listed {
         let Some(asset) = asset_of(c, index) else { continue };
-        nowhere.extend(best_effort_findings(c, asset, index, &Policy::default(), &mut budget)?);
-        from_cbom.components.push(component_id(c));
+        let found = best_effort_findings(c, asset, index, &Policy::default(), &mut budget)?;
+        from_cbom.components.push(of_component(c, false, found.first().map(|(_, f)| &f.finding)));
+        nowhere.extend(found);
         from_cbom.unplaced.insert(component_id(c));
     }
     for f in with_fingerprints(nowhere) {
@@ -1597,7 +1638,8 @@ fn best_effort(
             nowhere.push(*c);
         }
         let found = best_effort_findings(c, asset, index, &policy, &mut budget)?;
-        from_cbom.components.extend(std::iter::repeat_n(component_id(c), found.len()));
+        let of = of_component(c, !occurrences(c).is_empty(), found.first().map(|(_, f)| &f.finding));
+        from_cbom.components.extend(std::iter::repeat_n(of, found.len()));
         out.extend(found);
     }
     notes.extend(nowhere_note(&nowhere, index));
@@ -1633,8 +1675,8 @@ const INCOMPLETE: [&str; 7] = [
 const OTHER_AGGREGATES: [&str; 3] = ["complete", "unknown", "not_specified"];
 
 /// The coverage AegisQ wrote into a CBOM's metadata, if it did, and what the
-/// `compositions` of any tool say.
-fn coverage_of(properties: &[Obj<Property>], bom: &Bom) -> Result<Option<EvidenceCoverage>, CbomError> {
+/// `compositions` of any tool say, and what is `missing` from it.
+fn coverage_of(properties: &[Obj<Property>], bom: &Bom, missing: Option<String>) -> Result<Option<EvidenceCoverage>, CbomError> {
     let mut incomplete = 0;
     for (i, c) in bom.compositions.iter().enumerate() {
         match c.aggregate.as_deref() {
@@ -1650,7 +1692,7 @@ fn coverage_of(properties: &[Obj<Property>], bom: &Bom) -> Result<Option<Evidenc
     let coverage = EvidenceCoverage::from_properties(
         values("aegisq:coverage.complete"),
         values("aegisq:coverage.evidenceStatus"),
-        values("aegisq:coverage.failure").chain(said.as_deref()),
+        values("aegisq:coverage.failure").chain(said.as_deref()).chain(missing.as_deref()),
     );
     // One that is there twice says nothing.
     let one = |name| {
@@ -1708,9 +1750,13 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     // The application described is no finding of its own, but it can be an
     // asset, and it can hold some. The same goes for what was used to make
     // it and for what it was made from.
-    visit(&bom, &mut |c, _, part| {
+    // The older form of `metadata.tools` has tools, which have no type.
+    let legacy = metadata.and_then(|m| m.tools.as_ref()).is_some_and(|t| matches!(t, Tools::Legacy(_)));
+    visit(&bom, &mut |c, steps, part| {
         let counted = part && !described.is_some_and(|d| std::ptr::eq(&d.0, c));
-        if counted || c.kind == "cryptographic-asset" || c.crypto.is_some() {
+        let tool = legacy && c.kind.is_empty() && matches!(steps[..], [("metadata.tools.components", _)]);
+        let known = tool || COMPONENT_TYPES.contains(&c.kind.as_str()) && c.kind != "cryptographic-asset";
+        if counted || !known || c.crypto.is_some() {
             all.push(c);
         }
     });
@@ -1733,10 +1779,11 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
     let findings =
         if own { exact(&all, &index, &mut notes, &mut from_cbom)? } else { best_effort(&all, &index, &mut notes, &mut from_cbom)? };
     let dangling = all.iter().flat_map(|c| references(c)).filter(|r| !index.components.contains_key(r)).count();
-    if dangling > 0 {
-        notes.push(format!("{dangling} reference(s) of a CBOM name no component of it; what they stand for is unknown."));
-    }
 
+    // The key of a certificate or the suite of a protocol is not there, so
+    // nothing about it was checked: the CBOM is not whole (V11-2).
+    let missing =
+        (dangling > 0).then(|| format!("{dangling} reference(s) of the CBOM name no component of it, so what they stand for is unknown"));
     let properties = metadata.map(|m| m.properties.as_slice()).unwrap_or_default();
     let origin = properties.iter().find(|p| p.name == POLICY_ORIGIN_PROPERTY).and_then(|p| p.value.as_deref());
     let version = aegisq.and_then(|t| clean_opt(&t.version)).unwrap_or_default();
@@ -1748,7 +1795,7 @@ pub fn read(bytes: &[u8]) -> Result<Snapshot, CbomError> {
         generated: metadata.and_then(|m| clean_opt(&m.timestamp)).unwrap_or_default(),
         version,
         assumptions: assumptions_of(properties),
-        coverage: coverage_of(properties, &bom)?,
+        coverage: coverage_of(properties, &bom, missing)?,
         policy_source: None,
         policy_origin: origin.and_then(PolicyOrigin::parse),
         findings,

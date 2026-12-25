@@ -6,6 +6,7 @@
   "subject": "ai-service",
   "policy_source": null,
   "assumptions": {},
+  "summary": {"total": 0},
   "findings": [],
   "stats": {},
   "warnings": [],
