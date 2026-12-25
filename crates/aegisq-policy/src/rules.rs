@@ -106,7 +106,7 @@ pub const MAX_ENTRIES: usize = 500_000;
 /// out with its rule's description and its finding.
 pub const MAX_ENTRY_BYTES: usize = 256 * 1024 * 1024;
 /// At most this many steps of matching in one evaluation (see [`Looks`]). A
-/// step is about 5 ns for ordinary patterns, and up to 9 ns for the slowest
+/// step is about 5 ns for ordinary patterns, and up to 10 ns for the slowest
 /// found (a release build, measured), so this is one minute or two at most.
 /// It is a count, not a time, so what is refused does not depend on the
 /// machine.
@@ -505,14 +505,29 @@ struct Patterns {
     /// `src/a/*.py`. A rule file for a large tree has a rule or more for each
     /// directory, and most paths are in another one.
     heads: Vec<String>,
+    /// The same for `plain`: `src/a/` for `src/a/**`.
+    plain_heads: Vec<String>,
 }
 
 impl Patterns {
-    /// Whether one of `open` can match `text`. A backslash is a separator to
-    /// `globset` on some systems.
-    fn may_match(&self, text: &str) -> bool {
-        self.heads.iter().any(|h| text.starts_with(h.as_str())) || (!self.heads.is_empty() && text.contains('\\'))
+    /// The steps of a look at `plain`. The search for what a text starts with
+    /// is the slow part of it (measured: 1.6 us, and 0.1 us for the rest). It
+    /// runs for a text that has none of `plain_heads` only beside a pattern
+    /// such as `*.rs`, which has to be tried on every text.
+    fn table_steps(&self) -> u64 {
+        let any = |empty: bool| self.plain_heads.iter().any(|h| h.is_empty() == empty);
+        if any(true) && any(false) {
+            300
+        } else {
+            LOOK_STEPS
+        }
     }
+}
+
+/// Whether a pattern that starts with one of `heads` can match `text`. A
+/// backslash is a separator to `globset` on some systems.
+fn may_match(heads: &[String], text: &str) -> bool {
+    heads.iter().any(|h| text.starts_with(h.as_str())) || (!heads.is_empty() && text.contains('\\'))
 }
 
 /// Whether `globset` looks `pattern` up in a table: exact text with at most
@@ -600,6 +615,7 @@ const RULE_STEPS: u64 = 10;
 /// The steps of a look at a text, however short it is, and of one that is
 /// remembered.
 const LOOK_STEPS: u64 = 50;
+const HEAD_STEPS: u64 = 5;
 const REMEMBERED_STEPS: u64 = 10;
 
 impl<'a> Looks<'a> {
@@ -619,10 +635,12 @@ impl<'a> Looks<'a> {
 
     fn look(&mut self, p: &Patterns, text: &str) -> bool {
         let n = text.len() as u64 + 1;
-        if !self.step(n + p.heads.len() as u64) {
+        // The starts are compared first, which for most of them is one look.
+        if !self.step(HEAD_STEPS + n / 8 + (p.heads.len() + p.plain_heads.len()) as u64) {
             return false;
         }
-        p.plain.is_match(text) || (p.may_match(text) && self.step(LOOK_STEPS + n.saturating_mul(p.rate)) && p.open.is_match(text))
+        (may_match(&p.plain_heads, text) && self.step(p.table_steps() + n) && p.plain.is_match(text))
+            || (may_match(&p.heads, text) && self.step(LOOK_STEPS + n.saturating_mul(p.rate)) && p.open.is_match(text))
     }
 
     fn path(&mut self, rule: usize, p: &Patterns, path: &'a str) -> bool {
@@ -1188,25 +1206,26 @@ fn check_list<T>(what: &str, list: Option<Vec<T>>) -> Result<Vec<T>, RulesError>
 
 fn glob_set(what: &str, patterns: &[String], case_insensitive: bool) -> Result<Patterns, RulesError> {
     let (mut plain, mut open) = (GlobSetBuilder::new(), GlobSetBuilder::new());
-    let (mut run, mut heads) = (Vec::new(), Vec::new());
+    let (mut run, mut heads, mut plain_heads) = (Vec::new(), Vec::new(), Vec::new());
     for p in patterns {
         check_text(what, p, MAX_SHORT, false)?;
         if p.trim().is_empty() {
             return Err(invalid(format!("{what}: an empty pattern can match nothing")));
         }
         let g = GlobBuilder::new(p).case_insensitive(case_insensitive).build().map_err(|_| bad_glob(what))?;
+        let head = p.split(['*', '?', '[', ']', '{', '}', '\\']).next().unwrap_or_default();
         // Without regard to case, `globset` has no tables.
         if !case_insensitive && is_plain(p) {
             plain.add(g);
+            plain_heads.push(head.to_string());
             continue;
         }
         run.push(p.as_str());
         open.add(g);
-        let head = p.split(['*', '?', '[', ']', '{', '}', '\\']).next().unwrap_or_default();
         heads.push(if case_insensitive { String::new() } else { head.to_string() });
     }
     let build = |b: GlobSetBuilder| b.build().map_err(|_| bad_glob(what));
-    Ok(Patterns { plain: build(plain)?, open: build(open)?, rate: rate(&run), heads })
+    Ok(Patterns { plain: build(plain)?, open: build(open)?, rate: rate(&run), heads, plain_heads })
 }
 
 /// An invalid glob, by key path only: `globset`'s message quotes the glob.

@@ -906,6 +906,91 @@ fn ordinary_patterns_are_not_refused() {
     assert_eq!((e.entries.len(), e.unmatched.len()), (600, 0));
 }
 
+/// A rule for a directory is the most ordinary one there is. Each took a look
+/// at the tables of `globset` for every path, of which it counted little:
+/// 4,096 of them over 20,000 files took two and a half minutes.
+#[test]
+fn a_rule_for_another_directory_costs_next_to_nothing() {
+    let rules = |start: &str, end: &str| {
+        let rule = |i: usize| format!("[[rule]]\nid='r{i}'\ndescription='d'\npaths=['{start}/app{i}/{end}']\nseverity='low'\n");
+        load(&("schema_version = 1\n".to_string() + &(0..1000).map(rule).collect::<String>()))
+    };
+    let tree = findings(
+        (0..2000).map(|i| alg(algorithm::rsa(None), Usage::Unknown, &format!("services/app{}/src/file{i}.rs", i % 700), 1)).collect(),
+    );
+    let time = |rs: &RuleSet| {
+        let run = || {
+            let started = std::time::Instant::now();
+            assert_eq!(evaluate(rs, &tree, date!(2027 - 07 - 01)).unwrap().entries.len(), 2000);
+            started.elapsed()
+        };
+        (0..3).map(|_| run()).min().unwrap()
+    };
+    // Those of the second kind have to be run on every path.
+    let (directory, anywhere) = (time(&rules("services", "**")), time(&rules("**", "src/*.rs")));
+    assert!(directory * 2 < anywhere, "{directory:?} for `services/app1/**`, {anywhere:?} for `**/app1/src/*.rs`");
+}
+
+/// What a pattern is compared with first must not change what it matches.
+#[test]
+fn the_shortcuts_match_what_the_glob_matches() {
+    let globs = [
+        "src/**",
+        "src/*",
+        "src*",
+        "src",
+        "src/a.rs",
+        "**/src/**",
+        "**/src",
+        "**/a.rs",
+        "*.rs",
+        "*a.rs",
+        "**",
+        "*",
+        "src/**/a.rs",
+        "src/?.rs",
+        "s[r]c/**",
+        "{src,lib}/**",
+        "/src/**",
+        "./src/**",
+        "src/a/**",
+        "src\\\\a/**",
+        "Src/**",
+    ];
+    let paths = [
+        "src",
+        "src/",
+        "src/a.rs",
+        "src/a/b.rs",
+        "src/a/a.rs",
+        "lib/src/a.rs",
+        "lib/src",
+        "srcs/a.rs",
+        "a.rs",
+        "/src/a.rs",
+        "./src/a.rs",
+        "Src/a.rs",
+        "src\\a.rs",
+        "src\\a/b.rs",
+        "x",
+    ];
+    let mut matched = 0;
+    for g in globs {
+        let rs = RuleSet::from_bytes(
+            format!("schema_version = 1\n[[rule]]\nid='r'\ndescription='d'\nseverity='low'\npaths=[\"{g}\", 'never/**', '*.never']\n")
+                .as_bytes(),
+        );
+        let Ok(rs) = rs else { continue };
+        let glob = globset::Glob::new(&g.replace("\\\\", "\\")).unwrap().compile_matcher();
+        for path in paths {
+            let e = evaluate(&rs, &findings(vec![alg(algorithm::rsa(None), Usage::Unknown, path, 1)]), date!(2027 - 07 - 01)).unwrap();
+            assert_eq!(!e.entries.is_empty(), glob.is_match(path), "{g} on {path}");
+            matched += e.entries.len();
+        }
+    }
+    assert!(matched > 60, "{matched}");
+}
+
 /// A pattern starts with the directory it is about, and most paths are in
 /// another one: they cost next to nothing, and what matches stays the same.
 #[test]
