@@ -52,13 +52,13 @@ The digest is the SHA-256 of the list's lines (`<sha256>  <path>`, sorted by pat
 
 ## What is open in this candidate
 
-**The fixes have no review yet.** Of the 20 files that the AI review of 2026-12-24 approved, nine are byte for byte the same here, so their approval still fits them: `ai/user_configs.rs`, and `allow.rs`, `ssh.rs`, `tls12.rs`, `socks.rs` and the four files of `starttls/` in the probe. The other eleven changed and need a new one: `ast/python.rs`, `ast/java.rs`, `ast/go.rs`, `binary/elf_pe.rs`, `mask.rs` (a comment only), `acvp.rs`, `json_in.rs`, `external.rs`, `evidence.rs`, `resolve.rs` and `fixture.rs`. No approval is recorded in the ledger; that is for the owner. Four new files are gated, because gated files depend on them for their decisions: `recognised.rs`, `one_reading.rs`, `material/shapes.rs` and `data/flowset.rs`. That makes 52 gated files.
+**The fixes have no review yet.** Of the 20 files that the AI review of 2026-12-24 approved, nine are byte for byte the same here, so their approval still fits them: `ai/user_configs.rs`, and `allow.rs`, `ssh.rs`, `tls12.rs`, `socks.rs` and the four files of `starttls/` in the probe. The other eleven changed and need a new one: `ast/python.rs`, `ast/java.rs`, `ast/go.rs`, `binary/elf_pe.rs`, `mask.rs` (a comment only), `acvp.rs`, `json_in.rs`, `external.rs`, `evidence.rs`, `resolve.rs` and `fixture.rs`. The nine approvals are in the ledger since 2026-12-25, as AI reviews; the owner said that they may be recorded. An AI review of all 52 files of this candidate started the same day. Four new files are gated, because gated files depend on them for their decisions: `recognised.rs`, `one_reading.rs`, `material/shapes.rs` and `data/flowset.rs`. That makes 52 gated files.
 
 What was fixed, finding by finding, and what was not, is in [RESPONSE.md](review/ai/2026-12-24/RESPONSE.md), under "Open" first. In short:
 
 - Five findings are not fixed here (U4-F1 to U4-F3, EXT-F3 and U2b-4), because they also concern software of others. A small crafted `.tf` file can still keep a scan busy, and a crafted source file can end it.
-- The corpus gate fails on two labels about the name `EdDSA`. Changing the labels or the baseline is for the owner.
-- Exit codes of several commands changed. [STABILITY.md](STABILITY.md) lists the exceptions; the owner has not confirmed them.
+- The corpus gate failed on two labels about the name `EdDSA`: the labels say Ed25519, and AegisQ no longer reads the name as Ed25519 alone, because it also stands for Ed448. The owner approved a new baseline on 2026-12-25 (exact names: Go 22 to 21, JavaScript 84 to 83; Python recall 0.824 to 0.853), and the gate passes with it. No label changed.
+- Exit codes of several commands changed. [STABILITY.md](STABILITY.md) lists the exceptions; the owner approved them on 2026-12-25.
 - `scripts/verify.sh`, without `--full`, passed before this pin was pushed. It does not run the corpus gate.
 
 ## Limits

@@ -13,9 +13,9 @@ Every changed file has a new hash. The 20 approvals of this review hold only for
 - **File names, directory names and names of archive members are not masked** (U1b-13, U5b-8): a finding must name its place.
 - **`#if false` in C# is scanned** (U2b-11): which branch is compiled is not known from the file.
 - **U3b-5: a file that packs better than 100:1 over all its levels is incomplete now**, and so are the example JAR and image, because of the invented key store in them.
-- **The corpus gate fails**, as in the third candidate: two labels say Ed25519 where the source says `EdDSA`. The author changed neither the labels nor the baseline.
+- **The corpus gate fails**, as in the third candidate: two labels say Ed25519 where the source says `EdDSA`. The author changed neither the labels nor the baseline. (The owner approved a new baseline on 2026-12-25; the labels are unchanged and the gate passes.)
 - **The mutation run was not repeated** on the changed engine and resolver, and check E-7 was not run at its full bound.
-- **Exit codes changed** for `policy check`, `policy test`, `probe --fail-on`, `diff` and output that cannot be written (101 is now 2). docs/STABILITY.md lists them as exceptions that the owner has not approved yet.
+- **Exit codes changed** for `policy check`, `policy test`, `probe --fail-on`, `diff` and output that cannot be written (101 is now 2). docs/STABILITY.md lists them as exceptions; the owner approved them on 2026-12-25.
 - **C2b-2 and C2b-3: a gate is safe only if it says which report it wants.** `diff --require-signed` without `--after-sha256` or `--subject` is accepted, and the output names what is not shown. To refuse it would be stricter and is the owner's choice.
 - **A chosen file name can still make a CBOM unreadable:** two findings with one fingerprint are refused (exit 2). The JSON report of the same tree is compared correctly.
 

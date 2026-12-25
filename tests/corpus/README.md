@@ -177,7 +177,7 @@ The xtask tests (`xtask/src/corpus_eval.rs`) repeat these checks on every run wi
 
 ## Measured baseline
 
-`BASELINE.json` as committed (aegisq 0.6.0-dev, the tree of workstreams 06-00 to 06-03):
+The first `BASELINE.json` (aegisq 0.6.0-dev, the tree of workstreams 06-00 to 06-03):
 
 | split | language | labels | TP | FP | FN | precision | recall |
 |---|---|---|---|---|---|---|---|
@@ -190,7 +190,22 @@ The xtask tests (`xtask/src/corpus_eval.rs`) repeat these checks on every run wi
 | train | all | 459 | 195 | 2 | 264 | 0.990 | 0.425 |
 | holdout | all | 44 | 5 | 0 | 39 | 1.000 | 0.114 |
 
-Recall is low outside Rust because most of these labels are algorithm identifiers in tables and strings (`"RS256"`, `crypto.SHA256`, `JWSAlgorithm.ES256`), and the syntax-aware rules match calls rather than names inside strings. These are the numbers the gate protects from falling; they are not a target.
+Recall is low outside Rust because most of these labels are algorithm identifiers in tables and strings (`"RS256"`, `crypto.SHA256`, `JWSAlgorithm.ES256`), and the syntax-aware rules match calls rather than names inside strings. The gate protects the numbers of the committed baseline from falling; they are not a target.
+
+**Since 2026-12-25** (`BASELINE.json` as now committed, aegisq 1.1.0-dev at `98982a7`):
+
+| split | language | labels | TP | FP | FN | precision | recall | exact name |
+|---|---|---|---|---|---|---|---|---|
+| train | go | 22 | 22 | 0 | 0 | 1.000 | 1.000 | 21 |
+| train | java | 34 | 31 | 0 | 3 | 1.000 | 0.912 | 31 |
+| train | javascript | 107 | 85 | 0 | 22 | 1.000 | 0.794 | 83 |
+| train | python | 68 | 58 | 0 | 10 | 1.000 | 0.853 | 56 |
+| train | rust | 217 | 213 | 0 | 4 | 1.000 | 0.982 | 213 |
+| train | typescript | 11 | 7 | 2 | 4 | 0.778 | 0.636 | 7 |
+| train | all | 459 | 416 | 2 | 43 | 0.995 | 0.906 | 411 |
+| holdout | all | 44 | 5 | 0 | 39 | 1.000 | 0.114 | 5 |
+
+The owner approved this baseline although two counts of exact names fell: Go 22 to 21 and JavaScript 84 to 83. Both labels say Ed25519 where the source says `EdDSA`, a name that also stands for Ed448, and AegisQ no longer reads it as Ed25519 alone. The labels are unchanged. The training figures are not independent accuracy: the rules were written with this split in view. Recall on the holdout split is still 0.114, an open problem.
 
 **After W1-08d** (`AI_BASELINE.json` as now committed, aegisq 1.1.0-dev with `experimental-ai`, the tree of W1-08c plus the W1-08d crash fix):
 

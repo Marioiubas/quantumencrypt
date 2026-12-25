@@ -12,6 +12,13 @@ Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev
 
 Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be another session than the author, and the entry must say `reviewer_kind = "ai"`. `cargo xtask review-gates` counts human and AI reviews apart, and an entry without the field is a human's. No review was recorded with this change.
 
+### Decisions of the owner on 2026-12-25
+
+- The changed exit codes that [docs/STABILITY.md](docs/STABILITY.md) lists as exceptions are approved.
+- The corpus baseline is new: the exact names for Go and JavaScript fall by one each (`EdDSA` is no longer read as Ed25519 alone), and Python recall rises from 0.824 to 0.853. No label changed.
+- Nine approvals of the AI review of 2026-12-24 are in the review ledger, marked as AI reviews: 9 of 52 gated paths, none by a human.
+- The fuzz workflow no longer uploads the inputs of the target `hcl`.
+
 ### CI: every workflow runs on GitHub-hosted runners
 
 The repository has been public since 2026-12-22, so hosted runners cost nothing, and a self-hosted runner would run the code of anyone who opens a pull request. The workflows no longer read the repository variable `AEGISQ_RUNNER`, and a test refuses a workflow that names a runner which is not one of GitHub's own.

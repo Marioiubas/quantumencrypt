@@ -51,9 +51,9 @@
      "tp": 22,
      "fp": 0,
      "fn": 0,
-     "exact": 22,
+     "exact": 21,
      "usage_agree": 20,
-     "duplicates": 17,
+     "duplicates": 19,
      "optional_hit": 30,
      "precision": 1.0,
      "recall": 1.0
@@ -75,7 +75,7 @@
      "tp": 85,
      "fp": 0,
      "fn": 22,
-     "exact": 84,
+     "exact": 83,
      "usage_agree": 63,
      "duplicates": 2,
      "optional_hit": 0,
@@ -84,15 +84,15 @@
     },
     "python": {
      "labels": 68,
-     "tp": 56,
+     "tp": 58,
      "fp": 0,
-     "fn": 12,
+     "fn": 10,
      "exact": 56,
-     "usage_agree": 44,
-     "duplicates": 2,
+     "usage_agree": 46,
+     "duplicates": 10,
      "optional_hit": 16,
      "precision": 1.0,
-     "recall": 0.823529
+     "recall": 0.852941
     },
     "rust": {
      "labels": 217,
@@ -121,15 +121,15 @@
    },
    "total": {
     "labels": 459,
-    "tp": 414,
+    "tp": 416,
     "fp": 2,
-    "fn": 45,
-    "exact": 413,
-    "usage_agree": 366,
-    "duplicates": 106,
+    "fn": 43,
+    "exact": 411,
+    "usage_agree": 368,
+    "duplicates": 116,
     "optional_hit": 120,
-    "precision": 0.995192,
-    "recall": 0.901961
+    "precision": 0.995215,
+    "recall": 0.906318
    }
   }
  },
@@ -152,9 +152,9 @@
    "tp": 22,
    "fp": 0,
    "fn": 0,
-   "exact": 22,
+   "exact": 21,
    "usage_agree": 20,
-   "duplicates": 17,
+   "duplicates": 19,
    "optional_hit": 30,
    "split": "train",
    "precision": 1.0,
@@ -165,7 +165,7 @@
    "tp": 70,
    "fp": 0,
    "fn": 15,
-   "exact": 70,
+   "exact": 69,
    "usage_agree": 50,
    "duplicates": 2,
    "optional_hit": 0,
@@ -214,16 +214,16 @@
   },
   "pyjwt": {
    "labels": 68,
-   "tp": 56,
+   "tp": 58,
    "fp": 0,
-   "fn": 12,
+   "fn": 10,
    "exact": 56,
-   "usage_agree": 44,
-   "duplicates": 2,
+   "usage_agree": 46,
+   "duplicates": 10,
    "optional_hit": 16,
    "split": "train",
    "precision": 1.0,
-   "recall": 0.823529
+   "recall": 0.852941
   },
   "rcgen": {
    "labels": 62,

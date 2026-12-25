@@ -78,15 +78,15 @@ The review of 2026-12-24 found two ways around the pin (U9b-1, U9b-2), so with
 say where its scopes come from (unless `--trust-scanned-scopes` is given), and
 a rule whose `scope` the scan did not have. A check that would take more than
 the limit of work in [POLICY.md](POLICY.md#limits-and-threats) exits 2 as well
-(U9b-4). Without a pin, the first two only warn. **The owner has not yet
-approved these three exceptions.**
+(U9b-4). Without a pin, the first two only warn. The owner approved these
+three exceptions on 2026-12-25.
 
 **Exception: `probe --fail-on` and targets that were not checked (1.1).**
 From 1.1, `aegisq probe --fail-on X` exits 1 when a target, or a part of it,
 could not be checked, unless `--allow-incomplete` is given; 1.0 exited 0 with
 a warning, even when no target was reached. The second AI review
-(2026-12-24, U6b-6) found it. The owner's approval of this exception is
-to be recorded here before the release.
+(2026-12-24, U6b-6) found it. The owner approved this exception on
+2026-12-25.
 `crates/aegisq-cli/tests/probe_cli.rs` pins the behaviour, and
 [MIGRATING.md](MIGRATING.md#110-probe---fail-on-also-fails-on-an-incomplete-probe)
 says what to do.
@@ -97,6 +97,7 @@ exits 2 from 1.1 on, instead of 0, when a vector set that the manifest of the
 group does not say which function or hash it tests, and when a provider named
 with `--provider` or `--provider-cmd` ran no test. 1.0 left these out of the
 run without failing it (U78-F6, U78-F7, U78-F10).
+The owner approved this exception on 2026-12-25.
 `crates/aegisq-cli/tests/bench_cli.rs` and `bench_external.rs` pin this.
 
 **Exception: smaller scopes, altered reports and lost output (1.1).** The
@@ -124,7 +125,7 @@ in a status outside the table. From 1.1 on:
 `crates/aegisq-cli/tests/diff_scope.rs` and `probe_cli.rs`,
 `crates/aegisq-report/tests/diff_identity.rs` and `cbom_in.rs` pin them, and
 [MIGRATING.md](MIGRATING.md#110-diff---fail-on-new-also-fails-when-the-later-scan-covered-less)
-says what to do. **The owner has not yet approved these exceptions.**
+says what to do. The owner approved these exceptions on 2026-12-25.
 
 ### Report formats
 

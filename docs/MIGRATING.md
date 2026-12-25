@@ -53,7 +53,7 @@ Other stricter readings of the same release:
 
 ## 1.1.0: `diff --fail-on-new` also fails when the later scan covered less
 
-**Behaviour change, proposed: the owner has not yet approved it** ([STABILITY.md](STABILITY.md#exit-codes)). A finding in a directory that only the later scan excludes was *resolved* or not shown, and the gate passed. From 1.1, `aegisq diff --fail-on-new X` exits 1 when the later input declares a smaller scope than the earlier one, and the diff names what is missing (in JSON under `scope_reduced`). An equal or larger scope changes nothing.
+**Behaviour change**, approved by the owner on 2026-12-25 ([STABILITY.md](STABILITY.md#exit-codes)). A finding in a directory that only the later scan excludes was *resolved* or not shown, and the gate passed. From 1.1, `aegisq diff --fail-on-new X` exits 1 when the later input declares a smaller scope than the earlier one, and the diff names what is missing (in JSON under `scope_reduced`). An equal or larger scope changes nothing.
 
 What to do: scan both sides with the same flags. When a new `--exclude` is meant, make a new baseline with it, after a look at what it leaves out. For an advisory run, add `--allow-incomplete`. Patterns are compared as text, so a pattern that you only write in another way counts as a new one. Inputs that do not say what their scope was (reports and CBOMs from before 1.1, or from other tools) give a warning, not a failure.
 

@@ -20,7 +20,7 @@ A review counts only when:
 
 - it was done by a named reviewer, human or AI, independent of the change's author;
 - the reviewer looked at the exact content recorded (one SHA-256 per path);
-- the owner recorded it in [`docs/reviews/LEDGER.toml`](reviews/LEDGER.toml).
+- the owner recorded it in [`docs/reviews/LEDGER.toml`](reviews/LEDGER.toml), or said which entries may be recorded there (as for the nine AI reviews on 2026-12-25).
 
 **AI reviews count since 2026-12-23.** The owner decided that day: "project change ai review is accepted as much as human". Before, only a human review counted, and older documents and the header of the ledger, which only the owner edits, still say so; this page wins. For an AI review:
 
