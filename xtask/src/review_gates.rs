@@ -73,6 +73,11 @@ pub const GATED: &[Gated] = &[
         why: "private keys without a PEM header: known by shape, value never kept",
     },
     Gated { gate: "G-SEC", path: "crates/aegisq-discovery/src/ast/mod.rs", why: "untrusted source into the tree-sitter C parsers" },
+    Gated {
+        gate: "G-SEC",
+        path: "crates/aegisq-discovery/src/ast/process.rs",
+        why: "the process of the C parsers, and the check of its answers",
+    },
     Gated { gate: "G-SEC", path: "crates/aegisq-discovery/src/ast/python.rs", why: "Python grammar: node kinds and constant bindings" },
     Gated { gate: "G-SEC", path: "crates/aegisq-discovery/src/ast/java.rs", why: "Java grammar: node kinds and constant bindings" },
     Gated { gate: "G-SEC", path: "crates/aegisq-discovery/src/ast/go.rs", why: "Go grammar: node kinds and constant bindings" },

@@ -69,6 +69,10 @@ enum Command {
     /// Verify an SSHSIG signature over a report against allowed signers (experimental, UNREVIEWED).
     #[cfg(feature = "experimental-signing")]
     Verify(cmd::attest::VerifyArgs),
+    /// Parse source files for `scan`, which starts this itself (outside the stability contract).
+    #[cfg(feature = "ast")]
+    #[command(hide = true)]
+    ParserProcess,
     /// Generate shell completions and man pages (for packagers; outside the stability contract).
     #[command(hide = true)]
     Generate {
@@ -93,6 +97,8 @@ fn main() -> ExitCode {
         Command::Attest(a) => cmd::attest::run_attest(a),
         #[cfg(feature = "experimental-signing")]
         Command::Verify(a) => cmd::attest::run_verify(a),
+        #[cfg(feature = "ast")]
+        Command::ParserProcess => cmd::scan::parser_process(),
         Command::Generate { command } => cmd::generate::run(command),
     };
     match r {

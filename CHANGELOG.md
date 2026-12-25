@@ -12,6 +12,10 @@ Development of the 1.x CLI track of [docs/PLAN_2.0.md](docs/PLAN_2.0.md) on `dev
 
 Decided by the owner on 2026-12-23 (docs/REVIEW_GATES.md). The reviewer must be another session than the author, and the entry must say `reviewer_kind = "ai"`. `cargo xtask review-gates` counts human and AI reviews apart, and an entry without the field is a human's. No review was recorded with this change.
 
+### Source code is parsed in a process of its own
+
+`aegisq scan` starts itself once more, as the hidden command `parser-process`, to run the C parsers for source code. When they crash, use too much memory (over 1 GiB of address space; Linux only) or do not answer within 5 seconds, that one file is scanned with line rules only and the scan is incomplete. Before, such a file could end the whole scan, or use all memory of the machine. The findings are the same. A scan of many source files takes longer: 2.8 s instead of 2.0 s for AegisQ's own code. The process is not a sandbox. Library users choose with the new `ScanOptions::parser`; the default parses in the caller's process as before (docs/THREAT_MODEL.md, T5b).
+
 ### Decisions of the owner on 2026-12-25
 
 - The changed exit codes that [docs/STABILITY.md](docs/STABILITY.md) lists as exceptions are approved.

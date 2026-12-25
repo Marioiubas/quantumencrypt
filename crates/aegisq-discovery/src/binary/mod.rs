@@ -162,6 +162,9 @@ pub struct Session {
     /// AI assets found so far, files and archive members alike; the caller
     /// drains them as it drains `warnings`.
     pub ai_assets: Vec<aegisq_core::AiAsset>,
+    /// The process that parses source code, or `None` to parse in this one.
+    #[cfg(feature = "ast")]
+    pub parser: Option<crate::ast::process::Parser>,
 }
 
 impl Session {
@@ -186,7 +189,20 @@ impl Session {
             max_text_bytes: limits.max_text_member_bytes,
             ai: false,
             ai_assets: Vec::new(),
+            #[cfg(feature = "ast")]
+            parser: None,
         }
+    }
+
+    /// The state of a scan with `opts`.
+    pub fn for_scan(opts: &crate::ScanOptions) -> Self {
+        #[cfg_attr(not(feature = "ast"), allow(unused_mut))]
+        let mut session = Session::new(opts.now, opts.syntax_analysis, opts.limits);
+        #[cfg(feature = "ast")]
+        {
+            session.parser = opts.parser.clone().map(|(program, args)| crate::ast::process::Parser::new(program, args));
+        }
+        session
     }
 
     /// Record a warning about `rel_path` (a path, or `archive!member`).

@@ -118,6 +118,7 @@ fn targets() -> Vec<Target> {
         target("ast_python", "aegisq_discovery::fuzz::fuzz_ast_python", Some(discovery::fuzz_ast_python)),
         target("ast_java", "aegisq_discovery::fuzz::fuzz_ast_java", Some(discovery::fuzz_ast_java)),
         target("ast_go", "aegisq_discovery::fuzz::fuzz_ast_go", Some(discovery::fuzz_ast_go)),
+        target("ast_answer", "aegisq_discovery::fuzz::fuzz_ast_answer", Some(discovery::fuzz_ast_answer)),
         target("dotenv", "aegisq_discovery::fuzz::fuzz_dotenv", Some(discovery::fuzz_dotenv)),
         target("ai_endpoint_url", "aegisq_discovery::fuzz::fuzz_ai_endpoint_url", Some(discovery::fuzz_ai_endpoint_url)),
         target("mcp_config", "aegisq_discovery::fuzz::fuzz_mcp_config", Some(discovery::fuzz_mcp_config)),

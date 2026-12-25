@@ -36,7 +36,7 @@ Production validation is outside this matrix: no AegisQ component has been opera
 | Fuzzing, 24 CPU-hours per target | **Not met:** 0 of 33 rc.1 targets | **Not met:** 0 of 37; 0 of 888 CPU-hours at the sixth candidate, 533.74 recorded; the crashes found are fixed in it, except those in software of others ([CANDIDATE.md](CANDIDATE.md)) |
 | Performance bound on the named machine | Tested locally only | Tested locally only |
 | Release pipeline (dry run, tag, provenance) | Local x86_64 dry run only; **blocked** on GitHub | Not exercised |
-| Review gates (`--release`) | **Fail:** 0 of 33 paths matched at rc.1 (exit 1) | **Fail:** 9 of 52 paths matched (0 human, 9 AI; exit 1) |
+| Review gates (`--release`) | **Fail:** 0 of 33 paths matched at rc.1 (exit 1) | **Fail:** 9 of 53 paths matched (0 human, 9 AI; exit 1) |
 | Timeline packs (`--release`) | **Fail:** 3 packs, every `verified_by` empty (exit 1) | **Fail:** the same |
 | Signed human sign-off | Not started (owner-only file) | Not applicable yet |
 | Owner acceptance | No | No |

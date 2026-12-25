@@ -785,6 +785,23 @@ fn seed(w: &mut Seeds) -> R<()> {
         "unterminated.go",
         b"package a\nconst b = 1024\nvar s = `md5.Sum(x)\n/* sha1.New()\nfunc f() { rsa.GenerateKey(\n rand.Reader, b\n",
     )?;
+    // ast_answer: a file and what the parser process says about it. A test in
+    // aegisq-discovery's fuzz.rs fails when these are not its answers any more;
+    // `aegisq parser-process` gives the new ones.
+    let answer = |file: &str, src: &[u8], answer: &[u8]| {
+        cat(&[&[idx(&WRAPPER_FILES, file)], &u16::try_from(src.len()).expect("a short file").to_le_bytes(), src, answer])
+    };
+    let py: &[u8] = b"BITS = 1024\nk = rsa.generate_private_key(\n    key_size=BITS)\ns = \"hashlib.md5(x)\"  # md5\n";
+    let py_answer = r##"{"inert":[{"start":65,"end":81},{"start":83,"end":88}],"literals":[{"start":65,"end":81}],"comments":[{"start":83,"end":88}],"consumed":[],"calls":{"1":[{"text":"rsa.generate_private_key( key_size=1024)","callee_end":24,"keys":[],"strings":[],"resolved":[{"name":"BITS","value":"1024","line":1}],"pieces":[[0,16],[3,19],[4,20],[24,40],[26,46],[34,54],[35,55],[39,59]],"cut":false}]},"constants":{"BITS":["1024",1],"s":["\"hashlib.md5(x)\"",4]},"scopes":{"all":[],"around":[],"bound":{"BITS":[[null,0]],"s":[[null,0]]},"top_is_local":false},"functions":[],"shadows":{}}"##;
+    w.write("ast_answer", "constant.py", &answer("fuzz.py", py, py_answer.as_bytes()))?;
+    let js: &[u8] = b"const B = 1024;\nfunction k(n) { return generateKeyPairSync('rsa', { modulusLength: n }); }\nk(B);\n";
+    let js_answer = r##"{"inert":[{"start":59,"end":64}],"literals":[{"start":59,"end":64}],"comments":[],"consumed":[],"calls":{"2":[{"text":"k(1024)","callee_end":1,"keys":[],"strings":[],"resolved":[{"name":"B","value":"1024","line":1}],"pieces":[[0,91],[1,92],[2,93],[6,94]],"cut":false},{"text":"generateKeyPairSync('rsa', { modulusLength: 1024 })","callee_end":19,"keys":[{"start":29,"end":42}],"strings":[{"start":20,"end":25}],"resolved":[{"name":"B","value":"1024","line":1},{"name":"k(n)","value":"1024","line":2}],"pieces":[],"cut":false}]},"constants":{"B":["1024",1]},"scopes":{"all":[[{"start":16,"end":90},"Function"],[{"start":30,"end":90},"Block"]],"around":[null,0],"bound":{"B":[[null,0]]},"top_is_local":false},"functions":[{"name":"k","line":1,"body":{"start":1,"end":1}}],"shadows":{}}"##;
+    w.write("ast_answer", "wrapper.js", &answer("fuzz.js", js, js_answer.as_bytes()))?;
+    w.write("ast_answer", "none.go", &answer("fuzz.go", b"package a\nfunc f() { md5.New() }\n", b"null"))?;
+    let unsorted = py_answer.replace("[0,16],[3,19]", "[3,19],[0,16]");
+    w.write("ast_answer", "unsorted.py", &answer("fuzz.py", py, unsorted.as_bytes()))?;
+    w.write("ast_answer", "outside.py", &answer("fuzz.py", py, py_answer.replace("\"end\":88", "\"end\":89000").as_bytes()))?;
+
     let data = w.read("examples/simulated-bank/services/custody/src/signer.ts")?;
     w.write("ast_ts", "signer.ts", &cat(&[&[idx(&TS_FILES, "fuzz.ts")], &data]))?;
     w.write(

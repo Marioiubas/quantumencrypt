@@ -57,6 +57,7 @@ dependencies = [
  "libc",
  "object",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

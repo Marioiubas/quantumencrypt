@@ -190,7 +190,7 @@ fn scan_image_inner(path: &Path, opts: &ScanOptions, ai: bool) -> Result<(ScanRe
     let name = archive::member_label("", name.as_bytes()).trim_start_matches('!').to_string();
     let not_image = |why: String| ImageError::NotAnImage { path: shown.clone(), why };
 
-    let mut session = Session::new(opts.now, opts.syntax_analysis, opts.limits);
+    let mut session = Session::for_scan(opts);
     session.honor_suppressions = opts.honor_suppressions;
     session.include_tfstate = opts.include_tfstate;
     session.ai = ai;

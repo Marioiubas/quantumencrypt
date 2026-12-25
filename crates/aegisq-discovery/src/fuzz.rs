@@ -11,7 +11,8 @@
 //! for TypeScript, TSX and JavaScript, `fuzz_ast_csharp` for C#,
 //! `fuzz_ast_rust` for Rust, `fuzz_ast_python`, `fuzz_ast_java` and
 //! `fuzz_ast_go` for those three, and `fuzz_ast_wrappers` for every parsed
-//! grammar with wrapper inputs. The others run line rules only.
+//! grammar with wrapper inputs. `fuzz_ast_answer` reads what the parser
+//! process may send back (`ast::process`), and runs no grammar. The others run line rules only.
 
 use crate::{ast, binary, deps, material, protocols, suppress, ScanStats};
 use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
@@ -411,6 +412,42 @@ pub fn fuzz_ast_wrappers(data: &[u8]) {
     let grammar = ast::Grammar::for_extension(ext).expect("a parsed extension");
     assert!(grammar.is_enabled(), "{name}: grammar not enabled");
     check_syntax_scan(grammar, name, rest);
+}
+
+/// What the parser process sends back (`ast::process`): a crafted file may
+/// have taken it over, so its answer is untrusted input. The first byte picks
+/// the kind of file, as in `fuzz_ast_wrappers`; the next two (little endian)
+/// give the length of the file, which follows; the rest is the answer. The
+/// scan takes it or refuses it, and its findings are redacted and lie on a
+/// line of the file. Without the `ast` feature only the line rules run.
+pub fn fuzz_ast_answer(data: &[u8]) {
+    let [pick, low, high, rest @ ..] = data else { return };
+    let name = WRAPPER_FILES[*pick as usize % WRAPPER_FILES.len()];
+    let (src, answer) = rest.split_at(usize::from(u16::from_le_bytes([*low, *high])).min(rest.len()));
+    #[cfg_attr(not(feature = "ast"), allow(unused_mut))]
+    let mut session = binary::Session::new(NOW, true, JAR_LIMITS);
+    #[cfg(feature = "ast")]
+    {
+        session.parser = Some(ast::process::Parser::that_answers(answer.to_vec()));
+    }
+    #[cfg(not(feature = "ast"))]
+    let _ = answer;
+    session.ai = true;
+    // Other targets cover files that are read as something else.
+    if binary::archive::holds_zip(src) || binary::jar::key_store(name, src).is_some() || src.starts_with(b"\xca\xfe\xba\xbe") {
+        return;
+    }
+    let mut stats = ScanStats::default();
+    let findings = crate::scan_bytes_in(name, src, &mut stats, &mut session);
+    let rows = crate::file_text(name, src).split('\n').count();
+    check_findings(&findings);
+    for f in &findings {
+        assert!(f.location.line.is_some_and(|l| (1..=rows).contains(&l)), "finding outside the file: {:?}", f.location.line);
+    }
+    for a in &session.ai_assets {
+        assert!(a.location.line.is_none_or(|l| (1..=rows).contains(&l)), "asset outside the file: {:?}", a.location.line);
+    }
+    assert!(stats.syntax_analysed + stats.syntax_fallbacks <= 1);
 }
 
 /// Every resolved value of a rendered line is text of the file, never made
@@ -1270,6 +1307,58 @@ mod tests {
             if cfg!(feature = "ast") {
                 assert_eq!(stats.syntax_analysed, 1, "{name}");
                 assert_eq!(names, [want], "{name}");
+            }
+        }
+    }
+
+    /// The seeds of `fuzz_ast_answer` hold what the parser process answers
+    /// today, so a run starts from answers that are taken; the one with a
+    /// place outside the file is refused.
+    #[cfg(feature = "ast")]
+    #[test]
+    fn the_answer_seeds_are_answers() {
+        let scan = |data: &[u8], name: &str, taken: Option<ast::Grammar>| {
+            fuzz_ast_answer(data);
+            let (src, answer) = data[3..].split_at(u16::from_le_bytes([data[1], data[2]]).into());
+            if let Some(g) = taken {
+                let made = ast::analyze(g, std::str::from_utf8(src).unwrap());
+                assert_eq!(serde_json::from_slice::<Option<ast::Analysis>>(answer).unwrap(), made, "{name}");
+            }
+            let mut session = binary::Session::new(NOW, true, JAR_LIMITS);
+            session.parser = Some(ast::process::Parser::that_answers(answer.to_vec()));
+            let mut stats = ScanStats::default();
+            let found = crate::scan_bytes_in(name, src, &mut stats, &mut session);
+            assert_eq!((stats.syntax_analysed, stats.syntax_fallbacks), if taken.is_some() { (1, 0) } else { (0, 1) }, "{name}");
+            found.into_iter().filter_map(|f| f.algorithm.map(|a| a.name)).collect::<Vec<_>>()
+        };
+        let py = include_bytes!("../../../fuzz/corpus/ast_answer/seed-constant.py");
+        assert_eq!(scan(py, "fuzz.py", Some(ast::Grammar::Python)), ["RSA-1024"]);
+        let js = include_bytes!("../../../fuzz/corpus/ast_answer/seed-wrapper.js");
+        scan(js, "fuzz.js", Some(ast::Grammar::JavaScript));
+        scan(include_bytes!("../../../fuzz/corpus/ast_answer/seed-outside.py"), "fuzz.py", None);
+        scan(include_bytes!("../../../fuzz/corpus/ast_answer/seed-unsorted.py"), "fuzz.py", None);
+        scan(include_bytes!("../../../fuzz/corpus/ast_answer/seed-none.go"), "fuzz.go", None);
+    }
+
+    /// Every number of an answer, one at a time, at every value up to the
+    /// length of the file: also a wrong answer that gets through is used
+    /// without a panic, and its findings lie in the file.
+    #[cfg(feature = "ast")]
+    #[test]
+    fn a_wrong_answer_about_places_in_the_file_harms_nothing() {
+        let digits = regex::bytes::Regex::new(r"[:\[,][0-9]+").unwrap();
+        for seed in [
+            &include_bytes!("../../../fuzz/corpus/ast_answer/seed-constant.py")[..],
+            include_bytes!("../../../fuzz/corpus/ast_answer/seed-wrapper.js"),
+        ] {
+            let length = usize::from(u16::from_le_bytes([seed[1], seed[2]]));
+            let (head, answer) = seed.split_at(3 + length);
+            let places: Vec<_> = digits.find_iter(answer).map(|m| m.start() + 1..m.end()).collect();
+            assert!(places.len() >= 20, "{}", places.len());
+            for r in places {
+                for n in 0..=length {
+                    fuzz_ast_answer(&[head, &answer[..r.start], n.to_string().as_bytes(), &answer[r.end..]].concat());
+                }
             }
         }
     }

@@ -155,6 +155,11 @@ pub struct ScanOptions {
     /// Parse source with tree-sitter (see [`ast`] for the grammars). Turn off to
     /// use line rules only and run no C parser on scanned files.
     pub syntax_analysis: bool,
+    /// The program, with its arguments, that parses source in a process of its
+    /// own ([`ast::process`]): one that calls [`ast::process::serve`]. A crash
+    /// of the C parser then costs one file its syntax analysis, not the scan.
+    /// `None` (the default) parses in this process.
+    pub parser: Option<(PathBuf, Vec<String>)>,
     /// Caps on archives, image layers and executables ([`binary::Limits`]).
     pub limits: binary::Limits,
     /// Read Terraform state (`*.tfstate`, `*.tfstate.backup`) for key specs,
@@ -192,6 +197,7 @@ impl Default for ScanOptions {
             now: OffsetDateTime::now_utc(),
             honor_suppressions: true,
             syntax_analysis: true,
+            parser: None,
             limits: binary::Limits::default(),
             include_tfstate: false,
             kms_exports: Vec::new(),
@@ -1009,7 +1015,7 @@ fn scan_bytes_xref(
         let grammar = code_ext.as_deref().and_then(ast::Grammar::for_extension).filter(|g| g.is_enabled());
         analysis = match grammar.filter(|_| syntax && !nul_in_source && cfg!(feature = "ast")) {
             Some(g) => {
-                let a = analyze_guarded(|| ast::analyze(g, code));
+                let a = analyze(session, g, code);
                 match a {
                     Some(_) => {
                         stats.syntax_analysed += 1;
@@ -1209,7 +1215,7 @@ fn scan_inner(root: &Path, opts: &ScanOptions, ai: bool) -> Result<Scanned, Scan
     let mut stats = ScanStats::default();
     let mut findings = Vec::new();
     let mut warnings = Vec::new();
-    let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
+    let mut session = binary::Session::for_scan(opts);
     session.honor_suppressions = opts.honor_suppressions;
     session.include_tfstate = opts.include_tfstate;
     session.max_text_bytes = opts.max_file_bytes;
@@ -1363,7 +1369,7 @@ pub fn scan_kms_exports(opts: &ScanOptions) -> Result<ScanResult, ScanError> {
     let mut stats = ScanStats::default();
     let mut findings = Vec::new();
     let mut warnings = Vec::new();
-    let mut session = binary::Session::new(opts.now, opts.syntax_analysis, opts.limits);
+    let mut session = binary::Session::for_scan(opts);
     read_kms_exports(exports.iter(), opts, &mut stats, &mut session, &mut findings, &mut warnings);
     stats.artefact_parts_not_analysed += session.not_analysed;
     Ok(ScanResult { root, findings, stats, warnings: safe_warnings(warnings) })
@@ -1486,10 +1492,21 @@ fn reads_large_artefact(file: &std::fs::File, len: u64, budget: &binary::Budget,
     }
 }
 
+/// The syntax analysis of `code`, in the parser process of the scan if it has
+/// one.
+fn analyze(session: &mut binary::Session, g: ast::Grammar, code: &str) -> Option<ast::Analysis> {
+    #[cfg(feature = "ast")]
+    if let Some(parser) = &mut session.parser {
+        return parser.analyze(g, code);
+    }
+    let _ = session;
+    analyze_guarded(|| ast::analyze(g, code))
+}
+
 /// Run syntax analysis so that a panic in AegisQ's own analysis code (a bug)
 /// falls back to line rules for that file instead of ending the scan. It
-/// cannot catch an abort inside tree-sitter's C code: the 2 MiB size cap
-/// (`ast::MAX_SOURCE`) and the 750 ms budget are the mitigation there (THREAT_MODEL T5b).
+/// cannot catch an abort inside tree-sitter's C code: for that `aegisq` parses
+/// in a process of its own ([`ast::process`], THREAT_MODEL T5b).
 fn analyze_guarded(f: impl FnOnce() -> Option<ast::Analysis>) -> Option<ast::Analysis> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(None)
 }

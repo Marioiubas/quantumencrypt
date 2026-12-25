@@ -43,6 +43,10 @@ tree-sitter-rust = { workspace = true, optional = true }
 # O_NOFOLLOW and O_NONBLOCK for opening files found by the walk (AQ-08).
 libc.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The memory limit of the parser process (ast/process.rs), without unsafe code here.
+rustix.workspace = true
+
 [features]
 default = ["ast"]
 # Helper following in source scans, in the same file and across files

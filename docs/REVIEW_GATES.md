@@ -47,6 +47,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-discovery/src/material.rs` | Certificate and key parsing of scanned files; private keys recognised by header only (T1, T5) |
 | `G-SEC` | `crates/aegisq-discovery/src/material/shapes.rs` | Private keys without a PEM header (PuTTY, age, WireGuard, JSON Web Keys and others): known by their shape, their value never kept (T1, T5) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/mod.rs` | Untrusted source passed to the tree-sitter C parsers: the size cap, the parse budget, the iterative walks and call rendering (T5b) |
+| `G-SEC` | `crates/aegisq-discovery/src/ast/process.rs` | The process that runs the C parsers: how it is started, its limits, and the check of its answers, which are untrusted input (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/python.rs` | The Python grammar: which nodes are calls, strings and comments, and which assignments bind constants (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/java.rs` | The Java grammar, as for Python (T5b) |
 | `G-SEC` | `crates/aegisq-discovery/src/ast/go.rs` | The Go grammar, as for Python (T5b) |

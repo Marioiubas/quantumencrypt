@@ -1,5 +1,7 @@
 //! What `aegisq scan` never does (docs/THREAT_MODEL.md T7, T8 and T39): run a
 //! program, or open a network connection, whatever the scanned tree asks for.
+//! The one program it starts is itself, as the process that parses source code
+//! (T5b).
 //!
 //! * **Traps.** A hostile tree names programs to run (build scripts, package
 //!   hooks, git settings, an MCP server's `command`) and addresses to fetch.
@@ -7,7 +9,9 @@
 //!   and every address is a listener of this test. After each kind of scan
 //!   there is no mark and no connection.
 //! * **System calls** (Linux, with `strace`). The same scans are traced: the
-//!   only program executed is `aegisq` itself, and no network call is made.
+//!   only program executed is `aegisq` itself, once more as `aegisq
+//!   parser-process` when there is source code to parse, and no network call is
+//!   made.
 //!   This also sees what a trap cannot, such as a DNS lookup or a program
 //!   called by an absolute path. Skipped when `strace` is missing or
 //!   may not trace, unless `AEGISQ_REQUIRE_STRACE=1` (`cargo xtask verify`
@@ -232,7 +236,8 @@ mod traced {
     /// The programs executed and the network calls made, from a trace.
     #[derive(Debug, Default, PartialEq)]
     struct Calls {
-        executed: Vec<String>,
+        /// The program, and the first of its arguments.
+        executed: Vec<(String, String)>,
         network: Vec<String>,
     }
 
@@ -248,7 +253,9 @@ mod traced {
             }
             let name = line.split('(').next().unwrap();
             if name.starts_with("execve") {
-                calls.executed.push(line.split('"').nth(1).unwrap_or("?").to_string());
+                // `execve("program", ["name", "argument"], …`
+                let part = |i| line.split('"').nth(i).unwrap_or("?").to_string();
+                calls.executed.push((part(1), part(5)));
             } else {
                 calls.network.push(line.to_string());
             }
@@ -282,14 +289,25 @@ mod traced {
         }
         let h = Hostile::new();
         let bin = env!("CARGO_BIN_EXE_aegisq");
+        let mut parsed = 0;
         for (args, needle) in scans(&h) {
             let trace = h.path("trace");
             let mut c = strace(&trace, bin);
             h.set(&mut c);
-            read_something(&c.args(&args).output().unwrap(), &args, needle);
+            let out = c.args(&args).output().unwrap();
+            read_something(&out, &args, needle);
             let calls = parse(&fs::read_to_string(&trace).unwrap());
-            assert_eq!(calls, Calls { executed: vec![bin.to_string()], network: Vec::new() }, "aegisq {args:?}");
+            let mut executed = vec![(bin.to_string(), "scan".to_string())];
+            // One process for all files, and none without a file to parse.
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["stats"]["syntax_fallbacks"], 0, "aegisq {args:?}");
+            if report["stats"]["syntax_analysed"].as_u64().unwrap() > 0 {
+                executed.push((bin.to_string(), "parser-process".to_string()));
+                parsed += 1;
+            }
+            assert_eq!(calls, Calls { executed, network: Vec::new() }, "aegisq {args:?}");
         }
+        assert_eq!(parsed > 0, cfg!(feature = "ast"));
     }
 
     /// Negative control: a trace shows a program run by another, and one
@@ -303,7 +321,8 @@ mod traced {
         let trace = dir.path().join("trace");
         strace(&trace, "/bin/sh").args(["-c", "/bin/true; /nonexistent/tool; exit 0"]).output().unwrap();
         let calls = parse(&fs::read_to_string(&trace).unwrap());
-        assert_eq!(calls.executed[..2], ["/bin/sh", "/bin/true"]);
+        assert_eq!(calls.executed[0], ("/bin/sh".into(), "-c".into()));
+        assert_eq!(calls.executed[1].0, "/bin/true");
         assert!(calls.network.is_empty(), "{calls:?}");
     }
 
@@ -323,7 +342,7 @@ mod traced {
         let trace = dir.path().join("trace");
         strace(&trace, env!("CARGO_BIN_EXE_aegisq")).arg("probe").arg("--allow-list").arg(&list).arg(addr.to_string()).output().unwrap();
         let calls = parse(&fs::read_to_string(&trace).unwrap());
-        assert_eq!(calls.executed, [env!("CARGO_BIN_EXE_aegisq")]);
+        assert_eq!(calls.executed, [(env!("CARGO_BIN_EXE_aegisq").into(), "probe".into())]);
         assert!(calls.network.iter().any(|c| c.starts_with("connect(")), "{calls:?}");
     }
 }

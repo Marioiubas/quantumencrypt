@@ -1,6 +1,6 @@
 # Which fuzzing hours count
 
-The requirement is unchanged: 24 CPU-hours per target with no open crash, for all 37 targets, 888 CPU-hours in all (docs/PLAN_1.0.md, 09-02). This page says which hours count towards it. The rules follow the owner's decisions of 2026-12-22:
+The requirement is unchanged: 24 CPU-hours per target with no open crash, for all 38 targets, 912 CPU-hours in all (docs/PLAN_1.0.md, 09-02). `ast_answer` became the 38th target on 2026-12-25; counts below from before that say 37 and 888. This page says which hours count towards it. The rules follow the owner's decisions of 2026-12-22:
 
 - "Count independently measured CPU-hours on trusted workers, including remote workers with appropriate monitoring."
 - ComputeMesh is used "for bug discovery, but keep its self-reported hours separate".

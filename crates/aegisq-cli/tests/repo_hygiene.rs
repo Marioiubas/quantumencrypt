@@ -503,8 +503,9 @@ fn the_run_and_connect_detector() {
 }
 
 /// THREAT_MODEL T7, T8 and T39: the crates and command a scan is built from
-/// name nothing that runs a program, loads code or uses the network. The
-/// behaviour is tested in nothing_runs.rs. Dependencies are outside this
+/// name nothing that runs a program, loads code or uses the network. The one
+/// exception is `ast/process.rs`, which starts the program that the caller
+/// names; the command names only itself (T5b). The behaviour is tested in nothing_runs.rs. Dependencies are outside this
 /// check, except that none of these crates may depend on the probe or on a
 /// network library directly.
 #[test]
@@ -517,8 +518,17 @@ fn what_scans_are_built_from_runs_nothing_and_connects_nowhere() {
     for (rel, text) in &sources {
         // An address is parsed there, not connected to.
         let text = text.replace("std::net::Ipv6Addr", "").replace("std::net::Ipv4Addr", "").replace("std::net::IpAddr", "");
-        assert_eq!(runs_or_connects(&text), Vec::<&str>::new(), "{rel}: a scan runs nothing and opens no connection (T7, T8)");
+        let found: Vec<&str> = runs_or_connects(&text);
+        if rel == "crates/aegisq-discovery/src/ast/process.rs" {
+            assert!(!found.is_empty() && found.iter().all(|f| f.contains("ommand") || f.contains("process")), "{rel}: {found:?}");
+            assert_eq!(text.matches("Command::new").count(), 1, "{rel} starts one program");
+            continue;
+        }
+        assert_eq!(found, Vec::<&str>::new(), "{rel}: a scan runs nothing and opens no connection (T7, T8)");
     }
+    let command = without_tests(&read(scan));
+    assert_eq!(command.matches("parser: ").count(), 1);
+    assert!(command.contains("std::env::current_exe()") && command.contains("Ok(Some((program, vec![\"parser-process\".into()])))"));
     for c in crates {
         for line in normal_dependencies(&read(&format!("crates/{c}/Cargo.toml"))).lines() {
             let name = line.split(['.', ' ', '=']).next().unwrap();

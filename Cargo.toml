@@ -46,6 +46,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # Terraform .tf files.
 hcl-rs = "0.20"
 libc = "0.2"
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 # ELF/PE headers, dynamic dependencies and symbol tables, read only: no
 # compression or write support, no Mach-O, XCOFF or GOFF.
 object = { version = "0.41", default-features = false, features = ["std", "read_core", "elf", "pe"] }

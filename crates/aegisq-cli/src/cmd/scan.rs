@@ -252,6 +252,22 @@ pub(super) fn scan_clock(reproducible: bool) -> Result<(OffsetDateTime, bool)> {
     }
 }
 
+/// How `scan` starts the process that parses source: this program itself.
+fn parser(a: &ScanArgs) -> anyhow::Result<Option<(PathBuf, Vec<String>)>> {
+    if a.no_syntax || !cfg!(feature = "ast") {
+        return Ok(None);
+    }
+    let program = std::env::current_exe().context("cannot find the program that parses source code (--no-syntax does without)")?;
+    Ok(Some((program, vec!["parser-process".into()])))
+}
+
+/// `aegisq parser-process`: see `ast/process.rs` of `aegisq-discovery`.
+#[cfg(feature = "ast")]
+pub fn parser_process() -> anyhow::Result<ExitCode> {
+    aegisq_discovery::ast::process::serve(&mut std::io::stdin().lock(), &mut std::io::stdout().lock())?;
+    Ok(ExitCode::SUCCESS)
+}
+
 pub fn run(a: ScanArgs) -> Result<ExitCode> {
     #[cfg(feature = "experimental-ai")]
     let ai = a.ai.ai;
@@ -297,6 +313,7 @@ pub fn run(a: ScanArgs) -> Result<ExitCode> {
         now,
         honor_suppressions: !a.no_suppressions,
         syntax_analysis: !a.no_syntax,
+        parser: parser(&a)?,
         include_tfstate: a.include_tfstate,
         kms_exports: a.kms_export.clone(),
         ..Default::default()

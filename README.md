@@ -350,7 +350,7 @@ Suppressed findings are not deleted. They are excluded from the counts, prioriti
 
 ## Design principles
 
-- **Read-only, and offline unless asked.** `aegisq scan` makes no network connections, executes no project code and writes nothing except the outputs you ask for. Only `aegisq probe` touches the network, and only endpoints in its allow-list. `aegisq bench` reads test vectors from the binary or a directory you name and makes no connections (`bench sizes` runs its TLS handshakes over in-memory pipes).
+- **Read-only, and offline unless asked.** `aegisq scan` makes no network connections, executes no project code and writes nothing except the outputs you ask for. The one program it starts is itself: source code is parsed by C libraries, so that runs in a second `aegisq` process, and a crash there costs one file its syntax analysis and marks the scan incomplete. Only `aegisq probe` touches the network, and only endpoints in its allow-list. `aegisq bench` reads test vectors from the binary or a directory you name and makes no connections (`bench sizes` runs its TLS handshakes over in-memory pipes).
 - **Private keys are never read.** Detection works from the armour header. Evidence excerpts are redacted and stripped of control characters.
 - **Standards, not inventions.** Recommendations point to FIPS 203/204/205, hybrid TLS (RFC 10024), ML-KEM in CMS (RFC 9936), and validated providers.
 - **Explainable.** Every finding names the rule that produced it, and every priority comes with its rationale and its Mosca horizon.

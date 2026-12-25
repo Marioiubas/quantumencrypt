@@ -218,6 +218,9 @@ by policy.
   and the prose of `--help` (the flags it documents are covered).
 - Anything behind an `experimental-*` feature.
 - `aegisq generate` (hidden): shell completions and man pages for packagers.
+- `aegisq parser-process` (hidden): the process that `scan` starts to parse
+  source code (THREAT_MODEL T5b). Its input and output can change in any
+  release.
 
 ## Changing a covered interface
 

@@ -75,6 +75,8 @@
 mod csharp;
 mod go;
 mod java;
+#[cfg(feature = "ast")]
+pub mod process;
 mod python;
 mod rust;
 mod typescript;
@@ -82,6 +84,7 @@ mod typescript;
 mod wrappers;
 
 use crate::source::{Lang, Rule};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::time::Duration;
@@ -197,7 +200,7 @@ impl Grammar {
 
 /// A part of a file that names can be bound in, as [`Syntax::scope`] tells
 /// them apart. What is bound outside every scope is seen in the whole file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(feature = "ast"), allow(dead_code))]
 pub(crate) enum Scope {
     /// A function whose names are seen everywhere in it.
@@ -395,7 +398,7 @@ pub(crate) fn rule_tables() -> Vec<&'static [Rule]> {
 }
 
 /// A call (or an option bag) rendered as one logical line.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CallText {
     pub text: String,
     /// Offset in `text` where the argument list starts. Matches must start
@@ -431,7 +434,7 @@ impl CallText {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Resolved {
     pub name: String,
     pub value: String,
@@ -440,7 +443,7 @@ pub struct Resolved {
 }
 
 /// The result of analysing one file.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Analysis {
     /// Sorted, non-overlapping byte ranges of string literals and comments.
     inert: Vec<Range<usize>>,
@@ -472,10 +475,10 @@ pub struct Analysis {
 
 /// Where the name of a function of the file means something else: a
 /// parameter, a local or an import of the same name.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Shadows(BTreeMap<String, Vec<Shadow>>);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(not(feature = "ast"), allow(dead_code))]
 struct Shadow {
     /// The innermost function around the binding, or the file.
@@ -497,8 +500,26 @@ impl Shadows {
 /// a name stays unresolved.
 const MAX_SCOPES: usize = 64;
 
+type Bound = BTreeMap<String, BTreeMap<Option<usize>, usize>>;
+
+/// [`Scopes::bound`] in JSON, where the key of a map is a string.
+mod bound {
+    use super::Bound;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    pub(super) fn serialize<S: Serializer>(b: &Bound, to: S) -> Result<S::Ok, S::Error> {
+        b.iter().map(|(name, scopes)| (name, scopes.iter().collect())).collect::<BTreeMap<_, Vec<_>>>().serialize(to)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Bound, D::Error> {
+        let b = BTreeMap::<String, Vec<(Option<usize>, usize)>>::deserialize(from)?;
+        Ok(b.into_iter().map(|(name, scopes)| (name, scopes.into_iter().collect())).collect())
+    }
+}
+
 /// The scopes of a file, and in which of them its constants are bound.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Scopes {
     /// By start, an outer scope before the ones in it.
     all: Vec<(Range<usize>, Scope)>,
@@ -506,7 +527,8 @@ pub(crate) struct Scopes {
     around: Vec<Option<usize>>,
     /// Constant -> the scopes it is bound in (`None` is the file), each with
     /// the byte it is seen from.
-    bound: BTreeMap<String, BTreeMap<Option<usize>, usize>>,
+    #[serde(with = "bound")]
+    bound: Bound,
     /// Whether what is bound outside every scope is not seen in a class (C#'s
     /// top-level statements).
     top_is_local: bool,
@@ -556,7 +578,7 @@ impl Scopes {
 }
 
 /// One function definition of a file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Function {
     /// The name the definition binds.
     pub name: String,
@@ -567,6 +589,35 @@ pub struct Function {
 }
 
 impl Analysis {
+    /// Whether every offset and line in this analysis lies in `src`, or in the
+    /// text of its call, and there is no more text than an analysis renders:
+    /// one that another process sent may say anything.
+    #[cfg(feature = "ast")]
+    fn fits(&self, src: &str) -> bool {
+        let within = |text: &str, r: &Range<usize>| r.start <= r.end && text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
+        let sorted = |v: &[Range<usize>]| v.iter().all(|r| within(src, r)) && v.windows(2).all(|w| w[0].end <= w[1].start);
+        let lines = crate::source::line_ends(src).bytes().filter(|b| *b == b'\n').count() + 1;
+        let call = |c: &CallText| {
+            c.text.len() <= MAX_CALL_TEXT
+                && c.text.is_char_boundary(c.callee_end)
+                && c.keys.iter().chain(&c.strings).all(|r| within(&c.text, r))
+                && c.resolved.iter().all(|r| (1..=lines).contains(&r.line))
+                && c.pieces.iter().all(|(at, from)| c.text.is_char_boundary(*at) && src.is_char_boundary(*from))
+                && c.pieces.is_sorted_by_key(|(at, _)| *at)
+        };
+        let scopes = &self.scopes;
+        let rendered: usize = self.calls.values().flatten().map(|c| c.text.len()).sum();
+        rendered <= MAX_RENDERED + 4 * src.len()
+            && [&self.inert, &self.literals, &self.comments, &self.consumed].into_iter().all(|v| sorted(v))
+            && self.calls.iter().all(|(line, calls)| *line < lines && calls.iter().all(call))
+            && self.constants.values().all(|(_, line)| (1..=lines).contains(line))
+            && scopes.all.iter().all(|(r, _)| within(src, r))
+            && scopes.around.len() == scopes.all.len()
+            && scopes.around.iter().flatten().all(|i| *i < scopes.all.len())
+            && self.functions.iter().all(|f| f.line < lines && *f.body.end() < lines && f.body.start() <= f.body.end())
+            && self.shadows.0.values().flatten().all(|s| within(src, &s.scope) && within(src, &s.value))
+    }
+
     /// Whether a physical-line match starting at byte `offset` of the file is
     /// dropped: the offset lies in a string literal or comment, or in an
     /// option-bag property key that a rendered logical line is matched at

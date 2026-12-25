@@ -276,6 +276,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ast_answer"
+path = "fuzz_targets/ast_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "dotenv"
 path = "fuzz_targets/dotenv.rs"
 test = false
