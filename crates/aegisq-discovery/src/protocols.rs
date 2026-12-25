@@ -1,9 +1,20 @@
-//! Protocol configuration: OpenSSH, nginx, Apache httpd and OpenSSL config.
+//! Protocol configuration: OpenSSH, nginx, Apache httpd, OpenSSL and OpenVPN.
+//! The proposals of an `ipsec.conf` are counted as not analysed, not read.
 //!
 //! The most important question for harvest-now-decrypt-later is "which key
 //! exchanges does this endpoint offer?", so each key-exchange directive
 //! becomes a protocol finding that records whether a post-quantum hybrid is
 //! offered and whether a classical fallback remains.
+//!
+//! Lists are read more simply than the servers read them, always so that more
+//! is reported:
+//! * keywords that choose suites by a property (`HIGH`, `DEFAULT`) name
+//!   nothing, because what they stand for depends on the version of OpenSSL;
+//! * `!RC4` and `-RC4` take out the suites that say so in their name, but what
+//!   `!HIGH` or `!kRSA+AES` takes out stays reported;
+//! * `+RC4` only moves suites in OpenSSL, and is reported as offered;
+//! * every word of `SSLProtocol TLSv1 TLSv1.2` counts, although httpd may
+//!   use only the last one without a sign.
 
 use aegisq_core::algorithm::{self as alg, Algorithm, Primitive, QuantumStatus};
 use aegisq_core::finding::redact;
@@ -32,7 +43,7 @@ pub fn dialect_for(file_name: &str, ext: Option<&str>) -> Option<Dialect> {
     }
     let server = n.contains("nginx") || n.contains("httpd") || n.contains("apache");
     match ext.as_deref() {
-        Some("conf" | "cnf" | "cfg" | "vhost" | "include") => Some(Dialect::Tls),
+        Some("conf" | "cnf" | "cfg" | "vhost" | "include" | "ovpn") => Some(Dialect::Tls),
         Some("config") if server || n.contains("openssl") => Some(Dialect::Tls),
         None if n == "default" || server => Some(Dialect::Tls),
         _ => None,
@@ -111,7 +122,9 @@ struct Excerpts<'a> {
     statement: usize,
     name: &'a str,
     /// The last one and where it starts: the findings of a line share it,
-    /// and masking a long line for each of them would take long.
+    /// and masking a long line for each of them would take long. A line that
+    /// does not start the statement is shown whole, so for it that is the
+    /// start of the line and not the place of the value.
     last: Option<(usize, String)>,
 }
 
@@ -123,7 +136,7 @@ impl<'a> Excerpts<'a> {
     /// `f` with the line of byte `at` as its evidence: from the statement on,
     /// when that is on the same line.
     fn add(&mut self, mut f: Finding, at: usize) -> Finding {
-        let shown = if self.text.line_no(at) == self.text.line_no(self.statement) { self.statement } else { at };
+        let shown = if self.text.line_no(at) == self.text.line_no(self.statement) { self.statement } else { self.text.line_start(at) };
         if let Some((_, excerpt)) = self.last.as_ref().filter(|(start, _)| *start == shown) {
             f.evidence.clone_from(excerpt);
             return f;
@@ -166,6 +179,8 @@ const BUILT_IN: &str = "DEFAULT is read as the built-in list of OpenSSL 3.5; oth
 const ASSUMED: &str = "a name in the list is not known to be post-quantum, so it is counted as a classical key exchange";
 const ALL_VERSIONS: &str = "`all` also stands for SSLv3 when OpenSSL was built with it";
 const NO_MINIMUM: &str = "without a minimum, the oldest version that the TLS library was built with is accepted";
+const NO_LEVEL: &str =
+    "`@SECLEVEL=0` turns off the lower limits of OpenSSL for key sizes, digests and suites, so what is accepted is not known here";
 const REMOVED: &str = "list is removed from the implementation defaults, which are not visible here";
 
 /// The names for a note, without what could be a secret, and only a few.
@@ -464,6 +479,73 @@ fn weak_versions(tokens: &[&str]) -> Vec<String> {
     on.into_iter().map(String::from).collect()
 }
 
+/// The keywords of a cipher list whose suites have it in their name, by the
+/// spelling of OpenSSL: `RC4` for `RC4-SHA`.
+fn keywords_of(suite: &str) -> Vec<&'static str> {
+    let parts: Vec<&str> = suite.split('-').collect();
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if parts.len() < 2 {
+        return Vec::new();
+    }
+    let has = |w: &str| parts.contains(&w);
+    let all = [
+        ("RC4", has("RC4")),
+        ("RC2", has("RC2")),
+        ("IDEA", has("IDEA")),
+        ("SEED", has("SEED")),
+        ("3DES", has("CBC3")),
+        ("DES", has("DES") && !has("CBC3")),
+        ("MD5", last == "MD5"),
+        ("NULL", has("NULL")),
+        ("eNULL", has("NULL")),
+        ("aNULL", matches!(first, "ADH" | "AECDH")),
+        ("ADH", first == "ADH"),
+        ("AECDH", first == "AECDH"),
+        ("EXP", first == "EXP"),
+        ("EXPORT", first == "EXP"),
+    ];
+    all.into_iter().filter(|(_, is)| *is).map(|(w, _)| w).collect()
+}
+
+/// What an OpenSSL cipher list offers.
+pub(crate) struct CipherList<'a> {
+    /// The entries that are left, without their sign, each with its place.
+    pub offered: Vec<(&'a str, usize)>,
+    /// Where `@SECLEVEL=0` is, with which every size of key and every digest is
+    /// accepted (SSL_CTX_set_security_level(3)).
+    pub no_level: Option<usize>,
+}
+
+/// Read the `entries` of a cipher list (openssl-ciphers(1), "CIPHER LIST
+/// FORMAT"): `!RC4` takes suites out for good and `-RC4` those before it.
+pub(crate) fn cipher_list<'a>(entries: impl Iterator<Item = (&'a str, usize)>) -> CipherList<'a> {
+    let mut no_level = None;
+    let mut listed: Vec<(&str, usize)> = Vec::new();
+    // Up to which entry a word takes suites out.
+    let mut out: HashMap<&str, usize> = HashMap::new();
+    for (entry, at) in entries {
+        // `DEFAULT@SECLEVEL=0`
+        let (name, command) = entry.split_once('@').unwrap_or((entry, ""));
+        if command.split_once('=').is_some_and(|(k, v)| k.eq_ignore_ascii_case("SECLEVEL") && v == "0") {
+            no_level.get_or_insert(at);
+        }
+        if let Some(name) = name.strip_prefix('!') {
+            out.insert(name, usize::MAX);
+        } else if let Some(name) = name.strip_prefix('-') {
+            let end = out.entry(name).or_default();
+            *end = (*end).max(listed.len());
+        } else {
+            listed.push((name.trim_start_matches('+'), at));
+        }
+    }
+    let is_out = |i: usize, word: &str| out.get(word).is_some_and(|end| i < *end);
+    let offered = listed.iter().enumerate().filter(|(i, (name, _))| {
+        // `kRSA+RC4` are the suites with both.
+        !name.is_empty() && !is_out(*i, name) && !name.split('+').any(|w| is_out(*i, w) || keywords_of(w).iter().any(|k| is_out(*i, k)))
+    });
+    CipherList { offered: offered.map(|(_, e)| *e).collect(), no_level }
+}
+
 /// What one entry of an OpenSSL cipher list offers: a suite, or a keyword that
 /// selects suites (openssl-ciphers(1), "CIPHER STRINGS").
 pub(crate) fn cipher_list_entry(entry: &str) -> Vec<Algorithm> {
@@ -499,6 +581,14 @@ enum Tls {
     DhParameters,
     /// A command of OpenSSL's SSL_CONF_cmd(3) and its value.
     Command,
+    /// The digest that `openssl req`, `ca` and `ts` sign with.
+    Digest,
+    /// The size of the RSA keys that `openssl req` makes.
+    KeySize,
+    /// The ciphers of an OpenVPN tunnel.
+    TunnelCiphers,
+    /// The digest of OpenVPN's HMAC.
+    TunnelMac,
 }
 
 /// The TLS settings of nginx, without the module in front.
@@ -535,6 +625,43 @@ const OPENSSL: &[(&str, Tls)] = &[
     ("clientsignaturealgorithms", Tls::Signatures),
     ("dhparameters", Tls::DhParameters),
 ];
+
+/// The settings of the `openssl` commands in `openssl.cnf`: openssl-req(1),
+/// openssl-ca(1) and openssl-ts(1).
+const OPENSSL_APPS: &[(&str, Tls)] = &[
+    ("default_md", Tls::Digest),
+    ("default_bits", Tls::KeySize),
+    ("signer_digest", Tls::Digest),
+    ("ess_cert_id_alg", Tls::Digest),
+    ("digests", Tls::Digest),
+];
+
+/// The settings of OpenVPN for the data channel. Those of its TLS channel
+/// (`tls-cipher`) are counted as not read.
+const OPENVPN: &[(&str, Tls)] = &[
+    ("cipher", Tls::TunnelCiphers),
+    ("data-ciphers", Tls::TunnelCiphers),
+    ("data-ciphers-fallback", Tls::TunnelCiphers),
+    ("ncp-ciphers", Tls::TunnelCiphers),
+    ("auth", Tls::TunnelMac),
+];
+
+/// The setting of OpenVPN in a line. The words are common, so there must be
+/// one value, and `auth` needs the name of a digest.
+fn openvpn_setting(line: &str) -> Option<Tls> {
+    let mut words = line.split_whitespace().take_while(|w| !w.starts_with(['#', ';']));
+    let (key, value, more) = (words.next()?, words.next()?, words.next());
+    let kind = lookup(OPENVPN, &key.to_ascii_lowercase()).filter(|_| more.is_none() && !value.starts_with('='))?;
+    let digest = || value.eq_ignore_ascii_case("none") || alg::identify_all(value).iter().any(|a| a.primitive == Primitive::Hash);
+    (kind == Tls::TunnelCiphers || digest()).then_some(kind)
+}
+
+/// Whether a `key = value` line names the algorithms of IPsec: `ike=` of
+/// `ipsec.conf`, `proposals =` of `swanctl.conf`. They are not read.
+fn ipsec_proposal(key: &str, value: &str) -> bool {
+    let keys = ["ike", "esp", "ah", "phase2alg", "proposals", "esp_proposals", "ah_proposals"];
+    keys.contains(&key) && value.contains(|c: char| c.is_ascii_alphanumeric()) && !value.contains('/')
+}
 
 /// The commands that choose no algorithm.
 const OTHER_COMMANDS: &[&str] = &[
@@ -580,6 +707,9 @@ fn ini_setting(key: &str, assigned: bool) -> Option<Tls> {
     // stunnel
     if key == "ciphers" && assigned {
         return Some(Tls::Ciphers);
+    }
+    if let Some(kind) = lookup(OPENSSL_APPS, key).filter(|_| assigned) {
+        return Some(kind);
     }
     let command = lookup(OPENSSL, key.rsplit('.').next().unwrap_or(key));
     command.or_else(|| assigned.then(|| nginx_setting(key).or_else(|| lookup(APACHE, key))).flatten())
@@ -686,8 +816,23 @@ fn read_tls(found: &mut Found, path: &str, text: &Text, with_ssh: bool) {
         let assigned = body[end..].trim_start().starts_with('=');
         let is_read =
             known(&key) || lookup(APACHE, &key).is_some() || ini_setting(&key, assigned).is_some() || with_ssh && ssh_list(&key).is_some();
-        if !is_read && about_tls(&key) || haproxy_tls(body) {
-            found.unread.push(start + line.len() - body.len());
+        let at = start + line.len() - body.len();
+        if !is_read && about_tls(&key)
+            || haproxy_tls(body)
+            || assigned && ipsec_proposal(&key, body[end..].trim_start_matches([' ', '\t', '=']))
+        {
+            found.unread.push(at);
+        }
+        // `Cipher` is SSH's in a file of SSH.
+        if let Some(kind) = openvpn_setting(body).filter(|_| !with_ssh) {
+            let mut args = Vec::new();
+            if let Some(value) = body[end..].split_whitespace().next() {
+                let from = at + value.as_ptr() as usize - body.as_ptr() as usize;
+                let mut v = Value::default();
+                value.char_indices().for_each(|(i, c)| v.push(c, from + i));
+                args.push(v);
+            }
+            settings.push((kind, Statement { key, at, args, opens: false }));
         }
     }
     settings.sort_by_key(|(_, s)| s.at);
@@ -837,13 +982,15 @@ fn read_setting(found: &mut Found, s: &Setting, kind: Tls, first_tls: &mut Optio
             {
                 values.remove(0);
             }
-            values.retain(|(v, _)| !v.starts_with(['!', '-', '@']));
-            for (v, _) in &mut values {
-                *v = v.trim_start_matches('+').to_string();
-            }
-            values.retain(|(v, _)| !v.is_empty());
+            let list = cipher_list(values.iter().map(|(v, at)| (v.as_str(), *at)));
+            let offered: Vec<_> = list.offered.iter().map(|(v, at)| (v.to_string(), *at)).collect();
             (d.detector, d.suites) = ("config.tls.ciphers", true);
-            emit_list(out, &d, &values, cipher_list_entry);
+            emit_list(out, &d, &offered, cipher_list_entry);
+            if let Some(at) = list.no_level {
+                let f =
+                    Finding::new(AssetKind::Algorithm, Some(alg::unrecognised_name()), Usage::Unknown, loc(s.path, s.text, at), d.detector);
+                out.push(Excerpts::new(&d).add(f, at).with_note(NO_LEVEL));
+            }
         }
         Tls::Groups => {
             let value = s.args.iter().map(|a| a.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -889,6 +1036,43 @@ fn read_setting(found: &mut Found, s: &Setting, kind: Tls, first_tls: &mut Optio
             out.extend(
                 f.into_iter().map(|f| f.with_note("the group and its size are in the file that this names, which is not read here")),
             );
+        }
+        Tls::Digest => {
+            let mut values = s.parts(&[',']);
+            // `default` is the digest that goes with the key, or OpenSSL's.
+            values.retain(|(v, _)| !v.eq_ignore_ascii_case("default"));
+            if values.iter().any(|(v, _)| is_template(v)) {
+                found.unread.push(s.at);
+                return;
+            }
+            d.detector = "config.openssl.digest";
+            let from = out.len();
+            emit_list(out, &d, &values, alg::identify_all);
+            // It is signed, so it has to resist collisions.
+            for f in out[from..].iter_mut().filter(|f| f.usage == Usage::Integrity) {
+                f.usage = Usage::Authentication;
+            }
+        }
+        Tls::KeySize => {
+            let value = s.args.iter().map(|a| a.text.as_str()).collect::<String>();
+            d.detector = "config.openssl.keysize";
+            match value.trim().parse::<u32>() {
+                Ok(bits) if bits > 0 => emit_list(out, &d, &[(value.trim().to_string(), s.at)], |_| vec![alg::rsa(Some(bits))]),
+                _ => found.unread.push(s.at),
+            }
+        }
+        Tls::TunnelCiphers | Tls::TunnelMac => {
+            let values: Vec<_> = s.parts(&[':']).into_iter().map(|(v, at)| (v.trim_start_matches('?').to_string(), at)).collect();
+            if values.iter().any(|(v, _)| is_template(v)) {
+                found.unread.push(s.at);
+                return;
+            }
+            (d.protocol, d.detector) = ("openvpn", "config.openvpn");
+            emit_list(out, &d, &values, |v| match kind {
+                _ if v.eq_ignore_ascii_case("none") => vec![alg::no_encryption()],
+                Tls::TunnelMac => alg::identify_all(&format!("hmac-{v}")),
+                _ => alg::identify_all(v),
+            });
         }
         Tls::Command => {}
     }
@@ -1374,6 +1558,126 @@ server {
         assert!(!protocols(&f)[0].classical_offered);
     }
 
+    /// V4-1: values on another line than their directive.
+    #[test]
+    fn a_long_continuation_line_is_masked_once() {
+        let names = |n: usize, part: &str| (0..n).map(|i| format!("{part}{}:", 512 + i)).collect::<String>();
+        // 7,500 names took 7 seconds: a fixed time, but far from both.
+        for (before, part, after) in [
+            ("ssl_ciphers 'a\n", "RSA-", "';\n"),
+            ("SSLCipherSuite a\\\n", "RSA-", "\n"),
+            ("CipherString = a\\\n", "RSA-", "\n"),
+            ("ssl_ecdh_curve 'a\n", "rsa", "';\n"),
+            ("ssl_ciphers 'a\n b\n", "x:RSA-", "\nc';\n"),
+            ("Groups = a\\\n b\\\n", "rsa", "\n"),
+            ("default_md = a\\\n", "sha256,rsa", "\n"),
+        ] {
+            let start = std::time::Instant::now();
+            let found = read(Dialect::Tls, "x.conf", &format!("{before}{}{after}", names(7_500, part))).findings;
+            assert!(found.len() > 7_000 || part.contains("sha"), "{before}: {}", found.len());
+            assert!(start.elapsed().as_secs() < 3, "{before}: {:?}", start.elapsed());
+        }
+        // The excerpt is the line of the value.
+        let f = scan_tls("nginx.conf", "ssl_ciphers 'AES128-SHA\n  RC4-MD5';\n");
+        let rc4 = f.iter().find(|f| f.name() == "RC4").unwrap();
+        assert_eq!((rc4.location.line, rc4.evidence.as_str()), (Some(2), "RC4-MD5';"));
+    }
+
+    /// V4-3: a quote in Lua is no quote of nginx.
+    #[test]
+    fn a_lua_block_hides_nothing() {
+        let server = "server { listen 443 ssl; ssl_protocols SSLv3; ssl_ciphers RC4-SHA; }";
+        for block in [
+            "ngx.say('key \"' .. k)",
+            "-- don't\n",
+            "local t = { a = { \"}\" }, b = '}' }",
+            "--[[ ' } ]] x()",
+            "s = [==[ \" ]] } ]==]",
+            "s = 'a\\'}\"'",
+            "",
+        ] {
+            for name in ["content_by_lua_block", "set_by_lua_block $x", "Access_By_Lua_Block"] {
+                let text = format!("location / {{ {name} {{ {block} }} }}\n{server}\n# \"later\"\nx \"y\";\n");
+                let read = read(Dialect::Tls, "nginx.conf", &text);
+                let found = algorithms(&read.findings);
+                assert!(found.contains(&"RC4") && !weak(&text).is_empty() && read.unread.is_none(), "{text}: {found:?}");
+            }
+        }
+        // Without its end it is read as before.
+        assert!(weak(&format!("a_by_lua_block {{ '\n{}\n", server.replace("; ", ";\n"))).contains(&"SSLv3".to_string()));
+        // Another stray quote: what it hides is counted.
+        for text in [format!("x \"a;\n{server}\ny \"b;\n"), format!("x \"a; {server} y \"b;\n")] {
+            assert!(read(Dialect::Tls, "nginx.conf", &text).unread.is_some(), "{text}");
+        }
+        for text in ["log_format a '$ssl_ciphers $ssl_protocols ;\n$ssl_protocol';\n", "add_header a \"ssl_ciphers\";\n"] {
+            assert!(read(Dialect::Tls, "nginx.conf", text).unread.is_none(), "{text}");
+        }
+    }
+
+    /// V4-4: settings beside those of TLS.
+    #[test]
+    fn settings_of_openssl_commands_and_tunnels_are_read() {
+        let of = |file: &str, text: &str| {
+            let read = read(dialect_for_path(file, file.rsplit_once('.').map(|(_, e)| e)).unwrap(), file, text);
+            let mut names: Vec<String> = read.findings.iter().map(|f| format!("{} {}", f.location.line.unwrap(), f.name())).collect();
+            names.sort();
+            (names, read.unread)
+        };
+        let some = |names: &[&str]| (names.iter().map(|n| n.to_string()).collect::<Vec<_>>(), None);
+        assert_eq!(of("openssl.cnf", "[req]\ndefault_bits = 1024 # small\ndefault_md = md5\n"), some(&["2 RSA-1024", "3 MD5"]));
+        assert_eq!(of("openssl.cnf", "[tsa]\nsigner_digest = sha1\ndigests = md5, sha256\n"), some(&["2 SHA-1", "3 MD5", "3 SHA-256"]));
+        assert_eq!(of("openssl.cnf", "default_md = default\n"), some(&[]));
+        assert_eq!(of("openssl.cnf", "default_md = $ENV::MD\n"), (vec![], Some((1, 1))));
+        assert_eq!(of("openssl.cnf", "\ndefault_bits = $ENV::BITS\n"), (vec![], Some((1, 2))));
+        for file in ["server.conf", "client.ovpn"] {
+            assert_eq!(of(file, "dev tun\ncipher BF-CBC\nauth MD5\n"), some(&["2 Blowfish", "3 HMAC-MD5"]), "{file}");
+        }
+        let ciphers = "data-ciphers AES-256-GCM:?DES-CBC # old\ncipher none\nauth SHA256 ; x\n";
+        assert_eq!(of("server.conf", ciphers), some(&["1 AES-256-GCM", "1 DES", "2 NULL cipher", "3 HMAC-SHA-256"]));
+        for text in ["conn a\n  ike=3des-md5-modp768!\n", "x\n esp = aes128-sha1\n", "x\nproposals = 3des-md5-modp768\n"] {
+            assert_eq!(of("ipsec.conf", text), (vec![], Some((1, 2))), "{text}");
+        }
+        for text in ["auth required pam_unix.so\nauth basic\ncipher\n", "esp = /boot/efi\nike=\n", "authby=secret\n"] {
+            assert_eq!(of("x.conf", text), some(&[]), "{text}");
+        }
+        // It is signed: SHA-1 fails where collisions count.
+        assert_eq!(scan_tls("openssl.cnf", "default_md = sha1\n")[0].usage, Usage::Authentication);
+    }
+
+    /// V4-7: what `!` and `-` take out, and the level.
+    #[test]
+    fn suites_that_are_taken_out_are_not_offered() {
+        let of = |list: &str| {
+            let f = scan_tls("nginx.conf", &format!("ssl_ciphers {list};\n"));
+            algorithms(&f).into_iter().map(String::from).collect::<Vec<_>>()
+        };
+        for list in [
+            "HIGH:RC4-SHA:!RC4",
+            "HIGH:!RC4:RC4-SHA",
+            "RC4:-RC4",
+            "RC4-MD5:!MD5",
+            "kRSA+RC4:!RC4",
+            "ADH-RC4-MD5:!aNULL",
+            "RC4-SHA:!RC4-SHA",
+            "EXP-RC4-MD5:!EXPORT",
+        ] {
+            assert!(!of(list).contains(&"RC4".to_string()), "{list}: {:?}", of(list));
+        }
+        for list in ["-RC4:RC4-SHA", "RC4-SHA:!RC2", "RC4-SHA:!kRSA+RC4", "RC4-SHA:!rc4", "+RC4", "RC4-SHA:!HIGH", "RC4-SHA:-RC4:RC4-SHA"] {
+            assert!(of(list).contains(&"RC4".to_string()), "{list}: {:?}", of(list));
+        }
+        assert!(!of("DES-CBC3-SHA:!3DES").contains(&"3DES".to_string()));
+        assert!(of("DES-CBC3-SHA:!DES").contains(&"3DES".to_string()));
+        for list in ["DEFAULT:@SECLEVEL=0", "DEFAULT@SECLEVEL=0", "@SECLEVEL=0:HIGH"] {
+            let f = scan_tls("nginx.conf", &format!("ssl_ciphers {list};\n"));
+            assert!(f.iter().any(|f| f.notes.iter().any(|n| n == NO_LEVEL)), "{list}");
+        }
+        for list in ["DEFAULT:@SECLEVEL=2", "HIGH:@STRENGTH"] {
+            let f = scan_tls("nginx.conf", &format!("ssl_ciphers {list};\n"));
+            assert!(!f.iter().any(|f| f.notes.iter().any(|n| n == NO_LEVEL)), "{list}");
+        }
+    }
+
     #[test]
     fn long_files_are_read_in_linear_time() {
         let start = std::time::Instant::now();
@@ -1401,6 +1705,12 @@ server {
             "é'",
             "ssl_x_ciphers\n",
             "Ciphers a\n",
+            "a_by_lua_block { [[",
+            "a_by_lua_block { \"",
+            "a_by_lua_block{}",
+            "--[=[",
+            "ssl_ciphers a!b:-RC4:!c:",
+            "'ssl_protocols ;'",
         ] {
             for prefix in ["", "ssl_ciphers ", "ssl_ecdh_curve ", "SSLCipherSuite ", "Groups = ", "KexAlgorithms ", "ssl_conf_command "] {
                 let text = format!("{prefix}{}", part.repeat(n / 60 / part.len()));

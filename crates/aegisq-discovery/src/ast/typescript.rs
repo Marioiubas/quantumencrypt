@@ -33,7 +33,7 @@
 use super::Syntax;
 #[cfg(feature = "ast")]
 use super::{Bindings, Ctx, Scope};
-use crate::source::{rule, Algo, Lang, Rule};
+use crate::source::{arg, closed, gap, rule, Algo, Lang, Rule};
 use aegisq_core::{Confidence, Usage};
 #[cfg(feature = "ast")]
 use tree_sitter::{Language, Node};
@@ -54,14 +54,6 @@ pub(super) static JAVASCRIPT: TsJs = TsJs(Dialect::JavaScript);
 const JS: &[Lang] = &[Lang::Js];
 use Confidence::{High as H, Medium as M};
 use Usage::{Authentication as AUTH, Integrity as INT, KeyEstablishment as KEX, Unknown as UNK};
-
-/// The shortest text between two properties of one object literal, with whole
-/// objects in it up to two levels deep.
-macro_rules! gap {
-    () => {
-        r"(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?"
-    };
-}
 
 /// WebCrypto algorithm names, as `RsaHashedKeyGenParams.name` and friends spell them.
 macro_rules! webcrypto_names {
@@ -163,7 +155,7 @@ static RULES: &[Rule] = &[
     rule!(
         "js.webcrypto.import",
         JS,
-        concat!(r#"\bsubtle\.importKey\(\s*['"]\w+['"]\s*,[^,]+,\s*['"](?P<alg>"#, webcrypto_names!(), r#")['"]"#),
+        concat!(r#"\bsubtle\.importKey\(\s*['"]\w+['"]\s*,"#, arg!(), r#"\s*['"](?P<alg>"#, webcrypto_names!(), r#")['"]"#),
         Algo::Capture,
         UNK,
         H
@@ -182,7 +174,7 @@ static RULES: &[Rule] = &[
     rule!(
         "js.jose.import",
         JS,
-        r#"\bimport(?:PKCS8|SPKI|X509|JWK)\([^,]+,\s*['"](?P<alg>(?:RS|PS|ES)\d{3}K?|EdDSA)['"]"#,
+        concat!(r"\bimport(?:PKCS8|SPKI|X509|JWK)\(", arg!(), r#"\s*['"](?P<alg>(?:RS|PS|ES)\d{3}K?|EdDSA)['"]"#),
         Algo::Capture,
         AUTH,
         H

@@ -3,11 +3,12 @@
 //! Calls are invocations (`RSA.Create(…)`) and object creations
 //! (`new RSACryptoServiceProvider(…)`). A target-typed `new(…)` is rendered with
 //! the type of the variable, field or property it initialises, or that the
-//! member around it returns; one that is assigned later or passed as an argument
-//! has no type here and is not matched. Inert: regular, verbatim (`@"…"`), raw
-//! (`"""…"""`) and character literals, comments, and the text of interpolated
-//! strings (`$"…"`, `$@"…"`). The holes of an interpolated string
-//! (`{SHA1.Create()}`) are code and are scanned.
+//! member around it returns, also as an operand of `?:`, `??` or `switch` and as
+//! an element of an array; one that is assigned later, passed as an argument or
+//! returned by a lambda has no type here and is not matched. Inert: regular,
+//! verbatim (`@"…"`), raw (`"""…"""`) and character literals, comments, and the
+//! text of interpolated strings (`$"…"`, `$@"…"`). The holes of an interpolated
+//! string (`{SHA1.Create()}`) are code and are scanned.
 //!
 //! Every argument is wrapped in an `argument` node, named (`keySizeInBits:
 //! bits`) or not; its value is what constant propagation may replace, except
@@ -38,13 +39,23 @@
 
 use super::Syntax;
 #[cfg(feature = "ast")]
-use super::{engine::named_children, Bindings, Ctx, Scope};
-use crate::source::{rule, Algo, Lang, Rule};
+use super::{engine::named_children, Bindings, Class, Ctx, Scope};
+use crate::source::{arg, closed, rule, Algo, Lang, Rule};
 use aegisq_core::algorithm::{self as alg, Algorithm};
 use aegisq_core::Confidence::{High as H, Medium as M};
 use aegisq_core::Usage::{Authentication as AUTH, DataEncryption as ENC, Integrity as INT, KeyEstablishment as KEX, Unknown as UNK};
 #[cfg(feature = "ast")]
 use tree_sitter::{Language, Node};
+
+/// The class in `type`: not `var`, and `RSACng` of `RSACng?`.
+#[cfg(feature = "ast")]
+fn plain_type(t: Node<'_>) -> Option<Node<'_>> {
+    match t.kind() {
+        "implicit_type" => None,
+        "nullable_type" => t.child_by_field_name("type").or_else(|| t.named_child(0)),
+        _ => Some(t),
+    }
+}
 
 pub(super) struct CSharp;
 pub(super) static CSHARP: CSharp = CSharp;
@@ -116,7 +127,7 @@ static RULES: &[Rule] = &[
         H
     ),
     rule!("cs.hash.name", CS, r"\bHashAlgorithmName\.(?P<alg>MD5|SHA1|SHA256|SHA384|SHA512)\b", Algo::Capture, INT, M),
-    rule!("cs.symmetric.csp", CS, r"\bnew\s+(?P<alg>TripleDES|DES)CryptoServiceProvider\(", Algo::Capture, ENC, H),
+    rule!("cs.symmetric.csp", CS, r"\bnew\s+(?P<alg>TripleDES|DES|RC2)CryptoServiceProvider\(", Algo::Capture, ENC, H),
     rule!(
         "cs.aes.impl",
         CS,
@@ -149,11 +160,12 @@ static RULES: &[Rule] = &[
     rule!(
         "cs.bc.rsa.params",
         CS,
-        r"\bnew\s+RsaKeyGenerationParameters\([^,()]*(?:\([^()]*\)[^,()]*)?,[^,()]*(?:\([^()]*\)[^,()]*)?,\s*(?P<bits>\d{3,5})\b",
+        concat!(r"\bnew\s+RsaKeyGenerationParameters\(", arg!(), arg!(), r"\s*(?P<bits>\d{3,5})\b"),
         Algo::RsaBits,
         UNK,
         H
     ),
+    rule!("cs.bc.rsa.params.unsized", CS, r"\bnew\s+RsaKeyGenerationParameters\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("cs.bc.rsa.keygen", CS, r"\bnew\s+RsaKeyPairGenerator\(", Algo::Fixed(rsa_unknown), UNK, H),
     rule!("cs.bc.keypairgen", CS, r#"\bGeneratorUtilities\.GetKeyPairGenerator\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, UNK, H),
     rule!("cs.bc.keygen", CS, r#"\bGeneratorUtilities\.GetKeyGenerator\(\s*"(?P<alg>[^"]+)""#, Algo::Capture, ENC, M),
@@ -199,20 +211,93 @@ impl Syntax for CSharp {
         if n.kind() != "implicit_object_creation_expression" {
             return None;
         }
-        let mut from = n.parent()?;
+        // An operand has the type of the expression: `c ? new(1024) : key`.
+        let (mut child, mut from) = (n, n.parent()?);
+        let mut element = false;
+        for _ in 0..super::MAX_SCOPES {
+            match from.kind() {
+                "conditional_expression" | "parenthesized_expression" | "switch_expression_arm" | "switch_expression" => {}
+                "binary_expression" if named_children(from).len() == 2 => {}
+                "initializer_expression" => element = true,
+                "cast_expression" => return from.child_by_field_name("type").and_then(plain_type),
+                _ => break,
+            }
+            (child, from) = (from, from.parent()?);
+        }
         // `=> new(…)`, `return new(…);`: the member around it.
         let returned = matches!(from.kind(), "arrow_expression_clause" | "return_statement");
+        let mut declared = None;
         for _ in 0..if returned { super::MAX_SCOPES } else { 2 } {
             match from.kind() {
                 "variable_declaration" | "property_declaration" | "local_function_statement" => {
-                    return from.child_by_field_name("type").filter(|t| t.kind() != "implicit_type");
+                    declared = from.child_by_field_name("type");
+                    break;
                 }
-                "method_declaration" => return from.child_by_field_name("returns"),
+                "method_declaration" => {
+                    declared = from.child_by_field_name("returns");
+                    break;
+                }
+                "array_creation_expression" if element => {
+                    declared = from.child_by_field_name("type");
+                    break;
+                }
                 "lambda_expression" | "anonymous_method_expression" => return None,
-                _ => from = from.parent()?,
+                _ => (child, from) = (from, from.parent()?),
             }
         }
-        None
+        // The size of an array is no part of what it is initialised with.
+        let declared = declared.filter(|t| *t != child)?;
+        // The elements of an array have its type without the brackets.
+        let array = declared.kind() == "array_type";
+        if element != array {
+            return None;
+        }
+        plain_type(if array { declared.child_by_field_name("type")? } else { declared })
+    }
+
+    #[cfg(feature = "ast")]
+    fn class<'a>(&self, cx: &Ctx<'a>, n: Node<'_>) -> Option<Class<'a>> {
+        let children = || named_children(n).into_iter();
+        let mut open = true;
+        let mut bases = Vec::new();
+        let name = match n.kind() {
+            "class_declaration" | "struct_declaration" | "record_declaration" | "interface_declaration" => {
+                open = children().any(|c| c.kind() == "modifier" && cx.text(c) == "partial");
+                bases.extend(children().filter(|c| c.kind() == "base_list").flat_map(named_children).map(|t| cx.text(t)));
+                n.child_by_field_name("name")
+            }
+            // `using IDisposable = My.Base;`
+            "using_directive" => Some(n.child_by_field_name("name")?),
+            _ => return None,
+        };
+        Some(Class { name: name.map(|x| cx.name(x)), range: n.byte_range(), bases, open })
+    }
+
+    /// Interfaces and classes of .NET without constants.
+    fn is_plain_base(&self, name: &str) -> bool {
+        let name = match name.rsplit_once('.') {
+            Some((space, name)) if space == "System" || space.starts_with("System.") => name,
+            Some(_) => return false,
+            None => name,
+        };
+        matches!(
+            name,
+            "object"
+                | "Object"
+                | "IDisposable"
+                | "IAsyncDisposable"
+                | "IEquatable"
+                | "IComparable"
+                | "IComparer"
+                | "IEqualityComparer"
+                | "IEnumerable"
+                | "IEnumerator"
+                | "ICloneable"
+                | "IFormattable"
+                | "ISerializable"
+                | "Exception"
+                | "Attribute"
+        )
     }
 
     #[cfg(feature = "ast")]

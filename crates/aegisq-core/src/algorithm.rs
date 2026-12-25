@@ -601,7 +601,12 @@ fn other_cipher(name: &str, key_bits: Option<u16>, mode: Option<&str>) -> Algori
     if ecb {
         label.push_str("-ECB");
     }
-    let mut a = Algorithm::new(label, Family::Other, mode_primitive(mode), status);
+    let primitive = match name {
+        "Salsa20" => Primitive::StreamCipher,
+        "AEGIS" | "Ascon" => Primitive::Ae,
+        _ => mode_primitive(mode),
+    };
+    let mut a = Algorithm::new(label, Family::Other, primitive, status);
     a.parameter_set = key_bits.map(|k| k.to_string());
     a.classical_bits = key_bits;
     a.mode = mode.map(cdx_mode);
@@ -1257,6 +1262,104 @@ mod tests {
             assert!(!identify_all(n).is_empty(), "{n}");
             assert!(names(n).iter().all(|a| !a.contains("nrecognised")), "{n}: {:?}", names(n));
         }
+    }
+
+    /// V4-2: a number, a mode or a mark that nothing explains.
+    #[test]
+    fn a_name_with_an_unread_part_is_not_safe() {
+        for n in [
+            "AES-256-NULL",
+            "AES-256-none",
+            "AES-256-56",
+            "AES-256-GCM-draft",
+            "SHA512-NULL",
+            "SHA256-1024",
+            "SHA256-draft",
+            "SHA-384-GCM",
+            "SHA3-256-7",
+            "SHA512-128s",
+            "ChaCha20/12",
+            "ChaCha20-8",
+            "XChaCha20-8",
+            "ChaCha20-Poly1305-8-rounds-6",
+        ] {
+            let found = identify_all(n);
+            assert!(!found.is_empty() && found.iter().all(|a| !a.status.is_pq_safe()), "{n}: {found:?}");
+        }
+        // A part that has a name but no rating is listed.
+        for (n, part) in [
+            ("AES-256-GCM-GOSTR3411", "GOST R 34.11"),
+            ("AES-256-GCM-SM3", "SM3"),
+            ("ML-KEM-768-Salsa20", "Salsa20"),
+            ("ML-KEM-1024-AEGIS", "AEGIS"),
+        ] {
+            assert!(names(n).contains(&part.to_string()), "{n}: {:?}", names(n));
+        }
+        // Real names keep their status.
+        for n in [
+            "aes-256-cfb8",
+            "aes-256-cfb1",
+            "id-aes256-GCM",
+            "AES_256_GCM_128",
+            "AES256-GCM-16",
+            "A256GCM",
+            "aes-256-gcm-siv",
+            "AEAD_AES_256_GCM_SIV",
+            "AES-256-CCM-8",
+            "aes256-gcm@openssh.com",
+            "ChaCha7539",
+            "XChaCha20-Poly1305",
+            "SHA-512/256",
+            "sha3256",
+            "SHAKE256-512",
+            "http://www.w3.org/2001/04/xmlenc#sha256",
+            "http://www.w3.org/2009/xmlenc11#aes256-gcm",
+            "hmac-sha2-256-etm@openssh.com",
+        ] {
+            let found = identify_all(n);
+            assert!(!found.is_empty() && found.iter().all(|a| a.status.is_pq_safe()), "{n}: {found:?}");
+        }
+    }
+
+    /// V4-6: FIPS 204 section 5.4 and FIPS 205 section 10.2.
+    #[test]
+    fn a_digest_shorter_than_the_parameter_set_is_not_safe() {
+        for n in [
+            "id-hash-ml-dsa-87-with-sha256",
+            "HashML-DSA-87-with-SHA224",
+            "HashML-DSA-87-with-SHA384",
+            "HashML-DSA-65-with-SHA256",
+            "HashML-DSA-44-with-SHA224",
+            "HashML-DSA-87-with-SHAKE128",
+            "HashSLH-DSA-SHA2-256s-with-SHA256",
+            "ML-DSA-87-SHA256",
+        ] {
+            let found = identify_all(n);
+            assert!(!found.is_empty() && found.iter().all(|a| !a.status.is_pq_safe()), "{n}: {found:?}");
+        }
+        for n in [
+            "id-hash-ml-dsa-87-with-sha512",
+            "HashML-DSA-87-with-SHAKE256",
+            "HashML-DSA-65-with-SHA384",
+            "HashML-DSA-44-with-SHA256",
+            "HashML-DSA-44-with-SHAKE128",
+            "id-hash-slh-dsa-sha2-256s-with-sha512",
+            "id-hash-slh-dsa-sha2-128s-with-sha256",
+            "id-hash-slh-dsa-shake-128f-with-shake128",
+            "id-hash-slh-dsa-shake-192s-with-shake256",
+        ] {
+            let found = identify_all(n);
+            assert!(!found.is_empty() && found.iter().all(|a| a.status.is_pq_safe()), "{n}: {found:?}");
+        }
+    }
+
+    /// V4-5.
+    #[test]
+    fn a_long_list_of_names_is_read_in_linear_time() {
+        let list = |n: usize| (0..n).map(|i| format!("RSA-{}:DH-{}:", 512 + i, 512 + i)).collect::<String>();
+        crate::growth::assert_linear("a list of different names", 5_000, list, |s| drop(identify_all(s)));
+        // The first of equal ones stays.
+        assert_eq!(names("RSA-2048:AES-256:RSA-2048:RSA-1024"), ["RSA-2048", "AES-256", "RSA-1024"]);
     }
 
     /// C1b-6: a parameter set that does not exist and a mark that is not

@@ -7,7 +7,7 @@
 //! or cipher that happens to stand next to it.
 
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
 /// One word of a name.
@@ -855,6 +855,11 @@ impl Name<'_> {
             _ => None,
         })
     }
+    /// The word that the date in `http://www.w3.org/2001/04/xmlenc#sha256` is
+    /// before; 0 if there is none.
+    fn date_until(&self) -> usize {
+        self.words.iter().rposition(|w| matches!(w, Filler("xmldsig" | "xmldsig11" | "xmlenc" | "xmlenc11"))).unwrap_or(0)
+    }
     fn unexplained(&self) -> bool {
         self.words.contains(&Other) || (self.has("r3") && !self.has("kyber"))
     }
@@ -1169,6 +1174,12 @@ fn is_broken(a: &Algorithm) -> bool {
     a.status == QuantumStatus::ClassicallyBroken
 }
 
+/// Named, but by nothing that AegisQ rates: the name as a whole is then not
+/// known to be safe.
+fn is_unrated(a: &Algorithm) -> bool {
+    a.status == QuantumStatus::Unknown
+}
+
 /// Unknown rather than one of its parts, and with what is broken in it.
 fn not_understood(parts: Vec<Algorithm>) -> Vec<Algorithm> {
     let (mut out, rest): (Vec<_>, Vec<_>) = parts.into_iter().partition(is_broken);
@@ -1254,13 +1265,8 @@ pub fn identify_all(raw: &str) -> Vec<Algorithm> {
         // `rsa:3072` and `ML-KEM 768` are one name: a part of them says
         // nothing. A removed group (`-X25519`) leaves a shorter list.
         if !parts.is_empty() && parts.iter().all(|p| !p.is_empty()) && (parts.len() > 1 || raw.contains(":-")) {
-            let mut out: Vec<Algorithm> = Vec::new();
-            for a in parts.into_iter().flatten() {
-                if !out.contains(&a) {
-                    out.push(a);
-                }
-            }
-            return out;
+            let mut seen = HashSet::new();
+            return parts.into_iter().flatten().filter(|a| seen.insert(a.clone())).collect();
         }
     }
     identify_one(raw)
@@ -1306,9 +1312,9 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
     } else if let encrypts @ [_, ..] = ciphers(&name).as_slice() {
         out.extend_from_slice(encrypts);
         if name.has("hmac") {
-            out.extend(hashes.iter().map(hmac).filter(is_weak));
+            out.extend(hashes.iter().map(hmac).filter(|a| is_weak(a) || is_unrated(a)));
         } else {
-            out.extend(hashes.into_iter().filter(is_broken));
+            out.extend(hashes.into_iter().filter(|a| is_broken(a) || is_unrated(a)));
         }
     } else if let Some((_, display)) = KDFS.iter().find(|(w, _)| name.has(w)) {
         out.push(kdf(display, hash));
@@ -1329,7 +1335,8 @@ fn identify_one(raw: &str) -> Vec<Algorithm> {
     } else {
         out.extend(hashes);
     }
-    if !out.is_empty() && (name.unexplained() || has_unread_part(&name, &out)) {
+    let unread = |out: &[Algorithm]| has_unread_part(&name, out) || out.iter().any(|a| a.status.is_pq_safe()) && says_more(&name, out);
+    if !out.is_empty() && (name.unexplained() || unread(&out)) {
         return not_understood(out);
     }
     out
@@ -1355,6 +1362,45 @@ fn has_unread_part(name: &Name, symmetric: &[Algorithm]) -> bool {
     // `HMACwithSHA256` and `PBEWithSHA1AndDESede` are complete, `SHA256with`
     // and `ssh-sha256` are not.
     only(&[Primitive::Hash, Primitive::Xof]) && (name.any(&["with", "ssh"]) || name.filler(&["cert", "sk", "webauthn", "es", "ss"]))
+}
+
+/// Whether a name of which only `symmetric` algorithms were read has a number,
+/// a mode or a mark that none of them explains: `AES-256-56`, `SHA512-NULL`,
+/// `SHA256-draft` and `ChaCha20-8` are not what they start with.
+fn says_more(name: &Name, symmetric: &[Algorithm]) -> bool {
+    let any = |p: &dyn Fn(&Algorithm) -> bool| symmetric.iter().any(p);
+    let encrypts = !ciphers(name).is_empty();
+    // A tag can be cut (`hmac-sha1-96`), and a key derivation has a cost
+    // (`scrypt-16384-8-1`).
+    let mac = any(&|a| a.primitive == Primitive::Mac) || name.any(&["hmac", "cmac", "umac", "gmac", "kmac"]);
+    let cost = KDFS.iter().any(|(w, _)| name.has(w)) || name.has("pbe");
+    let sizes = Sizes { slh_dsa: false, modulus: false, date_until: name.date_until() };
+    name.words.iter().enumerate().any(|(i, w)| match *w {
+        Number(n) => {
+            let before = i.checked_sub(1).and_then(|i| name.words.get(i)).copied();
+            let explained = match before {
+                Some(Known("aes" | "rijndael" | "camellia" | "aria")) => matches!(n, 128 | 192 | 256),
+                Some(Known("chacha20" | "xchacha20")) => matches!(n, 256 | 7539 | 8439),
+                // The bits of feedback, and the length of a key, a nonce or a
+                // tag, in bits or bytes: `aes-128-cfb8`, `AES-CCM-16-64-128`.
+                // The length of the output, which `digests` has judged.
+                Some(Number(_)) if i >= 2 && name.words[i - 2] == Known("shake") => true,
+                Some(Known("sha")) if matches!(n, 3224 | 3256 | 3384 | 3512) => true,
+                Some(Known(mode)) if MODES.contains(&mode) => tag_or_key(n) || n == 1,
+                Some(Number(_)) if name.any(&["ccm", "gcm"]) => tag_or_key(n),
+                Some(Filler("eax" | "cts" | "pkcs" | "wrap" | "kwp")) => true,
+                _ => sizes.explain(name, i, n),
+            };
+            !explained && !cost && !(mac && matches!(n, 32 | 64 | 80) || mac && tag_or_key(n))
+        }
+        Known("null" | "draft") | Filler("none" | "simple" | "robust" | "128s" | "128f" | "192s" | "192f" | "256s" | "256f") => true,
+        Known(mode) if MODES.contains(&mode) => !encrypts && !mac && !cost,
+        _ => false,
+    })
+}
+
+fn tag_or_key(n: u32) -> bool {
+    matches!(n, 8 | 12 | 13 | 16 | 32 | 64 | 96 | 128 | 160 | 192 | 224 | 256 | 384 | 512)
 }
 
 const KDFS: &[(&str, &str)] = &[
@@ -1499,11 +1545,7 @@ fn is_other_variant(raw: &str, name: &Name) -> bool {
     let grouped = name.any(&["dh", "gostsig", "gosthash"]);
     let rsa = name.any(&["rsa", "rsapad"]);
     let encrypts = !ciphers(name).is_empty();
-    let sizes = Sizes {
-        slh_dsa: name.any(&["slhdsa", "hashslhdsa"]),
-        modulus: rsa || name.has("dh"),
-        date_until: name.words.iter().rposition(|w| matches!(w, Filler("xmldsig" | "xmldsig11" | "xmlenc" | "xmlenc11"))).unwrap_or(0),
-    };
+    let sizes = Sizes { slh_dsa: name.any(&["slhdsa", "hashslhdsa"]), modulus: rsa || name.has("dh"), date_until: name.date_until() };
     let unread = |(i, w): (usize, &Word)| {
         let before = i.checked_sub(1).and_then(|i| name.words.get(i)).copied();
         match *w {
@@ -1568,7 +1610,11 @@ impl Sizes {
 /// The broken and weak algorithms next to a post-quantum one: its name must
 /// not hide them.
 fn weak_beside(s: &str, name: &Name) -> Vec<Algorithm> {
-    let mut out: Vec<Algorithm> = ciphers(name).into_iter().filter(is_weak).collect();
+    let mut out: Vec<Algorithm> = ciphers(name)
+        .into_iter()
+        // `Dilithium2-AES` expands its seed with AES: no part of its own.
+        .filter(|a| is_weak(a) || is_unrated(a) && a.family != Family::Aes)
+        .collect();
     if name.has("null") {
         out.push(no_encryption());
     }
@@ -1681,9 +1727,15 @@ fn post_quantum(raw: &str, s: &str, name: &Name) -> Option<Vec<Algorithm>> {
         signatures.push(if name.unexplained() && set.is_none() { unrecognised_name() } else { falcon(set) });
     }
     // FIPS 204 section 5.4 and FIPS 205 section 10.2 ask for a digest as
-    // strong as the parameter set: with MD5 or SHA-1 it is not the standard's.
-    let sound = !digests(name).iter().any(is_broken);
+    // strong as the parameter set: with MD5 or SHA-1, or ML-DSA-87 with
+    // SHA-256, it is not the standard's.
+    let hashes = digests(name);
+    let sound = !hashes.iter().any(is_broken);
+    // In a composite the digest can be that of the classical signature.
+    let digest = hashes.iter().rev().find(|h| !is_unrated(h)).filter(|_| prehash || classical.is_empty());
+    let too_short = |a: &Algorithm| digest.is_some_and(|h| h.classical_bits.is_some_and(|b| b < digest_bits_for(a)));
     for a in signatures {
+        let sound = sound && !too_short(&a);
         let a = match classical.first() {
             Some(c) if a.primitive == Primitive::Signature => {
                 let composite = composite_signature(a, c);
@@ -1714,6 +1766,16 @@ fn post_quantum(raw: &str, s: &str, name: &Name) -> Option<Vec<Algorithm>> {
         }
     }
     Some(out)
+}
+
+/// The strength against collisions that a digest signed with `a` needs: 128,
+/// 192 or 256 bits for the categories 1 and 2, 3 and 4, and 5.
+fn digest_bits_for(a: &Algorithm) -> u16 {
+    match a.nist_quantum_level {
+        0..=2 => 128,
+        3 | 4 => 192,
+        _ => 256,
+    }
 }
 
 /// The name of a hybrid of ML-KEM (or its draft, Kyber) with a classical key

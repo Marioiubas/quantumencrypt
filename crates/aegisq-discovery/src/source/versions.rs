@@ -48,7 +48,7 @@ const SETTINGS: &[Setting] = &[
         "c.tls.version",
         Lang::C,
         "SSL_CTX_set_min_proto_version",
-        r"\bSSL(?:_CTX)?_set_(?:min|max)_proto_version\([^,]+,\s*(?P<v>SSL3|TLS1_1|TLS1)_VERSION\b",
+        concat!(r"\bSSL(?:_CTX)?_set_(?:min|max)_proto_version\(", arg!(), r"\s*(?P<v>SSL3|TLS1_1|TLS1)_VERSION\b"),
     ),
     s("c.tls.version", Lang::C, "SSL_CTX_new", r"\bSSL_CTX_new\(\s*(?P<v>SSLv2|SSLv3|TLSv1_1|TLSv1)(?:_client|_server)?_method\(\)"),
     s("cs.tls.version", Lang::CSharp, "SslProtocols", r"\bSslProtocols\.(?P<v>Ssl2|Ssl3|Tls11|Tls)\b"),

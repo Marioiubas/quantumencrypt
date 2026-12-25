@@ -24,6 +24,16 @@
 //! match is mapped back to the imported name in the source, so a name in a
 //! comment or string literal stays inert exactly as it would unqualified.
 //!
+//! An import statement in a comment, a string or a docstring imports nothing
+//! ([`code_of`]): they are blanked before the statements are looked for, as the
+//! syntax analysis tells them apart or, without it, as [`lexical::texts`] does.
+//!
+//! **A name that is imported more than once** keeps every reading, as in
+//! `try: from hashlib import md5` / `except ImportError: from md5 import new as
+//! md5`: which one runs is not known here, so a line that uses the name is
+//! rendered once for each of them ([`Imports::qualify`]), up to
+//! [`MAX_READINGS`]; a name with more counts as not fully followed.
+//!
 //! **Languages.** Python (`from m import a, b as c`, parenthesised lists,
 //! `import a.b as c, d as e`, also after a `;` or `:` on a line), JavaScript and
 //! TypeScript (named, namespace and default `import`s, and `require` or
@@ -54,14 +64,15 @@
 //! - project-local modules are named by their file stem; what the module
 //!   defines is not read (cross-file definitions are step 5b).
 //!
-//! **Bounds.** At most [`MAX_NAMES`] names and aliases per file. Every statement is read once, however it goes on. A
-//! short name can stand for a long one, so the qualified lines of a file may
-//! hold at most twice its size and [`MAX_QUALIFIED`] more; past that the rest is
-//! not qualified. A file that reaches either bound counts as not fully analysed
+//! **Bounds.** At most [`MAX_NAMES`] names and aliases per file. Every
+//! statement is read once, however it goes on. A short name can stand for a
+//! long one, so the qualified lines of a file may hold at most twice its size
+//! and [`MAX_QUALIFIED`] more; past that the rest is not qualified. A file that reaches either bound counts as not fully analysed
 //! ([`Imports::ran_out`]).
 
 use super::{lexical, Lang};
 use regex::Regex;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -77,6 +88,8 @@ const MAX_IDENTIFIER: usize = 256;
 const MAX_SEGMENTS: usize = 8;
 /// The most names a note lists.
 const MAX_NOTED: usize = 8;
+/// The most different imports that are kept of one name.
+const MAX_READINGS: usize = 8;
 
 /// The names that Go code uses bare after a dot import of a package.
 const GO_DOT: &[(&str, &[&str])] = &[
@@ -146,12 +159,14 @@ struct Import {
 #[derive(Debug)]
 pub(super) struct Imports {
     lang: Lang,
-    /// Local name → the import that binds it.
-    names: HashMap<String, Import>,
-    /// Local alias of a module → the module.
-    aliases: HashMap<String, Import>,
-    /// The parts of 0-based lines that import statements cover, which are
-    /// never rendered.
+    /// Local name → the imports that bind it, each once.
+    names: HashMap<String, Vec<Import>>,
+    /// Local alias of a module → the modules it stands for, each once.
+    aliases: HashMap<String, Vec<Import>>,
+    /// How many imports `names` and `aliases` hold.
+    kept: usize,
+    /// The parts of 0-based lines that import statements cover, in order and
+    /// apart from each other, which are never rendered.
     statement_lines: HashMap<usize, Vec<Range<usize>>>,
     /// The separator between a qualifier and a name.
     sep: &'static str,
@@ -294,7 +309,14 @@ impl<'a> Reader<'a> {
 
 static PY_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[;:])[ \t]*(?P<kind>from|import)\b").unwrap());
 static GO_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import\b").unwrap());
-static KT_IMPORT_AS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import[ \t]+([\w.]+)[ \t]+as[ \t]+(\w+)").unwrap());
+static JVM_IMPORT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)(?:^|;)[ \t]*import[ \t]+(?:static[ \t]+)?([\w.]+)(?:[ \t]+as[ \t]+(\w+))?").unwrap());
+/// The digests that `import static org.apache.commons.codec.digest.DigestUtils.*;`
+/// brings into scope, and Guava's.
+const JVM_STATIC: &[(&str, &[&str])] = &[
+    ("DigestUtils", &["md2", "md2Hex", "md5", "md5Hex", "sha", "shaHex", "sha1", "sha1Hex", "sha256", "sha256Hex", "sha512", "sha512Hex"]),
+    ("Hashing", &["md5", "sha1", "sha256", "sha512", "hmacMd5", "hmacSha1"]),
+];
 static CS_USING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?m)^[ \t]*(?:global[ \t]+)?using[ \t]+(?:static[ \t]+(?:global::)?([\w.]+)|(\w+)[ \t]*=[ \t]*(?:global::)?([\w.]+))[ \t]*;",
@@ -302,47 +324,120 @@ static CS_USING: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 /// What stands before the `new` of a target-typed creation: `RSACng r = `,
-/// `private RSACng Key { get; } = `, `RSACng Make() => `.
-static CS_DECLARED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:^|[^\w.])(?:\w+(?:\.|::))*(\w+)\??\s+\w+\s*(?:\([^()]*\)\s*|\{[^{}]*\}\s*)?=>?\s*$").unwrap());
+/// `private RSACng Key { get; } = `, `RSACng Make() => `, `RSACng r = c ? `.
+static CS_DECLARED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?:^|[^\w.])(?:\w+(?:\.|::))*(\w+)\??\s+\w+\s*(?:\([^()]*\)\s*|\{[^{}]*\}\s*)?=>?\s*",
+        // `c ? new(1024) : `, but not `F(size: `.
+        r"(?:(?:[^;{}()]|\((?:[^()]|\([^()]*\))*\))*[?:]\s*)?\(*\s*$",
+    ))
+    .unwrap()
+});
+/// Bundlers leave out every space they can: `import{createHash as h}from"crypto"`.
 static JS_NAMED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\bimport\s+(?:type\s+)?(?:([\w$]+)\s*,\s*)?\{([^{}]*)\}\s*from\s*['"]([^'"]+)['"]"#).unwrap());
-static JS_NAMESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bimport\s+\*\s+as\s+([\w$]+)\s+from\s*['"]([^'"]+)['"]"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"\bimport(?:\s+type)?(?:\s+([\w$]+)\s*,)?\s*\{([^{}]*)\}\s*from\s*['"]([^'"]+)['"]"#).unwrap());
+static JS_NAMESPACE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\bimport(?:\s+type)?(?:\s+([\w$]+)\s*,)?\s*\*\s*as\s+([\w$]+)\s+from\s*['"]([^'"]+)['"]"#).unwrap());
 static JS_DEFAULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bimport\s+([\w$]+)\s+from\s*['"]([^'"]+)['"]"#).unwrap());
 static JS_REQUIRE_NAMED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(?:const|let|var)\s*\{([^{}]*)\}\s*=\s*(?:require|await\s+import)\(\s*['"]([^'"]+)['"]\s*\)"#).unwrap()
+    Regex::new(r#"(?:\b(?:const|let|var)|[,(])\s*\{([^{}]*)\}\s*=\s*(?:require|await\s+import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).unwrap()
 });
+/// A module, or one member of it: `const h = require("crypto").createHash`.
 static JS_REQUIRE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?:\b(?:const|let|var|import)\s+|,\s*)([\w$]+)\s*=\s*(?:require|await\s+import)\(\s*['"]([^'"]+)['"]\s*\)"#).unwrap()
+    Regex::new(
+        r#"(?:\b(?:const|let|var|import)\s+|,\s*)([\w$]+)\s*=\s*(?:require|await\s+import)\s*\(\s*['"]([^'"]+)['"]\s*\)(?:\s*\.\s*([\w$]+)\s*(?:[;,\n]|$))?"#,
+    )
+    .unwrap()
 });
 static RS_USE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)(?:^|[;{}])[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?use[ \t]+([^;]+);").unwrap());
 
+/// The bytes of `text` that are code: comments blanked, and strings too. Of a
+/// string that can be the module of an import (JavaScript, Go) the quotes stay,
+/// and its text is read from `text` at the same place.
+fn code_of<'a>(lang: Lang, text: &'a str, texts: &[(Range<usize>, bool)]) -> Cow<'a, str> {
+    lexical::blank(text, texts, matches!(lang, Lang::Js | Lang::Go))
+}
+
+/// Sort `ranges` and join those that overlap.
+fn apart(ranges: &mut Vec<Range<usize>>) {
+    ranges.sort_by_key(|r| (r.start, r.end));
+    ranges.dedup_by(|next, last| {
+        let overlap = next.start <= last.end;
+        if overlap {
+            last.end = last.end.max(next.end);
+        }
+        overlap
+    });
+}
+
 impl Imports {
-    /// Read the import statements of `text`.
-    pub(super) fn read(lang: Lang, text: &str) -> Imports {
-        let mut t = Imports {
+    /// Read the import statements of `text`, but not those in its comments and
+    /// strings.
+    pub(super) fn read(lang: Lang, text: &str, syntax: Option<&crate::ast::Analysis>) -> Imports {
+        let mut t = Imports::none(lang, text.len());
+        let words: &[&str] = match lang {
+            Lang::Python | Lang::Go | Lang::Jvm => &["import"],
+            Lang::Js => &["import", "require"],
+            Lang::CSharp => &["using"],
+            Lang::Rust => &["use"],
+            _ => return t,
+        };
+        if !words.iter().any(|w| text.contains(w)) {
+            return t;
+        }
+        let lines = Lines::new(text);
+        let texts = match syntax {
+            Some(a) => a.texts(),
+            None => lexical::texts(lang, text),
+        };
+        let code = code_of(lang, text, &texts);
+        t.statements(&code, text, &lines);
+        // What looks like a statement in a string or comment is one of its
+        // text: the names in it are not uses. (With a syntax tree, no match in
+        // them is.)
+        if syntax.is_none() && matches!(code, Cow::Owned(_)) {
+            let mut all = Imports::none(lang, text.len());
+            all.statements(text, text, &lines);
+            for (n, ranges) in all.statement_lines {
+                let start = lines.start(n);
+                for r in ranges {
+                    let from = start + r.start;
+                    let (within, _) = &texts[texts.partition_point(|(t, _)| t.end <= from).min(texts.len() - 1)];
+                    if within.contains(&from) {
+                        let end = r.end.min(within.end.saturating_sub(start));
+                        t.statement_lines.entry(n).or_default().push(r.start..end);
+                    }
+                }
+            }
+        }
+        t.statement_lines.values_mut().for_each(apart);
+        t
+    }
+
+    fn none(lang: Lang, size: usize) -> Imports {
+        Imports {
             lang,
             names: HashMap::new(),
             aliases: HashMap::new(),
+            kept: 0,
             statement_lines: HashMap::new(),
             sep: if lang == Lang::Rust { "::" } else { "." },
-            spare: Cell::new(2 * text.len() + MAX_QUALIFIED),
+            spare: Cell::new(2 * size + MAX_QUALIFIED),
             ran_out: Cell::new(false),
-        };
-        let lines = match lang {
-            Lang::Python | Lang::Js | Lang::Rust | Lang::Go | Lang::Jvm | Lang::CSharp => Lines::new(text),
-            _ => return t,
-        };
-        match lang {
-            Lang::Python => t.python(text, &lines),
-            Lang::Js => t.javascript(text, &lines),
-            Lang::Go => t.go(text, &lines),
-            Lang::Jvm => t.kotlin(text, &lines),
-            Lang::CSharp => t.csharp(text, &lines),
-            _ => t.rust(text, &lines),
         }
-        t
+    }
+
+    /// Read the statements in `code`, which is `text` or [`code_of`] it.
+    fn statements(&mut self, code: &str, text: &str, lines: &Lines) {
+        match self.lang {
+            Lang::Python => self.python(code, lines),
+            Lang::Js => self.javascript(code, text, lines),
+            Lang::Go => self.go(code, text, lines),
+            Lang::Jvm => self.jvm(code, lines),
+            Lang::CSharp => self.csharp(code, lines),
+            _ => self.rust(code, lines),
+        }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -355,15 +450,15 @@ impl Imports {
         self.ran_out.get()
     }
 
-    /// The qualifier and exported name of imported local name `local`.
-    pub(super) fn imported(&self, local: &str) -> Option<(&str, &str)> {
-        self.names.get(local).map(|i| (i.qualifier.as_str(), i.name.as_str()))
+    /// The qualifier and exported name of each import of local name `local`.
+    pub(super) fn imported<'a>(&'a self, local: &str) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.names.get(local).into_iter().flatten().map(|i| (i.qualifier.as_str(), i.name.as_str()))
     }
 
     /// Whether there is room for no other name; the file is then not
     /// followed in full.
     fn full(&self) -> bool {
-        let full = self.names.len() + self.aliases.len() >= MAX_NAMES;
+        let full = self.kept >= MAX_NAMES;
         if full {
             self.ran_out.set(true);
         }
@@ -381,21 +476,41 @@ impl Imports {
         a
     }
 
+    /// Keep `imp` as another reading of `local`, unless it says what one that
+    /// is kept says.
+    fn keep(&mut self, alias: bool, local: &str, imp: Import) {
+        let table = if alias { &mut self.aliases } else { &mut self.names };
+        if let Some(readings) = table.get_mut(local) {
+            if let Some(same) = readings.iter().position(|i| i.qualifier == imp.qualifier && i.name == imp.name) {
+                readings.remove(same);
+                readings.push(imp);
+                return;
+            }
+            if readings.len() >= MAX_READINGS {
+                self.ran_out.set(true);
+                return;
+            }
+        }
+        if !self.full() {
+            self.kept += 1;
+            let table = if alias { &mut self.aliases } else { &mut self.names };
+            table.entry(local.into()).or_default().push(imp);
+        }
+    }
+
     fn add_name(&mut self, local: &str, name: &str, qualifier: &str, module: &str, line: usize) {
         let qualified = identifier(qualifier) || (qualifier.is_empty() && self.lang == Lang::CSharp);
-        if self.full() || !identifier(local) || !identifier(name) || !qualified {
+        if !identifier(local) || !identifier(name) || !qualified {
             return;
         }
-        let imp = Import { qualifier: qualifier.into(), name: name.into(), module: shown(module).into(), line };
-        self.names.insert(local.into(), imp);
+        self.keep(false, local, Import { qualifier: qualifier.into(), name: name.into(), module: shown(module).into(), line });
     }
 
     fn add_alias(&mut self, alias: &str, qualifier: &str, module: &str, line: usize) {
-        if self.full() || !identifier(alias) || !identifier(qualifier) || alias == qualifier {
+        if !identifier(alias) || !identifier(qualifier) || alias == qualifier {
             return;
         }
-        let imp = Import { qualifier: qualifier.into(), name: String::new(), module: shown(module).into(), line };
-        self.aliases.insert(alias.into(), imp);
+        self.keep(true, alias, Import { qualifier: qualifier.into(), name: String::new(), module: shown(module).into(), line });
     }
 
     fn python(&mut self, text: &str, lines: &Lines) {
@@ -460,9 +575,13 @@ impl Imports {
     }
 
     /// `import md "crypto/md5"`, alone or in a list.
-    fn go(&mut self, text: &str, lines: &Lines) {
-        for m in GO_HEAD.find_iter(text) {
-            let mut r = Reader { lang: Lang::Go, text, at: m.end() };
+    fn go(&mut self, code: &str, text: &str, lines: &Lines) {
+        let mut done = 0;
+        for m in GO_HEAD.find_iter(code) {
+            if m.start() < done {
+                continue;
+            }
+            let mut r = Reader { lang: Lang::Go, text: code, at: m.end() };
             r.skip(false);
             let list = r.take(b'(');
             loop {
@@ -476,7 +595,9 @@ impl Imports {
                     _ => break,
                 };
                 r.at += 1;
-                let path = r.run(|c| c != quote && c != b'\n');
+                let from = r.at;
+                r.run(|c| c != quote && c != b'\n');
+                let path = &text[from..r.at];
                 if !r.take(quote) {
                     break;
                 }
@@ -497,15 +618,25 @@ impl Imports {
                 }
                 r.take(b';');
             }
+            done = r.at;
         }
     }
 
-    fn kotlin(&mut self, text: &str, lines: &Lines) {
-        for c in KT_IMPORT_AS.captures_iter(text) {
-            let line = self.statement(lines, c.get(0).unwrap().range());
-            if let Some((module, name)) = c[1].rsplit_once('.') {
-                self.add_name(&c[2], name, module.rsplit('.').next().unwrap_or(""), module, line);
+    fn jvm(&mut self, text: &str, lines: &Lines) {
+        for c in JVM_IMPORT.captures_iter(text) {
+            let Some((module, name)) = c[1].rsplit_once('.') else { continue };
+            let class = module.rsplit('.').next().unwrap_or("");
+            let member = name.starts_with(|c: char| c.is_lowercase()) && class.starts_with(|c: char| c.is_uppercase());
+            let all = if name.is_empty() { JVM_STATIC.iter().find(|(n, _)| *n == class) } else { None };
+            // Another import names a class, which is written the same without it.
+            if c.get(2).is_none() && !member && all.is_none() {
+                continue;
             }
+            let line = self.statement(lines, c.get(0).unwrap().range());
+            for member in all.map_or(&[][..], |(_, members)| members) {
+                self.add_name(member, member, class, module, line);
+            }
+            self.add_name(c.get(2).map_or(name, |m| m.as_str()), name, class, module, line);
         }
     }
 
@@ -535,43 +666,54 @@ impl Imports {
         identifier(stem).then_some(stem)
     }
 
-    fn javascript(&mut self, text: &str, lines: &Lines) {
-        for c in JS_NAMED.captures_iter(text) {
-            let line = self.statement(lines, c.get(0).unwrap().range());
-            let module = &c[3];
-            let Some(q) = Self::js_qualifier(module) else { continue };
-            if let Some(d) = c.get(1) {
-                self.add_alias(d.as_str(), q, module, line);
+    /// The names in `list`, as `{ a, b as c }` or, with `:` for `as`, as
+    /// `{ a, b: c }`.
+    fn js_list(&mut self, list: &str, mark: &str, qualifier: &str, module: &str, line: usize) {
+        for item in list.split(',') {
+            let spaced = if mark == ":" { item.replace(':', " : ") } else { item.to_string() };
+            let mut parts: Vec<&str> = spaced.split_whitespace().collect();
+            if parts.len() > 1 && parts[0] == "type" && parts[1] != mark {
+                parts.remove(0);
             }
-            for item in c[2].split(',') {
-                let item = item.trim();
-                let item = item.strip_prefix("type ").unwrap_or(item).trim();
-                let (name, local) = match item.split_once(" as ") {
-                    Some((n, l)) => (n.trim(), l.trim()),
-                    None => (item, item),
-                };
-                self.add_name(local, name, q, module, line);
+            match parts[..] {
+                [name] => self.add_name(name, name, qualifier, module, line),
+                [name, m, local] if m == mark => self.add_name(local, name, qualifier, module, line),
+                _ => {}
             }
         }
-        for (re, alias, spec) in [(&*JS_NAMESPACE, 1, 2), (&*JS_DEFAULT, 1, 2), (&*JS_REQUIRE, 1, 2)] {
-            for c in re.captures_iter(text) {
+    }
+
+    fn javascript(&mut self, code: &str, text: &str, lines: &Lines) {
+        for (re, named) in [(&*JS_NAMED, true), (&*JS_NAMESPACE, false)] {
+            for c in re.captures_iter(code) {
                 let line = self.statement(lines, c.get(0).unwrap().range());
-                let module = &c[spec];
-                if let Some(q) = Self::js_qualifier(module) {
-                    self.add_alias(&c[alias], q, module, line);
+                let module = &text[c.get(3).unwrap().range()];
+                let Some(q) = Self::js_qualifier(module) else { continue };
+                if let Some(d) = c.get(1) {
+                    self.add_alias(d.as_str(), q, module, line);
+                }
+                match named {
+                    true => self.js_list(&c[2], "as", q, module, line),
+                    false => self.add_alias(&c[2], q, module, line),
                 }
             }
         }
-        for c in JS_REQUIRE_NAMED.captures_iter(text) {
+        for re in [&*JS_DEFAULT, &*JS_REQUIRE] {
+            for c in re.captures_iter(code) {
+                let line = self.statement(lines, c.get(0).unwrap().range());
+                let module = &text[c.get(2).unwrap().range()];
+                let Some(q) = Self::js_qualifier(module) else { continue };
+                match c.get(3) {
+                    Some(member) => self.add_name(&c[1], member.as_str(), q, module, line),
+                    None => self.add_alias(&c[1], q, module, line),
+                }
+            }
+        }
+        for c in JS_REQUIRE_NAMED.captures_iter(code) {
             let line = self.statement(lines, c.get(0).unwrap().range());
-            let module = &c[2];
-            let Some(q) = Self::js_qualifier(module) else { continue };
-            for item in c[1].split(',') {
-                let (name, local) = match item.split_once(':') {
-                    Some((n, l)) => (n.trim(), l.trim()),
-                    None => (item.trim(), item.trim()),
-                };
-                self.add_name(local, name, q, module, line);
+            let module = &text[c.get(2).unwrap().range()];
+            if let Some(q) = Self::js_qualifier(module) {
+                self.js_list(&c[1], ":", q, module, line);
             }
         }
     }
@@ -621,18 +763,35 @@ impl Imports {
         self.add_name(local.unwrap_or(name), name, q, &module, line);
     }
 
-    /// `line` (0-based `idx`) with its imported names qualified, or `None`
-    /// if it names none outside its import statements.
-    pub(super) fn qualify(&self, line: &str, idx: usize) -> Option<Qualified> {
-        self.render(line, self.statement_lines.get(&idx).map_or(&[], Vec::as_slice))
+    /// `line` (0-based `idx`) with its imported names qualified: once, or, if
+    /// a name on it was imported more than once, once for each reading. Empty if
+    /// it names none outside its import statements.
+    pub(super) fn qualify(&self, line: &str, idx: usize) -> Vec<Qualified> {
+        self.readings(line, self.statement_lines.get(&idx).map_or(&[], Vec::as_slice))
     }
 
     /// The same for a call that was rendered as one line.
-    pub(super) fn qualify_call(&self, text: &str) -> Option<Qualified> {
-        self.render(text, &[])
+    pub(super) fn qualify_call(&self, text: &str) -> Vec<Qualified> {
+        self.readings(text, &[])
     }
 
-    fn render(&self, line: &str, statements: &[Range<usize>]) -> Option<Qualified> {
+    fn readings(&self, line: &str, statements: &[Range<usize>]) -> Vec<Qualified> {
+        let mut out: Vec<Qualified> = Vec::new();
+        let mut most = 1;
+        for nth in 0.. {
+            if nth >= most {
+                break;
+            }
+            let Some(q) = self.render(line, statements, nth, &mut most) else { break };
+            out.push(q);
+        }
+        out
+    }
+
+    /// The rendering of `line` with reading `nth` of each name, the last
+    /// import first (its only one, if it has no more). `most` is raised to the
+    /// number of readings that the names on the line have.
+    fn render(&self, line: &str, statements: &[Range<usize>], nth: usize, most: &mut usize) -> Option<Qualified> {
         if self.is_empty() && self.lang != Lang::CSharp {
             return None;
         }
@@ -665,25 +824,30 @@ impl Imports {
             // imported name is qualified wherever it stands. The span a
             // match may start in is the inserted qualifier, and the name too
             // when the import renamed it (`ED25519 as Ed`).
-            let (text, span_len, imp) = match (self.aliases.get(word), self.names.get(word)) {
+            let as_module = self.aliases.get(word).filter(|_| b[i..].starts_with(sep));
+            let count = as_module.map_or(0, Vec::len) + self.names.get(word).map_or(0, Vec::len);
+            let mut read = as_module.into_iter().flatten().rev().map(|i| (i, true));
+            let mut read = read.by_ref().chain(self.names.get(word).into_iter().flatten().rev().map(|i| (i, false)));
+            let (text, span_len, imp) = match read.nth(nth.min(count.saturating_sub(1))) {
                 _ if created.is_some() => {
                     let text = format!("new {}", created.unwrap_or(""));
                     let len = text.len();
                     (text, len, None)
                 }
-                (Some(imp), _) if b[i..].starts_with(sep) => (imp.qualifier.clone(), imp.qualifier.len(), Some(imp)),
-                (_, Some(imp)) if imp.qualifier.is_empty() => (imp.name.clone(), imp.name.len(), Some(imp)),
-                (_, Some(imp)) => {
+                Some((imp, true)) => (imp.qualifier.clone(), imp.qualifier.len(), Some(imp)),
+                Some((imp, false)) if imp.qualifier.is_empty() => (imp.name.clone(), imp.name.len(), Some(imp)),
+                Some((imp, false)) => {
                     let text = format!("{}{}{}", imp.qualifier, self.sep, imp.name);
                     let len = if imp.name == word { imp.qualifier.len() + self.sep.len() } else { text.len() };
                     (text, len, Some(imp))
                 }
-                _ => continue,
+                None => continue,
             };
             let from = tight.origin(start);
-            if statements.iter().any(|r| r.contains(&from)) {
+            if statements.get(statements.partition_point(|r| r.end <= from)).is_some_and(|r| r.start <= from) {
                 continue;
             }
+            *most = count.max(*most);
             // C#'s `new H()` is one name for the rules.
             let new = (self.lang == Lang::CSharp).then(|| line[copied..start].trim_end()).filter(|l| l.ends_with("new"));
             let lead = new.map_or(0, |l| start - copied - l.len() + 3);
@@ -768,8 +932,19 @@ mod tests {
     use super::*;
 
     fn q(lang: Lang, src: &str, line: usize) -> Option<String> {
-        let t = Imports::read(lang, src);
-        t.qualify(src.lines().nth(line).unwrap(), line).map(|q| q.text)
+        only(&read(lang, src), src.lines().nth(line).unwrap(), line).map(|q| q.text)
+    }
+
+    /// As a file without a syntax tree is read.
+    fn read(lang: Lang, src: &str) -> Imports {
+        Imports::read(lang, src, None)
+    }
+
+    /// The one rendering of a line whose names were each imported once.
+    fn only(t: &Imports, line: &str, idx: usize) -> Option<Qualified> {
+        let mut all = t.qualify(line, idx);
+        assert!(all.len() <= 1, "{all:?}");
+        all.pop()
     }
 
     #[test]
@@ -785,7 +960,7 @@ mod tests {
     #[test]
     fn python_relative_and_wildcard_imports_are_skipped() {
         let src = "from . import utils\nfrom .ec import *\nutils.x()\n";
-        let t = Imports::read(Lang::Python, src);
+        let t = read(Lang::Python, src);
         assert!(t.names.is_empty() && t.aliases.is_empty(), "{t:?}");
     }
 
@@ -810,22 +985,22 @@ mod tests {
         );
         assert_eq!(q(Lang::Rust, src, 4).as_deref(), Some("let a = &signature::ED25519;"));
         assert_eq!(q(Lang::Rust, src, 5).as_deref(), Some("let x = (agreement::X25519, agreement::ECDH_P256);"));
-        let t = Imports::read(Lang::Rust, src);
+        let t = read(Lang::Rust, src);
         assert!(!t.names.contains_key("self"));
-        assert_eq!(t.names["rand"].qualifier, "ring");
+        assert_eq!(t.names["rand"][0].qualifier, "ring");
         assert!(!t.names.contains_key("Bar"), "a super:: qualifier names no module");
     }
 
     #[test]
     fn origins_map_back_to_the_name() {
         let src = "from x.ec import ECDSA\na = ECDSA(1)\n";
-        let t = Imports::read(Lang::Python, src);
-        let r = t.qualify("a = ECDSA(1)", 1).unwrap();
+        let t = read(Lang::Python, src);
+        let r = only(&t, "a = ECDSA(1)", 1).unwrap();
         assert_eq!(r.text, "a = ec.ECDSA(1)");
         assert_eq!(r.origin(4), Some(4));
         assert_eq!(r.origin(6), Some(4));
         assert_eq!(r.origin(7), None, "the name itself is not inserted text");
-        let r = Imports::read(Lang::Python, "from x.ec import ECDSA as E\na = E(1)\n").qualify("a = E(1)", 1).unwrap();
+        let r = only(&read(Lang::Python, "from x.ec import ECDSA as E\na = E(1)\n"), "a = E(1)", 1).unwrap();
         assert_eq!(r.origin(7), Some(4), "a renamed name is part of the inserted text");
         assert!(r.note.contains("x.ec.ECDSA (line 1)"), "{}", r.note);
     }
@@ -837,7 +1012,7 @@ mod tests {
             src.push_str(&format!("n{i}, "));
         }
         src.push_str(")\n");
-        let t = Imports::read(Lang::Python, &src);
+        let t = read(Lang::Python, &src);
         assert_eq!(t.names.len(), MAX_NAMES);
         assert!(t.ran_out(), "the names left out are counted");
     }
@@ -857,7 +1032,7 @@ mod tests {
         ];
         for (lang, src) in sources {
             let t0 = std::time::Instant::now();
-            let t = Imports::read(lang, &src);
+            let t = read(lang, &src);
             assert!(t0.elapsed() < std::time::Duration::from_secs(5), "{lang:?} {:?}: {:?}", &src[..12], t0.elapsed());
             assert!(t.names.len() <= MAX_NAMES);
         }
@@ -867,18 +1042,18 @@ mod tests {
     #[test]
     fn code_on_the_line_of_an_import_is_qualified() {
         let src = "from hashlib import md5; md5(x)\n";
-        let q = Imports::read(Lang::Python, src).qualify(src.trim_end(), 0).unwrap();
+        let q = only(&read(Lang::Python, src), src.trim_end(), 0).unwrap();
         assert_eq!(q.text, "from hashlib import md5;hashlib.md5(x)".replace(";h", "; h"));
         assert_eq!(q.origin(25), Some(25));
         let src = "from hashlib import (md5,  # not )\n    sha1 as s, )\n";
-        let t = Imports::read(Lang::Python, src);
-        assert_eq!((t.imported("md5"), t.imported("s")), (Some(("hashlib", "md5")), Some(("hashlib", "sha1"))));
+        let t = read(Lang::Python, src);
+        assert_eq!(t.imported("md5").chain(t.imported("s")).collect::<Vec<_>>(), [("hashlib", "md5"), ("hashlib", "sha1")]);
     }
 
     #[test]
     fn a_target_typed_new_gets_the_class_of_its_declaration() {
-        let t = Imports::read(Lang::CSharp, "");
-        let text = |line: &str| t.qualify(line, 0).map(|q| q.text);
+        let t = read(Lang::CSharp, "");
+        let text = |line: &str| only(&t, line, 0).map(|q| q.text);
         assert_eq!(text("RSACng r = new(1024);").as_deref(), Some("RSACng r = new RSACng(1024);"));
         assert_eq!(text("Sys.X.RSACng? K { get; } = new (1024);").as_deref(), Some("Sys.X.RSACng? K { get; } = new RSACng(1024);"));
         assert_eq!(text("r = new(1024);"), None);
@@ -887,18 +1062,18 @@ mod tests {
 
     #[test]
     fn other_languages_have_no_table() {
-        assert!(Imports::read(Lang::Go, "import \"crypto/md5\"\n").is_empty());
-        assert!(Imports::read(Lang::Go, "import _ \"crypto/md5\"\n").imported("_").is_none());
-        assert!(Imports::read(Lang::Jvm, "import javax.crypto.Cipher;\n").is_empty());
+        assert!(read(Lang::Go, "import \"crypto/md5\"\n").is_empty());
+        assert!(read(Lang::Go, "import _ \"crypto/md5\"\n").imported("_").next().is_none());
+        assert!(read(Lang::Jvm, "import javax.crypto.Cipher;\n").is_empty());
     }
 
     #[test]
     fn many_imports_are_read_in_linear_time() {
         let src = "from m.ec import a\n".repeat(200_000);
         let t0 = std::time::Instant::now();
-        let t = Imports::read(Lang::Python, &src);
+        let t = read(Lang::Python, &src);
         assert!(t0.elapsed() < std::time::Duration::from_secs(5), "{:?}", t0.elapsed());
         assert_eq!(t.statement_lines.len(), 200_000);
-        assert_eq!(t.names["a"].line, 199_999);
+        assert_eq!(t.names["a"][0].line, 199_999);
     }
 }

@@ -28,6 +28,7 @@
 
 use super::Lang;
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// How many times over the bytes of a text may be read, for text that nests
@@ -163,7 +164,9 @@ impl<'a> Lexer<'a> {
         let q = self.b[quote];
         let prefix = &self.b[start..quote];
         let has = |c: u8| prefix.iter().any(|p| p.eq_ignore_ascii_case(&c));
+        // `@"""a"` is a C# verbatim string that starts with a quote.
         let triple = self.b[quote..end].starts_with(&[q, q, q])
+            && !(self.lang == Lang::CSharp && has(b'@'))
             && (self.lang == Lang::Python || (q == b'"' && matches!(self.lang, Lang::Jvm | Lang::CSharp)));
         // C# raw strings, and Rust's, close with what they opened with.
         let hashes = prefix.iter().filter(|c| **c == b'#').count();
@@ -513,6 +516,175 @@ pub(crate) fn normalise(lang: Lang, text: &str) -> Cow<'_, str> {
     }
 }
 
+/// The strings (without the code interpolated in them) and the comments of a
+/// whole file, in order, and whether each is a comment: for files without a
+/// syntax tree.
+///
+/// A quote that does not close, on its line where the language says so, opens
+/// nothing: a file that is misread here loses no more than that, and an
+/// apostrophe in the text of a page does not hide the code after it.
+pub(super) fn texts(lang: Lang, text: &str) -> Vec<(Range<usize>, bool)> {
+    let mut l = Lexer::new(lang, text);
+    let (b, len) = (text.as_bytes(), text.len());
+    let line_end = |from: usize| {
+        let mut at = from;
+        loop {
+            match find(b, at, len, b"\n") {
+                // A backslash continues the line.
+                Some(end) if end > from && b[end - 1] == b'\\' => at = end + 1,
+                end => return end.unwrap_or(len),
+            }
+        }
+    };
+    // Kotlin, Scala and Rust nest block comments.
+    let mut nested = matches!(lang, Lang::Jvm | Lang::Rust);
+    // Where the line ends, and up to where a delimiter is known not to close.
+    let (mut end, mut dead) = (0, HashMap::<(u8, usize), usize>::new());
+    let (mut i, mut prev) = (0, b'\n');
+    while i < len {
+        let from = i;
+        if i >= end {
+            end = line_end(i);
+        }
+        let (c, next) = (b[i], b.get(i + 1).copied().unwrap_or(b' '));
+        match c {
+            b'/' if slashes(lang) && next == b'/' => i = find(b, i, len, b"\n").unwrap_or(len),
+            b'#' if !slashes(lang) => i = find(b, i, len, b"\n").unwrap_or(len),
+            b'/' if slashes(lang) && next == b'*' && !dead.contains_key(&(b'/', 0)) => {
+                let whole = nested.then(|| nested_end(b, i)).flatten();
+                // Java does not nest them; and what does not balance here is not
+                // counted again from each comment after it.
+                nested &= whole.is_some();
+                match whole.or_else(|| find(b, i + 2, len, b"*/").map(|at| at + 2)) {
+                    Some(after) => i = after,
+                    None => {
+                        dead.insert((b'/', 0), len);
+                        i += 1;
+                    }
+                }
+            }
+            b'/' if lang == Lang::Js && b"(,=:[!&|?{};\n".contains(&prev) && dead.get(&(b'/', 1)).is_none_or(|d| *d <= i) => {
+                match l.regex_end(i + 1, end) {
+                    Some(after) => {
+                        l.texts.push((i..after, false));
+                        i = after;
+                    }
+                    None => {
+                        dead.insert((b'/', 1), end);
+                        i += 1;
+                    }
+                }
+            }
+            // A lifetime or a label, unless it closes after one character.
+            b'\'' if lang == Lang::Rust => {
+                let one = b[i + 1..].iter().skip(1).take_while(|c| (0x80..0xc0).contains(*c)).count();
+                let close = if next == b'\\' { find(b, i + 3, (i + 14).min(len), b"'") } else { Some(i + 2 + one) };
+                match close.filter(|at| b.get(*at) == Some(&b'\'')) {
+                    Some(at) => {
+                        l.texts.push((i..at + 1, false));
+                        i = at + 1;
+                    }
+                    None => i += 1,
+                }
+            }
+            _ if matches!(c, b'"' | b'\'' | b'`' | b'@' | b'$') || is_ident(c) => {
+                let word = b[i..].iter().take_while(|c| is_ident(**c)).count();
+                let quote = match c {
+                    b'"' | b'\'' | b'`' => Some(i),
+                    b'@' | b'$' if lang == Lang::CSharp => {
+                        let quote = i + b[i..].iter().take_while(|c| matches!(c, b'@' | b'$')).count();
+                        Some(quote).filter(|q| b.get(*q) == Some(&b'"'))
+                    }
+                    _ => l.prefix(i, i + word, len),
+                };
+                let Some(quote) = quote else {
+                    i += word.max(1);
+                    prev = b[i - 1];
+                    continue;
+                };
+                let q = b[quote];
+                let verbatim = lang == Lang::CSharp && b[i..quote].contains(&b'@');
+                let triple = b[quote..].starts_with(&[q, q, q]) && !verbatim && matches!(lang, Lang::Python | Lang::Jvm | Lang::CSharp);
+                // C# closes a raw string with as many quotes as open it.
+                let run = match triple {
+                    true if lang == Lang::CSharp => l.quotes(quote, len),
+                    true => 3,
+                    false => 1,
+                };
+                let lines = triple || verbatim || q == b'`' || lang == Lang::Rust;
+                let hashes = b[i..quote].iter().filter(|c| **c == b'#').count();
+                let kind = (q, 2 * (run + hashes) + usize::from(verbatim));
+                let last = if lines { len } else { end };
+                let after = match dead.get(&kind) {
+                    Some(d) if *d > i => None,
+                    // Groovy's `'''`, which the rules do not read.
+                    _ if triple && lang == Lang::Jvm && q == b'\'' => find(b, quote + 3, len, b"'''").map(|at| {
+                        l.texts.push((i..at + 3, false));
+                        at + 3
+                    }),
+                    _ => l.string(i, quote, last).map(|(after, _)| after),
+                };
+                match after {
+                    Some(after) => i = after,
+                    None => {
+                        dead.insert(kind, last);
+                        i = quote + run;
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+        if i > from + 1 && (c == b'#' || (c == b'/' && matches!(next, b'/' | b'*'))) {
+            l.texts.push((from..i, true));
+        }
+        if c != b' ' && c != b'\t' {
+            prev = b[i - 1];
+        }
+    }
+    let mut texts = l.texts;
+    texts.sort_by_key(|(r, _)| (r.start, r.end));
+    texts
+}
+
+/// The end of the block comment that starts at `i`, with the ones nested in it.
+fn nested_end(b: &[u8], i: usize) -> Option<usize> {
+    let (mut depth, mut at) = (1usize, i + 2);
+    while at + 1 < b.len() {
+        match &b[at..at + 2] {
+            b"/*" => (depth, at) = (depth + 1, at + 2),
+            b"*/" => {
+                (depth, at) = (depth - 1, at + 2);
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+/// `text` with `ranges` of it (as [`texts`] gives them) blanked, but for line
+/// breaks and, if `quotes`, the quotes that delimit a string: every other byte
+/// is where it was.
+pub(crate) fn blank<'a>(text: &'a str, ranges: &[(Range<usize>, bool)], quotes: bool) -> Cow<'a, str> {
+    if ranges.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let b = text.as_bytes();
+    let mut out = b.to_vec();
+    for (r, comment) in ranges {
+        let Some(part) = out.get_mut(r.clone()) else { continue };
+        part.iter_mut().filter(|c| **c != b'\n').for_each(|c| *c = b' ');
+        for at in [r.start, r.end.saturating_sub(1)] {
+            if quotes && !comment && b.get(at).is_some_and(|c| matches!(c, b'"' | b'\'' | b'`')) {
+                out[at] = b[at];
+            }
+        }
+    }
+    String::from_utf8(out).map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
 /// Text without what stands between the parts of its calls: see [`tight`].
 pub(super) struct Tight<'a> {
     pub(super) text: Cow<'a, str>,
@@ -840,6 +1012,28 @@ impl Quotes {
     pub(super) fn inside(&self, at: usize) -> bool {
         self.turns.partition_point(|t| *t <= at) % 2 == 1
     }
+}
+
+/// `text` with `_` for every bracket and comma in its strings and comments, or
+/// `None` if there is none.
+pub(super) fn without_brackets(lang: Lang, text: &str) -> Option<String> {
+    let b = text.as_bytes();
+    let marks = |c: &u8| matches!(c, b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',');
+    if !b.iter().any(|c| matches!(c, b'"' | b'\'' | b'`' | b'/' | b'#')) || !b.iter().any(marks) {
+        return None;
+    }
+    let mut turns = Vec::new();
+    quoted(lang, b, true, &mut |at, inside| turns.push((at, inside)));
+    let mut out = b.to_vec();
+    let mut changed = false;
+    for (n, (at, inside)) in turns.iter().enumerate() {
+        let end = turns.get(n + 1).map_or(b.len(), |(end, _)| *end).min(b.len());
+        for c in out[(*at).min(end)..end].iter_mut().filter(|c| *inside && marks(c)) {
+            *c = b'_';
+            changed = true;
+        }
+    }
+    changed.then(|| String::from_utf8(out).ok()).flatten()
 }
 
 /// Reads `b` once and calls `turn` with each offset from which on the text is

@@ -64,7 +64,8 @@
 //!   constant-assignment matcher: the value at the call would not be the
 //!   value in the body.
 //! - A Python function with a decorator that is not known to pass its
-//!   arguments on as they are, a JavaScript function that names `arguments`,
+//!   arguments on as they are (one of the standard library, or one of the file
+//!   that only wraps `f(*args, **kwargs)`), a JavaScript function that names `arguments`,
 //!   and any function in a file with names that are spelled in a way that is
 //!   not read (`Syntax::is_respelled`).
 //! - A parameter used in the body other than as a direct argument of a call
@@ -275,7 +276,7 @@ fn slots<'a>(g: Grammar, cx: &Ctx<'a>, params: Node<'_>) -> Vec<Slot<'a>> {
 
 /// How definition `n` with parameters `params` takes a receiver. `None` if a
 /// decorator can change what a call passes on.
-fn receiver(g: Grammar, cx: &Ctx<'_>, n: Node<'_>, params: Node<'_>) -> Option<Receiver> {
+fn receiver(g: Grammar, cx: &Ctx<'_>, n: Node<'_>, params: Node<'_>, passing: &HashSet<&str>) -> Option<Receiver> {
     if g == Grammar::Rust {
         let method = named_children(params).into_iter().any(|p| {
             p.kind() == "self_parameter" || p.child_by_field_name("pattern").is_some_and(|x| p.kind() == "parameter" && x.kind() == "self")
@@ -289,11 +290,15 @@ fn receiver(g: Grammar, cx: &Ctx<'_>, n: Node<'_>, params: Node<'_>) -> Option<R
     let mut around = n.parent();
     if let Some(d) = around.filter(|d| d.kind() == "decorated_definition") {
         for decorator in named_children(d).into_iter().filter(|c| c.kind() == "decorator") {
-            let name = cx.text(decorator).trim_start_matches('@').split('(').next().unwrap_or("").trim();
+            let whole = cx.text(decorator).trim_start_matches('@').trim();
+            if passing.contains(whole) {
+                continue;
+            }
+            let name = whole.split('(').next().unwrap_or("").trim();
             match name.rsplit('.').next().unwrap_or("") {
                 "staticmethod" => kind = Receiver::Static,
                 "classmethod" => kind = Receiver::Class,
-                "abstractmethod" | "override" | "final" | "cache" | "lru_cache" => {}
+                "abstractmethod" | "override" | "final" | "cache" | "lru_cache" | "contextmanager" | "asynccontextmanager" => {}
                 _ => return None,
             }
         }
@@ -301,6 +306,89 @@ fn receiver(g: Grammar, cx: &Ctx<'_>, n: Node<'_>, params: Node<'_>) -> Option<R
     }
     let method = around.is_some_and(|b| b.kind() == "block" && b.parent().is_some_and(|c| c.kind() == "class_definition"));
     Some(if method { kind } else { Receiver::None })
+}
+
+/// The decorators of the file that call what they decorate with the arguments
+/// they are given: one function around `f(*args, **kwargs)`.
+fn passing_decorators<'a>(cx: &Ctx<'a>, defs: &[Node<'_>], bindings: &Bindings) -> HashSet<&'a str> {
+    let mut found: HashMap<&str, bool> = HashMap::new();
+    for n in defs {
+        let Some(name) = n.child_by_field_name("name").map(|x| cx.name(x)) else { continue };
+        let top = n.parent().is_some_and(|p| p.kind() == "module");
+        let once = !found.contains_key(name);
+        found.insert(name, once && top && !bindings.mentions(name) && passes_on(cx, *n));
+    }
+    found.into_iter().filter(|(_, passes)| *passes).map(|(name, _)| name).collect()
+}
+
+fn passes_on(cx: &Ctx<'_>, n: Node<'_>) -> bool {
+    fn field<'t>(n: Node<'t>, name: &str) -> Option<Node<'t>> {
+        n.child_by_field_name(name)
+    }
+    let Some((params, body)) = field(n, "parameters").zip(field(n, "body")) else { return false };
+    let params = named_children(params);
+    let [param] = params.as_slice() else { return false };
+    if param.kind() != "identifier" {
+        return false;
+    }
+    let f = cx.name(*param);
+    // The function in it, which it returns.
+    let mut inner = None;
+    let mut returned = None;
+    for s in named_children(body) {
+        let def = if s.kind() == "decorated_definition" { field(s, "definition") } else { Some(s) };
+        match s.kind() {
+            "function_definition" | "decorated_definition" if inner.is_none() => inner = def.filter(|d| d.kind() == "function_definition"),
+            "return_statement" if returned.is_none() => returned = s.named_child(0).filter(|x| x.kind() == "identifier"),
+            // A docstring.
+            "expression_statement" if s.named_child(0).is_some_and(|x| x.kind() == "string") => {}
+            _ => return false,
+        }
+    }
+    let Some((inner, returned)) = inner.zip(returned) else { return false };
+    if field(inner, "name").map(|x| cx.name(x)) != Some(cx.name(returned)) {
+        return false;
+    }
+    let taken: Vec<&str> = field(inner, "parameters").map(named_children).unwrap_or_default().into_iter().map(|p| cx.text(p)).collect();
+    let [args, kwargs] = taken.as_slice() else { return false };
+    let (Some(list), Some(dict)) = (args.strip_prefix('*'), kwargs.strip_prefix("**")) else { return false };
+    if list.starts_with('*') || [list, dict].contains(&f) {
+        return false;
+    }
+    // Every use of the three names, and that `f` gets both.
+    let mut stack = vec![body];
+    while let Some(x) = stack.pop() {
+        stack.extend(named_children(x));
+        if x.kind() != "identifier" {
+            continue;
+        }
+        let name = cx.name(x);
+        let parent = x.parent();
+        let kind = parent.map_or("", |p| p.kind());
+        let fine = if name == f {
+            match kind {
+                "call" => parent.and_then(|p| field(p, "arguments")).is_some_and(|a| {
+                    let passed: Vec<&str> = named_children(a).into_iter().map(|a| cx.text(a)).collect();
+                    passed == [*args, *kwargs]
+                }),
+                // `f.__name__`, `@wraps(f)`
+                "attribute" => true,
+                "argument_list" => parent.and_then(|p| p.parent()).and_then(|c| c.parent()).is_some_and(|d| d.kind() == "decorator"),
+                _ => false,
+            }
+        } else if name == list {
+            // A tuple cannot be changed, only bound again.
+            matches!(kind, "list_splat_pattern" | "list_splat" | "argument_list" | "interpolation")
+        } else if name == dict {
+            matches!(kind, "dictionary_splat_pattern" | "dictionary_splat" | "interpolation")
+        } else {
+            true
+        };
+        if !fine {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether call `site`, through the receiver, passes the receiver of `def` as
@@ -416,7 +504,7 @@ fn passed_params(cx: &Ctx<'_>, def: &Def<'_, '_>, call: Node<'_>) -> Vec<String>
 fn rebound(g: Grammar, cx: &Ctx<'_>, body: Node<'_>, started: Instant) -> Option<Bindings> {
     let lang = g.lang();
     let mut b = Bindings::default();
-    cx.spec.collect_from_text(cx.text(body), &mut b);
+    let mut inert = Vec::new();
     let mut stack = vec![body];
     let mut visited = 0usize;
     while let Some(n) = stack.pop() {
@@ -426,6 +514,7 @@ fn rebound(g: Grammar, cx: &Ctx<'_>, body: Node<'_>, started: Instant) -> Option
         }
         let kind = n.kind();
         if cx.spec.is_comment(kind) || (cx.spec.is_string(kind) && cx.spec.is_text(n)) {
+            inert.extend(cx.spec.trusts(cx, n).then(|| n.byte_range()));
             continue;
         }
         cx.spec.collect_bindings(cx, n, &mut b);
@@ -435,6 +524,7 @@ fn rebound(g: Grammar, cx: &Ctx<'_>, body: Node<'_>, started: Instant) -> Option
         let mut c = n.walk();
         stack.extend(n.children(&mut c));
     }
+    cx.spec.collect_from_text(&super::engine::code_in(cx.text(body), body.start_byte(), &inert), &mut b);
     Some(b)
 }
 
@@ -572,12 +662,13 @@ pub(super) fn resolve<'t>(
     if def_nodes.is_empty() || calls.is_empty() || bindings.is_unreadable() {
         return Some(out);
     }
+    let passing = if g == Grammar::Python { passing_decorators(cx, def_nodes, bindings) } else { HashSet::new() };
     let mut defs: Vec<Def> = def_nodes
         .iter()
         .filter_map(|n| {
             let (name, params, body) = parts(g, *n)?;
             // Of a name that is defined again, both count below.
-            let receiver = receiver(g, cx, *n, params);
+            let receiver = receiver(g, cx, *n, params, &passing);
             let mut slots = slots(g, cx, params);
             let first = match (slots.first(), receiver) {
                 (Some(Slot::Name(n)), _) => Some(*n),

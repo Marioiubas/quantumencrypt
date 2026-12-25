@@ -106,6 +106,8 @@ fn line_rules_alone_get_these_wrong() {
         (LEGACY, 27, "SHA-256", "cs.hash"),
         (LEGACY, 33, "RSA", "cs.rsa"),
         (BOUNCY, 14, "RSA", "cs.bc.rsa.keygen"),
+        // The size is on a later line.
+        (BOUNCY, 15, "RSA", "cs.bc.rsa.params.unsized"),
         (BOUNCY, 26, "RSA", "cs.bc.signer"),
         (BOUNCY, 26, "SHA-1", "cs.bc.signer"),
         (BOUNCY, 30, "ECDSA", "cs.bc.keypairgen"),

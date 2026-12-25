@@ -46,6 +46,11 @@ impl<'a> Text<'a> {
         self.starts.partition_point(|s| *s <= at) - 1
     }
 
+    /// Where the line with byte `at` starts.
+    pub fn line_start(&self, at: usize) -> usize {
+        self.starts[self.index(at)]
+    }
+
     /// The number of the line with byte `at`.
     pub fn line_no(&self, at: usize) -> usize {
         self.first_line + self.index(at)
@@ -116,6 +121,9 @@ pub(super) struct Statement {
 /// The directives of an nginx configuration that `wanted` names. `known` are
 /// those that no argument is called: one at the start of a line begins a new
 /// directive, even when a `;` or a quote is missing before it.
+///
+/// A quote that a wanted directive stands in may be a stray one, and gives a
+/// statement without a key at that place.
 pub(super) fn nginx(text: &str, wanted: impl Fn(&str) -> bool, known: impl Fn(&str) -> bool) -> Vec<Statement> {
     let b = text.as_bytes();
     let mut out = Vec::new();
@@ -124,6 +132,10 @@ pub(super) fn nginx(text: &str, wanted: impl Fn(&str) -> bool, known: impl Fn(&s
     let mut first_on_line = true;
     // No closing quote follows any more, `'` and `"`.
     let mut unclosed = [false; 2];
+    // In the words of a `content_by_lua_block`, and whether every such block
+    // so far has an end.
+    let (mut lua, mut lua_ends) = (false, true);
+    let mut strays = Vec::new();
     let mut close = |current: &mut Option<Statement>, complete: bool, opens: bool| {
         let Some(mut s) = current.take() else { return };
         if !complete {
@@ -147,12 +159,26 @@ pub(super) fn nginx(text: &str, wanted: impl Fn(&str) -> bool, known: impl Fn(&s
                 expect_key = true;
                 first_on_line = false;
                 i += 1;
+                if std::mem::take(&mut lua) && c == b'{' && lua_ends {
+                    match lua_block_end(text, i) {
+                        Some(end) => i = end,
+                        None => lua_ends = false,
+                    }
+                }
             }
             b'#' => i = text[i..].find('\n').map_or(b.len(), |n| i + n),
             c => {
                 let quoted = matches!(c, b'"' | b'\'').then(|| closing_quote(text, i, &mut unclosed, &known)).flatten();
                 let (from, to, next) = match quoted {
-                    Some(end) => (i + 1, end, end + 1),
+                    Some(end) => {
+                        strays.extend(directive_in(&text[i + 1..end], &wanted).map(|at| Statement {
+                            key: String::new(),
+                            at: i + 1 + at,
+                            args: Vec::new(),
+                            opens: false,
+                        }));
+                        (i + 1, end, end + 1)
+                    }
                     None => {
                         let end = nginx_word_end(b, i);
                         (i, end, end)
@@ -163,6 +189,7 @@ pub(super) fn nginx(text: &str, wanted: impl Fn(&str) -> bool, known: impl Fn(&s
                 if expect_key || restart {
                     close(&mut current, expect_key, false);
                     let key = word.to_ascii_lowercase();
+                    lua = key.ends_with("_by_lua_block");
                     current = wanted(&key).then(|| Statement { key, at: i, args: Vec::new(), opens: false });
                     expect_key = false;
                 } else if let Some(s) = &mut current {
@@ -173,7 +200,70 @@ pub(super) fn nginx(text: &str, wanted: impl Fn(&str) -> bool, known: impl Fn(&s
         }
     }
     close(&mut current, false, false);
+    out.extend(strays);
     out
+}
+
+/// Where the `}` is behind which the Lua code from `from` on ends. nginx does not
+/// read it by its own rules: a quote in a comment there quotes nothing.
+fn lua_block_end(text: &str, from: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    // `[[`, `[==[`: the number of `=`, if one opens at `i`.
+    let long = |i: usize| {
+        let level = b.get(i + 1..)?.iter().take_while(|c| **c == b'=').count();
+        (b[i] == b'[' && b.get(i + 1 + level) == Some(&b'[')).then_some(level)
+    };
+    let close_long = |i: usize, level: usize| {
+        let end = format!("]{}]", "=".repeat(level));
+        let start = i + level + 2;
+        text.get(start..)?.find(&end).map(|n| start + n + end.len())
+    };
+    let mut depth = 0usize;
+    let mut i = from;
+    while i < b.len() {
+        match b[i] {
+            b'{' => depth += 1,
+            b'}' if depth == 0 => return Some(i + 1),
+            b'}' => depth -= 1,
+            b'[' => {
+                if let Some(level) = long(i) {
+                    i = close_long(i, level)?;
+                    continue;
+                }
+            }
+            b'-' if b.get(i + 1) == Some(&b'-') => {
+                i = match b.get(i + 2).and_then(|_| long(i + 2)) {
+                    Some(level) => close_long(i + 2, level)?,
+                    None => i + text[i..].find('\n')?,
+                };
+                continue;
+            }
+            quote @ (b'"' | b'\'') => {
+                i += 1;
+                // Not over the end of a line, as in Lua.
+                while i < b.len() && b[i] != quote && b[i] != b'\n' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where in a quoted text a directive that is wanted stands, if the text is
+/// more than one value.
+fn directive_in(text: &str, wanted: &impl Fn(&str) -> bool) -> Option<usize> {
+    if !text.contains(['\n', ';']) {
+        return None;
+    }
+    let of_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '-' | '.');
+    let mut words = text.split(|c| !of_word(c)).map(|w| (w.as_ptr() as usize - text.as_ptr() as usize, w));
+    // Its value follows; a variable (`$ssl_ciphers`) is no directive.
+    words
+        .find(|(at, w)| w.contains('_') && text[at + w.len()..].starts_with(char::is_whitespace) && wanted(&w.to_ascii_lowercase()))
+        .map(|(at, _)| at)
 }
 
 /// Where the quote at `open` closes. `None` when it does not, or when a

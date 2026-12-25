@@ -3,7 +3,7 @@
 
 use super::Syntax;
 #[cfg(feature = "ast")]
-use super::{Bindings, Ctx, Scope};
+use super::{Bindings, Class, Ctx, Scope};
 use crate::source::Rule;
 #[cfg(feature = "ast")]
 use tree_sitter::{Language, Node};
@@ -15,9 +15,27 @@ pub(super) static JAVA: Java = Java;
 #[cfg(feature = "ast")]
 const MAX_TARGET: usize = 256;
 
+/// The end of the target of `--` or `++` that starts with the `(` at `open`:
+/// its brackets, and the fields and elements taken of what is in them.
+#[cfg(feature = "ast")]
+fn target_end(t: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in t.iter().enumerate().skip(open) {
+        match c {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth = depth.checked_sub(1)?,
+            // `.`, a name and what may stand between them.
+            _ if depth > 0 || c.is_ascii_alphanumeric() || c.is_ascii_whitespace() || matches!(c, b'.' | b'_' | b'$' | 0x80..) => {}
+            _ => return Some(i),
+        }
+    }
+    None
+}
+
 /// Poison the names in every pair of parentheses that something is assigned
 /// to: `(bits) = 1`, `((this.bits)) >>= 1`, `(bits)++`, `--(bits)`. A pair that is
-/// too long to read could hold any name.
+/// too long to read could hold any name. `text` is code: strings and comments
+/// are blanked, or `// ---- (settings)` would take the constants after it.
 #[cfg(feature = "ast")]
 fn parenthesised_targets(text: &str, b: &mut Bindings) {
     let t = text.as_bytes();
@@ -27,6 +45,11 @@ fn parenthesised_targets(text: &str, b: &mut Bindings) {
             b')' => {
                 let rest = &t[space(i + 1)..];
                 let step = rest.starts_with(b"++") || rest.starts_with(b"--");
+                // In `while (n > BITS) --n;` the sign belongs to what follows.
+                let of_next = || {
+                    t.get(space(space(i + 1) + 2)).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'(' | 0x80..))
+                };
+                let step = step && !of_next();
                 let op = [&b">>>"[..], b"<<", b">>", b"+", b"-", b"*", b"/", b"%", b"&", b"|", b"^", b""];
                 let assigned = op.iter().filter_map(|o| rest.strip_prefix(*o)).any(|r| r.starts_with(b"=") && r.get(1) != Some(&b'='));
                 if !step && !assigned {
@@ -45,8 +68,7 @@ fn parenthesised_targets(text: &str, b: &mut Bindings) {
             }
             b'+' | b'-' if t.get(i + 1) == Some(c) && t.get(space(i + 2)) == Some(&b'(') => {
                 let open = space(i + 2);
-                let line = &t[open..(open + MAX_TARGET).min(t.len())];
-                line.iter().position(|c| *c == b';').map(|end| open..open + end)
+                target_end(&t[..(open + MAX_TARGET).min(t.len())], open).map(|end| open..end)
             }
             _ => continue,
         };
@@ -108,6 +130,89 @@ impl Syntax for Java {
             | "switch_block" => Some((n, Scope::Sequence)),
             _ => None,
         }
+    }
+
+    #[cfg(feature = "ast")]
+    fn class<'a>(&self, cx: &Ctx<'a>, n: Node<'_>) -> Option<Class<'a>> {
+        let field = |f: &str| n.child_by_field_name(f);
+        let mut open = false;
+        let mut bases = Vec::new();
+        // `extends A` is around the type, `implements A, B` around a list.
+        fn types(from: Node<'_>) -> Vec<Node<'_>> {
+            let inner = super::engine::named_children(from);
+            inner.into_iter().flat_map(|c| if c.kind() == "type_list" { super::engine::named_children(c) } else { vec![c] }).collect()
+        }
+        let (name, range) = match n.kind() {
+            "class_declaration" | "enum_declaration" | "record_declaration" => {
+                bases.extend(["superclass", "interfaces"].iter().filter_map(|f| field(f)).flat_map(types).map(|t| cx.text(t)));
+                (field("name").map(|x| cx.name(x)), n.byte_range())
+            }
+            "interface_declaration" => {
+                let extends = super::engine::named_children(n).into_iter().filter(|c| c.kind() == "extends_interfaces");
+                bases.extend(extends.flat_map(types).map(|t| cx.text(t)));
+                (field("name").map(|x| cx.name(x)), n.byte_range())
+            }
+            "object_creation_expression" => {
+                let body = super::engine::named_children(n).into_iter().find(|c| c.kind() == "class_body")?;
+                bases.push(cx.text(field("type")?));
+                (None, body.byte_range())
+            }
+            "import_declaration" => {
+                let path = cx.text(n).trim_start_matches("import").trim_end_matches(';').trim();
+                if path.starts_with("java.") || path.starts_with("javax.") {
+                    return None;
+                }
+                open = true;
+                (Some(path.rsplit('.').next().unwrap_or(path).trim()), n.byte_range())
+            }
+            _ => return None,
+        };
+        Some(Class { name, range, bases, open })
+    }
+
+    /// Interfaces and classes of the JDK without constants of their own, but
+    /// for the priorities of `Thread`.
+    fn is_plain_base(&self, name: &str) -> bool {
+        let name = match name.rsplit_once('.') {
+            Some((package, name)) if package.starts_with("java.") || package.starts_with("javax.") => name,
+            Some(_) => return false,
+            None => name,
+        };
+        matches!(
+            name,
+            "Object"
+                | "Runnable"
+                | "Callable"
+                | "Comparator"
+                | "Comparable"
+                | "Supplier"
+                | "Consumer"
+                | "BiConsumer"
+                | "Function"
+                | "BiFunction"
+                | "Predicate"
+                | "BiPredicate"
+                | "UnaryOperator"
+                | "BinaryOperator"
+                | "PrivilegedAction"
+                | "PrivilegedExceptionAction"
+                | "Serializable"
+                | "Cloneable"
+                | "AutoCloseable"
+                | "Closeable"
+                | "Iterable"
+                | "Iterator"
+                | "Thread"
+                | "ThreadLocal"
+                | "TimerTask"
+                | "Exception"
+                | "RuntimeException"
+                | "CallbackHandler"
+                | "TrustManager"
+                | "X509TrustManager"
+                | "KeyManager"
+                | "HostnameVerifier"
+        )
     }
 
     /// A name can hold `\u0041` escapes (JLS 3.3).

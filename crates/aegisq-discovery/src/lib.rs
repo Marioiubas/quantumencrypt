@@ -1068,8 +1068,7 @@ fn scan_bytes_xref(
             session
                 .warn(rel_path, "not every imported name was followed on every line: there are too many, or they stand for too much text");
         }
-        let resolved: std::collections::BTreeSet<usize> = scanned.findings.iter().filter_map(|f| f.location.line).collect();
-        let mut selections = source::dynamic::scan(lang, rel_path, code, analysis.as_ref(), &resolved);
+        let mut selections = source::dynamic::scan(lang, rel_path, code, analysis.as_ref());
         if let Some(n) = &nb {
             for r in &mut selections {
                 r.line = n.lines.get(r.line - 1).copied().unwrap_or(r.line);
