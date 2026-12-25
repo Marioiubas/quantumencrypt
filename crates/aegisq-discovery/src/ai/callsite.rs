@@ -3009,6 +3009,8 @@ let i = Client::with_config(&config);
                 let make = |n| format!("{client}{before}{}{after}{client}", piece.repeat(n));
                 crate::growth::assert_linear(what, size, make, |text| {
                     scan_source(Lang::Python, "a.py", text, None);
+                    // Read only for a file with syntax analysis.
+                    Rebound::of(Lang::Python, text);
                 });
             }
         }
