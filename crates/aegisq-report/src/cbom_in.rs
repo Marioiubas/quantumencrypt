@@ -57,7 +57,7 @@
 //! **Messages name a place** in the CBOM (`components[3]`) and never quote
 //! what stands there.
 
-use crate::cbom::{OccurrenceIdentity, ASSUMPTIONS_PROPERTY, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY};
+use crate::cbom::{OccurrenceIdentity, ASSUMPTIONS_PROPERTY, OCCURRENCE_PROPERTY, POLICY_ORIGIN_PROPERTY, WEAK_VERSIONS_PROPERTY};
 use crate::diff::{FromCbom, InputFormat, OfComponent, Snapshot};
 use crate::json_in::{json_error, Obj};
 use aegisq_core::algorithm::{dh, rsa};
@@ -1504,6 +1504,13 @@ fn exact(all: &[&Component], index: &Index, notes: &mut Vec<String>, from_cbom: 
         if let AssetKind::Protocol(p) = &mut asset {
             // Each of these is a finding of its own in a report of AegisQ.
             p.offered.clear();
+            if let Some(weak) = property(c, WEAK_VERSIONS_PROPERTY) {
+                for v in clean(weak).split(',').map(str::trim).filter(|v| !v.is_empty()) {
+                    if !p.weak_versions.iter().any(|w| w == v) {
+                        p.weak_versions.push(v.to_string());
+                    }
+                }
+            }
         }
         // AegisQ calls the uses it could not classify "unknown": no name.
         let own = primary_algorithm(c, &asset, index).filter(|a| matches!(asset, AssetKind::Algorithm) && a.name != "unknown");

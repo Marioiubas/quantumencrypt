@@ -230,3 +230,42 @@ fn output_that_cannot_be_written_ends_in_status_2() {
         assert_eq!(status.code(), Some(2), "{args:?}");
     }
 }
+
+/// V8-4: one more broken version beside a broken one is worse, in a report
+/// and in the CBOM of the same scan, which lists the versions for it.
+#[test]
+fn a_broken_version_added_to_another_one_is_worse() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |versions: &str, name: &str| {
+        let root = dir.path().join("web");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("nginx.conf"), format!("server {{\n listen 443 ssl;\n ssl_protocols {versions};\n}}\n")).unwrap();
+        for format in ["json", "cbom"] {
+            let out = dir.path().join(format!("{name}.{format}"));
+            let o = aegisq(&["scan", root.to_str().unwrap(), "--subject", "s", "--format", format, "-o", out.to_str().unwrap()]);
+            assert!(out.exists(), "{}", err(&o));
+        }
+    };
+    write("TLSv1.1 TLSv1.2", "one");
+    write("SSLv2 SSLv3 TLSv1 TLSv1.1 TLSv1.2", "four");
+    let old = std::fs::read_to_string(dir.path().join("one.cbom")).unwrap();
+    assert_eq!(old.matches("aegisq:weakVersions").count(), 1);
+    // As written before there was such a property.
+    std::fs::write(dir.path().join("older.cbom"), old.replace("aegisq:weakVersions", "aegisq:other")).unwrap();
+    for (before, after, code) in [
+        ("one.json", "four.json", 1),
+        ("one.cbom", "four.cbom", 1),
+        ("one.json", "four.cbom", 1),
+        ("one.cbom", "four.json", 1),
+        ("one.json", "one.cbom", 0),
+        ("one.cbom", "one.json", 0),
+        ("four.json", "one.cbom", 0),
+        ("four.cbom", "one.cbom", 0),
+        ("older.cbom", "one.cbom", 0),
+        ("older.cbom", "one.json", 0),
+    ] {
+        let path = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
+        let o = aegisq(&["diff", &path(before), &path(after), "--fail-on-new", "info"]);
+        assert_eq!(o.status.code(), Some(code), "{before} {after}: {}{}", String::from_utf8_lossy(&o.stdout), err(&o));
+    }
+}

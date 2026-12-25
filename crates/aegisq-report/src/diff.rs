@@ -672,9 +672,9 @@ fn versions(weak: &[String]) -> BTreeSet<String> {
 /// in what a CBOM says beside the name: a smaller size, fewer bits of
 /// security, or a protocol version that is broken and was not there (GX-4,
 /// V8-4). In a native report these are part of the name, or of the evidence.
-/// The two forms list what is broken in a protocol differently, so that is
-/// compared only between reports of `one_form`.
-fn weaker(before: &AssessedFinding, after: &AssessedFinding, one_form: bool) -> bool {
+/// A CBOM of an older AegisQ does not list what is broken in a protocol: then
+/// nothing is known of it, and what the later one lists is no change.
+fn weaker(before: &AssessedFinding, after: &AssessedFinding) -> bool {
     let size = |a: &Algorithm| -> Option<u64> {
         let digits = a.parameter_set.as_deref()?.trim().trim_start_matches(|c: char| !c.is_ascii_digit());
         digits[..digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len())].parse().ok()
@@ -694,9 +694,9 @@ fn weaker(before: &AssessedFinding, after: &AssessedFinding, one_form: bool) -> 
                     || algorithm(&b.public_key_algorithm, &a.public_key_algorithm)
                     || algorithm(&b.signature_algorithm, &a.signature_algorithm)
             }
-            (AssetKind::Protocol(b), AssetKind::Protocol(a)) if one_form => {
+            (AssetKind::Protocol(b), AssetKind::Protocol(a)) => {
                 let had = versions(&b.weak_versions);
-                versions(&a.weak_versions).iter().any(|v| !had.contains(v))
+                !had.is_empty() && versions(&a.weak_versions).iter().any(|v| !had.contains(v))
             }
             _ => false,
         }
@@ -705,7 +705,7 @@ fn weaker(before: &AssessedFinding, after: &AssessedFinding, one_form: bool) -> 
 /// How a finding that is active in both scans changed: by priority, and at
 /// the same priority by quantum status (a protocol that no longer offers the
 /// hybrid group can stay `low`).
-fn moved(before: &AssessedFinding, after: &AssessedFinding, one_form: bool) -> Change {
+fn moved(before: &AssessedFinding, after: &AssessedFinding) -> Change {
     let ((pb, sb), (pa, sa)) = [before, after].map(|f| (f.assessment.priority, f.assessment.status)).into();
     let worse = |x: QuantumStatus, y: QuantumStatus| x != y && worst_status([x, y]) == x;
     match pa.cmp(&pb) {
@@ -713,7 +713,7 @@ fn moved(before: &AssessedFinding, after: &AssessedFinding, one_form: bool) -> C
         std::cmp::Ordering::Greater => Change::Improved,
         _ if worse(sa, sb) => Change::Worsened,
         _ if worse(sb, sa) => Change::Improved,
-        _ if weaker(before, after, one_form) => Change::Worsened,
+        _ if weaker(before, after) => Change::Worsened,
         _ => Change::Unchanged,
     }
 }
@@ -1031,8 +1031,6 @@ fn side(s: &Snapshot) -> Side {
 /// when `include_unchanged` is set.
 pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Diff {
     let pairs = Pairs::new(before, after);
-    // Two findings of a CBOM always have a component each.
-    let one_form = before.from_cbom.components.is_empty() == after.from_cbom.components.is_empty();
     let (hidden, unclear) = hidden_by_suppression(before, after, &pairs);
     let mut entries = Vec::new();
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -1052,7 +1050,7 @@ pub fn diff(before: &Snapshot, after: &Snapshot, include_unchanged: bool) -> Dif
                 (true, false) => entry(Change::Suppressed, a, Some(b), Some(a)),
                 (false, true) => entry(Change::Unsuppressed, a, Some(b), Some(a)),
                 (false, false) => continue,
-                (true, true) => entry(moved(b, a, one_form), a, Some(b), Some(a)),
+                (true, true) => entry(moved(b, a), a, Some(b), Some(a)),
             },
         };
         *counts.entry(e.change.label().into()).or_default() += 1;
