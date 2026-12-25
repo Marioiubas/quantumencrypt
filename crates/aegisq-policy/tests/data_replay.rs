@@ -164,6 +164,41 @@ fn u10b_10_a_flow_that_decides_no_case_is_listed() {
     assert!(overridden(&cases(&[one, ("b", "parts = [{}]", "outcome = \"allow\"")])).is_empty());
 }
 
+/// V9-4: two flows that ask for the same are not overridden by each other,
+/// whichever is named first, and a limit with the id of a flow is no flow.
+#[test]
+fn v9_4_an_equal_flow_is_not_overridden_and_a_limit_is_not_a_flow() {
+    let overridden = |p: &DataPolicy, expect: &str| -> Vec<String> {
+        let r = run(p, &cases(&[("a", CRM, expect)]), None, None).unwrap();
+        assert!(r.passed, "{:?}", r.cases[0].mismatches);
+        r.coverage.items.into_iter().filter(|i| i.always_overridden).map(|i| i.id).collect()
+    };
+    let allow = |id: &str| flow(id, "categories = [\"pii\"]", "outcome = \"allow\"");
+    let deny = |id: &str| flow(id, "class = [\"confidential\"]", "outcome = \"deny\"");
+    assert!(overridden(&policy("fail-closed", &(allow("a") + &allow("b"))), "outcome = \"allow\"").is_empty());
+    let two = deny("d") + &deny("e") + &allow("a");
+    assert_eq!(overridden(&policy("fail-closed", &two), "outcome = \"deny\""), ["a"]);
+    // No counters are given, so the limit is exceeded; it has the flow's id.
+    let limit = "[[limit]]\nid = \"a\"\nmatch = { destination = [\"m\"] }\nmax_requests = 1\nwindow = \"1h\"\non_exceed = \"deny\"\n";
+    assert_eq!(overridden(&policy("fail-closed", &(allow("a") + limit)), "outcome = \"deny\""), ["a"]);
+    // A limit that only warns is still more than `allow`.
+    let warned = limit.replace("\"a\"", "\"l\"").replace("on_exceed = \"deny\"", "on_exceed = \"warn\"");
+    assert_eq!(overridden(&policy("fail-closed", &(allow("a") + &warned)), "outcome = \"warn\""), ["a"]);
+}
+
+/// V9-6: what stands in for a deny in `transform` mode names the limit that
+/// was exceeded, as the deny did.
+#[test]
+fn v9_6_an_alternative_names_the_limit_that_only_warns() {
+    let flows = flow("d", "class = [\"confidential\"]", "outcome = \"deny\"\ntransformable = true")
+        + &flow("t", "categories = [\"pii\"]", REDACT)
+        + "[[limit]]\nid = \"l\"\nmatch = { destination = [\"m\"] }\nmax_requests = 1\nwindow = \"1h\"\non_exceed = \"warn\"\n";
+    for (mode, outcome) in [("fail-closed", "outcome = \"deny\""), ("transform", "outcome = \"allow-with-transform\", transform = \"redact\"")] {
+        let r = run(&policy(mode, &flows), &cases(&[("a", CRM, outcome)]), None, None).unwrap();
+        assert!(r.passed && r.cases[0].decision.rules.contains(&"l".to_string()), "{mode}: {:?}", r.cases[0]);
+    }
+}
+
 /// U10b-10 (r2-10): in `observe` every request is allowed.
 #[test]
 fn u10b_10_a_case_that_passes_whatever_the_rules_say_has_a_note() {

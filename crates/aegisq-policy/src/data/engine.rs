@@ -353,24 +353,35 @@ impl Kind {
 
 /// The rules, limits, waivers and built-ins one decision used.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Exercised(BTreeSet<(Kind, String)>);
+pub struct Exercised {
+    used: BTreeSet<(Kind, String)>,
+    /// The flows that say what was decided (`would_be`), every one of
+    /// several that say the same (V9-4).
+    decided: BTreeSet<String>,
+}
 
 impl Exercised {
     fn add(&mut self, kind: Kind, id: &str) {
-        self.0.insert((kind, id.to_string()));
+        self.used.insert((kind, id.to_string()));
     }
 
     /// Everything `other` used was used too.
     pub fn extend(&mut self, other: &Exercised) {
-        for x in &other.0 {
-            if !self.0.contains(x) {
-                self.0.insert(x.clone());
+        for x in &other.used {
+            if !self.used.contains(x) {
+                self.used.insert(x.clone());
             }
         }
+        add_names(&mut self.decided, &other.decided);
+    }
+
+    /// Whether flow `id` asked for what was decided, in some decision.
+    pub fn decided(&self, id: &str) -> bool {
+        self.decided.contains(id)
     }
 
     pub fn contains(&self, kind: Kind, id: &str) -> bool {
-        self.0.contains(&(kind, id.to_string()))
+        self.used.contains(&(kind, id.to_string()))
     }
 }
 
@@ -1161,6 +1172,9 @@ struct Stage<'a> {
     leaves: Option<Class>,
     reroute_to: Option<&'a str>,
     rules: Vec<&'a str>,
+    /// The limits among `rules` that were exceeded and changed nothing; what
+    /// stands in for the stage names them too (V9-6).
+    noted: Vec<&'a str>,
     waivers: Vec<&'a str>,
     /// For a deny of [`CLASS_NOT_LOWERED`].
     not_lowered: Unlowered,
@@ -1184,6 +1198,7 @@ impl<'a> Stage<'a> {
             leaves: None,
             reroute_to: None,
             rules,
+            noted: Vec::new(),
             waivers: Vec::new(),
             not_lowered: Unlowered::new(),
             alternative: None,
@@ -1289,6 +1304,9 @@ struct Asked<'a> {
 struct Used<'a> {
     flows: FlowSet,
     others: BTreeSet<(Kind, &'a str)>,
+    /// For each stage, what its flows and their waivers come to, with the
+    /// flows that say so.
+    stands: Vec<(Outcome, FlowSet)>,
 }
 
 /// One policy judging the request at one class.
@@ -1310,7 +1328,7 @@ struct Ctx<'a> {
 impl<'a> Ctx<'a> {
     fn new(asked: &'a Asked<'a>, f: &'a Facts, class: Class, waive: bool) -> Self {
         let Layer { p, index, .. } = &asked.layers[asked.layer];
-        let used = Used { flows: FlowSet::none(index.flows.len()), others: BTreeSet::new() };
+        let used = Used { flows: FlowSet::none(index.flows.len()), others: BTreeSet::new(), stands: Vec::new() };
         Ctx { asked, p, index, f, r: &asked.r, class, waive, used, kept: Vec::new() }
     }
 
@@ -1694,6 +1712,10 @@ impl<'a> Ctx<'a> {
             st.clear_effects();
             st.outcome = g;
         }
+        if let Some(top) = matched.iter().map(|m| m.outcome).max_by_key(|o| o.restrictiveness()) {
+            let same = self.set(matched.iter().filter(|m| m.outcome == top));
+            self.used.stands.push((if grant.is_some() { st.outcome } else { top }, same));
+        }
 
         // Velocity limits.
         let p = self.p;
@@ -1743,6 +1765,7 @@ impl<'a> Ctx<'a> {
                 st.deny_first(REROUTE_FAILED);
             } else {
                 st.rules.push(&l.id);
+                st.noted.push(&l.id);
             }
         }
         add_ids(&mut st.waivers, kept);
@@ -1762,7 +1785,10 @@ impl<'a> Ctx<'a> {
         if self.killed(target) || self.f.unreachable.iter().any(|u| u == target) || t.tee == Tee::Required {
             return None;
         }
+        let before = self.used.stands.len();
         let st = self.stage(t);
+        // What the target allows is what lets the reroute stand.
+        self.used.stands[before..].iter_mut().for_each(|(o, _)| *o = Outcome::Reroute);
         (!matches!(st.outcome, Outcome::Deny | Outcome::Reroute)).then_some(st)
     }
 }
@@ -2027,6 +2053,7 @@ impl<'a> Cells<'a> {
             Mode::Transform => match (st.replaceable, st.alternative.take()) {
                 (true, Some(mut alt)) => {
                     add_ids(&mut alt.waivers, st.waivers);
+                    add_ids(&mut alt.rules, st.noted);
                     self.settle(i, *alt)
                 }
                 _ => st,
@@ -2298,6 +2325,9 @@ impl<'a> Engine<'a> {
         for c in &cells.cells {
             c.cx.used.flows.iter().for_each(|i| exercised.add(Kind::Flow, &c.cx.index.flows[i].id));
             c.cx.used.others.iter().for_each(|(k, id)| exercised.add(*k, id));
+            for i in c.cx.used.stands.iter().filter(|(o, _)| *o == all.draft.would_be).flat_map(|(_, s)| s.iter()) {
+                exercised.decided.insert(c.cx.index.flows[i].id.clone());
+            }
         }
         mode_waivers.iter().for_each(|w| exercised.add(Kind::Waiver, w));
         if all.conflict {
