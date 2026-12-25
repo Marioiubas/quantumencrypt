@@ -61,7 +61,7 @@ use crate::cbom::{OccurrenceIdentity, ASSUMPTIONS_PROPERTY, OCCURRENCE_PROPERTY,
 use crate::diff::{FromCbom, InputFormat, Snapshot};
 use crate::json_in::{json_error, Obj};
 use aegisq_core::algorithm::{dh, rsa};
-use aegisq_core::recognised::{oid_algorithms, recognised};
+use aegisq_core::recognised::{named, oid_algorithms, recognised};
 use aegisq_core::untrusted::{is_unsafe_char, safe_name, MAX_NAME};
 use aegisq_core::{
     fingerprint, identify_all, Algorithm, AssetKind, CertificateInfo, Confidence, Family, Finding, KeyMaterialKind, LibraryInfo, Location,
@@ -626,7 +626,7 @@ fn algorithm_of(c: &Component) -> Algorithm {
     let props = crypto.and_then(|p| p.algorithm.as_ref());
     let oid = crypto.and_then(|p| clean_opt(&p.oid));
     let head: String = name.chars().take(MAX_CLASSIFIED_CHARS).collect();
-    let named = identify_all(&head);
+    let named = named(&head);
     let by_oid = oid.as_deref().map(|o| oid_algorithms(o.trim()));
     let unknown_oid = matches!(by_oid, Some(None));
     let by_oid = by_oid.flatten().unwrap_or_default();
