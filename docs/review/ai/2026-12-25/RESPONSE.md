@@ -6,6 +6,7 @@ The changes made the seventh candidate, together with the process for the C pars
 
 ## Open
 
+- **Corrected later the same day.** The next review found that V3-3, V3-5, V11-2, V11-3 and V11-8 were fixed in part only, which this list left out, and that the answers on V4-2, V4-6, V5-2, V5-3, V7-5, V8-4, V9-4 and V10-1 said more than was done. What became of each is in [its answer](../2026-12-25-cfbac69/RESPONSE.md#what-the-answer-of-2026-12-25-left-out-or-got-wrong).
 - **U4-F1, U4-F2, U4-F3 and EXT-F3 are not fixed here.** They concern published software of others, and their details stay out of this repository. A small crafted `.tf` file can still keep a scan busy. For the problems of the C parsers (U2b-4 of the review before) the parser process is the answer: such a file no longer ends the scan or takes all memory, and it makes the scan incomplete.
 - **V5-5 is not fixed.** A program whose standard output is closed cannot tell without unsafe code, which AegisQ forbids. It is written down in docs/design/signing.md. The exit status is right in that case.
 - **V5-3:** of a signed file in JSON Lines, `verify` looks at the first line only.
