@@ -28,6 +28,10 @@ pub mod recognised;
 pub mod sizes;
 pub mod untrusted;
 
+#[cfg(test)]
+#[path = "../../../testing/growth.rs"]
+mod growth;
+
 pub use ai::{AiAsset, AiEndpoint, AiKind, AiRoute, McpTransport};
 pub use algorithm::{identify, identify_all, Algorithm, Family, Primitive, QuantumStatus};
 pub use finding::{

@@ -20,6 +20,10 @@ pub mod mosca;
 pub mod risk;
 pub mod rules;
 
+#[cfg(test)]
+#[path = "../../../testing/growth.rs"]
+mod growth;
+
 pub use config::{Policy, Scope, Thresholds};
 pub use evidence::{DeclaredScope, EvidenceCoverage, PolicyOrigin};
 pub use risk::{assess, assess_all, assign_fingerprints, worst_status, AssessedFinding, Assessment, Priority};

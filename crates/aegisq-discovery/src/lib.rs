@@ -46,6 +46,10 @@ pub mod source;
 pub mod suppress;
 mod walk;
 
+#[cfg(test)]
+#[path = "../../../testing/growth.rs"]
+mod growth;
+
 use aegisq_core::{AssetKind, Finding};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Serialize;

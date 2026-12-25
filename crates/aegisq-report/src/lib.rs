@@ -38,6 +38,10 @@ pub mod sarif;
 pub mod schema;
 pub mod text;
 
+#[cfg(test)]
+#[path = "../../../testing/growth.rs"]
+mod growth;
+
 pub use json_in::json_error;
 
 use aegisq_core::untrusted::{json_document, safe_message, safe_text, safe_warning, MAX_MESSAGE};
