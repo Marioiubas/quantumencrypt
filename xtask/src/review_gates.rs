@@ -179,6 +179,7 @@ pub const GATED: &[Gated] = &[
         why: "CBOM reader for diff and policy check; key-material values never read",
     },
     Gated { gate: "G-SEC", path: "crates/aegisq-policy/src/rules.rs", why: "policy rule parser and the private-key waiver invariant" },
+    Gated { gate: "G-SEC", path: "crates/aegisq-policy/src/beside.rs", why: "what a CBOM says beside the name of an algorithm" },
     Gated {
         gate: "G-SEC",
         path: "crates/aegisq-policy/src/evidence.rs",
@@ -210,6 +211,7 @@ pub const GATED: &[Gated] = &[
         why: "policy test fixture parser: caps, credential-shape refusal",
     },
     Gated { gate: "G-SEC", path: "crates/aegisq-policy/src/data/replay.rs", why: "policy test replay: coverage, baseline loosening gate" },
+    Gated { gate: "G-CRYPTO", path: "crates/aegisq-policy/src/document.rs", why: "which kind of report a signed JSON document is" },
     Gated {
         gate: "G-CRYPTO",
         path: "crates/aegisq-core/src/one_reading.rs",

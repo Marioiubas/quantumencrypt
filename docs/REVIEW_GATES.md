@@ -85,6 +85,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-bench/src/providers/external.rs` | The out-of-process provider protocol: the child process started by `bench kat --provider-cmd` and the parser of its responses (T29) |
 | `G-SEC` | `crates/aegisq-report/src/cbom_in.rs` | The CBOM reader behind CBOM input to `aegisq diff` and `aegisq policy check`, including the rule that key-material values are never read (T27) |
 | `G-SEC` | `crates/aegisq-policy/src/rules.rs` | The policy rule parser behind `aegisq policy check`, and the invariant that no rule can waive a private-key finding (T26) |
+| `G-SEC` | `crates/aegisq-policy/src/beside.rs` | What a CBOM of another tool says beside the name of an algorithm (size, curve, mode): what a deny rule sees and what a waiver has to name (T26, T27) |
 | `G-SEC` | `crates/aegisq-policy/src/evidence.rs` | What a report says about its own completeness and the origin of its assumptions, on which `diff --fail-on-new` and `policy check` decide (T12, T26) |
 | `G-SEC` | `crates/aegisq-policy/src/data/format.rs` | The parser of the unified data-policy document and waiver file (`experimental-data-policy`): unknown keys, caps, exact hosts, and the refusal of waivers in project files (T37) |
 | `G-SEC` | `crates/aegisq-policy/src/data/resolve.rs` | The resolver behind `aegisq policy resolve` (`experimental-data-policy`): the closed list of changes a project may make, the merge into the effective policy, and the outcome-based check that a project only tightens its org (T40) |
@@ -93,6 +94,7 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-policy/src/data/fixture.rs` | The fixture parser of `aegisq policy test`: untrusted TOML with size and count caps, and the credential-shape check that refuses a fixture carrying real secrets without quoting them (T42) |
 | `G-SEC` | `crates/aegisq-policy/src/data/replay.rs` | The replay and baseline comparison of `aegisq policy test`: case results, coverage, and the loosening gate of `--fail-on-change` (T42) |
 | `G-CRYPTO` | `crates/aegisq-core/src/one_reading.rs` | Whether a JSON document that somebody signed has one reading: repeated keys and keys that differ only in case (T28). Provider answers and vector sets use it too (T19) |
+| `G-CRYPTO` | `crates/aegisq-policy/src/document.rs` | Which kind of report a JSON document is, asked by `attest`, `verify`, `diff` and `policy check` alike, so that the check of a signed report reads what the reader reads (T27, T28) |
 | `G-CRYPTO` | `crates/aegisq-report/src/attest.rs` | In-toto statements over reports, SSHSIG signature verification through `ssh-key`, and the allowed-signers parser (`experimental-signing`, T28) |
 | `G-CRYPTO` | `crates/aegisq-cli/src/cmd/attest.rs` | `aegisq attest`, `aegisq verify` and the check behind `diff --require-signed`: which bytes are verified and which failures exit 1 or 2 (`experimental-signing`, T28) |
 
