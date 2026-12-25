@@ -1,0 +1,94 @@
+# Words and characters for every fuzz target (libFuzzer dictionary format).
+# `cargo xtask fuzz-ledger run` passes this file, so a campaign uses it.
+#
+# The mutations change bytes, and hardly ever make a character of several
+# bytes next to a word that a rule looks for. Two panics were there, each
+# found by reading and not by fuzzing.
+
+# Characters of several bytes: white space, letters, a mark, a symbol.
+"\xc2\xa0"
+"\xc2\x85"
+"\xe2\x80\x83"
+"\xe3\x80\x80"
+"\xc3\xa9"
+"\xe2\x82\xac"
+"\xef\xbf\xbd"
+"\xf0\x9f\x94\x91"
+"\xef\xbb\xbf"
+
+# Forms that the redaction of evidence reads.
+"@tcp("
+"@unix("
+"@udp("
+"://u:p@h/"
+"u:p@tcp(h)/d"
+"password="
+"passwd"
+"secret:"
+"token"
+"Bearer "
+"-----BEGIN "
+"PRIVATE KEY-----"
+"\\u0041"
+"\\x41"
+"IDENTIFIED BY '"
+
+# Strings, comments and brackets of the languages read.
+"\"\"\""
+"'''"
+"`"
+"/*"
+"*/"
+"//"
+"#"
+"${"
+"f\"{"
+"@\""
+"\\\x0a"
+"=>"
+":="
+"::"
+"<<EOF\x0a"
+"#!/usr/bin/env python3\x0a"
+
+# Calls and names that the rules look for.
+"import "
+"from "
+"require('crypto')"
+"md5("
+"sha1("
+"hashlib.new("
+"getInstance("
+"createHash("
+"new RSA"
+"RSA.Create("
+"generate_private_key("
+"key_size=1024"
+"RSA"
+"SHA-1"
+"AES-128-ECB"
+"DES"
+"secp256k1"
+"ssl_ciphers "
+"KexAlgorithms "
+"aegisq:ignore "
+
+# AI rules.
+"base_url="
+"https://api.openai.com/v1"
+"OpenAI("
+"\"mcpServers\":"
+"mcp-remote"
+"OPENAI_API_KEY="
+"gpt-4o"
+
+# Keys as JSON, Terraform.
+"\"kty\":"
+"\"d\":"
+"\"oct\""
+"resource \""
+"local."
+"module."
+"var."
+"for_each"
+"jsondecode("

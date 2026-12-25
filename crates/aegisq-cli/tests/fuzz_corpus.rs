@@ -122,6 +122,8 @@ fn targets() -> Vec<Target> {
         target("dotenv", "aegisq_discovery::fuzz::fuzz_dotenv", Some(discovery::fuzz_dotenv)),
         target("ai_endpoint_url", "aegisq_discovery::fuzz::fuzz_ai_endpoint_url", Some(discovery::fuzz_ai_endpoint_url)),
         target("mcp_config", "aegisq_discovery::fuzz::fuzz_mcp_config", Some(discovery::fuzz_mcp_config)),
+        target("scan_file", "aegisq_discovery::fuzz::fuzz_scan_file", Some(discovery::fuzz_scan_file)),
+        target("redact", "aegisq_discovery::fuzz::fuzz_redact", Some(discovery::fuzz_redact)),
     ]
 }
 

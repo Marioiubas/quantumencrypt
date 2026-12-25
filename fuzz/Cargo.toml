@@ -302,3 +302,17 @@ path = "fuzz_targets/mcp_config.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "scan_file"
+path = "fuzz_targets/scan_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "redact"
+path = "fuzz_targets/redact.rs"
+test = false
+doc = false
+bench = false

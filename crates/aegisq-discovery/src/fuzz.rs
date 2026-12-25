@@ -12,7 +12,9 @@
 //! `fuzz_ast_rust` for Rust, `fuzz_ast_python`, `fuzz_ast_java` and
 //! `fuzz_ast_go` for those three, and `fuzz_ast_wrappers` for every parsed
 //! grammar with wrapper inputs. `fuzz_ast_answer` reads what the parser
-//! process may send back (`ast::process`), and runs no grammar. The others run line rules only.
+//! process may send back (`ast::process`), and runs no grammar. `fuzz_scan_file`
+//! takes one file through the whole scan, `fuzz_redact` text through the rules
+//! that mask it. The others run line rules only.
 
 use crate::{ast, binary, deps, material, protocols, suppress, ScanStats};
 use aegisq_core::{AssetKind, Finding, KeyMaterialKind, Location, Usage};
@@ -448,6 +450,115 @@ pub fn fuzz_ast_answer(data: &[u8]) {
         assert!(a.location.line.is_none_or(|l| (1..=rows).contains(&l)), "asset outside the file: {:?}", a.location.line);
     }
     assert!(stats.syntax_analysed + stats.syntax_fallbacks <= 1);
+}
+
+/// The rules that keep secrets and unsafe characters of a file out of every
+/// report (`aegisq_core::untrusted`), and the reader of algorithm names, on
+/// the bytes alone. Every other target reaches them only through a finding,
+/// which most inputs do not have. The first byte says where the excerpt
+/// starts, in 1/256 of the text.
+pub fn fuzz_redact(data: &[u8]) {
+    use aegisq_core::untrusted;
+    let Some((&at, rest)) = data.split_first() else { return };
+    let text = String::from_utf8_lossy(rest);
+    let start = text.len() * usize::from(at) / 256;
+    let check = |e: &str| {
+        assert!(e.chars().count() <= untrusted::MAX_EXCERPT, "a long excerpt: {e:?}");
+        assert!(!e.chars().any(untrusted::is_unsafe_char), "an unsafe character in {e:?}");
+        assert_eq!(unredacted(e), None, "not redacted: {e:?}");
+    };
+    check(&untrusted::redact(&text));
+    check(&untrusted::redact_from(&text, start));
+    let context = untrusted::Context::new(&text);
+    let mut origin = 0;
+    for line in text.split_inclusive('\n').take(16) {
+        check(&context.redact(line, origin, 0));
+        origin += line.len();
+    }
+    for shown in [untrusted::safe_name(&text), untrusted::safe_message(&text), untrusted::safe_warning(&text)] {
+        assert!(!shown.chars().any(untrusted::is_unsafe_char), "an unsafe character in {shown:?}");
+    }
+    untrusted::mask_secrets(&text);
+    untrusted::markdown_text(&text);
+    untrusted::markdown_code(&text);
+    untrusted::is_algorithm_text(&text);
+    aegisq_core::algorithm::identify_all(&text);
+}
+
+/// File names `fuzz_scan_file` picks from: every language with rules, one
+/// without, and each kind of configuration, manifest and key file. No
+/// Terraform: `fuzz_hcl` reads that.
+const SCAN_FILES: &[&str] = &[
+    "fuzz.py",
+    "Fuzz.java",
+    "fuzz.go",
+    "fuzz.ts",
+    "fuzz.js",
+    "Fuzz.cs",
+    "fuzz.rs",
+    "fuzz.c",
+    "fuzz.rb",
+    "fuzz.php",
+    "Fuzz.sol",
+    "Fuzz.kt",
+    "fuzz.ipynb",
+    "fuzz.sh",
+    "fuzz",
+    "sshd_config",
+    "nginx.conf",
+    "fuzz.yaml",
+    "fuzz.json",
+    "mcp.json",
+    ".env",
+    "fuzz.txt",
+    "package.json",
+    "pom.xml",
+    "requirements.txt",
+    "authorized_keys",
+    "fuzz.pem",
+    "fuzz.key",
+];
+
+/// What the scan says when it caught a fault of its own in one file.
+const OWN_FAULT: &str = "a fault in AegisQ";
+
+/// One file through everything a scan does with it: the kind by its name,
+/// syntax analysis, line rules, imports, calls that take the name at run
+/// time, evidence and its redaction, the AI rules, manifests, configurations,
+/// keys and suppressions. The first byte picks the name. The other targets
+/// call one parser each, and what stands between them had none: both panics
+/// of the seventh candidate, and one and an endless evidence text of the
+/// eighth, were there.
+///
+/// The scan catches a panic in one file, so that it does not lose the
+/// others. Here such a panic fails (`OWN_FAULT`).
+pub fn fuzz_scan_file(data: &[u8]) {
+    let Some((&pick, src)) = data.split_first() else { return };
+    let name = SCAN_FILES[pick as usize % SCAN_FILES.len()];
+    // `fuzz_jar` covers files that are read as an artefact.
+    if binary::archive::holds_zip(src) || binary::jar::key_store(name, src).is_some() || src.starts_with(b"\xca\xfe\xba\xbe") {
+        return;
+    }
+    let mut session = binary::Session::new(NOW, true, JAR_LIMITS);
+    session.honor_suppressions = true;
+    session.ai = true;
+    let mut stats = ScanStats::default();
+    let findings = crate::scan_bytes_in(name, src, &mut stats, &mut session);
+    for w in &session.warnings {
+        assert!(!w.contains(OWN_FAULT), "a caught panic: {w}");
+        assert!(!w.chars().any(char::is_control), "control character in a warning: {w:?}");
+    }
+    check_findings(&findings);
+    let rows = crate::file_text(name, src).split('\n').count();
+    for f in &findings {
+        assert!(f.location.line.is_none_or(|l| (1..=rows).contains(&l)), "finding outside the file: {:?}", f.location.line);
+        let private = matches!(f.asset, AssetKind::KeyMaterial { kind: KeyMaterialKind::PrivateKey, .. });
+        assert!(!private || f.suppressed.is_none(), "a private-key finding was suppressed");
+    }
+    for a in &session.ai_assets {
+        assert!(a.location.line.is_none_or(|l| (1..=rows).contains(&l)), "asset outside the file: {:?}", a.location.line);
+        assert!(!a.evidence.chars().any(char::is_control) && a.evidence.chars().count() <= 160, "evidence {:?}", a.evidence);
+    }
 }
 
 /// Every resolved value of a rendered line is text of the file, never made
@@ -945,6 +1056,30 @@ pub fn fuzz_mcp_config(data: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redact_takes_any_place_in_a_text() {
+        let text = "a = f(password='pw-1', \u{e9} \"0123456789abcdef01\")\n\u{3000}# -k x\n".as_bytes();
+        for at in 0..=255 {
+            fuzz_redact(&[&[at], text].concat());
+        }
+        fuzz_redact(b"");
+        fuzz_redact(b"\x80");
+        fuzz_redact(b"\x80\xff\xfe");
+    }
+
+    /// Every name of `SCAN_FILES`, with text that most rules read.
+    #[test]
+    fn scan_file_takes_every_kind_of_file() {
+        let text = "import hashlib\nh = hashlib.md5(b'x')  # aegisq:ignore cache\nCiphers aes128-cbc\nOPENAI_API_KEY=x\n\u{e9}\u{3000}\n";
+        for pick in 0..SCAN_FILES.len() as u8 {
+            fuzz_scan_file(&[&[pick], text.as_bytes()].concat());
+        }
+        fuzz_scan_file(b"");
+        fuzz_scan_file(b"\x00");
+        // A file that is read as an artefact is left to `fuzz_jar`.
+        fuzz_scan_file(b"\x00\xca\xfe\xba\xbe\0\0\0\x34");
+    }
 
     #[test]
     fn hcl_checks_real_input_and_catches_a_value_outside_the_allow_list() {

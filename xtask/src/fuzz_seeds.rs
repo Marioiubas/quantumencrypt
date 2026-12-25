@@ -36,6 +36,38 @@ const TS_FILES: [&str; 3] = ["fuzz.ts", "fuzz.tsx", "fuzz.js"];
 /// Must match WRAPPER_FILES in crates/aegisq-discovery/src/fuzz.rs: the first
 /// byte of ast_wrappers inputs picks the grammar.
 const WRAPPER_FILES: [&str; 8] = ["fuzz.py", "Fuzz.java", "fuzz.go", "fuzz.ts", "fuzz.tsx", "fuzz.js", "Fuzz.cs", "fuzz.rs"];
+/// Must match SCAN_FILES in crates/aegisq-discovery/src/fuzz.rs: the first
+/// byte of scan_file inputs picks the file's name.
+const SCAN_FILES: [&str; 28] = [
+    "fuzz.py",
+    "Fuzz.java",
+    "fuzz.go",
+    "fuzz.ts",
+    "fuzz.js",
+    "Fuzz.cs",
+    "fuzz.rs",
+    "fuzz.c",
+    "fuzz.rb",
+    "fuzz.php",
+    "Fuzz.sol",
+    "Fuzz.kt",
+    "fuzz.ipynb",
+    "fuzz.sh",
+    "fuzz",
+    "sshd_config",
+    "nginx.conf",
+    "fuzz.yaml",
+    "fuzz.json",
+    "mcp.json",
+    ".env",
+    "fuzz.txt",
+    "package.json",
+    "pom.xml",
+    "requirements.txt",
+    "authorized_keys",
+    "fuzz.pem",
+    "fuzz.key",
+];
 
 type R<T> = Result<T, String>;
 
@@ -979,6 +1011,57 @@ fn seed(w: &mut Seeds) -> R<()> {
         b"\x05{\"mcpServers\": {\"r\": {\"type\": \"http\", \"url\": \"https://mcp.example.com/sse\", \
           \"headers\": {\"Authorization\": \"Bearer ${input:token}\", \"X-Api-Key\": \"literal-key-1\"}}}}",
     )?;
+
+    // One file through the whole scan: first byte = index into SCAN_FILES.
+    for (kind, name, rel) in [
+        ("fuzz.py", "archive.py", "examples/simulated-bank/services/archive/archive.py"),
+        ("Fuzz.java", "PaymentSigner.java", "examples/simulated-bank/services/payments/src/main/java/bank/payments/PaymentSigner.java"),
+        ("fuzz.go", "gateway.go", "examples/simulated-bank/services/interbank/gateway.go"),
+        ("fuzz.ts", "signer.ts", "examples/simulated-bank/services/custody/src/signer.ts"),
+        ("sshd_config", "sshd_config", "examples/simulated-bank/infra/ssh/sshd_config"),
+        ("requirements.txt", "requirements.txt", "examples/simulated-bank/requirements.txt"),
+    ] {
+        let data = w.read(rel)?;
+        w.write("scan_file", name, &cat(&[&[idx(&SCAN_FILES, kind)], &data]))?;
+    }
+    for (kind, name, text) in [
+        ("Fuzz.cs", "rsa.cs", "class K { void F() { var k = RSA.Create(1024); var m = MD5.Create(); } }\n"),
+        ("fuzz.rs", "keys.rs", "use md5::Md5;\nfn f() { let h = Md5::new(); let k = RsaPrivateKey::new(&mut rng, 1024); }\n"),
+        ("fuzz.js", "hash.js", "const c = require('crypto');\nconst h = c.createHash('md5');\nconst k = c.createHash(name);\n"),
+        ("fuzz.c", "evp.c", "#include <openssl/evp.h>\nvoid f(void) { EVP_MD_CTX *c; EVP_DigestInit(c, EVP_md5()); RSA_generate_key_ex(r, 1024, e, 0); }\n"),
+        ("fuzz.rb", "digest.rb", "require 'openssl'\nd = OpenSSL::Digest.new('MD5')\nk = OpenSSL::PKey::RSA.new(1024)\n"),
+        ("fuzz.php", "hash.php", "<?php\n$h = hash('md5', $x);\n$c = openssl_encrypt($d, 'des-ede3-cbc', $k);\n"),
+        ("Fuzz.sol", "recover.sol", "contract C { function f() public { address a = ecrecover(h, v, r, s); } }\n"),
+        ("Fuzz.kt", "cipher.kt", "val c = Cipher.getInstance(\"DES/ECB/PKCS5Padding\")\nval d = MessageDigest.getInstance(name)\n"),
+        ("fuzz.ipynb", "cells.ipynb", "{\"cells\": [{\"cell_type\": \"code\", \"source\": [\"import hashlib\\n\", \"hashlib.md5(b'x')\\n\"], \"outputs\": []}], \"metadata\": {\"language_info\": {\"name\": \"python\"}}, \"nbformat\": 4}\n"),
+        ("fuzz.sh", "openssl.sh", "openssl genrsa -out k.pem 1024\nssh -oCiphers=aes128-cbc host\n"),
+        ("fuzz", "shebang", "#!/usr/bin/env python3\nimport hashlib\nhashlib.new('md5', b'x')\n"),
+        ("nginx.conf", "nginx.conf", "server { ssl_protocols TLSv1 TLSv1.2; ssl_ciphers RC4-SHA:AES128-SHA; }\n"),
+        ("fuzz.yaml", "keys.yaml", "dsn: \"user:EXAMPLE-ONLY@tcp(db:3306)/app\"\nbase_url: https://api.openai.com/v1\nmodel: gpt-4o\n"),
+        ("fuzz.json", "jwk.json", "{\"keys\": [{\"kty\": \"RSA\", \"n\": \"AQAB\", \"e\": \"AQAB\", \"alg\": \"RS256\"}]}\n"),
+        ("mcp.json", "mcp.json", "{\"mcpServers\": {\"a\": {\"command\": \"npx\", \"args\": [\"-y\", \"mcp-remote\", \"https://mcp.example.com/sse\"]}}}\n"),
+        (".env", "env", "OPENAI_API_KEY=EXAMPLE-ONLY\nDATABASE_URL=postgres://u:EXAMPLE-ONLY@db/app\n"),
+        ("package.json", "package.json", "{\"dependencies\": {\"openai\": \"^4.0.0\", \"node-forge\": \"^1.3.1\"}}\n"),
+    ] {
+        w.write("scan_file", name, &cat(&[&[idx(&SCAN_FILES, kind)], text.as_bytes()]))?;
+    }
+
+    // Text for the masking rules: first byte = where the excerpt starts. The
+    // secrets are not secrets.
+    for (name, text) in [
+        ("assignment", "password = \"EXAMPLE-ONLY-1\"; h = md5(x)\n"),
+        ("call", "k = hmac.new(b\"EXAMPLE-ONLY-1\", msg, hashlib.sha256)\n"),
+        ("url", "db = \"postgres://user:EXAMPLE-ONLY-1@db.example/app?sslmode=off&token=EXAMPLE-ONLY-2\"\n"),
+        ("dsn", "dsn := \"user:EXAMPLE-ONLY-1@tcp(db:3306)/app\"\n"),
+        ("command", "openssl enc -aes-256-cbc -k EXAMPLE-ONLY-1 -in f; curl -u user:EXAMPLE-ONLY-2 https://h/\n"),
+        ("header", "curl -H 'Authorization: Bearer EXAMPLE-ONLY-1' https://h/\n"),
+        ("json", "{\"kty\": \"oct\", \"k\": \"EXAMPLE-ONLY-1\", \"alg\": \"HS256\"}\n"),
+        ("sql", "CREATE USER a IDENTIFIED BY 'EXAMPLE-ONLY-1';\n"),
+        ("run", "x = SHA1(0123456789abcdef0123) + \"q7Xz2LpV9m/Kd4RtYb8W+sNc3HfJg6Z\"\n"),
+        ("suites", "ssl_ciphers ECDHE-RSA-AES128-GCM-SHA256:DES-CBC3-SHA:!aNULL; # \u{e9}\u{20ac}\n"),
+    ] {
+        w.write("redact", name, &cat(&[&[0], text.as_bytes()]))?;
+    }
     Ok(())
 }
 

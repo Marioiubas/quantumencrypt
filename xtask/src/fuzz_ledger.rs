@@ -366,6 +366,13 @@ struct RunArgs {
     targets: Vec<String>,
 }
 
+/// An input that takes longer than this is a crash. The slowest inputs known
+/// take a few seconds in a build with AddressSanitizer.
+const INPUT_SECONDS: u32 = 60;
+/// One allocation larger than this is a crash: no reader needs one, since the
+/// largest input is far smaller. libFuzzer also ends a run that uses 2048 MB.
+const ALLOCATION_MB: u32 = 256;
+
 fn fuzz_one(target: &str, a: &RunArgs, root: &Path, rev: &str) -> Result<Value, String> {
     let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let grown = a.out.join("corpus").join(target);
@@ -376,6 +383,9 @@ fn fuzz_one(target: &str, a: &RunArgs, root: &Path, rev: &str) -> Result<Value, 
         format!("-max_total_time={}", a.seconds),
         "-print_final_stats=1".to_string(),
         format!("-artifact_prefix={}/", artifacts.display()),
+        format!("-dict={}", root.join("fuzz").join("aegisq.dict").display()),
+        format!("-timeout={INPUT_SECONDS}"),
+        format!("-malloc_limit_mb={ALLOCATION_MB}"),
     ];
     let corpora = [grown.display().to_string(), root.join("fuzz").join("corpus").join(target).display().to_string()];
     let mut cmd = match &a.bin_dir {
@@ -895,6 +905,9 @@ mod tests {
         let argv = std::fs::read_to_string(bins.join("jar.argv")).unwrap();
         let argv: Vec<&str> = argv.lines().collect();
         assert!(argv.contains(&"-max_total_time=7"));
+        assert!(argv.contains(&"-timeout=60") && argv.contains(&"-malloc_limit_mb=256"), "{argv:?}");
+        let dict = argv.iter().find_map(|a| a.strip_prefix("-dict=")).expect("a dictionary");
+        assert!(std::fs::read_to_string(dict).unwrap().contains("@tcp("), "{dict}");
         let corpora: Vec<&str> = argv.iter().copied().filter(|a| !a.starts_with('-')).collect();
         let want = [out.join("corpus/jar").display().to_string(), root.join("fuzz/corpus/jar").display().to_string()];
         assert_eq!(corpora, want.iter().map(String::as_str).collect::<Vec<_>>());

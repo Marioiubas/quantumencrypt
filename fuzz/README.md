@@ -53,8 +53,14 @@ Coverage-guided fuzzing (cargo-fuzz, libFuzzer) of the parsers that read untrust
 | `dotenv` | `aegisq_discovery::fuzz::fuzz_dotenv` | `ai::credentials::parse_dotenv` and the AI credential rules (`ai::credentials::scan`) on the same text as a `.env`, a configuration and a source file (`experimental-ai`) | Entries have valid names on increasing lines of the file; every credential asset's name, evidence, detector and notes come from the rule tables (no part of a value), with no package, version or endpoint; at most one per line and 1,000 per file; warnings bounded, without control characters |
 | `ai_endpoint_url` | `aegisq_discovery::fuzz::fuzz_ai_endpoint_url` | `ai::endpoint::normalise` on the whole input, then the endpoint and model rules on it as configuration and as source without syntax analysis | A normalised endpoint has a lower-case scheme of at most 16 characters, a valid host that is text of the input (no userinfo, path, query or fragment) and a non-zero port, and normalises to itself; every endpoint asset's host is in the table with that provider, every model asset's name is a model identifier, and evidence and notes are fixed strings |
 | `mcp_config` | `aegisq_discovery::fuzz::fuzz_mcp_config` | `ai::mcp`: the JSON-with-comments stripper and the MCP configuration reader (typed visitors over a field allow-list), as `.mcp.json`, `mcp.json`, `claude_desktop_config.json` or a `.json` file read by shape, or as a per-user configuration (`scan_user`, W1-09: `~/.claude.json` with Claude Code's projects, or an ordinary user file) (the first byte picks the name) | The stripper keeps every byte offset and newline; at most 256 servers; server names cleaned and at most 64 characters, commands base names without a path, packages plain names without `://`, at most 64 `env` and header names, evidence and notes fixed; inline credentials carry only table strings; warnings bounded, without control characters |
+| `redact` | `aegisq_discovery::fuzz::fuzz_redact` | `aegisq_core::untrusted`: the masking of secrets and unsafe characters on the text alone (`redact`, `redact_from` at the place the first byte gives, `Context::redact` line by line, and the forms for names, messages, warnings and Markdown), and `algorithm::identify_all` | Excerpts have at most 160 characters, no unsafe character, and no run that the masking would mask |
+| `scan_file` | `aegisq_discovery::fuzz::fuzz_scan_file` | One file through everything a scan does with it (`scan_bytes_in` with syntax analysis, the AI rules and suppressions on): the first byte picks one of 28 names, for every language with rules, configurations, manifests, notebooks and key files. Not Terraform (`hcl`) and not archives (`jar`, `oci`) | No panic that the scan caught; findings and AI assets lie on a line of the file; evidence redacted and at most 160 characters; no private key suppressed; warnings without control characters |
 
 `fuzz/Cargo.toml` turns on `aegisq-report`'s `signing` feature, so the two `attest_*` targets build; `fuzz_corpus.rs` replays their corpora only with the CLI's `experimental-signing` feature (`cargo test -p aegisq-cli --features experimental-signing --test fuzz_corpus`). It also turns on `aegisq-discovery`'s `ast` feature, so the `ast_*` targets run the tree-sitter C parsers (`ast_ts` for TypeScript, TSX and JavaScript, `ast_csharp` for C#, `ast_rust` for Rust, `ast_python`, `ast_java` and `ast_go` for those three, and `ast_wrappers` for all eight grammars with wrapper following); the other discovery targets still run line rules only. The TLS handshake (rustls) is not fuzzed here.
+
+## Dictionary and limits
+
+`aegisq.dict` holds the words that the rules and the redaction look for, and characters of several bytes, white space among them. `cargo xtask fuzz-ledger run`, and so the workflow, gives it to every target, and ends a run as a crash when one input takes more than 60 s or asks for more than 256 MB at once (libFuzzer's own limit on all memory, 2048 MB, stays).
 
 ## Running locally
 
@@ -63,7 +69,7 @@ rustup toolchain install nightly
 cargo install --locked cargo-fuzz@0.13.2
 cargo +nightly fuzz build                 # every target
 mkdir -p /tmp/aegisq-fuzz/material_pem    # new inputs go here, not into the committed corpus
-cargo +nightly fuzz run material_pem /tmp/aegisq-fuzz/material_pem fuzz/corpus/material_pem -- -max_total_time=60
+cargo +nightly fuzz run material_pem /tmp/aegisq-fuzz/material_pem fuzz/corpus/material_pem -- -max_total_time=60 -dict=fuzz/aegisq.dict
 cargo test -p aegisq-cli --test fuzz_corpus   # replay the committed corpora on stable
 ```
 
