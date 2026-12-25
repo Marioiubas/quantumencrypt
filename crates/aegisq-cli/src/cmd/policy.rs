@@ -81,6 +81,13 @@ pub struct CheckArgs {
     /// in the scanned tree. Whoever can change that tree then decides what these rules match.
     #[arg(long)]
     trust_scanned_scopes: bool,
+    /// Refuse (exit 2) a report that is older than this many days on the --as-of date (or today), by the
+    /// time that the report itself gives.
+    #[arg(long, value_name = "DAYS")]
+    max_age: Option<u32>,
+    /// Refuse (exit 2) a report of another subject, as given to `scan --subject`.
+    #[arg(long, value_name = "NAME")]
+    subject: Option<String>,
     /// Output format.
     #[arg(long, short, value_enum, default_value = "text")]
     format: CheckFormat,
@@ -109,10 +116,12 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         Some(s) => rules::parse_date(s).map_err(|e| anyhow::anyhow!("--as-of: {e}"))?,
         None => now_utc().date(),
     };
+    a.subject.as_deref().map_or(Ok(()), super::check_subject)?;
     let ruleset =
         rules::read_file(&a.policy, a.policy_sha256.as_deref()).with_context(|| format!("policy rule file {}", shown_path(&a.policy)))?;
     let bytes = read_capped(&a.report, MAX_REPORT_BYTES)?;
     let snapshot = super::parse_snapshot(&a.report, &bytes)?;
+    let expected = expected(&a, &snapshot, as_of)?;
     let claims = Claims::read(&bytes, snapshot.findings.len());
     // What the result does not say of itself goes to stderr and into the
     // output, whatever its format: a stored result has no stderr (U9b-3).
@@ -158,10 +167,10 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
     }
 
     let out = match a.format {
-        CheckFormat::Text => terminal_document(to_text(&doc)),
+        CheckFormat::Text => terminal_document(to_text(&doc, &expected)),
         CheckFormat::Json => doc.to_json(),
         CheckFormat::Sarif => pretty_json(&to_sarif(&doc)),
-        CheckFormat::Markdown => terminal_document(to_markdown(&doc)),
+        CheckFormat::Markdown => terminal_document(to_markdown(&doc, &expected)),
     };
     match &a.output {
         Some(p) => write_out(p, &out)?,
@@ -178,6 +187,41 @@ fn check(a: CheckArgs) -> Result<ExitCode> {
         eprintln!("aegisq: {hits} policy violation(s){at}");
     }
     Ok(if hits > 0 || !conclusive { ExitCode::from(1) } else { ExitCode::SUCCESS })
+}
+
+/// `--max-age` and `--subject` (V11-10): an old report, or one of another
+/// system, passes as well as the right one. Returns what the text outputs say
+/// about it. Both are what the report says of itself: whoever writes it can
+/// write another time, so this stops a mistake and not a forger.
+fn expected(a: &CheckArgs, report: &Snapshot, as_of: time::Date) -> Result<String> {
+    let input = shown_path(&a.report);
+    if let Some(days) = a.max_age {
+        let made = time::OffsetDateTime::parse(&report.generated, &time::format_description::well_known::Rfc3339)
+            .map_err(|_| anyhow::anyhow!("{input} gives no time in RFC 3339 form, so --max-age cannot be checked"))?
+            .to_offset(time::UtcOffset::UTC)
+            .date();
+        let age = (as_of - made).whole_days();
+        if age > i64::from(days) {
+            bail!("{input} is of {made}, {age} days before {as_of}: older than --max-age {days} accepts");
+        }
+        // A day for clocks and time zones.
+        if age < -1 {
+            bail!("{input} is of {made}, after {as_of}: --max-age cannot be checked against a time that is still to come");
+        }
+    }
+    if let Some(name) = &a.subject {
+        if report.from_cbom.subject_altered || report.subject != *name {
+            bail!("{input} is not a report of the subject that --subject names");
+        }
+    }
+    let age = a.max_age.map(|d| format!("the report says that it is at most {d} day(s) old"));
+    let subject = a.subject.as_ref().map(|_| "its subject is the one that --subject names".to_string());
+    Ok(match (age, subject) {
+        (Some(a), Some(s)) => format!("{a}, and {s}"),
+        (Some(a), None) => format!("{a}; its subject was not checked (--subject)"),
+        (None, Some(s)) => format!("{s}; its age was not checked (--max-age)"),
+        (None, None) => "the age of the report and its subject were not checked (--max-age, --subject)".into(),
+    })
 }
 
 /// A rule's `scope` selects findings by the name that an `aegisq.toml` gave
@@ -358,7 +402,7 @@ fn note(e: &Entry) -> String {
     }
 }
 
-fn to_text(doc: &PolicyCheck) -> String {
+fn to_text(doc: &PolicyCheck, expected: &str) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "AegisQ {} policy check: {}", doc.version, plain(&title(doc)));
     let _ = writeln!(o);
@@ -368,6 +412,7 @@ fn to_text(doc: &PolicyCheck) -> String {
         if doc.ai_evaluated { format!("{PRIVATE_KEY_RULE_ID} and {AI_CREDENTIAL_RULE_ID}") } else { PRIVATE_KEY_RULE_ID.to_string() };
     let _ = writeln!(o, "  rules     {} (and the built-in {builtin})", doc.policy.rules.len());
     let _ = writeln!(o, "  report    {} ({})", plain(&doc.report.subject), plain(&doc.report.generated));
+    let _ = writeln!(o, "            {expected}");
     let _ = writeln!(o, "  as of     {}", doc.as_of);
     let _ = writeln!(o, "  result    {}", result_line(doc));
     let s = &doc.summary;
@@ -403,7 +448,7 @@ fn to_text(doc: &PolicyCheck) -> String {
     o
 }
 
-fn to_markdown(doc: &PolicyCheck) -> String {
+fn to_markdown(doc: &PolicyCheck, expected: &str) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "# Policy check: {}\n", markdown_text(&doc.report.subject));
     let _ = writeln!(o, "| | |\n|---|---|");
@@ -482,7 +527,8 @@ fn to_markdown(doc: &PolicyCheck) -> String {
         "- A *violation* is a finding a deny rule matches after the rule's deadline. *Pending* matches become violations once the deadline passes.\n\
          - Rules are the organisation's own; AegisQ only evaluates them. A passing check covers what the scan found, not cryptography it could not see, and is not a legal or regulatory assessment.\n\
          - Private-key findings are always a violation of `{PRIVATE_KEY_RULE_ID}`; no rule, date or suppression waives them.\n\
-         - The rule file SHA-256 identifies the exact rules evaluated; pin it with `--policy-sha256`."
+         - The rule file SHA-256 identifies the exact rules evaluated; pin it with `--policy-sha256`.\n\
+         - Which report was checked: {expected}. Time and subject are what the report says of itself."
     );
     if doc.ai_evaluated {
         let _ = writeln!(

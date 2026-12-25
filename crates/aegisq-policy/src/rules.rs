@@ -2083,6 +2083,9 @@ impl PolicyCheck {
         if report.coverage.is_none() {
             warnings.push("the report does not say whether its scan was complete (written before AegisQ 1.1 or by another tool)".into());
         }
+        if let Some(scope) = report.coverage.as_ref().and_then(|c| c.scope.as_ref()) {
+            warnings.extend(scope.left_out());
+        }
         let scoped = rules.scoped_rules().len();
         if scoped > 0 && report.policy_origin == Some(PolicyOrigin::ScannedTree) {
             warnings.push(format!(

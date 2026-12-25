@@ -427,3 +427,115 @@ fn a_report_that_contradicts_itself_is_not_passed_in_silence() {
     }
     check(&v, 0, "that is no component of it");
 }
+
+const RULES: &str = "schema_version = 1\n[[rule]]\nid = \"no-md5\"\naction = \"deny\"\ndescription = \"d\"\nseverity = \"low\"\n\
+                     match = { algorithm = [\"MD5\"] }\n";
+
+/// V11-8: what a flag left out of the scan is in no finding, so the check
+/// says that it was left out.
+#[test]
+fn a_policy_check_says_what_the_scan_was_told_to_leave_out() {
+    let d = Dir::new(&[SHA256, ("old/b.py", "import hashlib\nh = hashlib.md5(b'x')\n"), ("gen/c.py", "x = 1\n")]);
+    d.write("rules.toml", RULES);
+    let rules = d.path("rules.toml");
+    let whole = d.scan("whole", &[]);
+    let part = d.scan("part", &["--exclude", "old/**", "--exclude", "gen/**"]);
+    let lines = d.scan("lines", &["--no-syntax"]);
+    for (w, p, l) in [(&whole.0, &part.0, &lines.0), (&whole.1, &part.1, &lines.1)] {
+        let (stdout, _) = expect(&["policy", "check", w, "--policy", s(&rules)], 1);
+        assert!(!stdout.contains("left out"), "{stdout}");
+        for format in ["text", "json", "sarif", "markdown"] {
+            let (stdout, _) = expect(&["policy", "check", p, "--policy", s(&rules), "--format", format], 0);
+            assert!(stdout.contains("left out the files that 2 --exclude pattern"), "{format}: {stdout}");
+        }
+        let (stdout, _) = expect(&["policy", "check", l, "--policy", s(&rules)], 1);
+        assert!(stdout.contains("line rules only"), "{stdout}");
+    }
+}
+
+/// V11-10: an old report, or one of another system, passes as well as the
+/// right one. The check can refuse both, and says when it did not look.
+#[test]
+fn a_policy_check_can_ask_for_a_recent_report_of_one_subject() {
+    let d = Dir::new(&[SHA256]);
+    d.write("rules.toml", RULES);
+    let rules = d.path("rules.toml");
+    let r = d.scan("r", &["--subject", "payments"]);
+    for name in [&r.0, &r.1] {
+        // Of 2026-01-10, late in the day in another time zone.
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(name).unwrap()).unwrap();
+        let time = if v["metadata"].is_object() { &mut v["metadata"]["timestamp"] } else { &mut v["generated"] };
+        *time = "2026-01-10T23:30:00-01:00".into();
+        std::fs::write(name, v.to_string()).unwrap();
+        let check = |more: &[&str], want: i32| expect(&[&["policy", "check", name, "--policy", s(&rules)], more].concat(), want);
+        for format in ["text", "markdown"] {
+            let (stdout, _) = check(&["--format", format], 0);
+            assert!(stdout.contains("were not checked"), "{stdout}");
+        }
+        for (as_of, days, want) in
+            [("2026-01-11", "0", 0), ("2026-01-12", "0", 2), ("2026-02-10", "30", 0), ("2026-02-11", "30", 2), ("2026-01-10", "0", 0), ("2026-01-09", "9", 2)]
+        {
+            let (stdout, stderr) = check(&["--as-of", as_of, "--max-age", days], want);
+            assert_eq!(stderr.contains("--max-age"), want == 2, "{as_of} {days}: {stderr}");
+            assert_eq!(stdout.contains(&format!("at most {days} day(s) old")), want == 0, "{as_of} {days}: {stdout}");
+        }
+        // Against today: 2026-01-10 is long ago.
+        check(&["--max-age", "1"], 2);
+        let (stdout, _) = check(&["--subject", "payments"], 0);
+        assert!(stdout.contains("its age was not checked"), "{stdout}");
+        let (stdout, stderr) = check(&["--subject", "ledger"], 2);
+        assert!(stdout.is_empty() && stderr.contains("--subject"), "{stdout}{stderr}");
+        check(&["--subject", " payments"], 2);
+        check(&["--max-age", "-1"], 2);
+        std::fs::write(name, v.to_string().replace("2026-01-10T23:30:00-01:00", "yesterday")).unwrap();
+        let (_, stderr) = check(&["--max-age", "9000"], 2);
+        assert!(stderr.contains("RFC 3339"), "{stderr}");
+    }
+}
+
+/// V8-6: a count that is too small, as one that is too large.
+#[test]
+fn a_summary_that_counts_too_few_findings_is_named() {
+    let d = Dir::new(&[SHA256, ("b.py", "import hashlib\nh = hashlib.md5(b'x')\n")]);
+    d.write("rules.toml", RULES);
+    let rules = d.path("rules.toml");
+    let (json, cbom) = d.scan("r", &[]);
+    for name in [&json, &cbom] {
+        let (stdout, _) = expect(&["policy", "check", name, "--policy", s(&rules)], 1);
+        assert!(!stdout.contains("summary counts"), "{stdout}");
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(name).unwrap()).unwrap();
+        if let Some(p) = v["metadata"]["properties"].as_array_mut() {
+            p.iter_mut().find(|p| p["name"] == "aegisq:summary.findings").unwrap()["value"] = "0".into();
+        } else {
+            v["summary"]["total"] = 0.into();
+        }
+        std::fs::write(name, v.to_string()).unwrap();
+        let (stdout, _) = expect(&["policy", "check", name, "--policy", s(&rules)], 1);
+        assert!(stdout.contains("counts 0 finding(s) and the report has 2"), "{stdout}");
+        let (stdout, _) = expect(&["diff", name, name], 0);
+        assert!(stdout.contains("counts 0 finding(s)"), "{stdout}");
+    }
+}
+
+/// V8-4: one weak use in the place of another is the same finding. The diff
+/// says so, and names it when asked.
+#[test]
+fn an_unchanged_finding_with_another_line_is_named() {
+    let d = Dir::new(&[("a.py", "import hashlib\ndef old():\n    a = hashlib.md5(b'x')\n")]);
+    let before = d.scan("before", &[]);
+    d.write("tree/a.py", "import hashlib\n\n\ndef old():\n    a = hashlib.md5(b'x')\n");
+    let moved = d.scan("moved", &[]);
+    d.write("tree/a.py", "import hashlib\ndef brand_new_password():\n    pw = hashlib.md5(secret)\n");
+    let after = d.scan("after", &[]);
+    for (b, m, a) in [(&before.0, &moved.0, &after.0), (&before.1, &moved.1, &after.1), (&before.0, &moved.1, &after.1)] {
+        for format in ["text", "json", "markdown"] {
+            let run = |later: &str| expect(&["diff", b, later, "--fail-on-new", "low", "--include-unchanged", "--format", format], 0).0;
+            let (same, other) = (run(m), run(a));
+            assert!(!same.contains("other_evidence") && !same.contains("another line"), "{format}: {same}");
+            let note = if format == "json" { "\"unchanged_other_evidence\": 1" } else { "have another line or value than before" };
+            assert!(other.contains(note), "{format}: {other}");
+        }
+        let (stdout, _) = expect(&["diff", b, a, "--include-unchanged"], 0);
+        assert!(stdout.contains("unchanged, but the line is another one"), "{stdout}");
+    }
+}

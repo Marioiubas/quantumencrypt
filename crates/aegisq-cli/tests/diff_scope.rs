@@ -214,10 +214,12 @@ fn output_that_cannot_be_written_ends_in_status_2() {
         let out = run(args).stdout(full()).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{args:?}: {}", err(&out));
         assert!(err(&out).contains("writing to standard output"), "{args:?}: {}", err(&out));
-        // A pipe that nobody reads.
-        let mut child = run(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        drop(child.stdout.take());
-        assert_eq!(child.wait().unwrap().code(), Some(2), "{args:?}");
+        // A pipe that nobody reads, from before the start: a short answer
+        // could be written before a reader that goes away later is gone.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = run(args).stdout(writer).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", err(&out));
     }
     // A failed gate whose reason is lost, and a usage error.
     for args in [&["scan", root, "--fail-on", "info"][..], &["scan", "/no/such/path"]] {

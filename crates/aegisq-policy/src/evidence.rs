@@ -150,6 +150,21 @@ impl DeclaredScope {
         !self.exclude.is_empty() || !self.syntax_analysis
     }
 
+    /// What the user of the scan left out with a flag, for whoever reads a
+    /// result of it alone: nothing in that result shows it (V11-8). Made of
+    /// fixed text and numbers.
+    pub fn left_out(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        match self.patterns().len() {
+            0 => {}
+            n => out.push(format!("the scan left out the files that {n} --exclude pattern(s) match; what they hold was not checked")),
+        }
+        if !self.syntax_analysis {
+            out.push("the scan used line rules only (--no-syntax), which find less than syntax analysis".into());
+        }
+        out
+    }
+
     /// What is in the scope `earlier` and not in this one, one line each;
     /// empty when this one is as large or larger. A pattern is compared as
     /// text: one the earlier scan did not have may leave out more. Made of
@@ -466,15 +481,18 @@ impl Claims {
         out
     }
 
-    /// A summary that counts more findings than the report holds: some were
-    /// taken out after the scan. (A CBOM can hold more than it counts: a
-    /// private key without an occurrence is added when it is read.)
+    /// A summary that counts another number of findings than the report
+    /// holds: it was changed after the scan (V8-6). A CBOM of AegisQ gives
+    /// every finding an occurrence, so there a component without one, which
+    /// is a finding as well, was added too.
     fn counted(&mut self, total: Option<u64>, findings: usize) {
-        if let Some(n) = total.filter(|n| *n > findings as u64) {
-            self.contradictions.push(format!(
-                "the report's summary counts {n} finding(s) and the report has {findings}: findings may have been taken out of it"
-            ));
-        }
+        let what = match total.map(|n| n.cmp(&(findings as u64))) {
+            Some(std::cmp::Ordering::Greater) => "findings may have been taken out of it",
+            Some(std::cmp::Ordering::Less) => "findings may have been added to it, or the summary changed",
+            _ => return,
+        };
+        let n = total.unwrap_or_default();
+        self.contradictions.push(format!("the report's summary counts {n} finding(s) and the report has {findings}: {what}"));
     }
 
     fn read_cbom(&mut self, bytes: &[u8], findings: usize, origin: impl Fn(Option<String>) -> OriginClaim) {
