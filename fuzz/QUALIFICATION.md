@@ -1,6 +1,6 @@
 # Which fuzzing hours count
 
-The requirement is unchanged: 24 CPU-hours per target with no open crash, for all 38 targets, 912 CPU-hours in all (docs/PLAN_1.0.md, 09-02). `ast_answer` became the 38th target on 2026-12-25; counts below from before that say 37 and 888. This page says which hours count towards it. The rules follow the owner's decisions of 2026-12-22:
+The requirement is unchanged: 24 CPU-hours per target with no open crash, for all 40 targets, 960 CPU-hours in all (docs/PLAN_1.0.md, 09-02). On 2026-12-25 `ast_answer` became the 38th target, and `scan_file` and `redact` the 39th and 40th; counts below from before that say 37 and 888, or 38 and 912. This page says which hours count towards it. The rules follow the owner's decisions of 2026-12-22:
 
 - "Count independently measured CPU-hours on trusted workers, including remote workers with appropriate monitoring."
 - ComputeMesh is used "for bug discovery, but keep its self-reported hours separate".
@@ -51,7 +51,7 @@ They count for nothing here, and their hours are not recorded. Before the sevent
 
 Both are fixed in the eighth. To look for others of the kind, 10,558 texts from the tests were read again with such a character at every place, 4.8 million cases in the masking rules, the names of algorithms and the source analysis, 4.1 million in the readers of settings, Terraform, AI servers and rule files, and 40,000 files through `scan --ai`. There were no others. `tests/characters.rs` in `aegisq-core` and in `aegisq-discovery` keep a small part of this.
 
-Two limits of the targets: those that parse source code try only about 5 to 20 inputs a second, so an hour of theirs tests much less than an hour of the others; and no target reads the call sites of AI libraries (`ai/callsite.rs`).
+Two limits of the targets: those that parse source code try only about 5 to 20 inputs a second, so an hour of theirs tests much less than an hour of the others; and no target read the call sites of AI libraries (`ai/callsite.rs`) until the ninth candidate; `scan_file` does now.
 
 ## State on 2026-12-24
 

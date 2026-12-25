@@ -4,7 +4,7 @@ Status: **prepared, not run.** Written by the implementing agent on 2026-12-21; 
 
 This is the isolated research campaign of [docs/CI_FUZZING_RECOVERY_REPORT.md](../docs/CI_FUZZING_RECOVERY_REPORT.md) section 3.2, prepared under the directive's terms: "an isolated research campaign using exact pinned binaries, synthetic inputs and no production credentials—not a dependency on an unaccepted ComputeMesh release candidate".
 
-The requirement is unchanged: **24 CPU-hours per target with no open crash**, for all 38 targets, 912 CPU-hours in all. Hours run on ComputeMesh workers are **not counted** towards it. A crash found there does count against the target.
+The requirement is unchanged: **24 CPU-hours per target with no open crash**, for all 40 targets, 960 CPU-hours in all. Hours run on ComputeMesh workers are **not counted** towards it. A crash found there does count against the target.
 
 ## 1. What exists
 

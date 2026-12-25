@@ -60,7 +60,7 @@ What to do: scan both sides with the same flags, from the same directory of the 
 Also changed by the review of 2026-12-24:
 
 - **`diff` matches findings by path, detector, asset, algorithm, usage and number**, no longer by the fingerprint alone. For honest inputs the result is the same, and older reports and CBOMs are read as before. When a finding has the fingerprint of a different earlier one, it is new, and a warning says so.
-- **CBOMs** written by 1.1 carry two more values, a digest of each finding's evidence line (in `aegisq:occurrenceIdentity`) and one of the policy assumptions, so that a diff of CBOMs notices what a diff of JSON reports notices. Findings without a recognised algorithm, which earlier CBOMs left out, are in them as the component `unknown`, so against an older CBOM they can appear as *new*.
+- **CBOMs** written by 1.1 carry two more values, a digest of each finding's evidence line (in `aegisq:occurrenceIdentity`) and one of the policy assumptions, so that a diff of CBOMs notices what a diff of JSON reports notices. Findings without a recognised algorithm, which earlier CBOMs left out, are in them as the component `unknown`, so against an older CBOM they can appear as *new*. A protocol with broken versions has the property `aegisq:weakVersions` (since 1.1.0): what is broken in it, separated by commas. An older CBOM does not have it, so a broken version that was added since is *unchanged* against it, with a remark.
 - **Exit status 101 is gone.** A command whose output cannot be written, for example `aegisq scan . | head -1`, exits 2 with a message.
 - **`scan --subject NAME`** sets the name of what was scanned; without it, the report has the name of the directory, as before.
 

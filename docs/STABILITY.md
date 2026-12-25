@@ -141,6 +141,21 @@ to what an existing command answers. From 1.1 on:
 - A deny rule that names an algorithm in another spelling than AegisQ's
   matches it (V11-3), and `policy check` finds more in CBOMs of other tools:
   assets without a location, and small keys (V8-2, V8-3, V11-2).
+- After the fourth AI review, of the same day: a waiver covers what it names.
+  It no longer covers a size, a curve or a mode that a CBOM gives beside the
+  name: `["RSA-4096"]` does not cover a parameter set of 1024,
+  `["AES-256-GCM"]` not the mode `ecb`, `["ECDSA-P256"]` not the curve
+  `secp112r1`, and `["RSA"]` not RSA with 1024 beside it. A pattern with a
+  wildcard covers a joined name only if it names each algorithm in it:
+  `["SHA*"]` does not cover `SHA1withRSA`. A wildcard over another spelling
+  (`DES-EDE3*`, `prime*`) must also fit the name that AegisQ gives the
+  algorithm (`3DES`, `ECDSA-P256`); the full spelling still counts (GX-1,
+  GX-2, U9A-1).
+- `diff` compares places: a finding in a new place is new also beside one of
+  the same component without a place, and a smaller size, fewer bits of
+  security or one more broken protocol version is "worsened" (U68A-2, GX-4).
+- A CBOM with a reference that names no component is incomplete, and one with
+  a component of a `type` that CycloneDX does not have is refused (exit 2).
 
 More findings and more incomplete scans, which this contract does not count as
 a change of an exit code, can fail a gate as well.
@@ -170,7 +185,9 @@ says what to do.
   files themselves.
 - **CycloneDX 1.6 CBOM**: valid against the vendored, SHA-256-pinned schemas
   in `schemas/cyclonedx/`, with the `aegisq:*` property names, including the
-  per-occurrence `aegisq:fingerprint` and `aegisq:occurrenceIdentity`.
+  per-occurrence `aegisq:fingerprint` and `aegisq:occurrenceIdentity`, and
+  `aegisq:weakVersions` (since 1.1.0): what is broken in a protocol, separated
+  by commas; absent when nothing is.
   Enforced by `cargo xtask validate-cbom` in CI and `scripts/verify.sh`, and
   by `cli_contract.rs`, which checks that each compat CBOM's components and
   property names are still written.

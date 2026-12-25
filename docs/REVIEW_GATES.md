@@ -71,8 +71,8 @@ The advisory check below hashes these files. Each row is one ledger entry when r
 | `G-SEC` | `crates/aegisq-probe/src/lib.rs` | Probe network behaviour: what is sent, to whom, how often (T8, T13) |
 | `G-SEC` | `crates/aegisq-probe/src/tls.rs` | TLS handshakes with untrusted servers, and the certificate verifier that skips trust validation (T14, T15) |
 | `G-SEC` | `crates/aegisq-probe/src/ssh.rs` | The SSH banner and KEXINIT parser (T14) |
-| `G-SEC` | `crates/aegisq-probe/src/legacy.rs` | The fixed TLS 1.0/1.1 ClientHellos and the bounded ServerHello reader (T8, T14, T16) |
-| `G-SEC` | `crates/aegisq-probe/src/tls12.rs` | The fixed TLS 1.2 ClientHello and the bounded ServerHello reader (T8, T14) |
+| `G-SEC` | `crates/aegisq-probe/src/legacy.rs` | The fixed TLS 1.0/1.1 ClientHellos and the bounded ServerHello and Certificate reader (T8, T14, T16) |
+| `G-SEC` | `crates/aegisq-probe/src/tls12.rs` | The fixed TLS 1.2 ClientHellos and the bounded ServerHello and Certificate reader (T8, T14) |
 | `G-SEC` | `crates/aegisq-probe/src/mask.rs` | Proxy credentials hidden in all text that comes from a server or proxy (T34) |
 | `G-SEC` | `crates/aegisq-probe/src/socks.rs` | The SOCKS5 client: credential handling and bounded proxy replies (T8, T13, T34) |
 | `G-SEC` | `crates/aegisq-probe/src/starttls/mod.rs` | The STARTTLS framework and bounded SMTP reply reader (T8, T14) |

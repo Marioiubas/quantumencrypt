@@ -53,7 +53,7 @@ The holdout has 44 labels in two languages. No confidence interval can support t
 
 ### Fuzzing
 
-From [fuzz/STATUS.md](../fuzz/STATUS.md): 38 targets, 533.74 hours recorded, none of them at the current candidate ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), 0 of 38 at the 24 CPU-hours each that 1.0 needs (912 in all), 12 crashed or failed runs recorded (9 on 2026-12-23, from five problems that are fixed; 3 on 2026-12-08, each fixed with a regression input). A local smoke run on 2026-12-21 ran every target 120 seconds at `ceee8b1` with no crash ([CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) section 3.1).
+From [fuzz/STATUS.md](../fuzz/STATUS.md): 40 targets, 533.74 hours recorded, none of them at the current candidate ([fuzz/QUALIFICATION.md](../fuzz/QUALIFICATION.md)), 0 of 40 at the 24 CPU-hours each that 1.0 needs (960 in all), 12 crashed or failed runs recorded (9 on 2026-12-23, from five problems that are fixed; 3 on 2026-12-08, each fixed with a regression input). A local smoke run on 2026-12-21 ran every target 120 seconds at `ceee8b1` with no crash ([CI_FUZZING_RECOVERY_REPORT.md](CI_FUZZING_RECOVERY_REPORT.md) section 3.1).
 
 ### CI
 

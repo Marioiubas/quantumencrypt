@@ -33,7 +33,7 @@ Production validation is outside this matrix: no AegisQ component has been opera
 |---|---|---|
 | Builds and tests | Tested locally: `verify.sh --full` passed at the parent of rc.1 (2026-12-08) | Tested locally: verify passed at `094a5df` (2026-12-21) |
 | CI | **Blocked:** no green run since 2026-12-08 (billing, CI-1) | Passed on hosted Linux runners at `a82e419` (2026-12-22, all 10 jobs). Scheduled Fuzz and Perf: blocked (CI-5) |
-| Fuzzing, 24 CPU-hours per target | **Not met:** 0 of 33 rc.1 targets | **Not met:** 0 of 38; 0 of 912 CPU-hours at the eighth candidate, 533.74 recorded; the crashes found are fixed in it, except those in software of others ([CANDIDATE.md](CANDIDATE.md)) |
+| Fuzzing, 24 CPU-hours per target | **Not met:** 0 of 33 rc.1 targets | **Not met:** 0 of 40; 0 of 960 CPU-hours at the eighth candidate, 533.74 recorded; the crashes found are fixed in it, except those in software of others ([CANDIDATE.md](CANDIDATE.md)) |
 | Performance bound on the named machine | Tested locally only | Tested locally only |
 | Release pipeline (dry run, tag, provenance) | Local x86_64 dry run only; **blocked** on GitHub | Not exercised |
 | Review gates (`--release`) | **Fail:** 0 of 33 paths matched at rc.1 (exit 1) | **Fail:** 9 of 53 paths matched (0 human, 9 AI; exit 1) |
